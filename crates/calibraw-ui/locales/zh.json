@@ -2213,5 +2213,7 @@
   "Use deconvolution": "使用反卷积",
   "This photo keeps the sharpening it was edited with. Deconvolution restores more of the detail the lens and sensor blurred.": "这张照片保留了编辑时使用的锐化。反卷积能恢复更多被镜头和传感器模糊的细节。",
   "Marked as AI-edited": "已标记为 AI 编辑",
-  "Remove changed a large part of this photo, so its exports are tagged as AI-edited in their metadata, as the EU AI Act requires. Nothing visible is added. Small fixes such as dust spots stay untagged, and Clone and Heal never count.": "移除更改了这张照片的大部分内容，因此其导出文件会按欧盟《人工智能法》的要求，在元数据中标记为 AI 编辑。不会添加任何可见内容。去除灰尘斑点等小修正不会被标记，仿制和修复也从不计入。"
+  "Remove changed a large part of this photo, so its exports are tagged as AI-edited in their metadata, as the EU AI Act requires. Nothing visible is added. Small fixes such as dust spots stay untagged, and Clone and Heal never count.": "移除更改了这张照片的大部分内容，因此其导出文件会按欧盟《人工智能法》的要求，在元数据中标记为 AI 编辑。不会添加任何可见内容。去除灰尘斑点等小修正不会被标记，仿制和修复也从不计入。",
+  "AI Remove": "AI 移除",
+  "Paint over what should go, then release: AI Remove fills it from its surroundings. Once its fills cover 2% of the exported photo in one area, or 3% together, this banner appears and exports are tagged as AI-edited in their metadata, as the EU AI Act requires, so Instagram and other platforms may show an AI label; dust spots and other small fixes stay untagged.": "涂抹要去除的部分后松开：AI 移除会根据周围内容填充。当填充在导出照片的一处覆盖 2%，或合计覆盖 3% 时，会出现此横幅，导出文件会按欧盟《人工智能法》的要求在元数据中标记为 AI 编辑，Instagram 等平台可能因此显示 AI 标签；去除灰尘斑点等小修正不会被标记。"
 }

@@ -246,13 +246,14 @@ impl PendingStageTiming {
         self.readback
             .slice(..)
             .map_async(wgpu::MapMode::Read, move |result| {
-                let ticks: Option<Vec<u64>> = result.is_ok().then(|| {
-                    let ticks = buffer
-                        .slice(..)
-                        .get_mapped_range()
-                        .chunks_exact(8)
-                        .filter_map(|bytes| bytes.try_into().ok().map(u64::from_le_bytes))
-                        .collect();
+                // A range that cannot be viewed is reported like a failed map.
+                let ticks: Option<Vec<u64>> = result.ok().and_then(|()| {
+                    let ticks = buffer.slice(..).get_mapped_range().ok().map(|mapped| {
+                        mapped
+                            .chunks_exact(8)
+                            .filter_map(|bytes| bytes.try_into().ok().map(u64::from_le_bytes))
+                            .collect()
+                    });
                     buffer.unmap();
                     ticks
                 });

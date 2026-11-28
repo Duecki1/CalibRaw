@@ -116,7 +116,7 @@ impl CalibRawApp {
                 .raw
                 .dropped_files
                 .iter()
-                .filter_map(|file| file.path.clone())
+                .map(|file| file.path().to_path_buf())
                 .collect::<Vec<_>>()
         });
         if !dropped_paths.is_empty() {

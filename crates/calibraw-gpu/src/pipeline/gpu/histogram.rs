@@ -193,13 +193,16 @@ impl PreviewHistogramGpu {
             },
         };
         self.pending = None;
-        let result = result.map(|()| {
-            let mapped = self.readback.get_mapped_range(..);
+        let result = result.and_then(|()| {
+            let mapped = self
+                .readback
+                .get_mapped_range(..)
+                .map_err(|error| anyhow!("read preview histogram: {error}"))?;
             let mut channels = [[0; 256]; 4];
             for (count, bytes) in channels.iter_mut().flatten().zip(mapped.chunks_exact(4)) {
                 *count = u32::from_ne_bytes(bytes.try_into().expect("four-byte histogram bin"));
             }
-            PreviewHistogram { channels }
+            Ok(PreviewHistogram { channels })
         });
         self.readback.unmap();
         Some(result)

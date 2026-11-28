@@ -138,9 +138,14 @@ pub(crate) fn install(ctx: &egui::Context) {
         add_fallback_font(&mut fonts, font, "system-hindi");
     }
     ctx.set_fonts(fonts);
-    // Ctrl/Cmd +/- zoom the photo preview (`Preview::zoom_with_keyboard`),
-    // not the interface.
-    ctx.options_mut(|options| options.zoom_with_keyboard = false);
+    ctx.options_mut(|options| {
+        // Ctrl/Cmd +/- zoom the photo preview (`Preview::zoom_with_keyboard`),
+        // not the interface.
+        options.zoom_with_keyboard = false;
+        // The window decorations keep following the system theme, not the
+        // app's (egui 0.36 syncs them by default).
+        options.sync_window_theme = false;
+    });
     apply(ctx, UiDesign::default(), UiDensity::default());
 }
 

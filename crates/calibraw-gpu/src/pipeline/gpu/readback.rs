@@ -67,7 +67,9 @@ pub(super) fn read_rgba8_texture_region_blocking(
         GpuWait::Limited,
     )?;
 
-    let mapped = readback.get_mapped_range(..);
+    let mapped = readback
+        .get_mapped_range(..)
+        .map_err(|error| anyhow!("read GPU RGBA8 output: {error}"))?;
     let rgba_len = usize::try_from(
         u64::from(width)
             .checked_mul(u64::from(height))
@@ -191,7 +193,10 @@ impl PendingRgba32Readback {
             wait,
         )?;
 
-        let mapped = self.readback.get_mapped_range(..);
+        let mapped = self
+            .readback
+            .get_mapped_range(..)
+            .map_err(|error| anyhow!("read GPU RGBA32F output: {error}"))?;
         let capacity = usize::try_from(
             u64::from(self.width)
                 .checked_mul(u64::from(self.height))
@@ -261,7 +266,10 @@ impl PendingSceneReadback {
             "export",
             wait,
         )?;
-        let mapped = self.readback.get_mapped_range(..);
+        let mapped = self
+            .readback
+            .get_mapped_range(..)
+            .map_err(|error| anyhow!("read GPU scene readback: {error}"))?;
         let padded = self.padded_bytes_per_row as usize;
         let unpadded = self.unpadded_bytes_per_row as usize;
         for index in 0..self.height {
@@ -435,7 +443,9 @@ pub(super) fn read_float_texture_pixel_blocking(
         GpuWait::Limited,
     )?;
 
-    let mapped = readback.get_mapped_range(..);
+    let mapped = readback
+        .get_mapped_range(..)
+        .map_err(|error| anyhow!("read GPU float pixel: {error}"))?;
     let pixel = match mapped.get(..bytes_per_pixel as usize) {
         Some(pixel) => pixel,
         None => {

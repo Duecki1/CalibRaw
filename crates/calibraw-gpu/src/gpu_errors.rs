@@ -117,7 +117,7 @@ impl fmt::Display for PollFailure {
 impl std::error::Error for PollFailure {}
 
 /// `device.poll(poll_type)`, with the loss of a device that has the
-/// [`install_gpu_device_lost_handler`] as an error. wgpu 29 returns only
+/// [`install_gpu_device_lost_handler`] as an error. wgpu 30 returns only
 /// timeouts from `Device::poll` and panics on every other failure, a lost
 /// device included. It runs the device-lost callback before that panic, so a
 /// panic after the callback is the loss; any other panic is passed on.

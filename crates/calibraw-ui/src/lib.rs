@@ -105,7 +105,7 @@ fn editor_adapter_index(
         .or_else(|| best(&|backend| !processes(backend)))
 }
 
-/// The order wgpu-core 29's `Instance::request_adapter` prefers device types
+/// The order wgpu-core 30's `Instance::request_adapter` prefers device types
 /// in; lower ranks first.
 fn adapter_rank(
     device_type: eframe::wgpu::DeviceType,

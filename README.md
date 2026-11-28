@@ -6,7 +6,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/Duecki1/CalibRaw?label=Download&color=brightgreen)](https://github.com/Duecki1/CalibRaw/releases/latest)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](COPYING)
-[![Language: Rust](https://img.shields.io/badge/Language-Rust_1.92+-orange.svg)](https://www.rust-lang.org/)
+[![Language: Rust](https://img.shields.io/badge/Language-Rust_1.95+-orange.svg)](https://www.rust-lang.org/)
 [![Graphics: wgpu](https://img.shields.io/badge/Graphics-wgpu_%2F_WGSL-red.svg)](https://wgpu.rs/)
 [![Platform](https://img.shields.io/badge/Platform-Linux_%7C_Android_%7C_Windows_%7C_macOS-green.svg)](https://github.com/Duecki1/CalibRaw/releases/latest)
 
@@ -236,7 +236,7 @@ calibraw-develop-export --input photo.ARW --output photo.jxl
 ## Building from Source
 
 ### Prerequisites
-- **Rust Toolchain:** 1.92.0 or newer
+- **Rust Toolchain:** 1.95.0 or newer
 - **System Dependencies:** `libclang`, `cmake`, `pkg-config`, and standard C/C++ build tools (for LibRaw and Lensfun)
 
 ### Desktop (Linux / Windows / macOS)

@@ -210,7 +210,9 @@ impl RawGpuPipeline {
         )?;
         let mut values = [0.0f32; 8];
         {
-            let mapped = statistics.get_mapped_range(..);
+            let mapped = statistics
+                .get_mapped_range(..)
+                .context("read export tone statistics")?;
             bytemuck::cast_slice_mut(&mut values).copy_from_slice(&mapped);
         }
         statistics.unmap();

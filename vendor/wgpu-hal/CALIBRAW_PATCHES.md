@@ -1,6 +1,6 @@
 # CalibRaw diagnostic patch
 
-Source: the unmodified crates.io `wgpu-hal` 29.0.4 package, with its upstream
+Source: the unmodified crates.io `wgpu-hal` 30.0.2 package, with its upstream
 MIT/Apache-2.0 licenses retained. Local Vulkan changes include:
 
 - Before converting a Vulkan failure into `DeviceError::Unexpected`,

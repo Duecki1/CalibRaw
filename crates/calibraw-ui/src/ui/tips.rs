@@ -21,17 +21,19 @@ pub(crate) enum Tip {
     PathMask,
     ColorRangeMask,
     LuminanceRangeMask,
+    Remove,
 }
 
 impl Tip {
     #[cfg(test)]
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::MasksTab,
         Self::ObjectMask,
         Self::DepthRange,
         Self::PathMask,
         Self::ColorRangeMask,
         Self::LuminanceRangeMask,
+        Self::Remove,
     ];
 
     /// Saved in settings once the tip was seen; never change an existing key.
@@ -43,6 +45,7 @@ impl Tip {
             Self::PathMask => "path_mask",
             Self::ColorRangeMask => "color_range_mask",
             Self::LuminanceRangeMask => "luminance_range_mask",
+            Self::Remove => "remove",
         }
     }
 
@@ -54,6 +57,7 @@ impl Tip {
             Self::PathMask => tr("Freeform mask"),
             Self::ColorRangeMask => tr("Color range mask"),
             Self::LuminanceRangeMask => tr("Luminance range mask"),
+            Self::Remove => tr("AI Remove"),
         }
     }
 
@@ -83,6 +87,13 @@ impl Tip {
                 tr("Drag the solid handles to set the luminance range, the darkest and brightest tones selected. \
                  Drag the hollow handles to feather each end.")
             }
+            Self::Remove => {
+                tr("Paint over what should go, then release: AI Remove fills it from its surroundings. \
+                 Once its fills cover 2% of the exported photo in one area, or 3% together, this banner \
+                 appears and exports are tagged as AI-edited in their metadata, as the EU AI Act requires, \
+                 so Instagram and other platforms may show an AI label; dust spots and other small fixes \
+                 stay untagged.")
+            }
         }
     }
 
@@ -97,6 +108,7 @@ impl Tip {
             Self::LuminanceRangeMask => {
                 include_bytes!("../../assets/tips/luminance-range-mask.webp")
             }
+            Self::Remove => include_bytes!("../../assets/tips/remove.webp"),
         }
     }
 }
@@ -185,6 +197,7 @@ mod tests {
         assert_eq!(Tip::PathMask.key(), "path_mask");
         assert_eq!(Tip::ColorRangeMask.key(), "color_range_mask");
         assert_eq!(Tip::LuminanceRangeMask.key(), "luminance_range_mask");
+        assert_eq!(Tip::Remove.key(), "remove");
     }
 
     #[test]

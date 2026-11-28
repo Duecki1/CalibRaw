@@ -149,6 +149,8 @@ fn request_adapter(
             power_preference,
             compatible_surface: None,
             force_fallback_adapter,
+            // Processing plans textures and memory from the adapter's real limits.
+            apply_limit_buckets: false,
         }))
     };
     let software = || request(wgpu::PowerPreference::LowPower, true);

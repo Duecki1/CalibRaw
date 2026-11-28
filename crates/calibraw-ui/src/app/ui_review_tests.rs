@@ -296,7 +296,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 let mut final_output = None;
                 for _ in 0..SETTLE_FRAMES {
-                    let output = context.run_ui(
+                    let mut output = context.run_ui(
                         egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(
                                 egui::Pos2::ZERO,
@@ -308,17 +308,19 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         |ui| eframe::App::ui(&mut app, ui, &mut frame),
                     );
                     frame_number += 1;
-                    for (id, delta) in &output.textures_delta.set {
-                        renderer.update_texture(&device, &queue, *id, delta);
+                    for (id, deltas) in output.textures_delta.set.drain() {
+                        for delta in &deltas {
+                            renderer.update_texture(&device, &queue, id, delta);
+                        }
                     }
                     // Keep the final frame's frees until after its render submission.
-                    if let Some(previous) = final_output.replace(output) {
-                        for id in previous.textures_delta.free {
+                    if let Some(mut previous) = final_output.replace(output) {
+                        for id in previous.textures_delta.free.drain() {
                             renderer.free_texture(&id);
                         }
                     }
                 }
-                let output = final_output.unwrap();
+                let mut output = final_output.unwrap();
                 let jobs = context.tessellate(output.shapes, context.pixels_per_point());
                 if tab == AppTab::Develop {
                     assert!(
@@ -332,7 +334,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let path = output_dir.join(&name);
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 save_snapshot(&device, &queue, &mut renderer, &jobs, size, &path);
-                for id in output.textures_delta.free {
+                for id in output.textures_delta.free.drain() {
                     renderer.free_texture(&id);
                 }
                 count += 1;
@@ -489,7 +491,10 @@ fn save_snapshot(
         .recv_timeout(GPU_TIMEOUT)
         .expect("GPU readback callback timed out")
         .expect("map screenshot pixels");
-    let bytes = buffer.slice(..).get_mapped_range();
+    let bytes = buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("view screenshot pixels");
     let pixels = bytes
         .chunks_exact(stride as usize)
         .flat_map(|row| row[..row_bytes as usize].iter().copied())

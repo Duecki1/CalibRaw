@@ -27,9 +27,9 @@ Builds:
     prebuild:
       - echo 'calibrawVersionCode=$$VERCODE$$' >> gradle.properties
       - export PATH="$HOME/.cargo/bin:$PATH"
-      - rustup toolchain install 1.92.0 --profile minimal
-      - rustup target add --toolchain 1.92.0 aarch64-linux-android
-      - cargo +1.92.0 install cargo-ndk --version 4.1.2 --locked
+      - rustup toolchain install 1.95.0 --profile minimal
+      - rustup target add --toolchain 1.95.0 aarch64-linux-android
+      - cargo +1.95.0 install cargo-ndk --version 4.1.2 --locked
       - sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'cmake;3.22.1' 'cmake;4.1.2'
     build:
       - cd ..

@@ -504,7 +504,10 @@ impl<'a> Resampler<'a> {
         )?;
         let [source_width, source_height] = self.job.map.source_size();
         let cells = {
-            let mapped = self.cell_readback.get_mapped_range(..);
+            let mapped = self
+                .cell_readback
+                .get_mapped_range(..)
+                .map_err(|error| anyhow!("read export geometry footprints: {error}"))?;
             let words: &[u32] = bytemuck::try_cast_slice(&mapped)
                 .map_err(|error| anyhow!("read export geometry footprints: {error}"))?;
             words
@@ -672,7 +675,9 @@ impl<'a> Resampler<'a> {
         let readback = &self.readbacks[band.readback];
         let row_values = self.job.window[2] as usize * 3;
         let rows: Vec<Vec<f32>> = {
-            let mapped = readback.get_mapped_range(..);
+            let mapped = readback
+                .get_mapped_range(..)
+                .map_err(|error| anyhow!("read export geometry band: {error}"))?;
             let values: &[f32] = bytemuck::try_cast_slice(&mapped)
                 .map_err(|error| anyhow!("read export geometry band: {error}"))?;
             values[..row_values * band.rows as usize]

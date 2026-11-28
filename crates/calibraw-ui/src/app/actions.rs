@@ -109,6 +109,9 @@ impl CalibRawApp {
         } else {
             self.cancel_mask_point_color_preview();
         }
+        if tab == SidebarTab::Inpainting && self.inpaint.tool == InpaintTool::Remove {
+            self.offer_tip(crate::ui::tips::Tip::Remove);
+        }
         self.sync_ai_runtime();
     }
 
@@ -142,5 +145,8 @@ impl CalibRawApp {
         self.inpaint.aligned_offset = None;
         self.inpaint.hovered_stroke = None;
         self.inpaint.selected_stroke = None;
+        if tool == InpaintTool::Remove {
+            self.offer_tip(crate::ui::tips::Tip::Remove);
+        }
     }
 }

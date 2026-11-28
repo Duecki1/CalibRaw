@@ -1,6 +1,6 @@
 # Development
 
-Use Rust 1.92 with LibRaw, Lensfun, libclang, and the platform graphics
+Use Rust 1.95 with LibRaw, Lensfun, libclang, and the platform graphics
 dependencies. Crate ownership, dependency rules and threading contracts are in
 [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -442,7 +442,10 @@ themes when a change affects appearance.
 
 A tip is a dialog with a short looping clip and one or two sentences, shown the
 first time a feature is used (`ui/tips.rs` holds the tips and the dialog,
-`app/tips.rs` decides when one is offered). Every tip ships with a clip of the
+`app/tips.rs` decides when one is offered). A tip that points at something on
+screen rather than a motion, such as AI Remove's "Marked as AI-edited" banner,
+uses a still WebP screenshot of the real app instead (same limits). Every other
+tip ships with a clip of the
 real app, recorded with `demorec`, the demo recorder (a separate repository; the
 maintainer's checkout is `/data/Documents/GitProjects/demo-recorder`). Asking for
 a tip is asking for its recording too, so record the clip as part of the change.

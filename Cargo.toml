@@ -51,7 +51,7 @@ android_onnxruntime_cmake_version = "4.1.2"
 [workspace.package]
 version = "1.5.1"
 edition = "2021"
-rust-version = "1.92.0"
+rust-version = "1.95.0"
 authors = ["Duecki <calibraw@dueckis.de>"]
 license = "GPL-3.0-or-later"
 homepage = "https://calibraw.dueckis.de"
@@ -94,7 +94,7 @@ serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
 semver = "1.0"
 sys-locale = "0.3.2"
-skrifa = { version = "0.42", default-features = false, features = ["std"] }
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
 tempfile = "3.27"
 tiff = { version = "0.11", default-features = false }
 tar = "0.4"
@@ -105,12 +105,12 @@ zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2
 zune-core = "0.5.1"
 zune-jpegxl = "0.5.2"
 
-eframe = { version = "0.35", default-features = false }
-egui = "0.35"
-egui-phosphor = "0.13"
-egui-wgpu = "0.35"
-wgpu = "29"
-# The versions wgpu-hal 29 uses, for its Vulkan and Metal handles.
+eframe = { version = "0.36", default-features = false }
+egui = "0.36"
+egui-phosphor = "0.14"
+egui-wgpu = "0.36"
+wgpu = "30"
+# The versions wgpu-hal 30 uses, for its Vulkan and Metal handles.
 ash = { version = "0.38", default-features = false, features = ["std"] }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"] }
 # The versions eframe's other macOS dependencies use, for the app menu.
@@ -119,8 +119,8 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSObject", "NSString"] }
 # The version winit uses, for the UIKit view eframe creates on iOS.
 raw-window-handle = "=0.6.2"
-naga = { version = "29", features = ["wgsl-in"] }
-naga_oil = { version = "=0.22.0", default-features = false }
+naga = { version = "30", features = ["wgsl-in"] }
+naga_oil = { version = "=0.23.0", default-features = false }
 
 env_logger = { version = "=0.11.11", default-features = false, features = ["humantime", "regex"] }
 rfd = "=0.17.2"
@@ -148,3 +148,7 @@ panic = "unwind"
 
 [profile.dev]
 opt-level = 1
+
+# TEMPORARY: local Moduwu with egui 0.36 until its commit is pushed.
+[patch."https://github.com/Duecki1/Moduwu"]
+moduwu-design = { path = "../moduwu-design" }
