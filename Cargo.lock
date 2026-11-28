@@ -2513,6 +2513,7 @@ dependencies = [
 [[package]]
 name = "moduwu-design"
 version = "5.0.0"
+source = "git+https://github.com/Duecki1/Moduwu?rev=1bb8d71f5e8351d0f712c8c8f20691c4cd9bc8ef#1bb8d71f5e8351d0f712c8c8f20691c4cd9bc8ef"
 dependencies = [
  "egui",
  "image",
