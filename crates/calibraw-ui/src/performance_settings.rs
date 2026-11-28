@@ -2,7 +2,7 @@ use crate::edit_in::{EditInFormat, ExternalEditor};
 use crate::export_folders::{EditInFolder, ExportFolder};
 use crate::pipeline::{
     CameraProfileMode, Carousel, CarouselRatio, ExportFormat, OutputColorSpace, WatermarkAnchor,
-    WatermarkPlacement,
+    WatermarkOpacity, WatermarkPlacement,
 };
 use crate::platform::PlatformCaps;
 use crate::services::replay::ReplayDetail;
@@ -209,8 +209,8 @@ pub(crate) struct PerformanceSettings {
     pub develop_filmstrip_open: bool,
 }
 
-/// The export watermark's switch and placement. The image is kept beside the
-/// settings file (`app::watermark`).
+/// The export watermark's switch, placement and opacity. The image is kept
+/// beside the settings file (`app::watermark`).
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct SavedWatermark {
@@ -221,6 +221,9 @@ pub(crate) struct SavedWatermark {
     pub margin: f32,
     /// The longer side, in percent of the output's shorter edge.
     pub size: f32,
+    /// In percent. Missing in files written before it existed, which
+    /// therefore draw the watermark fully opaque as they did.
+    pub opacity: f32,
 }
 
 impl Default for SavedWatermark {
@@ -231,6 +234,7 @@ impl Default for SavedWatermark {
             anchor: placement.anchor(),
             margin: placement.margin(),
             size: placement.size(),
+            opacity: WatermarkOpacity::default().percent(),
         }
     }
 }

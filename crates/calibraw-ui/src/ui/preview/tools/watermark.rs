@@ -1,7 +1,8 @@
 //! The export watermark over the preview, shown only while the Export panel
 //! is open. It is placed from the panel's card; the preview draws it in the
 //! output frame, or on each carousel slide, as the export places it, clipped to
-//! that frame, which is where the export cuts it off.
+//! that frame, which is where the export cuts it off. The opacity tints the
+//! image; egui blends in gamma space, the export in linear light.
 
 use super::super::*;
 use crate::app::WatermarkView;
@@ -26,7 +27,8 @@ impl Preview {
                 egui::vec2(width, height),
             ),
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
+            // Premultiplied, so every channel scales with the opacity.
+            Color32::WHITE.gamma_multiply(view.opacity.fraction()),
         );
     }
 }

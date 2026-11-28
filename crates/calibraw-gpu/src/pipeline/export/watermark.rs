@@ -215,12 +215,48 @@ impl Default for WatermarkPlacement {
     }
 }
 
+/// How opaque a watermark is drawn, in percent: 100 keeps the image's own
+/// alpha, 0 hides it. It scales the image's alpha uniformly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WatermarkOpacity(f32);
+
+impl WatermarkOpacity {
+    pub const RANGE: RangeInclusive<f32> = 0.0..=100.0;
+    pub const DEFAULT: f32 = 100.0;
+
+    /// Keeps the percentage within [`Self::RANGE`]; a non-finite value takes
+    /// the default.
+    pub fn new(percent: f32) -> Self {
+        Self(if percent.is_finite() {
+            percent.clamp(*Self::RANGE.start(), *Self::RANGE.end())
+        } else {
+            Self::DEFAULT
+        })
+    }
+
+    pub fn percent(self) -> f32 {
+        self.0
+    }
+
+    /// The factor applied to the watermark's alpha, 0 to 1.
+    pub fn fraction(self) -> f32 {
+        self.0 / 100.0
+    }
+}
+
+impl Default for WatermarkOpacity {
+    fn default() -> Self {
+        Self::new(Self::DEFAULT)
+    }
+}
+
 /// A watermark drawn over an export. The image is shared by every item of a
 /// batch.
 #[derive(Clone, Debug)]
 pub struct ExportWatermark {
     pub image: Arc<WatermarkImage>,
     pub placement: WatermarkPlacement,
+    pub opacity: WatermarkOpacity,
 }
 
 /// Images are immutable once loaded, so the same `Arc` means the same image;
@@ -228,7 +264,9 @@ pub struct ExportWatermark {
 /// settings are compared.
 impl PartialEq for ExportWatermark {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.image, &other.image) && self.placement == other.placement
+        Arc::ptr_eq(&self.image, &other.image)
+            && self.placement == other.placement
+            && self.opacity == other.opacity
     }
 }
 
@@ -245,6 +283,9 @@ pub(super) struct PreparedWatermark {
     /// Source columns and rows for each watermark column and row.
     columns: Vec<Vec<SampleWeight>>,
     rows: Vec<Vec<SampleWeight>>,
+    /// [`WatermarkOpacity::fraction`]; 1 leaves the blend bit-identical to a
+    /// watermark without an opacity.
+    opacity: f32,
     /// Linear value of each sRGB code value.
     linear: [f32; 256],
 }
@@ -266,8 +307,10 @@ impl PreparedWatermark {
         let [left, top] = [left, top].map(|edge| edge.round() as i64);
         let [width, height] = [width, height].map(|edge| (edge.round() as u32).max(1));
         calibraw_core::diagnostics::record(format!(
-            "Export watermark: source={}x{} placed={width}x{height} at ({left}, {top}) in {output_width}x{output_height}",
-            image.width, image.height,
+            "Export watermark: source={}x{} placed={width}x{height} at ({left}, {top}) in {output_width}x{output_height} opacity={}%",
+            image.width,
+            image.height,
+            watermark.opacity.percent(),
         ));
         Ok(Self {
             image: Arc::clone(image),
@@ -276,6 +319,7 @@ impl PreparedWatermark {
             top,
             columns: build_lanczos_contributions(image.width, width)?,
             rows: build_lanczos_contributions(image.height, height)?,
+            opacity: watermark.opacity.fraction(),
             linear: std::array::from_fn(|code| srgb_decode(code as f32 / 255.0)),
         })
     }
@@ -289,7 +333,8 @@ impl PreparedWatermark {
     }
 
     /// Blends the watermark over row `y` of one slide, linear Rec.2020 RGB,
-    /// with premultiplied "over" compositing in linear light.
+    /// with premultiplied "over" compositing in linear light. The opacity
+    /// scales the resampled premultiplied pixel, colour and alpha alike.
     fn blend_slide_row(&self, y: u32, row: &mut [f32]) {
         let Some(weights) = usize::try_from(i64::from(y) - self.top)
             .ok()
@@ -338,14 +383,17 @@ impl PreparedWatermark {
                 }
             }
             // Lanczos rings at hard edges; keep a valid premultiplied pixel.
-            let alpha = pixel[3].clamp(0.0, 1.0);
+            // The opacity is applied after the clamps, so scaling a valid
+            // pixel keeps it valid.
+            let coverage = pixel[3].clamp(0.0, 1.0);
+            let alpha = coverage * self.opacity;
             if alpha <= 0.0 {
                 continue;
             }
             let color = linear_srgb_to_rec2020([
-                pixel[0].clamp(0.0, alpha),
-                pixel[1].clamp(0.0, alpha),
-                pixel[2].clamp(0.0, alpha),
+                pixel[0].clamp(0.0, coverage) * self.opacity,
+                pixel[1].clamp(0.0, coverage) * self.opacity,
+                pixel[2].clamp(0.0, coverage) * self.opacity,
             ]);
             let start = (self.left + column as i64) as usize * 3;
             for channel in 0..3 {

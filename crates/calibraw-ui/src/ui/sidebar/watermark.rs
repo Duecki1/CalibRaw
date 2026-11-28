@@ -1,10 +1,10 @@
-//! The Export panel's watermark card: the switch, the image and where the
-//! watermark sits. The preview shows it while the panel is open
+//! The Export panel's watermark card: the switch, the image, where the
+//! watermark sits and how opaque it is. The preview shows it while the panel is open
 //! (`ui::preview::tools::watermark`).
 
 use crate::app::{WatermarkAction, WatermarkView};
 use crate::i18n::tr;
-use crate::pipeline::{WatermarkAnchor, WatermarkPlacement};
+use crate::pipeline::{WatermarkAnchor, WatermarkOpacity, WatermarkPlacement};
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
 use eframe::egui::{self, Ui};
 use egui_phosphor::regular;
@@ -64,6 +64,17 @@ pub(super) fn watermark_card(ui: &mut Ui, view: WatermarkView) -> Option<Waterma
         let edited = WatermarkPlacement::new(anchor, margin, size);
         if edited != placement {
             action = Some(WatermarkAction::Place(edited));
+        }
+
+        let mut opacity = view.opacity.percent();
+        AdjustmentSlider::new(tr("Opacity (%)"), &mut opacity, WatermarkOpacity::RANGE)
+            .decimals(0)
+            .step(1.0)
+            .reset_to(WatermarkOpacity::DEFAULT)
+            .show(ui);
+        let edited = WatermarkOpacity::new(opacity);
+        if edited != view.opacity {
+            action = Some(WatermarkAction::SetOpacity(edited));
         }
     });
     action
