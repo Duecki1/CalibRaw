@@ -314,6 +314,7 @@ impl CalibRawApp {
         self.develop.image_status = tr_fmt("Loading {label}…", &[("label", &label)]);
         self.preview.original_exposure = initial_exposure;
         self.preview.original_requested = false;
+        self.preview.original_toggled = false;
         self.preview.original_rendered_state = None;
         self.clear_android_original_hold();
         self.develop.exposure = initial_exposure;

@@ -21,7 +21,7 @@ pub(super) use generated::generated_card;
 pub(crate) use instances::InstanceSelection;
 pub(crate) use lens_blur::focus_range_adjusting;
 pub(super) use picker::{
-    add_effect_button, add_effect_controls, effect_picker_popup, EffectPick, PhotoTiles,
+    add_effect_button, add_effect_controls, effect_picker_menu, EffectPick, PhotoTiles,
 };
 
 use super::{egui, MaskEffect, Ui};

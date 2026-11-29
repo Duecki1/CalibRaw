@@ -98,7 +98,7 @@ pub(in crate::ui::sidebar) fn add_effect_controls(
     featured_added.or(picked)
 }
 
-/// A full-width Add effect button that opens [`effect_picker_popup`].
+/// A full-width Add effect button that opens [`effect_picker_menu`].
 /// Disabled once `components` is full. Returns what was picked.
 pub(in crate::ui::sidebar) fn add_effect_button(
     ui: &mut Ui,
@@ -118,23 +118,25 @@ pub(in crate::ui::sidebar) fn add_effect_button(
             "At most {max} effects can be added",
             &[("max", &MAX_EFFECT_COMPONENTS)],
         ));
-    effect_picker_popup(&response, components, photo_tiles)
+    effect_picker_menu(&response, components, photo_tiles, tr("Add effect"))
 }
 
-/// Opens [`effect_picker`] when `button` is clicked, as wide as the button
-/// and at least [`PICKER_MIN_WIDTH`], on the side of the button with more
-/// room. Returns what was picked.
-pub(in crate::ui::sidebar) fn effect_picker_popup(
+/// Opens [`effect_picker`] when `button` is clicked: a popup as wide as the
+/// button and at least [`PICKER_MIN_WIDTH`], on the side of the button with
+/// more room, or on touch layouts a sheet titled `title`. Returns what was
+/// picked.
+pub(in crate::ui::sidebar) fn effect_picker_menu(
     button: &egui::Response,
     components: &[EffectComponent],
     photo_tiles: PhotoTiles,
+    title: &str,
 ) -> Option<EffectPick> {
-    moduwu_design::picker_popup(
-        button,
+    moduwu_design::Picker::new(
         PICKER_MIN_WIDTH,
         moduwu_design::PickerPlacement::BelowOrAbove,
-        |ui| effect_picker(ui, components, photo_tiles),
     )
+    .title(title)
+    .show_menu(button, |ui| effect_picker(ui, components, photo_tiles))
 }
 
 /// One tile of the picker.

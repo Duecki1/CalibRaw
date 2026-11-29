@@ -112,6 +112,10 @@ enum Setup {
     /// A folder of generated photos open in the library, with the filmstrip
     /// open on one of them. Folders are a desktop library feature.
     PopulatedLibrary,
+    /// Phones: the top bar's ⋯ menu tapped open.
+    PortraitMenu,
+    /// Phones: Compare tapped on, showing the original.
+    CompareOn,
 }
 
 struct Case {
@@ -134,7 +138,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 16] = [
+const CASES: [Case; 18] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -169,6 +173,16 @@ const CASES: [Case; 16] = [
         ..case("masks-vertical", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::PortraitMenu,
+        ..case("portrait-menu", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        document: Document::VerticalEdited,
+        setup: Setup::CompareOn,
+        ..case("compare", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
         setup: Setup::PopulatedLibrary,
         ..case(
             "library-populated",
@@ -185,7 +199,11 @@ const CASES: [Case; 16] = [
 
 impl Case {
     fn applies(&self, caps: PlatformCaps) -> bool {
-        self.setup != Setup::PopulatedLibrary || caps.has_folders()
+        match self.setup {
+            Setup::PopulatedLibrary => caps.has_folders(),
+            Setup::PortraitMenu | Setup::CompareOn => caps.is_mobile(),
+            Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
+        }
     }
 }
 
@@ -448,7 +466,18 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 let image_id = open.map(|(_, image_id)| image_id).unwrap();
                 app.ui.active_tab = case.tab;
-                app.ui.sidebar_tab = case.sidebar;
+                // Docked Develop shows Info in a popover from the top bar.
+                let docked = crate::ui::layout::DevelopArrangement::of(
+                    caps,
+                    egui::vec2(size[0] as f32, size[1] as f32),
+                ) == crate::ui::layout::DevelopArrangement::Docked;
+                let info_popover = docked && case.sidebar == SidebarTab::Info;
+                app.ui.sidebar_tab = if info_popover {
+                    SidebarTab::Adjustments
+                } else {
+                    case.sidebar
+                };
+                app.develop_ui.info_open = info_popover;
                 app.presets = PresetState::load(Some(if case.setup == Setup::PresetsEmpty {
                     empty_presets.clone()
                 } else {
@@ -501,10 +530,30 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             &mut run_frame,
                         );
                     }
-                    Setup::None | Setup::PresetsEmpty => {}
+                    Setup::CompareOn => app.toggle_original_preview(),
+                    Setup::None | Setup::PresetsEmpty | Setup::PortraitMenu => {}
                 }
+                // A sheet opened by the tap styles its buttons from their
+                // state the frame before, its sizing pass: it settles in two
+                // more frames.
+                let settle_frames = match case.setup {
+                    Setup::PortraitMenu => SETTLE_FRAMES + 2,
+                    _ => SETTLE_FRAMES,
+                };
                 let mut final_output = None;
-                for _ in 0..SETTLE_FRAMES {
+                for settle_frame in 0..settle_frames {
+                    // The ⋯ button ends the Portrait top bar, inside its
+                    // margin; it has settled after two frames. The pointer
+                    // then leaves, so nothing shows as hovered.
+                    let events = match (case.setup, settle_frame) {
+                        (Setup::PortraitMenu, 2) => {
+                            let top_bar =
+                                moduwu_design::Metrics::of(&context).toolbar_height + 12.0;
+                            tap(egui::pos2(size[0] as f32 - 24.0, top_bar * 0.5))
+                        }
+                        (Setup::PortraitMenu, 3) => vec![egui::Event::PointerGone],
+                        _ => Vec::new(),
+                    };
                     let mut output = context.run_ui(
                         egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(
@@ -512,6 +561,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 egui::vec2(size[0] as f32, size[1] as f32),
                             )),
                             time: Some(frame_number as f64 / 10.0),
+                            events,
                             ..Default::default()
                         },
                         |ui| eframe::App::ui(&mut app, ui, &mut frame),
@@ -530,6 +580,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     }
                 }
                 let mut output = final_output.unwrap();
+                // The next case starts without the menu or the original.
+                moduwu_design::dismiss_menu_sheet(&context);
+                app.hide_original_preview();
                 let jobs = context.tessellate(output.shapes, context.pixels_per_point());
                 if case.tab == AppTab::Develop {
                     assert!(
@@ -555,6 +608,21 @@ fn capture_review(root: &Path, output_dir: &Path) {
         }
     }
     assert_eq!(count, filenames.len());
+}
+
+/// The events of a tap at `position`.
+fn tap(position: egui::Pos2) -> Vec<egui::Event> {
+    let button = |pressed| egui::Event::PointerButton {
+        pos: position,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    vec![
+        egui::Event::PointerMoved(position),
+        button(true),
+        button(false),
+    ]
 }
 
 /// Opens `document` in `app` with its edits and a fresh history, and returns

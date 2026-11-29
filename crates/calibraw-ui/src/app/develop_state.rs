@@ -72,15 +72,15 @@ pub(crate) enum SidebarTab {
 }
 
 impl SidebarTab {
-    /// Tabs in navigation order.
-    pub(crate) const ALL: [Self; 7] = [
+    /// The editing tools of the tool rail and Portrait's navigation. Export
+    /// opens from the top bar, and Info from the docked top bar's capture
+    /// summary or Portrait's ⋯ menu.
+    pub(crate) const EDITING_TOOLS: [Self; 5] = [
         Self::Adjustments,
         Self::Presets,
         Self::Crop,
         Self::Masks,
         Self::Inpainting,
-        Self::Export,
-        Self::Info,
     ];
 
     /// The sidebar header title.
@@ -558,6 +558,8 @@ pub(crate) struct DevelopUiState {
     /// Whether the Develop tool surface is shown. Selecting the active sidebar
     /// tab again toggles it; selecting another tab opens it.
     pub(crate) sidebar_open: bool,
+    /// Whether the Info popover of the docked top bar is open.
+    pub(crate) info_open: bool,
     pub(crate) crop_constraint_reference: Option<[f32; 4]>,
     pub(crate) crop_drag: Option<CropDragState>,
     pub(crate) crop_tool: CropTool,

@@ -155,23 +155,6 @@ fn selection_summary(selection: EditSelection) -> String {
 /// The Presets tab's action for the sidebar header, next to the histogram
 /// toggle, like the reset buttons of the other tabs. Creating presets and
 /// groups happens in the list itself.
-pub(crate) fn show_header_actions(ui: &mut Ui, app: &mut CalibRawApp) {
-    if ui
-        .add_enabled_ui(app.presets.is_available(), |ui| {
-            moduwu_design::ghost_icon_button(
-                ui,
-                egui_phosphor::regular::DOWNLOAD_SIMPLE,
-                moduwu_design::toolbar_icon_size(),
-                tr("Import presets"),
-            )
-        })
-        .inner
-        .clicked()
-    {
-        app.choose_preset_files_to_import();
-    }
-}
-
 pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     let list = PresetList::from_app(app);
     let mut action = None;

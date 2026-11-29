@@ -472,7 +472,7 @@ impl eframe::App for CalibRawApp {
         } else {
             egui::CentralPanel::default().frame(moduwu_design::workspace_frame(ui))
         };
-        let _central = central_panel.show(ui, |ui| match self.ui.active_tab {
+        let central = central_panel.show(ui, |ui| match self.ui.active_tab {
             AppTab::Library => Library::show(ui, self, frame),
             AppTab::Develop if overlay_develop => {
                 crate::ui::develop_viewport::show(ui, self, frame)
@@ -497,6 +497,9 @@ impl eframe::App for CalibRawApp {
                     .show(ui, |ui| Settings::show(ui, self, layout));
             }
         });
+        if self.ui.active_tab == AppTab::Develop && !overlay_develop {
+            Develop::show_filmstrip_toggle(ui.ctx(), self, central.response.rect);
+        }
         self.sync_ai_runtime();
         self.sync_discord_presence();
 

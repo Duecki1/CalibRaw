@@ -22,7 +22,6 @@ impl CalibRawApp {
         revision: Option<u64>,
         detail: impl AsRef<str>,
     ) {
-        self.persistence.sidecar_save_feedback_until = None;
         if let Some(revision) = revision {
             self.persistence.sidecar_failed_revision = Some(revision);
         }

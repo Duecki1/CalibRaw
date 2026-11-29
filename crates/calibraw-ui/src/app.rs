@@ -181,14 +181,22 @@ impl CalibRawApp {
         self.develop.loaded_raw.is_some() && self.ui.active_tab == AppTab::Develop
     }
 
+    /// Opens Settings, or returns from it to the tab it was opened from.
+    pub(crate) fn toggle_settings(&mut self) {
+        if self.ui.active_tab == AppTab::Settings {
+            self.activate_tab(self.ui.tab_before_settings);
+        } else {
+            self.activate_tab(AppTab::Settings);
+        }
+    }
+
     pub(crate) fn activate_tab(&mut self, tab: AppTab) {
         if self.ui.active_tab == tab {
             return;
         }
         if self.ui.active_tab == AppTab::Develop && tab != AppTab::Develop {
             self.pause_raw_edit_timer();
-            self.set_original_preview_requested(false);
-            self.clear_android_original_hold();
+            self.hide_original_preview();
             self.platform.release_free_memory();
         }
         if self.ui.active_tab == AppTab::Settings {
@@ -202,6 +210,7 @@ impl CalibRawApp {
             }
         }
         if tab == AppTab::Settings {
+            self.ui.tab_before_settings = self.ui.active_tab;
             self.ui.thumbnail_cache_size = None;
             self.ui.thumbnail_cache_size_receiver = None;
         }
@@ -364,5 +373,6 @@ use lifecycle::{
 };
 pub(crate) use lifecycle::{CameraProfileChoice, ProfileReload};
 use sidecar_persistence::sidecar_interaction_active;
+pub(crate) use sidecar_persistence::SaveStatus;
 
 pub(crate) mod preview_visibility;

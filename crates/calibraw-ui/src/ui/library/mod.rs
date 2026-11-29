@@ -44,7 +44,8 @@ mod view;
 use hover::thumbnail_hover_overlay;
 pub(crate) use review::{
     current_document_id, current_photo_asset, paint_review_badge, show_current_photo_review,
-    show_review_feedback, take_review_key, ReviewChange, ReviewFeedback,
+    show_current_photo_review_row, show_review_feedback, take_review_key, ReviewChange,
+    ReviewFeedback,
 };
 pub(crate) use state::ReviewSave;
 

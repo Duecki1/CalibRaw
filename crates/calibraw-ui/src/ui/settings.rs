@@ -609,9 +609,9 @@ impl Settings {
             crate::appearance::UiDensity::ALL.map(|option| (option, option.label()));
         moduwu_design::form_row_with_help(
             ui,
-            tr("Interface density"),
+            tr("Layout"),
             220.0,
-            tr("Compact tightens the spacing of panels, cards, and sliders so more controls fit on screen. Buttons and switches keep their size."),
+            tr("Modern labels the editing tools and gives each slider two lines. Compact fits more controls on screen with one-line sliders and an icon-only tool rail. Buttons and switches keep their size."),
             |ui, width| moduwu_design::segmented_control(ui, &mut density, &density_options, width),
         );
         if density != app.preferences.ui_density {

@@ -566,7 +566,11 @@ pub(crate) struct PreviewState {
     pub(crate) rebuild_receiver: Option<mpsc::Receiver<PreviewRebuildEvent>>,
     pub(crate) detail_rebuild: Option<DetailRebuild>,
     pub(crate) original_exposure: ExposureParams,
+    /// The original shows: Compare is on or a touch hold shows it
+    /// (`refresh_original_preview`).
     pub(crate) original_requested: bool,
+    /// Compare is on.
+    pub(crate) original_toggled: bool,
     pub(crate) original_rendered_state: Option<(bool, u64)>,
     pub(crate) original_hold: Option<AndroidOriginalHold>,
     pub(crate) pending_stage: Option<ProcessingStage>,

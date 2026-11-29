@@ -86,7 +86,6 @@ pub(crate) struct PersistenceState {
     pub(crate) sidecar_pending: VecDeque<SidecarSaveRequest>,
     pub(crate) sidecar_in_flight: Option<SidecarSaveJob>,
     pub(crate) sidecar_receiver: Option<mpsc::Receiver<SidecarSaveEvent>>,
-    pub(crate) sidecar_save_feedback_until: Option<Instant>,
     pub(crate) sidecar_save_error_dialog: Option<String>,
     pub(crate) sidecar_recovery: Option<SidecarSaveRequest>,
     /// The open document's generation when a failed save of its changed

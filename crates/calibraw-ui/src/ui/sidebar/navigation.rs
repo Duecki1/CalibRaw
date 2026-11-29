@@ -8,31 +8,6 @@ use crate::ui::components::preview_list::{preview_combo, PreviewListItem};
 
 mod mobile;
 
-const COMPACT_PRIMARY_PANEL_HEIGHT: f32 = 52.0;
-const COMPACT_PRIMARY_TAB_HEIGHT: f32 = 48.0;
-const COMPACT_CONTEXT_PANEL_HEIGHT: f32 = 48.0;
-const COMPACT_CONTEXT_TAB_HEIGHT: f32 = 44.0;
-
-pub(super) fn mobile_tab_text_geometry(height: f32) -> (f32, f32, f32, f32) {
-    let icon_size = (height * 0.38).clamp(19.0, 23.0);
-    let label_size = if height > 54.0 { 10.5 } else { 9.5 };
-    let gap = if height > 54.0 { 4.0 } else { 3.0 };
-    let stack_height = icon_size + gap + label_size;
-    let stack_top = (height - stack_height) * 0.5;
-    let icon_center = stack_top + icon_size * 0.5;
-    let label_center = stack_top + icon_size + gap + label_size * 0.5;
-    (icon_size, label_size, icon_center, label_center)
-}
-
-pub(super) fn mobile_tab_icon_geometry(height: f32, show_label: bool) -> (f32, f32) {
-    if show_label {
-        let (icon_size, _, icon_center, _) = mobile_tab_text_geometry(height);
-        (icon_size, icon_center)
-    } else {
-        ((height * 0.5).clamp(21.0, 25.0), height * 0.5)
-    }
-}
-
 impl Sidebar {
     pub(crate) fn show(
         ui: &mut Ui,
@@ -65,7 +40,12 @@ impl Sidebar {
         ui.spacing_mut().item_spacing = egui::vec2(moduwu_design::SPACE_SM, vertical_spacing);
 
         if layout == ScreenLayout::Vertical {
-            Self::show_vertical_mobile_shell(ui, app, frame);
+            // Portrait's bars are drawn below the sheet
+            // ([`Self::show_portrait_bars`]), the histogram over the photo or
+            // atop the sheet's controls.
+            let histogram_in_scroll =
+                app.develop_ui.histogram_open && !app.develop_ui.histogram_overlay;
+            Self::show_sidebar_content(ui, app, layout, frame, histogram_in_scroll);
             return;
         }
 
@@ -91,7 +71,7 @@ impl Sidebar {
                             moduwu_design::toolbar_icon_size(),
                             tr("More actions"),
                         );
-                        moduwu_design::dropdown_menu(&menu, |ui| Self::panel_actions(ui, app));
+                        moduwu_design::dropdown_menu(&menu, |ui| Self::show_panel_actions(ui, app));
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add(
@@ -110,7 +90,7 @@ impl Sidebar {
     }
 
     /// Whether the panel's ⋯ menu has anything to hold.
-    fn panel_has_actions(app: &CalibRawApp) -> bool {
+    pub(crate) fn panel_has_actions(app: &CalibRawApp) -> bool {
         match app.ui.sidebar_tab {
             SidebarTab::Adjustments
             | SidebarTab::Crop
@@ -121,21 +101,39 @@ impl Sidebar {
         }
     }
 
-    /// The contents of the panel's ⋯ menu: the panel's reset or clear, its
-    /// import, and in Edit and Masks whether the histogram shows.
-    fn panel_actions(ui: &mut Ui, app: &mut CalibRawApp) {
-        let item = |ui: &mut Ui, enabled: bool, label: &str| {
-            ui.add_enabled(enabled, moduwu_design::MenuItem::new(label))
-                .clicked()
+    /// The current panel's actions: its reset or clear, its import, and in
+    /// Edit and Masks whether the histogram shows. The panel's ⋯ menu holds
+    /// them, and in Portrait the top bar's. An action closes the menu.
+    pub(crate) fn show_panel_actions(ui: &mut Ui, app: &mut CalibRawApp) {
+        use egui_phosphor::regular as icons;
+        // The icons show where the menu is a sheet.
+        let item = |ui: &mut Ui, enabled: bool, icon: &'static str, label: &str| {
+            let clicked = ui
+                .add_enabled(enabled, moduwu_design::MenuItem::new(label).icon(icon))
+                .clicked();
+            if clicked {
+                ui.close();
+            }
+            clicked
         };
         match app.ui.sidebar_tab {
             SidebarTab::Adjustments => {
-                if item(ui, true, tr("Reset all develop adjustments")) {
+                if item(
+                    ui,
+                    true,
+                    icons::ARROW_COUNTER_CLOCKWISE,
+                    tr("Reset all develop adjustments"),
+                ) {
                     app.reset_develop_adjustments();
                 }
             }
             SidebarTab::Crop => {
-                if item(ui, true, tr("Reset crop and geometry")) {
+                if item(
+                    ui,
+                    true,
+                    icons::ARROW_COUNTER_CLOCKWISE,
+                    tr("Reset crop and geometry"),
+                ) {
                     Self::reset_crop(app);
                 }
             }
@@ -157,6 +155,7 @@ impl Sidebar {
                 if item(
                     ui,
                     active_stroke_count != 0 && !app.inpaint_processing(),
+                    icons::TRASH,
                     &label,
                 ) {
                     app.clear_inpainting_tool();
@@ -166,13 +165,19 @@ impl Sidebar {
                 if item(
                     ui,
                     true,
+                    icons::ARROW_COUNTER_CLOCKWISE,
                     tr("Reset all masks and clear the subject mask cache"),
                 ) {
                     app.reset_masks();
                 }
             }
             SidebarTab::Presets => {
-                if item(ui, app.presets.is_available(), tr("Import presets")) {
+                if item(
+                    ui,
+                    app.presets.is_available(),
+                    icons::DOWNLOAD_SIMPLE,
+                    tr("Import presets"),
+                ) {
                     app.choose_preset_files_to_import();
                 }
             }
@@ -180,15 +185,13 @@ impl Sidebar {
         }
         if Self::tab_shows_histogram(app.ui.sidebar_tab) {
             ui.separator();
-            let open = app.develop_ui.histogram_open;
-            if ui
-                .add(
-                    moduwu_design::MenuItem::new(tr("Show RGB + luminance histogram"))
-                        .selected(open),
-                )
-                .clicked()
+            if moduwu_design::menu_checkbox_item(
+                ui,
+                &mut app.develop_ui.histogram_open,
+                tr("Show RGB + luminance histogram"),
+            )
+            .changed()
             {
-                app.develop_ui.histogram_open = !open;
                 app.persist_performance_settings();
             }
         }
@@ -266,7 +269,7 @@ impl Sidebar {
                                         SidebarTab::Info => Self::show_info(ui, app),
                                     }
                                     if layout == ScreenLayout::Vertical {
-                                        Self::show_mobile_footer_actions(ui, app);
+                                        Self::show_mobile_footer_actions(ui);
                                     }
                                     ui.add_space(moduwu_design::SPACE_SM);
                                 },
@@ -291,99 +294,34 @@ impl Sidebar {
         });
     }
 
-    /// The tool rail of the docked Develop layout, on desktop and tablets.
-    /// The filmstrip is desktop-only, and so is its toggle.
+    /// The tool rail of the docked Develop layout, on desktop and tablets:
+    /// the editing tools ([`SidebarTab::EDITING_TOOLS`]). Comfortable density
+    /// labels them unless the navigation labels are switched off; the compact
+    /// rail shows icons, named by their tooltips.
     pub(crate) fn show_docked_tool_rail(ui: &mut Ui, app: &mut CalibRawApp) {
-        use crate::ui::icons::{icon_toggle_button, UiIcon};
-
         ui.set_min_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = moduwu_design::SPACE_XS;
-        let show_labels = app.preferences.show_develop_navigation_labels;
-        let icon_size = moduwu_design::tool_rail_icon_size(ui);
-        let end_space = if moduwu_design::Metrics::of(ui.ctx()).density.is_compact() {
-            2.0
-        } else {
-            5.0
-        };
-        ui.vertical_centered(|ui| {
-            ui.add_space(end_space);
-            for tab in SidebarTab::ALL {
-                let selected = app.ui.sidebar_tab == tab;
-                let clicked = ui
-                    .scope(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        let mut clicked = moduwu_design::ghost_icon_toggle_button(
-                            ui,
-                            tab.glyph(),
-                            selected,
-                            icon_size,
-                            tab.tooltip(),
-                        )
-                        .clicked();
-                        if show_labels {
-                            let color = if selected {
-                                ui.visuals().text_color()
-                            } else {
-                                ui.visuals().weak_text_color()
-                            };
-                            clicked |= ui
-                                .add(
-                                    egui::Label::new(
-                                        egui::RichText::new(tab.short_label())
-                                            .size(10.0)
-                                            .color(color),
-                                    )
-                                    .selectable(false)
-                                    .sense(egui::Sense::click()),
-                                )
-                                .clicked();
-                        }
-                        clicked
-                    })
-                    .inner;
-                if clicked {
-                    app.dispatch_action(AppAction::SelectSidebarTab(tab));
-                }
-            }
-        });
-
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-            ui.add_space(end_space);
-
-            let filmstrip_tooltip = if app.develop_ui.filmstrip_open {
-                tr("Hide filmstrip")
-            } else {
-                tr("Show filmstrip")
-            };
-            if icon_toggle_button(
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let compact = moduwu_design::Metrics::of(ui.ctx()).density.is_compact();
+        let show_labels = !compact && app.preferences.show_develop_navigation_labels;
+        ui.add_space(4.0);
+        for tab in SidebarTab::EDITING_TOOLS {
+            let label = show_labels.then(|| tab.short_label());
+            let response = moduwu_design::rail_item(
                 ui,
-                UiIcon::Filmstrip,
-                app.develop_ui.filmstrip_open,
-                icon_size,
-                filmstrip_tooltip,
-            )
-            .clicked()
-            {
-                app.set_develop_filmstrip_open(!app.develop_ui.filmstrip_open);
-            }
-
-            let sidebar_tooltip = if app.develop_ui.sidebar_open {
-                tr("Hide editing sidebar")
+                tab.glyph(),
+                label,
+                tab.short_label(),
+                app.ui.sidebar_tab == tab,
+            );
+            let response = if label.is_some() {
+                response.on_hover_text(tab.tooltip())
             } else {
-                tr("Show editing sidebar")
+                response
             };
-            if icon_toggle_button(
-                ui,
-                UiIcon::Sidebar,
-                app.develop_ui.sidebar_open,
-                icon_size,
-                sidebar_tooltip,
-            )
-            .clicked()
-            {
-                app.develop_ui.sidebar_open = !app.develop_ui.sidebar_open;
+            if response.clicked() {
+                app.dispatch_action(AppAction::SelectSidebarTab(tab));
             }
-        });
+        }
     }
 
     fn show_adjustments(

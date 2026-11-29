@@ -348,17 +348,21 @@ canvases, mask cards, and colour controls in their existing components.
 
 - Use secondary/primary action buttons for forms, settings and dialog footers.
 - Open menus with `moduwu_design::context_menu`, `dropdown_menu` or
-  `overflow_menu`: popups on desktop, bottom sheets on Android, where a context
-  menu opens on a long press. Add actions as `MenuItem`s with the icon the
+  `overflow_menu`: popups on desktop, bottom sheets on touch layouts, where a
+  context menu opens on a long press. Pickers (`moduwu_design::Picker::show_menu`)
+  and the `combo_box` dropdowns open the same way, so nothing opens as a popup
+  on Android. Add actions as `MenuItem`s with the icon the
   sheet shows, `MenuItem::destructive` for actions such as Delete,
   `menu_checkbox_item` for on/off options and `submenu` for nested menus,
-  which become pages in the sheet. A menu opened on something the finger
-  covers, such as a photo, starts with a `menu_title`; one whose options leave
-  it open, such as Sort & filter, starts with `menu_title_with_close`. A
+  which become pages in the sheet. Name a sheet with `menu_title` (or
+  `menu_title_with_close` where no option closes the menu): it shows in a fixed
+  header with a close button while the rows scroll, and a popup leaves it out.
+  A menu opened on something the finger covers, such as a photo, needs one. A
   setting with several values is a `submenu` row showing its
-  `MenuItem::value`, listing the values as `MenuItem::selected` rows. Preserve
-  each menu's explicit `ui.close()` behavior. The grid, the filmstrip and the selection
-  bar share one photo menu, `photo_actions_menu`.
+  `MenuItem::value`, listing the values as `MenuItem::selected` rows. A row
+  that acts calls `ui.close()`, which closes a sheet as it does a popup. The
+  grid, the filmstrip and the selection bar share one photo menu,
+  `photo_actions_menu`.
 - Icon actions in toolbars, panel and card headers and tool rows use
   `ghost_icon_button` and `ghost_icon_toggle_button`, which show a frame only on
   hover, focus or selection; wrap them in `add_enabled_ui` to disable them.
@@ -414,7 +418,11 @@ canvases, mask cards, and colour controls in their existing components.
   navigation, with Add pinned beside the scrolling tabs. Float the mask strip
   at the bottom of the exposed photo. Other tools keep their selectors at the
   top of the sheet. Sideways phones keep context choices at the top of the
-  side sheet. Keep drawing controls inside `Sidebar::photo_overlay_region`.
+  side sheet. Keep drawing controls inside `Sidebar::photo_overlay_region`,
+  which leaves out the floating histogram and Compare. The top bar holds Back,
+  Undo, Redo, Export and ⋯; actions without a place of their own (Info, rating,
+  zoom, the tool's resets, save status, Settings) go in the ⋯ menu, not in
+  the sheet or a bar.
 - Keep serialized preference names stable when changing UI labels or helpers.
   Use the same tool name in the rail, panel title, menus and tips. Apply the
   names in section 8 of the UI rework plan as they are approved.

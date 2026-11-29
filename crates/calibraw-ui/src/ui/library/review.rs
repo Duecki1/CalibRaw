@@ -650,6 +650,19 @@ pub(crate) fn show_current_photo_review(ui: &mut Ui, app: &mut CalibRawApp, comp
     true
 }
 
+/// The open photo's rating and flag editor as a menu row; nothing while no
+/// photo is open.
+pub(crate) fn show_current_photo_review_row(ui: &mut Ui, app: &mut CalibRawApp) {
+    if current_document_id(app).is_none() {
+        return;
+    }
+    if let Some(change) = menu_review_row(ui, "develop-photo-review-menu", app.develop.review) {
+        if let Some(asset) = current_photo_asset(app) {
+            app.review_photos(vec![asset], change);
+        }
+    }
+}
+
 /// The library identity of the photo open in Develop.
 pub(crate) fn current_document_id(app: &CalibRawApp) -> Option<LibraryAssetId> {
     match app.persistence.sidecar_target.as_ref() {

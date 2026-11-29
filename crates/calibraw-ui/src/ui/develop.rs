@@ -93,6 +93,44 @@ impl Develop {
         }
     }
 
+    /// Shows or hides the filmstrip: a neutral toggle at the bottom right of
+    /// the photo `canvas`, on the filmstrip's edge whether it is open or not.
+    pub(crate) fn show_filmstrip_toggle(
+        ctx: &egui::Context,
+        app: &mut CalibRawApp,
+        canvas: egui::Rect,
+    ) {
+        let size = moduwu_design::toolbar_icon_size();
+        let margin = moduwu_design::SPACE_SM;
+        let origin = canvas.right_bottom() - size - egui::vec2(margin, margin);
+        let open = app.develop_ui.filmstrip_open;
+        egui::Area::new(egui::Id::new("develop-filmstrip-toggle"))
+            .order(egui::Order::Middle)
+            .fixed_pos(origin)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(ui.visuals().panel_fill)
+                    .corner_radius(moduwu_design::Metrics::of(ui.ctx()).control_radius())
+                    .show(ui, |ui| {
+                        if moduwu_design::neutral_icon_toggle_button(
+                            ui,
+                            crate::ui::icons::UiIcon::Filmstrip.glyph(),
+                            open,
+                            size,
+                            if open {
+                                tr("Hide filmstrip")
+                            } else {
+                                tr("Show filmstrip")
+                            },
+                        )
+                        .clicked()
+                        {
+                            app.set_develop_filmstrip_open(!open);
+                        }
+                    });
+            });
+    }
+
     pub(crate) fn show_filmstrip(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         app.library.poll(ui.ctx());
         sync_reference_texture(app, ui.ctx());

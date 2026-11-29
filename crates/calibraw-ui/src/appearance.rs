@@ -90,9 +90,10 @@ impl UiDensity {
         moduwu_design::Metrics::new(caps.is_mobile(), density)
     }
 
+    /// The layout's name in Settings: Comfortable is the Modern layout.
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Comfortable => tr("Comfortable"),
+            Self::Comfortable => tr("Modern"),
             Self::Compact => tr("Compact"),
         }
     }

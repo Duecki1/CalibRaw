@@ -11,7 +11,7 @@ pub(crate) enum UiIcon {
 }
 
 impl UiIcon {
-    fn glyph(self) -> &'static str {
+    pub(crate) fn glyph(self) -> &'static str {
         match self {
             Self::Sidebar => regular::SIDEBAR_SIMPLE,
             Self::Filmstrip => regular::IMAGE,

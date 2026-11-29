@@ -697,6 +697,13 @@ easier but is not required.
 - Filmstrip: active border and horizontal name on hover.
 - Settings shows Layout: Modern | Compact.
 
+As built: the Modern rail honours `show_develop_navigation_labels`, like
+Portrait. The zoom slider stays beside its Fit/100% menu. The filmstrip
+toggle floats at the canvas's bottom right corner, above the filmstrip, so it
+stays reachable when the filmstrip is closed. With the Export panel open,
+the top bar's Export takes a neutral selected style. Copy and Paste edits
+are still to come (Part 3).
+
 ### Part 5: Portrait shell
 
 Build the two bottom bars, sheet stops, Compare and the exposed photo region
@@ -705,6 +712,23 @@ Portrait menu, segmented controls in place of short drop-downs, and the
 compact control sizes. A sideways phone uses the side sheet. Keep the
 `show_develop_navigation_labels` preference and honor it in both bottom bars
 (section 12, decision 2).
+
+As built: the bottom bars sit below the sheet, which rests at a collapsed
+stop (handle and the tool's selector), a half stop (34% of the screen) and a
+tall stop that leaves the 160 pt photo; a drag settles at the stop its speed
+points to, and the bars and sheet rise above an on-screen keyboard. Both bars
+use Moduwu's `rail_item`. Info shows in the sheet from ⋯, which shows as
+selected meanwhile. ⋯ also holds the tool's actions from its panel menu, so
+the sheet's footer keeps only the shown section's reset, removal and switch.
+A tapped Compare stays on across a hold; the hold still shows the original
+only while held. The floating histogram opens its channel, clipping and
+placement menu when tapped, replacing the row of channel buttons. Moduwu
+menu sheets show their title in a fixed header with a close button, and
+`combo_box` dropdowns and the effect picker open as sheets on touch. The
+alignment (four options) and colour space (five) drop-downs exceed the
+three-option rule, so they open as sheets rather than segmented controls.
+Picker tile heights and the crop ratio row change with Parts 6 and 7, which
+redesign those controls; Compare moves above the mask strip in Part 6.
 
 ### Part 6: masks
 

@@ -126,6 +126,8 @@ pub(crate) struct UnsupportedFileDialog {
 
 pub(crate) struct UiState {
     pub(crate) active_tab: AppTab,
+    /// The tab Settings returns to when its button is pressed again.
+    pub(crate) tab_before_settings: AppTab,
     pub(crate) sidebar_tab: SidebarTab,
     pub(crate) status: String,
     pub(crate) adaptive_preview_backdrop: egui::Color32,

@@ -93,16 +93,14 @@ impl MaskCardSize {
 }
 
 impl Sidebar {
-    /// Width of the docked Develop tool rail: its buttons and 10 points
-    /// either side (60 at comfortable density, 52 at compact on desktop).
+    /// Width of the docked Develop tool rail ([`moduwu_design::tool_rail_width`]).
     pub(crate) fn docked_tool_rail_width(ctx: &egui::Context) -> f32 {
-        moduwu_design::Metrics::of(ctx).tool_rail_icon_edge + 20.0
+        moduwu_design::tool_rail_width(moduwu_design::Metrics::of(ctx))
     }
     pub(crate) const ANDROID_LANDSCAPE_TOOL_RAIL_WIDTH: f32 = 72.0;
     const MASK_THUMBNAIL_EDGE: u32 = 64;
     pub(crate) const VERTICAL_MASK_STRIP_HEIGHT: f32 = 92.0;
     pub(crate) const HORIZONTAL_MASK_STRIP_WIDTH: f32 = 92.0;
-    const CONTEXT_TAB_WIDTH: f32 = 64.0;
 }
 
 mod ai_update;

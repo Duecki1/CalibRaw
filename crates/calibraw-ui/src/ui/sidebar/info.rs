@@ -5,7 +5,7 @@ use crate::ui::capture_format::{
 };
 
 impl Sidebar {
-    pub(super) fn show_info(ui: &mut Ui, app: &CalibRawApp) {
+    pub(crate) fn show_info(ui: &mut Ui, app: &CalibRawApp) {
         let Some(raw) = app
             .develop
             .original_raw
@@ -180,6 +180,16 @@ fn source_format_description(
         format!("{extension} · linear RAW")
     } else {
         format!("{extension} · camera RAW")
+    }
+}
+
+impl Sidebar {
+    /// The open photo's file name, as Info shows it.
+    pub(crate) fn open_photo_name(app: &CalibRawApp) -> String {
+        display_file_name(
+            app.develop.current_label.as_deref(),
+            app.develop.current_path.as_deref(),
+        )
     }
 }
 

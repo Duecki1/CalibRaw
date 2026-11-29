@@ -118,6 +118,27 @@ pub(crate) fn exposed_canvas(ctx: &egui::Context) -> Option<Rect> {
     ctx.data(|data| data.get_temp(exposed_canvas_id()))
 }
 
+fn photo_control_id() -> egui::Id {
+    egui::Id::new("develop-photo-control")
+}
+
+/// Records the control the overlay layout puts over the bottom of the
+/// exposed canvas this frame (Compare), or that it shows none.
+pub(crate) fn remember_photo_control(ctx: &egui::Context, rect: Option<Rect>) {
+    ctx.data_mut(|data| {
+        if let Some(rect) = rect {
+            data.insert_temp(photo_control_id(), rect);
+        } else {
+            data.remove::<Rect>(photo_control_id());
+        }
+    });
+}
+
+/// The control over the bottom of the exposed canvas, as last placed.
+pub(crate) fn photo_control(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data(|data| data.get_temp(photo_control_id()))
+}
+
 /// Where the image sits on screen this frame, shared by the preview tools.
 #[derive(Clone, Copy)]
 pub(super) struct PreviewLayout {
