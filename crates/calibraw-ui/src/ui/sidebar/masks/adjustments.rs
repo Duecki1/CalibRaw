@@ -38,6 +38,7 @@ impl<'a> LocalAdjustmentTabs<'a> {
 /// ([`crate::pipeline::Treatment::Monochrome`]), which leaves its colour
 /// controls nothing to change and its Color Mixer card the mix.
 pub(super) struct LocalAdjustmentTarget<'a> {
+    mask_index: usize,
     pub(super) adjustments: &'a mut crate::pipeline::LocalAdjustments,
     pub(super) cards_off: &'a mut crate::pipeline::AdjustmentGroupSet,
     pub(super) effect_components: &'a [crate::pipeline::EffectComponent],
@@ -47,8 +48,9 @@ pub(super) struct LocalAdjustmentTarget<'a> {
 impl<'a> LocalAdjustmentTarget<'a> {
     /// `mask` of a photo that renders black and white when `monochrome`
     /// ([`crate::pipeline::ExposureParams::renders_monochrome`]).
-    pub(super) fn of(mask: &'a mut LocalMask, monochrome: bool) -> Self {
+    pub(super) fn of(mask_index: usize, mask: &'a mut LocalMask, monochrome: bool) -> Self {
         Self {
+            mask_index,
             adjustments: &mut mask.adjustments,
             cards_off: &mut mask.cards_off,
             effect_components: &mask.effect_components,
@@ -106,6 +108,7 @@ impl Sidebar {
             MaskSection::Properties => return LocalAdjustmentResponse::default(),
         };
         let LocalAdjustmentTarget {
+            mask_index,
             adjustments,
             cards_off,
             effect_components,
@@ -121,17 +124,20 @@ impl Sidebar {
         };
         let action =
             Self::adjustment_card_named(ui, title, name, default_open, foldable, on, |ui| {
-                if section == MaskSection::Effects {
-                    response = Self::show_local_mask_effects(ui, adjustments, effect_components);
-                } else {
-                    response.changed = Self::show_local_mask_adjustment_section(
-                        ui,
-                        adjustments,
-                        section,
-                        monochrome,
-                        tabs,
-                    );
-                }
+                ui.push_id(mask_index, |ui| {
+                    if section == MaskSection::Effects {
+                        response =
+                            Self::show_local_mask_effects(ui, adjustments, effect_components);
+                    } else {
+                        response.changed = Self::show_local_mask_adjustment_section(
+                            ui,
+                            adjustments,
+                            section,
+                            monochrome,
+                            tabs,
+                        );
+                    }
+                });
             });
         match action {
             super::super::adjustment_cards::CardAction::None => {}
@@ -191,42 +197,12 @@ impl Sidebar {
         use crate::pipeline::effect_params::adjustment as params;
 
         let mut changed = false;
-        changed |= gradient_float_param_slider(
-            ui,
-            &mut adjustment.exposure,
-            params::EXPOSURE,
-            SliderGradient::Brightness,
-        );
-        changed |= gradient_float_param_slider(
-            ui,
-            &mut adjustment.contrast,
-            params::CONTRAST,
-            SliderGradient::Brightness,
-        );
-        changed |= gradient_float_param_slider(
-            ui,
-            &mut adjustment.highlights,
-            params::HIGHLIGHTS,
-            SliderGradient::Brightness,
-        );
-        changed |= gradient_float_param_slider(
-            ui,
-            &mut adjustment.shadows,
-            params::SHADOWS,
-            SliderGradient::Brightness,
-        );
-        changed |= gradient_float_param_slider(
-            ui,
-            &mut adjustment.whites,
-            params::WHITES,
-            SliderGradient::Brightness,
-        );
-        changed |= gradient_float_param_slider(
-            ui,
-            &mut adjustment.blacks,
-            params::BLACKS,
-            SliderGradient::Brightness,
-        );
+        changed |= float_param_slider(ui, &mut adjustment.exposure, params::EXPOSURE);
+        changed |= float_param_slider(ui, &mut adjustment.contrast, params::CONTRAST);
+        changed |= float_param_slider(ui, &mut adjustment.highlights, params::HIGHLIGHTS);
+        changed |= float_param_slider(ui, &mut adjustment.shadows, params::SHADOWS);
+        changed |= float_param_slider(ui, &mut adjustment.whites, params::WHITES);
+        changed |= float_param_slider(ui, &mut adjustment.blacks, params::BLACKS);
         changed
     }
 
@@ -254,12 +230,7 @@ impl Sidebar {
         );
         ui.add_enabled_ui(!monochrome, |ui| {
             changed |= hue_adjustment_slider(ui, &mut adjustment.hue);
-            changed |= gradient_float_param_slider(
-                ui,
-                &mut adjustment.saturation,
-                params::SATURATION,
-                SliderGradient::Colorfulness,
-            );
+            changed |= float_param_slider(ui, &mut adjustment.saturation, params::SATURATION);
         });
         changed
     }
@@ -304,11 +275,10 @@ impl Sidebar {
         selected_tab: &mut ToneCurveTab,
         overlay: &mut bool,
     ) -> bool {
-        let brightness_changed = gradient_float_param_slider(
+        let brightness_changed = float_param_slider(
             ui,
             &mut adjustment.brightness,
             crate::pipeline::effect_params::adjustment::BRIGHTNESS,
-            SliderGradient::Brightness,
         );
         moduwu_design::section_separator(ui);
         let curve_changed = tone_curve_channel_editor(

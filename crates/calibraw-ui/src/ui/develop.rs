@@ -614,17 +614,20 @@ fn filmstrip_thumbnail(
         Sense::click(),
     );
     let painter = ui.painter_at(rect);
-    let card_radius = moduwu_design::CARD_RADIUS;
+    let card_radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
+    let photo_rect = if active { rect.shrink(5.0) } else { rect };
     let format_label = crate::ui::library::rendered_format_label(&item.asset.display_name);
 
     if let Some(texture) = item.texture.as_ref() {
         painter.add(
-            egui::epaint::RectShape::filled(rect, card_radius, Color32::WHITE)
-                .with_texture(texture.id(), cover_uv(item.thumbnail_size, rect.size())),
+            egui::epaint::RectShape::filled(photo_rect, card_radius, Color32::WHITE).with_texture(
+                texture.id(),
+                cover_uv(item.thumbnail_size, photo_rect.size()),
+            ),
         );
     } else {
-        painter.rect_filled(rect, card_radius, ui.visuals().extreme_bg_color);
-        crate::ui::components::loading_wave::paint_loading_wave(ui, rect, card_radius);
+        painter.rect_filled(photo_rect, card_radius, ui.visuals().extreme_bg_color);
+        crate::ui::components::loading_wave::paint_loading_wave(ui, photo_rect, card_radius);
         painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
@@ -632,6 +635,10 @@ fn filmstrip_thumbnail(
             FontId::proportional(11.0),
             ui.visuals().weak_text_color(),
         );
+    }
+
+    if !active && !response.hovered() {
+        painter.rect_filled(photo_rect, card_radius, Color32::from_black_alpha(76));
     }
 
     filmstrip_name_hover_overlay(ui, &response, rect, &item.asset.display_name);
@@ -657,7 +664,7 @@ fn filmstrip_thumbnail(
         painter.rect_stroke(
             rect,
             card_radius,
-            Stroke::new(2.0, ui.visuals().selection.bg_fill),
+            Stroke::new(3.0, moduwu_design::selection_outline(ui.visuals())),
             StrokeKind::Inside,
         );
     } else {

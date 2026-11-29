@@ -26,7 +26,7 @@ pub(super) fn watermark_card(ui: &mut Ui, view: WatermarkView) -> Option<Waterma
         };
         ui.horizontal(|ui| {
             // Fitted into a 2:1 box twice the control height.
-            let bounds = egui::vec2(4.0, 2.0) * moduwu_design::CONTROL_HEIGHT;
+            let bounds = egui::vec2(4.0, 2.0) * moduwu_design::Metrics::of(ui.ctx()).control_height;
             let image = egui::vec2(size[0].max(1) as f32, size[1].max(1) as f32);
             let fitted = image * (bounds.x / image.x).min(bounds.y / image.y);
             ui.add(egui::Image::new((texture, fitted)).alt_text(tr("Watermark image")));
@@ -83,7 +83,7 @@ pub(super) fn watermark_card(ui: &mut Ui, view: WatermarkView) -> Option<Waterma
 /// The nine anchors as a 3×3 grid of arrows pointing to their side or
 /// corner; returns the one clicked.
 fn anchor_grid(ui: &mut Ui, current: WatermarkAnchor) -> Option<WatermarkAnchor> {
-    let edge = egui::Vec2::splat(moduwu_design::CONTROL_HEIGHT);
+    let edge = egui::Vec2::splat(moduwu_design::Metrics::of(ui.ctx()).control_height);
     let enabled = ui.is_enabled();
     let mut chosen = None;
     for row in WatermarkAnchor::ALL.chunks_exact(3) {

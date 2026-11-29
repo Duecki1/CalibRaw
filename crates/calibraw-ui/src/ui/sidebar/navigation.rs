@@ -79,7 +79,7 @@ impl Sidebar {
         moduwu_design::card_header(ui, |ui| {
             let width = ui.available_width().max(1.0);
             ui.allocate_ui_with_layout(
-                egui::vec2(width, moduwu_design::TOOLBAR_HEIGHT),
+                egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).toolbar_height),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

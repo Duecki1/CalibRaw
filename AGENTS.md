@@ -47,7 +47,11 @@ This codebase is yours. What it's for and how it's built are your call, and you 
 - Views take narrow inputs and return actions. Application handlers own mutation, persistence and background work.
 - Shared controls keep role, label, value, focus, disabled state and actions for accessibility; custom-painted controls supply them explicitly.
 - Keep serialized names stable and preserve dismissal, focus and navigation behavior ([UI conventions](docs/DEVELOPMENT.md#ui-conventions)).
-- No explanatory text in panels, cards or tool rows. Help goes in a tooltip, and only when a control is not self-explanatory; never on dragged controls (sliders, ranges, dials, handles), whose help goes on a static label or heading. Settings may keep descriptions.
+- Modern and Portrait icon tools have one- or two-word labels. Portrait navigation honors the saved label preference. Tooltips may add detail or shortcuts. Put help for dragged controls on a static label or heading. Keep explanatory paragraphs and hint lines out of panels and tool rows. Settings may keep descriptions.
+- Reserve the accent for selection, the primary action and slider fill. Use at most one primary button per screen.
+- Use flat sections in panels. Reserve cards for selectable items and dialogs.
+- Check each view in Modern, Compact and Portrait phone captures.
+- Use the same tool name in the rail, panel title, menus and tips. Follow the reviewed names in section 8 of the UI rework plan as they are approved.
 - A requested feature tip includes recording its clip of the real app with the demo recorder; follow [Feature tips](docs/DEVELOPMENT.md#feature-tips).
 
 ## Tests

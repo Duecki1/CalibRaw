@@ -330,7 +330,10 @@ fn show_menu_row<R>(
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), moduwu_design::CONTROL_HEIGHT),
+        egui::vec2(
+            ui.available_width(),
+            moduwu_design::Metrics::of(ui.ctx()).control_height,
+        ),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
             // Touch screens have no right-click, so the menu gets a button.
@@ -425,7 +428,10 @@ fn show_preset_row(
         |ui| preset_actions_menu(ui, caps, entry, &mut android_action),
         |ui| {
             ui.add_sized(
-                [ui.available_width(), moduwu_design::CONTROL_HEIGHT],
+                [
+                    ui.available_width(),
+                    moduwu_design::Metrics::of(ui.ctx()).control_height,
+                ],
                 egui::Button::new(())
                     .left_text(entry.name.as_str())
                     .truncate()

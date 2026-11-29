@@ -33,7 +33,7 @@ const SURFACE: Color32 = Color32::from_black_alpha(150);
 const MARK: Color32 = Color32::WHITE;
 
 /// A value of a drawing tool, edited with a slider.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum QuickValue {
     BrushSize,
     BrushFeather,
@@ -44,7 +44,7 @@ pub(super) enum QuickValue {
 }
 
 /// A control of the selected sub-mask's drawing tool.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum QuickControl {
     /// The brush paints or erases.
     BrushMode,
@@ -55,6 +55,9 @@ pub(super) enum QuickControl {
 
 /// A value's slider settings, shared by the sheet's slider and the rail's.
 struct ValueSpec {
+    /// Display units per unit of the stored parameter.
+    scale: f32,
+    id_salt: &'static str,
     label: &'static str,
     range: std::ops::RangeInclusive<f32>,
     decimals: usize,
@@ -122,25 +125,31 @@ impl QuickValue {
     fn spec(self) -> ValueSpec {
         match self {
             Self::BrushSize | Self::ObjectBrushSize | Self::RefinementSize => ValueSpec {
-                label: tr("Size"),
-                range: 0.0025..=0.25,
-                decimals: 3,
-                step: 0.0025,
+                scale: 100.0,
+                id_salt: "Size",
+                label: "Size (%)",
+                range: 0.25..=25.0,
+                decimals: 2,
+                step: 0.25,
                 reset: if self == Self::RefinementSize {
-                    0.035
+                    3.5
                 } else {
-                    0.055
+                    5.5
                 },
             },
             Self::BrushFeather | Self::RefinementFeather => ValueSpec {
-                label: tr("Feather"),
-                range: 0.0..=1.0,
-                decimals: 2,
-                step: 0.01,
-                reset: 0.55,
+                scale: 100.0,
+                id_salt: "Feather",
+                label: "Feather (%)",
+                range: 0.0..=100.0,
+                decimals: 0,
+                step: 1.0,
+                reset: 55.0,
             },
             Self::ColorTolerance => ValueSpec {
-                label: tr("Tolerance"),
+                scale: 1.0,
+                id_salt: "Tolerance",
+                label: "Tolerance",
                 range: 0.005..=1.0,
                 decimals: 3,
                 step: 0.005,
@@ -150,12 +159,16 @@ impl QuickValue {
     }
 
     /// The value's slider in the sheet.
-    pub(super) fn slider(self, value: &mut f32) -> AdjustmentSlider<'_, f32> {
+    pub(super) fn slider(self, ui: &mut Ui, current: f32) -> Option<f32> {
         let spec = self.spec();
-        AdjustmentSlider::new(spec.label, value, spec.range)
+        let mut displayed = current * spec.scale;
+        AdjustmentSlider::new(tr(spec.label), &mut displayed, spec.range)
+            .id_salt(spec.id_salt)
             .decimals(spec.decimals)
             .step(spec.step)
             .reset_to(spec.reset)
+            .show(ui)
+            .then_some(displayed / spec.scale)
     }
 
     fn icon(self) -> &'static str {
@@ -220,14 +233,9 @@ impl RailButton {
             Self::Mode(BrushMode::Erase, false) => tr("Eraser"),
             Self::Mode(BrushMode::Paint, true) => tr("Add subject"),
             Self::Mode(BrushMode::Erase, true) => tr("Subtract subject"),
-            Self::Value(value) => value.spec().label,
+            Self::Value(value) => tr(value.spec().label),
         }
     }
-}
-
-/// The value whose slider is open, kept between frames.
-fn open_value_id() -> egui::Id {
-    egui::Id::new("mask-quick-controls-open")
 }
 
 /// The unsnapped value a slider drag has reached, so steps finer than one
@@ -260,6 +268,7 @@ impl Sidebar {
     pub(super) fn show_quick_controls(
         ctx: &egui::Context,
         controls: &[QuickControl],
+        selection: (usize, usize),
         component: &MaskComponent,
         tool: &MaskPropertiesControls,
     ) -> Vec<MaskPropertyAction> {
@@ -269,8 +278,10 @@ impl Sidebar {
         else {
             return actions;
         };
+        let owner = egui::Id::new(("mask-quick-controls", selection));
+        let open_value_id = owner.with("open");
         let mut open = ctx
-            .data(|data| data.get_temp::<QuickValue>(open_value_id()))
+            .data(|data| data.get_temp::<QuickValue>(open_value_id))
             .filter(|value| controls.contains(&QuickControl::Value(*value)));
         // A press anywhere but the rail or the open slider closes the slider,
         // so painting or using the sheet puts it away.
@@ -293,24 +304,22 @@ impl Sidebar {
                 ui.allocate_exact_size(rail.size(), egui::Sense::hover());
                 ui.painter().rect_filled(rail, rail.width() * 0.5, SURFACE);
                 let mut top = rail.top() + PADDING;
-                let mut index = 0;
                 for (group, &control) in controls.iter().enumerate() {
                     if group > 0 {
                         top += GROUP_GAP - BUTTON_GAP;
                     }
                     let enabled = control.enabled(component, tool);
-                    for &button in control.buttons() {
+                    for (index, &button) in control.buttons().iter().enumerate() {
                         let rect = egui::Rect::from_min_size(
                             egui::pos2(rail.left() + PADDING, top),
                             egui::Vec2::splat(BUTTON),
                         );
                         top += BUTTON + BUTTON_GAP;
-                        index += 1;
                         let selected = match button {
                             RailButton::Mode(mode, _) => tool.brush_mode == mode,
                             RailButton::Value(value) => open == Some(value),
                         };
-                        let id = egui::Id::new(("mask-quick-control", index));
+                        let id = owner.with((control, index));
                         if !rail_button(ui, rect, id, button, selected, enabled).clicked() {
                             continue;
                         }
@@ -338,18 +347,26 @@ impl Sidebar {
                     .movable(false)
                     .constrain(false)
                     .show(ctx, |ui| {
-                        let mut edited = current;
-                        if vertical_slider(ui, slider, &value.spec(), &mut edited, enabled) {
-                            actions.push(value.action(edited));
+                        let spec = value.spec();
+                        let mut edited = current * spec.scale;
+                        if vertical_slider(
+                            ui,
+                            slider,
+                            owner.with(value),
+                            &spec,
+                            &mut edited,
+                            enabled,
+                        ) {
+                            actions.push(value.action(edited / spec.scale));
                         }
                     });
             }
         }
         ctx.data_mut(|data| match open {
             Some(value) => {
-                data.insert_temp(open_value_id(), value);
+                data.insert_temp(open_value_id, value);
             }
-            None => data.remove::<QuickValue>(open_value_id()),
+            None => data.remove::<QuickValue>(open_value_id),
         });
         actions
     }
@@ -448,18 +465,18 @@ fn rail_button(
 fn vertical_slider(
     ui: &mut Ui,
     rect: egui::Rect,
+    id: egui::Id,
     spec: &ValueSpec,
     value: &mut f32,
     enabled: bool,
 ) -> bool {
-    let id = egui::Id::new(("mask-quick-controls-slider", spec.label));
     let sense = if enabled {
         egui::Sense::click_and_drag()
     } else {
         egui::Sense::hover()
     };
     let response = ui.interact(rect, id, sense);
-    response.widget_info(|| egui::WidgetInfo::slider(enabled, f64::from(*value), spec.label));
+    response.widget_info(|| egui::WidgetInfo::slider(enabled, f64::from(*value), tr(spec.label)));
     let (min, max) = (*spec.range.start(), *spec.range.end());
     let track = egui::Rect::from_min_max(
         egui::pos2(rect.center().x, rect.top() + READOUT + PADDING * 2.0),
@@ -512,7 +529,11 @@ fn vertical_slider(
     painter.text(
         egui::pos2(rect.center().x, rect.top() + PADDING + READOUT * 0.5),
         egui::Align2::CENTER_CENTER,
-        format!("{:.*}", spec.decimals, value),
+        if spec.scale == 100.0 {
+            format!("{:.*}%", spec.decimals, value)
+        } else {
+            format!("{:.*}", spec.decimals, value)
+        },
         egui::FontId::proportional(12.0),
         mark,
     );

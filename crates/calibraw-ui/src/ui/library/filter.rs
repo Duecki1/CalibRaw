@@ -348,7 +348,7 @@ pub(super) fn sort_filter_popup(
             regular::SLIDERS_HORIZONTAL,
             if filter.active() { " •" } else { "" }
         ))
-        .size(moduwu_design::CONTROL_HEIGHT * 0.55)
+        .size(moduwu_design::Metrics::of(ui.ctx()).control_height * 0.55)
         .into()
     } else {
         format!(

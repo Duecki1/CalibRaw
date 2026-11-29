@@ -123,16 +123,18 @@ targets are host-only and do not build for Android.
 a worktree. `cargo xtask baseline-run LABEL [--filter FILTER]` creates a new
 `<UTC date>-<revision>-LABEL` folder (it refuses to reuse one), records the
 CalibRaw and Moduwu revisions, the `Cargo.lock` hash, command and environment in
-`run-manifest.json`, and captures the GPU UI review (4 themes × 3 viewports ×
-11 states) into it. `--filter` takes comma-separated substrings of
-`theme/size/state.png`.
+`run-manifest.json`, and captures the GPU UI review into it: every theme, a
+compact-density and a German variant, three desktop window sizes and three
+phone sizes that run with Android's capabilities, and states including a
+vertical photo, populated masks and a populated library and filmstrip
+(`app/ui_review_tests.rs` lists them). `--filter` takes comma-separated
+substrings of `theme/size/state.png`.
 
 `cargo xtask baseline-compare BEFORE AFTER [--tolerance N] [--diff-dir DIR]`
 compares two runs pixel by pixel, reports missing, resized and changed
 captures, and optionally writes diff images (changed pixels in red). The
 review harness is deterministic, so structural changes are accepted at
-tolerance 0. The recorded baselines are listed in
-[rework/BASELINE.md](rework/BASELINE.md).
+tolerance 0. Each run directory contains its capture list in `run-manifest.json`.
 
 GPU-backed tests that need extra tools are ignored by default and run
 explicitly, for example the end-to-end edit replay (needs a wgpu adapter and
@@ -408,23 +410,25 @@ canvases, mask cards, and colour controls in their existing components.
 - Route user tab navigation through `activate_tab`, and sidebar/tool changes
   through `AppAction`. Background document loading and batch operations contain
   documented exceptions: interactive tab activation can cancel their AI work.
-- The portrait Develop layout keeps the tool sheet for controls. A tab's
-  selector (mask strip, crop ratios, retouch tools) goes in the context bar
-  at the top of the tool sheet (`sidebar::ContextBar`), and settings used while
-  drawing on the photo float over it (the mask quick controls, the tone curve
-  overlay) inside `Sidebar::photo_overlay_region`; the sheet leaves out what
-  the photo shows.
+- In Portrait Develop, keep Edit and Masks context tabs directly above the tool
+  navigation, with Add pinned beside the scrolling tabs. Float the mask strip
+  at the bottom of the exposed photo. Other tools keep their selectors at the
+  top of the sheet. Sideways phones keep context choices at the top of the
+  side sheet. Keep drawing controls inside `Sidebar::photo_overlay_region`.
 - Keep serialized preference names stable when changing UI labels or helpers.
-- Do not add descriptive text to editing panels, cards, tool rows or the
-  toolbar: no explanatory paragraphs under headings and no hint lines below
-  controls. When a control needs explaining, use a tooltip
-  (`on_hover_text`, `*_with_help`), and only if its label, icon and behavior do
-  not already make it clear. Controls that are dragged (sliders, range and
-  depth controls, dials, colour fields, curve editors, on-image handles) never
-  get a tooltip, because it would cover them while they are adjusted; put that
-  help on a static label or card heading instead. Settings and the
-  first-run setup may keep descriptions. Status lines (progress, empty states,
-  "source set") and dialog text that explains a choice are not descriptions.
+  Use the same tool name in the rail, panel title, menus and tips. Apply the
+  names in section 8 of the UI rework plan as they are approved.
+- Give Modern and Portrait icon tools one- or two-word labels. Portrait navigation
+  honors `show_develop_navigation_labels`. Tooltips may add
+  detail or shortcuts. Put help for dragged controls on a static label or
+  heading so the tooltip cannot cover a slider, dial or handle during use.
+  Keep explanatory paragraphs and hint lines out of panels and tool rows.
+  Settings and first-run setup may keep descriptions. Keep progress, empty
+  states and dialog text that explains a choice.
+- Reserve the accent for selection, the primary action and slider fill. Each
+  screen has at most one primary button. Use flat sections in panels and
+  reserve cards for selectable items and dialogs.
+- Review each view in Modern, Compact and Portrait phone captures.
 - Pass text the user reads through `i18n::tr("English text")`, or
   `i18n::tr_fmt("{count} photos", &[("count", &n)])` when it embeds values.
   The English text is the key: each other language maps it to a translation in

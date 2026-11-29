@@ -51,8 +51,8 @@ impl Sidebar {
                 ui.label(tr("Film base"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let size = egui::vec2(
-                        moduwu_design::TOOLBAR_ICON_EDGE,
-                        moduwu_design::CONTROL_HEIGHT,
+                        moduwu_design::Metrics::of(ui.ctx()).toolbar_icon_edge,
+                        moduwu_design::Metrics::of(ui.ctx()).control_height,
                     );
                     if moduwu_design::ghost_icon_toggle_button(
                         ui,

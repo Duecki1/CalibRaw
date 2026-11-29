@@ -26,12 +26,13 @@ impl ContextBar {
         }
     }
 
-    /// The bar's height in points, including its margins.
-    pub(crate) fn height(self) -> f32 {
+    /// The bar's height in points, including its margins, under the metrics
+    /// installed in `ctx`.
+    pub(crate) fn height(self, ctx: &egui::Context) -> f32 {
         match self {
             Self::MaskStrip => Sidebar::VERTICAL_MASK_STRIP_HEIGHT,
             Self::CropAspect | Self::RetouchTools => {
-                moduwu_design::CONTROL_HEIGHT + 2.0 * moduwu_design::SPACE_SM
+                moduwu_design::Metrics::of(ctx).control_height + 2.0 * moduwu_design::SPACE_SM
             }
         }
     }

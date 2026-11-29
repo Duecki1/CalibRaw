@@ -864,7 +864,8 @@ pub(super) fn show_library_selection_action_bar(
                     } else {
                         6.0
                     };
-                    ui.spacing_mut().interact_size.y = moduwu_design::CONTROL_HEIGHT;
+                    ui.spacing_mut().interact_size.y =
+                        moduwu_design::Metrics::of(ui.ctx()).control_height;
                     let spacing = ui.spacing().item_spacing.x;
                     let icon = moduwu_design::toolbar_icon_size().x + spacing;
                     let separator = BAR_SEPARATOR_SPACING + spacing;
@@ -930,7 +931,7 @@ pub(super) fn show_library_selection_action_bar(
                             egui::RichText::new(bar_more_text())
                         } else {
                             egui::RichText::new(egui_phosphor::regular::DOTS_THREE)
-                                .size(moduwu_design::CONTROL_HEIGHT * 0.55)
+                                .size(moduwu_design::Metrics::of(ui.ctx()).control_height * 0.55)
                         };
                         let more = ui
                             .add_enabled(action_enabled, egui::Button::new(more_label))

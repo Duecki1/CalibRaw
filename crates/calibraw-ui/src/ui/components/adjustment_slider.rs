@@ -19,7 +19,6 @@ pub(crate) enum SliderGradient {
         center: egui::Color32,
         right: egui::Color32,
     },
-    Brightness,
     Temperature,
     Tint,
     /// The white-balance tint: green to magenta like [`Self::Tint`], with
@@ -27,7 +26,6 @@ pub(crate) enum SliderGradient {
     CameraTint {
         neutral_fraction: f32,
     },
-    Colorfulness,
     Saturation(egui::Color32),
     Luminance(egui::Color32),
 }
@@ -49,6 +47,13 @@ where
     pub(crate) fn new(label: &'a str, value: &'a mut Num, range: RangeInclusive<Num>) -> Self {
         Self {
             slider: Slider::new(label, value, range),
+        }
+    }
+
+    /// Keeps a parameter's widget state when its displayed name changes.
+    pub(crate) fn id_salt(self, salt: &'a str) -> Self {
+        Self {
+            slider: self.slider.id_salt(salt),
         }
     }
 
@@ -98,7 +103,7 @@ where
         self.slider.show(ui)
     }
 
-    /// Renders only the track at `width`, using the label as the widget id.
+    /// Renders only the track at `width`.
     pub(crate) fn show_inline(self, ui: &mut Ui, width: f32) -> moduwu_design::SliderResponse {
         self.slider.show_track(ui, width)
     }
@@ -108,6 +113,7 @@ impl<'a> AdjustmentSlider<'a, f32> {
     /// A resettable slider configured from a shared parameter specification.
     pub(crate) fn from_spec(value: &'a mut f32, spec: FloatParamSpec) -> Self {
         Self::new(tr(spec.label), value, spec.range())
+            .id_salt(spec.label)
             .decimals(spec.decimals)
             .step(spec.step)
             .reset_to(spec.default)
@@ -167,21 +173,6 @@ fn gradient_color_at(gradient: SliderGradient, fraction: f32) -> egui::Color32 {
                 lerp_hue_color(center, right, (t - 0.5) * 2.0)
             }
         }
-        SliderGradient::Brightness => {
-            if t <= 0.5 {
-                lerp_color(
-                    crate::ui::theme::BRIGHTNESS_SHADOW,
-                    crate::ui::theme::BRIGHTNESS_MID,
-                    t * 2.0,
-                )
-            } else {
-                lerp_color(
-                    crate::ui::theme::BRIGHTNESS_MID,
-                    crate::ui::theme::BRIGHTNESS_HIGHLIGHT,
-                    (t - 0.5) * 2.0,
-                )
-            }
-        }
         SliderGradient::Temperature => {
             if t <= 0.5 {
                 lerp_color(
@@ -236,27 +227,6 @@ fn gradient_color_at(gradient: SliderGradient, fraction: f32) -> egui::Color32 {
                     crate::ui::theme::TINT_NEUTRAL,
                     crate::ui::theme::TINT_MAGENTA,
                     u,
-                )
-            }
-        }
-        SliderGradient::Colorfulness => {
-            // Saturation and vibrance both operate continuously on chroma across
-            // their full bipolar ranges. Keep one stable hue on the track and
-            // vary only its colorfulness: the negative end approaches gray,
-            // zero keeps a recognizable reference color, and the positive end
-            // becomes more saturated. This avoids suggesting that color only
-            // starts changing to the right of zero.
-            let (hue, reference_saturation, reference_value) =
-                rgb_to_hsv(crate::ui::theme::COLORFULNESS_BLUE);
-            if t <= 0.5 {
-                let u = t * 2.0;
-                hsv_color(hue, reference_saturation * u, reference_value)
-            } else {
-                let u = (t - 0.5) * 2.0;
-                hsv_color(
-                    hue,
-                    egui::lerp(reference_saturation..=1.0, u),
-                    reference_value,
                 )
             }
         }

@@ -121,7 +121,10 @@ impl Sidebar {
             released: input.pointer.primary_released(),
         });
         let mut drag = StripDrag::load(ui.ctx());
-        let scroll_source = mask_strip_scroll_source(drag.state.is_some());
+        let scroll_source = mask_strip_scroll_source(
+            moduwu_design::Metrics::of(ui.ctx()).touch_layout,
+            drag.state.is_some(),
+        );
         let mut requests = MaskStripRequests::default();
         let mut show_cards = |ui: &mut Ui| {
             if let (Some(_), Some(position)) = (&drag.state, pointer.position) {
@@ -314,7 +317,7 @@ impl Sidebar {
         }
         let can_add_group = input.can_add_group();
         // Touch has no secondary click; an overflow button opens the menu.
-        let overflow_clicked = crate::platform::PlatformCaps::CURRENT.is_mobile() && {
+        let overflow_clicked = moduwu_design::Metrics::of(ui.ctx()).touch_layout && {
             let menu_id = ui.make_persistent_id(("android-mask-group-overflow", index));
             crate::ui::android_overflow_menu(ui, response.rect, menu_id, 22.0, |ui| {
                 Self::mask_group_context_menu(ui, mask, can_add_group, index, requests);
@@ -369,7 +372,7 @@ impl Sidebar {
         }
         // On touch screens a long press drags the card, and its overflow
         // button opens the menu.
-        if !crate::platform::PlatformCaps::CURRENT.is_mobile() {
+        if !moduwu_design::Metrics::of(ui.ctx()).touch_layout {
             moduwu_design::context_menu(&response, |ui| {
                 Self::mask_group_context_menu(ui, mask, can_add_group, index, requests);
             });
@@ -473,7 +476,7 @@ impl Sidebar {
             can_delete: component_count > 1,
             can_add_component: component_count < MAX_MASK_COMPONENTS,
         };
-        let overflow_clicked = crate::platform::PlatformCaps::CURRENT.is_mobile() && {
+        let overflow_clicked = moduwu_design::Metrics::of(ui.ctx()).touch_layout && {
             let menu_id =
                 ui.make_persistent_id(("android-submask-overflow", mask_index, component_index));
             crate::ui::android_overflow_menu(ui, response.rect, menu_id, 20.0, |ui| {
@@ -515,7 +518,7 @@ impl Sidebar {
         }
         // On touch screens a long press drags the card, and its overflow
         // button opens the menu.
-        if !crate::platform::PlatformCaps::CURRENT.is_mobile() {
+        if !moduwu_design::Metrics::of(ui.ctx()).touch_layout {
             moduwu_design::context_menu(&response, |ui| {
                 Self::submask_context_menu(ui, component, menu, requests);
             });
@@ -736,7 +739,7 @@ fn card_drag_started(ui: &Ui, response: &egui::Response) -> bool {
     /// Matches the hold that shows the original preview.
     const HOLD_SECONDS: f64 = 0.35;
 
-    if !crate::platform::PlatformCaps::CURRENT.is_mobile() {
+    if !moduwu_design::Metrics::of(ui.ctx()).touch_layout {
         return response.drag_started();
     }
     if !response.is_pointer_button_down_on() {

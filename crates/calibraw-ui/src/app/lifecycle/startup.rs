@@ -446,9 +446,6 @@ impl CalibRawApp {
                 )
             },
             discord_presence,
-            toolbar_brand_texture: caps
-                .is_desktop()
-                .then(|| crate::ui::top_bar::load_toolbar_brand_texture(ctx)),
             egui_ctx: ctx.clone(),
             foreground_operation: None,
             android: AndroidState {
@@ -604,6 +601,7 @@ impl CalibRawApp {
             &cc.egui_ctx,
             app.preferences.ui_design,
             app.preferences.ui_density,
+            app.caps(),
         );
         if let Err(error) = app
             .platform

@@ -390,7 +390,7 @@ pub(crate) fn tone_curve_channel_editor(
 ) -> bool {
     let mut changed = false;
     // Touch puts the channel tabs in a rail beside the curve.
-    let touch = crate::platform::PlatformCaps::CURRENT.is_mobile();
+    let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
 
     if let Some(square) = overlay.square() {
         // Only the controls stay in the panel; the curve is over the photo.
@@ -426,7 +426,7 @@ pub(crate) fn tone_curve_channel_editor(
     } else {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                let control_height = moduwu_design::CONTROL_HEIGHT;
+                let control_height = moduwu_design::Metrics::of(ui.ctx()).control_height;
                 ui.spacing_mut().item_spacing.y =
                     ((CURVE_HEIGHT - control_height * 6.0) / 5.0).max(0.0);
 
@@ -436,7 +436,7 @@ pub(crate) fn tone_curve_channel_editor(
                         ui,
                         text,
                         *selected_tab == tab,
-                        moduwu_design::TOOLBAR_ICON_EDGE,
+                        moduwu_design::Metrics::of(ui.ctx()).toolbar_icon_edge,
                     )
                     .on_hover_text(tone_curve_description(tab))
                     .clicked()
@@ -482,10 +482,11 @@ fn channel_row(
     let mut changed = false;
     ui.horizontal(|ui| {
         let spacing = ui.spacing().item_spacing.x;
-        let segment_width =
-            ((ui.available_width() - moduwu_design::TOOLBAR_ICON_EDGE * 2.0 - spacing * 5.0)
-                .max(min_segment_width))
-                / 4.0;
+        let segment_width = ((ui.available_width()
+            - moduwu_design::Metrics::of(ui.ctx()).toolbar_icon_edge * 2.0
+            - spacing * 5.0)
+            .max(min_segment_width))
+            / 4.0;
         for (tab, label, color) in tone_curve_tabs() {
             let text = egui::RichText::new(label).color(color);
             if moduwu_design::segmented_button(ui, text, *selected_tab == tab, segment_width)

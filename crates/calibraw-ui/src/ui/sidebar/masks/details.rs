@@ -344,7 +344,7 @@ impl Sidebar {
         moduwu_design::card_header(ui, |ui| {
             let width = ui.available_width().max(1.0);
             ui.allocate_ui_with_layout(
-                egui::vec2(width, moduwu_design::TOOLBAR_HEIGHT),
+                egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).toolbar_height),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     moduwu_design::toolbar_title(ui, tr("Edit"));
@@ -403,16 +403,19 @@ impl Sidebar {
     fn show_mask_property_cards(
         ui: &mut Ui,
         mask: &mut LocalMask,
-        component_index: usize,
+        selection: (usize, usize),
         controls: &mut MaskPropertiesControls,
         people: &crate::app::PeopleChoices,
         foldable: bool,
         on_photo: &[QuickControl],
     ) -> MaskPropertyChanges {
+        let (mask_index, component_index) = selection;
         let mut group_actions = Vec::new();
         let group_on = mask.enabled;
         let group_action = Self::mask_group_card(ui, group_on, foldable, |ui| {
-            group_actions = Self::show_mask_group_properties(ui, mask);
+            group_actions = ui
+                .push_id(mask_index, |ui| Self::show_mask_group_properties(ui, mask))
+                .inner;
         });
         if matches!(group_action, CardAction::Toggle) {
             group_actions.push(MaskPropertyAction::SetGroupEnabled(!group_on));
@@ -423,14 +426,18 @@ impl Sidebar {
             .get(component_index)
             .is_some_and(|component| component.enabled);
         let submask_action = Self::submask_card(ui, submask_on, foldable, |ui| {
-            submask_actions = Self::show_submask_properties(
-                ui,
-                mask,
-                component_index,
-                controls,
-                people,
-                on_photo,
-            );
+            submask_actions = ui
+                .push_id(selection, |ui| {
+                    Self::show_submask_properties(
+                        ui,
+                        mask,
+                        component_index,
+                        controls,
+                        people,
+                        on_photo,
+                    )
+                })
+                .inner;
         });
         if matches!(submask_action, CardAction::Toggle) {
             submask_actions.push(MaskPropertyAction::SetComponentEnabled(!submask_on));
@@ -525,8 +532,13 @@ impl Sidebar {
             let on_photo = match (orientation, mask.components.get(component_index)) {
                 (MaskStripOrientation::Vertical, Some(component)) if !curve_on_photo => {
                     let on_photo = Self::quick_controls_on_photo(ui.ctx(), component, &controls);
-                    let actions =
-                        Self::show_quick_controls(ui.ctx(), on_photo, component, &controls);
+                    let actions = Self::show_quick_controls(
+                        ui.ctx(),
+                        on_photo,
+                        (mask_index, component_index),
+                        component,
+                        &controls,
+                    );
                     let changes =
                         apply_mask_property_actions(mask, component_index, &mut controls, actions);
                     geometry_changed |= changes.geometry;
@@ -540,7 +552,7 @@ impl Sidebar {
                     let changes = Self::show_mask_property_cards(
                         ui,
                         mask,
-                        component_index,
+                        (mask_index, component_index),
                         &mut controls,
                         &people,
                         true,
@@ -569,7 +581,7 @@ impl Sidebar {
                     ] {
                         let response = Self::show_local_adjustment_card(
                             ui,
-                            LocalAdjustmentTarget::of(mask, monochrome),
+                            LocalAdjustmentTarget::of(mask_index, mask, monochrome),
                             section,
                             label,
                             default_open,
@@ -607,7 +619,7 @@ impl Sidebar {
                             let changes = Self::show_mask_property_cards(
                                 ui,
                                 mask,
-                                component_index,
+                                (mask_index, component_index),
                                 &mut controls,
                                 &people,
                                 false,
@@ -631,7 +643,7 @@ impl Sidebar {
                         section => {
                             let response = Self::show_local_adjustment_card(
                                 ui,
-                                LocalAdjustmentTarget::of(mask, monochrome),
+                                LocalAdjustmentTarget::of(mask_index, mask, monochrome),
                                 section,
                                 section_title,
                                 true,

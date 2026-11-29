@@ -405,9 +405,16 @@ mod export_color_space_serde {
 
 impl Default for PerformanceSettings {
     fn default() -> Self {
+        Self::default_for(PlatformCaps::CURRENT)
+    }
+}
+
+impl PerformanceSettings {
+    /// The settings a first launch starts with on a device with `caps`.
+    pub(crate) fn default_for(caps: PlatformCaps) -> Self {
         Self {
-            develop_histogram_open: PlatformCaps::CURRENT.is_desktop(),
-            develop_histogram_overlay: PlatformCaps::CURRENT.is_mobile(),
+            develop_histogram_open: caps.is_desktop(),
+            develop_histogram_overlay: caps.is_mobile(),
             tone_curve_overlay_vertical: true,
             tone_curve_overlay_sidebar: false,
             app_usage_ms: 0,
@@ -422,7 +429,7 @@ impl Default for PerformanceSettings {
             library_stack_raw_companions: true,
             preview_quality: crate::app::PreviewQuality::default(),
             preview_full_resolution: false,
-            interactive_preview_fallback: PlatformCaps::CURRENT.constrained_memory(),
+            interactive_preview_fallback: caps.constrained_memory(),
             image_relative_brush_size: false,
             show_develop_navigation_labels: true,
             close_other_cards: true,
@@ -444,7 +451,7 @@ impl Default for PerformanceSettings {
             edit_in_color_space: OutputColorSpace::ProPhotoRgb,
             edit_in_editors: Vec::new(),
             ui_design: crate::appearance::UiDesign::default(),
-            ui_density: crate::appearance::UiDensity::default(),
+            ui_density: crate::appearance::UiDensity::default_for(caps),
             preview_backdrop: crate::appearance::PreviewBackdrop::default(),
             // A first open shows English; `System` is only the decode default for
             // files written before the language setting existed, whose users had
@@ -475,7 +482,7 @@ impl Default for PerformanceSettings {
             camera_profile_folder_label: None,
             // Folder storage finds profiles in the standard folders;
             // a media library imports them instead.
-            camera_profile_auto_detect: PlatformCaps::CURRENT.has_folders(),
+            camera_profile_auto_detect: caps.has_folders(),
             last_camera_profile: None,
             automatic_lens_correction: true,
             automatic_lens_geometry: true,

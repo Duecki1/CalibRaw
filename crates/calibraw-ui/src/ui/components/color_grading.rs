@@ -57,7 +57,7 @@ fn color_grading_editor_contents(
     ui.set_max_width(editor_width);
 
     // Touch puts the tabs in a rail beside the wheel and drops the title row.
-    let touch = crate::platform::PlatformCaps::CURRENT.is_mobile();
+    let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
     if !touch {
         moduwu_design::toolbar_row(ui, |ui| {
             ui.strong(tr("Four-way color grading"));
@@ -136,7 +136,8 @@ fn color_grade_tab_row(ui: &mut Ui, selected: &mut ColorGradeTab) {
 fn color_grade_tab_rail(ui: &mut Ui, selected: &mut ColorGradeTab) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y =
-            ((WHEEL_MAX_SIZE - moduwu_design::CONTROL_HEIGHT * 4.0) / 3.0).max(0.0);
+            ((WHEEL_MAX_SIZE - moduwu_design::Metrics::of(ui.ctx()).control_height * 4.0) / 3.0)
+                .max(0.0);
         for (tab, label, tooltip) in color_grade_tabs() {
             if moduwu_design::segmented_button(ui, label, *selected == tab, ANDROID_TAB_RAIL_WIDTH)
                 .on_hover_text(tooltip)

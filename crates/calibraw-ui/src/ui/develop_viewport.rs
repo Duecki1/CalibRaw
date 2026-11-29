@@ -33,10 +33,10 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     }
     let canvas = ui.available_rect_before_wrap();
     let context = ui.ctx().clone();
-    let top_height = moduwu_design::TOOLBAR_HEIGHT + 12.0;
+    let top_height = moduwu_design::Metrics::of(ui.ctx()).toolbar_height + 12.0;
     let top = Rect::from_min_size(canvas.min, egui::vec2(canvas.width(), top_height));
     let bar = ContextBar::of(app);
-    let bar_height = bar.map_or(0.0, ContextBar::height);
+    let bar_height = bar.map_or(0.0, |bar| bar.height(&context));
     let reserved = top_height + bar_height;
     let height_id = egui::Id::new("portrait-tool-sheet-height");
     let default_height = (canvas.height() * 0.45).max(360.0);
@@ -150,7 +150,10 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     let context = ui.ctx().clone();
     let top = Rect::from_min_size(
         canvas.min,
-        egui::vec2(canvas.width(), moduwu_design::TOOLBAR_HEIGHT + 12.0),
+        egui::vec2(
+            canvas.width(),
+            moduwu_design::Metrics::of(ui.ctx()).toolbar_height + 12.0,
+        ),
     );
     show_top_controls(&context, top, app, frame);
     let rail_width = Sidebar::ANDROID_LANDSCAPE_TOOL_RAIL_WIDTH;

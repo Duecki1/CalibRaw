@@ -199,7 +199,7 @@ impl Sidebar {
             .map(|component| mask_effects::StyleChoice::of(component, components))
             .collect();
         for ((index, component), style) in components.iter_mut().enumerate().zip(&mut styles) {
-            ui.push_id(index, |ui| {
+            ui.push_id((list, component.effect), |ui| {
                 let mut remove_component = false;
                 changed |= Self::show_effect_component_settings(
                     ui,
@@ -256,7 +256,7 @@ impl Sidebar {
         let room = Self::effect_list_has_room(components);
         let mut style = mask_effects::StyleChoice::of(&components[index], components);
         let changed = ui
-            .push_id(index, |ui| {
+            .push_id((list, effect), |ui| {
                 Self::show_effect_component_settings(
                     ui,
                     &mut components[index],
@@ -454,6 +454,7 @@ impl Sidebar {
         }
         let mut opacity = mask.opacity;
         if AdjustmentSlider::new(tr("Mask opacity"), &mut opacity, 0.0..=1.0)
+            .id_salt("Mask opacity")
             .decimals(2)
             .step(0.01)
             .reset_to(1.0)
@@ -618,6 +619,7 @@ impl Sidebar {
         }
         let mut opacity = component.opacity;
         if AdjustmentSlider::new(tr("Sub-mask opacity"), &mut opacity, 0.0..=1.0)
+            .id_salt("Sub-mask opacity")
             .decimals(2)
             .step(0.01)
             .reset_to(1.0)
@@ -1106,8 +1108,7 @@ impl PropertyEdits<'_> {
         if !self.in_panel(QuickControl::Value(value)) {
             return;
         }
-        let mut edited = current;
-        if value.slider(&mut edited).show(ui) {
+        if let Some(edited) = value.slider(ui, current) {
             match value {
                 QuickValue::RefinementSize => self.set_refinement_size(edited),
                 QuickValue::RefinementFeather => self.set_refinement_feather(edited),

@@ -278,34 +278,28 @@ impl Sidebar {
             changed |= AdjustmentSlider::new(tr("Exposure"), &mut exposure.exposure, -5.0..=5.0)
                 .decimals(2)
                 .step(0.05)
-                .gradient(SliderGradient::Brightness)
                 .show(ui);
             changed |=
                 AdjustmentSlider::new(tr("Contrast"), &mut exposure.contrast, -100.0..=100.0)
                     .decimals(0)
                     .step(1.0)
-                    .gradient(SliderGradient::Brightness)
                     .show(ui);
             changed |=
                 AdjustmentSlider::new(tr("Highlights"), &mut exposure.highlights, -100.0..=100.0)
                     .decimals(0)
                     .step(1.0)
-                    .gradient(SliderGradient::Brightness)
                     .show(ui);
             changed |= AdjustmentSlider::new(tr("Shadows"), &mut exposure.shadows, -100.0..=100.0)
                 .decimals(0)
                 .step(1.0)
-                .gradient(SliderGradient::Brightness)
                 .show(ui);
             changed |= AdjustmentSlider::new(tr("Whites"), &mut exposure.whites, -100.0..=100.0)
                 .decimals(0)
                 .step(1.0)
-                .gradient(SliderGradient::Brightness)
                 .show(ui);
             changed |= AdjustmentSlider::new(tr("Blacks"), &mut exposure.blacks, -100.0..=100.0)
                 .decimals(0)
                 .step(1.0)
-                .gradient(SliderGradient::Brightness)
                 .show(ui);
         });
         changed |= action.apply(exposure, AdjustmentGroup::Light);
@@ -326,7 +320,6 @@ impl Sidebar {
                 AdjustmentSlider::new(tr("Brightness"), &mut exposure.brightness, -100.0..=100.0)
                     .decimals(0)
                     .step(1.0)
-                    .gradient(SliderGradient::Brightness)
                     .show(ui);
             moduwu_design::section_separator(ui);
             changed |= tone_curve_channel_editor(
@@ -417,7 +410,7 @@ impl Sidebar {
                     tr("user modified").to_owned()
                 };
                 ui.horizontal(|ui| {
-                    let picker_width = moduwu_design::TOOLBAR_ICON_EDGE;
+                    let picker_width = moduwu_design::Metrics::of(ui.ctx()).toolbar_icon_edge;
                     let combo_width =
                         (ui.available_width() - picker_width - ui.spacing().item_spacing.x)
                             .clamp(1.0, 240.0);
@@ -500,7 +493,10 @@ impl Sidebar {
                         ui,
                         egui_phosphor::regular::EYEDROPPER,
                         *white_balance_picker_active,
-                        egui::vec2(picker_width, moduwu_design::CONTROL_HEIGHT),
+                        egui::vec2(
+                            picker_width,
+                            moduwu_design::Metrics::of(ui.ctx()).control_height,
+                        ),
                         tr("Pick a neutral gray or white area in the image"),
                     );
                     if picker.clicked() {
@@ -599,7 +595,6 @@ impl Sidebar {
                     AdjustmentSlider::new(tr("Vibrance"), &mut exposure.vibrance, -100.0..=100.0)
                         .decimals(0)
                         .step(1.0)
-                        .gradient(SliderGradient::Colorfulness)
                         .show(ui);
                 changed |= AdjustmentSlider::new(
                     tr("Saturation"),
@@ -608,7 +603,6 @@ impl Sidebar {
                 )
                 .decimals(0)
                 .step(1.0)
-                .gradient(SliderGradient::Colorfulness)
                 .show(ui);
             });
         });

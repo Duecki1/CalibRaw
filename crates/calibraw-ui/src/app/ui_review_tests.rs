@@ -1,4 +1,4 @@
-//! Opt-in visual review of the real app, with a generated scene and no downloads.
+//! Opt-in visual review of the real app, with generated scenes and no downloads.
 //!
 //! From the workspace root:
 //! ```text
@@ -8,15 +8,22 @@
 //! (a software Vulkan adapter also works); no window/display server is needed.
 //! CALIBRAW_UI_REVIEW_FILTER optionally selects comma-separated substrings of
 //! `theme/size/state.png`, e.g. `obsidian-blue/desktop-1280x800/presets-populated`.
-//! The `-compact` theme is Plain Grey Dark at compact density.
-//! With no filter, all 231 PNGs are captured. Reuse a directory to replace the
-//! same captures, or separate baseline/after directories for manual comparison.
+//! The `-compact` theme is Plain Grey Dark at compact density, captured in the
+//! desktop sizes only; `-de` themes show the German translation. Desktop sizes
+//! run with desktop capabilities (`portrait-480x800` is a narrow desktop
+//! window); `phone-*` sizes run with Android's, at the density a phone starts
+//! with. With no filter, every combination of [`THEMES`], [`SIZES`] and
+//! [`CASES`] that applies is captured. Reuse a directory to replace the same
+//! captures, or separate baseline/after directories for manual comparison.
 //! A child test process isolates config/cache without mutating this process's
 //! environment. The parent bounds the entire capture, including GPU startup.
 
 use super::*;
 use crate::appearance::UiDensity;
+use crate::i18n::LanguageChoice;
 use crate::performance_settings::PerformanceSettings;
+use crate::pipeline::{EffectComponent, MaskCombineMode, MaskEffect};
+use crate::platform::PlatformCaps;
 use eframe::egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
 use std::process::Command;
 
@@ -24,59 +31,182 @@ const CHILD_ROOT: &str = "CALIBRAW_UI_REVIEW_CHILD_ROOT";
 const TEST_NAME: &str = "app::ui_review_tests::gpu_ui_review";
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(600);
 const GPU_TIMEOUT: Duration = Duration::from_secs(30);
+const LIBRARY_TIMEOUT: Duration = Duration::from_secs(60);
 const SETTLE_FRAMES: usize = 4;
 
-const THEMES: [(UiDesign, UiDensity, &str); 7] = [
-    (
-        UiDesign::ObsidianBlue,
-        UiDensity::Comfortable,
-        "obsidian-blue",
-    ),
-    (
-        UiDesign::ObsidianRed,
-        UiDensity::Comfortable,
-        "obsidian-red",
-    ),
-    (
-        UiDesign::PlainGreyDark,
-        UiDensity::Comfortable,
-        "plain-grey-dark",
-    ),
-    (
-        UiDesign::PlainGreyDark,
-        UiDensity::Compact,
-        "plain-grey-dark-compact",
-    ),
-    (UiDesign::Porcelain, UiDensity::Comfortable, "porcelain"),
-    (
-        UiDesign::DaylightBlue,
-        UiDensity::Comfortable,
-        "daylight-blue",
-    ),
-    (
-        UiDesign::PlainGreyLight,
-        UiDensity::Comfortable,
-        "plain-grey-light",
-    ),
+/// A design, the density it is captured at (`None`: the density the
+/// platform starts with), its language and its folder name.
+struct Theme {
+    design: UiDesign,
+    density: Option<UiDensity>,
+    language: LanguageChoice,
+    name: &'static str,
+}
+
+const fn theme(design: UiDesign, name: &'static str) -> Theme {
+    Theme {
+        design,
+        density: None,
+        language: LanguageChoice::English,
+        name,
+    }
+}
+
+const THEMES: [Theme; 8] = [
+    theme(UiDesign::ObsidianBlue, "obsidian-blue"),
+    theme(UiDesign::ObsidianRed, "obsidian-red"),
+    theme(UiDesign::PlainGreyDark, "plain-grey-dark"),
+    Theme {
+        density: Some(UiDensity::Compact),
+        ..theme(UiDesign::PlainGreyDark, "plain-grey-dark-compact")
+    },
+    theme(UiDesign::Porcelain, "porcelain"),
+    theme(UiDesign::DaylightBlue, "daylight-blue"),
+    theme(UiDesign::PlainGreyLight, "plain-grey-light"),
+    Theme {
+        language: LanguageChoice::German,
+        ..theme(UiDesign::ObsidianBlue, "obsidian-blue-de")
+    },
 ];
-const SIZES: [(&str, [u32; 2]); 3] = [
-    ("desktop-1280x800", [1280, 800]),
-    ("compact-900x680", [900, 680]),
-    ("portrait-480x800", [480, 800]),
+
+/// A window size in points and the platform it stands for.
+const SIZES: [(&str, [u32; 2], PlatformCaps); 6] = [
+    ("desktop-1280x800", [1280, 800], PlatformCaps::DESKTOP),
+    ("compact-900x680", [900, 680], PlatformCaps::DESKTOP),
+    ("portrait-480x800", [480, 800], PlatformCaps::DESKTOP),
+    ("phone-412x915", [412, 915], PlatformCaps::ANDROID),
+    ("phone-360x800", [360, 800], PlatformCaps::ANDROID),
+    ("phone-sideways-915x412", [915, 412], PlatformCaps::ANDROID),
 ];
-const CASES: [(&str, AppTab, SidebarTab); 11] = [
-    ("presets-populated", AppTab::Develop, SidebarTab::Presets),
-    ("presets-empty", AppTab::Develop, SidebarTab::Presets),
-    ("adjustments", AppTab::Develop, SidebarTab::Adjustments),
-    ("crop", AppTab::Develop, SidebarTab::Crop),
-    ("export", AppTab::Develop, SidebarTab::Export),
-    ("masks", AppTab::Develop, SidebarTab::Masks),
-    ("inpainting", AppTab::Develop, SidebarTab::Inpainting),
-    ("info", AppTab::Develop, SidebarTab::Info),
-    ("settings", AppTab::Settings, SidebarTab::Adjustments),
-    ("library", AppTab::Library, SidebarTab::Adjustments),
-    ("preset-create", AppTab::Develop, SidebarTab::Presets),
+
+/// Whether `theme` is captured at a size with `caps`: a phone has no density
+/// setting in the reworked layouts, so it is captured at its default only.
+fn captured(theme: &Theme, caps: PlatformCaps) -> bool {
+    caps.is_desktop() || theme.density.is_none()
+}
+
+/// The photo and edits a case opens.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Document {
+    /// The landscape with one radial mask.
+    Landscape,
+    /// The landscape with several masks, components and effects, and photo
+    /// effects.
+    LandscapeEdited,
+    /// A vertical photo with the same edits as [`Self::LandscapeEdited`].
+    VerticalEdited,
+}
+
+const DOCUMENTS: [Document; 3] = [
+    Document::Landscape,
+    Document::LandscapeEdited,
+    Document::VerticalEdited,
 ];
+
+/// What a case prepares beyond its tab and document.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Setup {
+    None,
+    PresetsEmpty,
+    PresetCreate,
+    /// A folder of generated photos open in the library, with the filmstrip
+    /// open on one of them. Folders are a desktop library feature.
+    PopulatedLibrary,
+}
+
+struct Case {
+    name: &'static str,
+    tab: AppTab,
+    sidebar: SidebarTab,
+    document: Document,
+    setup: Setup,
+}
+
+const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
+    Case {
+        name,
+        tab,
+        sidebar,
+        document: Document::Landscape,
+        setup: Setup::None,
+    }
+}
+
+/// Cases run in this order for each theme and size, so the cases that
+/// populate the library come last and the earlier ones see an empty one.
+const CASES: [Case; 16] = [
+    case("presets-populated", AppTab::Develop, SidebarTab::Presets),
+    Case {
+        setup: Setup::PresetsEmpty,
+        ..case("presets-empty", AppTab::Develop, SidebarTab::Presets)
+    },
+    case("adjustments", AppTab::Develop, SidebarTab::Adjustments),
+    case("crop", AppTab::Develop, SidebarTab::Crop),
+    case("export", AppTab::Develop, SidebarTab::Export),
+    case("masks", AppTab::Develop, SidebarTab::Masks),
+    case("inpainting", AppTab::Develop, SidebarTab::Inpainting),
+    case("info", AppTab::Develop, SidebarTab::Info),
+    case("settings", AppTab::Settings, SidebarTab::Adjustments),
+    case("library", AppTab::Library, SidebarTab::Adjustments),
+    Case {
+        setup: Setup::PresetCreate,
+        ..case("preset-create", AppTab::Develop, SidebarTab::Presets)
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        ..case("masks-populated", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::VerticalEdited,
+        ..case(
+            "adjustments-vertical",
+            AppTab::Develop,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        document: Document::VerticalEdited,
+        ..case("masks-vertical", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        setup: Setup::PopulatedLibrary,
+        ..case(
+            "library-populated",
+            AppTab::Library,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::PopulatedLibrary,
+        ..case("filmstrip", AppTab::Develop, SidebarTab::Adjustments)
+    },
+];
+
+impl Case {
+    fn applies(&self, caps: PlatformCaps) -> bool {
+        self.setup != Setup::PopulatedLibrary || caps.has_folders()
+    }
+}
+
+/// Generated photos for the populated library: name, size and scene phase.
+/// Their modification times follow this order, newest last.
+const LIBRARY_PHOTOS: [(&str, [u32; 2], f32); 8] = [
+    ("DSC08055.JPG", [384, 256], 0.0),
+    ("DSC08056.JPG", [256, 384], 0.7),
+    ("DSC08058.JPG", [384, 256], 1.3),
+    ("DSC08061.JPG", [384, 256], 2.1),
+    ("DSC08062.JPG", [256, 384], 2.9),
+    (
+        "2026-11-02 Morioka castle ruins at dusk, handheld bracket 3.jpg",
+        [384, 256],
+        3.6,
+    ),
+    ("DSC08070.JPG", [320, 320], 4.4),
+    ("DSC08071.JPG", [384, 256], 5.0),
+];
+/// The library photo the filmstrip case has open.
+const OPEN_LIBRARY_PHOTO: usize = 4;
 
 #[test]
 #[ignore = "GPU screenshot review; set CALIBRAW_UI_REVIEW_DIR (optional CALIBRAW_UI_REVIEW_FILTER)"]
@@ -135,6 +265,15 @@ fn gpu_ui_review() {
     }
 }
 
+/// A review document: its photo and edits, and the scene pipeline rendering
+/// them while no app holds it.
+struct ReviewDocument {
+    raw: Arc<LoadedRaw>,
+    masks: MaskStack,
+    label: &'static str,
+    pipeline: Option<RawGpuPipeline>,
+}
+
 fn capture_review(root: &Path, output_dir: &Path) {
     let filters: Vec<String> = std::env::var("CALIBRAW_UI_REVIEW_FILTER")
         .unwrap_or_default()
@@ -146,10 +285,13 @@ fn capture_review(root: &Path, output_dir: &Path) {
     let selected =
         |name: &str| filters.is_empty() || filters.iter().any(|part| name.contains(part));
     let mut filenames = Vec::new();
-    for (_, _, theme) in THEMES {
-        for (size, _) in SIZES {
-            for (case, _, _) in CASES {
-                let name = format!("{theme}/{size}/{case}.png");
+    for theme in &THEMES {
+        for (size, _, caps) in SIZES {
+            if !captured(theme, caps) {
+                continue;
+            }
+            for case in CASES.iter().filter(|case| case.applies(caps)) {
+                let name = format!("{}/{size}/{}.png", theme.name, case.name);
                 if selected(&name) {
                     filenames.push(name);
                 }
@@ -166,6 +308,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
     seed_presets(&presets);
     let empty_presets = root.join("empty-presets");
     std::fs::create_dir_all(&empty_presets).unwrap();
+    let library_folder = root.join("library-photos");
+    let library_photos = seed_library_photos(&library_folder);
 
     eprintln!(
         "Capturing {} GPU UI screenshots in {}",
@@ -187,7 +331,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
         serde_json::to_vec_pretty(&serde_json::json!({
             "source_revision": crate::SOURCE_REVISION,
             "adapter": format!("{:?}", adapter.get_info()),
-            "scene": "deterministic generated scene, 768x512, linear Rec.2020",
+            "scene": "deterministic generated scenes, 768x512 and 512x768, linear Rec.2020",
             "pixels_per_point": 1,
             "settle_frames": SETTLE_FRAMES,
             "screenshots": filenames,
@@ -196,36 +340,63 @@ fn capture_review(root: &Path, output_dir: &Path) {
     )
     .unwrap();
 
-    let raw = Arc::new(review_scene());
-    let mut masks = MaskStack::default();
-    let (mask, _) = masks.add_mask(MaskKind::Radial).unwrap();
-    masks.masks[mask].name = "Foreground light".to_owned();
-    let params = GpuParams::new(&ExposureParams::scene_referred_default(), &masks, &raw);
-    let mut pipeline = RawGpuPipeline::new(
-        &device,
-        &queue,
-        &raw,
-        &params,
-        PipelineOptions::new(ProcessingQuality::Preview).mask_atlas_edge(256),
-    )
-    .expect("create review scene GPU pipeline");
-    pipeline.recompute(&queue, &device, &params);
+    let mut documents = DOCUMENTS.map(|document| {
+        let (raw, masks, label) = match document {
+            Document::Landscape => {
+                let mut masks = MaskStack::default();
+                let (mask, _) = masks.add_mask(MaskKind::Radial).unwrap();
+                masks.masks[mask].name = "Foreground light".to_owned();
+                (review_scene(768, 512), masks, "Generated landscape")
+            }
+            Document::LandscapeEdited => (
+                review_scene(768, 512),
+                edited_masks(),
+                "Generated landscape",
+            ),
+            Document::VerticalEdited => {
+                (review_scene(512, 768), edited_masks(), "Generated portrait")
+            }
+        };
+        let raw = Arc::new(raw);
+        let params = GpuParams::new(&ExposureParams::scene_referred_default(), &masks, &raw);
+        let pipeline = RawGpuPipeline::new(
+            &device,
+            &queue,
+            &raw,
+            &params,
+            PipelineOptions::new(ProcessingQuality::Preview).mask_atlas_edge(256),
+        )
+        .expect("create review scene GPU pipeline");
+        CalibRawApp::upload_preview_masks(&pipeline, &queue, &masks, &raw)
+            .expect("upload review scene mask coverage");
+        pipeline.recompute(&queue, &device, &params);
+        ReviewDocument {
+            raw,
+            masks,
+            label,
+            pipeline: Some(pipeline),
+        }
+    });
 
     let mut count = 0;
-    for (design, density, theme_name) in THEMES {
-        for (size_name, size) in SIZES {
-            let prefix = format!("{theme_name}/{size_name}/");
+    for theme in &THEMES {
+        for (size_name, size, caps) in SIZES {
+            let prefix = format!("{}/{size_name}/", theme.name);
             if !filenames.iter().any(|name| name.starts_with(&prefix)) {
                 continue;
             }
+            let density = theme.density.unwrap_or(UiDensity::default_for(caps));
+            // The app's startup activates the saved language; this constructor does not.
+            crate::i18n::set_active(theme.language.resolve()).expect("activate review language");
             let context = egui::Context::default();
             crate::ui::theme::install(&context);
-            crate::ui::theme::apply(&context, design, density);
+            crate::ui::theme::apply(&context, theme.design, density, caps);
             context.set_pixels_per_point(1.0);
             context.all_styles_mut(|style| style.animation_time = 0.0);
             let settings = PerformanceSettings {
-                ui_design: design,
+                ui_design: theme.design,
                 ui_density: density,
+                language: theme.language,
                 onboarding_completed: true,
                 subject_mask_quality_chosen: true,
                 people_mask_quality_chosen: true,
@@ -238,7 +409,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 thumbnail_workers: 1,
                 thumbnail_workers_automatic: false,
                 develop_filmstrip_open: false,
-                ..PerformanceSettings::default()
+                ..PerformanceSettings::default_for(caps)
             };
             crate::performance_settings::save(Some(&settings_path), settings.clone()).unwrap();
             // Same constructor as empty(), with an explicit isolated settings path.
@@ -246,39 +417,39 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 &context,
                 Some(settings_path.clone()),
                 settings,
-                crate::platform::fake::FakePlatform::new(crate::platform::PlatformCaps::DESKTOP),
+                crate::platform::fake::FakePlatform::new(caps),
             );
-            app.develop.loaded_raw = Some(Arc::clone(&raw));
-            app.develop.preview_raw = Some(Arc::clone(&raw));
-            app.develop.original_raw = Some(Arc::clone(&raw));
-            app.develop.current_label = Some("Generated landscape".to_owned());
-            app.develop.image_status = "Generated landscape · 768 × 512".to_owned();
-            app.masks.stack = masks.clone();
             app.inpaint.tool = InpaintTool::Clone;
-            app.reset_edit_history();
             let mut renderer = Renderer::new(
                 &device,
                 wgpu::TextureFormat::Rgba8Unorm,
                 RendererOptions::default(),
             );
-            let presented = PreviewPipeline::register(
-                pipeline,
-                &device,
-                &mut renderer,
-                &app.preview.retired_textures,
-            );
-            let image_id = presented.texture();
-            app.preview.gpu_pipeline = Some(presented);
+            let mut open: Option<(Document, egui::TextureId)> = None;
             let mut frame = eframe::Frame::_new_kittest();
             let mut frame_number = 0;
-            for (case, tab, sidebar) in CASES {
-                let name = format!("{prefix}{case}.png");
+            for case in CASES.iter().filter(|case| case.applies(caps)) {
+                let name = format!("{prefix}{}.png", case.name);
                 if !selected(&name) {
                     continue;
                 }
-                app.ui.active_tab = tab;
-                app.ui.sidebar_tab = sidebar;
-                app.presets = PresetState::load(Some(if case == "presets-empty" {
+                if open.is_none_or(|(document, _)| document != case.document) {
+                    if let Some((document, _)) = open.take() {
+                        documents[document as usize].pipeline =
+                            Some(take_document_pipeline(&mut app));
+                    }
+                    let image_id = open_document(
+                        &mut app,
+                        &mut documents[case.document as usize],
+                        &device,
+                        &mut renderer,
+                    );
+                    open = Some((case.document, image_id));
+                }
+                let image_id = open.map(|(_, image_id)| image_id).unwrap();
+                app.ui.active_tab = case.tab;
+                app.ui.sidebar_tab = case.sidebar;
+                app.presets = PresetState::load(Some(if case.setup == Setup::PresetsEmpty {
                     empty_presets.clone()
                 } else {
                     presets.clone()
@@ -286,13 +457,51 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 assert!(app.presets.load_failures.is_empty());
                 assert_eq!(
                     app.presets.all().len(),
-                    if case == "presets-empty" { 0 } else { 6 }
+                    if case.setup == Setup::PresetsEmpty {
+                        0
+                    } else {
+                        6
+                    }
                 );
-                if case == "preset-create" {
-                    app.open_new_preset_editor("Landscape".to_owned());
-                    let editor = app.presets.editor.as_mut().expect("create preset dialog");
-                    editor.name = "Evening light".to_owned();
-                    editor.group = "Landscape".to_owned();
+                match case.setup {
+                    Setup::PresetCreate => {
+                        app.open_new_preset_editor("Landscape".to_owned());
+                        let editor = app.presets.editor.as_mut().expect("create preset dialog");
+                        editor.name = "Evening light".to_owned();
+                        editor.group = "Landscape".to_owned();
+                    }
+                    Setup::PopulatedLibrary => {
+                        app.develop.current_path = Some(library_photos[OPEN_LIBRARY_PHOTO].clone());
+                        app.develop_ui.filmstrip_open = case.tab == AppTab::Develop;
+                        let mut run_frame = |app: &mut CalibRawApp| {
+                            let mut output = context.run_ui(
+                                egui::RawInput {
+                                    screen_rect: Some(egui::Rect::from_min_size(
+                                        egui::Pos2::ZERO,
+                                        egui::vec2(size[0] as f32, size[1] as f32),
+                                    )),
+                                    ..Default::default()
+                                },
+                                |ui| eframe::App::ui(app, ui, &mut frame),
+                            );
+                            for (id, deltas) in output.textures_delta.set.drain() {
+                                for delta in &deltas {
+                                    renderer.update_texture(&device, &queue, id, delta);
+                                }
+                            }
+                            for id in output.textures_delta.free.drain() {
+                                renderer.free_texture(&id);
+                            }
+                        };
+                        open_library(
+                            &mut app,
+                            &context,
+                            &library_folder,
+                            library_photos.len(),
+                            &mut run_frame,
+                        );
+                    }
+                    Setup::None | Setup::PresetsEmpty => {}
                 }
                 let mut final_output = None;
                 for _ in 0..SETTLE_FRAMES {
@@ -322,7 +531,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 let mut output = final_output.unwrap();
                 let jobs = context.tessellate(output.shapes, context.pixels_per_point());
-                if tab == AppTab::Develop {
+                if case.tab == AppTab::Develop {
                     assert!(
                         jobs.iter().any(|job| matches!(
                             &job.primitive, egui::epaint::Primitive::Mesh(mesh)
@@ -340,15 +549,200 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 count += 1;
                 eprintln!("[{count}/{}] {}", filenames.len(), path.display());
             }
-            pipeline = app
-                .preview
-                .gpu_pipeline
-                .take()
-                .expect("retain reusable scene pipeline")
-                .into_gpu();
+            if let Some((document, _)) = open {
+                documents[document as usize].pipeline = Some(take_document_pipeline(&mut app));
+            }
         }
     }
     assert_eq!(count, filenames.len());
+}
+
+/// Opens `document` in `app` with its edits and a fresh history, and returns
+/// the texture its preview is painted with.
+fn open_document(
+    app: &mut CalibRawApp,
+    document: &mut ReviewDocument,
+    device: &wgpu::Device,
+    renderer: &mut Renderer,
+) -> egui::TextureId {
+    app.develop.loaded_raw = Some(Arc::clone(&document.raw));
+    app.develop.preview_raw = Some(Arc::clone(&document.raw));
+    app.develop.original_raw = Some(Arc::clone(&document.raw));
+    app.develop.current_label = Some(document.label.to_owned());
+    app.develop.image_status = format!(
+        "{} · {} × {}",
+        document.label, document.raw.width, document.raw.height
+    );
+    app.masks.stack = document.masks.clone();
+    app.reset_edit_history();
+    let presented = PreviewPipeline::register(
+        document.pipeline.take().expect("document pipeline is free"),
+        device,
+        renderer,
+        &app.preview.retired_textures,
+    );
+    let image_id = presented.texture();
+    app.preview.gpu_pipeline = Some(presented);
+    image_id
+}
+
+fn take_document_pipeline(app: &mut CalibRawApp) -> RawGpuPipeline {
+    app.preview
+        .gpu_pipeline
+        .take()
+        .expect("retain reusable scene pipeline")
+        .into_gpu()
+}
+
+/// Opens `folder` in the library and runs frames until its `count` photos are
+/// listed with their thumbnails, so the capture does not depend on timing.
+/// The frames draw the case's tab, which requests the thumbnails it shows.
+fn open_library(
+    app: &mut CalibRawApp,
+    context: &egui::Context,
+    folder: &Path,
+    count: usize,
+    run_frame: &mut impl FnMut(&mut CalibRawApp),
+) {
+    if app.library.folder() != Some(folder) {
+        app.library.open_folder(folder.to_path_buf(), context);
+    }
+    let started = Instant::now();
+    let loaded = |app: &CalibRawApp| {
+        let entries = app.library.filmstrip_entry_indices();
+        entries.len() == count
+            && entries.iter().all(|index| {
+                app.library
+                    .filmstrip_item(*index)
+                    .is_some_and(|item| item.texture.is_some())
+            })
+    };
+    while !loaded(app) {
+        assert!(
+            started.elapsed() < LIBRARY_TIMEOUT,
+            "the review library did not load within {LIBRARY_TIMEOUT:?}"
+        );
+        run_frame(app);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Several masks with components of each combine mode and effects of their
+/// own, and photo effects: the populated Masks and Edit states.
+fn edited_masks() -> MaskStack {
+    let mut masks = MaskStack::default();
+    let mut add = |kind: MaskKind,
+                   name: &str,
+                   exposure: f32,
+                   components: &[(MaskKind, MaskCombineMode)],
+                   effects: &[MaskEffect]| {
+        let (mask, _) = masks.add_mask(kind).expect("add review mask");
+        for (kind, combine) in components {
+            masks
+                .add_component(*kind, *combine)
+                .expect("add review mask component");
+        }
+        let mask = &mut masks.masks[mask];
+        for component in &mut mask.components {
+            match &mut component.geometry {
+                MaskGeometry::Linear {
+                    initialized,
+                    start,
+                    end,
+                    ..
+                } => {
+                    *initialized = true;
+                    *start = [0.5, 0.62];
+                    *end = [0.5, 0.34];
+                }
+                MaskGeometry::Radial {
+                    initialized,
+                    center,
+                    ..
+                } => {
+                    *initialized = true;
+                    *center = [0.82, 0.74];
+                }
+                MaskGeometry::Brush {
+                    size,
+                    feather,
+                    dabs,
+                    ..
+                } => {
+                    dabs.push(crate::pipeline::BrushDab {
+                        center: [0.68, 0.78],
+                        opacity: 1.0,
+                        size: *size,
+                        feather: *feather,
+                    });
+                }
+                MaskGeometry::Fullscreen => {}
+                _ => unreachable!("review mask geometry needs a placed shape"),
+            }
+        }
+        mask.name = name.to_owned();
+        mask.adjustments.exposure = exposure;
+        mask.effect_components = effects.iter().copied().map(EffectComponent::new).collect();
+    };
+    add(
+        MaskKind::Linear,
+        "Sky",
+        -0.4,
+        &[(MaskKind::Radial, MaskCombineMode::Subtract)],
+        &[MaskEffect::Glow],
+    );
+    add(
+        MaskKind::Radial,
+        "Foreground light on the meadow by the river",
+        0.35,
+        &[
+            (MaskKind::Brush, MaskCombineMode::Add),
+            (MaskKind::Linear, MaskCombineMode::Subtract),
+        ],
+        &[MaskEffect::Grain, MaskEffect::Sharpen],
+    );
+    add(
+        MaskKind::Fullscreen,
+        "Distant ridges",
+        0.2,
+        &[(MaskKind::Linear, MaskCombineMode::Intersect)],
+        &[],
+    );
+    masks.global_effects = [MaskEffect::Vignette, MaskEffect::Grain]
+        .into_iter()
+        .map(EffectComponent::new)
+        .collect();
+    masks.select_mask(1);
+    masks
+}
+
+/// Writes [`LIBRARY_PHOTOS`] as JPEGs with fixed modification times, and
+/// returns their paths in that order.
+fn seed_library_photos(folder: &Path) -> Vec<PathBuf> {
+    std::fs::create_dir_all(folder).unwrap();
+    LIBRARY_PHOTOS
+        .iter()
+        .enumerate()
+        .map(|(index, (name, [width, height], phase))| {
+            let pixels = scene_rgb(*width as usize, *height as usize, *phase)
+                .into_iter()
+                .map(|linear| (linear.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8)
+                .collect();
+            let path = folder.join(name);
+            image::RgbImage::from_raw(*width, *height, pixels)
+                .unwrap()
+                .save(&path)
+                .expect("write review library photo");
+            let modified =
+                std::time::UNIX_EPOCH + Duration::from_secs(1_762_000_000 + 60 * index as u64);
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|file| file.set_modified(modified))
+                .expect("set review library photo time");
+            path
+        })
+        .collect()
 }
 
 fn seed_presets(folder: &Path) {
@@ -374,16 +768,18 @@ fn seed_presets(folder: &Path) {
     }
 }
 
-fn review_scene() -> LoadedRaw {
-    let (width, height) = (768, 512);
+/// The generated landscape at `width` × `height`, as linear Rec.2020 RGB.
+/// `phase` shifts the ridge line and the sun, so library photos differ.
+fn scene_rgb(width: usize, height: usize, phase: f32) -> Vec<f32> {
     let mut rgb = Vec::with_capacity(width * height * 3);
+    let sun = (0.76 - 0.08 * phase.sin(), 0.23 + 0.05 * (phase * 0.5).sin());
     for y in 0..height {
         for x in 0..width {
             let u = x as f32 / width as f32;
             let v = y as f32 / height as f32;
-            let ridge = 0.46 + 0.13 * (u * 13.0).sin() + 0.05 * (u * 31.0).cos();
+            let ridge = 0.46 + 0.13 * (u * 13.0 + phase).sin() + 0.05 * (u * 31.0).cos();
             let foreground = 0.76 + 0.07 * (u * 9.0).sin();
-            let color = if (u - 0.76).powi(2) + (v - 0.23).powi(2) < 0.003 {
+            let color = if (u - sun.0).powi(2) + (v - sun.1).powi(2) < 0.003 {
                 [1.4, 1.0, 0.52]
             } else if v < ridge {
                 [0.13 + 0.32 * v, 0.26 + 0.28 * v, 0.57 + 0.18 * v]
@@ -396,7 +792,12 @@ fn review_scene() -> LoadedRaw {
             rgb.extend_from_slice(&color);
         }
     }
-    let mut raw = LoadedRaw::from_scene_linear_rec2020(width as u32, height as u32, rgb).unwrap();
+    rgb
+}
+
+fn review_scene(width: u32, height: u32) -> LoadedRaw {
+    let rgb = scene_rgb(width as usize, height as usize, 0.0);
+    let mut raw = LoadedRaw::from_scene_linear_rec2020(width, height, rgb).unwrap();
     raw.camera_make = "CalibRaw".to_owned();
     raw.camera_model = "Generated review scene".to_owned();
     raw.lens_model = "Synthetic landscape".to_owned();

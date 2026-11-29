@@ -65,16 +65,12 @@ pub(crate) const HSL_CHANNELS: [(&str, Color32); 8] = [
     ("Magenta", Color32::from_rgb(219, 79, 163)),
 ];
 
-pub(crate) const BRIGHTNESS_SHADOW: Color32 = Color32::from_gray(18);
-pub(crate) const BRIGHTNESS_MID: Color32 = Color32::from_gray(118);
-pub(crate) const BRIGHTNESS_HIGHLIGHT: Color32 = Color32::from_gray(245);
 pub(crate) const TEMPERATURE_COOL: Color32 = Color32::from_rgb(72, 128, 235);
 pub(crate) const TEMPERATURE_NEUTRAL: Color32 = Color32::from_gray(208);
 pub(crate) const TEMPERATURE_WARM: Color32 = Color32::from_rgb(244, 157, 62);
 pub(crate) const TINT_GREEN: Color32 = Color32::from_rgb(76, 181, 112);
 pub(crate) const TINT_NEUTRAL: Color32 = Color32::from_gray(202);
 pub(crate) const TINT_MAGENTA: Color32 = Color32::from_rgb(222, 84, 174);
-pub(crate) const COLORFULNESS_BLUE: Color32 = Color32::from_rgb(73, 130, 232);
 pub(crate) const LUMINANCE_BLACK: Color32 = Color32::from_rgb(10, 10, 10);
 pub(crate) const LUMINANCE_WHITE: Color32 = Color32::from_rgb(246, 246, 246);
 
@@ -146,7 +142,13 @@ pub(crate) fn install(ctx: &egui::Context) {
         // app's (egui 0.36 syncs them by default).
         options.sync_window_theme = false;
     });
-    apply(ctx, UiDesign::default(), UiDensity::default());
+    // A placeholder until the app applies its saved design for its platform.
+    apply(
+        ctx,
+        UiDesign::default(),
+        UiDensity::default(),
+        PlatformCaps::CURRENT,
+    );
 }
 
 /// Adds `font` after every other font of both families, so it only draws
@@ -169,10 +171,13 @@ fn add_fallback_font(fonts: &mut egui::FontDefinitions, font: SystemFont, name: 
     }
 }
 
-/// Installs `design`'s colours with `density`'s metrics for this device.
-pub(crate) fn apply(ctx: &egui::Context, design: UiDesign, density: UiDensity) {
+/// Installs `design`'s colours with `density`'s metrics for a device with
+/// `caps`. Views read the touch layout and control sizes from these metrics
+/// (`moduwu_design::Metrics::of`), so they follow the app's platform rather
+/// than the build target.
+pub(crate) fn apply(ctx: &egui::Context, design: UiDesign, density: UiDensity, caps: PlatformCaps) {
     design
         .design()
         .theme()
-        .apply_with_metrics(ctx, density.metrics(PlatformCaps::CURRENT));
+        .apply_with_metrics(ctx, density.metrics(caps));
 }

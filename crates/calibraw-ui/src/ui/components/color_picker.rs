@@ -124,7 +124,10 @@ pub(crate) fn sidebar_color_picker(
 }
 
 fn color_swatch_button(ui: &mut Ui, color: Color32, expanded: bool) -> Response {
-    let desired_size = egui::vec2(SWATCH_WIDTH, moduwu_design::CONTROL_HEIGHT);
+    let desired_size = egui::vec2(
+        SWATCH_WIDTH,
+        moduwu_design::Metrics::of(ui.ctx()).control_height,
+    );
     let (rect, response) = ui.allocate_exact_size(desired_size, Sense::click());
     let interaction = moduwu_design::interaction_visuals(ui, &response, expanded);
     let painter = ui.painter_at(rect);

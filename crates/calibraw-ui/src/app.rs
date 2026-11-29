@@ -112,8 +112,6 @@ pub struct CalibRawApp {
     pub(crate) luts: LutState,
     pub(crate) ui: UiState,
     discord_presence: DiscordPresence,
-    /// The desktop toolbar's brand mark; `None` where there is no toolbar brand.
-    pub(crate) toolbar_brand_texture: Option<egui::TextureHandle>,
     egui_ctx: egui::Context,
     foreground_operation: Option<ForegroundOperation>,
     pub(crate) android: AndroidState,

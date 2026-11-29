@@ -7,7 +7,12 @@ impl CalibRawApp {
             return;
         }
         self.preferences.ui_design = design;
-        crate::ui::theme::apply(&self.egui_ctx, design, self.preferences.ui_density);
+        crate::ui::theme::apply(
+            &self.egui_ctx,
+            design,
+            self.preferences.ui_density,
+            self.caps(),
+        );
         if let Err(error) = self.platform.set_light_system_bars(!design.is_dark()) {
             log::warn!("{error}");
         }
@@ -19,7 +24,12 @@ impl CalibRawApp {
             return;
         }
         self.preferences.ui_density = density;
-        crate::ui::theme::apply(&self.egui_ctx, self.preferences.ui_design, density);
+        crate::ui::theme::apply(
+            &self.egui_ctx,
+            self.preferences.ui_design,
+            density,
+            self.caps(),
+        );
         self.persist_performance_settings();
     }
 

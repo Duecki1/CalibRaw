@@ -115,7 +115,10 @@ impl Sidebar {
         let id = ui.id().with("develop-look-lut-search");
         let mut query = ui.data_mut(|data| data.get_temp::<String>(id).unwrap_or_default());
         ui.add_sized(
-            [ui.available_width(), moduwu_design::CONTROL_HEIGHT],
+            [
+                ui.available_width(),
+                moduwu_design::Metrics::of(ui.ctx()).control_height,
+            ],
             moduwu_design::singleline_text_edit(&mut query).hint_text(tr_fmt(
                 "{icon} Search LUTs…",
                 &[("icon", &egui_phosphor::regular::MAGNIFYING_GLASS)],

@@ -1,7 +1,14 @@
 # UI and UX rework plan
 
-Status: proposal, nothing implemented. Written 2026-11-29 against commit
-`f9899ab9` (workspace version 1.5.1).
+Design handoff, reviewed 2026-11-29 against `3b7b15cd` (original proposal
+`f9899ab9`). Sections 4–7 specify the intended Develop design. Section 12
+records the decisions taken and the reviews still outstanding.
+The twelve mock captures were reviewed on desktop. The mock uses a synthetic
+landscape, English labels and simplified controls. Real photo geometry, input,
+commands and saved edits follow the production editor.
+
+[Modern and Compact review captures](ui-rework/desktop.jpg) ·
+[Portrait Masks, Curve and picker captures](ui-rework/portrait.jpg)
 
 The rework has four aims:
 
@@ -13,11 +20,10 @@ The rework has four aims:
 4. Three layouts built from the same components: **Modern** (the desktop
    default), **Compact** (dense desktop) and **Portrait** (phones).
 
-This is a presentation rework. No part changes edits, sidecars, presets,
-settings files or render output, and serialized names stay (`UiDensity`
-keeps `comfortable` and `compact`). Each part in section 10 is its own change
-and says what behaviour it changes. AGENTS.md still applies: one concern per
-change, no mixed formatting, moves and numerical changes.
+Preserve edit results, history, sidecars, presets and existing settings.
+The mask-list placement and overlay colour are application preferences with
+backward-compatible defaults. Keep the density keys `comfortable` and
+`compact`. Each part in section 10 identifies its interaction changes.
 
 ## 1. Where the UI stands
 
@@ -36,16 +42,16 @@ and the code.
 | Help only in tooltips | Shadow and highlight clipping (`ui/sidebar/histogram.rs:14-19`), draw straighten line, auto straighten, auto and guided perspective (`ui/sidebar/crop.rs:98-166`) are icons explained only by tooltips. Touch screens have no hover, so on Android they are unexplained. Holding the photo to compare is not discoverable (#201). |
 | Names | The rail says Mask, the panel title says Masking, which is also the name of a sharpening slider (`ui/sidebar/develop.rs:691`). The rail says Remove, the panel says Inpaint, and Remove is one of its three tools. Sub-mask and Component name the same thing (`ui/sidebar/masks/menus.rs`). Brush Size reads 0.055 next to Feather and Opacity in percent. |
 | Contrast | Slider tracks without a gradient (Straighten, Vertical) and the unfilled part of plain tracks almost disappear against the card. Porcelain's selected chip and its R/G/B labels have low contrast. Rail labels are 10 pt grey (`ui/sidebar/navigation.rs:308`). |
-| Portrait | Two stacked bottom rows: seven tools, then the Edit categories or mask kinds (`ui/sidebar/navigation/mobile.rs`), plus a histogram row when its overlay is on. The tool sheet shows four or five sliders. Edits save automatically every 900 ms (`SIDECAR_AUTOSAVE_INTERVAL`), yet Save takes a toolbar slot. |
+| Portrait | Two stacked bottom rows: seven tools, then the Edit categories or mask kinds (`ui/sidebar/navigation/mobile.rs`), plus a histogram row when its overlay is on. The tool sheet shows four or five sliders. Autosave has a 900 ms interval and defers writes during an active edit (`SIDECAR_AUTOSAVE_INTERVAL`), yet Save takes a toolbar slot. |
 | Library | Open Folder… is in the toolbar and the empty state, a folder-plus icon in the Folders header. The empty-state text is justified. On Android every thumbnail always shows a selection box. |
 | Settings | A message meant for developers shows to users (`CALIBRAW_DISCORD_APPLICATION_ID is not configured`). Settings is a tab next to Library and Develop. |
 | User reports | Tighter spacing and calmer switches (#200), active filmstrip thumbnail hard to see (#160, #212), mask overlay always blue (#212), file name in the toolbar (#189), compare on Android (#201), Open Folder position (#75). |
-| Review harness | `gpu_ui_review` captures 6 themes × 3 sizes × 11 states, all with `PlatformCaps::DESKTOP` (`app/ui_review_tests.rs:249`). Its "portrait" captures are a narrow desktop window, not the phone layout. No state has several masks, a populated library or a long translation. |
+| Review harness | `gpu_ui_review` captures seven theme/density combinations across six themes × 3 sizes × 11 states, all with `PlatformCaps::DESKTOP` (`app/ui_review_tests.rs:249`). Its "portrait" captures are a narrow desktop window, not the phone layout. No state has several masks, a populated library or a long translation. |
 | Translations | 2,217 keys in each of 16 locale files. Every renamed or new label needs its translations in the same change. |
 | Earlier plan | `docs/rework/PLAN.md` proposes stable widget IDs (Part 2), commands (Part 3) and a Settings screen (Part 8). Customisable shortcuts have landed (`app/shortcuts.rs`); stable IDs and the Settings screen have not. Moduwu's `Slider` still scopes its ID by label (`slider.rs:272`) and cards by title (`ui/sidebar/adjustment_cards.rs:620`). |
 
-Not verified: I did not run the app on a phone or watch anyone use it. The
-findings come from screenshots, code and issues.
+The review covered desktop mock captures, existing real-app screenshots,
+code and issue reports. Physical-device and usability checks are in section 11.
 
 ## 2. What we borrow, and from whom
 
@@ -56,13 +62,14 @@ use or design. Sources are listed at the end.
 |---|---|---|---|
 | Darkroom (Apple Design Award 2020) | Apple calls its editing interface "a master class in elegant simplicity". Photo on top, tools below, custom controls that feel fluid. | Portrait: the photo above, one tool's controls below, nothing stacked between. | — |
 | Snapseed | Reviewers call it "a breeze to use". Swipe up or down on the photo to pick a setting, left or right to change it; the picker shows only while the finger is down; each tool's illustration shows the gesture. | Gestures get a visible equivalent and are shown, not left to be discovered. Adjusting a slider by dragging on the photo is a later option (part 11). | Gestures with no visible control. |
-| Lightroom mobile, 2023 editor | Cut the options on screen from 15 to 5 by grouping tools and moving rare ones to a ⋯ menu. Hold the photo to compare, double-tap a slider thumb to reset. Users criticised two or three stacked menu bars. Shipped first as an opt-in "New editor". | Five tools in one bottom row, rare actions in ⋯, never two stacked tab rows. Hold to compare stays and gets a button. | Stacked bars. |
+| Lightroom mobile, 2023 editor | Grouped fifteen options into five tools and moved less frequent actions into ⋯. | Five primary tool destinations and a visible Compare command alongside hold-to-compare. | — |
+
 | Lightroom Classic and Lightroom desktop | Solo mode (opening a panel closes the others), a Comfortable/Compact spacing setting for the Edit panel, panel on/off switches, clipping warnings in the histogram corners. | The Modern/Compact pair; single-open sections (already a setting, #158); clipping toggles in the histogram's corners. | — |
 | Capture One | Tool tabs with an "Icons only (compact)" mode, saved workspaces, advice not to overcrowd one tool tab. Version 22 moved to larger icons for ease of access and kept a legacy workspace. | Compact rail shows icons only, Modern shows labels; each tool's panel stays short. | Free docking of every tool, which is a lot to build and to test. |
 | Apple Photos | One slider per group (Light, Color) with Auto; finer sliders behind a disclosure triangle. | Progressive disclosure: Light open by default, the other sections closed, advanced controls behind "Custom". | — |
 | Photomator | App Store editors say it "hits the sweet spot" between power and ease. | Neutral dark chrome so the photo carries the colour. | — |
 | Blender 2.80 | The interface overhaul made defaults conventional (left-click select, workspaces as tabs) and is credited with making Blender approachable. Experienced users pushed back on some changes. | Change defaults toward convention and keep an escape hatch for heavy users: Compact, unchanged shortcuts. | — |
-| Figma UI3 | Figma started with floating panels and reversed them after feedback, because they hindered people who spend hours a day in the tool. | Ship each part in a pre-release, ask for feedback, be ready to revert. Docked panels on desktop. | Floating panels over the photo on desktop. |
+| Figma UI3 | Figma started with floating panels and reversed them after feedback, because they hindered people who spend hours a day in the tool. | Ship each part in a pre-release, ask for feedback, be ready to revert. Give the floating Masks list a local Dock action. | Mandatory floating panels. |
 | Nielsen Norman Group research | Icons need text labels; tooltips work only with a mouse; labels shown only on hover make icons harder to use. | Visible labels on icon tools in Modern and Portrait. | Explanations only in tooltips. |
 | Material Design 3 | Layout by window size class rather than device; standard (non-modal) bottom sheets for tools used alongside the content; side sheets in landscape. | The Portrait tool sheet is a standard sheet with stops; a phone held sideways gets a side sheet. | Modal sheets for tool panels. |
 
@@ -70,16 +77,14 @@ use or design. Sources are listed at the end.
 
 1. **The photo first.** Chrome is neutral and quiet. Colour comes from the
    photo.
-2. **One meaning per look.** Accent fill marks the current selection; the
-   accent button is the one primary action on screen. Nothing else uses the
-   accent.
-3. **Say it on screen.** An icon tool shows a short label in Modern and
-   Portrait. Tooltips add detail and shortcuts; they are never the only way to
-   learn what a control does.
-4. **Show state.** A section with edits shows a dot, reset appears only where
-   there is something to reset, and the save state is always visible.
-5. **One way to do a thing, in one place.** Opening a folder, exporting and
-   comparing each have one entry point per layout, always in the same place.
+2. **Accent.** Use it for the primary action, selected controls and slider fill.
+3. **Labels.** Modern and Portrait show short tool labels. Supply accessible names
+   for icon actions and keep tooltip help off dragged controls.
+4. **State.** Show edits in section headers. Make the current photo’s save state
+   available in every layout and surface failures immediately.
+5. **Commands.** Give each frequent action a predictable location and preserve
+   its keyboard, touch and overflow routes.
+
 6. **One set of components, three layouts.** Modern, Compact and Portrait
    arrange the same components and commands; they are not three interfaces.
 7. **No paragraphs in panels.** The current rule stays: no explanatory text or
@@ -98,13 +103,13 @@ The rework names the three combinations and gives each its own spec.
 | Where | Docked with `UiDensity::Comfortable`; the default on desktop and on tablets held sideways | Docked with `UiDensity::Compact`; chosen in Settings | Overlay on phones; a phone held sideways puts the same controls in a side sheet |
 | For | Most people, and every first run | Small laptop screens, people used to Lightroom Classic or Capture One (#200) | Phones |
 | Settings label | "Modern" (serialized `comfortable`) | "Compact" (serialized `compact`) | not a setting |
-| Top bar | 44 px | 36 px | 48 dp |
-| Tool rail | 64 px; 20 px icon and 11 pt label, always shown | 40 px; icon only, tooltip with name and shortcut | One bottom row of five tools with icon and label, 64 dp |
-| Panel width | 320 px default | 280 px default | full-width sheet |
+| Top bar | 48 pt | 40 pt | 52 dp |
+| Tool rail | 64 px; 20 px icon and 11 pt label, always shown | 44 pt; icon only, tooltip with name and shortcut | One bottom row of five tools with icon and, unless the saved preference hides them, label; 66 dp |
+| Panel width | 320 px default | 284 pt default | full-width sheet |
 | Slider row | Two lines (label and value, then track); 44 px | One line (label, track, value); 24 px | One line; 48 dp |
-| Section header | 36 px | 26 px | 48 dp |
+| Section header | 36 px | 28 pt | 48 dp |
 | Histogram | Edit and Masks only; 88 px; can be collapsed | Edit and Masks only; 56 px | Off by default; when on, it floats in the photo's corner |
-| Filmstrip | 84 px thumbnails | 60 px | none |
+| Filmstrip | 84 px thumbnails | 62 pt | none |
 | Body / caption text | 13 / 11 pt | 12 / 11 pt | 15 / 12 sp |
 
 The numbers are starting values to tune against the captures. Modern fits
@@ -148,12 +153,21 @@ Key: `*` the section has edits, `(on)` the section switch, `R` reset (shown
 only when the section has edits), `...` the panel's menu, `^ ^` the shadow and
 highlight clipping toggles, `(gear)` Settings.
 
-- **Top bar:** Library | Develop; the file name and capture summary, which
-  open Info when clicked (#189); Undo, Redo, Compare, zoom; rating and flags
-  when the window is wide enough, otherwise in the photo's menu; Export as the
-  screen's one primary button; Settings. Save becomes a status indicator
-  ("Saved", "Saving…") that still saves when clicked, because edits already
-  save automatically.
+- **Top bar.** Library and Develop, filename and capture summary opening Info
+  (#189), Undo, Redo, Compare, zoom, Export and Settings. Ellipsize the name
+  first and drop optional capture fields as space runs out. Keep the full
+  name in Info. Move rating and flags into the photo menu and zoom choices
+  into overflow when they no longer fit. Reserve room for active task progress
+  and its cancel menu on platforms using the background task indicator.
+- **Save status.** Derive the status from the open document generation, its
+  current edit revision and the existing sidecar writer. Show unavailable
+  without a writable target, pending while a dirty edit waits for autosave,
+  saving when its write is queued or running, saved when that revision is
+  recorded as saved, and failed when its write fails. Completion of an older
+  write must not mark a newer edit or another photo saved. Preserve Save now,
+  its shortcut, and the existing failure dialog with retry and recovery.
+  See `app/sidecar_persistence.rs` and `ui/background_tasks.rs`.
+
 - **Rail:** editing tools only: Edit, Presets, Crop, Masks, Retouch. Export
   moves to the top bar, since it is an action rather than a way of editing.
   Info becomes a popover. The sidebar and filmstrip toggles leave the rail and
@@ -163,7 +177,8 @@ highlight clipping toggles, `(gear)` Settings.
   histogram). The histogram appears only in Edit and Masks. Sections are flat,
   separated by a line, not boxed.
 - **Filmstrip:** the active photo gets a 2 px accent border, and hovering a
-  photo shows its full name, horizontally (#160, #189, #212).
+  photo shows its full name, horizontally (#160, #189, #212). Pair the border
+  with a neutral keyline so selection stays visible on accent-coloured photos.
 
 ### Compact
 
@@ -214,40 +229,58 @@ and the histogram as a short strip.
 | (Compare)                          |
 +------------------------------------+
 |               ====                 |
-| [Light] Color  Curve  Detail  Eff> |
 | Exposure   ------o-----   +0.35    |
 | Contrast   -----o------       0    |
 | Highlights ---o--------     -12    |
 | Shadows    -------o----     +20    |
 | Whites     -----o------       0    |
 +------------------------------------+
+| [Light] Color Curve Detail  > | Add|
++------------------------------------+
 |  [=]   (o)    [#]    [:]    (+)    |
 | Edit Presets  Crop  Masks Retouch  |
 +------------------------------------+
 ```
 
-- **Top:** Back, Undo, Redo, Export (primary), ⋯. The menu holds Info (file
-  name and capture summary), Copy and Paste edits, Reset all, Show histogram,
-  the save state and Settings. A failed save still raises its error dialog.
-- **Photo:** a Compare button sits in the photo's lower left corner, and
-  holding the photo still compares (#201). Instructions such as "Drag from the
-  center to create a radial gradient" stay as a status chip at the top of the
-  photo.
-- **Sheet:** a standard bottom sheet with three stops: collapsed (only the
-  context row), half (the default) and tall (the photo keeps at least 160 pt,
-  as `MIN_PHOTO_HEIGHT` does today). The context row holds the current tool's
-  choices: Edit categories, masks, crop ratios or retouch tools. It replaces
-  today's second bottom row.
-- **Navigation:** one row with Edit, Presets, Crop, Masks and Retouch, each
-  with a label.
-- **Sliders:** one line. Tapping the value types a number, and moving the
-  finger up or down while dragging makes it finer (#109), as today. While a
-  slider is dragged its value is drawn above the finger, which covers the
-  value field.
-- **Histogram:** off by default, as today. When it is on it floats in the
-  photo's top right corner, so it never takes sheet space.
-- **Phone held sideways:** the same five tools in a labelled rail on the right
-  and the sheet as a side sheet, with the context row at its top.
+- **Top bar.** Back, Undo, Redo, Export and ⋯. The full-width overflow sheet
+  holds Info, rating and flags, zoom choices, Copy/Paste edits, Reset all,
+  histogram, save status with Save now, and Settings. Keep existing progress
+  and failure surfaces reachable during active work.
+- **Photo.** Tap Compare to toggle the original and show “Original” while
+  active. Hold on the photo remains momentary. Preserve the existing hold
+  exclusions for Crop, mask strokes and handles, and multi-touch navigation.
+  Curve points, clone-source selection and overlay controls keep their input.
+  Compare sits at the lower left, moving to the top right in Masks above the
+  mask strip. Place tool instructions in the exposed photo area.
+- **Navigation.** Keep the five tools along the bottom, labelled unless
+  `show_develop_navigation_labels` is off. Edit and Masks
+  have a second bar directly above it with scrolling icon-and-label tabs and
+  Add pinned on the right. Reveal the selected tab after adding an effect.
+  Other tools keep their selector at the top of the sheet.
+- **Sheet.** Use rounded top corners and collapsed, half (default) and tall
+  stops. Keep the bars accessible at the collapsed stop. Preserve width-fit
+  scaling and the user's zoom when the sheet moves. Calculate the area that
+  can receive photo gestures after system/keyboard insets, bars, sheet and
+  overlays. Keep the existing 160 pt minimum photo height where space allows.
+  Use the curve fallback in section 6 when its free square cannot fit.
+- **Menus and choices.** Every menu Portrait opens is a full-width sheet over
+  a scrim: the top bar's ⋯, a mask's or an effect's ⋯, New mask, Add component
+  and Add effect. The sheet's title and close button stay fixed while its
+  contents scroll. Destructive rows (Delete mask, Remove effect) use the
+  destructive colour. Drop-downs with up to three short options (Retouch
+  source alignment, Export colour space) become segmented controls; longer
+  lists open as a sheet. No popup menu or drop-down list opens on Portrait.
+- **Compact controls.** Headings are at most 36 pt tall, the crop ratios fit
+  one row of six, Compare is about 104 × 34 pt and picker tiles are 64 pt
+  tall. Hit areas stay 48 × 48 dp (section 6).
+- **Sliders.** Keep one-line controls where the label fits, tap-to-type,
+  vertical movement for fine adjustment, and the value above the dragging
+  finger. Keep sheet scrolling locked for the duration of the slider drag.
+- **Histogram.** Off by default on phones. When shown in Edit or Masks it
+  floats at the top left. In the Curve tab prefer the overlay when the saved
+  placement allows it and the free area fits.
+- **Sideways phone.** Keep the side sheet and right tool rail with the context
+  choices at the sheet's top.
 
 ## 5. Visual language
 
@@ -259,15 +292,32 @@ AGENTS.md).
 | Surfaces | Three: the canvas around the photo (`PreviewBackdrop`, unchanged), the panel (sidebar, sheet, top bar) and raised (menus, popovers, dialogs, the histogram's background). |
 | Dividers | A 1 px line between sections replaces card borders. Cards remain only for things you select (mask rows, presets, thumbnails) and for dialogs. |
 | Accent | Selection fill (rail item, segmented choice, chip), the primary button and the filled part of a slider. A switch that is on uses the strong neutral colour, as #200 asked; icons are never accent-coloured. |
-| Text | Strong, normal and weak. Anything people need to read (rail labels, values) is at least 4.5:1 against its background; 3:1 only for disabled text. |
-| Non-text contrast | Slider tracks, switch outlines and dividers at least 3:1 against the panel (WCAG 2.2, 1.4.11). This fixes the invisible tracks. |
+| Text | Strong, normal and weak roles in every Moduwu palette. Target body text ≥12:1 and weak text ≥5.4:1 on the panel. White text on primary fills ≥4.6:1 in every enabled state. |
+| Non-text contrast | Slider tracks, switch outlines and focus indicators reach 3:1 against adjacent colours. Check focus and selection over real photos. Decorative dividers may stay subtle. |
 | Status colours | Orange only for warnings that need action, red for destructive actions and clipping. Never for hints. |
 | Type | One typeface, tabular figures for values (the zoom readout loses its monospace font). Sizes 11 caption, 13 body, 15 section title, 17 panel title. Sentence case. |
 | Spacing | 4 px grid. Panel padding 12 px in Modern, 8 px in Compact, 16 dp in Portrait. |
-| Radius | 6 px controls, 8 px list items, 12 px sheets and dialogs. |
+| Radius | Modern / Compact / Portrait control radii 10 / 8 / 12 pt, surface radii 16 / 12 / 20 pt and surface gaps 8 / 6 / 0 pt. Round the inset desktop surfaces, thumbnails and rail selections. |
 | Icons | Phosphor regular, as today: 20 px in rails, 16 px in rows. Every rail and tool-row icon has a label in Modern and Portrait. |
 | Motion | Sections and sheet stops animate in 150 ms. Nothing animates during a slider drag. |
-| Themes | All six stay with their serialized names. Each is checked against these roles; Porcelain needs a darker accent wherever text sits on it. |
+| Themes | All six stay with their serialized names. Use the reviewed base hues and surfaces. Give primary buttons a hover fill that preserves white-text contrast. |
+
+Reviewed base colours (sRGB hex). Keep these roles in Moduwu.
+
+| Theme | Panel | Accent | Strong text | Normal text | Weak text |
+|---|---|---|---|---|---|
+| Obsidian Blue | #181a1f | #4477ab | #f4f6fa | #d6dbe3 | #969da8 |
+| Obsidian Red | #191618 | #a64656 | #faf4f6 | #e2d6da | #a6969c |
+| Plain Grey Dark | #1b1b1b | #707070 | #f6f6f6 | #dadada | #9e9e9e |
+| Porcelain | #f8f5f6 | #d82e6d | #1c1418 | #342a2f | #685a61 |
+| Daylight Blue | #f4f7fb | #1670e8 | #101824 | #263040 | #566274 |
+| Plain Grey Light | #f2f2f2 | #747474 | #141414 | #2c2c2c | #626262 |
+
+Across these palettes, body-on-panel measures 12.32–12.77:1, weak-on-panel
+5.45–6.43:1 and plain track-on-panel 3.23–3.32:1. Start tracks at a panel-to-text
+blend of 0.55 in light themes and 0.42 in dark themes. Lightening the accent
+by 12% on hover misses 4.6:1 in all six themes (Porcelain 3.98:1, Plain Grey
+Light 3.69:1). Check hover, press and keyboard focus in the Moduwu gallery.
 
 ## 6. Shared components
 
@@ -290,11 +340,43 @@ change.
 **Panel header.** The title and ⋯. The sun, moon and histogram icons leave the
 header.
 
-**Histogram.** Shown in Edit and Masks only. The shadow and highlight clipping
-toggles sit in its top left and top right corners, where Lightroom users
-expect them. The channel choice (RGB, R, G, B, Luminance) becomes a small menu
-in its corner instead of a row of chips. Clicking its title collapses it, and
-`develop_histogram_open` remembers that.
+**Histogram and curve.** In Edit and Masks, preserve separate visibility and
+placement choices. Desktop users can float or dock each widget in place and
+can also change histogram placement in the panel menu. Keep clipping toggles
+in the histogram corners and channel choice in its menu. On touch, put
+labelled clipping and channel choices in the menu if separate targets cannot
+fit. Preserve `develop_histogram_open` and the existing placement preferences.
+
+Reuse `ui/components/tone_curve_editor.rs` for global and mask curves. When
+floating, centre its transparent square in the usable region after reserving
+the histogram, Compare, mask list/strip and quick controls. The 140 pt minimum
+edge plus two 16 pt insets requires **172 pt free in both dimensions**.
+Below that threshold use the editor's existing in-panel/sheet fallback.
+The largest square is 400 pt.
+
+**Touch and scrolling.** Give each actionable control a non-overlapping
+48 × 48 dp hit area on touch layouts. A small switch can use its labelled
+row. Check clipping controls, eyes, swatches, the top bar and sheet dismissal.
+Keep a solid scrollbar gutter (about 6 pt bar plus 6 pt margin) outside the
+content. Horizontal tab strips can hide the bar while retaining scrolling
+and a visible cue that more tabs follow; the edge fade is that cue.
+
+Scroll areas fade their edges where content continues (Moduwu's
+`SCROLL_FADE`: full strength over 28 pt): the panel, the mask column, the
+Portrait sheet, full-width sheets and the Portrait tab bar. egui paints the
+fade in the background colour of the enclosing frame (`ui.stack().bg_color()`),
+so each scroll area sits inside an `egui::Frame` filled with its surface
+colour. On a surface painted directly with a painter the fade silently does
+nothing. Translucent surfaces (the floating mask list, the Portrait mask
+strip) do not fade, since content cannot dissolve into a translucent colour.
+
+**Pickers.** Use grouped icon tiles for New mask, Add component and Add effect.
+Use a full-width dashed add row in panel content and the compact New or Add
+entry in strips and bars. Desktop opens a popover. Portrait opens a
+full-width sheet over a scrim. Adapt columns to available width, including
+the scrollbar gutter. Allow two-line labels and fewer columns when necessary.
+“Camera match” clips even in the English mock. Verify “Kamera-Abgleich”
+in German. Keep focus, Back/Escape and existing dismissal behavior.
 
 **Buttons.** Primary (accent, one per screen), secondary (outlined), ghost
 (icons in toolbars) and destructive. Mode and tool rows use an icon with a
@@ -302,10 +384,18 @@ text label: Auto, Guided and Draw line in Crop; Add, Subtract and Intersect in
 Masks.
 
 **Rail item.** A 20 px icon above an 11 pt label in Modern, icon only in
-Compact. Selected: an accent tint behind the icon, and the icon and label in
-the accent colour. Hover: a neutral tint.
+Compact. Give the selected item an accent-tinted pill and legible neutral
+foreground. Hover uses a neutral tint.
 
-**Bottom sheet.** A handle, three stops, the context row, and scrolling
+**Selection.** A selected photo or thumbnail (filmstrip, Portrait mask strip,
+collapsed mask list) gets a 3 pt ring with a 2 pt gap in the selection colour:
+the accent in light themes, and the accent lightened 35% towards white in dark
+themes, so it stands out on dark surfaces and photos. The filmstrip dims the
+other photos slightly (black at about 30%), except under the pointer. A
+selected preset row gets a 2 pt border in the same colour and a check. Check
+the ring against the canvas and over photos in all six themes.
+
+**Bottom sheet.** A handle, three stops and scrolling
 content that respects `slider_scroll_locked`.
 
 **Status chip.** A small pill over the photo for instructions such as setting
@@ -321,89 +411,72 @@ Retouch moves here.
 - Sections keep today's default order and which ones start open.
 - In Portrait, the categories (Light, Color, Curve, Detail, Effects…) are the
   context row and one is shown at a time, as today.
+- Place a dashed Add effect row after the photo-wide sections. Use the real
+  picker, effect families, styles, eligibility and capacity rules. Camera
+  match and Film negative use their existing photo-specific commands and
+  offered/already-added states. Derive tabs from the real cards, including
+  profile, LUT, grading, mixer and calibration where applicable. Added effects
+  have removable sections on desktop and individual tabs on Portrait.
+  Announce the pinned Add action as “Add photo effect”.
 
 ### Masks
 
-```text
-+-----------------------------------+
-| Masks                       ...   |
-| [ + New mask ]       Overlay (on) |
-| +------------------------------+  |
-| | [sky] Sky          (eye)  ... | |
-| |   + Sky (AI)           (eye)  | |
-| |   - Brush              (eye)  | |
-| |   [Add] [Subtract] [Intersect]| |
-| +------------------------------+  |
-| | [fg] Foreground light  (eye)  | |
-| +------------------------------+  |
-| --------------------------------  |
-| Brush                 Invert [ ]  |
-|   Size  (% of photo)       5.5 %  |
-|   ---o------------------------    |
-|   Feather                  50 %   |
-|   -----------o----------------    |
-| --------------------------------  |
-| v Light                    (on) R |
-|   Exposure              +0.35     |
-|   ------------o---------------    |
-+-----------------------------------+
-```
+**Desktop.** Float a translucent mask list about 236 pt wide at the top right
+of the canvas by default. Put Dock / Float on the list itself and remember
+the choice in application settings. Docking places it between canvas and
+adjustment panel. Collapse is a separate action in either placement and
+reduces the list to thumbnails. Keep New mask reachable when collapsed or
+when the stack is empty.
 
-- The vertical mask strip between the photo and the panel goes away. The list
-  of masks sits at the top of the Masks panel, and its column goes back to the
-  photo.
-- Each mask row shows the mask over a small copy of the photo instead of a
-  black square, its full name (double-click to rename), an overlay toggle and
-  its menu (duplicate, invert, copy, delete).
-- The selected mask lists its components with their operation (`+` add, `−`
-  subtract, `∩` intersect) and kind. Add, Subtract and Intersect are labelled
-  buttons that open the kind picker for that operation.
-- Below the list come the selected component's settings, then the mask's
-  adjustments as sections, as in Edit.
-- One term: **component**, matching `MaskComponent` in the code. "Sub-mask"
-  leaves the interface.
-- The overlay colour becomes a preference (red, green, blue, yellow, white) in
-  the Masks menu and Settings (#212). A colour per mask would be a sidecar
-  field and is part 11.
+Each entry shows a rounded photo-backed coverage thumbnail, ellipsized mask
+name, enable eye and menu. The selected entry lists its components with their
+combine operation, kind icon, name, AI badge when applicable and enable eye.
+End it with a dashed Add component row. The footer groups overlay swatches
+and the overlay switch. The adjustment panel is titled with the selected
+mask's name and starts with the selected component's operation, Invert and
+kind-specific controls. Follow with mask adjustments, removable effect
+sections and Add effect. Preserve mask opacity, reorder, duplicate and invert,
+rename/delete dialogs, both clipboards, undo and existing availability limits.
 
-The kind picker groups by purpose under short headings instead of by tile
-size:
+**Portrait.** Float the horizontal mask strip at the bottom of the exposed
+photo, with New first. In the Mask tab start directly with the selected name,
+components and controls. The strip already shows its thumbnail. Keep overlay
+controls reachable in the Mask tab. The context bar holds Mask, the actual
+adjustment sections, each added effect and the pinned “Add mask effect”
+action. Keep brush quick controls available while drawing.
 
-```text
-+--------------------------------------------------+
-| New mask                                   (x)   |
-| Select                                           |
-|  [Subject] [Background] [Sky] [People] [Object]  |
-| Draw                                             |
-|  [Brush] [Linear] [Radial] [Path] [Fullscreen]   |
-| Range                                            |
-|  [Color] [Luminance] [Depth]                     |
-+--------------------------------------------------+
-```
+**Adding.** Group Subject, Background, Sky, People and Object under Select, Brush,
+Linear, Radial, Path and Fullscreen under Draw, and Color, Luminance and Depth
+under Range. Keep
+platform availability and experimental badges from the production picker.
+Add component begins with Add / Subtract / Intersect and applies that
+operation to the picked kind. Reuse the effect picker for local effects with
+photo-only tiles hidden. Exercise the limits of 32 masks, 64 components per
+mask and 12 effect places per list, including disabled Add and selection
+after a removal.
 
-In Portrait the masks are chips in the context row, and the selected mask's
-components and operations come first in the sheet:
+**Enabled and overlay.** Each eye invokes the existing Enabled edit for its
+group or component, participates in history and has an accessible action
+such as “Disable Sky mask”. Label the independent preview switch “Keep
+overlay visible”. Off restores today's automatic display for neutral masks,
+selection flashes and brush/refinement feedback. On uses the existing forced
+overlay behavior. Keep Point Color's visualization precedence.
 
-```text
-+------------------------------------+
-|               ====                 |
-| [+ New] [Sky*] [Train] [Road]   >  |
-| Sky              (eye) (color) ... |
-|  + Sky              AI     (eye)   |
-|  - Brush                   (eye)   |
-|  [ Add ]  [ Subtract ] [Intersect] |
-| ---------------------------------- |
-| [Light] Color  Curve  Detail  Eff> |
-| Exposure   ------o-----   +0.35    |
-+------------------------------------+
-|  [=]   (o)    [#]    [:]    (+)    |
-| Edit Presets  Crop  Masks Retouch  |
-+------------------------------------+
-```
+**Colour and thumbnails.** Preserve today's component colours and composite
+as the default (Auto). Offer red, green, blue, yellow and white as global
+preferences for the whole-mask coverage tint. Component inspection, selection
+flashes that identify a component, and handles retain the component colour.
+Swatches affect preview appearance only. Update visible coverage immediately
+on a colour change and discard stale worker results. The current cache stores
+RGBA and its key omits tint. Either recolour reusable coverage at draw time
+or include the resolved colour in cache invalidation. Preserve thumbnail
+reuse during drags and refresh after release, since feathered AI coverage can
+scan the full-resolution mask. See `ui/preview/tools/masks/overlay.rs`,
+`ui/preview/overlays.rs` and `ui/sidebar/masks/thumbnails.rs`.
 
 ### Crop
 
-- Aspect ratio chips stay; the orientation switch gets a label.
+- Aspect ratio buttons show the ratio’s shape. Keep the full ratio choices and label the orientation switch. On Portrait they fit one row of six.
 - Rotate and Flip keep their icon buttons, which are conventional, under the
   labels Rotate and Flip.
 - Straighten gets the labelled buttons Auto and Draw line; Transform gets Auto
@@ -424,15 +497,34 @@ components and operations come first in the sheet:
   bar's Export opens this panel; while the panel is open, the top bar button
   shows as selected, so the screen still has one primary button. On Android
   the replay and share buttons keep their places beside Export….
-- Quality becomes Small | Default | Max | Custom, and the quality slider shows
-  only for Custom. Today the three buttons and the slider set the same value.
+- Pin the action footer outside the scrolling controls on Portrait as well.
+  Opening Export must expose the command that writes the file immediately.
+- JPEG quality offers Small / Default / Max / Custom with the numeric slider
+  for Custom. Derive the displayed choice from the saved quality. Preserve
+  format-specific precision, colour spaces, metadata and existing constraints.
+- Keep all resize modes (original, long edge, short edge, width, height and
+  percentage), exact input and upscaling. Use the existing Size selector where
+  segments would crowd out these choices.
 - The other groups become sections; only File starts open.
 
 ### Presets
 
-- Groups become sections and presets stay rows.
-- New preset appears once, in the panel menu, plus "New preset in this group"
-  in each group's menu, instead of a button under every group.
+- Modern and Portrait: each preset is a rounded, outlined row with a
+  thumbnail of the open photo in that preset's look, and its name. The
+  selected row has the selection border and a check (section 6).
+- Compact: no thumbnails. Each group is one outlined list with 28 pt rows
+  separated by dividers; the selected row is tinted and checked.
+- The thumbnails are new rendering work: render each preset on the open photo
+  at thumbnail size off the UI thread, cache them per photo and preset, and
+  show the row without its thumbnail until it arrives. They land as their own
+  change; the rows work without them.
+- Where group names fit, show a segmented group selector.
+  For many or long user-named groups, provide a selector listing every group,
+  including empty ones. Preserve creating, renaming and deleting groups and
+  selecting a group after its neighbour is removed.
+- New preset is one dashed add row at the end of the list (section 6), plus
+  "New preset in this group" in each group's menu, instead of a button under
+  every group.
 - Previewing a preset by hovering or tapping is part 11.
 
 ### Info
@@ -441,6 +533,9 @@ Opens as a popover from the capture summary on desktop and from ⋯ in
 Portrait. Its contents (`ui/sidebar/info.rs`) do not change.
 
 ### Library
+
+Separate proposal for Part 8. The Develop review covered its entry point.
+Review this destination before scheduling its redesign.
 
 ```text
 +---------------------------------------------------------------------------------------------------+
@@ -481,8 +576,8 @@ right; on Android a list that opens pages). This plan adds:
 - Appearance holds Layout (Modern or Compact), Design and Preview background.
 - The Discord row is hidden in builds without an application ID.
 
-If Part 8 has not landed when this plan gets to Settings, the two are built
-together.
+Review the full Settings destination separately before scheduling Part 9.
+Moving the entry point can ship independently of redesigning its pages.
 
 ## 8. Names and units
 
@@ -523,20 +618,26 @@ unchanged; the screenshot baselines change.
 
 ### Part 0: groundwork
 
-No visible change. Small to medium.
+Capture the current layout before changes to widget identity. Small to medium.
 
-1. Strongly recommended first: PLAN.md Part 2 (stable widget IDs). This plan
-   renames labels and moves sections; while IDs come from translated labels,
-   each rename moves or collides IDs.
-2. Extend `gpu_ui_review` with phone captures that use mobile `PlatformCaps`
-   at 412×915, and with a state that has three masks with several components.
-   Add a populated library and a German-language run if the harness can do
-   them with what it already generates; otherwise check those by hand. This
-   extends the existing harness and adds no new one.
-3. Record a baseline before anything changes:
-   `cargo xtask baseline-run ui-rework-before`.
-4. Write the approved rule changes (section 9) into AGENTS.md and
-   DEVELOPMENT.md.
+1. Extend `gpu_ui_review` through its existing harness. Keep narrow desktop
+   captures and add 412×915, 360 dp-wide and sideways phone cases. Use mobile
+   capabilities for shell selection, theme metrics, curve touch handling and
+   mask-thumbnail input. Theme and widgets currently consult
+   `PlatformCaps::CURRENT` independently of the injected fake platform.
+   Check mobile controls and defaults in the captures.
+2. Include a vertical photo, several masks with multiple components and
+   effects, and an open, populated filmstrip (the harness currently forces it
+   closed). Include long German labels. Use a populated Library when reviewing
+   that destination. Record the pre-change run in the persistent baseline
+   directory with `cargo xtask baseline-run ui-rework-before`.
+3. After that baseline, give controls being moved or renamed stable keys.
+   Scope keys by the parameter and its owning card, mask, component or effect.
+   Check focus, value entry and expanded state after rename, reorder, delete
+   and undo. Preserve existing remembered states where possible and record
+   any one-time reset. The repository-wide ID registry, core identity changes
+   and clipboard lifetime changes in PLAN.md Part 2 require separate review.
+4. Apply repository rule changes only after the approvals in section 12.
 
 ### Part 1: visual tokens
 
@@ -544,6 +645,15 @@ Appearance only. Medium. Moduwu first, then CalibRaw's pinned `rev`.
 
 - Surface and divider roles; contrast fixes for tracks, weak text and
   Porcelain; switches that are on use the strong neutral; the type scale; radii.
+- In Moduwu, use the existing solid scroll style and tile/button controls.
+  Add shared roles and controls there, with the existing gallery and accessibility
+  checks. Keep domain state and command handlers in CalibRaw. Follow
+  DEVELOPMENT.md for the local path override and final published revision pin.
+  Adding fields to the public `Palette` breaks struct literals and requires
+  a Moduwu major version if that API design is used.
+- The scroll style (solid gutter, edge fade) and the selection colour and
+  ring (section 6). Every scroll area sits in a frame filled with its surface
+  colour, or the fade does not show.
 - CalibRaw: the zoom readout drops its monospace font; the logo leaves the
   centre of the toolbar (the window title and app icon still carry it).
 
@@ -586,28 +696,26 @@ easier but is not required.
 
 ### Part 5: Portrait shell
 
-Behaviour change: one navigation row, categories in the context row, Export in
-the top bar, a Compare button, sheet stops, the histogram only as an overlay.
-Large. Can be built before or after Part 4.
-
-- `show_develop_navigation_labels` goes away and labels are always shown, if
-  you agree (section 12). Settings files that still contain it load as
-  before, because serde ignores unknown fields; no migration is needed.
-- Phones held sideways get the side sheet.
+Build the two bottom bars, sheet stops, Compare and the exposed photo region
+from section 4, the full-width sheets with their fixed header for every
+Portrait menu, segmented controls in place of short drop-downs, and the
+compact control sizes. A sideways phone uses the side sheet. Keep the
+`show_develop_navigation_labels` preference and honor it in both bottom bars
+(section 12, decision 2).
 
 ### Part 6: masks
 
-Behaviour change: the mask list moves into the panel; labelled operations; the
-kind picker grouped by purpose; one term; an overlay colour preference. Large.
-
-- Keep every menu's close behaviour, the rename and delete dialogs, the mask
-  clipboards, undo and the mask tips (DEVELOPMENT.md, UI conventions).
-- The overlay colour is a preference and does not touch sidecars.
+Build the floating list, docked column, Portrait strip, pickers and overlay
+controls from section 7. Keep the existing mask commands, undo, clipboards,
+menu dismissal and tips. Verify swatch changes while coverage is in flight
+and thumbnails during a brush drag in a populated document.
 
 ### Part 7: tool panels
 
 Behaviour change: Crop's labelled buttons, Retouch's name and status chip,
-Export's quality choice, one New preset entry. Medium.
+Export's quality choice, the preset rows (outlined rows in Modern and
+Portrait, one list per group in Compact) and the New preset add row. Medium.
+The preset thumbnails follow as their own change.
 
 ### Part 8: Library
 
@@ -617,8 +725,9 @@ Medium.
 
 ### Part 9: Settings
 
-With PLAN.md Part 8. Behaviour change: Settings opens from the gear and ⋯;
-pages; the Discord row hidden when unavailable. Medium to large.
+After the Settings destination review, coordinate its pages with PLAN.md
+Part 8. Hide the Discord row when unavailable. The shell entry point ships
+in Parts 4 and 5 if approved.
 
 ### Part 10: tips, screenshots and documentation
 
@@ -648,10 +757,11 @@ Not part of the rework; listed so they are not mixed into it.
 ### Order and releases
 
 Part 0, then 1, 2 and 3 (the look and the density), then 4 and 5 (the
-shells), then 6 and 7, then 8, 9 and 10. Each group ships in a pre-release
-with a GitHub discussion that shows before and after captures, so feedback
-arrives before the next group starts (Figma's and Lightroom's lesson). No
-part changes a persisted format, so the rework does not need a major version.
+shells), then 6 and 7. Schedule 8 and 9 after separate destination reviews.
+Refresh the affected tips and screenshots in Part 10. The proposed release
+rhythm is one pre-release per group with before/after captures in a GitHub
+discussion and feedback before the next group starts. Keep sidecar and
+preset formats stable. Version the Moduwu API separately.
 
 ## 11. Verification
 
@@ -663,37 +773,53 @@ part changes a persisted format, so the rework does not need a major version.
 - Accessibility: every control keeps its role, label, value and actions;
   keyboard focus order follows the visual order; a check with a screen reader
   where AccessKit supports one.
-- By hand: desktop at 1280×800, 1920×1080 and a 1.5 scale factor; an Android
-  phone of 360 dp width and a larger one; an Android tablet held sideways;
-  German and Japanese.
-- With people: after each pre-release, a handful of people try five tasks
-  without help: open a folder and a photo; brighten the shadows and compare
-  with the original; mask the sky and darken it; crop to 4:5 and straighten;
-  export a smaller JPEG. Note where each person hesitates.
+- Review the real app at 1280×800, 1920×1080 and 1.5× scale, on a 360 dp
+  Android phone, a larger phone and a sideways tablet. Check German and
+  Japanese. On hardware, exercise touch targets, system Back, the keyboard,
+  screen-reader focus where supported and returning focus after a picker.
+- Start device review with a vertical photo. Mask a subject near its edge,
+  subtract with a brush, inspect the edited result with the forced overlay
+  off, tap Compare, return to the edit and undo. Repeat at a tall sheet stop,
+  with the keyboard open for value entry and with the phone sideways. Verify
+  that zoom stays stable, gestures land on the intended control and both
+  global and mask curves fall back into the sheet when space runs out.
+- Check a long filename during export with the toolbar crowded. Reach rating,
+  flags, zoom, task cancellation and save recovery. Switch photos with a save
+  in flight. Open Export on a phone and reach its footer without scrolling.
+  Try long preset groups, an empty group and full mask/effect lists.
+- Record expected baseline differences per part. Show before/after captures,
+  compare at tolerance zero for unintended changes, and report device or
+  accessibility checks still outstanding. In pre-release feedback, also have
+  people open a folder, adjust shadows, crop and straighten, and export a
+  smaller JPEG without assistance.
 
-## 12. Decisions for you
+## 12. Decisions
 
-1. The rule change on visible labels (section 9, item 1). Recommended.
-2. Settings: move it from the tab bar to a gear (recommended), or keep three
-   tabs.
-3. Export: a primary button in the top bar instead of a rail tool
-   (recommended), or keep it in the rail and only restyle it.
-4. Info: a popover from the capture summary (recommended), or keep it as a
-   tool.
-5. The name for the parts of a mask: component (recommended, matches the
-   code) or sub-mask.
-6. Rename Remove to Retouch (recommended).
-7. Portrait navigation labels always on (recommended), or keep the setting.
-8. Mockups first: clickable mockups of the three layouts, to review before
-   Part 4 and to show the author of #200, who offered to help with mockups.
-   Recommended.
-9. The pre-release rhythm and where feedback is collected.
+Decided on 2026-11-29:
+
+1. Approved: the desktop Settings gear, top-bar Export and the Info popover
+   (Part 4).
+2. Declined: Portrait navigation labels stay a user preference.
+   `show_develop_navigation_labels` and its saved value are kept (Part 5).
+3. Approved: the user-facing names Component and Retouch (Parts 6 and 7).
+4. Applied: the AGENTS.md and DEVELOPMENT.md changes in section 9, with the
+   Portrait context-bar convention from section 4 and the label preference
+   from decision 2.
+
+Still awaiting review:
+
+5. Library and full Settings destinations (Parts 8 and 9), plus publication
+   of pre-releases and the feedback channel. Review the destinations separately.
+
+Dock / Float belongs on the list. Stable IDs for affected controls follow
+the baseline. Neither choice depends on a Settings redesign.
 
 ## 13. Not in this plan
 
 - New editing features, effects or algorithms.
 - Changes to the edit model, sidecars, presets or the default card order.
-- Free docking or floating panels.
+- Arbitrary panel docking or custom workspaces. The mask list, histogram and
+  curve have the specific placements described in sections 6 and 7.
 - iOS-specific layouts.
 - New themes.
 
@@ -706,12 +832,16 @@ part changes a persisted format, so the rework does not need a major version.
   and Compact stays close to today's density for heavy users.
 - Translations: each part carries its renames for 16 locales.
 - The tip clips go out of date until Part 10.
-- Widget IDs taken from labels move when labels change, until PLAN.md Part 2
-  lands.
+- Moved controls can inherit a neighbour’s widget state. Check the scoped
+  IDs in Part 0 before renaming or reparenting them.
 - Touch gestures compete: sheet stops, scrolling and slider drags. The
   existing `slider_scroll_locked` handling must keep working in every part.
 
 ## Sources
+
+- Adobe, [Lightroom Classic masking and panel docking](https://helpx.adobe.com/lightroom-classic/desktop/process-and-develop-photos/masking.html)
+- Android Developers, [accessible touch targets](https://developer.android.com/guide/topics/ui/accessibility/apps) and [window size classes](https://developer.android.com/develop/ui/compose/layouts/adaptive/use-window-size-classes)
+- W3C, [contrast of controls, states and adjacent colours](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
 
 - Apple, [2020 Apple Design Award winners](https://www.apple.com/newsroom/2020/06/apple-honors-eight-developers-with-annual-apple-design-awards/) and the [Apple Design Awards story on Darkroom](https://apps.apple.com/story/id1521324925)
 - Sketch, [interview with Darkroom's developers](https://sketch.com/blog/darkroom); The Sweet Setup, [best photo editing app for iPhone](https://thesweetsetup.com/apps/best-photo-editing-app-iphone/)

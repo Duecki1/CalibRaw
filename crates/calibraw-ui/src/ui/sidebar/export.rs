@@ -7,7 +7,9 @@ pub(super) fn show_export_action_panel<R>(
 ) -> egui::InnerResponse<R> {
     egui::Panel::bottom("develop-export-action")
         .resizable(false)
-        .exact_size(moduwu_design::CONTROL_HEIGHT + 2.0 * moduwu_design::SPACE_SM)
+        .exact_size(
+            moduwu_design::Metrics::of(ui.ctx()).control_height + 2.0 * moduwu_design::SPACE_SM,
+        )
         .frame(
             egui::Frame::new()
                 .fill(ui.visuals().panel_fill)
@@ -46,7 +48,7 @@ fn export_number_row<Num>(
     ui.push_id(label, |ui| {
         moduwu_design::form_row_with_help(ui, label, EXPORT_FIELD_WIDTH, help, |ui, width| {
             ui.allocate_ui_with_layout(
-                egui::vec2(width, moduwu_design::CONTROL_HEIGHT),
+                egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).control_height),
                 egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
                 |ui| {
                     ui.add(moduwu_design::NumberField::new(value, range).suffix(suffix));

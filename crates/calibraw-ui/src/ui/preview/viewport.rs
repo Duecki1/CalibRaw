@@ -250,7 +250,7 @@ impl Preview {
         unobscured: Option<Rect>,
     ) -> PreviewCanvas {
         let available = ui.available_size();
-        let inset = if unobscured.is_some() || crate::platform::PlatformCaps::CURRENT.is_mobile() {
+        let inset = if unobscured.is_some() || moduwu_design::Metrics::of(ui.ctx()).touch_layout {
             0.0
         } else {
             10.0
@@ -380,7 +380,7 @@ impl Preview {
             outer_rect.contains(touch.start_pos)
                 && ui.ctx().layer_id_at(touch.start_pos) == Some(ui.layer_id())
         });
-        if crate::platform::PlatformCaps::CURRENT.is_mobile() && any_touches {
+        if moduwu_design::Metrics::of(ui.ctx()).touch_layout && any_touches {
             ui.ctx().request_repaint();
         }
         let touch_navigation = if multi_touch.is_some() {

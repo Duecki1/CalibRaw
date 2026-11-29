@@ -547,7 +547,10 @@ pub(super) fn compact_review_editor(
     review: PhotoReview,
 ) -> Option<ReviewChange> {
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(COMPACT_REVIEW_EDITOR_WIDTH, moduwu_design::CONTROL_HEIGHT),
+        egui::vec2(
+            COMPACT_REVIEW_EDITOR_WIDTH,
+            moduwu_design::Metrics::of(ui.ctx()).control_height,
+        ),
         Sense::click(),
     );
     let painter = ui.painter_at(rect);
@@ -608,13 +611,13 @@ pub(super) fn menu_review_row(
     id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
     review: PhotoReview,
 ) -> Option<ReviewChange> {
-    let width = if PlatformCaps::CURRENT.is_mobile() {
+    let width = if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
         TOUCH_MENU_EDITOR_WIDTH.min(ui.available_width())
     } else {
         EDITOR_WIDTH
     };
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(width, moduwu_design::CONTROL_HEIGHT),
+        egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).control_height),
         Sense::hover(),
     );
     review_editor(ui, rect, id_salt, review)
@@ -629,7 +632,10 @@ pub(crate) fn show_current_photo_review(ui: &mut Ui, app: &mut CalibRawApp, comp
     let review = app.develop.review;
     let change = if !compact && app.caps().has_folders() && ui.available_width() >= EDITOR_WIDTH {
         let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(EDITOR_WIDTH, moduwu_design::CONTROL_HEIGHT),
+            egui::vec2(
+                EDITOR_WIDTH,
+                moduwu_design::Metrics::of(ui.ctx()).control_height,
+            ),
             Sense::hover(),
         );
         review_editor(ui, rect, ID, review)
