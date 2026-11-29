@@ -1,6 +1,7 @@
 //! Resampling CFA data at corrected positions without mixing colour channels.
 
 use super::*;
+use crate::pipeline::CfaKind;
 
 #[derive(Clone, Copy)]
 pub(super) struct CfaSample {
@@ -9,42 +10,91 @@ pub(super) struct CfaSample {
     pub(super) output: [usize; 2],
 }
 
-/// The sample of CFA colour `sample.channel` at source position
-/// `sample.position`, and its black level, interpolated from samples of that
-/// colour only.
-pub(super) fn sample_corrected_cfa_subpixel(raw: &LoadedRaw, sample: CfaSample) -> (f32, f32) {
-    let CfaSample {
-        position: [x, y],
-        channel,
-        ..
-    } = sample;
-    if raw.cfa_kind == crate::pipeline::CfaKind::Bayer && x.is_finite() && y.is_finite() {
-        if let Some(sample) = sample_bayer_phase_bilinear(raw, sample) {
-            return sample;
-        }
-    }
+/// How many same-colour X-Trans samples a corrected sample is weighted from.
+const XTRANS_NEIGHBORS: usize = 4;
 
-    if raw.cfa_kind == crate::pipeline::CfaKind::XTrans && x.is_finite() && y.is_finite() {
-        if let Some(sample) = sample_xtrans_same_color_weighted(raw, x, y, channel) {
-            return sample;
-        }
-    }
-
-    sample_at(raw, nearest_matching_sample(raw, x, y, channel))
+/// The mosaic samples a corrected CFA sample is interpolated from, and their
+/// weights. Finding them is separate from reading them, so a mosaic whose black
+/// level is the same at every pixel reads only its sample values.
+#[derive(Clone, Copy)]
+pub(super) enum CfaFootprint {
+    /// One sample, taken as it is.
+    Single(usize),
+    /// Bilinear between four samples of one Bayer phase, `[top left, top right,
+    /// bottom left, bottom right]`, mixed by `[horizontal, vertical]`.
+    Bilinear { indices: [usize; 4], mix: [f32; 2] },
+    /// The first `len` of `taps`, `(index, weight)` pairs of same-colour X-Trans
+    /// samples, whose weights sum to `weight_sum`.
+    Weighted {
+        taps: [(usize, f32); XTRANS_NEIGHBORS],
+        len: usize,
+        weight_sum: f32,
+    },
 }
 
-fn sample_xtrans_same_color_weighted(
+impl CfaFootprint {
+    /// The samples of CFA colour `sample.channel` of `raw` around source
+    /// position `sample.position`: samples of that colour only.
+    pub(super) fn locate(raw: &LoadedRaw, sample: CfaSample) -> Self {
+        let [x, y] = sample.position;
+        let finite = x.is_finite() && y.is_finite();
+        let interpolated = match raw.cfa_kind {
+            CfaKind::Bayer if finite => bayer_phase_bilinear(raw, sample),
+            CfaKind::XTrans if finite => xtrans_same_color_weighted(raw, x, y, sample.channel),
+            _ => None,
+        };
+        interpolated
+            .unwrap_or_else(|| Self::Single(nearest_matching_sample(raw, x, y, sample.channel)))
+    }
+
+    /// The sample value of `raw` at the footprint.
+    pub(super) fn value(self, raw: &LoadedRaw) -> f32 {
+        self.interpolate(|index| f32::from(raw.raw_pixels[index]))
+    }
+
+    /// The black level of `raw` at the footprint, interpolated like the value:
+    /// read noise below black stays there, so it averages out downstream instead
+    /// of lifting shadows.
+    pub(super) fn black_level(self, raw: &LoadedRaw) -> f32 {
+        self.interpolate(|index| raw.black_levels_per_pixel[index])
+    }
+
+    /// `read`, a per-pixel quantity of the mosaic, interpolated over the footprint.
+    fn interpolate(self, read: impl Fn(usize) -> f32) -> f32 {
+        match self {
+            Self::Single(index) => read(index),
+            Self::Bilinear {
+                indices,
+                mix: [horizontal, vertical],
+            } => {
+                let [a, b, c, d] = indices.map(read);
+                lerp(lerp(a, b, horizontal), lerp(c, d, horizontal), vertical)
+            }
+            Self::Weighted {
+                taps,
+                len,
+                weight_sum,
+            } => {
+                let sum = taps[..len]
+                    .iter()
+                    .fold(0.0f32, |sum, &(index, weight)| sum + read(index) * weight);
+                sum / weight_sum
+            }
+        }
+    }
+}
+
+fn xtrans_same_color_weighted(
     raw: &LoadedRaw,
     x: f32,
     y: f32,
     channel: u8,
-) -> Option<(f32, f32)> {
+) -> Option<CfaFootprint> {
     let max_x = raw.width.saturating_sub(1) as i32;
     let max_y = raw.height.saturating_sub(1) as i32;
     let center_x = x.floor() as i32;
     let center_y = y.floor() as i32;
-    const NEIGHBORS: usize = 4;
-    let mut nearest = [(f32::INFINITY, 0usize); NEIGHBORS];
+    let mut nearest = [(f32::INFINITY, 0usize); XTRANS_NEIGHBORS];
 
     for sample_y in (center_y - 3)..=(center_y + 3) {
         if sample_y < 0 || sample_y > max_y {
@@ -65,11 +115,11 @@ fn sample_xtrans_same_color_weighted(
                 continue;
             }
             if distance_squared < 1e-8 {
-                return Some(sample_at(raw, index));
+                return Some(CfaFootprint::Single(index));
             }
 
-            if distance_squared < nearest[NEIGHBORS - 1].0 {
-                let mut slot = NEIGHBORS - 1;
+            if distance_squared < nearest[XTRANS_NEIGHBORS - 1].0 {
+                let mut slot = XTRANS_NEIGHBORS - 1;
                 while slot > 0 && distance_squared < nearest[slot - 1].0 {
                     nearest[slot] = nearest[slot - 1];
                     slot -= 1;
@@ -79,23 +129,27 @@ fn sample_xtrans_same_color_weighted(
         }
     }
 
-    let mut value_sum = 0.0f32;
-    let mut black_sum = 0.0f32;
+    // `nearest` is sorted, so the samples found are its finite prefix.
+    let mut taps = [(0usize, 0.0f32); XTRANS_NEIGHBORS];
+    let mut len = 0;
     let mut weight_sum = 0.0f32;
     for (distance_squared, index) in nearest {
         if !distance_squared.is_finite() {
             continue;
         }
         let weight = 1.0 / distance_squared.max(1e-4).powi(2);
-        let sample = sample_at(raw, index);
-        value_sum += sample.0 * weight;
-        black_sum += sample.1 * weight;
+        taps[len] = (index, weight);
+        len += 1;
         weight_sum += weight;
     }
-    (weight_sum > 1e-6).then(|| (value_sum / weight_sum, black_sum / weight_sum))
+    (weight_sum > 1e-6).then_some(CfaFootprint::Weighted {
+        taps,
+        len,
+        weight_sum,
+    })
 }
 
-fn sample_bayer_phase_bilinear(raw: &LoadedRaw, sample: CfaSample) -> Option<(f32, f32)> {
+fn bayer_phase_bilinear(raw: &LoadedRaw, sample: CfaSample) -> Option<CfaFootprint> {
     let CfaSample {
         position: [x, y],
         channel,
@@ -109,17 +163,26 @@ fn sample_bayer_phase_bilinear(raw: &LoadedRaw, sample: CfaSample) -> Option<(f3
         (y1 * raw.width + x0) as usize,
         (y1 * raw.width + x1) as usize,
     ];
-    if indices
+    // The four samples share both parities (`bayer_axis_samples` steps by two), so where the
+    // colour pattern repeats every two pixels, as a Bayer pattern does, they share one colour and
+    // the first stands for all. Any other layout is checked sample by sample.
+    let pattern_repeats_every_two =
+        raw.color_indices.storage_width() <= 2 && raw.color_indices.storage_height() <= 2;
+    let checked = if pattern_repeats_every_two {
+        &indices[..1]
+    } else {
+        &indices[..]
+    };
+    if checked
         .iter()
         .any(|&index| raw.color_indices.get(index).copied() != Some(channel))
     {
         return None;
     }
-
-    let [a, b, c, d] = indices.map(|index| sample_at(raw, index));
-    let top = (lerp(a.0, b.0, tx), lerp(a.1, b.1, tx));
-    let bottom = (lerp(c.0, d.0, tx), lerp(c.1, d.1, tx));
-    Some((lerp(top.0, bottom.0, ty), lerp(top.1, bottom.1, ty)))
+    Some(CfaFootprint::Bilinear {
+        indices,
+        mix: [tx, ty],
+    })
 }
 
 fn bayer_axis_samples(coordinate: f32, extent: u32, phase: u32) -> Option<(u32, u32, f32)> {
@@ -147,15 +210,6 @@ fn bayer_axis_samples(coordinate: f32, extent: u32, phase: u32) -> Option<(u32, 
         ((coordinate - lower as f32) / (upper - lower) as f32).clamp(0.0, 1.0)
     };
     Some((lower, upper, mix))
-}
-
-/// The sample at mosaic `index` and its black level. Read noise below black
-/// stays there, so it averages out downstream instead of lifting shadows.
-fn sample_at(raw: &LoadedRaw, index: usize) -> (f32, f32) {
-    (
-        f32::from(raw.raw_pixels[index]),
-        raw.black_levels_per_pixel[index],
-    )
 }
 
 fn lerp(left: f32, right: f32, amount: f32) -> f32 {

@@ -165,8 +165,8 @@ fn resample_mosaic(raw: &LoadedRaw, modifier: &Modifier) -> LoadedRaw {
         .then(|| vec![0.0f32; raw.black_levels_per_pixel.len()]);
 
     let warp_started = std::time::Instant::now();
-    // Returns the corrected sample (rounded and clamped to u16) and its black level.
-    let correct_sample = |batch: RowBatch, coordinates: &[f32], local_index: usize| {
+    // The source samples of the corrected sample at `local_index` of `batch`.
+    let locate = |batch: RowBatch, coordinates: &[f32], local_index: usize| {
         let local_y = local_index / width;
         let x = local_index % width;
         let y = batch.y + local_y;
@@ -174,19 +174,16 @@ fn resample_mosaic(raw: &LoadedRaw, modifier: &Modifier) -> LoadedRaw {
         let cfa_index = raw.color_indices[output_index];
         let channel = lensfun_rgb_channel(cfa_index);
         let coordinate_index = local_y * width * 6 + x * 6 + channel * 2;
-        let source_x = coordinates[coordinate_index];
-        let source_y = coordinates[coordinate_index + 1];
-        let (corrected, black) = sample_corrected_cfa_subpixel(
+        CfaFootprint::locate(
             raw,
             CfaSample {
-                position: [source_x, source_y],
+                position: [
+                    coordinates[coordinate_index],
+                    coordinates[coordinate_index + 1],
+                ],
                 channel: cfa_index,
                 output: [x, y],
             },
-        );
-        (
-            corrected.round().clamp(0.0, f32::from(u16::MAX)) as u16,
-            black,
         )
     };
     let batch_len = ROW_BATCH * width.max(1);
@@ -201,18 +198,21 @@ fn resample_mosaic(raw: &LoadedRaw, modifier: &Modifier) -> LoadedRaw {
                 for (local_index, (sample, black)) in
                     samples.iter_mut().zip(blacks.iter_mut()).enumerate()
                 {
-                    (*sample, *black) = correct_sample(batch, coordinates, local_index);
+                    let footprint = locate(batch, coordinates, local_index);
+                    *sample = stored_sample(footprint.value(raw));
+                    *black = footprint.black_level(raw);
                 }
             },
         );
     } else {
+        // A uniform black level stays as it is, so only the values are resampled.
         for_each_coordinate_batch(
             raw_pixels.par_chunks_mut(batch_len),
             Some(modifier),
             [width, height],
             |samples, batch, coordinates| {
                 for (local_index, sample) in samples.iter_mut().enumerate() {
-                    *sample = correct_sample(batch, coordinates, local_index).0;
+                    *sample = stored_sample(locate(batch, coordinates, local_index).value(raw));
                 }
             },
         );
@@ -246,6 +246,11 @@ fn resample_mosaic(raw: &LoadedRaw, modifier: &Modifier) -> LoadedRaw {
             black_levels_per_pixel,
         )
     }
+}
+
+/// A resampled mosaic value as the mosaic stores it: rounded and clamped to u16.
+fn stored_sample(value: f32) -> u16 {
+    value.round().clamp(0.0, f32::from(u16::MAX)) as u16
 }
 
 fn correct_raster(
