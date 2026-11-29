@@ -576,6 +576,9 @@ pub(crate) struct PreviewState {
     /// (`refine_draft_render`).
     pub(crate) draft_rendered: bool,
     pub(crate) dispatch_gate: PreviewDispatchGate,
+    /// Fits the highlight model the previews wait for; see
+    /// `highlight_model_fit`.
+    pub(crate) highlight_fit: HighlightModelFit,
     /// Where memory is constrained, the last source prepared without a lens
     /// correction and the last one with one ([`Self::keep_prepared_source`]).
     pub(crate) lens_original_cache: Option<PreparedSource>,

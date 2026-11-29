@@ -98,6 +98,18 @@ struct ModelKey {
     wb_bits: [u32; 3],
 }
 
+/// What a model is cached under ([`ModelKey`]), with the settings it is measured and fitted at.
+struct ModelRequest {
+    key: ModelKey,
+    /// The Develop black point, limited to `[-0.25, 0.25]`.
+    black_point: f32,
+    /// The normalized sensor level treated as clipped ([`SensorSaturation::clip_level`]), at
+    /// least 0.01.
+    clip_threshold: f32,
+    /// Logical red, green and blue white-balance multipliers.
+    wb: [f32; 3],
+}
+
 /// Shared highlight-model state of one photo.
 ///
 /// `statistics` are measured from every photosite and do not depend on white balance, so a
@@ -497,27 +509,8 @@ impl LoadedRaw {
                 return Some(statistics.clone());
             }
         }
-        // Only the full source may measure: a derived view would describe its own part of the
-        // photo under the whole photo's key.
-        if !self.highlight_reference_source {
-            return None;
-        }
-        let ai_image;
-        let samples = match self.pixel_layout() {
-            PixelLayout::Mosaic => {
-                ai_image = key.use_ai_cfa.then(|| self.ai_denoised_image()).flatten();
-                HighlightSamples::Mosaic(
-                    ai_image
-                        .as_ref()
-                        .and_then(AiDenoisedImage::bayer_cfa)
-                        .unwrap_or(&self.raw_pixels),
-                )
-            }
-            PixelLayout::Raster if matches!(self.raster_clipping, RasterClipping::PerPixel) => {
-                HighlightSamples::Raster(self.scene_linear_raster()?)
-            }
-            PixelLayout::Raster | PixelLayout::Binned => return None,
-        };
+        let ai_image = key.use_ai_cfa.then(|| self.ai_denoised_image()).flatten();
+        let samples = self.measured_highlight_samples(ai_image.as_ref())?;
         let statistics = self
             .highlight_statistics(black_point, clip_threshold, samples)
             .map(Arc::new);
@@ -530,6 +523,58 @@ impl LoadedRaw {
             );
         }
         Some(statistics)
+    }
+
+    /// The samples this source measures its highlight statistics from: the mosaic (the
+    /// AI-denoised one in `ai_image` when it has one) or a clipped camera-linear raster. `None`
+    /// for every other source, and for a crop, proxy or tile, which would describe its own part
+    /// of the photo under the whole photo's key.
+    fn measured_highlight_samples<'a>(
+        &'a self,
+        ai_image: Option<&'a AiDenoisedImage>,
+    ) -> Option<HighlightSamples<'a>> {
+        if !self.highlight_reference_source {
+            return None;
+        }
+        match self.pixel_layout() {
+            PixelLayout::Mosaic => Some(HighlightSamples::Mosaic(
+                ai_image
+                    .and_then(AiDenoisedImage::bayer_cfa)
+                    .unwrap_or(&self.raw_pixels),
+            )),
+            PixelLayout::Raster if matches!(self.raster_clipping, RasterClipping::PerPixel) => {
+                self.scene_linear_raster().map(HighlightSamples::Raster)
+            }
+            PixelLayout::Raster | PixelLayout::Binned => None,
+        }
+    }
+
+    /// What the model for these settings is cached under, and the settings it is measured and
+    /// fitted at (see [`Self::highlight_model`]).
+    fn highlight_model_request(
+        &self,
+        black_point: f32,
+        highlight_clip: f32,
+        use_ai_cfa: bool,
+        wb_coeffs: [f32; 4],
+    ) -> ModelRequest {
+        let black_point = black_point.clamp(-0.25, 0.25);
+        let clip_threshold = self.sensor_saturation.clip_level(highlight_clip).max(0.01);
+        let wb = logical_white_balance(wb_coeffs);
+        ModelRequest {
+            key: ModelKey {
+                statistics: StatisticsKey {
+                    source_identity: Arc::as_ptr(&self.highlight_source_identity) as usize,
+                    black_point_bits: black_point.to_bits(),
+                    clip_threshold_bits: clip_threshold.to_bits(),
+                    use_ai_cfa,
+                },
+                wb_bits: wb.map(f32::to_bits),
+            },
+            black_point,
+            clip_threshold,
+            wb,
+        }
     }
 
     /// The model highlight reconstruction rebuilds this photo's clipped photosites with, under
@@ -546,29 +591,30 @@ impl LoadedRaw {
         use_ai_cfa: bool,
         wb_coeffs: [f32; 4],
     ) -> Option<Arc<HighlightModel>> {
-        let black_point = black_point.clamp(-0.25, 0.25);
-        let clip_threshold = self.sensor_saturation.clip_level(highlight_clip).max(0.01);
-        let statistics_key = StatisticsKey {
-            source_identity: Arc::as_ptr(&self.highlight_source_identity) as usize,
-            black_point_bits: black_point.to_bits(),
-            clip_threshold_bits: clip_threshold.to_bits(),
-            use_ai_cfa,
-        };
-        let wb = logical_white_balance(wb_coeffs);
-        let key = ModelKey {
-            statistics: statistics_key,
-            wb_bits: wb.map(f32::to_bits),
-        };
+        let request =
+            self.highlight_model_request(black_point, highlight_clip, use_ai_cfa, wb_coeffs);
         if let Ok(cache) = self.highlight_model_cache.read() {
-            if let Some((_, model)) = cache.models.iter().find(|(existing, _)| *existing == key) {
+            if let Some((_, model)) = cache
+                .models
+                .iter()
+                .find(|(existing, _)| *existing == request.key)
+            {
                 return model.clone();
             }
         }
-        let statistics =
-            self.cached_highlight_statistics(statistics_key, black_point, clip_threshold)?;
-        let model = statistics.map(|statistics| Arc::new(statistics.model(wb)));
+        let statistics = self.cached_highlight_statistics(
+            request.key.statistics,
+            request.black_point,
+            request.clip_threshold,
+        )?;
+        let model = statistics.map(|statistics| Arc::new(statistics.model(request.wb)));
         if let Ok(mut cache) = self.highlight_model_cache.write() {
-            remember(&mut cache.models, key, model.clone(), MODEL_CACHE_ENTRIES);
+            remember(
+                &mut cache.models,
+                request.key,
+                model.clone(),
+                MODEL_CACHE_ENTRIES,
+            );
         }
         model
     }
@@ -583,15 +629,42 @@ impl LoadedRaw {
     /// Measures this full source for `exposure`, so its crops, proxies and tiles find the
     /// model in the cache they share with it.
     pub fn prime_highlight_model(&self, exposure: &ExposureParams) -> Option<Arc<HighlightModel>> {
-        let (temperature, tint) = self.white_balance_offsets(exposure.white_balance);
-        let wb = self
-            .adjusted_white_balance_and_camera_transform(temperature, tint)
-            .0;
         self.highlight_model(
             exposure.black_point,
             exposure.highlight_clip,
             exposure.ai_denoise_enabled,
-            wb,
+            self.primed_white_balance(exposure),
         )
+    }
+
+    /// Whether [`Self::prime_highlight_model`] for `exposure` returns without measuring
+    /// photosites or fitting a model: the model is cached, or nothing here can measure it. A
+    /// poisoned cache keeps nothing and counts as primed, since waiting for it would not end.
+    pub fn highlight_model_primed(&self, exposure: &ExposureParams) -> bool {
+        let request = self.highlight_model_request(
+            exposure.black_point,
+            exposure.highlight_clip,
+            exposure.ai_denoise_enabled,
+            self.primed_white_balance(exposure),
+        );
+        let Ok(cache) = self.highlight_model_cache.read() else {
+            return true;
+        };
+        cache
+            .models
+            .iter()
+            .any(|(existing, _)| *existing == request.key)
+            || (!cache
+                .statistics
+                .iter()
+                .any(|(existing, _)| *existing == request.key.statistics)
+                && self.measured_highlight_samples(None).is_none())
+    }
+
+    /// The white-balance multipliers [`Self::prime_highlight_model`] fits `exposure`'s model at.
+    fn primed_white_balance(&self, exposure: &ExposureParams) -> [f32; 4] {
+        let (temperature, tint) = self.white_balance_offsets(exposure.white_balance);
+        self.adjusted_white_balance_and_camera_transform(temperature, tint)
+            .0
     }
 }

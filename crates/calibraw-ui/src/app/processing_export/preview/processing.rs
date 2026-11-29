@@ -48,8 +48,9 @@ impl CalibRawApp {
             && self.preview_detail_is_current()
     }
 
+    /// Queues the previews for the edited exposure. A highlight model it
+    /// needs is fitted before they dispatch (`advance_preview_dispatch`).
     pub(crate) fn mark_pipeline_dirty(&mut self) {
-        let preview_source = self.develop.loaded_raw.clone();
         self.note_edit_changed();
         let next_exposure = self.preview_exposure();
         if self.preview.gpu_pipeline.is_none() {
@@ -59,13 +60,6 @@ impl CalibRawApp {
 
         if let Some(stage) = affected_stage(&self.develop.target_exposure, &next_exposure) {
             self.develop.target_exposure = next_exposure;
-            if matches!(stage, ProcessingStage::Raw) {
-                if let Some(full_raw) = preview_source.as_ref() {
-                    if full_raw.uses_highlight_model(&self.develop.target_exposure) {
-                        full_raw.prime_highlight_model(&self.develop.target_exposure);
-                    }
-                }
-            }
             self.queue_preview_processing(stage);
         }
     }
@@ -143,14 +137,6 @@ impl CalibRawApp {
             return;
         };
 
-        if stage == ProcessingStage::Raw
-            && !detail.raw.is_pre_demosaiced_raster()
-            && full_raw.uses_highlight_model(&self.develop.target_exposure)
-        {
-            // Crops and proxies share the full sensor cache. Populate the exact
-            // WB/black/clip/AI key before GpuParams reads it from the derived RAW.
-            full_raw.prime_highlight_model(&self.develop.target_exposure);
-        }
         let interactive = self.interactive_detail_mask_edit();
         let mask_region = detail_mask_update_region(
             &preview_masks,
@@ -255,6 +241,12 @@ impl CalibRawApp {
     /// previous batch has finished on the GPU (`PreviewDispatchGate`).
     pub(in crate::app) fn advance_preview_dispatch(&mut self, frame: &eframe::Frame) {
         self.report_unrendered_effects();
+        // Every preview reads the highlight model of the edited exposure from
+        // the source's cache, and would measure or fit it here on a miss. Asked
+        // before the gate, so the fit overlaps the batch the GPU still runs.
+        if self.preview.dispatch_progress().any() && !self.highlight_model_ready() {
+            return;
+        }
         let render_state = frame.wgpu_render_state();
         if render_state
             .is_some_and(|render_state| !self.preview.dispatch_gate.poll_open(&render_state.device))
@@ -294,6 +286,17 @@ impl CalibRawApp {
                 );
             }
         }
+    }
+
+    /// Whether the previews can render the edited exposure without measuring
+    /// or fitting its highlight model on this thread (`HighlightModelFit`).
+    fn highlight_model_ready(&mut self) -> bool {
+        let Some(source) = self.develop.loaded_raw.as_ref() else {
+            return true;
+        };
+        self.preview
+            .highlight_fit
+            .ready(&self.egui_ctx, source, &self.develop.target_exposure)
     }
 
     /// Shows an error for each effect a preview started to render without

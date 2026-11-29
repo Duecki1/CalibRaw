@@ -86,6 +86,11 @@ pub(in crate::app) struct DispatchProgress {
 }
 
 impl DispatchProgress {
+    /// Whether any preview has a stage pending.
+    pub(in crate::app) fn any(&self) -> bool {
+        self.stages.iter().any(Option::is_some)
+    }
+
     /// The stage the fitted preview has pending.
     pub(in crate::app) fn fitted(&self) -> Option<ProcessingStage> {
         self.stages[0]

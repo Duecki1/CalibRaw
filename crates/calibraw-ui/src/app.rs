@@ -327,6 +327,7 @@ pub(crate) use library_adjustments::{
 pub(crate) use luts::{missing_look_lut_notice, LutState, LOOK_LUT_CARD_TITLE};
 pub(crate) use presets::{GroupDialogMode, PresetEditor, PresetEditorMode, PresetState};
 mod full_resolution;
+mod highlight_model_fit;
 mod interaction;
 mod interactive_preview;
 mod lifecycle;
@@ -336,6 +337,7 @@ mod preview_histogram;
 mod preview_texture;
 mod preview_viewport;
 pub(crate) use full_resolution::FullResolutionState;
+pub(crate) use highlight_model_fit::HighlightModelFit;
 pub(crate) use interactive_preview::{shown_pipeline, InteractiveState};
 pub(crate) use preview_dispatch_gate::{Batch, PreviewDispatchGate};
 pub(crate) use preview_texture::{PreviewPipeline, ShownTexture, TextureRetirement};

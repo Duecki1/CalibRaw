@@ -177,6 +177,7 @@ impl CalibRawApp {
                 pending_stage: None,
                 draft_rendered: false,
                 dispatch_gate: PreviewDispatchGate::default(),
+                highlight_fit: HighlightModelFit::default(),
                 lens_original_cache: None,
                 lens_corrected_cache: None,
             },
