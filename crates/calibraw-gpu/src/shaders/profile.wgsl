@@ -237,12 +237,12 @@ fn profile_tone_value(value: f32) -> f32 {
     return profile_tone_curve_value(profile_tone_shoulder(max(value, 0.0)));
 }
 
-// Encodes display-linear Rec.2020 as sRGB. In-gamut colors are converted
-// exactly; out-of-gamut colors keep their OKLab lightness and hue while their
-// chroma is compressed to the sRGB boundary. Mirrors
+// Encodes display-linear Rec.2020 as sRGB. Colours inside sRGB with room to
+// spare are converted exactly; others are compressed into it
+// (Color::compress_display_gamut_srgb). Mirrors
 // display_linear_rec2020_to_srgb in color_profile.rs.
 fn apply_output_encoding(rgb: vec3<f32>) -> vec3<f32> {
     let output_linear = Common::REC2020_TO_SRGB * rgb;
-    let mapped = Color::perceptual_gamut_compress_unit_srgb(output_linear);
+    let mapped = Color::compress_display_gamut_srgb(output_linear);
     return clamp(Color::srgb_oetf(mapped), vec3<f32>(0.0), vec3<f32>(1.0));
 }

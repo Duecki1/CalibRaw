@@ -2,6 +2,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::LazyLock;
 
 mod dcp;
 mod icc;
@@ -587,23 +588,115 @@ fn sample_natural_cubic(points: &[[f32; 2]], second: &[f64], x: f32) -> f32 {
     value as f32
 }
 
-/// Encodes display-linear Rec.2020 as sRGB. In-gamut colors are converted
-/// exactly; out-of-gamut colors keep their OKLab lightness and hue while their
-/// chroma is compressed to the sRGB boundary. Mirrors `apply_output_encoding`
-/// in profile.wgsl so exports match the preview.
+/// Encodes display-linear Rec.2020 as sRGB: compressed into the sRGB cube by
+/// [`compress_display_brightness`] and then [`compress_gamut_distances`], and
+/// encoded and clamped to `[0, 1]`. Brightness comes first because it reads
+/// the colour's OKLab lightness, which lifting a negative channel would raise,
+/// whitening bright saturated light; the distance compression never raises
+/// the largest channel, so the colour stays within white. Mirrors
+/// `apply_output_encoding` in profile.wgsl so exports match the preview.
 pub(super) fn display_linear_rec2020_to_srgb(rgb: [f32; 3]) -> [f32; 3] {
-    perceptual_gamut_compress_unit(rec2020_to_linear_srgb(rgb), rgb_is_unit).map(srgb_encode)
+    static SRGB_REACH: LazyLock<[f32; 3]> = LazyLock::new(|| gamut_reach(rec2020_to_linear_srgb));
+    let within_white = compress_display_brightness(rec2020_to_linear_srgb(rgb), rgb_fits_display);
+    compress_gamut_distances(within_white, *SRGB_REACH).map(srgb_encode)
 }
 
-/// Compresses linear sRGB `rgb` into a unit RGB cube: `inside` reports whether
-/// a linear sRGB colour falls in it. In-gamut colours (with room to spare up to
-/// the 0.90 knee) are returned unchanged; others keep their OKLab lightness
+/// Channel distances from the achromatic axis up to this are kept exactly by
+/// [`compress_gamut_distances`]: colours whose smallest channel is at least a
+/// tenth of their largest.
+const DISPLAY_GAMUT_THRESHOLD: f32 = 0.9;
+/// Distances this far past the threshold already map to the limit in f32; the
+/// cap keeps the cube of the excess finite when the largest channel is nearly
+/// zero.
+const DISPLAY_GAMUT_MAX_EXCESS: f32 = 1.0e4;
+
+/// The farthest a non-negative Rec.2020 colour lies from the achromatic axis
+/// in each channel of a target RGB space: the largest `(max - c) / max` over
+/// the Rec.2020 gamut, at least 1. `rec2020_to_target` is the linear map into
+/// the target. The distance does not change with brightness and, while one
+/// channel stays the largest, is a ratio of linear functions, so over the cone
+/// of Rec.2020 primaries it peaks at a primary or where two target channels tie
+/// on an edge between primaries; only those points are evaluated.
+pub(super) fn gamut_reach(rec2020_to_target: impl Fn([f32; 3]) -> [f32; 3]) -> [f32; 3] {
+    let primaries = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(&rec2020_to_target);
+    let pairs = [(0, 1), (0, 2), (1, 2)];
+    let ties = pairs.into_iter().flat_map(|(start, end)| {
+        pairs.into_iter().filter_map(move |(a, b)| {
+            let from = primaries[start][a] - primaries[start][b];
+            let to = primaries[end][a] - primaries[end][b];
+            let along = from / (from - to);
+            (from != to && along > 0.0 && along < 1.0).then(|| {
+                std::array::from_fn(|c| {
+                    primaries[start][c] + along * (primaries[end][c] - primaries[start][c])
+                })
+            })
+        })
+    });
+    let mut reach = [1.0_f32; 3];
+    for rgb in primaries.into_iter().chain(ties) {
+        let achromatic = rgb[0].max(rgb[1]).max(rgb[2]);
+        if achromatic > 0.0 {
+            for (limit, value) in reach.iter_mut().zip(rgb) {
+                *limit = limit.max((achromatic - value) / achromatic);
+            }
+        }
+    }
+    reach
+}
+
+/// Moves the out-of-gamut chroma of linear RGB `rgb` into its unit cube's
+/// non-negative range, after ACES Reference Gamut Compression (Academy, ACES
+/// RGC specification). Each channel's distance from the largest channel,
+/// `d = (max - c) / max`, is 0 on the achromatic axis and 1 on the boundary.
+/// Distances up to [`DISPLAY_GAMUT_THRESHOLD`] `t` are kept exactly; larger
+/// ones follow `t + s·x / (1 + x³)^(1/3)` with `x = (d - t) / s`, where `s`
+/// maps the channel's `reach` ([`gamut_reach`]) to 1, so the whole Rec.2020
+/// gamut lands inside and keeps its saturation order. The power 3 matches
+/// the scene compression (`compress_scene_gamut` in color.wgsl).
+///
+/// A map at constant OKLab hue is ill-conditioned at the cube's corners: next
+/// to sRGB blue its largest chroma at a given lightness halves within 5° of
+/// hue, so noise around the hue of a neon blue flips pixels between saturated
+/// blue and dull teal. Channel distances have no corners. The largest channel
+/// is kept, and the map is scale invariant.
+pub(super) fn compress_gamut_distances(rgb: [f32; 3], reach: [f32; 3]) -> [f32; 3] {
+    let achromatic = rgb[0].max(rgb[1]).max(rgb[2]);
+    // Without a positive channel there is no colour to keep.
+    if achromatic <= 0.0 {
+        return rgb;
+    }
+    std::array::from_fn(|channel| {
+        let distance = (achromatic - rgb[channel]) / achromatic;
+        achromatic - compress_gamut_distance(distance, reach[channel]) * achromatic
+    })
+}
+
+/// One channel's distance through [`compress_gamut_distances`]' curve, which
+/// takes `limit` to 1. A limit of 1 (a channel no Rec.2020 colour leaves)
+/// keeps every distance.
+fn compress_gamut_distance(distance: f32, limit: f32) -> f32 {
+    let threshold = DISPLAY_GAMUT_THRESHOLD;
+    if distance <= threshold || limit <= 1.0 + 1e-6 {
+        return distance;
+    }
+    // Solving t + span / (1 + (span / s)³)^(1/3) = 1 for s, span = limit - t.
+    let span = limit - threshold;
+    let scale = span / ((span / (1.0 - threshold)).powi(3) - 1.0).cbrt();
+    let excess = ((distance - threshold) / scale).min(DISPLAY_GAMUT_MAX_EXCESS);
+    threshold + scale * excess / (1.0 + excess.powi(3)).cbrt()
+}
+
+/// Rolls colours brighter than a display (a channel above 1) back into it, for
+/// linear sRGB `rgb`; `fits` reports whether a linear sRGB colour stays at or
+/// below 1 in every channel of the display. They keep their OKLab lightness
 /// (clamped to `[0, 1]`) and hue while their chroma rolls off softly towards
-/// the boundary. The result is linear sRGB, possibly outside sRGB's own gamut
-/// when the cube is wider.
-pub(super) fn perceptual_gamut_compress_unit(
+/// the boundary from a knee at 0.90 of it, so colours that fit with room to
+/// spare up to the knee are returned unchanged. Negative channels are left to
+/// [`compress_gamut_distances`]. The result is linear sRGB, possibly outside
+/// sRGB's own gamut when the display's is wider.
+pub(super) fn compress_display_brightness(
     rgb: [f32; 3],
-    inside: impl Fn([f32; 3]) -> bool,
+    fits: impl Fn([f32; 3]) -> bool,
 ) -> [f32; 3] {
     let lab = linear_srgb_to_oklab(rgb);
     let lightness = lab[0].clamp(0.0, 1.0);
@@ -614,16 +707,18 @@ pub(super) fn perceptual_gamut_compress_unit(
     let hue = [lab[1] / chroma, lab[2] / chroma];
     let knee_chroma = chroma / 0.90;
     let knee_probe = oklab_to_linear_srgb([lightness, hue[0] * knee_chroma, hue[1] * knee_chroma]);
-    if (lightness - lab[0]).abs() <= 1e-7 && inside(rgb) && inside(knee_probe) {
+    if (lightness - lab[0]).abs() <= 1e-7 && fits(rgb) && fits(knee_probe) {
         return rgb;
     }
-    let boundary = unit_boundary(lightness, hue, chroma, &inside);
+    let boundary = display_brightness_boundary(lightness, hue, knee_chroma, &fits);
     let compressed = perceptual_soft_chroma(chroma, boundary);
     oklab_to_linear_srgb([lightness, hue[0] * compressed, hue[1] * compressed])
 }
 
-pub(super) fn rgb_is_unit(rgb: [f32; 3]) -> bool {
-    rgb[0].min(rgb[1]).min(rgb[2]) >= -1e-7 && rgb[0].max(rgb[1]).max(rgb[2]) <= 1.000_000_1
+/// Whether no channel of linear RGB `rgb` exceeds 1. Negative channels are
+/// [`compress_gamut_distances`]' concern, and the encoders clamp what is left.
+pub(super) fn rgb_fits_display(rgb: [f32; 3]) -> bool {
+    rgb[0].max(rgb[1]).max(rgb[2]) <= 1.000_000_1
 }
 
 fn perceptual_soft_chroma(requested: f32, boundary: f32) -> f32 {
@@ -639,26 +734,22 @@ fn perceptual_soft_chroma(requested: f32, boundary: f32) -> f32 {
     (knee + span * (1.0 - (-(chroma - knee) / span).exp())).min(boundary * 0.999_95)
 }
 
-fn unit_boundary(
+/// The chroma at `lightness` and `hue` where a colour stops fitting the
+/// display, searched by bisection below `knee_chroma`: the caller compresses
+/// only colours whose knee probe does not fit, so the boundary lies below it.
+/// The grey at the clamped lightness always fits.
+fn display_brightness_boundary(
     lightness: f32,
     hue: [f32; 2],
-    requested: f32,
-    inside: &impl Fn([f32; 3]) -> bool,
+    knee_chroma: f32,
+    fits: &impl Fn([f32; 3]) -> bool,
 ) -> f32 {
-    let lightness = lightness.clamp(0.0, 1.0);
     let mut low = 0.0;
-    let mut high = requested.max(0.04);
-    for _ in 0..8 {
-        let probe = oklab_to_linear_srgb([lightness, hue[0] * high, hue[1] * high]);
-        if inside(probe) {
-            low = high;
-            high *= 2.0;
-        }
-    }
-    for _ in 0..11 {
+    let mut high = knee_chroma;
+    for _ in 0..12 {
         let middle = 0.5 * (low + high);
         let probe = oklab_to_linear_srgb([lightness, hue[0] * middle, hue[1] * middle]);
-        if inside(probe) {
+        if fits(probe) {
             low = middle;
         } else {
             high = middle;

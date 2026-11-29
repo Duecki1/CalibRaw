@@ -8,7 +8,8 @@
 //! sample rounding.
 
 use super::color_profile::{
-    display_linear_rec2020_to_srgb, perceptual_gamut_compress_unit, rgb_is_unit,
+    compress_display_brightness, compress_gamut_distances, display_linear_rec2020_to_srgb,
+    gamut_reach, rgb_fits_display,
 };
 use crate::color_math::{rec2020_to_linear_srgb, srgb_encode};
 use crate::matrix::{transform, Matrix3};
@@ -193,15 +194,20 @@ impl OutputColorSpace {
 /// Encodes display-linear Rec.2020 (D65) for an 8- or 16-bit export in an
 /// [`OutputColorSpace`].
 ///
-/// Colours outside the space keep their OKLab lightness and hue while their
-/// chroma rolls off to its boundary, as the preview does for sRGB; colours
-/// inside it are converted exactly. sRGB output is exactly the preview's
-/// encoding.
+/// Colours outside the space are compressed into it as the preview compresses
+/// them into sRGB: brightness above its white at constant OKLab lightness and
+/// hue, then out-of-gamut chroma by distance from the achromatic axis in the
+/// space's own channels, reaching its boundary where Rec.2020's lies. Colours
+/// inside it with room to spare are converted exactly. sRGB output is exactly
+/// the preview's encoding.
 #[derive(Clone, Copy, Debug)]
 pub struct OutputTransform {
     space: OutputColorSpace,
     /// Linear sRGB to linear output RGB, through the PCS of both profiles.
     linear_srgb_to_output: Matrix3,
+    /// How far Rec.2020 lies outside the space in each of its channels
+    /// ([`gamut_reach`]).
+    reach: [f32; 3],
     transfer: OutputTransfer,
 }
 
@@ -219,6 +225,7 @@ impl OutputTransform {
         Self {
             space,
             linear_srgb_to_output,
+            reach: gamut_reach(|rgb| transform(linear_srgb_to_output, rec2020_to_linear_srgb(rgb))),
             transfer: space.transfer(),
         }
     }
@@ -232,11 +239,13 @@ impl OutputTransform {
         if self.space == OutputColorSpace::Srgb {
             return display_linear_rec2020_to_srgb(rgb);
         }
+        // In the order and for the reason of `display_linear_rec2020_to_srgb`.
         let to_output = self.linear_srgb_to_output;
-        let compressed = perceptual_gamut_compress_unit(rec2020_to_linear_srgb(rgb), |srgb| {
-            rgb_is_unit(transform(to_output, srgb))
+        let within_white = compress_display_brightness(rec2020_to_linear_srgb(rgb), |srgb| {
+            rgb_fits_display(transform(to_output, srgb))
         });
-        transform(to_output, compressed).map(|value| self.transfer.encode(value))
+        compress_gamut_distances(transform(to_output, within_white), self.reach)
+            .map(|value| self.transfer.encode(value))
     }
 }
 

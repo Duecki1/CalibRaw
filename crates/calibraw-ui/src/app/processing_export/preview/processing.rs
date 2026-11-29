@@ -48,8 +48,9 @@ impl CalibRawApp {
             && self.preview_detail_is_current()
     }
 
-    /// Queues the previews for the edited exposure. A highlight model it
-    /// needs is fitted before they dispatch (`advance_preview_dispatch`).
+    /// Queues the previews for the edited exposure. One whose highlight model
+    /// is not cached waits for its fit, and the previews render it once it is
+    /// fitted (`HighlightModelFit`).
     pub(crate) fn mark_pipeline_dirty(&mut self) {
         self.note_edit_changed();
         let next_exposure = self.preview_exposure();
@@ -57,9 +58,45 @@ impl CalibRawApp {
             self.develop.target_exposure = next_exposure;
             return;
         }
+        let admitted = match self.develop.loaded_raw.as_ref() {
+            Some(source) => self.preview.highlight_fit.admit(
+                &self.egui_ctx,
+                source,
+                &self.develop.target_exposure,
+                next_exposure,
+            ),
+            None => Some(next_exposure),
+        };
+        match admitted {
+            Some(exposure) => self.render_exposure(exposure),
+            None => self.note_preview_edit(),
+        }
+    }
 
-        if let Some(stage) = affected_stage(&self.develop.target_exposure, &next_exposure) {
-            self.develop.target_exposure = next_exposure;
+    /// Renders the edit a highlight-model fit has made ready since the last
+    /// frame (`HighlightModelFit::advance`). Runs before the previews take
+    /// this frame's edits, so they render it in this frame.
+    pub(in crate::app) fn render_fitted_exposure(&mut self) {
+        if self.preview.gpu_pipeline.is_none() {
+            return;
+        }
+        let Some(source) = self.develop.loaded_raw.as_ref() else {
+            return;
+        };
+        if let Some(exposure) = self.preview.highlight_fit.advance(
+            &self.egui_ctx,
+            source,
+            &self.develop.target_exposure,
+        ) {
+            self.render_exposure(exposure);
+        }
+    }
+
+    /// Makes `exposure` what the previews render, queueing the stages it
+    /// reaches.
+    fn render_exposure(&mut self, exposure: ExposureParams) {
+        if let Some(stage) = affected_stage(&self.develop.target_exposure, &exposure) {
+            self.develop.target_exposure = exposure;
             self.queue_preview_processing(stage);
         }
     }

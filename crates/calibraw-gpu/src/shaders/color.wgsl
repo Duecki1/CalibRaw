@@ -100,11 +100,6 @@ fn rgb_is_nonnegative(rgb: vec3<f32>) -> bool {
     return min(rgb.r, min(rgb.g, rgb.b)) >= -1e-7;
 }
 
-fn rgb_is_unit(rgb: vec3<f32>) -> bool {
-    return min(rgb.r, min(rgb.g, rgb.b)) >= -1e-7
-        && max(rgb.r, max(rgb.g, rgb.b)) <= 1.0000001;
-}
-
 fn perceptual_soft_chroma(requested: f32, boundary: f32) -> f32 {
     if boundary <= 1e-8 {
         return 0.0;
@@ -132,29 +127,6 @@ fn rec2020_nonnegative_boundary(lightness: f32, hue: vec2<f32>, requested: f32) 
         let middle = 0.5 * (low + high);
         let probe = rec2020_from_oklab(vec3<f32>(max(lightness, 0.0), hue * middle));
         if rgb_is_nonnegative(probe) {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-    return low;
-}
-
-fn srgb_unit_boundary(lightness: f32, hue: vec2<f32>, requested: f32) -> f32 {
-    let l = clamp(lightness, 0.0, 1.0);
-    var low = 0.0;
-    var high = max(requested, 0.04);
-    for (var iteration = 0; iteration < 8; iteration = iteration + 1) {
-        let probe = oklab_to_linear_srgb(vec3<f32>(l, hue * high));
-        if rgb_is_unit(probe) {
-            low = high;
-            high = high * 2.0;
-        }
-    }
-    for (var iteration = 0; iteration < 11; iteration = iteration + 1) {
-        let middle = 0.5 * (low + high);
-        let probe = oklab_to_linear_srgb(vec3<f32>(l, hue * middle));
-        if rgb_is_unit(probe) {
             low = middle;
         } else {
             high = middle;
@@ -203,7 +175,84 @@ fn perceptual_gamut_compress_nonnegative_rec2020(rgb: vec3<f32>) -> vec3<f32> {
     return perceptual_rec2020_from_oklab_nonnegative(l, hue, chroma);
 }
 
-fn perceptual_gamut_compress_unit_srgb(rgb: vec3<f32>) -> vec3<f32> {
+// Display gamut compression of linear sRGB into the sRGB cube, for encoding
+// display-linear colour (Profile::apply_output_encoding). Mirrors
+// display_linear_rec2020_to_srgb in color_profile.rs.
+//
+// Colours brighter than the cube first keep their OKLab lightness and hue
+// while chroma rolls off towards it (compress_display_brightness_srgb). Their
+// out-of-gamut chroma then follows ACES Reference Gamut Compression: each
+// channel's distance from the largest, d = (max - c) / max, is 0 on the
+// neutral axis and 1 on the boundary. Distances up to DISPLAY_GAMUT_THRESHOLD
+// are kept exactly; larger ones follow t + s·x / (1 + x³)^(1/3) with
+// x = (d - t) / s, where s takes the channel's SRGB_GAMUT_REACH to 1, so all
+// of Rec.2020 lands inside sRGB in saturation order. A map at constant OKLab
+// hue is ill-conditioned at the cube's corners: next to sRGB blue its largest
+// chroma at a given lightness halves within 5° of hue, so noise around a neon
+// blue's hue flips pixels between saturated blue and dull teal. Channel
+// distances have no corners. Brightness comes first because it reads the
+// lightness, which lifting a negative channel would raise, whitening bright
+// saturated light; the distance compression never raises the largest channel.
+const DISPLAY_GAMUT_THRESHOLD: f32 = 0.9;
+// How far non-negative Rec.2020 reaches outside sRGB in each channel: the
+// largest distance any Rec.2020 colour has there (gamut_reach in
+// color_profile.rs, for Rec.2020 to linear sRGB).
+const SRGB_GAMUT_REACH: vec3<f32> = vec3<f32>(1.5938696, 1.0874998, 1.1165758);
+// Distances this far past the threshold already map to the limit in f32; the
+// cap keeps x³ finite for pixels whose largest channel is nearly zero.
+const DISPLAY_GAMUT_MAX_EXCESS: f32 = 1.0e4;
+
+fn compress_display_distances_srgb(rgb: vec3<f32>) -> vec3<f32> {
+    let achromatic = max(rgb.r, max(rgb.g, rgb.b));
+    // Without a positive channel there is no colour to keep.
+    if achromatic <= 0.0 {
+        return rgb;
+    }
+    let distance = (achromatic - rgb) / achromatic;
+    let threshold = DISPLAY_GAMUT_THRESHOLD;
+    // Solving t + span / (1 + (span / s)³)^(1/3) = 1 for s, span = reach - t.
+    let span = SRGB_GAMUT_REACH - threshold;
+    let scale = span / pow(pow(span / (1.0 - threshold), vec3<f32>(3.0)) - 1.0, vec3<f32>(1.0 / 3.0));
+    let excess = clamp(
+        (distance - threshold) / scale,
+        vec3<f32>(0.0),
+        vec3<f32>(DISPLAY_GAMUT_MAX_EXCESS),
+    );
+    let compressed = threshold + scale * excess / pow(1.0 + excess * excess * excess, vec3<f32>(1.0 / 3.0));
+    let mapped = achromatic - compressed * achromatic;
+    return select(rgb, mapped, distance > vec3<f32>(threshold));
+}
+
+// Whether no channel exceeds 1. Negative channels are
+// compress_display_distances_srgb's concern; the encoder clamps what is left.
+fn rgb_fits_display(rgb: vec3<f32>) -> bool {
+    return max(rgb.r, max(rgb.g, rgb.b)) <= 1.0000001;
+}
+
+// The chroma at `lightness` and `hue` where a colour stops fitting the cube,
+// by bisection below `knee_chroma`: only colours whose knee probe does not fit
+// are compressed, so the boundary lies below it. The grey always fits.
+fn display_brightness_boundary_srgb(lightness: f32, hue: vec2<f32>, knee_chroma: f32) -> f32 {
+    var low = 0.0;
+    var high = knee_chroma;
+    for (var iteration = 0; iteration < 12; iteration = iteration + 1) {
+        let middle = 0.5 * (low + high);
+        let probe = oklab_to_linear_srgb(vec3<f32>(lightness, hue * middle));
+        if rgb_fits_display(probe) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    return low;
+}
+
+// Colours brighter than the cube (a channel above 1) keep their OKLab
+// lightness (clamped to [0, 1]) and hue while their chroma rolls off softly
+// towards it from a knee at 0.90 of the boundary; colours that fit with room
+// to spare up to the knee are returned unchanged. Negative channels are left
+// to compress_display_distances_srgb.
+fn compress_display_brightness_srgb(rgb: vec3<f32>) -> vec3<f32> {
     let lab = linear_srgb_to_oklab(rgb);
     let l = clamp(lab.x, 0.0, 1.0);
     let chroma = length(lab.yz);
@@ -211,13 +260,18 @@ fn perceptual_gamut_compress_unit_srgb(rgb: vec3<f32>) -> vec3<f32> {
         return oklab_to_linear_srgb(vec3<f32>(l, vec2<f32>(0.0)));
     }
     let hue = lab.yz / chroma;
-    let knee_probe = oklab_to_linear_srgb(vec3<f32>(l, hue * (chroma / 0.90)));
-    if abs(l - lab.x) <= 1e-7 && rgb_is_unit(rgb) && rgb_is_unit(knee_probe) {
+    let knee_chroma = chroma / 0.90;
+    let knee_probe = oklab_to_linear_srgb(vec3<f32>(l, hue * knee_chroma));
+    if abs(l - lab.x) <= 1e-7 && rgb_fits_display(rgb) && rgb_fits_display(knee_probe) {
         return rgb;
     }
-    let boundary = srgb_unit_boundary(l, hue, chroma);
+    let boundary = display_brightness_boundary_srgb(l, hue, knee_chroma);
     let compressed = perceptual_soft_chroma(chroma, boundary);
     return oklab_to_linear_srgb(vec3<f32>(l, hue * compressed));
+}
+
+fn compress_display_gamut_srgb(rgb: vec3<f32>) -> vec3<f32> {
+    return compress_display_distances_srgb(compress_display_brightness_srgb(rgb));
 }
 
 fn gamut_project_nonnegative(rgb: vec3<f32>, lightness: f32) -> vec3<f32> {

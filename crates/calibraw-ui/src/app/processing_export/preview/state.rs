@@ -194,10 +194,17 @@ impl CalibRawApp {
             .request_repaint_after(zoom_detail_idle_delay());
     }
 
+    /// What an edit changes at once, also while it waits for its highlight
+    /// model: the idle render shows what the photo was before it, and the
+    /// last notice is dismissed.
+    pub(in crate::app) fn note_preview_edit(&mut self) {
+        self.preview.full_resolution.cancel_running();
+        self.ui.notice = None;
+    }
+
     pub(crate) fn queue_preview_processing(&mut self, stage: ProcessingStage) {
         self.preview.interactive.note_edit(stage);
-        // The idle render shows what the photo was before this edit.
-        self.preview.full_resolution.cancel_running();
+        self.note_preview_edit();
         self.preview.pending_stage = Some(match self.preview.pending_stage {
             Some(existing) => existing.min(stage),
             None => stage,
@@ -219,7 +226,6 @@ impl CalibRawApp {
                 });
         }
 
-        self.ui.notice = None;
         self.egui_ctx.request_repaint();
     }
 

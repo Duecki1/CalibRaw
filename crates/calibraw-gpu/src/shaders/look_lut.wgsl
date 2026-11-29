@@ -8,8 +8,8 @@
 // Colour spaces: the input and output are display-linear Rec.2020 (D65). The
 // LUT is indexed by the sRGB-encoded display value, encoded exactly as for the
 // screen (Profile::apply_output_encoding: out-of-gamut colours are compressed
-// to the sRGB boundary, then the sRGB curve is applied and the result clamped
-// to [0, 1]). That value is mapped from the LUT's domain onto its lattice;
+// into sRGB, then the sRGB curve is applied and the result clamped to
+// [0, 1]). That value is mapped from the LUT's domain onto its lattice;
 // inputs outside the domain are clamped to it. The LUT's output is read as
 // sRGB-encoded sRGB and decoded back to linear Rec.2020.
 //

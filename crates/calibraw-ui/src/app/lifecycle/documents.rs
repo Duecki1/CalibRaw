@@ -318,6 +318,7 @@ impl CalibRawApp {
         self.clear_android_original_hold();
         self.develop.exposure = initial_exposure;
         self.develop.target_exposure = initial_exposure;
+        self.preview.highlight_fit.forget_edits();
         self.masks.stack.clear();
         self.reset_inpainting_state();
         self.masks.reset_transient_state();

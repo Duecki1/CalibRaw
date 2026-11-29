@@ -246,6 +246,7 @@ impl CalibRawApp {
         self.advance_remove_worker(frame);
         self.apply_pending_lens_correction(frame);
         self.apply_pending_preview_quality(frame);
+        self.render_fitted_exposure();
         self.advance_preview_detail(frame);
         self.sync_original_preview(frame);
         self.advance_interactive_preview(frame);
