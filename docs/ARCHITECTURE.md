@@ -434,7 +434,10 @@ A pipeline that renders the whole image rebuilds the map in its output stage whe
 Glow is active, and zoomed views share it (`share_styled_glow_map`); the fitted preview
 then renders before the crop. An export builds it in a prepass over every tile after
 the tone prepass (`begin_export_styled_glow`), running each tile up to the creative
-input. The effect uniforms tell the shader whether each part is ready. Motion and
+input. The map adds up only each tile's core, so that prepass gathers and composites
+Lens Blur only over the core and the reach of the Blur stages after it
+(`DefocusRead::for_styled_glow_map`). The effect uniforms tell the shader whether each
+part is ready. Motion and
 Streak build their streaks from the map alone, in passes after its levels, and keep
 them in the map texture's second set of layers, so they are shared and exported with
 it.
@@ -442,9 +445,11 @@ it.
 Export geometry (`geometry_resample.rs`, `geometry_resample.wgsl`) resamples the
 rendered photo through crop, turns, flips, rotation, perspective and the lens map
 on the GPU, from a source held in CPU memory. A first pass finds the source
-rectangle each 64-pixel square of the output reads; bands of output then upload
-only those rectangles, at most 32 MiB at a time, reserved against the working-set
-limit. The shader mirrors `GeometryInverseMap::source_position` and
+rectangle each 64-pixel square of the output reads (`GeometryFootprint`) before the
+photo is developed: only the final tiles that meet their union render, and only it
+is kept as the source. The prepasses still cover the whole photo. Bands of output
+then upload only those rectangles, at most 32 MiB at a time, reserved against the
+working-set limit. The shader mirrors `GeometryInverseMap::source_position` and
 `LensGeometryMap`, which map the same positions on the CPU for thumbnails and the
 editor.
 

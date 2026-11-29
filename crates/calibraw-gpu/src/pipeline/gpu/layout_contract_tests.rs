@@ -833,6 +833,26 @@ fn geometry_resample_matches_its_wgsl_declarations() {
     }
 }
 
+/// Lens Blur's pass uniforms match `DefocusPass` in every module that declares it.
+#[test]
+fn defocus_pass_uniform_matches_its_wgsl_declaration() {
+    let rust = rust_layout!(super::defocus::DefocusPassUniform {
+        bin,
+        mip,
+        map_ready,
+        map_long,
+        levels,
+        gather_origin,
+        composite_origin
+    });
+    let modules = production_modules();
+    let found = modules
+        .iter()
+        .filter(|(context, module)| check_struct_layout(module, "DefocusPass", &rust, context))
+        .count();
+    assert!(found > 0, "DefocusPass is declared in a composed module");
+}
+
 fn screaming_snake_case(camel: &str) -> String {
     let mut output = String::new();
     for (index, character) in camel.chars().enumerate() {

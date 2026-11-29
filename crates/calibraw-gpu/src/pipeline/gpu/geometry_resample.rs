@@ -2,16 +2,22 @@
 //! display-linear photo through the edit's crop, quarter turns, flips, rotation, perspective
 //! and lens correction into the output raster.
 //!
-//! The source stays in CPU memory and the GPU holds a bounded part of it. A first pass finds
-//! the source rectangle each [`CELL_EDGE`]-pixel square of the output reads. The output is
-//! then resampled in bands one cell high: a band's cells are grouped into tiles whose source
+//! It runs in two steps, so an export develops only the part of the photo its output reads.
+//! [`GeometryFootprint::find`] runs a first pass that finds the source rectangle each
+//! [`CELL_EDGE`]-pixel square of the output reads; their union is
+//! [`GeometryFootprint::source_region`]. [`resample_geometry`] then resamples that region,
+//! developed, in bands one cell high: a band's cells are grouped into tiles whose source
 //! rectangle fits [`CHUNK_BYTES`], and a tile whose rectangle alone is larger (a strong
 //! reduction) is uploaded in runs of rows. Taps are added in source-row order however a
 //! rectangle is split, so the split never changes a pixel. Each dispatch is bounded and
 //! awaited; two readbacks keep a pending mapping separate from the next band's output.
+//!
+//! The source stays in CPU memory and the GPU holds a bounded part of it. Neither step holds
+//! the other's buffers: the footprints are read back before the photo is developed.
 
 use super::*;
 use crate::pipeline::geometry::{GeometryInverseMap, Homography};
+use crate::pipeline::NativeRect;
 
 /// Output pixels per footprint-cell edge, and rows per band. A multiple of the shader's
 /// workgroup edge, so each footprint workgroup lies in one cell.
@@ -51,31 +57,110 @@ pub(super) struct GeometryResampleParams {
     pub(super) horizon_epsilon: f32,
 }
 
-/// What [`resample_geometry`] renders.
-#[derive(Clone, Copy)]
-pub(crate) struct GeometryResampleJob<'a> {
+/// What a window of the output raster reads of the source through a geometry map: the
+/// source rectangle of each footprint cell, found on the GPU.
+pub(crate) struct GeometryFootprint<'a> {
     /// From output-raster pixel to source pixel.
-    pub(crate) map: GeometryInverseMap<'a>,
-    /// Display-linear interleaved RGB rows of the source, `map.source_size()` pixels.
-    pub(crate) source: &'a [f32],
+    map: GeometryInverseMap<'a>,
     /// The part of the output raster to render: left, top, width, height.
-    pub(crate) window: [u32; 4],
+    window: [u32; 4],
+    cells: CellFootprints,
 }
 
-/// Resamples `job` on the GPU and hands `row` each row of the window, top to bottom, as
-/// interleaved display-linear RGB. Readbacks wait as `wait` allows.
+impl<'a> GeometryFootprint<'a> {
+    /// Finds what `window` (left, top, width, height) of `map`'s output raster reads.
+    /// Readbacks wait as `wait` allows.
+    pub(crate) fn find(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        map: GeometryInverseMap<'a>,
+        window: [u32; 4],
+        wait: GpuWait<'_>,
+    ) -> Result<Self> {
+        let [_, _, width, height] = window;
+        let [raster_width, raster_height] = map.output_size();
+        anyhow::ensure!(
+            window[0]
+                .checked_add(width)
+                .is_some_and(|right| right <= raster_width)
+                && window[1]
+                    .checked_add(height)
+                    .is_some_and(|bottom| bottom <= raster_height)
+                && width > 0
+                && height > 0,
+            "export geometry window lies outside its raster"
+        );
+        let cells = FootprintPass::new(device, &map, window)?.run(device, queue, wait)?;
+        Ok(Self { map, window, cells })
+    }
+
+    /// The source pixels the window reads, the union of its cells' rectangles; `None` when
+    /// it lies wholly outside the source and renders black.
+    pub(crate) fn source_region(&self) -> Option<NativeRect> {
+        let rect = self
+            .cells
+            .cells
+            .iter()
+            .flatten()
+            .copied()
+            .reduce(SourceRect::union)?;
+        Some(NativeRect {
+            x: rect.min[0],
+            y: rect.min[1],
+            width: rect.width(),
+            height: rect.max[1] - rect.min[1] + 1,
+        })
+    }
+}
+
+/// Display-linear interleaved RGB rows of a region of the source.
+#[derive(Clone, Copy)]
+pub(crate) struct GeometrySource<'a> {
+    /// In source pixels; it covers [`GeometryFootprint::source_region`].
+    pub(crate) region: NativeRect,
+    pub(crate) pixels: &'a [f32],
+}
+
+impl GeometrySource<'_> {
+    /// The source of a window that reads none.
+    pub(crate) const EMPTY: Self = Self {
+        region: NativeRect {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        },
+        pixels: &[],
+    };
+
+    fn bytes(&self) -> u64 {
+        u64::from(self.region.width) * u64::from(self.region.height) * RGB_BYTES
+    }
+
+    fn covers(&self, rect: SourceRect) -> bool {
+        let region = self.region;
+        region.x <= rect.min[0]
+            && region.y <= rect.min[1]
+            && rect.max[0] < region.right()
+            && rect.max[1] < region.bottom()
+    }
+}
+
+/// Resamples the window `footprint` describes from `source` on the GPU and hands `row` each
+/// row of the window, top to bottom, as interleaved display-linear RGB. Readbacks wait as
+/// `wait` allows.
 pub(crate) fn resample_geometry(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    job: GeometryResampleJob<'_>,
+    footprint: &GeometryFootprint<'_>,
+    source: GeometrySource<'_>,
     mut wait: GpuWait<'_>,
     mut row: impl FnMut(Vec<f32>) -> Result<()>,
 ) -> Result<()> {
-    let resampler = Resampler::new(device, job)?;
-    let cells = resampler.cell_footprints(device, queue, wait.reborrow())?;
+    let resampler = Resampler::new(device, footprint, source)?;
     let mut pending: Option<PendingBand> = None;
-    for band in 0..cells.rows {
-        let submitted = resampler.render_band(device, queue, &cells, band, wait.reborrow())?;
+    for band in 0..footprint.cells.rows {
+        let submitted = resampler.render_band(device, queue, band, wait.reborrow())?;
         if let Some(previous) = pending.replace(submitted) {
             resampler.finish_band(device, previous, wait.reborrow(), &mut row)?;
         }
@@ -169,92 +254,42 @@ struct PendingBand {
     receiver: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
 }
 
-struct Resampler<'a> {
-    job: GeometryResampleJob<'a>,
+/// The lens grid of `map`, its size and the map's: one element without a lens map, as the
+/// binding needs one.
+fn lens_grid<'m>(map: &GeometryInverseMap<'m>) -> ([u32; 2], [u32; 2], &'m [[f32; 2]]) {
+    match map.lens_geometry() {
+        Some(lens) => {
+            let (grid_size, grid) = lens.grid();
+            ([lens.width(), lens.height()], grid_size, grid)
+        }
+        None => ([0; 2], [0; 2], &[[0.0; 2]][..]),
+    }
+}
+
+/// What both steps' passes bind and how they dispatch: the parameters, their binding, the
+/// lens grid and the shader. Each step adds the buffers of its own entry points.
+struct Passes {
     /// The parameters every pass shares; band, region and chunk change per dispatch.
     base: GeometryResampleParams,
     params: wgpu::Buffer,
-    chunk: wgpu::Buffer,
-    chunk_bytes: u64,
-    cell_bounds: wgpu::Buffer,
-    cell_readback: wgpu::Buffer,
-    accumulator: wgpu::Buffer,
-    output: wgpu::Buffer,
-    /// Two, so one band can be read while the next renders.
-    readbacks: [wgpu::Buffer; 2],
-    bind_group: wgpu::BindGroup,
-    footprint: wgpu::ComputePipeline,
-    accumulate: wgpu::ComputePipeline,
-    resolve: wgpu::ComputePipeline,
+    lens: wgpu::Buffer,
+    module: wgpu::ShaderModule,
     /// Bounds each dispatch independently of source upload and output band sizes.
     workgroup_limit: u32,
-    _budget: GpuBudgetReservation,
 }
 
-impl<'a> Resampler<'a> {
-    fn new(device: &wgpu::Device, job: GeometryResampleJob<'a>) -> Result<Self> {
-        let [source_width, source_height] = job.map.source_size();
-        let [_, _, width, height] = job.window;
-        let [raster_width, raster_height] = job.map.output_size();
-        anyhow::ensure!(
-            job.window[0]
-                .checked_add(width)
-                .is_some_and(|right| right <= raster_width)
-                && job.window[1]
-                    .checked_add(height)
-                    .is_some_and(|bottom| bottom <= raster_height)
-                && width > 0
-                && height > 0,
-            "export geometry window lies outside its raster"
-        );
-        let source_bytes = u64::from(source_width) * u64::from(source_height) * RGB_BYTES;
-        anyhow::ensure!(
-            job.source.len() as u64 * 4 == source_bytes,
-            "export geometry source does not match its dimensions"
-        );
+impl Passes {
+    /// Bytes of `map`'s lens grid on the GPU, which [`Self::new`] uploads.
+    fn lens_bytes(map: &GeometryInverseMap<'_>) -> u64 {
+        std::mem::size_of_val(lens_grid(map).2) as u64
+    }
 
-        let columns = width.div_ceil(CELL_EDGE);
-        let rows = height.div_ceil(CELL_EDGE);
-        let cell_bytes = u64::from(columns) * u64::from(rows) * 16;
-        let band_pixels = u64::from(width) * u64::from(CELL_EDGE.min(height));
-        let chunk_bytes = CHUNK_BYTES.min(source_bytes);
-        let (lens_map_size, lens_grid_size, lens_grid) = match job.map.lens_geometry() {
-            Some(lens) => {
-                let (grid_size, grid) = lens.grid();
-                ([lens.width(), lens.height()], grid_size, grid)
-            }
-            // The grid binding needs one element.
-            None => ([0; 2], [0; 2], &[[0.0; 2]][..]),
-        };
-        let lens_bytes = std::mem::size_of_val(lens_grid) as u64;
-        let budget = GpuBudgetReservation::acquire_bytes(
-            device,
-            "export geometry resampler",
-            chunk_bytes
-                + cell_bytes * 2
-                + band_pixels * (ACCUMULATOR_BYTES + RGB_BYTES * 3)
-                + lens_bytes,
-        )?;
-
-        let scopes = GpuErrorScopes::push(device);
-        let storage = |label, size| {
-            create_gpu_buffer(
-                device,
-                label,
-                size,
-                wgpu::BufferUsages::STORAGE
-                    | wgpu::BufferUsages::COPY_DST
-                    | wgpu::BufferUsages::COPY_SRC,
-            )
-        };
-        let readback = |label, size| {
-            create_gpu_buffer(
-                device,
-                label,
-                size,
-                wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            )
-        };
+    /// The passes over `window` of `map`'s output raster. Call inside the step's error
+    /// scopes, after reserving [`Self::lens_bytes`].
+    fn new(device: &wgpu::Device, map: &GeometryInverseMap<'_>, window: [u32; 4]) -> Self {
+        let [source_width, source_height] = map.source_size();
+        let [raster_width, raster_height] = map.output_size();
+        let (lens_map_size, lens_grid_size, grid) = lens_grid(map);
         let params = create_gpu_buffer(
             device,
             "calibraw export geometry parameters",
@@ -264,145 +299,105 @@ impl<'a> Resampler<'a> {
         let lens = create_initialized_buffer(
             device,
             "calibraw export geometry lens grid",
-            bytemuck::cast_slice(lens_grid),
+            bytemuck::cast_slice(grid),
             wgpu::BufferUsages::STORAGE,
-        );
-        let chunk = storage("calibraw export geometry source chunk", chunk_bytes);
-        let cell_bounds = storage("calibraw export geometry cell bounds", cell_bytes);
-        let cell_readback = readback("calibraw export geometry cell bounds readback", cell_bytes);
-        let accumulator = storage(
-            "calibraw export geometry accumulator",
-            band_pixels * ACCUMULATOR_BYTES,
-        );
-        let output = storage("calibraw export geometry band", band_pixels * RGB_BYTES);
-        let readbacks = [
-            readback(
-                "calibraw export geometry band readback",
-                band_pixels * RGB_BYTES,
-            ),
-            readback(
-                "calibraw export geometry band readback",
-                band_pixels * RGB_BYTES,
-            ),
-        ];
-
-        let layout = create_bind_group_layout(
-            device,
-            "calibraw export geometry layout",
-            &[
-                buffer_entry(0),
-                storage_buffer_entry(1, true),
-                storage_buffer_entry(2, true),
-                storage_buffer_entry(3, false),
-                storage_buffer_entry(4, false),
-                storage_buffer_entry(5, false),
-            ],
-        );
-        let bind_group = create_bind_group(
-            device,
-            "calibraw export geometry bind group",
-            &layout,
-            &[
-                buffer_binding(0, &params),
-                buffer_binding(1, &lens),
-                buffer_binding(2, &chunk),
-                buffer_binding(3, &cell_bounds),
-                buffer_binding(4, &accumulator),
-                buffer_binding(5, &output),
-            ],
         );
         let shader = shaders::GEOMETRY_RESAMPLE_ENTRY;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(shader.label),
             source: wgpu::ShaderSource::Wgsl(shader.source.text.into()),
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("calibraw export geometry pipeline layout"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let pipeline = |entry_point| {
-            create_compute_pipeline(
-                device,
-                entry_point,
-                &pipeline_layout,
-                &module,
-                entry_point,
-                None,
-            )
-        };
-        let footprint = pipeline("geometry_footprint");
-        let accumulate = pipeline("geometry_accumulate");
-        let resolve = pipeline("geometry_resolve");
-        scopes.finish("create the export geometry resampler")?;
-
         let mut flags = 0;
-        if job.map.is_affine() {
+        if map.is_affine() {
             flags |= GEOMETRY_AFFINE;
         }
-        if job.map.lens_geometry().is_some() {
+        if map.lens_geometry().is_some() {
             flags |= GEOMETRY_LENS;
         }
         let base = GeometryResampleParams {
-            source_from_output: job
-                .map
+            source_from_output: map
                 .source_from_output()
                 .rows()
                 .map(|[x, y, w]| [x, y, w, 0.0]),
             source_size: [source_width, source_height],
             raster_size: [raster_width, raster_height],
-            window: job.window,
+            window,
             lens_map_size,
             lens_grid_size,
             band: [0; 2],
             region: [0; 2],
             chunk: [0; 4],
             cell_edge: CELL_EDGE,
-            cells_per_row: columns,
+            cells_per_row: window[2].div_ceil(CELL_EDGE),
             flags,
             horizon_epsilon: Homography::HORIZON_EPSILON as f32,
         };
-        Ok(Self {
-            job,
+        Self {
             base,
             params,
-            chunk,
-            chunk_bytes,
-            cell_bounds,
-            cell_readback,
-            accumulator,
-            output,
-            readbacks,
-            bind_group,
-            footprint,
-            accumulate,
-            resolve,
+            lens,
+            module,
             // One megapixel at most on other adapters. The affected Samsung needs
             // the same smaller bound as RAW processing, including in this separate path.
             workgroup_limit: work::driver_workgroup_limit(&device.adapter_info())
                 .map_or(16_384, |limit| limit as u32),
-            _budget: budget,
-        })
+        }
     }
 
-    /// Writes the parameters of the next submission.
-    fn write_params(&self, queue: &wgpu::Queue, band: [u32; 2], region: [u32; 2], chunk: [u32; 4]) {
-        let params = GeometryResampleParams {
-            band,
-            region,
-            chunk,
-            ..self.base
-        };
-        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+    /// The bind group of a step with `entries` besides the parameters (binding 0) and lens
+    /// grid (binding 1), and its programs of `entry_points`. A step binds only what its
+    /// entry points read.
+    fn programs<const N: usize>(
+        &self,
+        device: &wgpu::Device,
+        label: &str,
+        entries: &[(wgpu::BindGroupLayoutEntry, &wgpu::Buffer)],
+        entry_points: [&str; N],
+    ) -> (wgpu::BindGroup, [wgpu::ComputePipeline; N]) {
+        let layout_entries: Vec<_> = [buffer_entry(0), storage_buffer_entry(1, true)]
+            .into_iter()
+            .chain(entries.iter().map(|(entry, _)| *entry))
+            .collect();
+        let layout = create_bind_group_layout(device, label, &layout_entries);
+        let bindings: Vec<_> = [
+            buffer_binding(0, &self.params),
+            buffer_binding(1, &self.lens),
+        ]
+        .into_iter()
+        .chain(
+            entries
+                .iter()
+                .map(|(entry, buffer)| buffer_binding(entry.binding, buffer)),
+        )
+        .collect();
+        let bind_group = create_bind_group(device, label, &layout, &bindings);
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(label),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipelines = entry_points.map(|entry_point| {
+            create_compute_pipeline(
+                device,
+                entry_point,
+                &pipeline_layout,
+                &self.module,
+                entry_point,
+                None,
+            )
+        });
+        (bind_group, pipelines)
     }
 
     /// Submits one bounded rectangle, records it for device-loss diagnostics and waits
     /// before reusing the parameters or uploading the next source chunk.
+    #[allow(clippy::too_many_arguments)]
     fn dispatch_region(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         pipeline: &wgpu::ComputePipeline,
+        bind_group: &wgpu::BindGroup,
         operation: &str,
         wait: GpuWait<'_>,
         params: GeometryResampleParams,
@@ -411,7 +406,7 @@ impl<'a> Resampler<'a> {
             !crate::gpu_errors::device_was_lost(),
             "GPU device lost before {operation}"
         );
-        self.write_params(queue, params.band, params.region, params.chunk);
+        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some(operation),
         });
@@ -419,7 +414,7 @@ impl<'a> Resampler<'a> {
             &mut encoder,
             operation,
             pipeline,
-            &[&self.bind_group],
+            &[bind_group],
             [
                 params.region[1].div_ceil(GEOMETRY_WORKGROUP_EDGE),
                 params.band[1].div_ceil(GEOMETRY_WORKGROUP_EDGE),
@@ -452,38 +447,94 @@ impl<'a> Resampler<'a> {
         (self.workgroup_limit / rows.div_ceil(GEOMETRY_WORKGROUP_EDGE)).max(1)
             * GEOMETRY_WORKGROUP_EDGE
     }
+}
+
+/// The footprint pass over a window, with the cell bounds it writes.
+struct FootprintPass {
+    passes: Passes,
+    cell_bounds: wgpu::Buffer,
+    cell_readback: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    footprint: wgpu::ComputePipeline,
+    _budget: GpuBudgetReservation,
+}
+
+impl FootprintPass {
+    fn new(device: &wgpu::Device, map: &GeometryInverseMap<'_>, window: [u32; 4]) -> Result<Self> {
+        let [_, _, width, height] = window;
+        let cell_bytes =
+            u64::from(width.div_ceil(CELL_EDGE)) * u64::from(height.div_ceil(CELL_EDGE)) * 16;
+        let budget = GpuBudgetReservation::acquire_bytes(
+            device,
+            "export geometry footprints",
+            cell_bytes * 2 + Passes::lens_bytes(map),
+        )?;
+        let scopes = GpuErrorScopes::push(device);
+        let passes = Passes::new(device, map, window);
+        let cell_bounds = create_gpu_buffer(
+            device,
+            "calibraw export geometry cell bounds",
+            cell_bytes,
+            wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+        );
+        let cell_readback = create_gpu_buffer(
+            device,
+            "calibraw export geometry cell bounds readback",
+            cell_bytes,
+            wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        );
+        let (bind_group, [footprint]) = passes.programs(
+            device,
+            "calibraw export geometry footprints",
+            &[(storage_buffer_entry(3, false), &cell_bounds)],
+            ["geometry_footprint"],
+        );
+        scopes.finish("create the export geometry footprint pass")?;
+        Ok(Self {
+            passes,
+            cell_bounds,
+            cell_readback,
+            bind_group,
+            footprint,
+            _budget: budget,
+        })
+    }
 
     /// Runs the footprint pass over the window and reads back what each cell reads, widened
     /// by a pixel: the passes compile separately, and their positions may round apart.
-    fn cell_footprints(
+    fn run(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         mut wait: GpuWait<'_>,
     ) -> Result<CellFootprints> {
-        let [_, _, width, height] = self.job.window;
+        let base = self.passes.base;
+        let [_, _, width, height] = base.window;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("calibraw export geometry footprints"),
         });
         encoder.clear_buffer(&self.cell_bounds, 0, None);
         queue.submit(Some(encoder.finish()));
-        let column_step = width.min(self.region_width(GEOMETRY_WORKGROUP_EDGE));
-        let row_step = (self.workgroup_limit / column_step.div_ceil(GEOMETRY_WORKGROUP_EDGE))
-            .max(1)
-            * GEOMETRY_WORKGROUP_EDGE;
+        let column_step = width.min(self.passes.region_width(GEOMETRY_WORKGROUP_EDGE));
+        let row_step =
+            (self.passes.workgroup_limit / column_step.div_ceil(GEOMETRY_WORKGROUP_EDGE)).max(1)
+                * GEOMETRY_WORKGROUP_EDGE;
         // Origins stay workgroup-aligned, so a footprint workgroup still lies in one cell.
         for top in (0..height).step_by(row_step as usize) {
             for left in (0..width).step_by(column_step as usize) {
-                self.dispatch_region(
+                self.passes.dispatch_region(
                     device,
                     queue,
                     &self.footprint,
+                    &self.bind_group,
                     "geometry_footprint",
                     wait.reborrow(),
                     GeometryResampleParams {
                         band: [top, row_step.min(height - top)],
                         region: [left, column_step.min(width - left)],
-                        ..self.base
+                        ..base
                     },
                 )?;
             }
@@ -502,7 +553,7 @@ impl<'a> Resampler<'a> {
             "export geometry footprint",
             wait,
         )?;
-        let [source_width, source_height] = self.job.map.source_size();
+        let [source_width, source_height] = base.source_size;
         let cells = {
             let mapped = self
                 .cell_readback
@@ -538,10 +589,141 @@ impl<'a> Resampler<'a> {
         self.cell_readback.unmap();
         let cells = cells?;
         Ok(CellFootprints {
-            columns: self.base.cells_per_row,
+            columns: base.cells_per_row,
             rows: height.div_ceil(CELL_EDGE),
             cells,
         })
+    }
+}
+
+struct Resampler<'a> {
+    footprint: &'a GeometryFootprint<'a>,
+    source: GeometrySource<'a>,
+    passes: Passes,
+    chunk: wgpu::Buffer,
+    chunk_bytes: u64,
+    accumulator: wgpu::Buffer,
+    output: wgpu::Buffer,
+    /// Two, so one band can be read while the next renders.
+    readbacks: [wgpu::Buffer; 2],
+    bind_group: wgpu::BindGroup,
+    accumulate: wgpu::ComputePipeline,
+    resolve: wgpu::ComputePipeline,
+    _budget: GpuBudgetReservation,
+}
+
+impl<'a> Resampler<'a> {
+    fn new(
+        device: &wgpu::Device,
+        footprint: &'a GeometryFootprint<'a>,
+        source: GeometrySource<'a>,
+    ) -> Result<Self> {
+        anyhow::ensure!(
+            source.pixels.len() as u64 * 4 == source.bytes(),
+            "export geometry source does not match its dimensions"
+        );
+        anyhow::ensure!(
+            footprint
+                .cells
+                .cells
+                .iter()
+                .flatten()
+                .all(|&cell| source.covers(cell)),
+            "export geometry source does not cover what the window reads"
+        );
+        let [_, _, width, height] = footprint.window;
+        let band_pixels = u64::from(width) * u64::from(CELL_EDGE.min(height));
+        // A window that reads nothing uploads nothing, but binds a chunk.
+        let chunk_bytes = CHUNK_BYTES.min(source.bytes()).max(RGB_BYTES);
+        let budget = GpuBudgetReservation::acquire_bytes(
+            device,
+            "export geometry resampler",
+            chunk_bytes
+                + band_pixels * (ACCUMULATOR_BYTES + RGB_BYTES * 3)
+                + Passes::lens_bytes(&footprint.map),
+        )?;
+
+        let scopes = GpuErrorScopes::push(device);
+        let passes = Passes::new(device, &footprint.map, footprint.window);
+        let storage = |label, size| {
+            create_gpu_buffer(
+                device,
+                label,
+                size,
+                wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+            )
+        };
+        let readback = |label, size| {
+            create_gpu_buffer(
+                device,
+                label,
+                size,
+                wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            )
+        };
+        let chunk = storage("calibraw export geometry source chunk", chunk_bytes);
+        let accumulator = storage(
+            "calibraw export geometry accumulator",
+            band_pixels * ACCUMULATOR_BYTES,
+        );
+        let output = storage("calibraw export geometry band", band_pixels * RGB_BYTES);
+        let readbacks = [
+            readback(
+                "calibraw export geometry band readback",
+                band_pixels * RGB_BYTES,
+            ),
+            readback(
+                "calibraw export geometry band readback",
+                band_pixels * RGB_BYTES,
+            ),
+        ];
+        let (bind_group, [accumulate, resolve]) = passes.programs(
+            device,
+            "calibraw export geometry",
+            &[
+                (storage_buffer_entry(2, true), &chunk),
+                (storage_buffer_entry(4, false), &accumulator),
+                (storage_buffer_entry(5, false), &output),
+            ],
+            ["geometry_accumulate", "geometry_resolve"],
+        );
+        scopes.finish("create the export geometry resampler")?;
+        Ok(Self {
+            footprint,
+            source,
+            passes,
+            chunk,
+            chunk_bytes,
+            accumulator,
+            output,
+            readbacks,
+            bind_group,
+            accumulate,
+            resolve,
+            _budget: budget,
+        })
+    }
+
+    fn dispatch_region(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pipeline: &wgpu::ComputePipeline,
+        operation: &str,
+        wait: GpuWait<'_>,
+        params: GeometryResampleParams,
+    ) -> Result<()> {
+        self.passes.dispatch_region(
+            device,
+            queue,
+            pipeline,
+            &self.bind_group,
+            operation,
+            wait,
+            params,
+        )
     }
 
     /// Accumulates and resolves band `band` and starts reading it back.
@@ -549,11 +731,12 @@ impl<'a> Resampler<'a> {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        cells: &CellFootprints,
         band: u32,
         mut wait: GpuWait<'_>,
     ) -> Result<PendingBand> {
-        let [_, _, width, height] = self.job.window;
+        let base = self.passes.base;
+        let cells = &self.footprint.cells;
+        let [_, _, width, height] = self.footprint.window;
         let first_row = band * CELL_EDGE;
         let rows = CELL_EDGE.min(height - first_row);
         let band_rows = [first_row, rows];
@@ -578,7 +761,7 @@ impl<'a> Resampler<'a> {
                 let chunk_height = chunk_rows.min(source.max[1] - chunk_top + 1);
                 let chunk = [source.min[0], chunk_top, source.width(), chunk_height];
                 self.upload_chunk(queue, chunk)?;
-                let column_step = self.region_width(rows);
+                let column_step = self.passes.region_width(rows);
                 for offset in (0..tile.width).step_by(column_step as usize) {
                     self.dispatch_region(
                         device,
@@ -593,7 +776,7 @@ impl<'a> Resampler<'a> {
                                 column_step.min(tile.width - offset),
                             ],
                             chunk,
-                            ..self.base
+                            ..base
                         },
                     )?;
                 }
@@ -601,7 +784,7 @@ impl<'a> Resampler<'a> {
             }
         }
 
-        let column_step = self.region_width(rows);
+        let column_step = self.passes.region_width(rows);
         for left in (0..width).step_by(column_step as usize) {
             self.dispatch_region(
                 device,
@@ -612,7 +795,7 @@ impl<'a> Resampler<'a> {
                 GeometryResampleParams {
                     band: band_rows,
                     region: [left, column_step.min(width - left)],
-                    ..self.base
+                    ..base
                 },
             )?;
         }
@@ -637,8 +820,9 @@ impl<'a> Resampler<'a> {
     }
 
     /// Uploads the source pixels `[x, y, width, height]` to the chunk buffer, row by row.
+    /// The rectangle lies in the source region ([`Self::new`] checks the cells').
     fn upload_chunk(&self, queue: &wgpu::Queue, [x, y, width, height]: [u32; 4]) -> Result<()> {
-        let [source_width, _] = self.job.map.source_size();
+        let region = self.source.region;
         let row_values = width as usize * 3;
         let row_bytes = row_values * 4;
         let size = wgpu::BufferSize::new(row_bytes as u64 * u64::from(height))
@@ -647,10 +831,12 @@ impl<'a> Resampler<'a> {
             .write_buffer_with(&self.chunk, 0, size)
             .context("stage the export geometry source chunk")?;
         for (index, source_y) in (y..y + height).enumerate() {
-            let start = (source_y as usize * source_width as usize + x as usize) * 3;
+            let start = ((source_y - region.y) as usize * region.width as usize
+                + (x - region.x) as usize)
+                * 3;
             view.slice(index * row_bytes..(index + 1) * row_bytes)
                 .copy_from_slice(bytemuck::cast_slice(
-                    &self.job.source[start..start + row_values],
+                    &self.source.pixels[start..start + row_values],
                 ));
         }
         Ok(())
@@ -673,7 +859,7 @@ impl<'a> Resampler<'a> {
             wait,
         )?;
         let readback = &self.readbacks[band.readback];
-        let row_values = self.job.window[2] as usize * 3;
+        let row_values = self.footprint.window[2] as usize * 3;
         let rows: Vec<Vec<f32>> = {
             let mapped = readback
                 .get_mapped_range(..)

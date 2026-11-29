@@ -155,26 +155,37 @@ pub(super) fn encode_output_row(
     Ok(encoded)
 }
 
+/// Copies `rgb`, the developed pixels of `part` (source pixels), into `band`, the rows of
+/// `band_rect` that hold it.
 pub(super) fn stitch_linear_tile_into_band(
     band: &mut [f32],
-    source_width: u32,
-    band_y: u32,
-    tile: crate::pipeline::ExportTile,
+    band_rect: NativeRect,
+    part: NativeRect,
     rgb: &[f32],
 ) -> Result<()> {
-    anyhow::ensure!(tile.core_y == band_y, "tile is in the wrong export band");
-    let source_row_values = checked_rgb_len(tile.core_width, 1)?;
     anyhow::ensure!(
-        rgb.len() == checked_rgb_len(tile.core_width, tile.core_height)?,
+        part.x >= band_rect.x
+            && part.y >= band_rect.y
+            && part.right() <= band_rect.right()
+            && part.bottom() <= band_rect.bottom(),
+        "tile is in the wrong export band"
+    );
+    let source_row_values = checked_rgb_len(part.width, 1)?;
+    anyhow::ensure!(
+        rgb.len() == checked_rgb_len(part.width, part.height)?,
         "GPU tile readback length does not match tile dimensions"
     );
-    for row in 0..tile.core_height as usize {
+    let (left, top) = (
+        (part.x - band_rect.x) as usize,
+        (part.y - band_rect.y) as usize,
+    );
+    for row in 0..part.height as usize {
         let source_start = row
             .checked_mul(source_row_values)
             .context("tile source row overflow")?;
-        let destination_pixel = row
-            .checked_mul(source_width as usize)
-            .and_then(|value| value.checked_add(tile.core_x as usize))
+        let destination_pixel = (top + row)
+            .checked_mul(band_rect.width as usize)
+            .and_then(|value| value.checked_add(left))
             .context("tile destination row overflow")?;
         let destination_start = destination_pixel
             .checked_mul(3)

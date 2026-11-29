@@ -1147,7 +1147,9 @@ impl RawGpuPipeline {
     /// Adds the core of the export tile `params` describe to the Glow map:
     /// renders the tile up to the creative pass's input from the RAW stage
     /// it holds, whose tone statistics the tone prepass resolved. `params`
-    /// must set the tile's core as its tone histogram bounds.
+    /// must set the tile's core as its tone histogram bounds. Lens Blur
+    /// renders only what the map reads of it: the core and the reach of the
+    /// Blur stages around it.
     pub fn accumulate_export_styled_glow_tile(
         &self,
         queue: &wgpu::Queue,
@@ -1155,7 +1157,12 @@ impl RawGpuPipeline {
         params: &GpuParams,
     ) {
         self.upload_params(queue, params);
-        self.prepare_tiered_effects(queue, params, OutputPart::Scene);
+        self.prepare_tiered_effects_reading(
+            queue,
+            params,
+            OutputPart::Scene,
+            DefocusRead::for_styled_glow_map(params),
+        );
         self.forget_output();
         let groups = self.effect_inputs.styled_glow_bind_groups();
         let mut encoder = self.work(device, queue, "calibraw export Glow map tile");

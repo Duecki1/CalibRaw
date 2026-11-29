@@ -27,16 +27,37 @@ pub(super) fn render_export_output<W: Write>(
         row_format,
     )?
     .with_watermark(PreparedWatermark::for_request(&request)?);
-    stream_tiled_linear_rows(context, request, |source_y, source| {
+    let whole = NativeRect {
+        x: 0,
+        y: 0,
+        width: request.raw.width,
+        height: request.raw.height,
+    };
+    stream_tiled_linear_rows(context, request, whole, |source_y, source| {
         resizer.push_source_row(source_y, source, output_transform, output)
     })?;
     resizer.finish(output_transform, output)?;
     Ok(())
 }
 
+/// The core of `tile`, in source pixels.
+fn core_rect(tile: ExportTile) -> NativeRect {
+    NativeRect {
+        x: tile.core_x,
+        y: tile.core_y,
+        width: tile.core_width,
+        height: tile.core_height,
+    }
+}
+
+/// Develops the photo of `request` and hands `row_sink` each row of `region` (source
+/// pixels), top to bottom, as display-linear RGB with its source row. The prepasses cover the
+/// whole photo, as its tone statistics and effect maps do; only the final tiles whose core
+/// meets `region` render, and only that part of them is read back.
 pub(super) fn stream_tiled_linear_rows<F>(
     context: ExportContext<'_>,
     request: ExportRequest<'_>,
+    region: NativeRect,
     mut row_sink: F,
 ) -> Result<()>
 where
@@ -74,6 +95,15 @@ where
         "AI denoise is enabled but its full-resolution RawNIND result is not ready"
     );
     validate_export_dimensions(window.width, window.height)?;
+    anyhow::ensure!(
+        region.width > 0
+            && region.height > 0
+            && region.right() <= raw.width
+            && region.bottom() <= raw.height,
+        "export source region {region:?} lies outside the {}x{} photo",
+        raw.width,
+        raw.height
+    );
     if exposure.highlight_method == crate::pipeline::HighlightReconstructionMethod::InpaintOpposed
         || (raw.cfa_kind == CfaKind::XTrans
             && exposure.highlight_method == crate::pipeline::HighlightReconstructionMethod::Lch)
@@ -81,13 +111,23 @@ where
         raw.prime_highlight_model(exposure);
     }
     let plan = TilePlan::new(raw.width, raw.height, tile_spec);
+    let total_tiles = plan
+        .tiles
+        .iter()
+        .filter(|tile| core_rect(**tile).intersect(region).is_some())
+        .count();
     calibraw_core::diagnostics::record(format!(
-        "Tiled export plan: source={}x{} requested_output={}x{} tiles={} core={} halo={} linear_row_stream=f32",
+        "Tiled export plan: source={}x{} region={}x{}+{}+{} requested_output={}x{} tiles={} final_tiles={} core={} halo={} linear_row_stream=f32",
         raw.width,
         raw.height,
+        region.width,
+        region.height,
+        region.x,
+        region.y,
         window.width,
         window.height,
         plan.tile_count(),
+        total_tiles,
         tile_spec.core_edge,
         tile_spec.halo,
     ));
@@ -378,7 +418,6 @@ where
     if let Some(timing) = &gpu_timing {
         timing.phase("final tiles");
     }
-    let total_tiles = plan.tile_count();
     let synchronous_readback = probe.as_ref().is_some_and(|probe| probe.synchronous());
     if synchronous_readback {
         calibraw_core::diagnostics::record("Export probe: synchronous tile readback enabled");
@@ -395,8 +434,18 @@ where
         while tile_index < plan.tiles.len() && plan.tiles[tile_index].core_y == band_y {
             tile_index += 1;
         }
+        // The band's rows of the region, as wide as the region.
+        let band_rows = NativeRect {
+            x: 0,
+            y: band_y,
+            width: raw.width,
+            height: band_height,
+        };
+        let Some(band_rect) = band_rows.intersect(region) else {
+            continue;
+        };
 
-        let band_values = checked_rgb_len(raw.width, band_height)?;
+        let band_values = checked_rgb_len(band_rect.width, band_rect.height)?;
         let mut band = Vec::new();
         band.try_reserve_exact(band_values)
             .context("reserve bounded export source band")?;
@@ -409,6 +458,9 @@ where
         {
             ensure_export_not_cancelled(cancellation)?;
             let global_index = band_start + absolute_index;
+            let Some(part) = core_rect(tile).intersect(region) else {
+                continue;
+            };
             trace_export_tile("final", global_index, &plan, tile);
             let params = tile_inputs.upload(tile, global_index, &mut tile_scratch)?;
             tile_inputs.load_scene(tile, global_index, &params, raw_stage_store.as_ref())?;
@@ -423,19 +475,19 @@ where
                 .begin_display_linear_region_readback(
                     device,
                     queue,
-                    tile.local_core_x,
-                    tile.local_core_y,
-                    tile.core_width,
-                    tile.core_height,
+                    tile.local_core_x + (part.x - tile.core_x),
+                    tile.local_core_y + (part.y - tile.core_y),
+                    part.width,
+                    part.height,
                 )
                 .with_context(|| format!("queue export tile readback {}", global_index + 1))?;
 
             let previous = if synchronous_readback {
-                Some((tile, global_index, readback))
+                Some((part, global_index, readback))
             } else {
-                pending_readback.replace((tile, global_index, readback))
+                pending_readback.replace((part, global_index, readback))
             };
-            if let Some((previous_tile, previous_index, previous_readback)) = previous {
+            if let Some((previous_part, previous_index, previous_readback)) = previous {
                 let rgb = clock
                     .time("tile readback", || {
                         previous_readback.finish(device, GpuWait::Watched(&mut watch_gpu))
@@ -460,7 +512,7 @@ where
                     })
                     .with_context(|| format!("read export tile {}", previous_index + 1))?;
                 clock.time("tile stitching", || {
-                    stitch_linear_tile_into_band(&mut band, raw.width, band_y, previous_tile, &rgb)
+                    stitch_linear_tile_into_band(&mut band, band_rect, previous_part, &rgb)
                 })?;
                 report_completed_export_tile(
                     events,
@@ -473,7 +525,8 @@ where
             }
         }
 
-        if let Some((last_tile, last_index, last_readback)) = pending_readback.take() {
+        if let Some((last_part, last_index, last_readback)) = pending_readback.take() {
+            let last_tile = plan.tiles[last_index];
             let rgb = clock
                 .time("tile readback", || {
                     last_readback.finish(device, GpuWait::Watched(&mut watch_gpu))
@@ -502,7 +555,7 @@ where
                 })
                 .with_context(|| format!("read export tile {}", last_index + 1))?;
             clock.time("tile stitching", || {
-                stitch_linear_tile_into_band(&mut band, raw.width, band_y, last_tile, &rgb)
+                stitch_linear_tile_into_band(&mut band, band_rect, last_part, &rgb)
             })?;
             report_completed_export_tile(
                 events,
@@ -514,17 +567,17 @@ where
             );
         }
 
-        let source_row_values = checked_rgb_len(raw.width, 1)?;
-        for local_y in 0..band_height {
+        let row_values = checked_rgb_len(band_rect.width, 1)?;
+        for local_y in 0..band_rect.height {
             ensure_export_not_cancelled(cancellation)?;
             let start = usize::try_from(local_y)
                 .ok()
-                .and_then(|row| row.checked_mul(source_row_values))
+                .and_then(|row| row.checked_mul(row_values))
                 .context("source export row offset overflow")?;
             let end = start
-                .checked_add(source_row_values)
+                .checked_add(row_values)
                 .context("source export row end overflow")?;
-            let source_y = band_y + local_y;
+            let source_y = band_rect.y + local_y;
             clock.time("output rows", || row_sink(source_y, &band[start..end]))?;
         }
     }

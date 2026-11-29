@@ -1,5 +1,10 @@
 //! Output through a geometry transform: the rendered photo is resampled on the GPU through the
 //! crop, turns, flips, rotation, perspective and lens map (`resample_geometry`).
+//!
+//! What the output window reads of the photo is found first (`GeometryFootprint`), and only
+//! that region is developed and held as the linear raster: a crop develops its tiles and
+//! stages its pixels, not the whole frame's. The prepasses still cover the whole photo, so
+//! the region's pixels are those a whole development would give.
 
 use super::*;
 
@@ -10,21 +15,6 @@ pub(super) fn render_geometry_output<W: Write>(
     row_format: ExportRowFormat,
 ) -> Result<()> {
     let (source_width, source_height) = (request.raw.width, request.raw.height);
-    let source_bytes = checked_rgb_len(source_width, source_height)? as u64 * 4;
-    let mut linear = IntermediateWriter::new(
-        request.staging_output()?,
-        source_bytes,
-        context.memory,
-        "linear raster",
-    )?;
-    stream_tiled_linear_rows(context, request, |_source_y, row| {
-        linear
-            .write_all(bytemuck::cast_slice(row))
-            .context("write geometry linear source row")
-    })?;
-    let linear = linear.finish()?;
-    let source = validate_linear_rgb_raster(&linear, source_width, source_height)?;
-
     let window = request.window;
     let map = GeometryInverseMap::new_with_lens(
         request.geometry,
@@ -34,6 +24,46 @@ pub(super) fn render_geometry_output<W: Write>(
         window.raster_width,
         window.raster_height,
     );
+    let mut watch_gpu = export_gpu_watcher(context.events, context.cancellation);
+    let footprint = GeometryFootprint::find(
+        context.device,
+        context.queue,
+        map,
+        [window.left, window.top, window.width, window.height],
+        GpuWait::Watched(&mut watch_gpu),
+    )?;
+    let region = footprint.source_region();
+    let linear = match region {
+        Some(region) => {
+            let mut linear = IntermediateWriter::new(
+                request.staging_output()?,
+                checked_rgb_len(region.width, region.height)? as u64 * 4,
+                context.memory,
+                "linear raster",
+            )?;
+            stream_tiled_linear_rows(context, request, region, |_source_y, row| {
+                linear
+                    .write_all(bytemuck::cast_slice(row))
+                    .context("write geometry linear source row")
+            })?;
+            Some((region, linear.finish()?))
+        }
+        // The window shows none of the photo, so nothing is developed and it renders black.
+        None => {
+            calibraw_core::diagnostics::record(
+                "Export geometry window reads no source pixel; nothing to develop",
+            );
+            None
+        }
+    };
+    let source = match &linear {
+        Some((region, linear)) => GeometrySource {
+            region: *region,
+            pixels: validate_linear_rgb_raster(linear, region.width, region.height)?,
+        },
+        None => GeometrySource::EMPTY,
+    };
+
     let (geometry_width, geometry_height) = request
         .geometry
         .crop_pixel_dimensions(source_width, source_height);
@@ -48,15 +78,11 @@ pub(super) fn render_geometry_output<W: Write>(
     .with_watermark(PreparedWatermark::for_request(&request)?);
     let output_transform = request.color.transform.as_ref();
     let finalize_started = Instant::now();
-    let mut watch_gpu = export_gpu_watcher(context.events, context.cancellation);
     resample_geometry(
         context.device,
         context.queue,
-        GeometryResampleJob {
-            map,
-            source,
-            window: [window.left, window.top, window.width, window.height],
-        },
+        &footprint,
+        source,
         GpuWait::Watched(&mut watch_gpu),
         |row| {
             ensure_export_not_cancelled(context.cancellation)?;

@@ -522,8 +522,9 @@ RUST_LOG=calibraw_core=info,calibraw_gpu=debug cargo run --release \
 ```
 
 The UI assigns tile rendering 90% of export progress. With lens correction,
-rotation, or cropping, the remaining phase also includes resampling the whole
-image, final sharpening, color encoding, and file compression. Its duration
+rotation, or cropping, tile rendering develops only the part of the photo the
+output reads, and the remaining phase also includes resampling it, final
+sharpening, color encoding, and file compression. Its duration
 must be measured separately from tile rendering. Diagnostics report geometry
 finalization and JPEG compression separately.
 

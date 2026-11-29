@@ -154,6 +154,12 @@ struct DefocusPass {
     map_long: u32,
     // The pipeline level of each local bin (xyz).
     levels: vec4<u32>,
+    // The first texel a local bin's gather dispatch covers, a whole
+    // workgroup's, and the first pixel the composite's covers (read from the
+    // first bin's uniforms). Both are 0 but where a render reads only part of
+    // the result (`DefocusRead` in defocus.rs); the map's passes cover all.
+    gather_origin: vec2<u32>,
+    composite_origin: vec2<u32>,
 }
 
 // --- Slots ---
@@ -838,9 +844,10 @@ fn gather_defocus(
     @builtin(local_invocation_index) local_index: u32,
     @builtin(workgroup_id) dispatch_group: vec3<u32>,
 ) {
-    let gid = Common::dispatch_id(dispatch_gid);
-    // Workgroups are 8 invocations high.
-    let group = Common::dispatch_group(dispatch_group, 8u);
+    let gid = Common::dispatch_id(dispatch_gid) + vec3<u32>(defocus_pass.gather_origin, 0u);
+    // Workgroups are 8 invocations high and wide.
+    let group = Common::dispatch_group(dispatch_group, 8u)
+        + vec3<u32>(defocus_pass.gather_origin / 8u, 0u);
     let bin = defocus_pass.bin;
     let local = bin < DEFOCUS_LOCAL_BINS;
     let size = vec2<i32>(textureDimensions(defocus_slabs_out));
@@ -1309,7 +1316,7 @@ fn defocus_fill(pos: vec2<i32>, layer: u32, radius: f32) -> vec3<f32> {
 // non-front image's mean at their scale (`defocus_fill`).
 @compute @workgroup_size(8, 8, 1)
 fn composite_defocus(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
-    let gid = Common::dispatch_id(dispatch_gid);
+    let gid = Common::dispatch_id(dispatch_gid) + vec3<u32>(defocus_pass.composite_origin, 0u);
     let size = textureDimensions(defocus_result_out);
     let layers = defocus_layer_count(textureNumLayers(defocus_result_out));
     if any(gid.xy >= size) || gid.z >= layers { return; }

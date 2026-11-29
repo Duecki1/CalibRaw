@@ -46,7 +46,9 @@ mod defocus;
 mod shader_manager;
 mod shaders;
 mod styled_glow;
-use defocus::{defocus_layout_entries, DEFOCUS_ENTRIES, DEFOCUS_LAYOUT_LABELS, DEFOCUS_PASSES};
+use defocus::{
+    defocus_layout_entries, DefocusRead, DEFOCUS_ENTRIES, DEFOCUS_LAYOUT_LABELS, DEFOCUS_PASSES,
+};
 use styled_glow::{
     styled_glow_layout_entries, STYLED_GLOW_ENTRIES, STYLED_GLOW_LAYOUT_LABELS, STYLED_GLOW_PASSES,
 };
@@ -62,7 +64,7 @@ use effect_inputs::{
     SCENE_EMISSION_PASSES,
 };
 use effect_programs::{EffectModules, EffectPrograms, EffectSet, Readiness};
-pub(crate) use geometry_resample::{resample_geometry, GeometryResampleJob};
+pub(crate) use geometry_resample::{resample_geometry, GeometryFootprint, GeometrySource};
 pub use histogram::{PreviewHistogram, PreviewHistogramGpu};
 use output_parts::{
     BuildRevision, OutputInputs, OutputPart, OutputResume, OutputStart, OutputTextures,
@@ -796,8 +798,20 @@ impl RawGpuPipeline {
     /// rendered from, in its own tier (`output_parts`). Call after
     /// `upload_params`.
     fn prepare_tiered_effects(&self, queue: &wgpu::Queue, params: &GpuParams, start: OutputPart) {
+        self.prepare_tiered_effects_reading(queue, params, start, DefocusRead::Image);
+    }
+
+    /// [`Self::prepare_tiered_effects`] for a render that reads `defocus` of
+    /// Lens Blur's result.
+    fn prepare_tiered_effects_reading(
+        &self,
+        queue: &wgpu::Queue,
+        params: &GpuParams,
+        start: OutputPart,
+        defocus: DefocusRead,
+    ) {
         if start == OutputPart::Scene {
-            self.prepare_defocus(queue, params);
+            self.prepare_defocus(queue, params, defocus);
         }
         if start <= OutputPart::Creative {
             self.prepare_scene_lights(queue, params);

@@ -9,8 +9,8 @@ use super::{
     MAX_LOCAL_MASKS, MIN_EXPORT_TILE_HALO, SLOW_GPU_WAIT, TONE_GUIDE_CELL_SIZE,
 };
 use super::{
-    export_mask_atlas_edge_limit, resample_geometry, ExportTileShape, GeometryResampleJob,
-    PREVIEWED_PROFILE_BYTES,
+    export_mask_atlas_edge_limit, resample_geometry, ExportTileShape, GeometryFootprint,
+    GeometrySource, PREVIEWED_PROFILE_BYTES,
 };
 use anyhow::{Context, Result};
 use calibraw_core::file_ops::{move_file_to_free_name, replace_file, sync_parent_directory};

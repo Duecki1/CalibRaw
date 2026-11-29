@@ -172,13 +172,105 @@ fn occupancy_blocks([width, height]: [u32; 2]) -> u64 {
 /// A pass's uniforms (`DefocusPass` in defocus.wgsl).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
-struct DefocusPassUniform {
-    bin: u32,
-    mip: u32,
-    map_ready: u32,
+pub(super) struct DefocusPassUniform {
+    pub(super) bin: u32,
+    pub(super) mip: u32,
+    pub(super) map_ready: u32,
     /// The bound map's cells along the longer edge for bin 3.
-    map_long: u32,
-    levels: [u32; 4],
+    pub(super) map_long: u32,
+    pub(super) levels: [u32; 4],
+    /// The first texel a local bin's gather covers and the first pixel the
+    /// composite covers ([`DispatchSpan::origin`]).
+    pub(super) gather_origin: [u32; 2],
+    pub(super) composite_origin: [u32; 2],
+}
+
+/// The pixels of a pipeline's image whose Lens Blur result a render reads,
+/// which its gathers and composite then cover ([`DefocusSpans`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DefocusRead {
+    /// All of them.
+    Image,
+    /// From `min` to `max`, exclusive. The rest of the slabs and the result
+    /// keep what an earlier render left there, which the render must not read.
+    Pixels { min: [u32; 2], max: [u32; 2] },
+}
+
+impl DefocusRead {
+    /// What an export tile's Glow map pass (`accumulate_export_styled_glow_tile`)
+    /// reads of Lens Blur: the tile's core, its tone histogram bounds, which
+    /// alone the map adds up (`accumulate_styled_glow_map`), widened by how far
+    /// the Blur stages after the first read around a pixel (blur.wgsl), as
+    /// they run between Lens Blur and the map. The first stage reads Lens
+    /// Blur's result at its own pixel only.
+    pub(super) fn for_styled_glow_map(params: &GpuParams) -> Self {
+        let camera = &params.camera;
+        let origin = [
+            i64::from(camera.tile_origin_x),
+            i64::from(camera.tile_origin_y),
+        ];
+        let size = [i64::from(camera.width), i64::from(camera.height)];
+        let bounds = camera.tone_histogram_bounds.map(i64::from);
+        let reach = if params.needs_progressive_blur_passes() {
+            MaskEffect::Blur
+                .reach()
+                .group()
+                .map_or(0, |(_, pixels)| i64::from(pixels))
+        } else {
+            0
+        };
+        let local = |axis: usize, global: i64, widen: i64| {
+            (global - origin[axis] + widen).clamp(0, size[axis]) as u32
+        };
+        Self::Pixels {
+            min: [0, 1].map(|axis| local(axis, bounds[axis], -reach)),
+            max: [0, 1].map(|axis| local(axis, bounds[axis + 2], reach)),
+        }
+    }
+}
+
+/// A dispatch over part of a texture: from `origin`, a whole workgroup's
+/// first texel, over `texels`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DispatchSpan {
+    origin: [u32; 2],
+    texels: [u32; 2],
+}
+
+impl DispatchSpan {
+    /// The workgroups that cover texels `min` up to `max`, exclusive.
+    fn covering(min: [u32; 2], max: [u32; 2]) -> Self {
+        let origin = min.map(|texel| texel - texel % WORKGROUP_EDGE);
+        Self {
+            origin,
+            texels: [0, 1].map(|axis| {
+                if max[axis] > min[axis] {
+                    max[axis] - origin[axis]
+                } else {
+                    0
+                }
+            }),
+        }
+    }
+}
+
+/// What a render's local gathers and composite cover for a
+/// [`DefocusRead::Pixels`]; the other passes cover their whole textures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DefocusSpans {
+    gathers: [DispatchSpan; LOCAL_BINS],
+    composite: DispatchSpan,
+}
+
+impl DefocusSpans {
+    /// The texels `dispatch` covers.
+    fn texels(spans: Option<&Self>, dispatch: &DefocusDispatch) -> [u32; 2] {
+        match (spans, dispatch.covers) {
+            (Some(spans), Covers::Gather(bin)) => spans.gathers[bin].texels,
+            (Some(spans), Covers::Composite) => spans.composite.texels,
+            _ => dispatch.texels,
+        }
+    }
 }
 
 fn uniform_buffer(device: &wgpu::Device, label: &str) -> wgpu::Buffer {
@@ -455,12 +547,22 @@ impl DefocusMap {
 }
 
 /// One dispatch of a Lens Blur pass: its program, bind group and the texels
-/// it covers per slot.
+/// it covers per slot, all of them or a [`DefocusSpans`]' span.
 #[derive(Clone)]
 pub(super) struct DefocusDispatch {
     program: usize,
     bind_group: wgpu::BindGroup,
     texels: [u32; 2],
+    covers: Covers,
+}
+
+/// Which span of [`DefocusSpans`] a dispatch covers when a render reads only
+/// part of the result.
+#[derive(Clone, Copy, Debug)]
+enum Covers {
+    All,
+    Gather(usize),
+    Composite,
 }
 
 /// The dispatches of Lens Blur's passes over the bound textures.
@@ -587,6 +689,7 @@ impl DefocusSources<'_> {
                 ],
             ),
             texels: image,
+            covers: Covers::All,
         }];
         // Each bin's gather right after its sources: the bins share their
         // slot's source layers (`build_defocus_sources`).
@@ -604,6 +707,7 @@ impl DefocusSources<'_> {
                     ],
                 ),
                 texels: level_texels(local.levels[bin]),
+                covers: Covers::All,
             });
             local_dispatches.push(DefocusDispatch {
                 program: GATHER,
@@ -615,6 +719,7 @@ impl DefocusSources<'_> {
                     &local.occupancy,
                 ),
                 texels: level_texels(local.levels[bin]),
+                covers: Covers::Gather(bin),
             });
         }
         local_dispatches.push(DefocusDispatch {
@@ -628,6 +733,7 @@ impl DefocusSources<'_> {
                 ],
             ),
             texels: level_texels(local.levels[0]),
+            covers: Covers::All,
         });
         for mip in 1..local.mips() as usize {
             local_dispatches.push(DefocusDispatch {
@@ -639,6 +745,7 @@ impl DefocusSources<'_> {
                     &local.fill_uniforms[mip - 1],
                 ),
                 texels: mip_size(local.slabs_size(), mip as u32),
+                covers: Covers::All,
             });
         }
         local_dispatches.push(DefocusDispatch {
@@ -660,6 +767,7 @@ impl DefocusSources<'_> {
                 ],
             ),
             texels: image,
+            covers: Covers::Composite,
         });
 
         let map_accumulate = (0..MAP_BINS as usize)
@@ -674,6 +782,7 @@ impl DefocusSources<'_> {
                     ],
                 ),
                 texels: mip_size(map.grid, bin as u32),
+                covers: Covers::All,
             })
             .collect();
         let mut map_levels: Vec<DefocusDispatch> = (0..MAP_BINS as usize)
@@ -696,6 +805,7 @@ impl DefocusSources<'_> {
                     ],
                 ),
                 texels: mip_size(map.grid, bin as u32),
+                covers: Covers::All,
             })
             .collect();
         for (bin, &slab_mip) in MAP_SLAB_MIPS.iter().enumerate() {
@@ -710,6 +820,7 @@ impl DefocusSources<'_> {
                     &local.occupancy,
                 ),
                 texels: mip_size(map.grid, mip as u32),
+                covers: Covers::All,
             });
         }
         for mip in 1..map.slabs.levels.len() {
@@ -722,6 +833,7 @@ impl DefocusSources<'_> {
                     &map.fill_uniforms[mip - 1],
                 ),
                 texels: mip_size(map.grid, mip as u32),
+                covers: Covers::All,
             });
         }
         DefocusBindGroups {
@@ -740,9 +852,47 @@ impl DefocusLocal {
         Self::level_size(self.image, self.levels, self.mips())
     }
 
-    /// Writes the pass uniforms: the levels, whether the map is built and
-    /// its cells along the longer edge.
-    fn write_uniforms(&self, queue: &wgpu::Queue, map_ready: bool, map_long: u32) {
+    /// What the gathers and the composite cover for a render that reads
+    /// `read` of the result, in a tile whose first pixel lies at `tile_origin`
+    /// on the full image; `None` for all of their textures.
+    fn spans(&self, read: DefocusRead, tile_origin: [i32; 2]) -> Option<DefocusSpans> {
+        let DefocusRead::Pixels { min, max } = read else {
+            return None;
+        };
+        let gathers = std::array::from_fn(|bin| {
+            let level = self.levels[bin];
+            let size = mip_size(self.slabs_size(), level - self.levels[0]);
+            let step = 1i64 << level;
+            // The composite samples a bin's slabs bilinearly at texel
+            // t = (p + tile origin + 0.5) / 2^level - level origin
+            // (`defocus_local_sample`), reading texels floor(t - 0.5) and the
+            // next; these bounds hold them with half a texel to spare.
+            let texel = |axis: usize, pixel: u32, past: i64| {
+                let origin = i64::from(tile_origin[axis]);
+                let global = i64::from(pixel) + origin;
+                (global.div_euclid(step) - origin.div_euclid(step) + past)
+                    .clamp(0, i64::from(size[axis])) as u32
+            };
+            DispatchSpan::covering(
+                [0, 1].map(|axis| texel(axis, min[axis], -1)),
+                [0, 1].map(|axis| texel(axis, max[axis], 2)),
+            )
+        });
+        Some(DefocusSpans {
+            gathers,
+            composite: DispatchSpan::covering(min, max),
+        })
+    }
+
+    /// Writes the pass uniforms: the levels, whether the map is built, its
+    /// cells along the longer edge and where `spans` start.
+    fn write_uniforms(
+        &self,
+        queue: &wgpu::Queue,
+        map_ready: bool,
+        map_long: u32,
+        spans: Option<&DefocusSpans>,
+    ) {
         let levels = [self.levels[0], self.levels[1], self.levels[2], 0];
         let map_ready = u32::from(map_ready);
         for (bin, buffer) in self.bin_uniforms.iter().enumerate() {
@@ -751,6 +901,8 @@ impl DefocusLocal {
                 map_ready,
                 map_long,
                 levels,
+                gather_origin: spans.map_or([0; 2], |spans| spans.gathers[bin].origin),
+                composite_origin: spans.map_or([0; 2], |spans| spans.composite.origin),
                 ..Default::default()
             };
             queue.write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
@@ -777,6 +929,9 @@ pub(super) struct DefocusInputs {
     map: Option<Arc<DefocusMap>>,
     /// The map is this pipeline's to build, not a full frame's it shares.
     owns_map: bool,
+    /// What the gathers and composite of the render whose uniforms were
+    /// written last cover.
+    spans: Option<DefocusSpans>,
 }
 
 impl DefocusInputs {
@@ -787,6 +942,7 @@ impl DefocusInputs {
             local: None,
             map: None,
             owns_map: false,
+            spans: None,
         }
     }
 
@@ -874,16 +1030,30 @@ impl DefocusInputs {
         self.map.as_ref().is_some_and(|map| map.layers >= layers)
     }
 
-    /// Writes the local passes' uniforms, with the grid of the bound map, or
-    /// `map_long` while none is bound.
-    pub(super) fn write_uniforms(&self, queue: &wgpu::Queue, map_ready: bool, map_long: u32) {
+    /// Writes the local passes' uniforms for a render that reads `read` of
+    /// the result in a tile at `tile_origin`, with the grid of the bound map,
+    /// or `map_long` while none is bound.
+    pub(super) fn write_uniforms(
+        &mut self,
+        queue: &wgpu::Queue,
+        map_ready: bool,
+        map_long: u32,
+        read: DefocusRead,
+        tile_origin: [i32; 2],
+    ) {
+        self.spans = None;
         if let Some(local) = &self.local {
             let map_long = self
                 .map
                 .as_ref()
                 .map_or(map_long, |map| DefocusMap::long_of(map.grid));
-            local.write_uniforms(queue, map_ready, map_long);
+            self.spans = local.spans(read, tile_origin);
+            local.write_uniforms(queue, map_ready, map_long, self.spans.as_ref());
         }
+    }
+
+    pub(super) fn spans(&self) -> Option<DefocusSpans> {
+        self.spans
     }
 
     /// The bind groups of the passes. The map's passes write a map only this
@@ -1005,8 +1175,14 @@ impl RawGpuPipeline {
     /// Allocates the textures `params` needs: the local ones for any Lens
     /// Blur, and for a pipeline that renders the whole image a map of its
     /// own when a Lens Blur reaches it, so that zoomed views can share it.
-    /// Writes the pass uniforms. Returns whether the local textures are ready.
-    pub(super) fn prepare_defocus(&self, queue: &wgpu::Queue, params: &GpuParams) -> bool {
+    /// Writes the pass uniforms for a render that reads `read` of the
+    /// result. Returns whether the local textures are ready.
+    pub(super) fn prepare_defocus(
+        &self,
+        queue: &wgpu::Queue,
+        params: &GpuParams,
+        read: DefocusRead,
+    ) -> bool {
         let layers = defocus_layers(params);
         if layers == 0 {
             return false;
@@ -1027,8 +1203,13 @@ impl RawGpuPipeline {
             );
         }
         let map_ready = params.needs_defocus_map() && self.effect_inputs.defocus_map_holds(layers);
-        self.effect_inputs
-            .write_defocus_uniforms(queue, map_ready, defocus_map_long(params));
+        self.effect_inputs.write_defocus_uniforms(
+            queue,
+            map_ready,
+            defocus_map_long(params),
+            read,
+            [params.camera.tile_origin_x, params.camera.tile_origin_y],
+        );
         local
     }
 
@@ -1054,8 +1235,11 @@ impl RawGpuPipeline {
             }
         }
         encoder.clear_buffer(&groups.occupancy, 0, None);
+        // The spans the uniforms were written with (`prepare_defocus`).
+        let spans = self.effect_inputs.defocus_spans();
         for dispatch in &groups.local {
-            self.dispatch_defocus(encoder, dispatch, layers);
+            let texels = DefocusSpans::texels(spans.as_ref(), dispatch);
+            self.dispatch_defocus_over(encoder, dispatch, texels, layers);
         }
     }
 
@@ -1065,6 +1249,17 @@ impl RawGpuPipeline {
         dispatch: &DefocusDispatch,
         layers: u32,
     ) {
+        self.dispatch_defocus_over(encoder, dispatch, dispatch.texels, layers);
+    }
+
+    /// Dispatches `dispatch` over `texels` from the origin its uniforms give.
+    fn dispatch_defocus_over(
+        &self,
+        encoder: &mut WorkEncoder<'_>,
+        dispatch: &DefocusDispatch,
+        texels: [u32; 2],
+        layers: u32,
+    ) {
         let pass = &self.passes[self.indices.defocus_pass_index + dispatch.program];
         self.dispatch_pass(
             encoder,
@@ -1072,8 +1267,8 @@ impl RawGpuPipeline {
             pass.pipeline.get(),
             &dispatch.bind_group,
             [
-                dispatch.texels[0].div_ceil(WORKGROUP_EDGE),
-                dispatch.texels[1].div_ceil(WORKGROUP_EDGE),
+                texels[0].div_ceil(WORKGROUP_EDGE),
+                texels[1].div_ceil(WORKGROUP_EDGE),
                 layers.max(1),
             ],
             pass.pipeline.work,

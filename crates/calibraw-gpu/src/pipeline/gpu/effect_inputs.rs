@@ -22,7 +22,8 @@
 //! follow the allocation.
 
 use super::defocus::{
-    DefocusBindGroups, DefocusInputs, DefocusMap, DefocusSources, DEFOCUS_PASSES, LOCAL_BINS,
+    DefocusBindGroups, DefocusInputs, DefocusMap, DefocusRead, DefocusSources, DefocusSpans,
+    DEFOCUS_PASSES, LOCAL_BINS,
 };
 use super::scene::{
     air_light_layers, SceneAirLightKey, SceneAirLightRegion, SceneAirLightTarget,
@@ -1398,18 +1399,26 @@ impl EffectInputs {
         self.lock().defocus.owns_map()
     }
 
-    /// Writes Lens Blur's pass uniforms for this render.
-    /// Writes Lens Blur's pass uniforms; `map_long` is the map grid's longer
-    /// edge while no map is bound.
+    /// Writes Lens Blur's pass uniforms for a render that reads `read` of
+    /// the result in a tile at `tile_origin`; `map_long` is the map grid's
+    /// longer edge while no map is bound.
     pub(super) fn write_defocus_uniforms(
         &self,
         queue: &wgpu::Queue,
         map_ready: bool,
         map_long: u32,
+        read: DefocusRead,
+        tile_origin: [i32; 2],
     ) {
         self.lock()
             .defocus
-            .write_uniforms(queue, map_ready, map_long);
+            .write_uniforms(queue, map_ready, map_long, read, tile_origin);
+    }
+
+    /// What Lens Blur's gathers and composite cover in the render whose
+    /// uniforms were written last; `None` for all of their textures.
+    pub(super) fn defocus_spans(&self) -> Option<DefocusSpans> {
+        self.lock().defocus.spans()
     }
 
     /// The bind groups of Lens Blur's passes.
