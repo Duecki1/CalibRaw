@@ -52,7 +52,8 @@ impl Sidebar {
                 });
         }
 
-        let histogram_open = app.develop_ui.histogram_open;
+        let histogram_open =
+            app.develop_ui.histogram_open && Self::tab_shows_histogram(app.ui.sidebar_tab);
         let histogram_overlay = app.develop_ui.histogram_overlay;
         // Keep the overlay's controls above the navigation rows.
         if histogram_open && histogram_overlay {

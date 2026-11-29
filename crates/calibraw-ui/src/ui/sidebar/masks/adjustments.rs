@@ -115,7 +115,20 @@ impl Sidebar {
             monochrome,
         } = target;
         let mut response = LocalAdjustmentResponse::default();
-        let on = !cards_off.contains(group);
+        let reset = |adjustments: &mut crate::pipeline::LocalAdjustments| {
+            if group == AdjustmentGroup::ColorMixer {
+                adjustments.reset_color_mixer_card(monochrome);
+            } else {
+                adjustments.reset_group(group);
+            }
+        };
+        // `LocalAdjustments` is `Copy`; one probe per card and frame.
+        let mut probe = *adjustments;
+        reset(&mut probe);
+        let state = super::super::adjustment_cards::CardState::new(
+            !cards_off.contains(group),
+            probe != *adjustments,
+        );
         // One Color Mixer card under either name, so it keeps its fold state.
         let name = if section == MaskSection::ColorMixer {
             Self::color_mixer_name(monochrome, false)
@@ -123,7 +136,7 @@ impl Sidebar {
             super::super::adjustment_cards::card_title_text(title)
         };
         let action =
-            Self::adjustment_card_named(ui, title, name, default_open, foldable, on, |ui| {
+            Self::adjustment_card_named(ui, title, name, default_open, foldable, state, |ui| {
                 ui.push_id(mask_index, |ui| {
                     if section == MaskSection::Effects {
                         response =
@@ -142,15 +155,11 @@ impl Sidebar {
         match action {
             super::super::adjustment_cards::CardAction::None => {}
             super::super::adjustment_cards::CardAction::Toggle => {
-                cards_off.set(group, on);
+                cards_off.set(group, state.on);
                 response.switched = true;
             }
             super::super::adjustment_cards::CardAction::Reset => {
-                if group == AdjustmentGroup::ColorMixer {
-                    adjustments.reset_color_mixer_card(monochrome);
-                } else {
-                    adjustments.reset_group(group);
-                }
+                reset(adjustments);
                 cards_off.set(group, false);
                 response.changed = true;
             }

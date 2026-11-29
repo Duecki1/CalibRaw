@@ -31,6 +31,5 @@ impl Sidebar {
                 app.request_ai_update(frame);
             }
         });
-        moduwu_design::card_gap(ui);
     }
 }

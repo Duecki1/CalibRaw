@@ -1,6 +1,6 @@
 //! The Develop card that chooses the photo's LUT and its amount.
 
-use super::adjustment_cards::CardAction;
+use super::adjustment_cards::{CardAction, CardState};
 use super::*;
 use crate::app::LOOK_LUT_CARD_TITLE;
 use crate::i18n::{tr, tr_fmt};
@@ -58,8 +58,9 @@ impl Sidebar {
             hovered: None,
         };
         let foldable = view.layout == ScreenLayout::Horizontal;
-        let on = view.on;
-        let card = Self::adjustment_card(ui, LOOK_LUT_CARD_TITLE, false, foldable, on, |ui| {
+        // Reset chooses no LUT.
+        let state = CardState::new(view.on, view.look.is_some());
+        let card = Self::adjustment_card(ui, LOOK_LUT_CARD_TITLE, false, foldable, state, |ui| {
             let query = Self::show_look_lut_search(ui, view.entries.len());
             let items = look_lut_items(view, &query);
             let list_id = "develop-look-lut-list";

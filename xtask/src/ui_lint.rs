@@ -77,6 +77,12 @@ const RULES: &[Rule] = &[
                  bottom sheets on touch layouts",
     },
     Rule {
+        id: "panel-section",
+        patterns: &["content_card", "card_header"],
+        advice: "group panel controls with moduwu_design::flat_section or section_card; \
+                 cards are for selectable items and dialogs",
+    },
+    Rule {
         id: "moduwu-reexport",
         patterns: &[
             "pub use moduwu_design",

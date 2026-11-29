@@ -31,7 +31,6 @@ impl Sidebar {
                         Self::show_custom_aspect_terms(ui, ratio);
                     });
                 });
-                moduwu_design::card_gap(ui);
             }
             ScreenLayout::Vertical => {
                 if matches!(
@@ -43,7 +42,6 @@ impl Sidebar {
                             Self::show_custom_aspect_terms(ui, ratio);
                         });
                     });
-                    moduwu_design::card_gap(ui);
                 }
             }
         }
@@ -140,7 +138,6 @@ impl Sidebar {
             .show(ui);
         });
 
-        moduwu_design::card_gap(ui);
         moduwu_design::section_card(ui, tr("Transform"), |ui| {
             let size = moduwu_design::toolbar_icon_size();
             ui.horizontal_wrapped(|ui| {

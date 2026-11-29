@@ -74,111 +74,124 @@ impl Sidebar {
         Self::show_sidebar_content(ui, app, layout, frame, false);
     }
 
+    /// The panel's header: its title and, where the panel has actions, a ⋯
+    /// menu holding them.
     fn show_sidebar_header(ui: &mut Ui, app: &mut CalibRawApp) {
         let title = app.ui.sidebar_tab.title();
-        moduwu_design::card_header(ui, |ui| {
-            let width = ui.available_width().max(1.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).toolbar_height),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        match app.ui.sidebar_tab {
-                            SidebarTab::Adjustments => {
-                                if moduwu_design::ghost_icon_button(
-                                    ui,
-                                    egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
-                                    moduwu_design::toolbar_icon_size(),
-                                    tr("Reset all develop adjustments"),
-                                )
-                                .clicked()
-                                {
-                                    app.reset_develop_adjustments();
-                                }
-                            }
-                            SidebarTab::Crop => {
-                                if moduwu_design::ghost_icon_button(
-                                    ui,
-                                    egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
-                                    moduwu_design::toolbar_icon_size(),
-                                    tr("Reset crop and geometry"),
-                                )
-                                .clicked()
-                                {
-                                    Self::reset_crop(app);
-                                }
-                            }
-                            SidebarTab::Inpainting => {
-                                let active_tool = app.inpaint.tool;
-                                let active_stroke_count = app
-                                    .inpaint
-                                    .edits
-                                    .strokes
-                                    .iter()
-                                    .filter(|stroke| {
-                                        active_tool.matches_stroke_tool(
-                                            stroke.retouch.map(|retouch| retouch.tool),
-                                        )
-                                    })
-                                    .count();
-                                if ui
-                                    .add_enabled_ui(
-                                        active_stroke_count != 0 && !app.inpaint_processing(),
-                                        |ui| {
-                                            moduwu_design::ghost_icon_button(
-                                                ui,
-                                                egui_phosphor::regular::TRASH,
-                                                moduwu_design::toolbar_icon_size(),
-                                                &tr_fmt(
-                                                    "Clear all {tool} strokes",
-                                                    &[("tool", &active_tool.label())],
-                                                ),
-                                            )
-                                        },
-                                    )
-                                    .inner
-                                    .clicked()
-                                {
-                                    app.clear_inpainting_tool();
-                                }
-                            }
-                            SidebarTab::Masks => {
-                                if moduwu_design::ghost_icon_button(
-                                    ui,
-                                    egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
-                                    moduwu_design::toolbar_icon_size(),
-                                    tr("Reset all masks and clear the subject mask cache"),
-                                )
-                                .clicked()
-                                {
-                                    app.reset_masks();
-                                }
-                            }
-                            SidebarTab::Presets => {
-                                if app.caps().has_folders() {
-                                    crate::ui::presets::show_header_actions(ui, app);
-                                }
-                            }
-                            SidebarTab::Export | SidebarTab::Info => {}
-                        }
-                        Self::show_histogram_toggle(ui, app);
-                        Self::show_clipping_toggles(ui, app);
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(title)
-                                        .strong()
-                                        .size(moduwu_design::PANEL_TITLE_TEXT_SIZE),
-                                )
-                                .truncate(),
+        let width = ui.available_width().max(1.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).toolbar_height),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if Self::panel_has_actions(app) {
+                        let menu = moduwu_design::ghost_icon_button(
+                            ui,
+                            egui_phosphor::regular::DOTS_THREE,
+                            moduwu_design::toolbar_icon_size(),
+                            tr("More actions"),
+                        );
+                        moduwu_design::dropdown_menu(&menu, |ui| Self::panel_actions(ui, app));
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(title)
+                                    .strong()
+                                    .size(moduwu_design::PANEL_TITLE_TEXT_SIZE),
                             )
-                            .on_hover_text(title);
-                        });
+                            .truncate(),
+                        )
+                        .on_hover_text(title);
                     });
-                },
-            );
-        });
-        moduwu_design::card_gap(ui);
+                });
+            },
+        );
+    }
+
+    /// Whether the panel's ⋯ menu has anything to hold.
+    fn panel_has_actions(app: &CalibRawApp) -> bool {
+        match app.ui.sidebar_tab {
+            SidebarTab::Adjustments
+            | SidebarTab::Crop
+            | SidebarTab::Inpainting
+            | SidebarTab::Masks => true,
+            SidebarTab::Presets => app.caps().has_folders(),
+            SidebarTab::Export | SidebarTab::Info => false,
+        }
+    }
+
+    /// The contents of the panel's ⋯ menu: the panel's reset or clear, its
+    /// import, and in Edit and Masks whether the histogram shows.
+    fn panel_actions(ui: &mut Ui, app: &mut CalibRawApp) {
+        let item = |ui: &mut Ui, enabled: bool, label: &str| {
+            ui.add_enabled(enabled, moduwu_design::MenuItem::new(label))
+                .clicked()
+        };
+        match app.ui.sidebar_tab {
+            SidebarTab::Adjustments => {
+                if item(ui, true, tr("Reset all develop adjustments")) {
+                    app.reset_develop_adjustments();
+                }
+            }
+            SidebarTab::Crop => {
+                if item(ui, true, tr("Reset crop and geometry")) {
+                    Self::reset_crop(app);
+                }
+            }
+            SidebarTab::Inpainting => {
+                let active_tool = app.inpaint.tool;
+                let active_stroke_count = app
+                    .inpaint
+                    .edits
+                    .strokes
+                    .iter()
+                    .filter(|stroke| {
+                        active_tool.matches_stroke_tool(stroke.retouch.map(|retouch| retouch.tool))
+                    })
+                    .count();
+                let label = tr_fmt(
+                    "Clear all {tool} strokes",
+                    &[("tool", &active_tool.label())],
+                );
+                if item(
+                    ui,
+                    active_stroke_count != 0 && !app.inpaint_processing(),
+                    &label,
+                ) {
+                    app.clear_inpainting_tool();
+                }
+            }
+            SidebarTab::Masks => {
+                if item(
+                    ui,
+                    true,
+                    tr("Reset all masks and clear the subject mask cache"),
+                ) {
+                    app.reset_masks();
+                }
+            }
+            SidebarTab::Presets => {
+                if item(ui, app.presets.is_available(), tr("Import presets")) {
+                    app.choose_preset_files_to_import();
+                }
+            }
+            SidebarTab::Export | SidebarTab::Info => {}
+        }
+        if Self::tab_shows_histogram(app.ui.sidebar_tab) {
+            ui.separator();
+            let open = app.develop_ui.histogram_open;
+            if ui
+                .add(
+                    moduwu_design::MenuItem::new(tr("Show RGB + luminance histogram"))
+                        .selected(open),
+                )
+                .clicked()
+            {
+                app.develop_ui.histogram_open = !open;
+                app.persist_performance_settings();
+            }
+        }
     }
 
     fn show_sidebar_content(
@@ -214,39 +227,51 @@ impl Sidebar {
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let content_width = ui.available_width().max(1.0);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(content_width, 0.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.set_width(content_width);
-                            ui.set_max_width(content_width);
-                            if histogram_in_scroll {
-                                Self::show_histogram(ui, app);
-                            }
-                            match app.ui.sidebar_tab {
-                                SidebarTab::Adjustments => {
-                                    Self::show_adjustments(ui, app, layout, frame)
-                                }
-                                SidebarTab::Presets => {
-                                    crate::ui::presets::show_panel(ui, app, frame)
-                                }
-                                SidebarTab::Crop => Self::show_crop(ui, app, layout),
-                                SidebarTab::Masks => {
-                                    mask_edit_header_rect = Self::show_masks(ui, app, layout, frame)
-                                }
-                                SidebarTab::Inpainting => {
-                                    Self::show_inpainting(ui, app, layout, frame)
-                                }
-                                SidebarTab::Export => Self::show_export(ui, app, frame),
-                                SidebarTab::Info => Self::show_info(ui, app),
-                            }
-                            if layout == ScreenLayout::Vertical {
-                                Self::show_mobile_footer_actions(ui, app);
-                            }
-                            ui.add_space(moduwu_design::SPACE_SM);
-                        },
-                    );
+                    // The portrait sheet spans the screen, so it pads its flat
+                    // sections itself; the docked panel's frame pads them there.
+                    let padding = if layout == ScreenLayout::Vertical {
+                        moduwu_design::content_margin(ui)
+                    } else {
+                        0
+                    };
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::symmetric(padding, 0))
+                        .show(ui, |ui| {
+                            let content_width = ui.available_width().max(1.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(content_width, 0.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(content_width);
+                                    ui.set_max_width(content_width);
+                                    if histogram_in_scroll {
+                                        Self::show_histogram(ui, app);
+                                    }
+                                    match app.ui.sidebar_tab {
+                                        SidebarTab::Adjustments => {
+                                            Self::show_adjustments(ui, app, layout, frame)
+                                        }
+                                        SidebarTab::Presets => {
+                                            crate::ui::presets::show_panel(ui, app, frame)
+                                        }
+                                        SidebarTab::Crop => Self::show_crop(ui, app, layout),
+                                        SidebarTab::Masks => {
+                                            mask_edit_header_rect =
+                                                Self::show_masks(ui, app, layout, frame)
+                                        }
+                                        SidebarTab::Inpainting => {
+                                            Self::show_inpainting(ui, app, layout, frame)
+                                        }
+                                        SidebarTab::Export => Self::show_export(ui, app, frame),
+                                        SidebarTab::Info => Self::show_info(ui, app),
+                                    }
+                                    if layout == ScreenLayout::Vertical {
+                                        Self::show_mobile_footer_actions(ui, app);
+                                    }
+                                    ui.add_space(moduwu_design::SPACE_SM);
+                                },
+                            );
+                        });
                 });
             Self::settle_portrait_fill(
                 ui.ctx(),
@@ -821,7 +846,6 @@ impl Sidebar {
                 }
             }
         });
-        moduwu_design::card_gap(ui);
 
         if let Some(choice) = chosen_tone_curve {
             app.set_profile_tone_curve(choice);

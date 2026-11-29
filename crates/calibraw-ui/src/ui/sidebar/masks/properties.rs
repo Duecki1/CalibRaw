@@ -1021,8 +1021,10 @@ impl Sidebar {
         if !edits.controls.refinement_active {
             return;
         }
-        let on = edits.controls.refinement_enabled;
-        let action = Self::adjustment_card(ui, "Subject refinement", true, false, on, |ui| {
+        // Reset also clears the refinement strokes, which are not tracked here.
+        let state =
+            super::super::adjustment_cards::CardState::untracked(edits.controls.refinement_enabled);
+        let action = Self::adjustment_card(ui, "Subject refinement", true, false, state, |ui| {
             if edits.in_panel(QuickControl::RefinementMode) {
                 Self::brush_mode_selector(ui, edits, tr("Add subject"), tr("Subtract subject"));
             }
@@ -1053,7 +1055,7 @@ impl Sidebar {
         match action {
             super::super::adjustment_cards::CardAction::None => {}
             super::super::adjustment_cards::CardAction::Toggle => {
-                edits.push(MaskPropertyAction::SetRefinementEnabled(!on));
+                edits.push(MaskPropertyAction::SetRefinementEnabled(!state.on));
             }
             super::super::adjustment_cards::CardAction::Reset => {
                 let defaults = crate::pipeline::SubjectRefinement::default();

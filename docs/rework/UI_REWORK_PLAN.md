@@ -677,7 +677,10 @@ its controls move into it. Medium to large, but mostly through shared helpers.
 
 - `section_card` becomes a flat section; the section header gains the edit
   dot, reset only when edited and the small switch.
-- Panel header: title and ⋯ only.
+- Panel header: title and ⋯ only. The ⋯ menu holds the panel's reset or
+  clear, Import presets and, in Edit and Masks, Show histogram. Copy and
+  Paste edits follow as their own change: their confirmation dialog and
+  status line live in the Library view today.
 - Histogram: Edit and Masks only, clipping toggles in its corners, a channel
   menu instead of the chip row.
 

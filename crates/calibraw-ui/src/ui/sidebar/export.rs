@@ -83,14 +83,8 @@ pub(crate) fn export_settings_controls(
     let format_changed = export_format_card(ui, format, settings);
     let color_space =
         (settings.color_space != previous_color_space).then_some(settings.color_space);
-    moduwu_design::card_gap(ui);
-    let carousel = carousel.and_then(|view| {
-        let action = super::carousel::carousel_card(ui, view);
-        moduwu_design::card_gap(ui);
-        action
-    });
+    let carousel = carousel.and_then(|view| super::carousel::carousel_card(ui, view));
     let watermark = super::watermark::watermark_card(ui, watermark);
-    moduwu_design::card_gap(ui);
     let previous_include_rating = settings.include_rating;
     export_size_and_metadata_cards(ui, settings);
     let include_rating =
@@ -297,7 +291,6 @@ fn export_size_and_metadata_cards(ui: &mut Ui, settings: &mut crate::pipeline::E
             }
         },
     );
-    moduwu_design::card_gap(ui);
 
     moduwu_design::section_card(ui, tr("Metadata"), |ui| {
         moduwu_design::toggle_with_help(

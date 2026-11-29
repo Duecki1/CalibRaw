@@ -12,9 +12,7 @@ impl Sidebar {
             .as_deref()
             .or(app.develop.loaded_raw.as_deref())
         else {
-            moduwu_design::content_card(ui, |ui| {
-                ui.label("Open a photo to view its metadata.");
-            });
+            ui.weak("Open a photo to view its metadata.");
             return;
         };
 
@@ -53,7 +51,6 @@ impl Sidebar {
             }
         });
 
-        moduwu_design::card_gap(ui);
         moduwu_design::section_card(ui, "Capture", |ui| {
             optional_metadata_row(ui, "ISO", format_iso(raw.capture_metadata.iso_speed));
             optional_metadata_row(
@@ -71,7 +68,6 @@ impl Sidebar {
             optional_metadata_row(ui, "Flash", raw.capture_metadata.flash.map(format_flash));
         });
 
-        moduwu_design::card_gap(ui);
         moduwu_design::section_card(ui, "Equipment", |ui| {
             optional_metadata_row(
                 ui,
@@ -81,7 +77,6 @@ impl Sidebar {
             optional_metadata_row(ui, "Lens", equipment_name(&raw.lens_make, &raw.lens_model));
         });
 
-        moduwu_design::card_gap(ui);
         moduwu_design::section_card(ui, "Image", |ui| {
             metadata_row(
                 ui,
@@ -119,7 +114,6 @@ impl Sidebar {
         if !raw.capture_metadata.artist.trim().is_empty()
             || !raw.capture_metadata.description.trim().is_empty()
         {
-            moduwu_design::card_gap(ui);
             moduwu_design::section_card(ui, "Description", |ui| {
                 if !raw.capture_metadata.artist.trim().is_empty() {
                     metadata_row(ui, "Creator", raw.capture_metadata.artist.trim());

@@ -134,7 +134,6 @@ impl Sidebar {
         let tool_row = layout == ScreenLayout::Horizontal;
         if tool_row || app.inpaint.tool.retouch().is_some() {
             Self::show_inpaint_tool_card(ui, app, tool_row);
-            moduwu_design::card_gap(ui);
         }
         moduwu_design::section_card(ui, tr("Brush"), |ui| {
             ui.add_enabled_ui(!app.inpaint_processing(), |ui| {
@@ -178,7 +177,6 @@ impl Sidebar {
             }
         });
 
-        moduwu_design::card_gap(ui);
         let history_title = tr_fmt(
             "{tool} stroke history",
             &[("tool", &app.inpaint.tool.label())],

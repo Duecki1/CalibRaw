@@ -1,4 +1,4 @@
-use super::super::adjustment_cards::CardAction;
+use super::super::adjustment_cards::{CardAction, CardState};
 use super::adjustments::{
     apply_local_adjustment_response, LocalAdjustmentTabs, LocalAdjustmentTarget,
 };
@@ -340,14 +340,17 @@ impl Sidebar {
         Self::show_mask_details(ui, app, frame, MaskStripOrientation::Vertical);
     }
 
+    /// The heading of the selected mask's adjustments: a flat header row with
+    /// their reset, and a divider below.
     fn render_mask_edit_header(ui: &mut Ui, on_reset: impl FnOnce()) -> egui::InnerResponse<()> {
-        moduwu_design::card_header(ui, |ui| {
+        moduwu_design::flat_section(ui, |ui| {
             let width = ui.available_width().max(1.0);
+            let height = moduwu_design::section_header_height(moduwu_design::Metrics::of(ui.ctx()));
             ui.allocate_ui_with_layout(
-                egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).toolbar_height),
+                egui::vec2(width, height),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    moduwu_design::toolbar_title(ui, tr("Edit"));
+                    moduwu_design::section_title(ui, tr("Edit"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if moduwu_design::ghost_icon_button(
                             ui,
@@ -391,7 +394,6 @@ impl Sidebar {
                             }
                             app.mark_mask_adjustments_dirty();
                         });
-                        moduwu_design::card_gap(ui);
                     });
             });
     }
@@ -412,7 +414,9 @@ impl Sidebar {
         let (mask_index, component_index) = selection;
         let mut group_actions = Vec::new();
         let group_on = mask.enabled;
-        let group_action = Self::mask_group_card(ui, group_on, foldable, |ui| {
+        // Reset clears Invert and restores full opacity.
+        let group_state = CardState::new(group_on, mask.invert || mask.opacity != 1.0);
+        let group_action = Self::mask_group_card(ui, group_state, foldable, |ui| {
             group_actions = ui
                 .push_id(mask_index, |ui| Self::show_mask_group_properties(ui, mask))
                 .inner;
@@ -425,20 +429,22 @@ impl Sidebar {
             .components
             .get(component_index)
             .is_some_and(|component| component.enabled);
-        let submask_action = Self::submask_card(ui, submask_on, foldable, |ui| {
-            submask_actions = ui
-                .push_id(selection, |ui| {
-                    Self::show_submask_properties(
-                        ui,
-                        mask,
-                        component_index,
-                        controls,
-                        people,
-                        on_photo,
-                    )
-                })
-                .inner;
-        });
+        // Reset restores the kind's geometry settings, which are not tracked here.
+        let submask_action =
+            Self::submask_card(ui, CardState::untracked(submask_on), foldable, |ui| {
+                submask_actions = ui
+                    .push_id(selection, |ui| {
+                        Self::show_submask_properties(
+                            ui,
+                            mask,
+                            component_index,
+                            controls,
+                            people,
+                            on_photo,
+                        )
+                    })
+                    .inner;
+            });
         if matches!(submask_action, CardAction::Toggle) {
             submask_actions.push(MaskPropertyAction::SetComponentEnabled(!submask_on));
         }
@@ -569,7 +575,6 @@ impl Sidebar {
                         .response
                         .rect,
                     );
-                    moduwu_design::card_gap(ui);
 
                     for (section, label, default_open) in [
                         (MaskSection::Light, "Light", true),

@@ -58,7 +58,14 @@ impl Sidebar {
         // The card's switch is the lens correction's own: off, neither the
         // profile or manual correction nor chromatic aberration removal applies.
         let on = app.develop.lens_correction.enabled;
-        let action = Self::adjustment_card(ui, LENS_CARD_TITLE, false, foldable, on, |ui| {
+        let edited = app
+            .develop
+            .lens_correction
+            .differs_from_automatic(app.preferences.automatic_lens_correction)
+            || app.develop.exposure.chromatic_aberration
+                != ExposureParams::default().chromatic_aberration;
+        let state = adjustment_cards::CardState::new(on, edited);
+        let action = Self::adjustment_card(ui, LENS_CARD_TITLE, false, foldable, state, |ui| {
             let lens_correction_busy = app.lens_correction_busy();
             let state = &mut app.develop.lens_correction;
             let mut manual_mode = state.manual.is_some();
@@ -273,36 +280,44 @@ impl Sidebar {
 
     pub(super) fn show_basic(ui: &mut Ui, exposure: &mut ExposureParams, foldable: bool) -> bool {
         let mut changed = false;
-        let on = exposure.card_on(CardSwitch::Light);
-        let action = Self::adjustment_card(ui, "Light", true, foldable, on, |ui| {
-            changed |= AdjustmentSlider::new(tr("Exposure"), &mut exposure.exposure, -5.0..=5.0)
-                .decimals(2)
-                .step(0.05)
-                .show(ui);
-            changed |=
-                AdjustmentSlider::new(tr("Contrast"), &mut exposure.contrast, -100.0..=100.0)
-                    .decimals(0)
-                    .step(1.0)
-                    .show(ui);
-            changed |=
-                AdjustmentSlider::new(tr("Highlights"), &mut exposure.highlights, -100.0..=100.0)
-                    .decimals(0)
-                    .step(1.0)
-                    .show(ui);
-            changed |= AdjustmentSlider::new(tr("Shadows"), &mut exposure.shadows, -100.0..=100.0)
+        let card = adjustment_cards::PhotoCard::group(AdjustmentGroup::Light);
+        let action =
+            Self::adjustment_card(ui, "Light", true, foldable, card.state(exposure), |ui| {
+                changed |=
+                    AdjustmentSlider::new(tr("Exposure"), &mut exposure.exposure, -5.0..=5.0)
+                        .decimals(2)
+                        .step(0.05)
+                        .show(ui);
+                changed |=
+                    AdjustmentSlider::new(tr("Contrast"), &mut exposure.contrast, -100.0..=100.0)
+                        .decimals(0)
+                        .step(1.0)
+                        .show(ui);
+                changed |= AdjustmentSlider::new(
+                    tr("Highlights"),
+                    &mut exposure.highlights,
+                    -100.0..=100.0,
+                )
                 .decimals(0)
                 .step(1.0)
                 .show(ui);
-            changed |= AdjustmentSlider::new(tr("Whites"), &mut exposure.whites, -100.0..=100.0)
-                .decimals(0)
-                .step(1.0)
-                .show(ui);
-            changed |= AdjustmentSlider::new(tr("Blacks"), &mut exposure.blacks, -100.0..=100.0)
-                .decimals(0)
-                .step(1.0)
-                .show(ui);
-        });
-        changed |= action.apply(exposure, AdjustmentGroup::Light);
+                changed |=
+                    AdjustmentSlider::new(tr("Shadows"), &mut exposure.shadows, -100.0..=100.0)
+                        .decimals(0)
+                        .step(1.0)
+                        .show(ui);
+                changed |=
+                    AdjustmentSlider::new(tr("Whites"), &mut exposure.whites, -100.0..=100.0)
+                        .decimals(0)
+                        .step(1.0)
+                        .show(ui);
+                changed |=
+                    AdjustmentSlider::new(tr("Blacks"), &mut exposure.blacks, -100.0..=100.0)
+                        .decimals(0)
+                        .step(1.0)
+                        .show(ui);
+            });
+        changed |= card.apply(action, exposure);
         changed
     }
 
@@ -314,31 +329,41 @@ impl Sidebar {
         foldable: bool,
     ) -> bool {
         let mut changed = false;
-        let on = exposure.card_on(CardSwitch::ToneCurve);
-        let action = Self::adjustment_card(ui, "Tone Curve", false, foldable, on, |ui| {
-            changed |=
-                AdjustmentSlider::new(tr("Brightness"), &mut exposure.brightness, -100.0..=100.0)
-                    .decimals(0)
-                    .step(1.0)
-                    .show(ui);
-            moduwu_design::section_separator(ui);
-            changed |= tone_curve_channel_editor(
-                ui,
-                ToneCurveChannels {
-                    rgb: &mut exposure.tone_curve,
-                    red: &mut exposure.tone_curve_red,
-                    green: &mut exposure.tone_curve_green,
-                    blue: &mut exposure.tone_curve_blue,
-                },
-                selected_tab,
-                4.0,
-                CurveOverlay {
-                    enabled: overlay,
-                    region: Self::photo_overlay_region(ui.ctx()),
-                },
-            );
-        });
-        changed |= action.apply(exposure, AdjustmentGroup::ToneCurve);
+        let card = adjustment_cards::PhotoCard::group(AdjustmentGroup::ToneCurve);
+        let action = Self::adjustment_card(
+            ui,
+            "Tone Curve",
+            false,
+            foldable,
+            card.state(exposure),
+            |ui| {
+                changed |= AdjustmentSlider::new(
+                    tr("Brightness"),
+                    &mut exposure.brightness,
+                    -100.0..=100.0,
+                )
+                .decimals(0)
+                .step(1.0)
+                .show(ui);
+                moduwu_design::section_separator(ui);
+                changed |= tone_curve_channel_editor(
+                    ui,
+                    ToneCurveChannels {
+                        rgb: &mut exposure.tone_curve,
+                        red: &mut exposure.tone_curve_red,
+                        green: &mut exposure.tone_curve_green,
+                        blue: &mut exposure.tone_curve_blue,
+                    },
+                    selected_tab,
+                    4.0,
+                    CurveOverlay {
+                        enabled: overlay,
+                        region: Self::photo_overlay_region(ui.ctx()),
+                    },
+                );
+            },
+        );
+        changed |= card.apply(action, exposure);
         changed
     }
 
@@ -351,70 +376,76 @@ impl Sidebar {
     ) -> ColorCardChanges {
         let mut changed = false;
         let mut show_mix = false;
-        let on = exposure.card_on(CardSwitch::Color);
-        let action = Self::adjustment_card(ui, "Color", false, foldable, on, |ui| {
-            let mut treatment = exposure.treatment;
-            if moduwu_design::segmented_control(
-                ui,
-                &mut treatment,
-                &[
-                    (Treatment::Color, tr("Color")),
-                    (Treatment::Monochrome, tr("B&W")),
-                ],
-                ui.available_width(),
-            )
-            .changed()
-            {
-                exposure.treatment = treatment;
-                changed = true;
-            }
-            ui.add_space(moduwu_design::SPACE_XS);
-            if exposure.renders_monochrome() {
-                // The mix is in another card, which this leads to.
-                let label = format!("{}  {}", egui_phosphor::regular::SWATCHES, tr("B&W Mix"));
-                show_mix = moduwu_design::full_width_button(ui, label).clicked();
+        let card = adjustment_cards::PhotoCard::group(AdjustmentGroup::Color);
+        let action =
+            Self::adjustment_card(ui, "Color", false, foldable, card.state(exposure), |ui| {
+                let mut treatment = exposure.treatment;
+                if moduwu_design::segmented_control(
+                    ui,
+                    &mut treatment,
+                    &[
+                        (Treatment::Color, tr("Color")),
+                        (Treatment::Monochrome, tr("B&W")),
+                    ],
+                    ui.available_width(),
+                )
+                .changed()
+                {
+                    exposure.treatment = treatment;
+                    changed = true;
+                }
                 ui.add_space(moduwu_design::SPACE_XS);
-            }
-            if let Some((raw, (shown_kelvin, shown_tint))) = raw.and_then(|raw| {
-                raw.shown_white_balance(exposure.white_balance)
-                    .map(|shown| (raw, shown))
-            }) {
-                let presets = raw.camera_white_balance_presets();
-                let current = raw.white_balance_offsets(exposure.white_balance);
-                let matches_current = |candidate: (f32, f32)| {
-                    (candidate.0 - current.0).abs() < 0.01 && (candidate.1 - current.1).abs() < 0.01
-                };
-                let selection = if *white_balance_picker_active {
-                    tr("from image area").to_owned()
-                } else if current.0.abs() < 1e-5 && current.1.abs() < 1e-5 {
-                    tr("as shot").to_owned()
-                } else if raw
-                    .reference_white_balance_offsets()
-                    .is_some_and(&matches_current)
-                {
-                    tr("camera reference (D65)").to_owned()
-                } else if let Some(preset) = presets.iter().find(|preset| {
-                    raw.white_balance_offsets_from_coefficients(preset.coefficients)
-                        .is_some_and(&matches_current)
+                if exposure.renders_monochrome() {
+                    // The mix is in another card, which this leads to.
+                    let label = format!("{}  {}", egui_phosphor::regular::SWATCHES, tr("B&W Mix"));
+                    show_mix = moduwu_design::full_width_button(ui, label).clicked();
+                    ui.add_space(moduwu_design::SPACE_XS);
+                }
+                if let Some((raw, (shown_kelvin, shown_tint))) = raw.and_then(|raw| {
+                    raw.shown_white_balance(exposure.white_balance)
+                        .map(|shown| (raw, shown))
                 }) {
-                    preset.name.clone()
-                } else if let Some(temperature) = [2500.0, 3200.0, 4500.0, 6000.0, 8500.0]
-                    .into_iter()
-                    .find(|temperature| {
-                        raw.white_balance_offsets_from_temperature_tint(*temperature, 0.0)
+                    let presets = raw.camera_white_balance_presets();
+                    let current = raw.white_balance_offsets(exposure.white_balance);
+                    let matches_current = |candidate: (f32, f32)| {
+                        (candidate.0 - current.0).abs() < 0.01
+                            && (candidate.1 - current.1).abs() < 0.01
+                    };
+                    let selection = if *white_balance_picker_active {
+                        tr("from image area").to_owned()
+                    } else if current.0.abs() < 1e-5 && current.1.abs() < 1e-5 {
+                        tr("as shot").to_owned()
+                    } else if raw
+                        .reference_white_balance_offsets()
+                        .is_some_and(&matches_current)
+                    {
+                        tr("camera reference (D65)").to_owned()
+                    } else if let Some(preset) = presets.iter().find(|preset| {
+                        raw.white_balance_offsets_from_coefficients(preset.coefficients)
                             .is_some_and(&matches_current)
-                    })
-                {
-                    format!("{temperature:.0}K")
-                } else {
-                    tr("user modified").to_owned()
-                };
-                ui.horizontal(|ui| {
-                    let picker_width = moduwu_design::Metrics::of(ui.ctx()).toolbar_icon_edge;
-                    let combo_width =
-                        (ui.available_width() - picker_width - ui.spacing().item_spacing.x)
-                            .clamp(1.0, 240.0);
-                    moduwu_design::combo_box("global-white-balance-preset", selection, combo_width)
+                    }) {
+                        preset.name.clone()
+                    } else if let Some(temperature) = [2500.0, 3200.0, 4500.0, 6000.0, 8500.0]
+                        .into_iter()
+                        .find(|temperature| {
+                            raw.white_balance_offsets_from_temperature_tint(*temperature, 0.0)
+                                .is_some_and(&matches_current)
+                        })
+                    {
+                        format!("{temperature:.0}K")
+                    } else {
+                        tr("user modified").to_owned()
+                    };
+                    ui.horizontal(|ui| {
+                        let picker_width = moduwu_design::Metrics::of(ui.ctx()).toolbar_icon_edge;
+                        let combo_width =
+                            (ui.available_width() - picker_width - ui.spacing().item_spacing.x)
+                                .clamp(1.0, 240.0);
+                        moduwu_design::combo_box(
+                            "global-white-balance-preset",
+                            selection,
+                            combo_width,
+                        )
                         .show_ui(ui, |ui| {
                             if ui.selectable_label(false, tr("as shot")).clicked() {
                                 exposure.white_balance = WhiteBalance::AsShot;
@@ -489,124 +520,127 @@ impl Sidebar {
                                 }
                             }
                         });
-                    let picker = moduwu_design::ghost_icon_toggle_button(
-                        ui,
-                        egui_phosphor::regular::EYEDROPPER,
-                        *white_balance_picker_active,
-                        egui::vec2(
-                            picker_width,
-                            moduwu_design::Metrics::of(ui.ctx()).control_height,
-                        ),
-                        tr("Pick a neutral gray or white area in the image"),
-                    );
-                    if picker.clicked() {
-                        *white_balance_picker_active = !*white_balance_picker_active;
+                        let picker = moduwu_design::ghost_icon_toggle_button(
+                            ui,
+                            egui_phosphor::regular::EYEDROPPER,
+                            *white_balance_picker_active,
+                            egui::vec2(
+                                picker_width,
+                                moduwu_design::Metrics::of(ui.ctx()).control_height,
+                            ),
+                            tr("Pick a neutral gray or white area in the image"),
+                        );
+                        if picker.clicked() {
+                            *white_balance_picker_active = !*white_balance_picker_active;
+                        }
+                    });
+                    if *white_balance_picker_active {
+                        ui.label(
+                            egui::RichText::new(tr("Drag over a neutral area in the image"))
+                                .size(11.5)
+                                .color(ui.visuals().selection.bg_fill),
+                        );
                     }
-                });
-                if *white_balance_picker_active {
-                    ui.label(
-                        egui::RichText::new(tr("Drag over a neutral area in the image"))
-                            .size(11.5)
-                            .color(ui.visuals().selection.bg_fill),
-                    );
-                }
 
-                let (mut kelvin, mut tint) = (shown_kelvin, shown_tint);
-                let ranges = raw
-                    .white_balance_ranges()
-                    .expect("white-balance ranges were checked above");
-                let base_kelvin = raw.as_shot_temperature_kelvin().unwrap_or(kelvin);
-                let kelvin_changed = ui
-                    .push_id(base_kelvin.to_bits(), |ui| {
-                        AdjustmentSlider::new(
-                            tr("Temperature (K)"),
-                            &mut kelvin,
-                            ranges.temperature.clone(),
-                        )
-                        .decimals(0)
-                        .step(10.0)
-                        .scale(moduwu_design::SliderScale::Reciprocal)
-                        .gradient(SliderGradient::Temperature)
-                        .reset_to(base_kelvin)
-                        .show(ui)
-                    })
-                    .inner;
-                let base_tint = raw.as_shot_white_balance().map_or(tint, |value| value.1);
-                let tint_range = ranges.tint;
-                let tint_neutral_fraction = ((0.0 - tint_range.start())
-                    / (tint_range.end() - tint_range.start()).max(f32::EPSILON))
-                .clamp(0.0, 1.0);
-                let tint_changed = ui
-                    .push_id(base_tint.to_bits(), |ui| {
-                        AdjustmentSlider::new(tr("Tint"), &mut tint, tint_range)
+                    let (mut kelvin, mut tint) = (shown_kelvin, shown_tint);
+                    let ranges = raw
+                        .white_balance_ranges()
+                        .expect("white-balance ranges were checked above");
+                    let base_kelvin = raw.as_shot_temperature_kelvin().unwrap_or(kelvin);
+                    let kelvin_changed = ui
+                        .push_id(base_kelvin.to_bits(), |ui| {
+                            AdjustmentSlider::new(
+                                tr("Temperature (K)"),
+                                &mut kelvin,
+                                ranges.temperature.clone(),
+                            )
                             .decimals(0)
-                            .step(1.0)
-                            .gradient(SliderGradient::CameraTint {
-                                neutral_fraction: tint_neutral_fraction,
-                            })
-                            .reset_to(base_tint)
+                            .step(10.0)
+                            .scale(moduwu_design::SliderScale::Reciprocal)
+                            .gradient(SliderGradient::Temperature)
+                            .reset_to(base_kelvin)
                             .show(ui)
-                    })
-                    .inner;
-                if kelvin_changed || tint_changed {
-                    // Both sliders back at the as-shot values, as their reset
-                    // leaves them, is as shot again.
-                    let as_shot = raw
-                        .white_balance_offsets_from_temperature_tint(kelvin, tint)
-                        .is_some_and(|(temperature, tint)| {
-                            temperature.abs() < 1e-5 && tint.abs() < 1e-5
-                        });
-                    let white_balance = if as_shot {
-                        Some(WhiteBalance::AsShot)
+                        })
+                        .inner;
+                    let base_tint = raw.as_shot_white_balance().map_or(tint, |value| value.1);
+                    let tint_range = ranges.tint;
+                    let tint_neutral_fraction = ((0.0 - tint_range.start())
+                        / (tint_range.end() - tint_range.start()).max(f32::EPSILON))
+                    .clamp(0.0, 1.0);
+                    let tint_changed = ui
+                        .push_id(base_tint.to_bits(), |ui| {
+                            AdjustmentSlider::new(tr("Tint"), &mut tint, tint_range)
+                                .decimals(0)
+                                .step(1.0)
+                                .gradient(SliderGradient::CameraTint {
+                                    neutral_fraction: tint_neutral_fraction,
+                                })
+                                .reset_to(base_tint)
+                                .show(ui)
+                        })
+                        .inner;
+                    if kelvin_changed || tint_changed {
+                        // Both sliders back at the as-shot values, as their reset
+                        // leaves them, is as shot again.
+                        let as_shot = raw
+                            .white_balance_offsets_from_temperature_tint(kelvin, tint)
+                            .is_some_and(|(temperature, tint)| {
+                                temperature.abs() < 1e-5 && tint.abs() < 1e-5
+                            });
+                        let white_balance = if as_shot {
+                            Some(WhiteBalance::AsShot)
+                        } else {
+                            raw.custom_white_balance(kelvin, tint)
+                        };
+                        if let Some(white_balance) = white_balance {
+                            exposure.white_balance = white_balance;
+                            *white_balance_picker_active = false;
+                            changed = true;
+                        }
+                    }
+                } else {
+                    *white_balance_picker_active = false;
+                    if raw.is_some_and(LoadedRaw::is_display_referred_raster) {
+                        changed |= gradient_float_param_slider(
+                            ui,
+                            &mut exposure.raster_temperature,
+                            effect_params::adjustment::TEMPERATURE,
+                            SliderGradient::Temperature,
+                        );
                     } else {
-                        raw.custom_white_balance(kelvin, tint)
-                    };
-                    if let Some(white_balance) = white_balance {
-                        exposure.white_balance = white_balance;
-                        *white_balance_picker_active = false;
-                        changed = true;
+                        ui.label(tr("White balance"));
+                        ui.label(
+                            egui::RichText::new(tr(
+                                "Unavailable: this image has no usable white-balance metadata",
+                            ))
+                            .size(11.5)
+                            .color(ui.visuals().weak_text_color()),
+                        );
                     }
                 }
-            } else {
-                *white_balance_picker_active = false;
-                if raw.is_some_and(LoadedRaw::is_display_referred_raster) {
-                    changed |= gradient_float_param_slider(
-                        ui,
-                        &mut exposure.raster_temperature,
-                        effect_params::adjustment::TEMPERATURE,
-                        SliderGradient::Temperature,
-                    );
-                } else {
-                    ui.label(tr("White balance"));
-                    ui.label(
-                        egui::RichText::new(tr(
-                            "Unavailable: this image has no usable white-balance metadata",
-                        ))
-                        .size(11.5)
-                        .color(ui.visuals().weak_text_color()),
-                    );
-                }
-            }
-            // A black-and-white photo keeps these for a return to colour
-            // but has no colour for them to change (`Treatment::Monochrome`).
-            ui.add_enabled_ui(!exposure.renders_monochrome(), |ui| {
-                changed |= hue_adjustment_slider(ui, &mut exposure.hue);
-                changed |=
-                    AdjustmentSlider::new(tr("Vibrance"), &mut exposure.vibrance, -100.0..=100.0)
-                        .decimals(0)
-                        .step(1.0)
-                        .show(ui);
-                changed |= AdjustmentSlider::new(
-                    tr("Saturation"),
-                    &mut exposure.saturation,
-                    -100.0..=100.0,
-                )
-                .decimals(0)
-                .step(1.0)
-                .show(ui);
+                // A black-and-white photo keeps these for a return to colour
+                // but has no colour for them to change (`Treatment::Monochrome`).
+                ui.add_enabled_ui(!exposure.renders_monochrome(), |ui| {
+                    changed |= hue_adjustment_slider(ui, &mut exposure.hue);
+                    changed |= AdjustmentSlider::new(
+                        tr("Vibrance"),
+                        &mut exposure.vibrance,
+                        -100.0..=100.0,
+                    )
+                    .decimals(0)
+                    .step(1.0)
+                    .show(ui);
+                    changed |= AdjustmentSlider::new(
+                        tr("Saturation"),
+                        &mut exposure.saturation,
+                        -100.0..=100.0,
+                    )
+                    .decimals(0)
+                    .step(1.0)
+                    .show(ui);
+                });
             });
-        });
-        changed |= action.apply(exposure, AdjustmentGroup::Color);
+        changed |= card.apply(action, exposure);
         if !exposure.card_on(CardSwitch::Color)
             || !matches!(action, adjustment_cards::CardAction::None)
         {
@@ -625,11 +659,18 @@ impl Sidebar {
         foldable: bool,
     ) -> bool {
         let mut changed = false;
-        let on = exposure.card_on(CardSwitch::ColorGrading);
-        let action = Self::adjustment_card(ui, "Color Grading", false, foldable, on, |ui| {
-            changed |= color_grading_editor(ui, &mut exposure.color_grading, selected_tab);
-        });
-        changed |= action.apply(exposure, AdjustmentGroup::ColorGrading);
+        let card = adjustment_cards::PhotoCard::group(AdjustmentGroup::ColorGrading);
+        let action = Self::adjustment_card(
+            ui,
+            "Color Grading",
+            false,
+            foldable,
+            card.state(exposure),
+            |ui| {
+                changed |= color_grading_editor(ui, &mut exposure.color_grading, selected_tab);
+            },
+        );
+        changed |= card.apply(action, exposure);
         changed
     }
 
@@ -751,21 +792,27 @@ impl Sidebar {
         let mut changed = false;
         let mut ai_request = None;
         let ai_before = exposure.ai_denoise_enabled;
-        let on = exposure.card_on(CardSwitch::Detail);
-        let action = Self::adjustment_card(ui, "Detail", false, foldable, on, |ui| {
-            if hot_pixels {
-                changed |= moduwu_design::toggle_row(
-                    ui,
-                    &mut exposure.hot_pixel_removal,
-                    tr("Remove hot pixels"),
-                )
-                .changed();
-                moduwu_design::section_separator(ui);
-            }
-            if ai_denoise != AiDenoiseOffer::Hidden {
-                let available = ai_denoise == AiDenoiseOffer::Available;
-                let mut ai_enabled = exposure.ai_denoise_enabled && available;
-                let toggle = ui
+        let card = adjustment_cards::PhotoCard::group_from(AdjustmentGroup::Detail, defaults);
+        let action = Self::adjustment_card(
+            ui,
+            "Detail",
+            false,
+            foldable,
+            card.state(exposure),
+            |ui| {
+                if hot_pixels {
+                    changed |= moduwu_design::toggle_row(
+                        ui,
+                        &mut exposure.hot_pixel_removal,
+                        tr("Remove hot pixels"),
+                    )
+                    .changed();
+                    moduwu_design::section_separator(ui);
+                }
+                if ai_denoise != AiDenoiseOffer::Hidden {
+                    let available = ai_denoise == AiDenoiseOffer::Available;
+                    let mut ai_enabled = exposure.ai_denoise_enabled && available;
+                    let toggle = ui
                     .add_enabled_ui(available, |ui| {
                         moduwu_design::toggle_with_help(
                             ui,
@@ -776,94 +823,99 @@ impl Sidebar {
                     })
                     .inner
                     .on_disabled_hover_text(tr("AI denoise isn’t available for linear DNGs: the camera demosaiced this file before saving it, as phones do. Use Luminance and Color noise reduction instead."));
-                if available && toggle.changed() {
-                    ai_request = Some(ai_enabled);
-                }
-                ui.weak(tr("Experimental"));
-                if ai_strength_available && exposure.ai_denoise_enabled {
-                    let mut strength_percent = exposure.ai_denoise_amount.clamp(0.0, 1.0) * 100.0;
-                    if AdjustmentSlider::new(tr("Strength"), &mut strength_percent, 0.0..=100.0)
-                        .decimals(0)
-                        .step(1.0)
-                        .reset_to(defaults.ai_denoise_amount * 100.0)
-                        .show(ui)
-                    {
-                        exposure.ai_denoise_amount = strength_percent / 100.0;
-                        changed = true;
+                    if available && toggle.changed() {
+                        ai_request = Some(ai_enabled);
                     }
+                    ui.weak(tr("Experimental"));
+                    if ai_strength_available && exposure.ai_denoise_enabled {
+                        let mut strength_percent =
+                            exposure.ai_denoise_amount.clamp(0.0, 1.0) * 100.0;
+                        if AdjustmentSlider::new(tr("Strength"), &mut strength_percent, 0.0..=100.0)
+                            .decimals(0)
+                            .step(1.0)
+                            .reset_to(defaults.ai_denoise_amount * 100.0)
+                            .show(ui)
+                        {
+                            exposure.ai_denoise_amount = strength_percent / 100.0;
+                            changed = true;
+                        }
+                    }
+                    moduwu_design::section_separator(ui);
                 }
-                moduwu_design::section_separator(ui);
-            }
-            moduwu_design::strong_with_help(
+                moduwu_design::strong_with_help(
                 ui,
                 tr("Noise reduction"),
                 tr("Profiled noise reduction follows the a·signal+b noise model estimated from the photo: its sensor data for RAWs, its pixels for rendered photos."),
             );
-            changed |= AdjustmentSlider::new(
-                tr("Luminance"),
-                &mut exposure.luminance_denoise,
-                0.0..=100.0,
-            )
-            .decimals(0)
-            .step(1.0)
-            .reset_to(defaults.luminance_denoise)
-            .show(ui);
-            let mut color_percent = exposure.chroma_denoise.clamp(0.0, 1.0) * 100.0;
-            if AdjustmentSlider::new(tr("Color"), &mut color_percent, 0.0..=100.0)
+                changed |= AdjustmentSlider::new(
+                    tr("Luminance"),
+                    &mut exposure.luminance_denoise,
+                    0.0..=100.0,
+                )
                 .decimals(0)
                 .step(1.0)
-                .reset_to(defaults.chroma_denoise.clamp(0.0, 1.0) * 100.0)
-                .show(ui)
-            {
-                exposure.chroma_denoise = color_percent / 100.0;
-                changed = true;
-            }
-            changed |= AdjustmentSlider::new(
-                tr("Denoise Detail"),
-                &mut exposure.denoise_detail,
-                0.0..=100.0,
-            )
-            .decimals(0)
-            .step(1.0)
-            .reset_to(defaults.denoise_detail)
-            .show(ui);
-            let previous_quality = exposure.denoise_quality;
-            moduwu_design::form_combo(
-                ui,
-                tr("Denoise quality"),
-                "develop-denoise-quality",
-                tr(exposure.denoise_quality.label()),
-                150.0,
-                |ui| {
-                    ui.selectable_value(
-                        &mut exposure.denoise_quality,
-                        DenoiseQuality::Fast,
-                        tr(DenoiseQuality::Fast.label()),
-                    );
-                    ui.selectable_value(
-                        &mut exposure.denoise_quality,
-                        DenoiseQuality::Balanced,
-                        tr(DenoiseQuality::Balanced.label()),
-                    );
-                    ui.selectable_value(
-                        &mut exposure.denoise_quality,
-                        DenoiseQuality::High,
-                        tr(DenoiseQuality::High.label()),
-                    );
-                },
-            );
-            changed |= previous_quality != exposure.denoise_quality;
-            moduwu_design::section_separator(ui);
-            changed |= match exposure.sharpen_method {
-                SharpenMethod::Deconvolution => {
-                    Self::show_capture_deconvolution(ui, exposure, defaults, photo.capture_radius)
+                .reset_to(defaults.luminance_denoise)
+                .show(ui);
+                let mut color_percent = exposure.chroma_denoise.clamp(0.0, 1.0) * 100.0;
+                if AdjustmentSlider::new(tr("Color"), &mut color_percent, 0.0..=100.0)
+                    .decimals(0)
+                    .step(1.0)
+                    .reset_to(defaults.chroma_denoise.clamp(0.0, 1.0) * 100.0)
+                    .show(ui)
+                {
+                    exposure.chroma_denoise = color_percent / 100.0;
+                    changed = true;
                 }
-                SharpenMethod::Legacy => {
-                    Self::show_legacy_capture_sharpening(ui, exposure, defaults)
-                }
-            };
-        });
-        changed |= action.apply_from(exposure, defaults, AdjustmentGroup::Detail);
+                changed |= AdjustmentSlider::new(
+                    tr("Denoise Detail"),
+                    &mut exposure.denoise_detail,
+                    0.0..=100.0,
+                )
+                .decimals(0)
+                .step(1.0)
+                .reset_to(defaults.denoise_detail)
+                .show(ui);
+                let previous_quality = exposure.denoise_quality;
+                moduwu_design::form_combo(
+                    ui,
+                    tr("Denoise quality"),
+                    "develop-denoise-quality",
+                    tr(exposure.denoise_quality.label()),
+                    150.0,
+                    |ui| {
+                        ui.selectable_value(
+                            &mut exposure.denoise_quality,
+                            DenoiseQuality::Fast,
+                            tr(DenoiseQuality::Fast.label()),
+                        );
+                        ui.selectable_value(
+                            &mut exposure.denoise_quality,
+                            DenoiseQuality::Balanced,
+                            tr(DenoiseQuality::Balanced.label()),
+                        );
+                        ui.selectable_value(
+                            &mut exposure.denoise_quality,
+                            DenoiseQuality::High,
+                            tr(DenoiseQuality::High.label()),
+                        );
+                    },
+                );
+                changed |= previous_quality != exposure.denoise_quality;
+                moduwu_design::section_separator(ui);
+                changed |= match exposure.sharpen_method {
+                    SharpenMethod::Deconvolution => Self::show_capture_deconvolution(
+                        ui,
+                        exposure,
+                        defaults,
+                        photo.capture_radius,
+                    ),
+                    SharpenMethod::Legacy => {
+                        Self::show_legacy_capture_sharpening(ui, exposure, defaults)
+                    }
+                };
+            },
+        );
+        changed |= card.apply(action, exposure);
         if exposure.ai_denoise_enabled != ai_before {
             ai_request = Some(exposure.ai_denoise_enabled);
             exposure.ai_denoise_enabled = ai_before;
@@ -882,30 +934,34 @@ impl Sidebar {
     ) -> (bool, Option<mask_effects::EffectPick>) {
         let mut changed = false;
         let mut added = None;
-        let on = exposure.card_on(CardSwitch::Effects);
-        let action = Self::adjustment_card(ui, "Effects", false, foldable, on, |ui| {
-            changed |= AdjustmentSlider::new(tr("Texture"), &mut exposure.texture, -100.0..=100.0)
-                .decimals(0)
-                .step(1.0)
-                .show(ui);
-            changed |= AdjustmentSlider::new(tr("Clarity"), &mut exposure.clarity, -100.0..=100.0)
-                .decimals(0)
-                .step(1.0)
-                .show(ui);
-            changed |= AdjustmentSlider::new(tr("Dehaze"), &mut exposure.dehaze, -100.0..=100.0)
-                .decimals(0)
-                .step(1.0)
-                .show(ui);
+        let card = adjustment_cards::PhotoCard::group(AdjustmentGroup::Effects);
+        let action =
+            Self::adjustment_card(ui, "Effects", false, foldable, card.state(exposure), |ui| {
+                changed |=
+                    AdjustmentSlider::new(tr("Texture"), &mut exposure.texture, -100.0..=100.0)
+                        .decimals(0)
+                        .step(1.0)
+                        .show(ui);
+                changed |=
+                    AdjustmentSlider::new(tr("Clarity"), &mut exposure.clarity, -100.0..=100.0)
+                        .decimals(0)
+                        .step(1.0)
+                        .show(ui);
+                changed |=
+                    AdjustmentSlider::new(tr("Dehaze"), &mut exposure.dehaze, -100.0..=100.0)
+                        .decimals(0)
+                        .step(1.0)
+                        .show(ui);
 
-            moduwu_design::section_separator(ui);
-            added = mask_effects::add_effect_controls(
-                ui,
-                &mask_effects::FINISH_EFFECTS,
-                global_effects,
-                photo_tiles,
-            );
-        });
-        changed |= action.apply(exposure, AdjustmentGroup::Effects);
+                moduwu_design::section_separator(ui);
+                added = mask_effects::add_effect_controls(
+                    ui,
+                    &mask_effects::FINISH_EFFECTS,
+                    global_effects,
+                    photo_tiles,
+                );
+            });
+        changed |= card.apply(action, exposure);
         (changed, added)
     }
 
@@ -952,8 +1008,10 @@ impl Sidebar {
         foldable: bool,
     ) -> bool {
         let mut changed = false;
-        let on = exposure.card_on(CardSwitch::ColorMixer);
         let monochrome = exposure.renders_monochrome();
+        let card = adjustment_cards::PhotoCard::new(CardSwitch::ColorMixer, |exposure| {
+            exposure.reset_color_mixer_card(monochrome)
+        });
         // One card under either name, so it keeps its fold state.
         let action = Self::adjustment_card_named(
             ui,
@@ -961,7 +1019,7 @@ impl Sidebar {
             Self::color_mixer_name(monochrome, false),
             false,
             foldable,
-            on,
+            card.state(exposure),
             |ui| {
                 changed |= color_mixer_body(
                     ui,
@@ -973,9 +1031,7 @@ impl Sidebar {
                 );
             },
         );
-        changed |= action.apply_to_card(exposure, CardSwitch::ColorMixer, |exposure| {
-            exposure.reset_color_mixer_card(monochrome)
-        });
+        changed |= card.apply(action, exposure);
         changed
     }
 
@@ -990,12 +1046,18 @@ impl Sidebar {
         use crate::ui::theme::HSL_CHANNELS as CHANNELS;
 
         let mut changed = false;
-        let on = exposure.card_on(CardSwitch::Calibration);
-        let action = Self::adjustment_card(ui, "Calibration", false, foldable, on, |ui| {
-            let calibration = &mut exposure.calibration;
-            // Each primary with the channels its hue track runs through, as
-            // the hue turns it (negative, neutral, positive).
-            let primaries = [
+        let card = adjustment_cards::PhotoCard::group(AdjustmentGroup::Calibration);
+        let action = Self::adjustment_card(
+            ui,
+            "Calibration",
+            false,
+            foldable,
+            card.state(exposure),
+            |ui| {
+                let calibration = &mut exposure.calibration;
+                // Each primary with the channels its hue track runs through, as
+                // the hue turns it (negative, neutral, positive).
+                let primaries = [
                 (
                     &mut calibration.red,
                     tr("Red Primary"),
@@ -1015,43 +1077,44 @@ impl Sidebar {
                     [4, 5, 6],
                 ),
             ];
-            for (index, (primary, heading, help, [negative, neutral, positive])) in
-                primaries.into_iter().enumerate()
-            {
-                if index > 0 {
-                    moduwu_design::section_separator(ui);
+                for (index, (primary, heading, help, [negative, neutral, positive])) in
+                    primaries.into_iter().enumerate()
+                {
+                    if index > 0 {
+                        moduwu_design::section_separator(ui);
+                    }
+                    moduwu_design::strong_with_help(ui, heading, help);
+                    let accent = CHANNELS[neutral].1;
+                    ui.push_id(("calibration-primary", index), |ui| {
+                        changed |= AdjustmentSlider::new(
+                            tr("Hue"),
+                            &mut primary.hue,
+                            -CALIBRATION_LIMIT..=CALIBRATION_LIMIT,
+                        )
+                        .decimals(0)
+                        .step(1.0)
+                        .accent(accent)
+                        .gradient(SliderGradient::ChannelHue {
+                            left: CHANNELS[negative].1,
+                            center: accent,
+                            right: CHANNELS[positive].1,
+                        })
+                        .show(ui);
+                        changed |= AdjustmentSlider::new(
+                            tr("Saturation"),
+                            &mut primary.saturation,
+                            -CALIBRATION_LIMIT..=CALIBRATION_LIMIT,
+                        )
+                        .decimals(0)
+                        .step(1.0)
+                        .accent(accent)
+                        .gradient(SliderGradient::Saturation(accent))
+                        .show(ui);
+                    });
                 }
-                moduwu_design::strong_with_help(ui, heading, help);
-                let accent = CHANNELS[neutral].1;
-                ui.push_id(("calibration-primary", index), |ui| {
-                    changed |= AdjustmentSlider::new(
-                        tr("Hue"),
-                        &mut primary.hue,
-                        -CALIBRATION_LIMIT..=CALIBRATION_LIMIT,
-                    )
-                    .decimals(0)
-                    .step(1.0)
-                    .accent(accent)
-                    .gradient(SliderGradient::ChannelHue {
-                        left: CHANNELS[negative].1,
-                        center: accent,
-                        right: CHANNELS[positive].1,
-                    })
-                    .show(ui);
-                    changed |= AdjustmentSlider::new(
-                        tr("Saturation"),
-                        &mut primary.saturation,
-                        -CALIBRATION_LIMIT..=CALIBRATION_LIMIT,
-                    )
-                    .decimals(0)
-                    .step(1.0)
-                    .accent(accent)
-                    .gradient(SliderGradient::Saturation(accent))
-                    .show(ui);
-                });
-            }
-        });
-        changed |= action.apply(exposure, AdjustmentGroup::Calibration);
+            },
+        );
+        changed |= card.apply(action, exposure);
         changed
     }
 }

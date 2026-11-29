@@ -360,6 +360,21 @@ impl LensCorrectionState {
         }
     }
 
+    /// Whether the profile, its corrections or the manual correction differ
+    /// from what [`Self::automatic`] would set, which the Lens Corrections
+    /// card's reset restores. The switch is not compared.
+    pub(crate) fn differs_from_automatic(&self, automatic: AutomaticLensCorrection) -> bool {
+        let (maker, model) = self
+            .catalog
+            .auto_match
+            .as_ref()
+            .map_or(("", ""), |lens| (lens.maker.as_str(), lens.model.as_str()));
+        self.manual.is_some()
+            || self.corrections != automatic.corrections
+            || self.selected_maker != maker
+            || self.selected_model != model
+    }
+
     /// Switches to hand-set corrections, starting neutral, or back to the
     /// selected profile. `enabled` is the card's switch, which also gates its
     /// chromatic aberration removal, so neither mode changes it.

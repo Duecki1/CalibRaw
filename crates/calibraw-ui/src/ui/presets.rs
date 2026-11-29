@@ -179,7 +179,7 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
     if let Some((name, amount)) = app.applied_preset_amount() {
         let name = name.to_owned();
         let mut percent = amount * 100.0;
-        let changed = moduwu_design::content_card(ui, |ui| {
+        let changed = moduwu_design::flat_section(ui, |ui| {
             ui.add(egui::Label::new(egui::RichText::new(&name).strong()).truncate());
             AdjustmentSlider::new(tr("Amount"), &mut percent, 0.0..=100.0)
                 .decimals(0)
@@ -191,7 +191,6 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
         if changed {
             app.set_applied_preset_amount(percent / 100.0);
         }
-        moduwu_design::card_gap(ui);
     }
 
     let mut notes = Vec::new();
@@ -229,7 +228,7 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
         ));
     }
     if !notes.is_empty() {
-        moduwu_design::content_card(ui, |ui| {
+        moduwu_design::flat_section(ui, |ui| {
             for (text, color, details) in &notes {
                 let response = show_note(ui, text, *color);
                 if let Some(details) = details {
@@ -242,8 +241,10 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
     let caps = app.caps();
     let can_create_preset = app.can_create_preset();
     let mut hovered = None;
+    // Flat sections above end at their divider; keep the group cards clear of it.
+    ui.add_space(ui.spacing().item_spacing.y);
     for (index, group) in list.groups.iter().enumerate() {
-        if index > 0 || !notes.is_empty() {
+        if index > 0 {
             moduwu_design::card_gap(ui);
         }
         moduwu_design::content_card(ui, |ui| {

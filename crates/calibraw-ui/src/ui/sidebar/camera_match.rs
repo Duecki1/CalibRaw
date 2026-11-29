@@ -1,7 +1,7 @@
 //! The Develop card of the look fitted to the camera's own JPEG preview,
 //! shown while the photo has one: its amount and its removal.
 
-use super::adjustment_cards::CardAction;
+use super::adjustment_cards::{CardAction, CardState};
 use super::*;
 use crate::app::CAMERA_MATCH_CARD_TITLE;
 use crate::i18n::tr;
@@ -28,25 +28,28 @@ impl Sidebar {
         foldable: bool,
     ) -> Option<CameraMatchAction> {
         let mut action = None;
-        let card = Self::adjustment_card(ui, CAMERA_MATCH_CARD_TITLE, false, foldable, on, |ui| {
-            let mut percent = amount * 100.0;
-            if AdjustmentSlider::new(tr("Amount"), &mut percent, 0.0..=100.0)
-                .decimals(0)
-                .step(1.0)
-                .reset_to(CameraLook::DEFAULT_AMOUNT * 100.0)
-                .show(ui)
-            {
-                action = Some(CameraMatchAction::Amount(percent / 100.0));
-            }
-            if moduwu_design::full_width_button(
-                ui,
-                format!("{}  {}", egui_phosphor::regular::TRASH, tr("Remove")),
-            )
-            .clicked()
-            {
-                action = Some(CameraMatchAction::Remove);
-            }
-        });
+        // Reset restores the default amount.
+        let state = CardState::new(on, amount != CameraLook::DEFAULT_AMOUNT);
+        let card =
+            Self::adjustment_card(ui, CAMERA_MATCH_CARD_TITLE, false, foldable, state, |ui| {
+                let mut percent = amount * 100.0;
+                if AdjustmentSlider::new(tr("Amount"), &mut percent, 0.0..=100.0)
+                    .decimals(0)
+                    .step(1.0)
+                    .reset_to(CameraLook::DEFAULT_AMOUNT * 100.0)
+                    .show(ui)
+                {
+                    action = Some(CameraMatchAction::Amount(percent / 100.0));
+                }
+                if moduwu_design::full_width_button(
+                    ui,
+                    format!("{}  {}", egui_phosphor::regular::TRASH, tr("Remove")),
+                )
+                .clicked()
+                {
+                    action = Some(CameraMatchAction::Remove);
+                }
+            });
         match card {
             CardAction::None => {}
             CardAction::Toggle => action = Some(CameraMatchAction::Toggle),
