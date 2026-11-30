@@ -322,11 +322,7 @@ impl Sidebar {
 
     /// Custom, a full-width row below the common ratios rather than a tile
     /// alone on a row of its own.
-    fn show_custom_aspect_choice(
-        ui: &mut Ui,
-        ratio: &mut CropAspectRatio,
-        crop_is_portrait: bool,
-    ) {
+    fn show_custom_aspect_choice(ui: &mut Ui, ratio: &mut CropAspectRatio, crop_is_portrait: bool) {
         let selected = AspectChoice::of(*ratio) == AspectChoice::Custom;
         let width = ui.available_width();
         let response = moduwu_design::labelled_icon_button(

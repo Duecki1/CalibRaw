@@ -83,14 +83,34 @@ const THEMES: [Theme; 9] = [
 /// for, and whether it runs at the platform's largest interface size
 /// instead of 100 %.
 const SIZES: [(&str, [u32; 2], PlatformCaps, bool); 8] = [
-    ("desktop-1280x800", [1280, 800], PlatformCaps::DESKTOP, false),
+    (
+        "desktop-1280x800",
+        [1280, 800],
+        PlatformCaps::DESKTOP,
+        false,
+    ),
     ("compact-900x680", [900, 680], PlatformCaps::DESKTOP, false),
     ("portrait-480x800", [480, 800], PlatformCaps::DESKTOP, false),
     ("phone-412x915", [412, 915], PlatformCaps::ANDROID, false),
     ("phone-360x800", [360, 800], PlatformCaps::ANDROID, false),
-    ("phone-sideways-915x412", [915, 412], PlatformCaps::ANDROID, false),
-    ("desktop-1280x800-largest", [1280, 800], PlatformCaps::DESKTOP, true),
-    ("phone-360x800-largest", [360, 800], PlatformCaps::ANDROID, true),
+    (
+        "phone-sideways-915x412",
+        [915, 412],
+        PlatformCaps::ANDROID,
+        false,
+    ),
+    (
+        "desktop-1280x800-largest",
+        [1280, 800],
+        PlatformCaps::DESKTOP,
+        true,
+    ),
+    (
+        "phone-360x800-largest",
+        [360, 800],
+        PlatformCaps::ANDROID,
+        true,
+    ),
 ];
 
 /// Whether `theme` is captured at a size with `caps`: a phone has no density
@@ -919,10 +939,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         }
                         (Setup::LightRays, 2) if docked => {
                             vec![
-                                egui::Event::PointerMoved(egui::pos2(
-                                    screen.x - 140.0,
-                                    280.0,
-                                )),
+                                egui::Event::PointerMoved(egui::pos2(screen.x - 140.0, 280.0)),
                                 egui::Event::MouseWheel {
                                     unit: egui::MouseWheelUnit::Point,
                                     delta: egui::vec2(0.0, -2400.0),
@@ -956,10 +973,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     };
                     let mut output = context.run_ui(
                         egui::RawInput {
-                            screen_rect: Some(egui::Rect::from_min_size(
-                                egui::Pos2::ZERO,
-                                screen,
-                            )),
+                            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
                             time: Some(frame_number as f64 / 10.0),
                             events,
                             ..Default::default()

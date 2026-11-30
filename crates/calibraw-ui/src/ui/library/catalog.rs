@@ -406,23 +406,11 @@ pub(super) fn thumbnail_tile(
         );
         // The thumbnail stays until the saved edits it lacks have rendered.
         if entry.edits == ThumbnailEdits::Rendering {
-            crate::ui::components::loading_wave::paint_loading_wave(
-                ui,
-                image_rect,
-                radius,
-            );
+            crate::ui::components::loading_wave::paint_loading_wave(ui, image_rect, radius);
         }
     } else {
-        painter.rect_filled(
-            image_rect,
-            radius,
-            ui.visuals().extreme_bg_color,
-        );
-        crate::ui::components::loading_wave::paint_loading_wave(
-            ui,
-            image_rect,
-            radius,
-        );
+        painter.rect_filled(image_rect, radius, ui.visuals().extreme_bg_color);
+        crate::ui::components::loading_wave::paint_loading_wave(ui, image_rect, radius);
         painter.text(
             image_rect.center(),
             Align2::CENTER_CENTER,
@@ -471,12 +459,7 @@ pub(super) fn paint_thumbnail_selection(ui: &Ui, rect: egui::Rect, selected: boo
     let radius = thumbnail_radius(ui.ctx());
     if selected {
         painter.rect_filled(rect, radius, accent.gamma_multiply(0.28));
-        painter.rect_stroke(
-            rect,
-            radius,
-            Stroke::new(3.0, accent),
-            StrokeKind::Inside,
-        );
+        painter.rect_stroke(rect, radius, Stroke::new(3.0, accent), StrokeKind::Inside);
     }
     if active {
         let inset = if selected { 3.0 } else { 0.0 };

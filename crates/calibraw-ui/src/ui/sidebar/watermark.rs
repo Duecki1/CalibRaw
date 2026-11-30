@@ -56,17 +56,13 @@ pub(super) fn watermark_card(ui: &mut Ui, view: WatermarkView) -> Option<Waterma
                 .show(ui);
             // A centered watermark keeps no distance from the edges.
             if anchor != WatermarkAnchor::Center {
-                AdjustmentSlider::new(
-                    tr("Margin"),
-                    &mut margin,
-                    WatermarkPlacement::MARGIN_RANGE,
-                )
-                .id_salt("Margin (%)")
-                .suffix(" %")
-                .decimals(1)
-                .step(0.5)
-                .reset_to(WatermarkPlacement::DEFAULT_MARGIN)
-                .show(ui);
+                AdjustmentSlider::new(tr("Margin"), &mut margin, WatermarkPlacement::MARGIN_RANGE)
+                    .id_salt("Margin (%)")
+                    .suffix(" %")
+                    .decimals(1)
+                    .step(0.5)
+                    .reset_to(WatermarkPlacement::DEFAULT_MARGIN)
+                    .show(ui);
             }
             let edited = WatermarkPlacement::new(anchor, margin, size);
             if edited != placement {

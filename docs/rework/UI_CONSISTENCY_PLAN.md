@@ -1,7 +1,9 @@
 # UI consistency and phone-space plan
 
 Follow-up to [UI_REWORK_PLAN.md](UI_REWORK_PLAN.md), written 2026-11-30
-against `b30e7325`. Plan only; nothing here is implemented yet.
+against `b30e7325`. Implemented on `ui-rework-part0` the same day; section 8
+records the choices made on the open questions and where the build differs
+from the items.
 
 Sources:
 
@@ -309,3 +311,47 @@ keyboard open for value entry, the sheet at each stop, and 120 %.
    pair, or short names everywhere?
 6. **Plain Grey primary (C8).** Near-white primary buttons in Plain Grey
    Dark, or keep grey and accept the weaker cue?
+
+## 8. As implemented
+
+All nine changes of section 6 are in. Open questions, decided as proposed
+until reviewed:
+
+1. **Library marks:** read as P8 and P9.
+2. **Context-bar chips:** horizontal chips (`moduwu_design::rail_chip`); the
+   tool bar keeps its labels.
+3. **Mask strip:** its height is reserved; the photo is fitted above it.
+4. **Interface size:** the steps of S1, offered in first-run setup.
+5. **Names:** long section titles with short tabs, recorded in section 8 of
+   the rework plan. With labels on, the Portrait header leaves out the title
+   (U2), so the two rarely show together.
+6. **Plain Grey primary:** near-white (#ececec, dark text) in Plain Grey
+   Dark, near-black (#1e1e1e, white text) in Plain Grey Light, as the new
+   `primary`/`on_primary` palette roles; the accent stays grey.
+
+Where the build differs from the items:
+
+- **P4/P5:** the collapsed stop is a 16 dp handle strip for every tool. The
+  Mask tab pins a header too: the mask's ⋯ and eye (U4). A tap on the
+  header's empty area folds or unfolds the sheet like the handle.
+- **P10:** the format badge already showed only on rendered photos; the
+  radius change applies to touch layouts, since the desktop hover card nests
+  in the 16 pt tile corner. A stale thumbnail keeps its refresh pill.
+- **C1/C2:** mask opacities, feathers, grow, edge refine and flow show in
+  percent; units moved out of labels (Watermark, Carousel, Scale,
+  Temperature); Transform's degree sliders got "°". Decimals of stored
+  values did not change, since a slider's decimals round what it stores.
+- **C6:** every mask kind's default name is now sentence case. The v1.0
+  Background migration renames to the current default, so four
+  `data/formats` goldens were re-blessed.
+- **C11:** the curve's gestures show in the status chip while the shown
+  curve has no point of its own, rather than as a tip with a clip. The
+  empty Retouch history is hidden; the preset dialog explains only an empty
+  selection.
+- **C13:** the quick-control rail labels its buttons on touch (Add and
+  Subtract for the refinement brush); desktop keeps its tooltips.
+- **C18:** Library's grid header stays where it is.
+- **U9:** the phone selection bar shows Export and More labelled where they
+  fit.
+- **S5:** `desktop-1280x800-largest` (150 %) and `phone-360x800-largest`
+  (120 %), in Plain Grey Dark and German.

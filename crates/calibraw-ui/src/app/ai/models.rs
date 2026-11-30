@@ -162,7 +162,8 @@ impl CalibRawApp {
                         &[]
                     },
                 );
-            });
+            },
+        );
     }
 
     /// Warning shown when Manual runtime mode has no trusted library. Every local-AI consent

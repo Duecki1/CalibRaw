@@ -1339,14 +1339,14 @@ impl Settings {
         let mut diagnostic_view = diagnostic_log.as_str();
         let view_log = tr("View diagnostic log");
         moduwu_design::disclosure(ui, view_log, view_log, false, |ui| {
-                ui.add(
-                    egui::TextEdit::multiline(&mut diagnostic_view)
-                        .font(egui::TextStyle::Monospace)
-                        .interactive(false)
-                        .desired_rows(rows)
-                        .desired_width(f32::INFINITY),
-                );
-            });
+            ui.add(
+                egui::TextEdit::multiline(&mut diagnostic_view)
+                    .font(egui::TextStyle::Monospace)
+                    .interactive(false)
+                    .desired_rows(rows)
+                    .desired_width(f32::INFINITY),
+            );
+        });
     }
 
     /// The line under a section's header that says what its settings apply

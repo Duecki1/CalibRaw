@@ -221,8 +221,12 @@ impl PreviewLayout {
         let size = text.size() + 2.0 * padding;
         let top = photo.top().max(viewport.top()) + 14.0;
         let rect = Rect::from_min_size(egui::pos2(photo.center().x - size.x * 0.5, top), size);
-        ui.interact(rect, ui.id().with("preview-status-chip"), egui::Sense::hover())
-            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
+        ui.interact(
+            rect,
+            ui.id().with("preview-status-chip"),
+            egui::Sense::hover(),
+        )
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
         painter.rect_filled(rect, size.y * 0.5, Color32::from_black_alpha(170));
         painter.galley(rect.min + padding, text, Color32::WHITE);
     }

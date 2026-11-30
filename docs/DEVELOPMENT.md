@@ -78,7 +78,8 @@ cargo deny check
   declaration, and every Rust-to-Java call, against each other.
 - `cargo xtask ui-lint` reports UI code that bypasses an established shared
   control (`DragValue` instead of `NumberField`, raw `ComboBox`, `egui::Slider`,
-  singleline `TextEdit`, `Window` or egui menus) or re-exports Moduwu items.
+  singleline `TextEdit`, `Window`, egui menus or `CollapsingHeader` instead of
+  `moduwu_design::disclosure`) or re-exports Moduwu items.
   Findings are keyed by rule, enclosing function and source line, so moving
   code keeps its approval but replacing one bypass with another does not.
   Approved findings live in `xtask/ui-lint-baseline.json`, each with a reason;
@@ -343,10 +344,28 @@ controls, `NumberField`, `Slider`, buttons, menus, dialogs and responsive
 helpers. Import them from `moduwu_design` directly; CalibRaw does not re-export
 them (`ui-lint` enforces this). `crates/calibraw-ui/src/ui/theme.rs` holds theme
 installation and photo/editor-specific colours, and `appearance.rs` the
-persisted `UiDesign` and `PreviewBackdrop` settings. Keep specialized image
+persisted `UiDesign`, `UiScale` (Interface size) and `PreviewBackdrop`
+settings. Interface size is egui's zoom factor: layout code that picks a
+device class (phone or tablet) reads the unscaled size
+(`DevelopArrangement::of`), and code that sizes renders or decodes reads
+physical pixels, never points. Keep specialized image
 canvases, mask cards, and colour controls in their existing components.
 
 - Use secondary/primary action buttons for forms, settings and dialog footers.
+  A row of buttons has one height: icon buttons beside labelled ones take
+  `labelled_icon_button_height`. A primary button fills with the palette's
+  `primary` role, which the neutral themes keep apart from their grey accent.
+- A group that folds inside a section, dialog or settings page is a
+  `moduwu_design::disclosure`; a section folds with `section_header_row` and
+  the section chevron. A header ends with its switch, so reset (shown only
+  with edits) and the menu sit left of it; a folded section without edits
+  shows no switch.
+- Show every 0–1 amount (opacity, feather, flow) in whole percent with
+  `fraction_percent_slider`, and put units after values (`suffix`: " %",
+  "°", " K"), never in the label.
+- Every instruction over the photo is the preview's status chip
+  (`PreviewLayout::paint_status_chip`; a panel control asks for one with
+  `preview::request_status_chip`), centred at the top of the visible photo.
 - Open menus with `moduwu_design::context_menu`, `dropdown_menu` or
   `overflow_menu`: popups on desktop, bottom sheets on touch layouts, where a
   context menu opens on a long press. Pickers (`moduwu_design::Picker::show_menu`)
@@ -425,8 +444,12 @@ canvases, mask cards, and colour controls in their existing components.
   through `AppAction`. Background document loading and batch operations contain
   documented exceptions: interactive tab activation can cancel their AI work.
 - In Portrait Develop, keep Edit and Masks context tabs directly above the tool
-  navigation, with Add pinned beside the scrolling tabs. Float the mask strip
-  at the bottom of the exposed photo. Other tools keep their selectors at the
+  navigation as sideways chips (`moduwu_design::rail_chip`), with Add pinned
+  beside the scrolling tabs. Float the mask strip at the bottom of the exposed
+  photo; the photo is fitted above it. The sheet pins its section's header
+  below the handle (`ui/sidebar/sheet_header.rs`): a section draws its header
+  with `Sidebar::section_header`, and it leaves out the title while the
+  selected tab's label names it. Other tools keep their selectors at the
   top of the sheet. Sideways phones keep context choices at the top of the
   side sheet. Keep drawing controls inside `Sidebar::photo_overlay_region`,
   which leaves out the floating histogram and Compare. The top bar holds Back,

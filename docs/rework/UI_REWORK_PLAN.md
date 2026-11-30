@@ -589,6 +589,11 @@ Part 9 uses a standalone Settings destination with categories and pages.
 | Comfortable | Modern (serialized `comfortable` stays) | Settings |
 | Brush Size 0.055 | 5.5 % | Retouch, mask brushes |
 | Small / Default / Max | Small / Default / Max / Custom | Export |
+| Tone curve, Color grading, Lens corrections | Section titles keep these; tabs, pickers and strips use Curve, Grading, Lens (an approved pair, consistency plan C7) | Sheet tabs, section headers |
+| Radial Gradient, Linear Gradient (new component names) | Radial gradient, Linear gradient: the picker's Radial and Linear plus "gradient"; other kinds in sentence case | Component rows |
+| Component opacity 1.00, Feather 0.55 | 100 %, 55 % | Masks, as Retouch |
+| ORIGINAL | Original | Compare pill |
+| Choose edits to copy… | Copy some edits… | ⋯ menu, shortcuts |
 
 Every change in this table carries translations for all 16 locales in the same
 change.

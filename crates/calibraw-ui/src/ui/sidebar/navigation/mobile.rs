@@ -208,8 +208,7 @@ impl Sidebar {
                     let selected = app.develop_ui.adjustment_section == section
                         && (section != AdjustmentSection::Effects
                             || app.develop_ui.effect_component.is_none());
-                    if Self::context_tab(ui, icon, label, show_labels, selected).clicked()
-                    {
+                    if Self::context_tab(ui, icon, label, show_labels, selected).clicked() {
                         app.develop_ui.adjustment_section = section;
                         app.develop_ui.effect_component = None;
                         if section != AdjustmentSection::ColorMixer {
@@ -288,8 +287,7 @@ impl Sidebar {
                     let selected = app.develop_ui.mask_section == section
                         && (section != MaskSection::Effects
                             || app.develop_ui.mask_effect_component.is_none());
-                    if Self::context_tab(ui, icon, label, show_labels, selected).clicked()
-                    {
+                    if Self::context_tab(ui, icon, label, show_labels, selected).clicked() {
                         app.develop_ui.mask_section = section;
                         app.develop_ui.mask_effect_component = None;
                         if section != MaskSection::ColorMixer {

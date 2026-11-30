@@ -549,12 +549,12 @@ impl CalibRawApp {
                     );
                     let details = tr("Technical details");
                     moduwu_design::disclosure(ui, details, details, false, |ui| {
-                            ui.add(
-                                egui::Label::new(egui::RichText::new(&dialog.detail).monospace())
-                                    .wrap()
-                                    .selectable(true),
-                            );
-                        });
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&dialog.detail).monospace())
+                                .wrap()
+                                .selectable(true),
+                        );
+                    });
                 },
                 |ui| {
                     close |= moduwu_design::secondary_button(ui, tr("Close")).clicked();

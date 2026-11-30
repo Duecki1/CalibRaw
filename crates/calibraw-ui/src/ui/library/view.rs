@@ -228,12 +228,7 @@ impl Library {
 /// The floating Add photos action of media-library platforms, in the
 /// bottom-right corner: primary unless the library shows a linked folder,
 /// where importing copies photos into a folder kept elsewhere.
-fn show_add_photos_action(
-    ui: &mut Ui,
-    app: &mut CalibRawApp,
-    frame: &eframe::Frame,
-    linked: bool,
-) {
+fn show_add_photos_action(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame, linked: bool) {
     let margin = Metrics::of(ui.ctx()).floating_action_margin;
     let bounds = ui.max_rect().shrink(margin);
     let mut action = ui.new_child(
@@ -246,8 +241,13 @@ fn show_add_photos_action(
     } else {
         ButtonKind::Primary
     };
-    let response =
-        moduwu_design::labelled_icon_button(&mut action, kind, Some(Icon::Plus), tr("Add photos"), None);
+    let response = moduwu_design::labelled_icon_button(
+        &mut action,
+        kind,
+        Some(Icon::Plus),
+        tr("Add photos"),
+        None,
+    );
     add_photos_menu(&response, app, frame);
 }
 

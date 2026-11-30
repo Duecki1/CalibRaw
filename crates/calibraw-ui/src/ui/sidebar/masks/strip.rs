@@ -31,9 +31,8 @@ impl Sidebar {
     ) {
         Self::show_ai_update_card(ui, app, frame);
 
-        let sheet =
-            crate::ui::layout::DevelopArrangement::current(app.caps(), ui.ctx())
-                == crate::ui::layout::DevelopArrangement::Overlay;
+        let sheet = crate::ui::layout::DevelopArrangement::current(app.caps(), ui.ctx())
+            == crate::ui::layout::DevelopArrangement::Overlay;
         if app.masks.stack.masks.is_empty() {
             // The photo strip can be obscured by the keyboard or a short window.
             if sheet && crate::ui::preview::mask_list_rect(ui.ctx()).is_none() {

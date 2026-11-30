@@ -59,9 +59,8 @@ struct SheetTop {
 
 impl SheetTop {
     fn of(app: &CalibRawApp, ctx: &egui::Context, bar: Option<ContextBar>) -> Self {
-        let header = Sidebar::sheet_has_section_header(app).then(|| {
-            moduwu_design::section_header_height(moduwu_design::Metrics::of(ctx))
-        });
+        let header = Sidebar::sheet_has_section_header(app)
+            .then(|| moduwu_design::section_header_height(moduwu_design::Metrics::of(ctx)));
         Self {
             handle: if header.is_some() {
                 HANDLE_ZONE_HEIGHT
@@ -304,10 +303,8 @@ fn show_sheet(
                 ui.visuals().weak_text_color(),
             );
             if let Some(header) = top.header {
-                let rows = egui::Rangef::new(
-                    sheet.top() + top.handle,
-                    sheet.top() + top.handle + header,
-                );
+                let rows =
+                    egui::Rangef::new(sheet.top() + top.handle, sheet.top() + top.handle + header);
                 Sidebar::offer_sheet_header(
                     context,
                     rows,
