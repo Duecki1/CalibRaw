@@ -12,18 +12,11 @@ use egui_phosphor::bold;
 pub(super) fn watermark_card(ui: &mut Ui, view: WatermarkView) -> Option<WatermarkAction> {
     let mut action = None;
     let mut enabled = view.enabled;
-    let switch = ui
-        .add_enabled_ui(!view.loading, |ui| {
-            super::export::switch_heading(ui, tr("Watermark"), &mut enabled, None)
-        })
-        .inner;
-    if switch.changed() {
-        action = Some(WatermarkAction::SetEnabled(enabled));
-    }
-    if view.loading {
-        ui.add(egui::Spinner::new());
-    }
-    if let Some((texture, size)) = view.shown_image() {
+    let switch = super::export::GroupSwitch::new(&mut enabled).busy(view.loading);
+    super::export::export_group(ui, tr("Watermark"), None, Some(switch), |ui| {
+        let Some((texture, size)) = view.shown_image() else {
+            return;
+        };
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = moduwu_design::SPACE_SM;
             ui.horizontal(|ui| {
@@ -82,8 +75,10 @@ pub(super) fn watermark_card(ui: &mut Ui, view: WatermarkView) -> Option<Waterma
                 action = Some(WatermarkAction::SetOpacity(edited));
             }
         });
+    });
+    if enabled != view.enabled {
+        action = Some(WatermarkAction::SetEnabled(enabled));
     }
-    super::export::end_group(ui);
     action
 }
 
