@@ -142,7 +142,8 @@ impl Sidebar {
                             240.0,
                             |ui| {
                                 for maker in &makers {
-                                    ui.selectable_value(
+                                    moduwu_design::combo_value(
+                                        ui,
                                         &mut state.selected_maker,
                                         maker.clone(),
                                         if maker.is_empty() {
@@ -184,7 +185,8 @@ impl Sidebar {
                             240.0,
                             |ui| {
                                 for model in &models {
-                                    ui.selectable_value(
+                                    moduwu_design::combo_value(
+                                        ui,
                                         &mut state.selected_model,
                                         model.clone(),
                                         model,
@@ -436,23 +438,45 @@ impl Sidebar {
                     } else {
                         tr("user modified").to_owned()
                     };
-                    ui.horizontal(|ui| {
-                        let picker_width = moduwu_design::Metrics::of(ui.ctx()).toolbar_icon_edge;
-                        let combo_width =
-                            (ui.available_width() - picker_width - ui.spacing().item_spacing.x)
-                                .clamp(1.0, 240.0);
+                    moduwu_design::property_row(ui, tr("White balance"), |ui| {
+                        let metrics = moduwu_design::Metrics::of(ui.ctx());
+                        let picker_edge = if metrics.touch_layout {
+                            48.0
+                        } else {
+                            metrics.toolbar_icon_edge
+                        };
+                        let picker = moduwu_design::ghost_icon_toggle_button(
+                            ui,
+                            egui_phosphor::bold::EYEDROPPER,
+                            *white_balance_picker_active,
+                            egui::Vec2::splat(picker_edge),
+                            tr("Pick a neutral gray or white area in the image"),
+                        );
+                        if picker.clicked() {
+                            *white_balance_picker_active = !*white_balance_picker_active;
+                        }
+                        let combo_width = ui.available_width().clamp(1.0, 160.0);
                         moduwu_design::combo_box(
                             "global-white-balance-preset",
                             selection,
                             combo_width,
                         )
+                        .title(tr("White balance"))
                         .show_ui(ui, |ui| {
-                            if ui.selectable_label(false, tr("as shot")).clicked() {
+                            if ui
+                                .add(moduwu_design::MenuItem::new(tr("as shot")))
+                                .clicked()
+                            {
+                                ui.close();
                                 exposure.white_balance = WhiteBalance::AsShot;
                                 *white_balance_picker_active = false;
                                 changed = true;
                             }
-                            if ui.selectable_label(false, tr("from image area")).clicked() {
+                            if ui
+                                .add(moduwu_design::MenuItem::new(tr("from image area")))
+                                .clicked()
+                            {
+                                ui.close();
                                 *white_balance_picker_active = true;
                             }
                             ui.label(
@@ -461,9 +485,10 @@ impl Sidebar {
                                     .color(ui.visuals().weak_text_color()),
                             );
                             if ui
-                                .selectable_label(false, tr("camera reference (D65)"))
+                                .add(moduwu_design::MenuItem::new(tr("camera reference (D65)")))
                                 .clicked()
                             {
+                                ui.close();
                                 if let Some(white_balance) = raw
                                     .reference_white_balance_offsets()
                                     .and_then(|offsets| raw.white_balance_from_offsets(offsets))
@@ -483,7 +508,9 @@ impl Sidebar {
                                     .strong(),
                                 );
                                 for preset in &presets {
-                                    if ui.selectable_label(false, &preset.name).clicked() {
+                                    if ui.add(moduwu_design::MenuItem::new(&preset.name)).clicked()
+                                    {
+                                        ui.close();
                                         if let Some(white_balance) = raw
                                             .white_balance_offsets_from_coefficients(
                                                 preset.coefficients,
@@ -507,9 +534,10 @@ impl Sidebar {
                             );
                             for temperature in [2500.0, 3200.0, 4500.0, 6000.0, 8500.0] {
                                 if ui
-                                    .selectable_label(false, format!("{temperature:.0}K"))
+                                    .add(moduwu_design::MenuItem::new(format!("{temperature:.0}K")))
                                     .clicked()
                                 {
+                                    ui.close();
                                     if let Some(white_balance) =
                                         raw.custom_white_balance(temperature, 0.0)
                                     {
@@ -520,19 +548,6 @@ impl Sidebar {
                                 }
                             }
                         });
-                        let picker = moduwu_design::ghost_icon_toggle_button(
-                            ui,
-                            egui_phosphor::bold::EYEDROPPER,
-                            *white_balance_picker_active,
-                            egui::vec2(
-                                picker_width,
-                                moduwu_design::Metrics::of(ui.ctx()).control_height,
-                            ),
-                            tr("Pick a neutral gray or white area in the image"),
-                        );
-                        if picker.clicked() {
-                            *white_balance_picker_active = !*white_balance_picker_active;
-                        }
                     });
                     if *white_balance_picker_active {
                         ui.label(
@@ -883,17 +898,20 @@ impl Sidebar {
                     tr(exposure.denoise_quality.label()),
                     150.0,
                     |ui| {
-                        ui.selectable_value(
+                        moduwu_design::combo_value(
+                            ui,
                             &mut exposure.denoise_quality,
                             DenoiseQuality::Fast,
                             tr(DenoiseQuality::Fast.label()),
                         );
-                        ui.selectable_value(
+                        moduwu_design::combo_value(
+                            ui,
                             &mut exposure.denoise_quality,
                             DenoiseQuality::Balanced,
                             tr(DenoiseQuality::Balanced.label()),
                         );
-                        ui.selectable_value(
+                        moduwu_design::combo_value(
+                            ui,
                             &mut exposure.denoise_quality,
                             DenoiseQuality::High,
                             tr(DenoiseQuality::High.label()),

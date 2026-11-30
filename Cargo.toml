@@ -107,7 +107,7 @@ zune-jpegxl = "0.5.2"
 
 eframe = { version = "0.36", default-features = false }
 egui = "0.36"
-egui-phosphor = { version = "0.14", default-features = false, features = ["bold"] }
+egui-phosphor = { version = "0.14", default-features = false, features = ["bold", "fill"] }
 egui-wgpu = "0.36"
 wgpu = "30"
 # The versions wgpu-hal 30 uses, for its Vulkan and Metal handles.

@@ -1,6 +1,7 @@
 use super::*;
 use crate::app::AppTab;
 use crate::i18n::{tr, tr_fmt};
+use moduwu_design::{ButtonKind, Icon, Metrics};
 
 pub(crate) struct Library;
 
@@ -11,13 +12,18 @@ impl Library {
         let can_create_folder = sources::can_create_local_folder(app);
         let mut requested_toolbar_action = None;
 
+        let caps = app.caps();
+        let button_size = egui::Vec2::splat(if caps.is_mobile() {
+            48.0
+        } else {
+            Metrics::of(ui.ctx()).control_height
+        });
         moduwu_design::toolbar_row(ui, |ui| {
-            let caps = app.caps();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if moduwu_design::ghost_icon_button(
                     ui,
-                    egui_phosphor::bold::X,
-                    moduwu_design::toolbar_icon_size(),
+                    Icon::Close,
+                    button_size,
                     tr("Close folder sidebar"),
                 )
                 .clicked()
@@ -26,8 +32,8 @@ impl Library {
                 }
                 let more = moduwu_design::ghost_icon_button(
                     ui,
-                    egui_phosphor::bold::DOTS_THREE,
-                    moduwu_design::toolbar_icon_size(),
+                    Icon::More,
+                    button_size,
                     tr("More actions"),
                 );
                 moduwu_design::dropdown_menu(&more, |ui| {
@@ -58,23 +64,26 @@ impl Library {
                         }
                     }
                 });
-                if caps.has_folders()
-                    && moduwu_design::secondary_button_enabled(
-                        ui,
-                        !action_in_progress,
-                        tr("Add folder"),
-                    )
-                    .clicked()
-                {
-                    app.open_library_folder_dialog();
-                }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(tr("Folders")).strong()).truncate(),
-                    );
+                    moduwu_design::toolbar_title(ui, tr("Folders"));
                 });
             });
         });
+        if caps.has_folders() {
+            let add = ui.add_enabled_ui(!action_in_progress, |ui| {
+                moduwu_design::labelled_icon_button(
+                    ui,
+                    ButtonKind::Secondary,
+                    Some(Icon::Plus),
+                    tr("Add folder"),
+                    Some(ui.available_width()),
+                )
+            });
+            if add.inner.clicked() {
+                app.open_library_folder_dialog();
+            }
+            ui.add_space(moduwu_design::SPACE_XS);
+        }
         moduwu_design::section_divider(ui);
         egui::Frame::new()
             .fill(ui.visuals().panel_fill)
@@ -104,6 +113,12 @@ impl Library {
         app.run_library_developed_renders();
 
         let caps = app.caps();
+        if caps.is_mobile() && app.library.folder_sidebar_open() {
+            Self::show_folder_sidebar(ui, app);
+            sources::show_page_dialogs(ui, app);
+            return;
+        }
+
         let mut open_asset: Option<LibraryAsset> = None;
         let mut library_action = None;
 
@@ -123,13 +138,21 @@ impl Library {
                         ("summary", &app.library.photo_filter.summary()),
                     ],
                 ));
-                if ui.small_button(tr("Clear filters")).clicked() {
+                if moduwu_design::labelled_icon_button(
+                    ui,
+                    ButtonKind::Ghost,
+                    None,
+                    tr("Clear filters"),
+                    None,
+                )
+                .clicked()
+                {
                     app.library.photo_filter = LibraryPhotoFilter::default();
                 }
             });
         }
 
-        moduwu_design::card_gap(ui);
+        ui.add_space(moduwu_design::SPACE_XS);
 
         if app.library.location.is_none() {
             if caps.has_folders() {
@@ -193,13 +216,13 @@ impl Library {
 
 fn show_import_actions(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame, linked: bool) {
     let anchor = moduwu_design::floating_action_rect(ui.max_rect());
-    let width = 120.0_f32.min(ui.available_width().max(anchor.width()));
+    let width = 132.0_f32.min(ui.max_rect().width().max(anchor.width()));
     let rect =
         egui::Rect::from_min_max(egui::pos2(anchor.right() - width, anchor.top()), anchor.max);
     let mut import = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(
         egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
     ));
-    let label = format!("{} {}", egui_phosphor::bold::DOWNLOAD_SIMPLE, tr("Import"));
+    let label = moduwu_design::icon_text(egui_phosphor::bold::DOWNLOAD_SIMPLE, tr("Import"));
     let response = if linked {
         moduwu_design::secondary_button(&mut import, label)
     } else {
@@ -236,19 +259,24 @@ fn show_import_actions(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame
 }
 
 fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp) {
-    let compact = ui.available_width() < 690.0;
+    let compact = ui.available_width() < 660.0;
+    let has_location = app.library.location.is_some();
     let mut sort = app.library.sort_order();
     let mut view = app.library.view();
     let mut filter = app.library.photo_filter;
     let mut stack = app.library.stacks_raw_companions();
     let mobile = app.caps().is_mobile();
     let title = library_header_title(app);
-    let toolbar_size = moduwu_design::toolbar_icon_size();
+    let toolbar_size = egui::Vec2::splat(if mobile {
+        48.0
+    } else {
+        Metrics::of(ui.ctx()).control_height
+    });
     moduwu_design::toolbar_row(ui, |ui| {
         if !app.library.folder_sidebar_open()
             && moduwu_design::ghost_icon_button(
                 ui,
-                egui_phosphor::bold::SIDEBAR_SIMPLE,
+                Icon::Panel,
                 toolbar_size,
                 tr("Open folder sidebar"),
             )
@@ -260,12 +288,8 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp) {
             if mobile {
                 app.show_background_tasks(ui);
             }
-            let more = moduwu_design::ghost_icon_button(
-                ui,
-                egui_phosphor::bold::DOTS_THREE,
-                toolbar_size,
-                tr("More actions"),
-            );
+            let more =
+                moduwu_design::ghost_icon_button(ui, Icon::More, toolbar_size, tr("More actions"));
             moduwu_design::dropdown_menu(&more, |ui| {
                 use egui_phosphor::bold;
                 use moduwu_design::MenuItem;
@@ -282,7 +306,7 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp) {
                 }
                 if mobile
                     && ui
-                        .add(MenuItem::new(tr("Settings")).icon(bold::GEAR))
+                        .add(MenuItem::new(tr("Settings")).icon(Icon::Gear))
                         .clicked()
                 {
                     app.activate_tab(AppTab::Settings);
@@ -290,28 +314,44 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp) {
                 }
             });
 
-            let selecting = app.library.is_selecting();
-            if ui
-                .add_enabled_ui(!app.library.entries.is_empty(), |ui| {
-                    moduwu_design::ghost_icon_toggle_button(
-                        ui,
-                        egui_phosphor::bold::CHECK_SQUARE_OFFSET,
-                        selecting,
-                        toolbar_size,
-                        tr("Select photos"),
-                    )
-                })
-                .inner
-                .clicked()
-            {
-                if selecting {
-                    app.library.clear_selection();
-                } else {
-                    app.library.begin_selection();
+            if has_location {
+                let selecting = app.library.is_selecting();
+                if ui
+                    .add_enabled_ui(!app.library.entries.is_empty(), |ui| {
+                        if mobile {
+                            moduwu_design::labelled_icon_button(
+                                ui,
+                                if selecting {
+                                    ButtonKind::Selected
+                                } else {
+                                    ButtonKind::Ghost
+                                },
+                                Some(Icon::Check),
+                                tr("Select"),
+                                None,
+                            )
+                        } else {
+                            moduwu_design::ghost_icon_toggle_button(
+                                ui,
+                                egui_phosphor::bold::CHECK_SQUARE_OFFSET,
+                                selecting,
+                                toolbar_size,
+                                tr("Select photos"),
+                            )
+                        }
+                    })
+                    .inner
+                    .clicked()
+                {
+                    if selecting {
+                        app.library.clear_selection();
+                    } else {
+                        app.library.begin_selection();
+                    }
                 }
             }
 
-            if !compact {
+            if has_location && !compact {
                 sort_filter_popup(ui, &mut sort, &mut filter, &mut stack, None, 154.0);
                 view_popup(ui, &mut view, 94.0);
                 let width = (ui.available_width() * 0.52).clamp(128.0, 230.0);
@@ -330,7 +370,7 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp) {
             });
         });
     });
-    if compact {
+    if has_location && compact {
         moduwu_design::toolbar_row(ui, |ui| {
             let gap = ui.spacing().item_spacing.x;
             let menu_width = 52.0;
@@ -523,46 +563,15 @@ fn show_thumbnail_grid(
     library_action: &mut Option<LibraryAction>,
 ) {
     let caps = app.caps();
-    let available = ui.available_width().max(1.0);
-    let available_height = ui.available_height().max(1.0);
+    let import_clearance = if caps.has_media_library() && !app.library.is_selecting() {
+        let metrics = Metrics::of(ui.ctx());
+        metrics.floating_action_edge + metrics.floating_action_margin
+    } else {
+        0.0
+    };
+    let available_height = (ui.available_height() - import_clearance).max(1.0);
     let gap = moduwu_design::SPACE_SM;
     let view = app.library.view();
-    let target_thumbnail_height = responsive_thumbnail_target_height(
-        available,
-        available_height,
-        ui.ctx().pixels_per_point(),
-        caps.is_mobile(),
-    ) * view.thumbnail_size.scale();
-    let layout = |entries: &[LibraryEntry], visible: &[usize]| {
-        if view.square_thumbnails {
-            square_thumbnail_layout(visible.len(), available, target_thumbnail_height, gap)
-        } else {
-            justified_thumbnail_layout(entries, visible, available, target_thumbnail_height, gap)
-        }
-    };
-    let (mut placements, mut grid_height) = layout(&app.library.entries, &visible);
-
-    if app.navigation_shortcuts_allowed(ui.ctx()) {
-        if let Some(key) = take_grid_key(ui.ctx(), &app.preferences.shortcuts) {
-            apply_grid_key(
-                app,
-                key,
-                &visible,
-                &placements,
-                available_height,
-                open_asset,
-                library_action,
-            );
-            // A rating or flag can re-sort the photos.
-            visible = app.library.visible_entry_indices();
-            (placements, grid_height) = layout(&app.library.entries, &visible);
-        }
-    }
-
-    let reveal = app
-        .library
-        .take_reveal_active(&visible)
-        .and_then(|position| placements.get(position).copied());
     let selecting = app.library.is_selecting();
     let active = app
         .library
@@ -579,6 +588,7 @@ fn show_thumbnail_grid(
     }
     let mut protected_thumbnail_indices = HashSet::new();
     egui::ScrollArea::vertical()
+        .max_height(available_height)
         .wheel_scroll_multiplier(egui::vec2(
             1.0,
             view.thumbnail_size.wheel_scroll_multiplier(),
@@ -586,6 +596,50 @@ fn show_thumbnail_grid(
         .scroll_source(scroll_source)
         .auto_shrink([false, false])
         .show_viewport(ui, |ui, viewport| {
+            // The viewport's width already excludes the solid scrollbar gutter.
+            let available = ui.available_width().max(1.0);
+            let target_thumbnail_height = responsive_thumbnail_target_height(
+                available,
+                available_height,
+                ui.ctx().pixels_per_point(),
+                caps.is_mobile(),
+            ) * view.thumbnail_size.scale();
+            let layout = |entries: &[LibraryEntry], visible: &[usize]| {
+                if view.square_thumbnails {
+                    square_thumbnail_layout(visible.len(), available, target_thumbnail_height, gap)
+                } else {
+                    justified_thumbnail_layout(
+                        entries,
+                        visible,
+                        available,
+                        target_thumbnail_height,
+                        gap,
+                    )
+                }
+            };
+            let (mut placements, mut grid_height) = layout(&app.library.entries, &visible);
+
+            if app.navigation_shortcuts_allowed(ui.ctx()) {
+                if let Some(key) = take_grid_key(ui.ctx(), &app.preferences.shortcuts) {
+                    apply_grid_key(
+                        app,
+                        key,
+                        &visible,
+                        &placements,
+                        available_height,
+                        open_asset,
+                        library_action,
+                    );
+                    // A rating or flag can re-sort the photos.
+                    visible = app.library.visible_entry_indices();
+                    (placements, grid_height) = layout(&app.library.entries, &visible);
+                }
+            }
+
+            let reveal = app
+                .library
+                .take_reveal_active(&visible)
+                .and_then(|position| placements.get(position).copied());
             let (content_rect, _) =
                 ui.allocate_exact_size(egui::vec2(available, grid_height.max(1.0)), Sense::hover());
             if let Some(rect) = reveal {

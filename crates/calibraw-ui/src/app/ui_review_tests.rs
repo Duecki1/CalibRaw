@@ -23,7 +23,10 @@ use super::*;
 use crate::appearance::UiDensity;
 use crate::i18n::LanguageChoice;
 use crate::performance_settings::{MaskListPlacement, MaskOverlayTint, PerformanceSettings};
-use crate::pipeline::{EffectComponent, MaskCombineMode, MaskEffect};
+use crate::pipeline::{
+    CameraColorModel, CameraWhiteBalanceModel, EffectComponent, EffectStyle, LightShaftsMode,
+    MaskCombineMode, MaskEffect,
+};
 use crate::platform::PlatformCaps;
 use eframe::egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
 use std::process::Command;
@@ -121,12 +124,15 @@ enum Setup {
     LibrarySelecting,
     SettingsPage(SettingsPage),
     SettingsSearch,
+    Adjustment(AdjustmentSection),
     /// Phones: the top bar's ⋯ menu tapped open.
     PortraitMenu,
     /// Phones: Compare tapped on, showing the original.
     CompareOn,
     /// The mask column is docked beside the adjustment panel.
     MasksDocked,
+    /// The selected mask shows the 2D Light Rays controls.
+    LightRays,
     /// New mask is open over the populated Portrait strip or desktop list.
     MaskPicker,
     /// A local curve takes the sheet when there is too little canvas.
@@ -155,7 +161,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 34] = [
+const CASES: [Case; 38] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -312,6 +318,23 @@ const CASES: [Case; 34] = [
         setup: Setup::MaskCurve,
         ..case("mask-curve", AppTab::Develop, SidebarTab::Masks)
     },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::LightRays,
+        ..case("light-rays", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        setup: Setup::Adjustment(AdjustmentSection::ColorGrading),
+        ..case("color-grading", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::Adjustment(AdjustmentSection::Color),
+        ..case("color-controls", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::Adjustment(AdjustmentSection::ToneCurve),
+        ..case("tone-curve", AppTab::Develop, SidebarTab::Adjustments)
+    },
 ];
 
 impl Case {
@@ -327,7 +350,8 @@ impl Case {
             Setup::PortraitMenu | Setup::CompareOn | Setup::MaskCurve | Setup::MaskBrush => {
                 caps.is_mobile()
             }
-            Setup::MaskPicker => true,
+            Setup::MaskPicker | Setup::LightRays => true,
+            Setup::Adjustment(_) => caps.is_mobile(),
             Setup::MasksDocked => caps.is_desktop(),
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
         }
@@ -651,12 +675,46 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 } else {
                     MaskOverlayTint::Auto
                 };
-                app.develop_ui.mask_section = if case.setup == Setup::MaskCurve {
-                    MaskSection::ToneCurve
-                } else {
-                    MaskSection::Properties
+                app.develop_ui.mask_section = match case.setup {
+                    Setup::MaskCurve => MaskSection::ToneCurve,
+                    Setup::LightRays => MaskSection::Effects,
+                    _ => MaskSection::Properties,
                 };
+                app.develop_ui.mask_effect_component =
+                    (case.setup == Setup::LightRays).then_some(MaskEffect::LightShafts);
+                app.develop_ui.adjustment_section = match case.setup {
+                    Setup::Adjustment(section) => section,
+                    _ => AdjustmentSection::Light,
+                };
+                let mut original_color_raw = None;
                 match case.setup {
+                    Setup::Adjustment(AdjustmentSection::Color) => {
+                        let mut raw = app.develop.loaded_raw.take().unwrap();
+                        original_color_raw = Some(Arc::clone(&raw));
+                        let raw_mut = Arc::make_mut(&mut raw);
+                        Arc::make_mut(&mut raw_mut.profile_color).white_balance_model =
+                            Some(CameraWhiteBalanceModel {
+                                base_wb: [2.0, 1.0, 1.5, 1.0],
+                                cdesc: *b"RGBG",
+                                base_cct: 5000.0,
+                                color: CameraColorModel::Matrix {
+                                    xyz_to_camera: [
+                                        [1.0, 0.0, 0.0],
+                                        [0.0, 1.0, 0.0],
+                                        [0.0, 0.0, 1.0],
+                                        [0.0; 3],
+                                    ],
+                                },
+                            });
+                        app.develop.loaded_raw = Some(raw);
+                    }
+                    Setup::LightRays => {
+                        app.masks.stack.select_mask(1);
+                        app.develop_ui.mask_effect_mask = app.masks.stack.selected_mask;
+                        let mut rays = EffectComponent::new(MaskEffect::LightShafts);
+                        rays.set_style(EffectStyle::light_shafts(LightShaftsMode::Flat));
+                        app.masks.stack.masks[1].effect_components.push(rays);
+                    }
                     Setup::PresetCreate => {
                         app.open_new_preset_editor("Landscape".to_owned());
                         let editor = app.presets.editor.as_mut().expect("create preset dialog");
@@ -737,6 +795,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     Setup::None
                     | Setup::SettingsPage(_)
                     | Setup::SettingsSearch
+                    | Setup::Adjustment(_)
                     | Setup::PresetsEmpty
                     | Setup::PortraitMenu
                     | Setup::MasksDocked
@@ -748,7 +807,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // more frames.
                 let settle_frames = match case.setup {
                     Setup::PortraitMenu | Setup::MaskPicker => SETTLE_FRAMES + 2,
-                    Setup::MaskCurve => SETTLE_FRAMES + 5,
+                    Setup::MaskCurve | Setup::LightRays => SETTLE_FRAMES + 5,
                     Setup::MaskBrush => SETTLE_FRAMES + 3,
                     _ => SETTLE_FRAMES,
                 };
@@ -804,13 +863,12 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         (Setup::MaskPicker, 2) => {
                             let list = crate::ui::preview::mask_list_rect(&context)
                                 .expect("visible mask list");
-                            // New starts the Portrait strip and sits in the
-                            // desktop list's header, left of Dock and
-                            // Collapse.
+                            // New starts the Portrait strip and sits below
+                            // the desktop list's title and placement buttons.
                             tap(if caps.is_mobile() {
                                 egui::pos2(list.left() + 30.0, list.center().y)
                             } else {
-                                egui::pos2(list.right() - 112.0, list.top() + 26.0)
+                                egui::pos2(list.center().x, list.top() + 62.0)
                             })
                         }
                         (Setup::MaskBrush, 2) => {
@@ -832,7 +890,21 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             let end = drag_start.expect("brush press") + egui::vec2(24.0, 12.0);
                             vec![pointer_button(end, false), egui::Event::PointerGone]
                         }
-                        (Setup::MaskCurve, 2) if size[0] < size[1] => {
+                        (Setup::LightRays, 2) if docked => {
+                            vec![
+                                egui::Event::PointerMoved(egui::pos2(
+                                    size[0] as f32 - 140.0,
+                                    280.0,
+                                )),
+                                egui::Event::MouseWheel {
+                                    unit: egui::MouseWheelUnit::Point,
+                                    delta: egui::vec2(0.0, -2400.0),
+                                    phase: egui::TouchPhase::Move,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ]
+                        }
+                        (Setup::MaskCurve | Setup::LightRays, 2) if size[0] < size[1] => {
                             let exposed = crate::ui::preview::exposed_canvas(&context)
                                 .expect("visible canvas");
                             let start = egui::pos2(exposed.center().x, exposed.bottom() + 12.0);
@@ -842,7 +914,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 pointer_button(start, true),
                             ]
                         }
-                        (Setup::MaskCurve, 3 | 4) if drag_start.is_some() => {
+                        (Setup::MaskCurve | Setup::LightRays, 3 | 4) if drag_start.is_some() => {
                             let end = egui::pos2(size[0] as f32 * 0.5, 220.0);
                             if settle_frame == 3 {
                                 vec![egui::Event::PointerMoved(end)]
@@ -909,6 +981,12 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     crate::app::preview_visibility::PreviewVisibility::toggle_mask_overlay(
                         &context,
                     );
+                }
+                if case.setup == Setup::LightRays {
+                    app.masks.stack.masks[1].effect_components.pop();
+                }
+                if original_color_raw.is_some() {
+                    app.develop.loaded_raw = original_color_raw;
                 }
                 let jobs = context.tessellate(output.shapes, context.pixels_per_point());
                 if case.tab == AppTab::Develop {

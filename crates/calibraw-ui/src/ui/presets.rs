@@ -376,7 +376,7 @@ fn show_preset_group_selector(
                         .title(tr("Preset group"))
                         .show_ui(ui, |ui| {
                             for (index, group) in groups.iter().enumerate() {
-                                ui.selectable_value(selected, index, &group.name);
+                                moduwu_design::combo_value(ui, selected, index, &group.name);
                             }
                         });
                 }
@@ -925,19 +925,18 @@ fn show_group_dropdown(ui: &mut Ui, editor: &mut PresetEditor, groups: &[String]
         editor.group.clone(),
         ui.available_width(),
     )
+    .title(tr("Group"))
     .show_ui(ui, |ui| {
         for group in &choices {
-            ui.selectable_value(&mut editor.group, group.clone(), group);
+            moduwu_design::combo_value(ui, &mut editor.group, group.clone(), group);
         }
         ui.separator();
         if ui
-            .selectable_label(
-                false,
-                format!("{}  {}", egui_phosphor::bold::PLUS, tr("New group…")),
-            )
+            .add(moduwu_design::MenuItem::new(tr("New group…")).icon(moduwu_design::Icon::Plus))
             .clicked()
         {
             open_new_group = true;
+            ui.close();
         }
     });
     open_new_group

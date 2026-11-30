@@ -159,7 +159,11 @@ pub(crate) fn preview_combo<K: Clone>(
     let mut response = PreviewListResponse::default();
     moduwu_design::combo_box(id_salt, selected_text, ui.available_width()).show_ui(ui, |ui| {
         response = show_items(ui, items, previews, |ui, label, selected| {
-            ui.selectable_label(selected, label)
+            let row = ui.add(moduwu_design::MenuItem::new(label).selected(selected));
+            if row.clicked() {
+                ui.close();
+            }
+            row
         });
     });
     response

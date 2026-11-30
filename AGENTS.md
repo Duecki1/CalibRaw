@@ -43,6 +43,7 @@ This codebase is yours. What it's for and how it's built are your call, and you 
 
 ## UI
 
+- Use icon-library glyphs for UI icons, with Phosphor as the default.
 - Reusable presentation (tokens, controls, frames) belongs to Moduwu; photo data, image canvases and domain controls stay in CalibRaw.
 - Views take narrow inputs and return actions. Application handlers own mutation, persistence and background work.
 - Shared controls keep role, label, value, focus, disabled state and actions for accessibility; custom-painted controls supply them explicitly.

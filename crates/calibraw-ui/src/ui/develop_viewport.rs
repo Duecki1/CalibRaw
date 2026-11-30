@@ -339,8 +339,7 @@ fn show_compare(context: &egui::Context, app: &mut CalibRawApp, rect: Rect) {
 }
 
 /// Compare as a toggle painted over the photo in `rect`, on while `on`: a
-/// dark translucent pill with white text, like the mask quick controls, and
-/// filled with the selection colour while on.
+/// dark translucent button with white text and a selection fill while on.
 fn compare_button(ui: &mut Ui, rect: Rect, on: bool) -> egui::Response {
     const SURFACE: egui::Color32 = egui::Color32::from_black_alpha(150);
     let label = if on { tr("Original") } else { tr("Compare") };
@@ -358,7 +357,7 @@ fn compare_button(ui: &mut Ui, rect: Rect, on: bool) -> egui::Response {
         SURFACE
     };
     let rect = Rect::from_center_size(rect.center(), COMPARE_SIZE);
-    let radius = rect.height() * 0.5;
+    let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
     let painter = ui.painter();
     painter.rect_filled(rect, radius, fill);
     if response.has_focus() {

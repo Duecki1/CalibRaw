@@ -259,8 +259,7 @@ fn view_choice<T: PartialEq + Copy>(
 
 /// The header's View menu, where it has room for one.
 pub(super) fn view_popup(ui: &mut Ui, view: &mut LibraryView, width: f32) {
-    let label = format!("{} {}", tr("Size"), bold::CARET_DOWN);
-    let response = moduwu_design::toolbar_button(ui, label, width);
+    let response = moduwu_design::dropdown_button(ui, tr("Size"), width);
     moduwu_design::dropdown_menu(&response, |ui| {
         moduwu_design::menu_title_with_close(ui, tr("Size"));
         view_menu_items(ui, view);
@@ -341,25 +340,29 @@ pub(super) fn sort_filter_popup(
     compact_view: Option<&mut LibraryView>,
     width: f32,
 ) {
-    let compact = compact_view.is_some();
-    let label: egui::WidgetText = if compact {
-        egui::RichText::new(format!(
-            "{}{}",
-            bold::SLIDERS_HORIZONTAL,
-            if filter.active() { " •" } else { "" }
-        ))
-        .size(moduwu_design::Metrics::of(ui.ctx()).control_height * 0.55)
-        .into()
-    } else {
-        format!(
-            "{}{} {}",
+    let response = if compact_view.is_some() {
+        let metrics = moduwu_design::Metrics::of(ui.ctx());
+        let height = if metrics.touch_layout {
+            48.0
+        } else {
+            metrics.control_height
+        };
+        moduwu_design::icon_toggle_button(
+            ui,
+            moduwu_design::Icon::Sliders,
+            filter.active(),
+            egui::vec2(width, height),
             tr("Sort & filter"),
-            if filter.active() { " •" } else { "" },
-            bold::CARET_DOWN
         )
-        .into()
-    };
-    let response = moduwu_design::toolbar_button(ui, label, width).on_hover_text(format!(
+    } else {
+        let label = if filter.active() {
+            format!("{} •", tr("Sort & filter"))
+        } else {
+            tr("Sort & filter").to_owned()
+        };
+        moduwu_design::dropdown_button(ui, label, width)
+    }
+    .on_hover_text(format!(
         "{}{}",
         sort.label(),
         if filter.active() {

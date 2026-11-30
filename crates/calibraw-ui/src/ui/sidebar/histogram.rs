@@ -106,7 +106,7 @@ impl Sidebar {
             if response.clicked() {
                 *enabled = !on;
             }
-            paint_clipping_corner(ui, corner, left, *enabled, color, response.hovered());
+            paint_clipping_corner(ui, corner, *enabled, color, response.hovered());
         }
 
         let selected = Self::histogram_channel(ui.ctx());
@@ -387,34 +387,33 @@ impl Sidebar {
     }
 }
 
-/// A clipping toggle in a top corner of the histogram, `left` for shadows:
-/// a triangle in that corner, filled with `color` while `on`, outlined in the
-/// weak text colour while off.
+/// A Phosphor triangle marks each histogram clipping control. When enabled,
+/// its fill matches the colour of the clipping overlay on the photo.
 fn paint_clipping_corner(
     ui: &Ui,
     corner: egui::Rect,
-    left: bool,
     on: bool,
     color: egui::Color32,
     hovered: bool,
 ) {
-    let inner = corner.shrink(3.0);
-    let points = if left {
-        vec![inner.left_top(), inner.right_top(), inner.left_bottom()]
-    } else {
-        vec![inner.right_top(), inner.right_bottom(), inner.left_top()]
-    };
     let painter = ui.painter();
     if hovered {
         painter.rect_filled(corner, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
     }
-    painter.add(if on {
-        egui::Shape::convex_polygon(points, color, egui::Stroke::NONE)
+    let size = (corner.width() - 3.0).max(1.0);
+    let (font, color) = if on {
+        (crate::ui::theme::filled_icon_font(size), color)
     } else {
-        egui::Shape::convex_polygon(
-            points,
-            egui::Color32::TRANSPARENT,
-            egui::Stroke::new(1.2, ui.visuals().weak_text_color()),
+        (
+            egui::FontId::proportional(size),
+            ui.visuals().weak_text_color(),
         )
-    });
+    };
+    painter.text(
+        corner.center(),
+        egui::Align2::CENTER_CENTER,
+        egui_phosphor::bold::TRIANGLE,
+        font,
+        color,
+    );
 }

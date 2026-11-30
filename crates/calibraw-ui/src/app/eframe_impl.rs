@@ -356,16 +356,19 @@ impl eframe::App for CalibRawApp {
         self.refresh_status();
         let surfaces = crate::ui::layout::DockedSurfaces::of(ui.ctx());
         let docked_develop = self.ui.active_tab == AppTab::Develop && !overlay_develop;
-        if docked_develop && surfaces.inset() {
+        if !overlay_develop && surfaces.inset() {
             // The window colour around the inset surfaces and behind the
             // top bar and tool rail.
             ui.painter()
                 .rect_filled(ui.max_rect(), 0.0, ui.visuals().window_fill);
         }
         // On mobile the library and settings draw their own headers.
-        if !overlay_develop && (caps.is_desktop() || self.ui.active_tab == AppTab::Develop) {
+        if !overlay_develop
+            && (self.ui.active_tab == AppTab::Develop
+                || (caps.is_desktop() && self.ui.active_tab == AppTab::Library))
+        {
             let mut top_bar = egui::Panel::top("top_bar")
-                .show_separator_line(!(docked_develop && surfaces.inset()))
+                .show_separator_line(!surfaces.inset())
                 .frame(moduwu_design::toolbar_frame(ui));
             let metrics = moduwu_design::Metrics::of(ui.ctx());
             if !metrics.touch_layout {
@@ -452,35 +455,34 @@ impl eframe::App for CalibRawApp {
                 });
         }
 
-        if self.ui.active_tab == AppTab::Library && self.library.folder_sidebar_open() {
-            if caps.is_desktop() {
-                const LIBRARY_MIN_SIDEBAR_WIDTH: f32 = 300.0;
-                let aligned_width =
-                    TopBar::library_sidebar_default_width(ui.ctx(), ui.max_rect().left())
-                        .unwrap_or(sidebar_size);
-                let panel_max = (viewport_size.x * 0.48).max(aligned_width).clamp(
-                    ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH,
-                    ScreenLayout::MAX_HORIZONTAL_SIDEBAR_WIDTH,
-                );
-                let default_width = aligned_width.clamp(LIBRARY_MIN_SIDEBAR_WIDTH, panel_max);
-                egui::Panel::left("library_folder_sidebar")
-                    .resizable(true)
-                    .min_size(LIBRARY_MIN_SIDEBAR_WIDTH)
-                    .max_size(panel_max)
-                    .default_size(default_width)
-                    .frame(moduwu_design::panel_frame(ui))
-                    .show(ui, |ui| Library::show_folder_sidebar(ui, self));
+        let folder_column = self.ui.active_tab == AppTab::Library
+            && self.library.folder_sidebar_open()
+            && caps.is_desktop();
+        let gap = surfaces.gap() as i8;
+        if folder_column {
+            let panel_max = (viewport_size.x * 0.42).clamp(244.0, 380.0);
+            let default_width: f32 = if moduwu_design::Metrics::of(ui.ctx()).density.is_compact() {
+                244.0
             } else {
-                egui::Panel::left("library_folder_sidebar")
-                    .resizable(false)
-                    .exact_size(
-                        (viewport_size.x * 0.84)
-                            .clamp(220.0, 380.0)
-                            .min(viewport_size.x.max(1.0)),
-                    )
-                    .frame(moduwu_design::panel_frame(ui))
-                    .show(ui, |ui| Library::show_folder_sidebar(ui, self));
-            }
+                280.0
+            };
+            egui::Panel::left("library_folder_sidebar")
+                .resizable(true)
+                .show_separator_line(!surfaces.inset())
+                .min_size(244.0)
+                .max_size(panel_max)
+                .default_size(default_width.min(panel_max))
+                .frame(surfaces.destination_frame(ui).outer_margin(egui::Margin {
+                    left: gap,
+                    right: gap,
+                    bottom: gap,
+                    top: 0,
+                }))
+                .show(ui, |ui| {
+                    crate::ui::layout::docked_panel_contents(ui, |ui| {
+                        Library::show_folder_sidebar(ui, self)
+                    })
+                });
         }
 
         self.flush_mask_geometry_interaction();
@@ -495,8 +497,17 @@ impl eframe::App for CalibRawApp {
                     .fill(self.preview_backdrop_color())
                     .inner_margin(egui::Margin::same(0)),
             )
+        } else if self.ui.active_tab == AppTab::Library {
+            egui::CentralPanel::default().frame(surfaces.destination_frame(ui).outer_margin(
+                egui::Margin {
+                    left: if folder_column { 0 } else { gap },
+                    right: gap,
+                    bottom: gap,
+                    top: 0,
+                },
+            ))
         } else {
-            egui::CentralPanel::default().frame(moduwu_design::workspace_frame(ui))
+            egui::CentralPanel::default().frame(moduwu_design::window_frame(ui))
         };
         let central = central_panel.show(ui, |ui| match self.ui.active_tab {
             AppTab::Library => Library::show(ui, self, frame),

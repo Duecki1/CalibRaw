@@ -24,16 +24,15 @@ impl Sidebar {
         if app.develop_ui.crop_constraint_reference.is_none() {
             app.develop_ui.crop_constraint_reference = Some(app.develop.geometry.crop);
         }
-        let photo_aspect = source_dimensions.0 as f32 / source_dimensions.1.max(1) as f32;
         moduwu_design::section_heading(ui, tr("Aspect ratio"));
         Self::edit_aspect_ratio(app, |ratio, crop_is_portrait| match layout {
             ScreenLayout::Horizontal => {
-                Self::show_aspect_tiles(ui, ratio, crop_is_portrait, photo_aspect);
+                Self::show_aspect_tiles(ui, ratio, crop_is_portrait);
                 Self::show_aspect_orientation(ui, ratio);
                 Self::show_custom_aspect_terms(ui, ratio);
             }
             ScreenLayout::Vertical => {
-                Self::show_aspect_row(ui, ratio, crop_is_portrait, photo_aspect);
+                Self::show_aspect_row(ui, ratio, crop_is_portrait);
                 if moduwu_design::segmented_button(
                     ui,
                     tr("Custom"),
@@ -283,12 +282,7 @@ impl Sidebar {
 
     /// The ratio tiles, three to a row, each row followed by its gap.
     /// `crop_is_portrait` orients a ratio picked while none is fixed.
-    fn show_aspect_tiles(
-        ui: &mut Ui,
-        ratio: &mut CropAspectRatio,
-        crop_is_portrait: bool,
-        photo_aspect: f32,
-    ) {
+    fn show_aspect_tiles(ui: &mut Ui, ratio: &mut CropAspectRatio, crop_is_portrait: bool) {
         const PER_ROW: usize = 3;
         const GAP: f32 = 6.0;
         let width =
@@ -302,10 +296,7 @@ impl Sidebar {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
                 for &choice in row {
-                    if choice
-                        .button(ui, *ratio, width, height, photo_aspect)
-                        .clicked()
-                    {
+                    if choice.button(ui, *ratio, width, height).clicked() {
                         *ratio = choice.pick(*ratio, crop_is_portrait);
                     }
                 }
@@ -316,12 +307,7 @@ impl Sidebar {
 
     /// The six common ratios in one row, for the portrait sheet; Custom
     /// follows below it.
-    fn show_aspect_row(
-        ui: &mut Ui,
-        ratio: &mut CropAspectRatio,
-        crop_is_portrait: bool,
-        photo_aspect: f32,
-    ) {
+    fn show_aspect_row(ui: &mut Ui, ratio: &mut CropAspectRatio, crop_is_portrait: bool) {
         const GAP: f32 = 4.0;
         let choices = &AspectChoice::ALL[..6];
         let width = ((ui.available_width() - GAP * (choices.len() as f32 - 1.0))
@@ -330,10 +316,7 @@ impl Sidebar {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             for &choice in choices {
-                if choice
-                    .button(ui, *ratio, width, 50.0, photo_aspect)
-                    .clicked()
-                {
+                if choice.button(ui, *ratio, width, 50.0).clicked() {
                     *ratio = choice.pick(*ratio, crop_is_portrait);
                 }
             }
@@ -438,7 +421,6 @@ impl AspectChoice {
         ratio: CropAspectRatio,
         width: f32,
         height: f32,
-        photo_aspect: f32,
     ) -> egui::Response {
         let selected = Self::of(ratio) == self;
         let label = self.label();
@@ -452,8 +434,7 @@ impl AspectChoice {
                 label,
             )
         });
-        // A tile: the ratio's shape, dashed for Free, over its name. The
-        // selected tile takes the accent tint and outline.
+        // The selected tile takes the accent tint and outline.
         let widget = ui.visuals().clone();
         let accent = widget.selection.bg_fill;
         let (fill, stroke) = if selected {
@@ -487,40 +468,19 @@ impl AspectChoice {
         };
         let metrics = moduwu_design::Metrics::of(ui.ctx());
         let touch = metrics.touch_layout;
-        let glyph_box = if touch {
-            egui::vec2(18.0, 12.0)
-        } else {
-            egui::vec2(24.0, 16.0)
+        let glyph = match self {
+            Self::Free => moduwu_design::Icon::RectangleDashed,
+            Self::Original => moduwu_design::Icon::Image,
+            Self::Square => moduwu_design::Icon::Square,
+            Self::Custom => moduwu_design::Icon::Pencil,
+            Self::FourThree | Self::ThreeTwo | Self::SixteenNine => moduwu_design::Icon::Rectangle,
         };
-        // The ratio's shape, landscape; Original takes the photo's and Free
-        // a neutral one.
-        let aspect = match (self, self.pick(ratio, false).terms()) {
-            (Self::Original, _) => photo_aspect.max(1.0 / photo_aspect.max(0.01)),
-            (_, Some((w, h))) => w as f32 / h.max(1) as f32,
-            (_, None) => 1.3,
-        };
-        let size = if glyph_box.x / glyph_box.y > aspect {
-            egui::vec2(glyph_box.y * aspect, glyph_box.y)
-        } else {
-            egui::vec2(glyph_box.x, glyph_box.x / aspect)
-        };
-        let glyph = egui::Rect::from_center_size(
+        moduwu_design::Glyph::from(glyph).paint(
+            &painter,
             egui::pos2(rect.center().x, rect.top() + height * 0.36),
-            size,
+            if touch { 17.0 } else { 20.0 },
+            color,
         );
-        let line = egui::Stroke::new(1.4, color);
-        if self == Self::Free {
-            let corners = [
-                glyph.left_top(),
-                glyph.right_top(),
-                glyph.right_bottom(),
-                glyph.left_bottom(),
-                glyph.left_top(),
-            ];
-            painter.extend(egui::Shape::dashed_line(&corners, line, 3.0, 2.5));
-        } else {
-            painter.rect_stroke(glyph, 2.0, line, egui::StrokeKind::Middle);
-        }
         let galley = egui::WidgetText::from(egui::RichText::new(label).size(
             if touch || metrics.density.is_compact() {
                 11.0

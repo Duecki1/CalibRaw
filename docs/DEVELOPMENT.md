@@ -363,11 +363,9 @@ canvases, mask cards, and colour controls in their existing components.
   that acts calls `ui.close()`, which closes a sheet as it does a popup. The
   grid, the filmstrip and the selection bar share one photo menu,
   `photo_actions_menu`.
-- Develop draws Moduwu's painted line icons (`moduwu_design::Icon`), the
-  `develop_preview` mock's set: icon controls, `MenuItem::icon`, rail items,
-  tiles and dashed add rows take a `moduwu_design::Glyph`, either a painted
-  `Icon` or a Phosphor glyph. Use the `Icon` the mock shows for a control and
-  keep Phosphor for what the mock has no icon for (Library, Settings, folders).
+- Use Phosphor icons. Moduwu's `Icon` maps common roles to Phosphor Bold.
+  Icon controls, `MenuItem::icon`, rail items, tiles and dashed add rows
+  accept those roles and Phosphor glyphs through `moduwu_design::Glyph`.
   Labelled buttons with an icon, such as Crop's Auto and Draw line, use
   `labelled_icon_button` (`ButtonKind::Selected` while a toggle is on).
 - Icon actions in toolbars, panel and card headers and tool rows use

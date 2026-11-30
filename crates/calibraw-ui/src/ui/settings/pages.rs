@@ -5,6 +5,7 @@ use super::entries::Setting;
 use super::Settings;
 use crate::app::{CalibRawApp, SettingsPage};
 use crate::i18n::tr;
+use crate::ui::layout::DockedSurfaces;
 use eframe::egui::{self, Ui};
 use egui_phosphor::bold;
 
@@ -39,8 +40,8 @@ impl SettingsPage {
         }
     }
 
-    pub(super) fn visible(self, app: &CalibRawApp) -> bool {
-        self != Self::Keyboard || app.caps().is_desktop()
+    pub(super) fn visible(self, caps: crate::platform::PlatformCaps) -> bool {
+        self != Self::Keyboard || caps.is_desktop()
     }
 }
 
@@ -68,10 +69,6 @@ impl Settings {
             return;
         }
 
-        if side_by_side || app.ui.settings_page.is_none() {
-            Self::show_settings_search(ui, app);
-        }
-
         let terms: Vec<String> = app
             .ui
             .settings_search
@@ -88,39 +85,53 @@ impl Settings {
         };
         Self::take_recorded_key(ui, app, keyboard_visible);
 
-        let body = ui.available_rect_before_wrap();
+        let surfaces = DockedSurfaces::of(ui.ctx());
+        let gap = surfaces.gap();
+        let mut body = ui.available_rect_before_wrap();
+        if surfaces.inset() {
+            body.min.x += gap;
+            body.max.x -= gap;
+            body.max.y -= gap;
+        }
         if side_by_side {
-            let divider = body.left() + 230.0;
+            let divider = body.left() + 224.0;
             let categories = egui::Rect::from_min_max(body.min, egui::pos2(divider, body.bottom()));
-            let content = egui::Rect::from_min_max(
-                egui::pos2(divider + moduwu_design::SPACE_MD, body.top()),
-                body.max,
-            );
-            let mut category_ui = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(categories)
-                    .id_salt("settings-category-column"),
-            );
-            category_ui.shrink_clip_rect(categories);
-            Self::show_settings_categories(&mut category_ui, app, true);
-            ui.painter().vline(
-                divider,
-                body.y_range(),
-                egui::Stroke::new(1.0, moduwu_design::divider_color(ui.visuals())),
-            );
-            let mut page_ui = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(content)
-                    .id_salt("settings-page-column"),
-            );
-            page_ui.shrink_clip_rect(content);
-            Self::show_settings_page(&mut page_ui, app, &terms, true);
-        } else if current.is_some() || !terms.is_empty() {
-            Self::show_settings_page(ui, app, &terms, false);
+            let content = egui::Rect::from_min_max(egui::pos2(divider + gap, body.top()), body.max);
+            Self::show_surface(ui, surfaces, categories, "settings-category-column", |ui| {
+                Self::show_settings_categories(ui, app, true);
+            });
+            Self::show_surface(ui, surfaces, content, "settings-page-column", |ui| {
+                Self::show_settings_page(ui, app, &terms, true);
+            });
         } else {
-            Self::show_settings_categories(ui, app, false);
+            Self::show_surface(ui, surfaces, body, "settings-page", |ui| {
+                if current.is_none() || !terms.is_empty() {
+                    Self::show_settings_search(ui, app, ui.available_width());
+                    ui.add_space(moduwu_design::SPACE_SM);
+                }
+                if current.is_some() || !terms.is_empty() {
+                    Self::show_settings_page(ui, app, &terms, false);
+                } else {
+                    Self::show_settings_categories(ui, app, false);
+                }
+            });
         }
         Self::show_settings_dialogs(ui.ctx(), app);
+    }
+
+    fn show_surface(
+        ui: &mut Ui,
+        surfaces: DockedSurfaces,
+        rect: egui::Rect,
+        id: &'static str,
+        contents: impl FnOnce(&mut Ui),
+    ) {
+        let mut surface = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(id));
+        surface.shrink_clip_rect(rect);
+        surfaces.destination_frame(ui).show(&mut surface, |ui| {
+            ui.expand_to_include_rect(ui.max_rect());
+            contents(ui);
+        });
     }
 
     fn show_settings_header(ui: &mut Ui, app: &mut CalibRawApp, side_by_side: bool) {
@@ -131,76 +142,113 @@ impl Settings {
                 .settings_page
                 .map_or(tr("Settings"), SettingsPage::label)
         };
-        moduwu_design::toolbar_row(ui, |ui| {
-            if crate::ui::top_bar::TopBar::back_icon_button(ui, moduwu_design::toolbar_icon_size())
-                .clicked()
-            {
-                app.back_from_settings(!side_by_side);
-            }
-            moduwu_design::toolbar_title(ui, title);
-        });
-        moduwu_design::section_divider(ui);
+        moduwu_design::toolbar_frame(ui)
+            .stroke(egui::Stroke::NONE)
+            .show(ui, |ui| {
+                moduwu_design::toolbar_row(ui, |ui| {
+                    let metrics = moduwu_design::Metrics::of(ui.ctx());
+                    let edge = if metrics.touch_layout {
+                        48.0
+                    } else {
+                        metrics.control_height
+                    };
+                    if moduwu_design::ghost_icon_button(
+                        ui,
+                        moduwu_design::Icon::Back,
+                        egui::Vec2::splat(edge),
+                        tr("Back"),
+                    )
+                    .clicked()
+                    {
+                        app.back_from_settings(!side_by_side);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if !metrics.touch_layout {
+                            app.show_background_tasks(ui);
+                        }
+                        if side_by_side {
+                            let width = (ui.available_width() * 0.40).clamp(180.0, 340.0);
+                            Self::show_settings_search(ui, app, width);
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(title)
+                                        .strong()
+                                        .size(metrics.panel_title_text_size),
+                                )
+                                .truncate(),
+                            );
+                        });
+                    });
+                });
+            });
+        if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
+            moduwu_design::section_divider(ui);
+        }
     }
 
-    fn show_settings_search(ui: &mut Ui, app: &mut CalibRawApp) {
-        moduwu_design::toolbar_row(ui, |ui| {
-            let height = moduwu_design::Metrics::of(ui.ctx()).control_height;
-            let icon = moduwu_design::toolbar_icon_size();
-            let clear = !app.ui.settings_search.is_empty();
-            let margin = if clear {
-                icon.x + ui.spacing().item_spacing.x
-            } else {
-                0.0
-            };
-            let width = (ui.available_width() - margin).clamp(1.0, 440.0);
-            let id = egui::Id::new("settings-search");
-            let focus = ui.memory(|mem| mem.has_focus(id));
-            let escape = focus
-                && clear
-                && ui
-                    .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-            let field = ui.add_sized(
-                [width, height],
-                moduwu_design::singleline_text_edit(&mut app.ui.settings_search)
-                    .id(id)
-                    .hint_text(tr("Search settings…")),
-            );
-            if escape
-                || (clear
-                    && moduwu_design::ghost_icon_button(ui, bold::X, icon, tr("Clear search"))
-                        .clicked())
-            {
-                app.ui.settings_search.clear();
-                field.request_focus();
-            }
-        });
+    fn show_settings_search(ui: &mut Ui, app: &mut CalibRawApp, width: f32) {
+        let height = moduwu_design::Metrics::of(ui.ctx()).control_height;
+        let clear = !app.ui.settings_search.is_empty();
+        let id = egui::Id::new("settings-search");
+        let focus = ui.memory(|mem| mem.has_focus(id));
+        let escape = focus
+            && clear
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, height),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                let clicked_clear = clear
+                    && moduwu_design::ghost_icon_button(
+                        ui,
+                        moduwu_design::Icon::Close,
+                        egui::Vec2::splat(height),
+                        tr("Clear search"),
+                    )
+                    .clicked();
+                if escape || clicked_clear {
+                    app.ui.settings_search.clear();
+                }
+                let field = ui.add_sized(
+                    [ui.available_width().max(1.0), height],
+                    moduwu_design::singleline_text_edit(&mut app.ui.settings_search)
+                        .id(id)
+                        .hint_text(format!(
+                            "{}  {}",
+                            bold::MAGNIFYING_GLASS,
+                            tr("Search settings…")
+                        )),
+                );
+                if escape || clicked_clear {
+                    field.request_focus();
+                }
+            },
+        );
     }
 
     fn show_settings_categories(ui: &mut Ui, app: &mut CalibRawApp, side_by_side: bool) {
+        ui.spacing_mut().scroll = moduwu_design::solid_scroll_style(ui);
         egui::ScrollArea::vertical()
             .id_salt("settings-categories")
+            .auto_shrink([false, false])
             .show(ui, |ui| {
                 let searching = !app.ui.settings_search.trim().is_empty();
-                for page in SettingsPage::ALL {
-                    if !page.visible(app) {
-                        continue;
-                    }
-                    let label = format!("{}   {}", page.icon(), page.label());
-                    let response = moduwu_design::navigation_row(
-                        ui,
-                        label,
-                        side_by_side && !searching && app.ui.settings_page == Some(page),
-                        egui::Sense::click(),
-                    );
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(
-                            egui::WidgetType::SelectableLabel,
-                            true,
-                            side_by_side && !searching && app.ui.settings_page == Some(page),
-                            page.label(),
-                        )
-                    });
-                    if response.clicked() {
+                let caps = app.caps();
+                for page in SettingsPage::ALL
+                    .into_iter()
+                    .filter(|page| page.visible(caps))
+                {
+                    let selected =
+                        side_by_side.then_some(!searching && app.ui.settings_page == Some(page));
+                    if ui
+                        .push_id(page, |ui| {
+                            moduwu_design::navigation_link(ui, page.icon(), page.label(), selected)
+                        })
+                        .inner
+                        .clicked()
+                    {
                         app.ui.settings_page = Some(page);
                         app.ui.settings_search.clear();
                     }
@@ -225,24 +273,30 @@ impl Settings {
                     .id_salt(page_scroll_id(page, searching))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let width = ui.available_width().clamp(1.0, 760.0);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(width, 0.0),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                ui.set_width(width);
-                                if searching {
-                                    Self::show_settings_results(ui, app, terms);
-                                } else {
-                                    if heading {
-                                        moduwu_design::section_title(ui, page.label());
+                        let width = ui.available_width().clamp(1.0, 640.0);
+                        ui.vertical_centered(|ui| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(width, 0.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(width);
+                                    if searching {
+                                        Self::show_settings_results(ui, app, terms);
+                                    } else {
+                                        if heading {
+                                            moduwu_design::toolbar_title(ui, page.label());
+                                            ui.add_space(moduwu_design::SPACE_SM);
+                                            moduwu_design::section_divider(ui);
+                                        }
+                                        Self::show_settings_entries(
+                                            ui,
+                                            app,
+                                            Setting::for_page(page).iter(),
+                                        );
                                     }
-                                    for entry in Setting::for_page(page) {
-                                        entry.show(ui, app);
-                                    }
-                                }
-                            },
-                        );
+                                },
+                            );
+                        });
                     });
             });
     }
@@ -250,7 +304,7 @@ impl Settings {
     fn show_settings_results(ui: &mut Ui, app: &mut CalibRawApp, terms: &[String]) {
         let mut found = false;
         for page in SettingsPage::ALL {
-            if !page.visible(app) {
+            if !page.visible(app.caps()) {
                 continue;
             }
             let page_label = page.label().to_lowercase();
@@ -265,15 +319,32 @@ impl Settings {
                 continue;
             }
             found = true;
-            moduwu_design::flat_section(ui, |ui| {
-                moduwu_design::section_title(ui, page.label());
-                for entry in entries {
-                    entry.show(ui, app);
-                }
-            });
+            moduwu_design::section_heading(ui, page.label());
+            Self::show_settings_entries(ui, app, entries.into_iter());
+            ui.add_space(moduwu_design::SPACE_MD);
         }
         if !found {
             ui.label(tr("No matching settings"));
+        }
+    }
+
+    fn show_settings_entries<'a>(
+        ui: &mut Ui,
+        app: &mut CalibRawApp,
+        entries: impl Iterator<Item = &'a Setting>,
+    ) {
+        let mut first = true;
+        for entry in entries {
+            if !entry.is_visible(app) {
+                continue;
+            }
+            if !first {
+                ui.add_space(moduwu_design::SPACE_XS);
+                moduwu_design::section_divider(ui);
+            }
+            ui.add_space(moduwu_design::SPACE_XS);
+            entry.show(ui, app);
+            first = false;
         }
     }
 

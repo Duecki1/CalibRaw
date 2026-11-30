@@ -9,7 +9,6 @@ use eframe::egui::{self, Color32, Ui};
 
 pub(crate) struct TopBar;
 
-const LIBRARY_SIDEBAR_ALIGNMENT_ID: &str = "library-sidebar-toolbar-alignment-x";
 const TOOLBAR_COMPACT_WIDTH: f32 = 620.0;
 /// Width of the Library and Develop switch: 190 points, 160 when compact.
 const TABS_WIDTH: f32 = 190.0;
@@ -141,28 +140,6 @@ fn develop_slider_to_zoom(position: f32) -> f32 {
 }
 
 impl TopBar {
-    pub(crate) fn library_sidebar_default_width(
-        ctx: &egui::Context,
-        viewport_left: f32,
-    ) -> Option<f32> {
-        // A left Panel paints its separator half a stroke-width inside its outer
-        // edge. Include that inset so its painted line, rather than its layout
-        // rect, aligns with the toolbar separator's painted centerline.
-        let panel_separator_inset = ctx
-            .style_of(ctx.theme())
-            .visuals
-            .widgets
-            .noninteractive
-            .bg_stroke
-            .width
-            * 0.5;
-        ctx.data(|data| {
-            data.get_temp::<f32>(egui::Id::new(LIBRARY_SIDEBAR_ALIGNMENT_ID))
-                .map(|separator_x| separator_x - viewport_left + panel_separator_inset)
-                .filter(|width| width.is_finite() && *width > 0.0)
-        })
-    }
-
     /// The toolbar panel above docked Develop and, on desktop, the other tabs.
     /// Touch screens show it only for docked Develop; elsewhere the overlay
     /// controls ([`Self::show_portrait`]) and the tabs' own headers stand in.
@@ -811,14 +788,8 @@ impl TopBar {
                 {
                     app.activate_tab(tab);
                 }
-                let gap = Self::group_gap(ui);
-                let edge = ui.cursor().left() + gap * 0.5;
-                ui.add_space(gap);
-                ui.ctx().data_mut(|data| {
-                    data.insert_temp(egui::Id::new(LIBRARY_SIDEBAR_ALIGNMENT_ID), edge);
-                });
-
                 if app.ui.active_tab == AppTab::Develop {
+                    ui.add_space(Self::group_gap(ui));
                     Self::show_photo_title(ui, app);
                 }
             });

@@ -98,6 +98,7 @@ pub(crate) struct EffectFrame {
     lens: Option<Arc<LensGeometryMap>>,
     source_width: u32,
     source_height: u32,
+    photo: Option<egui::TextureId>,
 }
 
 impl EffectFrame {
@@ -108,6 +109,7 @@ impl EffectFrame {
             lens: raw.and_then(|raw| raw.lens_geometry.clone()),
             source_width: raw.map_or(3000, |raw| raw.width),
             source_height: raw.map_or(2000, |raw| raw.height),
+            photo: app.preview_base_pipeline().map(|preview| preview.texture()),
         }
     }
 
@@ -172,15 +174,21 @@ pub(super) fn effect_position(
     space: PositionSpace,
 ) -> bool {
     ui.push_id(label, |ui| {
-        ui.label(label).on_hover_text(match space {
+        let heading = ui.label(label);
+        let mut changed = position_pad(ui, label, position, specs, frame, space);
+        let coordinates = tr_fmt(
+            "{label}: {x}%, {y}%\nDrag to position. Arrow keys move 1%; Shift moves 10%.\nDouble-click to reset. Use Precise position to enter coordinates.",
+            &[("label", &label), ("x", &format!("{:.1}", position[0])), ("y", &format!("{:.1}", position[1]))],
+        );
+        let space_help = match space {
             PositionSpace::Source => {
                 tr("Percent of the full, uncropped image: left/top is 0, right/bottom is 100.")
             }
             PositionSpace::Output => {
                 tr("Percent of the cropped image: left/top is 0, right/bottom is 100.")
             }
-        });
-        let (_, mut changed) = position_pad(ui, label, position, specs, frame, space);
+        };
+        heading.on_hover_text(format!("{coordinates}\n\n{space_help}"));
         changed |= effect_details(ui, tr("Precise position"), |ui| {
             float_param_slider(ui, &mut position[0], specs[0])
                 | float_param_slider(ui, &mut position[1], specs[1])
@@ -205,25 +213,26 @@ pub(super) fn fit_aspect(area: egui::Rect, aspect: f32) -> egui::Rect {
     egui::Rect::from_center_size(area.center(), size)
 }
 
-/// The pad keeps a fixed footprint and draws the developed image inside it at
-/// the preview's aspect ratio. Precise controls retain the full parameter
+/// The pad shows the developed image at its aspect ratio, with a bounded
+/// height so tall photos still leave room for the other controls. Precise controls retain the full parameter
 /// ranges, including off-image origins, without clamping them just because
 /// the pad is drawn.
-pub(super) fn position_pad(
+fn position_pad(
     ui: &mut Ui,
     label: &str,
     position: &mut [f32; 2],
     specs: [FloatParamSpec; 2],
     frame: &EffectFrame,
     space: PositionSpace,
-) -> (egui::Response, bool) {
+) -> bool {
     let width = ui.available_width().max(1.0);
-    let height = (width * 0.45).clamp(80.0, 116.0);
-    let (rect, mut response) =
-        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
+    let aspect = frame.output_aspect();
+    let height = (width / aspect).clamp(88.0, 140.0);
+    let (id, rect) = ui.allocate_space(egui::vec2(width, height));
+    let canvas = fit_aspect(rect, aspect);
+    let mut response = ui.interact(canvas, id, egui::Sense::click_and_drag());
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, ui.is_enabled(), label));
-    let canvas = fit_aspect(rect.shrink(8.0_f32.min(width * 0.1)), frame.output_aspect());
     let clamp_to_specs = |value: [f32; 2]| {
         [
             value[0].clamp(specs[0].min, specs[0].max),
@@ -235,17 +244,34 @@ pub(super) fn position_pad(
         *position = [specs[0].default, specs[1].default];
     } else if response.clicked() || response.dragged() {
         response.request_focus();
+        if response.dragged() {
+            moduwu_design::lock_slider_scroll(ui.ctx(), response.id);
+        }
         if let Some(pointer) = response.interact_pointer_pos() {
             *position = clamp_to_specs(frame.pad_to_position(space, canvas, canvas.clamp(pointer)));
         }
     }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
     if response.has_focus() && ui.is_enabled() {
-        let (step, offset) = ui.input(|input| {
+        ui.memory_mut(|memory| {
+            memory.set_focus_lock_filter(
+                response.id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
+        let (step, offset) = ui.input_mut(|input| {
             let step = if input.modifiers.shift { 0.1 } else { 0.01 };
-            let axis = |negative, positive| {
-                f32::from(
-                    i8::from(input.key_pressed(positive)) - i8::from(input.key_pressed(negative)),
-                )
+            let modifiers = input.modifiers;
+            let mut axis = |negative, positive| {
+                let positive = input.consume_key(modifiers, positive);
+                let negative = input.consume_key(modifiers, negative);
+                f32::from(i8::from(positive) - i8::from(negative))
             };
             (
                 step,
@@ -271,14 +297,32 @@ pub(super) fn position_pad(
     if changed {
         response.mark_changed();
     }
-    let visuals = ui.style().interact(&response);
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 6.0, ui.visuals().extreme_bg_color);
-    painter.rect_stroke(rect, 6.0, visuals.bg_stroke, egui::StrokeKind::Inside);
-    painter.rect_filled(canvas, 2.0, ui.visuals().faint_bg_color);
-    let grid_stroke = ui.visuals().widgets.noninteractive.bg_stroke;
-    painter.rect_stroke(canvas, 2.0, grid_stroke, egui::StrokeKind::Inside);
-    for fraction in [0.25, 0.5, 0.75] {
+    let visuals = ui.visuals();
+    let painter = ui.painter_at(canvas);
+    let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
+    painter.rect_filled(canvas, radius, visuals.faint_bg_color);
+    if let Some(photo) = frame.photo {
+        let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+        painter.add(
+            egui::epaint::RectShape::filled(canvas, radius, egui::Color32::from_gray(162))
+                .with_texture(photo, uv),
+        );
+    }
+    let outline = if response.has_focus() {
+        egui::Stroke::new(1.5, moduwu_design::selection_outline(visuals))
+    } else {
+        ui.style().interact(&response).bg_stroke
+    };
+    painter.rect_stroke(canvas, radius, outline, egui::StrokeKind::Inside);
+    let grid_stroke = egui::Stroke::new(
+        1.0,
+        if frame.photo.is_some() {
+            egui::Color32::from_white_alpha(90)
+        } else {
+            moduwu_design::divider_color(visuals)
+        },
+    );
+    for fraction in [1.0 / 3.0, 2.0 / 3.0] {
         let x = egui::lerp(canvas.x_range(), fraction);
         let y = egui::lerp(canvas.y_range(), fraction);
         painter.line_segment(
@@ -291,15 +335,24 @@ pub(super) fn position_pad(
         );
     }
     let marker = frame.position_on_pad(space, canvas, *position);
-    let marker_color = if ui.is_enabled() {
-        ui.visuals().selection.stroke.color
-    } else {
-        ui.visuals().weak_text_color()
-    };
     let marker_inside = canvas.expand(0.5).contains(marker);
-    let marker = canvas.clamp(marker);
-    painter.circle_filled(marker, 5.0, marker_color);
-    painter.circle_stroke(marker, 7.0, egui::Stroke::new(1.0, marker_color));
+    let marker = if marker_inside {
+        marker
+    } else {
+        canvas
+            .shrink(8.0_f32.min(canvas.width() * 0.25))
+            .clamp(marker)
+    };
+    painter.circle_filled(marker, 7.0, egui::Color32::from_black_alpha(184));
+    painter.circle_stroke(marker, 6.0, egui::Stroke::new(1.5, egui::Color32::WHITE));
+    painter.line_segment(
+        [marker - egui::vec2(3.0, 0.0), marker + egui::vec2(3.0, 0.0)],
+        egui::Stroke::new(1.0, egui::Color32::WHITE),
+    );
+    painter.line_segment(
+        [marker - egui::vec2(0.0, 3.0), marker + egui::vec2(0.0, 3.0)],
+        egui::Stroke::new(1.0, egui::Color32::WHITE),
+    );
     if !marker_inside {
         painter.text(
             canvas.center(),
@@ -309,6 +362,5 @@ pub(super) fn position_pad(
             ui.visuals().text_color(),
         );
     }
-    let response = response.on_hover_text(tr_fmt("{label}: {x}%, {y}%\nDrag to position. Arrow keys move 1%; Shift moves 10%.\nDouble-click to reset. Use Precise position to enter coordinates.", &[("label", &label), ("x", &format!("{:.1}", position[0])), ("y", &format!("{:.1}", position[1]))]));
-    (response, changed)
+    changed
 }

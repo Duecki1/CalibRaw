@@ -158,7 +158,7 @@ pub(crate) fn subject_mask_quality_control(
             &help,
             |ui| {
                 for &option in SubjectMaskQuality::AVAILABLE {
-                    ui.selectable_value(&mut quality, option, tr(option.label()));
+                    moduwu_design::combo_value(ui, &mut quality, option, tr(option.label()));
                 }
             },
         );
@@ -179,7 +179,7 @@ fn language_control(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         tr(setting.description),
         |ui| {
             for option in crate::i18n::LanguageChoice::ALL {
-                ui.selectable_value(&mut language, option, option.label());
+                moduwu_design::combo_value(ui, &mut language, option, option.label());
             }
         },
     );
@@ -215,7 +215,7 @@ pub(crate) fn people_mask_quality_control(
             help,
             |ui| {
                 for &option in available {
-                    ui.selectable_value(&mut quality, option, tr(option.label()));
+                    moduwu_design::combo_value(ui, &mut quality, option, tr(option.label()));
                 }
             },
         );
@@ -251,7 +251,7 @@ pub(crate) fn scene_depth_quality_control(
             help,
             |ui| {
                 for &option in SceneDepthQuality::AVAILABLE {
-                    ui.selectable_value(&mut quality, option, tr(option.label()));
+                    moduwu_design::combo_value(ui, &mut quality, option, tr(option.label()));
                 }
             },
         );
@@ -350,7 +350,7 @@ impl Settings {
             design.description(),
             |ui| {
                 for option in crate::appearance::UiDesign::ALL {
-                    ui.selectable_value(&mut design, option, option.label())
+                    moduwu_design::combo_value(ui, &mut design, option, option.label())
                         .on_hover_text(option.description());
                 }
             },
@@ -393,7 +393,7 @@ impl Settings {
             backdrop_help,
             |ui| {
                 for option in crate::appearance::PreviewBackdrop::ALL {
-                    ui.selectable_value(&mut backdrop, option, option.label());
+                    moduwu_design::combo_value(ui, &mut backdrop, option, option.label());
                 }
             },
         );
@@ -429,14 +429,30 @@ impl Settings {
             160.0,
             quality_help,
             |ui| {
-                ui.selectable_value(&mut app.preview.quality, PreviewQuality::Low, tr("Low"));
-                ui.selectable_value(
+                moduwu_design::combo_value(
+                    ui,
+                    &mut app.preview.quality,
+                    PreviewQuality::Low,
+                    tr("Low"),
+                );
+                moduwu_design::combo_value(
+                    ui,
                     &mut app.preview.quality,
                     PreviewQuality::Medium,
                     tr("Medium"),
                 );
-                ui.selectable_value(&mut app.preview.quality, PreviewQuality::High, tr("High"));
-                ui.selectable_value(&mut app.preview.quality, PreviewQuality::Max, tr("Max"));
+                moduwu_design::combo_value(
+                    ui,
+                    &mut app.preview.quality,
+                    PreviewQuality::High,
+                    tr("High"),
+                );
+                moduwu_design::combo_value(
+                    ui,
+                    &mut app.preview.quality,
+                    PreviewQuality::Max,
+                    tr("Max"),
+                );
             },
         );
         if app.preview.quality != previous_quality {
@@ -546,7 +562,7 @@ impl Settings {
                 for option in std::iter::once(GraphicsBackend::Automatic)
                     .chain(support.available.iter().copied())
                 {
-                    ui.selectable_value(&mut choice, option, label(option));
+                    moduwu_design::combo_value(ui, &mut choice, option, label(option));
                 }
             },
         );
@@ -575,9 +591,10 @@ impl Settings {
             220.0,
             tr("Applied once, when the photo first opens in Develop."),
             |ui| {
-                ui.selectable_value(&mut choice, None, tr("None"));
+                moduwu_design::combo_value(ui, &mut choice, None, tr("None"));
                 for stored in app.presets.all() {
-                    ui.selectable_value(
+                    moduwu_design::combo_value(
+                        ui,
                         &mut choice,
                         Some(stored.path.clone()),
                         format!("{} / {}", stored.preset.group(), stored.preset.name()),
@@ -641,7 +658,7 @@ impl Settings {
             tr("Normal replays the edit category by category. Detailed replays every Develop card and every mask on its own, highlighting each mask before it applies."),
             |ui| {
                 for option in crate::services::replay::ReplayDetail::ALL {
-                    ui.selectable_value(&mut detail, option, option.label());
+                    moduwu_design::combo_value(ui, &mut detail, option, option.label());
                 }
             },
         );
@@ -665,7 +682,7 @@ impl Settings {
             190.0,
             |ui| {
                 for option in crate::edit_in::EditInFormat::ALL {
-                    ui.selectable_value(&mut format, option, option.label());
+                    moduwu_design::combo_value(ui, &mut format, option, option.label());
                 }
             },
         );
@@ -681,7 +698,7 @@ impl Settings {
             tr("sRGB displays correctly everywhere. Wider spaces keep more saturated colors but need color-managed viewers; use 16-bit with ProPhoto RGB and Rec. 2020."),
             |ui| {
                 for space in crate::pipeline::OutputColorSpace::ALL {
-                    ui.selectable_value(&mut color_space, space, space.label());
+                    moduwu_design::combo_value(ui, &mut color_space, space, space.label());
                 }
             },
         );
@@ -717,7 +734,7 @@ impl Settings {
             tr("The folder export dialogs open in."),
             |ui| {
                 for option in [FolderChoice::Photo, FolderChoice::Other] {
-                    ui.selectable_value(&mut choice, option, option.label());
+                    moduwu_design::combo_value(ui, &mut choice, option, option.label());
                 }
             },
         );
@@ -757,7 +774,7 @@ impl Settings {
                     FolderChoice::Photo,
                     FolderChoice::Other,
                 ] {
-                    ui.selectable_value(&mut choice, option, option.label());
+                    moduwu_design::combo_value(ui, &mut choice, option, option.label());
                 }
             },
         );
@@ -816,13 +833,20 @@ impl Settings {
             190.0,
             profile_mode_help,
             |ui| {
-                ui.selectable_value(&mut mode, CameraProfileMode::Automatic, tr("Automatic"));
-                ui.selectable_value(
+                moduwu_design::combo_value(
+                    ui,
+                    &mut mode,
+                    CameraProfileMode::Automatic,
+                    tr("Automatic"),
+                );
+                moduwu_design::combo_value(
+                    ui,
                     &mut mode,
                     CameraProfileMode::DcpProfiles,
                     tr("Use DCP profiles"),
                 );
-                ui.selectable_value(
+                moduwu_design::combo_value(
+                    ui,
                     &mut mode,
                     CameraProfileMode::MatrixOnly,
                     tr("Embedded matrix only"),
@@ -1006,33 +1030,30 @@ impl Settings {
 
     fn show_onnx_runtime(ui: &mut Ui, app: &mut CalibRawApp) {
         let bundled_runtime = calibraw_ai::runtime::bundled_onnx_runtime_path();
-        let automatic_help = if bundled_runtime.is_some() {
-            tr("Recommended. Use the ONNX Runtime included with CalibRaw, with CPU AI fallback and no runtime download.")
-        } else {
-            tr("Recommended. Download and use CalibRaw's verified runtime for this platform when AI is first used.")
-        };
         let runtime_help = if bundled_runtime.is_some() {
             tr("Automatic uses the ONNX Runtime included with CalibRaw. AI tools can fall back to CPU inference. Manual uses a local shared-library override.")
         } else {
             tr("Automatic downloads the verified ONNX Runtime package matching this operating system and CPU architecture when an AI tool first needs it. Manual uses a local shared-library override.")
         };
-        moduwu_design::strong_with_help(ui, tr("ONNX Runtime"), runtime_help);
         let previous_mode = app.ai.runtime_mode;
         let mut runtime_mode = previous_mode;
-        ui.horizontal(|ui| {
-            ui.selectable_value(
-                &mut runtime_mode,
-                OnnxRuntimeMode::Automatic,
-                tr("Automatic"),
-            )
-            .on_hover_text(automatic_help);
-            ui.selectable_value(
-                &mut runtime_mode,
-                OnnxRuntimeMode::Manual,
-                tr("Manual"),
-            )
-            .on_hover_text(tr("Override automatic selection with a trusted local ONNX Runtime shared library."));
-        });
+        moduwu_design::form_row_with_help(
+            ui,
+            tr("ONNX Runtime"),
+            220.0,
+            runtime_help,
+            |ui, width| {
+                moduwu_design::segmented_control(
+                    ui,
+                    &mut runtime_mode,
+                    &[
+                        (OnnxRuntimeMode::Automatic, tr("Automatic")),
+                        (OnnxRuntimeMode::Manual, tr("Manual")),
+                    ],
+                    width,
+                );
+            },
+        );
         if runtime_mode != previous_mode {
             app.set_onnx_runtime_mode(runtime_mode);
         }

@@ -298,7 +298,7 @@ AGENTS.md).
 | Type | One typeface, tabular figures for values (the zoom readout loses its monospace font). Sizes 11 caption, 13 body, 15 section title, 17 panel title. Sentence case. |
 | Spacing | 4 px grid. Panel padding 14 px in Modern, 10 px in Compact, 16 dp in Portrait (the mock's values, decision 6). |
 | Radius | Modern / Compact / Portrait control radii 10 / 8 / 12 pt, surface radii 16 / 12 / 20 pt and surface gaps 8 / 6 / 0 pt. Round the inset desktop surfaces, thumbnails and rail selections. |
-| Icons | The mock's painted line icons (Moduwu `Icon`), one stroke weight at every size: 18 px in rails, 16 px in labelled buttons. Every rail and tool-row icon has a label in Modern and Portrait. |
+| Icons | Phosphor Bold provides a consistent stroke weight: 18 px in rails, 16 px in labelled buttons. Every rail and tool-row icon has a label in Modern and Portrait. |
 | Motion | Sections and sheet stops animate in 150 ms. Nothing animates during a slider drag. |
 | Themes | All six stay with their serialized names. Use the reviewed base hues and surfaces. Give primary buttons a hover fill that preserves white-text contrast. |
 
@@ -378,10 +378,12 @@ the scrollbar gutter. Allow two-line labels and fewer columns when necessary.
 “Camera match” clips even in the English mock. Verify “Kamera-Abgleich”
 in German. Keep focus, Back/Escape and existing dismissal behavior.
 
-**Buttons.** Primary (accent, one per screen), secondary (outlined), ghost
-(icons in toolbars) and destructive. Mode and tool rows use an icon with a
-text label: Auto, Guided and Draw line in Crop; Add, Subtract and Intersect in
-Masks.
+**Buttons.** Use the same corner radius as segmented tabs for compact primary
+(accent, one per screen), secondary (neutral) and destructive actions, with
+ghost utility controls. Touch hit areas extend above and below the visible
+button. Mode and tool rows use a Phosphor icon and a text label. Examples
+include Auto, Guided and Draw line in Crop and Add, Subtract and Intersect
+in Masks.
 
 **Rail item.** A 20 px icon above an 11 pt label in Modern, icon only in
 Compact. Give the selected item an accent-tinted pill and legible neutral
@@ -476,7 +478,7 @@ scan the full-resolution mask. See `ui/preview/tools/masks/overlay.rs`,
 
 ### Crop
 
-- Aspect ratio buttons show the ratio’s shape. Keep the full ratio choices and label the orientation switch. On Portrait they fit one row of six.
+- Aspect ratio buttons show Phosphor glyphs and ratio labels. Keep the full ratio choices and label the orientation switch. On Portrait they fit one row of six.
 - Rotate and Flip keep their icon buttons, which are conventional, under the
   labels Rotate and Flip.
 - Straighten gets the labelled buttons Auto and Draw line; Transform gets Auto
@@ -768,8 +770,10 @@ Medium.
 As built: the Folders sidebar has Add folder and retains folder creation and
 refresh in its menu. The grid header holds the selected folder, photo count,
 filename search, view and sort/filter choices. The narrow header puts search
-and its combined filter menu in a second row. Android uses a labelled Import
-button and shows selection checks while selection mode is active.
+and its combined filter menu in a second row. The desktop folder tree and
+grid use the same inset surfaces as Develop. On Android, Folders opens a
+full-width list, Import stays below the grid, and selection checks show while
+selection mode is active.
 
 ### Part 9: Settings
 
@@ -778,7 +782,9 @@ Part 8. Hide the Discord row when unavailable. The shell entry point ships
 in Parts 4 and 5 if approved.
 
 As built: Settings has ten categories, a desktop category column and an
-Android category list that opens each page. Narrow desktop windows use the
+Android category list that opens each page. Desktop uses a single Settings
+header with search and inset surfaces for the category and page columns.
+Narrow desktop windows use the
 list layout. Search draws matching controls from all pages, using the same
 descriptions and handlers as the pages. First-run setup shares the controls
 it asks for. Back returns to the category list on a phone, then to the
@@ -877,8 +883,10 @@ Decided on 2026-11-30:
      block (operation menu, Invert switch, opacities). Their resets move to
      the panel's ⋯ menu; mask Invert stays in the mask's menu.
    - The overlay switch shows "Overlay" (accessible name "Keep overlay
-     visible"); Auto stays as the first swatch, drawn in the add and
-     subtract colours.
+     visible"). Auto stays as the first swatch, drawn in the add and
+     subtract colours. The narrower floating desktop list puts a larger
+     preview above the selected mask’s name and gives the surface a clear
+     outline.
    - The Portrait sheet shows the section's header (switch, reset, effect
      menu) instead of a footer.
    - Desktop Presets lists every group under its name with a group menu;
@@ -894,9 +902,9 @@ Decided on 2026-11-30:
      right-aligned, picker titles beside a close button, the photo 18 pt
      clear of the canvas edge, and the docked mask column 244 pt wide (212
      in Compact).
-   - As built after a second comparison of every Develop screen in all
-     three layouts: the mock's painted icons replace Phosphor wherever the
-     mock shows one (Moduwu `Icon`); panels lay out with the mock's heights
+   - As built after the Develop comparison in all three layouts: Phosphor
+     supplies the icons in CalibRaw and the mock. Moduwu `Icon` maps shared
+     roles to Phosphor glyphs. Panels follow the mock's heights
      and gaps (44 pt two-line and 24/48 pt one-line slider rows, 36 pt
      headings, half the padding before a divider); the scroll bar shows
      only when the panel scrolls; the top bar is 48 pt (40 in Compact) with

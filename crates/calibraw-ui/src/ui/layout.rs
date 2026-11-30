@@ -85,6 +85,18 @@ impl DockedSurfaces {
         self.gap > 0
     }
 
+    /// An inset Library or Settings surface with the same padding and radius
+    /// as the editor. The caller places it beside any neighbouring column.
+    pub(crate) fn destination_frame(self, ui: &egui::Ui) -> egui::Frame {
+        let frame = moduwu_design::panel_frame(ui)
+            .inner_margin(egui::Margin::same(panel_padding(ui.ctx()) as i8));
+        if self.inset() {
+            frame.corner_radius(self.radius)
+        } else {
+            frame
+        }
+    }
+
     /// The tool rail: on the window colour beside the inset panel.
     pub(crate) fn rail_frame(self, ui: &egui::Ui) -> egui::Frame {
         if self.inset() {

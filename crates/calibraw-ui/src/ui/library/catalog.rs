@@ -575,17 +575,13 @@ pub(super) fn thumbnail_check_circle(
     };
     painter.circle(center, radius, fill, Stroke::new(1.5, Color32::WHITE));
     if selected || response.hovered() {
-        let tick = [
-            center + egui::vec2(-5.0, 0.5),
-            center + egui::vec2(-1.5, 4.0),
-            center + egui::vec2(5.0, -3.5),
-        ];
         let color = if selected {
             Color32::WHITE
         } else {
             Color32::from_white_alpha(170)
         };
-        painter.add(egui::Shape::line(tick.to_vec(), Stroke::new(2.2, color)));
+        let icon = moduwu_design::Glyph::from(moduwu_design::Icon::Check);
+        icon.paint(&painter, center, 14.0, color);
     }
 
     response.on_hover_text(if selected {

@@ -42,13 +42,17 @@ fn paint_card_badge(
             let rect = egui::Rect::from_min_size(image_rect.right_bottom() - size, size);
             let fill = crate::ui::theme::mask_combine_color(combine, visuals.dark_mode);
             painter.rect_filled(rect, 4.0, fill);
-            paint_combine_glyph(
+            use egui_phosphor::bold;
+            let glyph = match combine {
+                MaskCombineMode::Add => bold::UNION,
+                MaskCombineMode::Subtract => bold::SUBTRACT,
+                MaskCombineMode::Intersect => bold::INTERSECT,
+            };
+            moduwu_design::Glyph::from(glyph).paint(
                 painter,
                 rect.center(),
                 badge_height - 4.0,
-                combine,
                 egui::Color32::WHITE,
-                fill,
             );
             return;
         }
@@ -71,47 +75,6 @@ fn paint_card_badge(
         egui::FontId::proportional(font_size),
         visuals.widgets.active.fg_stroke.color,
     );
-}
-
-/// Paint a combine mode as two overlapping squares in a `width`-point box,
-/// as image editors draw selection modes: the upper-left square is the mask
-/// so far, the lower-right one the new sub-mask, and the area the result
-/// keeps is filled with `color`. Squares stay crisp at badge size.
-///
-/// `background` must be the opaque colour behind the glyph, because Subtract
-/// cuts the new square out of the old one by painting it over.
-fn paint_combine_glyph(
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    width: f32,
-    combine: MaskCombineMode,
-    color: egui::Color32,
-    background: egui::Color32,
-) {
-    // Squares offset by half a side span one and a half sides.
-    let side = (width / 1.5).round();
-    let offset = (side * 0.5).round();
-    let origin = (center - egui::Vec2::splat((side + offset) * 0.5)).round();
-    let old = egui::Rect::from_min_size(origin, egui::Vec2::splat(side));
-    let new = old.translate(egui::Vec2::splat(offset));
-    let corner = (side * 0.18).round();
-    let outline = egui::Stroke::new((width / 14.0).clamp(1.0, 1.5), color);
-    match combine {
-        MaskCombineMode::Add => {
-            painter.rect_filled(old, corner, color);
-            painter.rect_filled(new, corner, color);
-        }
-        MaskCombineMode::Subtract => {
-            painter.rect_filled(old, corner, color);
-            painter.rect_filled(new, corner, background);
-            painter.rect_stroke(new, corner, outline, egui::StrokeKind::Inside);
-        }
-        MaskCombineMode::Intersect => {
-            painter.rect_stroke(old, corner, outline, egui::StrokeKind::Inside);
-            painter.rect_stroke(new, corner, outline, egui::StrokeKind::Inside);
-            painter.rect_filled(old.intersect(new), 0.0, color);
-        }
-    }
 }
 
 /// Touch drags scroll the strip in a `touch` layout, except while they carry

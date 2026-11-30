@@ -193,7 +193,7 @@ fn export_format_card(
                         ExportFormat::JpegXl => !depth.is_float(),
                     };
                     if supported {
-                        ui.selectable_value(&mut settings.bit_depth, depth, tr(depth.label()));
+                        moduwu_design::combo_value(ui, &mut settings.bit_depth, depth, tr(depth.label()));
                     }
                 }
             })
@@ -248,7 +248,7 @@ fn jpeg_quality(ui: &mut Ui, quality: &mut u8) {
             EXPORT_FIELD_WIDTH,
             |ui| {
                 for (choice, label) in choices {
-                    ui.selectable_value(&mut selected, choice, label);
+                    moduwu_design::combo_value(ui, &mut selected, choice, label);
                 }
             },
         );
@@ -293,7 +293,7 @@ fn export_color_space_card(
     moduwu_design::combo_box("export-color-space", settings.color_space.label(), width)
         .show_ui(ui, |ui| {
             for space in OutputColorSpace::ALL {
-                ui.selectable_value(&mut settings.color_space, space, space.label());
+                moduwu_design::combo_value(ui, &mut settings.color_space, space, space.label());
             }
         })
         .response
@@ -320,7 +320,7 @@ fn export_size_card(ui: &mut Ui, settings: &mut crate::pipeline::ExportSettings)
             ExportResizeMode::Height,
             ExportResizeMode::Percentage,
         ] {
-            ui.selectable_value(&mut settings.resize_mode, mode, tr(mode.label()));
+            moduwu_design::combo_value(ui, &mut settings.resize_mode, mode, tr(mode.label()));
         }
     });
 

@@ -7,7 +7,7 @@ use eframe::egui::{self, Color32, Mesh, Pos2, Sense, Shape, Stroke, Ui};
 const WHEEL_MAX_SIZE: f32 = 190.0;
 const ANGULAR_SEGMENTS: usize = 96;
 const RADIAL_SEGMENTS: usize = 12;
-const ANDROID_TAB_RAIL_WIDTH: f32 = 72.0;
+const TOUCH_WHEEL_MAX_SIZE: f32 = 168.0;
 
 /// The tonal-range tabs with their labels and tooltips.
 fn color_grade_tabs() -> [(ColorGradeTab, &'static str, &'static str); 4] {
@@ -24,7 +24,7 @@ fn color_grade_tabs() -> [(ColorGradeTab, &'static str, &'static str); 4] {
         ),
         (
             ColorGradeTab::Highlights,
-            tr("High"),
+            tr("Highlights"),
             tr("Grade the brighter tonal range"),
         ),
         (
@@ -56,7 +56,7 @@ fn color_grading_editor_contents(
     ui.set_width(editor_width);
     ui.set_max_width(editor_width);
 
-    // Touch puts the tabs in a rail beside the wheel and drops the title row.
+    // The tonal ranges sit above the wheel at every width.
     let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
     if !touch {
         moduwu_design::toolbar_row(ui, |ui| {
@@ -75,33 +75,20 @@ fn color_grading_editor_contents(
                 }
             });
         });
+    }
 
-        color_grade_tab_row(ui, selected);
-        ui.add_space(moduwu_design::SPACE_XS);
-
-        let (wheel_id, wheel) = selected_color_wheel(grading, *selected);
-        changed |= ui.push_id(wheel_id, |ui| color_wheel(ui, wheel)).inner;
-    } else {
-        ui.horizontal(|ui| {
-            color_grade_tab_rail(ui, selected);
-            let (wheel_id, wheel) = selected_color_wheel(grading, *selected);
-            let wheel_edge = ui.available_width().clamp(1.0, WHEEL_MAX_SIZE);
-            changed |= ui
-                .allocate_ui_with_layout(
-                    egui::vec2(wheel_edge, wheel_edge),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.push_id((wheel_id, "picker"), |ui| color_wheel_picker(ui, wheel))
-                            .inner
-                    },
-                )
-                .inner;
-        });
-
-        let (wheel_id, wheel) = selected_color_wheel(grading, *selected);
+    color_grade_tab_row(ui, selected);
+    ui.add_space(moduwu_design::SPACE_XS);
+    let (wheel_id, wheel) = selected_color_wheel(grading, *selected);
+    if touch {
+        changed |= ui
+            .push_id((wheel_id, "picker"), |ui| color_wheel_picker(ui, wheel))
+            .inner;
         changed |= ui
             .push_id((wheel_id, "sliders"), |ui| color_wheel_sliders(ui, wheel))
             .inner;
+    } else {
+        changed |= ui.push_id(wheel_id, |ui| color_wheel(ui, wheel)).inner;
     }
 
     ui.separator();
@@ -127,22 +114,6 @@ fn color_grade_tab_row(ui: &mut Ui, selected: &mut ColorGradeTab) {
         .map_or("", |(_, _, tooltip)| tooltip);
     let width = ui.available_width().max(4.0);
     moduwu_design::segmented_control(ui, selected, &options, width).on_hover_text(tooltip);
-}
-
-fn color_grade_tab_rail(ui: &mut Ui, selected: &mut ColorGradeTab) {
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y =
-            ((WHEEL_MAX_SIZE - moduwu_design::Metrics::of(ui.ctx()).control_height * 4.0) / 3.0)
-                .max(0.0);
-        for (tab, label, tooltip) in color_grade_tabs() {
-            if moduwu_design::segmented_button(ui, label, *selected == tab, ANDROID_TAB_RAIL_WIDTH)
-                .on_hover_text(tooltip)
-                .clicked()
-            {
-                *selected = tab;
-            }
-        }
-    });
 }
 
 fn selected_color_wheel(
@@ -188,7 +159,12 @@ fn color_wheel_toolbar(ui: &mut Ui, wheel: &mut ColorGradeWheel) -> bool {
 
 fn color_wheel_picker(ui: &mut Ui, wheel: &mut ColorGradeWheel) -> bool {
     let mut changed = false;
-    let size = ui.available_width().clamp(1.0, WHEEL_MAX_SIZE);
+    let limit = if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
+        TOUCH_WHEEL_MAX_SIZE
+    } else {
+        WHEEL_MAX_SIZE
+    };
+    let size = ui.available_width().clamp(1.0, limit);
 
     ui.vertical_centered(|ui| {
         let (rect, response) =

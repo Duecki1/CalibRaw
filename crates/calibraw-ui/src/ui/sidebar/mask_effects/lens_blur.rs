@@ -181,12 +181,7 @@ fn bokeh_shape(ui: &mut Ui, shape: &mut BokehShape) -> bool {
         tr(defocus::BOKEH_SHAPE_HELP),
         |ui| {
             for option in BokehShape::ALL {
-                if ui
-                    .selectable_label(option == *shape, tr(option.label()))
-                    .clicked()
-                {
-                    *shape = option;
-                }
+                moduwu_design::combo_value(ui, shape, option, tr(option.label()));
             }
         },
     );

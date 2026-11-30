@@ -72,25 +72,35 @@ impl StyleChoice {
 /// The Style control, disabled while the card's style is the only one left.
 fn style_control(ui: &mut Ui, effect: MaskEffect, choice: &mut StyleChoice) {
     ui.add_enabled_ui(choice.offered.len() > 1, |ui| {
-        moduwu_design::form_combo(
-            ui,
-            tr("Style"),
-            ("effect-style", effect.shader_id()),
-            tr(choice.current.label()),
-            240.0,
-            |ui| {
-                for style in &choice.offered {
-                    if ui
-                        .selectable_label(*style == choice.current, tr(style.label()))
-                        .clicked()
-                        && *style != choice.current
-                    {
-                        choice.picked = Some(*style);
+        let mut selected = choice.current;
+        if choice.offered.len() <= 3 {
+            let options: Vec<_> = choice
+                .offered
+                .iter()
+                .map(|style| (*style, tr(style.label())))
+                .collect();
+            moduwu_design::form_row(ui, tr("Style"), 240.0, |ui, width| {
+                moduwu_design::segmented_control(ui, &mut selected, &options, width);
+            });
+        } else {
+            moduwu_design::form_combo(
+                ui,
+                tr("Style"),
+                ("effect-style", effect.shader_id()),
+                tr(choice.current.label()),
+                240.0,
+                |ui| {
+                    for style in &choice.offered {
+                        moduwu_design::combo_value(ui, &mut selected, *style, tr(style.label()));
                     }
-                }
-            },
-        );
+                },
+            );
+        }
+        if selected != choice.current {
+            choice.picked = Some(selected);
+        }
     });
+    ui.add_space(moduwu_design::SPACE_SM);
 }
 
 /// An effect card's title: its family's name.

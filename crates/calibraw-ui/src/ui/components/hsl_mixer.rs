@@ -59,10 +59,8 @@ pub(crate) fn color_mixer_body(
         point_color_state.visualize_range = false;
         return monochrome_mix(ui, settings.monochrome_mix);
     }
-    ui.horizontal(|ui| {
-        ui.selectable_value(point_color_tab, false, tr("Mixer"));
-        ui.selectable_value(point_color_tab, true, tr("Point Color"));
-    });
+    let options = [(false, tr("Mixer")), (true, tr("Point Color"))];
+    moduwu_design::segmented_control(ui, point_color_tab, &options, ui.available_width());
     ui.add_space(moduwu_design::SPACE_XS);
     if *point_color_tab {
         point_color(ui, settings.point_colors, point_color_state)

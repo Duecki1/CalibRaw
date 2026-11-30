@@ -56,7 +56,8 @@ impl Sidebar {
             )
             .show_ui(ui, |ui| {
                 for alignment in RetouchAlignment::ALL {
-                    ui.selectable_value(
+                    moduwu_design::combo_value(
+                        ui,
                         &mut app.inpaint.alignment,
                         alignment,
                         tr(alignment.label()),

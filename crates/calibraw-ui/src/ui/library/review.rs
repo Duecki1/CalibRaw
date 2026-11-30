@@ -492,25 +492,14 @@ fn paint_star(
     color: Color32,
     filled: bool,
 ) {
-    let points = (0..10)
-        .map(|index| {
-            let angle = std::f32::consts::TAU * index as f32 / 10.0 - std::f32::consts::FRAC_PI_2;
-            let radius = size * if index % 2 == 0 { 0.5 } else { 0.23 };
-            center + egui::vec2(angle.cos(), angle.sin()) * radius
-        })
-        .collect::<Vec<_>>();
-    if filled {
-        let mut mesh = egui::Mesh::default();
-        mesh.colored_vertex(center, color);
-        for point in &points {
-            mesh.colored_vertex(*point, color);
-        }
-        for index in 0..10 {
-            mesh.add_triangle(0, index + 1, (index + 1) % 10 + 1);
-        }
-        painter.add(egui::Shape::mesh(mesh));
-    }
-    painter.add(egui::Shape::closed_line(points, Stroke::new(1.0, color)));
+    paint_review_glyph(
+        painter,
+        center,
+        size,
+        color,
+        filled,
+        egui_phosphor::bold::STAR,
+    );
 }
 
 fn paint_flag(
@@ -520,22 +509,30 @@ fn paint_flag(
     color: Color32,
     filled: bool,
 ) {
-    let origin = center - egui::vec2(size * 0.35, size * 0.45);
-    painter.line_segment(
-        [origin, origin + egui::vec2(0.0, size)],
-        Stroke::new(1.4, color),
+    paint_review_glyph(
+        painter,
+        center,
+        size,
+        color,
+        filled,
+        egui_phosphor::bold::FLAG,
     );
-    let points = vec![
-        origin,
-        origin + egui::vec2(size * 0.75, size * 0.13),
-        origin + egui::vec2(size * 0.75, size * 0.63),
-        origin + egui::vec2(0.0, size * 0.5),
-    ];
-    painter.add(egui::Shape::convex_polygon(
-        points,
-        if filled { color } else { Color32::TRANSPARENT },
-        Stroke::new(1.2, color),
-    ));
+}
+
+fn paint_review_glyph(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    size: f32,
+    color: Color32,
+    filled: bool,
+    glyph: &str,
+) {
+    let font = if filled {
+        crate::ui::theme::filled_icon_font(size)
+    } else {
+        egui::FontId::proportional(size)
+    };
+    painter.text(center, egui::Align2::CENTER_CENTER, glyph, font, color);
 }
 
 pub(super) const COMPACT_REVIEW_EDITOR_WIDTH: f32 = 92.0;

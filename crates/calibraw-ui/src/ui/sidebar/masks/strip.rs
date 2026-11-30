@@ -1,6 +1,6 @@
 use super::list::{
-    component_row, mask_card, mask_card_header, ComponentGlyphs, MaskCardMetrics, MaskListStyle,
-    CARD_GAP, CARD_INSET, THUMBNAIL_TARGET,
+    component_row, mask_card, mask_card_header, ComponentGlyphs, MaskCardHeader, MaskCardMetrics,
+    MaskListStyle, CARD_GAP, CARD_INSET, THUMBNAIL_TARGET,
 };
 use super::*;
 use crate::app::{MaskStripActions, MaskStripCommand};
@@ -139,7 +139,7 @@ impl Sidebar {
                 &mask.name,
                 true,
                 mask.enabled,
-                card.header,
+                card.header(false),
                 |painter, rect| {
                     Self::paint_mask_cover_thumbnail(
                         painter,
@@ -251,13 +251,11 @@ impl Sidebar {
                 egui::ScrollArea::vertical()
                     .id_salt("desktop-mask-list-scroll")
                     .scroll_source(scroll_source)
-                    .scroll_bar_visibility(
-                        if matches!(style, MaskListStyle::Rows { docked: true }) {
-                            egui::scroll_area::ScrollBarVisibility::AlwaysVisible
-                        } else {
-                            egui::scroll_area::ScrollBarVisibility::AlwaysHidden
-                        },
-                    )
+                    .scroll_bar_visibility(if style == MaskListStyle::Thumbnails {
+                        egui::scroll_area::ScrollBarVisibility::AlwaysHidden
+                    } else {
+                        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
+                    })
                     // As tall as its cards, so the overlay row follows them.
                     .auto_shrink([false, true])
                     .show(ui, |ui| show_cards(ui));
@@ -299,7 +297,14 @@ impl Sidebar {
             ui.push_id(("mask-group-row", index), |ui| {
                 let MaskListStyle::Rows { docked } = style else {
                     Self::show_mask_group_card(
-                        ui, input, index, style, 0.0, pointer, drag, requests,
+                        ui,
+                        input,
+                        index,
+                        style,
+                        MaskCardHeader::default(),
+                        pointer,
+                        drag,
+                        requests,
                     );
                     return;
                 };
@@ -312,7 +317,7 @@ impl Sidebar {
                         input,
                         index,
                         style,
-                        card.header,
+                        card.header(open && !docked),
                         pointer,
                         drag,
                         requests,
@@ -370,7 +375,7 @@ impl Sidebar {
         ui.ctx().request_repaint();
     }
 
-    /// A mask's header in the list (`style` Rows, `header_height` tall),
+    /// A mask's header in the list (`style` Rows),
     /// or its thumbnail in the collapsed list and the Portrait strip.
     #[allow(clippy::too_many_arguments)]
     fn show_mask_group_card(
@@ -378,7 +383,7 @@ impl Sidebar {
         input: &MaskStripInput<'_>,
         index: usize,
         style: MaskListStyle,
-        header_height: f32,
+        header: MaskCardHeader,
         pointer: StripPointer,
         drag: &mut StripDrag,
         requests: &mut MaskStripRequests,
@@ -394,7 +399,7 @@ impl Sidebar {
                 &mask.name,
                 selected,
                 mask.enabled,
-                header_height,
+                header,
                 |painter, rect| {
                     Self::paint_mask_cover_thumbnail(
                         painter,

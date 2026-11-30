@@ -88,7 +88,7 @@ pub(super) fn new_mask(ui: &mut Ui, compact: bool, enabled: bool) -> Option<Mask
 
 /// New mask as the mask list's header button: a plus and "New", opening
 /// the kind picker.
-pub(super) fn new_mask_button(ui: &mut Ui, enabled: bool) -> Option<MaskKind> {
+pub(super) fn new_mask_button(ui: &mut Ui, enabled: bool, width: Option<f32>) -> Option<MaskKind> {
     let title = tr("New mask");
     let response = ui
         .add_enabled_ui(enabled, |ui| {
@@ -97,7 +97,7 @@ pub(super) fn new_mask_button(ui: &mut Ui, enabled: bool) -> Option<MaskKind> {
                 moduwu_design::ButtonKind::Secondary,
                 Some(Icon::Plus),
                 tr("New"),
-                None,
+                width,
             )
             .on_hover_text(title)
         })
