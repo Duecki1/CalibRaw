@@ -2207,6 +2207,7 @@
   "Add component": "Добавить компонент",
   "Keep overlay visible": "Всегда показывать наложение",
   "Overlay": "Наложение",
+  "Overlay color": "Цвет наложения",
   "Enable {name}": "Включить «{name}»",
   "Disable {name}": "Выключить «{name}»",
   "Expand mask list": "Развернуть список масок",

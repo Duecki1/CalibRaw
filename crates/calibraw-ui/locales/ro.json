@@ -2207,6 +2207,7 @@
   "Add component": "Adaugă o componentă",
   "Keep overlay visible": "Menține suprapunerea vizibilă",
   "Overlay": "Suprapunere",
+  "Overlay color": "Culoarea suprapunerii",
   "Enable {name}": "Activează {name}",
   "Disable {name}": "Dezactivează {name}",
   "Expand mask list": "Extinde lista de măști",

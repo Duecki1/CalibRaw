@@ -86,22 +86,18 @@ pub(super) fn new_mask(ui: &mut Ui, compact: bool, enabled: bool) -> Option<Mask
     show_new_mask_picker(&response, title, None)
 }
 
-/// New mask as the mask list's header button: a plus and "New", opening
-/// the kind picker left of `list_edge`, the list's left edge, over the
-/// canvas rather than over the list.
-pub(super) fn new_mask_button(ui: &mut Ui, enabled: bool, list_edge: f32) -> Option<MaskKind> {
+/// New mask as the mask list's last row, `height` points tall, opening the
+/// kind picker left of `list_edge`, the list's left edge, over the canvas
+/// rather than over the list.
+pub(super) fn new_mask_row(
+    ui: &mut Ui,
+    enabled: bool,
+    list_edge: f32,
+    height: f32,
+) -> Option<MaskKind> {
     let title = tr("New mask");
     let response = ui
-        .add_enabled_ui(enabled, |ui| {
-            moduwu_design::labelled_icon_button(
-                ui,
-                moduwu_design::ButtonKind::Secondary,
-                Some(Icon::Plus),
-                tr("New"),
-                None,
-            )
-            .on_hover_text(title)
-        })
+        .add_enabled_ui(enabled, |ui| super::list::action_row(ui, title, height))
         .inner;
     show_new_mask_picker(&response, title, Some(list_edge))
 }
@@ -190,6 +186,31 @@ pub(super) fn add_component(
             moduwu_design::dashed_button_with_height(ui, Icon::Plus, title, height)
         })
         .inner;
+    add_component_picker(ui, &response, title)
+}
+
+/// Add component as a plain row of the mask list
+/// ([`super::list::action_row`]), opening the same picker as
+/// [`add_component`].
+pub(super) fn add_component_row(
+    ui: &mut Ui,
+    enabled: bool,
+    height: f32,
+) -> Option<(MaskKind, MaskCombineMode)> {
+    let title = tr("Add component");
+    let response = ui
+        .add_enabled_ui(enabled, |ui| super::list::action_row(ui, title, height))
+        .inner;
+    add_component_picker(ui, &response, title)
+}
+
+/// The kind picker `response`'s button opens, with the combine choices
+/// first; a new click starts them at Add. Returns the picked kind and mode.
+fn add_component_picker(
+    ui: &Ui,
+    response: &egui::Response,
+    title: &str,
+) -> Option<(MaskKind, MaskCombineMode)> {
     let mode_id = response.id.with("combine");
     if response.clicked() {
         ui.ctx()
@@ -200,7 +221,7 @@ pub(super) fn add_component(
         moduwu_design::PickerPlacement::BelowOrAbove,
     )
     .title(title)
-    .show_menu(&response, |ui| {
+    .show_menu(response, |ui| {
         let mut mode = ui
             .ctx()
             .data(|data| data.get_temp(mode_id))

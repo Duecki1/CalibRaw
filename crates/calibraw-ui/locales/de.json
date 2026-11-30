@@ -2207,6 +2207,7 @@
   "Add component": "Komponente hinzufügen",
   "Keep overlay visible": "Überlagerung sichtbar halten",
   "Overlay": "Überlagerung",
+  "Overlay color": "Überlagerungsfarbe",
   "Enable {name}": "{name} aktivieren",
   "Disable {name}": "{name} deaktivieren",
   "Expand mask list": "Maskenliste ausklappen",

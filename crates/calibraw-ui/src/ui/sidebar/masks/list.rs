@@ -2,33 +2,52 @@ use super::*;
 use crate::app::{MaskStripActions, MaskStripCommand};
 use crate::i18n::{tr, tr_fmt};
 use crate::performance_settings::{MaskListPlacement, MaskOverlayTint};
-use eframe::egui::{Rect, Response, Sense, Stroke, StrokeKind};
+use eframe::egui::{Color32, Rect, Response, Sense, Stroke, StrokeKind};
+use egui_phosphor::bold;
 
-const LIST_WIDTH: f32 = 200.0;
-const MIN_LIST_WIDTH: f32 = 174.0;
+/// Width of the floating list, in points.
+const LIST_WIDTH: f32 = 176.0;
+/// The narrowest the floating list gets before it collapses, in points.
+const MIN_LIST_WIDTH: f32 = 160.0;
 const COLLAPSED_WIDTH: f32 = 64.0;
 /// Space between the floating list and the canvas edges, in points.
 const LIST_INSET: f32 = 12.0;
-const LIST_MARGIN: i8 = 10;
+/// Space between the floating list's edge and its rows, in points.
+const LIST_MARGIN: i8 = 6;
 const PORTRAIT_INSET: f32 = 8.0;
 pub(super) const THUMBNAIL_TARGET: f32 = 70.0;
-/// Height of the list's header row and size of its title.
-const LIST_HEADER_HEIGHT: f32 = 32.0;
-const LIST_TITLE_SIZE: f32 = 15.0;
-/// Space between a card's edge and its thumbnail and component rows.
-pub(super) const CARD_INSET: i8 = 7;
-/// Width over height of a mask card's thumbnail.
-pub(super) const THUMBNAIL_ASPECT: f32 = 1.4;
-/// Space between mask cards, in points.
-pub(super) const CARD_GAP: f32 = 6.0;
-/// Accent opacity of the selected card's fill and of the
-/// selected component row.
-const SELECTED_CARD_TINT: f32 = 0.16;
+/// Accent opacity of the selected rows.
 const SELECTED_ROW_TINT: f32 = 0.28;
 /// Opacity of the surfaces that float over the photo.
 const SURFACE_OPACITY: f32 = 0.84;
 /// Diameter of an overlay swatch's colour dot, in points.
 const SWATCH_DOT_EDGE: f32 = 12.0;
+/// Width over height of the selected mask's preview, and the bounds of its
+/// height in points.
+const PREVIEW_ASPECT: f32 = 1.75;
+const PREVIEW_MIN_HEIGHT: f32 = 80.0;
+const PREVIEW_MAX_HEIGHT: f32 = 140.0;
+/// Space left of the selected mask's component rows; a guide line runs down
+/// its middle.
+const COMPONENT_INDENT: f32 = 10.0;
+/// Horizontal centres of a component row's combine sign and kind icon, and
+/// where its name starts, from the row's left edge. Action rows put their
+/// plus on the sign's centre and their label where the kind icon starts.
+const SIGN_CENTER: f32 = 12.0;
+const KIND_CENTER: f32 = 30.0;
+const KIND_ICON_EDGE: f32 = 15.0;
+const NAME_LEFT: f32 = 44.0;
+/// Space above and below the divider over the expanded list's last row.
+const FOOTER_GAP: f32 = 4.0;
+/// The overlay colours in the order the swatches show them.
+const OVERLAY_TINTS: [(MaskOverlayTint, &str); 6] = [
+    (MaskOverlayTint::Auto, "Auto"),
+    (MaskOverlayTint::Red, "Red"),
+    (MaskOverlayTint::Green, "Green"),
+    (MaskOverlayTint::Blue, "Blue"),
+    (MaskOverlayTint::Yellow, "Yellow"),
+    (MaskOverlayTint::White, "White"),
+];
 
 impl Sidebar {
     pub(crate) fn shows_mask_list(app: &CalibRawApp) -> bool {
@@ -37,6 +56,10 @@ impl Sidebar {
 
     fn mask_list_collapsed_id() -> egui::Id {
         egui::Id::new("develop-mask-list-collapsed")
+    }
+
+    fn floating_mask_list_height_id() -> egui::Id {
+        egui::Id::new("floating-mask-list-height")
     }
 
     pub(crate) fn mask_list_docked_width(app: &CalibRawApp, ui: &Ui) -> Option<f32> {
@@ -56,14 +79,6 @@ impl Sidebar {
             })
     }
 
-    fn mask_list_width(ctx: &egui::Context) -> f32 {
-        if Self::mask_list_collapsed(ctx) {
-            COLLAPSED_WIDTH
-        } else {
-            LIST_WIDTH
-        }
-    }
-
     /// The docked column's width, the gap beside it included: 244 points
     /// wide in Modern and 212 in Compact.
     fn docked_mask_list_width(ctx: &egui::Context) -> f32 {
@@ -81,6 +96,25 @@ impl Sidebar {
             .unwrap_or(false)
     }
 
+    /// The height the floating list measured for itself, its margins
+    /// included, when it was last drawn.
+    fn floating_mask_list_height(ctx: &egui::Context) -> Option<f32> {
+        ctx.data(|data| data.get_temp(Self::floating_mask_list_height_id()))
+    }
+
+    /// Remembers the floating list's measured `height`. When it changed, the
+    /// list was placed with the old one this pass, so the pass is discarded
+    /// and laid out again; where egui declines another pass, the next frame
+    /// corrects it.
+    fn remember_floating_mask_list_height(ctx: &egui::Context, height: f32) {
+        if Self::floating_mask_list_height(ctx).is_some_and(|known| (known - height).abs() < 0.5) {
+            return;
+        }
+        ctx.data_mut(|data| data.insert_temp(Self::floating_mask_list_height_id(), height));
+        ctx.request_discard("floating mask list height");
+        ctx.request_repaint();
+    }
+
     pub(crate) fn floating_mask_list_rect(
         app: &CalibRawApp,
         ctx: &egui::Context,
@@ -96,60 +130,21 @@ impl Sidebar {
         let width = if collapsed {
             COLLAPSED_WIDTH
         } else {
-            Self::mask_list_width(ctx).min(available)
+            LIST_WIDTH.min(available)
         };
         if available < width {
             return None;
         }
-        let metrics = moduwu_design::Metrics::of(ctx);
-        let card = MaskCardMetrics::of(ctx, true);
-        let groups = app.masks.stack.masks.len() as f32;
-        let components = app
-            .masks
-            .stack
-            .selected_mask()
-            .map_or(0.0, |mask| mask.components.len() as f32);
-        let rows = if collapsed {
-            // Expand, New, then one thumbnail and its gap per mask.
-            96.0 + groups * 40.0
-        } else {
-            // The header, the cards (the selected one with its components
-            // and Add component row) and the overlay footer. Cards in the
-            // list are 2 points apart beside their gap.
-            let footer = overlay_footer_height(metrics, width - 2.0 * f32::from(LIST_MARGIN));
-            let spacing = moduwu_design::SPACE_XXS;
-            // Every card keeps room for the selected card's outline
-            // ([`mask_card`]).
-            let outline = moduwu_design::selected_card_stroke(&ctx.global_style().visuals).width;
-            // Rows in a card follow each other without a gap; Add
-            // component is a row and 2 points tall.
-            let open_card = if components > 0.0 {
-                4.0 + card.row + 2.0 + f32::from(CARD_INSET)
-            } else {
-                0.0
-            };
-            // The header row's controls and the list's own spacing add a
-            // little more than the rows themselves.
-            const SLACK: f32 = 24.0;
-            let preview = if app.masks.stack.selected_mask().is_some() {
-                card.header(true).preview
-            } else {
-                0.0
-            };
-            SLACK
-                + 2.0 * f32::from(LIST_MARGIN)
-                + LIST_HEADER_HEIGHT
-                + metrics.control_height
-                + moduwu_design::SPACE_XS
-                + preview
-                + moduwu_design::SPACE_SM
-                + groups * (card.header + CARD_GAP + 2.0 * spacing + 2.0 * outline)
-                + components * card.row
-                + open_card
-                + footer
-        };
-        let height = rows.min(canvas.height() - 2.0 * LIST_INSET);
-        (width >= COLLAPSED_WIDTH && height >= 70.0).then(|| {
+        // A canvas too short for the list hides it. Otherwise the list is as
+        // tall as it measured itself, up to the canvas, however short that
+        // is: a list that is only New mask is shorter than the threshold, and
+        // a hidden list would never measure itself again. Before the first
+        // measurement it takes the canvas; that pass is discarded.
+        let room = canvas.height() - 2.0 * LIST_INSET;
+        let height = Self::floating_mask_list_height(ctx)
+            .unwrap_or(f32::INFINITY)
+            .min(room);
+        (room >= 70.0).then(|| {
             Rect::from_min_size(
                 egui::pos2(
                     canvas.right() - LIST_INSET - width,
@@ -231,7 +226,11 @@ impl Sidebar {
                 if strip {
                     Self::show_mask_strip(&mut ui, app, frame, MaskListStyle::Strip);
                 } else {
-                    Self::show_desktop_mask_list(&mut ui, app, frame, false);
+                    let height = Self::show_desktop_mask_list(&mut ui, app, frame, false);
+                    Self::remember_floating_mask_list_height(
+                        ctx,
+                        height + 2.0 * f32::from(LIST_MARGIN),
+                    );
                 }
             });
     }
@@ -250,17 +249,20 @@ impl Sidebar {
     }
 
     /// The desktop mask list, floating over the photo or `docked` beside
-    /// the panel, the same in both: a header with the title, New, Dock or
-    /// Float and Collapse, one card per mask, the selected one with a larger
-    /// preview, then the overlay colour and switch in one row. Collapsed, it
-    /// shows Expand, New and a thumbnail per mask. New's picker opens left
-    /// of the list, over the canvas.
+    /// the panel, the same in both: a row per mask in stack order, the
+    /// selected one opened into its coverage preview and its indented
+    /// components, then New mask, Dock or Float and Collapse in the last
+    /// row. Collapsed, it shows Expand, New and a thumbnail per mask. New's
+    /// picker opens left of the list, over the canvas.
+    ///
+    /// Returns the height the contents need, rows scrolled out of view
+    /// included, which the floating list takes as its own.
     pub(crate) fn show_desktop_mask_list(
         ui: &mut Ui,
         app: &mut CalibRawApp,
         frame: &eframe::Frame,
         docked: bool,
-    ) {
+    ) -> f32 {
         let can_expand = if docked {
             ui.ctx().content_rect().width() >= 640.0
         } else {
@@ -272,19 +274,15 @@ impl Sidebar {
         let can_add_group = app.masks.stack.masks.len() < MAX_LOCAL_MASKS;
         // Like the panel, the list leaves its own space between its parts.
         ui.spacing_mut().item_spacing.y = 0.0;
-        let icon_size = egui::Vec2::splat(28.0);
-        let collapse_label = if collapsed {
-            tr("Expand mask list")
-        } else {
-            tr("Collapse mask list")
-        };
         let list_edge = if docked {
             ui.max_rect().left() - Self::docked_mask_list_margin(ui.ctx())
         } else {
             ui.max_rect().left() - f32::from(LIST_MARGIN)
         };
-        let mut new_mask = None;
+
         if collapsed {
+            let top = ui.cursor().top();
+            let mut new_mask = None;
             ui.vertical_centered(|ui| {
                 ui.spacing_mut().item_spacing.y = moduwu_design::SPACE_XS;
                 if ui
@@ -292,8 +290,8 @@ impl Sidebar {
                         moduwu_design::ghost_icon_button(
                             ui,
                             moduwu_design::Icon::Expand,
-                            icon_size,
-                            collapse_label,
+                            egui::Vec2::splat(28.0),
+                            tr("Expand mask list"),
                         )
                     })
                     .inner
@@ -304,125 +302,252 @@ impl Sidebar {
                 new_mask = kind_picker::new_mask_icon(ui, can_add_group, list_edge);
                 ui.add_space(moduwu_design::SPACE_XS);
             });
-        } else {
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), LIST_HEADER_HEIGHT),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.label(
-                        egui::RichText::new(tr("Masks"))
-                            .size(LIST_TITLE_SIZE)
-                            .strong(),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        if ui
-                            .add_enabled_ui(can_expand, |ui| {
-                                moduwu_design::ghost_icon_button(
-                                    ui,
-                                    moduwu_design::Icon::Collapse,
-                                    icon_size,
-                                    collapse_label,
-                                )
-                            })
-                            .inner
-                            .clicked()
-                        {
-                            Self::set_mask_list_collapsed(ui.ctx(), true);
-                        }
-                        let (glyph, label, next) = if docked {
-                            (
-                                moduwu_design::Icon::PopOut,
-                                tr("Float mask list"),
-                                MaskListPlacement::Floating,
-                            )
-                        } else {
-                            (
-                                moduwu_design::Icon::Dock,
-                                tr("Dock mask list"),
-                                MaskListPlacement::Docked,
-                            )
-                        };
-                        if moduwu_design::ghost_icon_button(ui, glyph, icon_size, label).clicked() {
-                            app.set_mask_list_placement(next);
-                        }
-                        ui.add_space(4.0);
-                        new_mask = kind_picker::new_mask_button(ui, can_add_group, list_edge);
-                    });
-                },
-            );
-            ui.add_space(moduwu_design::SPACE_SM);
-        }
-        if let Some(kind) = new_mask {
-            Self::requesting_new_content(app, frame, |app| {
-                Self::apply_mask_list_actions(
-                    ui,
-                    app,
-                    frame,
-                    MaskStripActions {
-                        command: Some(MaskStripCommand::CreateGroup(kind)),
-                        ..Default::default()
-                    },
-                );
-            });
+            let header = ui.cursor().top() - top;
+            Self::create_listed_mask(ui, app, frame, new_mask);
+            let cards = Self::show_mask_strip(ui, app, frame, MaskListStyle::Thumbnails);
+            return header + cards.height;
         }
 
-        if collapsed {
-            Self::show_mask_strip(ui, app, frame, MaskListStyle::Thumbnails);
-            return;
-        }
+        let footer_height = list_footer_height(ui.ctx());
         let body = ui.available_rect_before_wrap();
-        let footer_height =
-            overlay_footer_height(moduwu_design::Metrics::of(ui.ctx()), body.width());
         let split = (body.bottom() - footer_height).max(body.top());
         let list_rect = Rect::from_min_max(body.min, egui::pos2(body.right(), split));
-        let footer_rect = Rect::from_min_max(egui::pos2(body.left(), split), body.max);
         let mut list = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
         list.shrink_clip_rect(list_rect);
-        Self::show_mask_strip(&mut list, app, frame, MaskListStyle::Rows);
-        // The overlay row follows the last card, and stays at the bottom
-        // once the cards fill the list.
+        let cards = Self::show_mask_strip(&mut list, app, frame, MaskListStyle::Rows);
+        if let Some(preview) = cards.preview {
+            Self::show_preview_overlay_controls(&mut list, app, preview);
+        }
+        // The last row follows the masks, and stays at the bottom once they
+        // fill the list.
         let footer_top = list.min_rect().bottom().clamp(body.top(), split);
         let footer_rect = Rect::from_min_max(
-            egui::pos2(footer_rect.left(), footer_top),
-            egui::pos2(footer_rect.right(), footer_top + footer_height),
+            egui::pos2(body.left(), footer_top),
+            egui::pos2(body.right(), footer_top + footer_height),
         );
         let mut footer = ui.new_child(egui::UiBuilder::new().max_rect(footer_rect));
         footer.shrink_clip_rect(footer_rect);
-        footer.add_space(4.0);
-        moduwu_design::section_divider(&mut footer);
-        footer.add_space(6.0);
-        Self::show_mask_overlay_controls(&mut footer, app);
+        let new_mask = Self::show_mask_list_footer(
+            &mut footer,
+            app,
+            docked,
+            can_expand,
+            can_add_group,
+            list_edge,
+        );
+        Self::create_listed_mask(ui, app, frame, new_mask);
         ui.advance_cursor_after_rect(body);
+        cards.height + footer_height
+    }
+
+    /// Creates a mask of the `kind` picked from the list's New mask.
+    fn create_listed_mask(
+        ui: &mut Ui,
+        app: &mut CalibRawApp,
+        frame: &eframe::Frame,
+        kind: Option<MaskKind>,
+    ) {
+        let Some(kind) = kind else {
+            return;
+        };
+        Self::requesting_new_content(app, frame, |app| {
+            Self::apply_mask_list_actions(
+                ui,
+                app,
+                frame,
+                MaskStripActions {
+                    command: Some(MaskStripCommand::CreateGroup(kind)),
+                    ..Default::default()
+                },
+            );
+        });
+    }
+
+    /// The expanded list's last row under a divider: New mask, then Dock or
+    /// Float and Collapse. Returns the kind picked for a new mask.
+    fn show_mask_list_footer(
+        ui: &mut Ui,
+        app: &mut CalibRawApp,
+        docked: bool,
+        can_expand: bool,
+        can_add_group: bool,
+        list_edge: f32,
+    ) -> Option<MaskKind> {
+        let row = MaskListMetrics::of(ui.ctx()).mask_row;
+        let divider = ui.max_rect().top() + FOOTER_GAP;
+        ui.painter().hline(
+            ui.max_rect().x_range(),
+            divider,
+            Stroke::new(1.0, moduwu_design::divider_color(ui.visuals())),
+        );
+        ui.add_space(2.0 * FOOTER_GAP + 1.0);
+        let edge = egui::Vec2::splat(if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
+            40.0
+        } else {
+            28.0
+        });
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), row),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if ui
+                    .add_enabled_ui(can_expand, |ui| {
+                        moduwu_design::ghost_icon_button(
+                            ui,
+                            moduwu_design::Icon::Collapse,
+                            edge,
+                            tr("Collapse mask list"),
+                        )
+                    })
+                    .inner
+                    .clicked()
+                {
+                    Self::set_mask_list_collapsed(ui.ctx(), true);
+                }
+                let (glyph, label, next) = if docked {
+                    (
+                        moduwu_design::Icon::PopOut,
+                        tr("Float mask list"),
+                        MaskListPlacement::Floating,
+                    )
+                } else {
+                    (
+                        moduwu_design::Icon::Dock,
+                        tr("Dock mask list"),
+                        MaskListPlacement::Docked,
+                    )
+                };
+                if moduwu_design::ghost_icon_button(ui, glyph, edge, label).clicked() {
+                    app.set_mask_list_placement(next);
+                }
+                kind_picker::new_mask_row(ui, can_add_group, list_edge, row)
+            },
+        )
+        .inner
     }
 
     fn set_mask_list_collapsed(ctx: &egui::Context, collapsed: bool) {
         ctx.data_mut(|data| data.insert_temp(Self::mask_list_collapsed_id(), collapsed));
     }
 
-    /// Colour swatches and the switch that keeps the mask overlay visible.
+    /// The overlay switch and colour menu at the top right of the selected
+    /// mask's `preview`: a dark pill over the photo holding the switch,
+    /// filled with the accent while on, and a dot of the overlay colour that
+    /// opens the swatches.
+    fn show_preview_overlay_controls(ui: &mut Ui, app: &mut CalibRawApp, preview: Rect) {
+        use crate::app::preview_visibility::PreviewVisibility;
+        const INSET: f32 = 6.0;
+        let edge = if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
+            36.0
+        } else {
+            24.0
+        };
+        let pill = Rect::from_min_size(
+            egui::pos2(preview.right() - INSET - 2.0 * edge, preview.top() + INSET),
+            egui::vec2(2.0 * edge, edge),
+        );
+        let (switch_rect, colour_rect) = pill.split_left_right_at_fraction(0.5);
+        let id = egui::Id::new("mask-list-overlay");
+        let forced = PreviewVisibility::mask_overlay_forced(ui.ctx());
+        let switch_label = tr("Keep overlay visible");
+        let switch = ui.interact(switch_rect, id.with("switch"), Sense::click());
+        switch.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::Checkbox,
+                ui.is_enabled(),
+                forced,
+                switch_label,
+            )
+        });
+        let colour_label = tr("Overlay color");
+        let colour = ui.interact(colour_rect, id.with("colour"), Sense::click());
+        colour.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), colour_label)
+        });
+
+        if ui.is_rect_visible(pill) {
+            let painter = ui.painter();
+            let radius = (edge * 0.5) as u8;
+            let left = egui::CornerRadius {
+                nw: radius,
+                sw: radius,
+                ne: 0,
+                se: 0,
+            };
+            let right = egui::CornerRadius {
+                nw: 0,
+                sw: 0,
+                ne: radius,
+                se: radius,
+            };
+            painter.rect_filled(pill, radius, Color32::from_black_alpha(150));
+            if forced {
+                painter.rect_filled(switch_rect, left, ui.visuals().selection.bg_fill);
+            }
+            for (response, rect, corners) in
+                [(&switch, switch_rect, left), (&colour, colour_rect, right)]
+            {
+                if response.hovered() || response.has_focus() {
+                    painter.rect_filled(rect, corners, Color32::from_white_alpha(28));
+                }
+                if response.has_focus() {
+                    painter.rect_stroke(
+                        rect,
+                        corners,
+                        ui.visuals().selection.stroke,
+                        StrokeKind::Inside,
+                    );
+                }
+            }
+            moduwu_design::Glyph::from(bold::DROP_HALF).paint(
+                painter,
+                switch_rect.center(),
+                edge * 0.6,
+                Color32::WHITE,
+            );
+            paint_tint_dot(
+                painter,
+                colour_rect.center(),
+                SWATCH_DOT_EDGE * 0.5,
+                app.preferences.mask_overlay_tint,
+                Color32::from_white_alpha(150),
+            );
+        }
+        if switch.on_hover_text(switch_label).clicked() {
+            PreviewVisibility::toggle_mask_overlay(ui.ctx());
+        }
+        let colour = colour.on_hover_text(colour_label);
+        moduwu_design::dropdown_menu(&colour, |ui| {
+            moduwu_design::menu_title(ui, colour_label);
+            let edge = overlay_swatch_edge(moduwu_design::Metrics::of(ui.ctx()));
+            ui.allocate_ui_with_layout(
+                egui::vec2(6.0 * edge, edge),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| Self::show_overlay_swatches(ui, app, edge),
+            );
+        });
+    }
+
+    /// The overlay colours as a row of swatches `edge` points square, the
+    /// chosen one ringed.
+    fn show_overlay_swatches(ui: &mut Ui, app: &mut CalibRawApp, edge: f32) {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (tint, label) in OVERLAY_TINTS {
+            let selected = app.preferences.mask_overlay_tint == tint;
+            if overlay_swatch(ui, tint, tr(label), selected, edge).clicked() {
+                app.set_mask_overlay_tint(tint);
+            }
+        }
+    }
+
+    /// Colour swatches and the switch that keeps the mask overlay visible,
+    /// for the Portrait Mask tab.
     pub(super) fn show_mask_overlay_controls(ui: &mut Ui, app: &mut CalibRawApp) {
         use crate::app::preview_visibility::PreviewVisibility;
         let metrics = moduwu_design::Metrics::of(ui.ctx());
         let stacked = stacked_overlay_controls(metrics, ui.available_width());
         let edge = overlay_swatch_edge(metrics);
-        let mut show_swatches = |ui: &mut Ui| {
-            let edge = edge.min(ui.available_width() / 6.0);
-            ui.spacing_mut().item_spacing.x = 0.0;
-            for (tint, label) in [
-                (MaskOverlayTint::Auto, tr("Auto")),
-                (MaskOverlayTint::Red, tr("Red")),
-                (MaskOverlayTint::Green, tr("Green")),
-                (MaskOverlayTint::Blue, tr("Blue")),
-                (MaskOverlayTint::Yellow, tr("Yellow")),
-                (MaskOverlayTint::White, tr("White")),
-            ] {
-                let selected = app.preferences.mask_overlay_tint == tint;
-                if overlay_swatch(ui, tint, label, selected, edge).clicked() {
-                    app.set_mask_overlay_tint(tint);
-                }
-            }
-        };
         let show_switch = |ui: &mut Ui| {
             let mut forced = PreviewVisibility::mask_overlay_forced(ui.ctx());
             let tooltip = tr("Keep overlay visible");
@@ -444,14 +569,14 @@ impl Sidebar {
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), edge),
                 egui::Layout::left_to_right(egui::Align::Center),
-                show_swatches,
+                |ui| Self::show_overlay_swatches(ui, app, edge.min(ui.available_width() / 6.0)),
             );
         } else {
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), edge.max(metrics.control_height)),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    show_swatches(ui);
+                    Self::show_overlay_swatches(ui, app, edge.min(ui.available_width() / 6.0));
                     ui.add_space(moduwu_design::SPACE_SM);
                     show_switch(ui);
                 },
@@ -461,7 +586,7 @@ impl Sidebar {
 }
 
 /// One overlay colour as a round swatch `edge` points square, ringed while
-/// `selected`. Auto shows the add and subtract component colours as halves.
+/// `selected`.
 fn overlay_swatch(
     ui: &mut Ui,
     tint: MaskOverlayTint,
@@ -487,6 +612,28 @@ fn overlay_swatch(
         visuals.text_color(),
         if visuals.dark_mode { 0.42 } else { 0.55 },
     );
+    paint_tint_dot(painter, center, radius, tint, outline);
+    if selected || response.has_focus() {
+        painter.circle_stroke(
+            center,
+            radius + 3.0,
+            Stroke::new(1.5, visuals.strong_text_color()),
+        );
+    } else if response.hovered() {
+        painter.circle_stroke(center, radius + 3.0, Stroke::new(1.0, outline));
+    }
+    response
+}
+
+/// The overlay colour `tint` as a dot of `radius` at `center`, edged in
+/// `outline`. Auto shows the add and subtract component colours as halves.
+fn paint_tint_dot(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+    tint: MaskOverlayTint,
+    outline: Color32,
+) {
     match tint.color() {
         Some(color) => {
             painter.circle_filled(center, radius, color);
@@ -501,16 +648,6 @@ fn overlay_swatch(
         }
     }
     painter.circle_stroke(center, radius, Stroke::new(1.0, outline));
-    if selected || response.has_focus() {
-        painter.circle_stroke(
-            center,
-            radius + 3.0,
-            Stroke::new(1.5, visuals.strong_text_color()),
-        );
-    } else if response.hovered() {
-        painter.circle_stroke(center, radius + 3.0, Stroke::new(1.0, outline));
-    }
-    response
 }
 
 /// The right half of the disc at `center` as a convex polygon.
@@ -538,15 +675,15 @@ fn stacked_overlay_controls(metrics: moduwu_design::Metrics, width: f32) -> bool
     width < 6.0 * overlay_swatch_edge(metrics) + 100.0
 }
 
-/// Height of the overlay controls, the divider and the space around it.
-fn overlay_footer_height(metrics: moduwu_design::Metrics, width: f32) -> f32 {
-    let edge = overlay_swatch_edge(metrics);
-    let controls = if stacked_overlay_controls(metrics, width) {
-        metrics.control_height + edge
-    } else {
-        edge.max(metrics.control_height)
-    };
-    11.0 + controls
+/// Height of the expanded list's last row with the divider and the space
+/// around it.
+fn list_footer_height(ctx: &egui::Context) -> f32 {
+    2.0 * FOOTER_GAP + 1.0 + MaskListMetrics::of(ctx).mask_row
+}
+
+/// Height of the selected mask's preview in a list `width` points wide.
+pub(super) fn preview_height(width: f32) -> f32 {
+    (width / PREVIEW_ASPECT).clamp(PREVIEW_MIN_HEIGHT, PREVIEW_MAX_HEIGHT)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -565,179 +702,230 @@ impl MaskListStyle {
     }
 }
 
-/// Heights of a mask card's header row and of a component row inside it:
-/// the floating list and compact density pack them tighter than the docked
-/// column; touch layouts keep finger-sized rows.
+/// Row heights of the desktop mask list: compact density packs them
+/// tighter; touch layouts keep finger-sized rows.
 #[derive(Clone, Copy)]
-pub(super) struct MaskCardMetrics {
-    header: f32,
-    pub(super) row: f32,
+pub(super) struct MaskListMetrics {
+    /// A mask's row, and the list's last row.
+    pub(super) mask_row: f32,
+    /// A component's row and Add component.
+    pub(super) component_row: f32,
 }
 
-impl MaskCardMetrics {
-    pub(super) fn of(ctx: &egui::Context, dense: bool) -> Self {
+impl MaskListMetrics {
+    pub(super) fn of(ctx: &egui::Context) -> Self {
         let metrics = moduwu_design::Metrics::of(ctx);
-        let (header, row) = if metrics.touch_layout {
-            (54.0, 42.0)
-        } else if dense || metrics.density.is_compact() {
-            (40.0, 26.0)
+        let (mask_row, component_row) = if metrics.touch_layout {
+            (48.0, 42.0)
+        } else if metrics.density.is_compact() {
+            (30.0, 24.0)
         } else {
-            (48.0, 30.0)
+            (32.0, 26.0)
         };
-        Self { header, row }
-    }
-}
-
-/// The name row and the optional larger preview above it.
-#[derive(Clone, Copy, Default)]
-pub(super) struct MaskCardHeader {
-    row: f32,
-    preview: f32,
-}
-
-impl MaskCardMetrics {
-    pub(super) fn header(self, large_preview: bool) -> MaskCardHeader {
-        MaskCardHeader {
-            row: self.header,
-            preview: if large_preview { 104.0 } else { 0.0 },
+        Self {
+            mask_row,
+            component_row,
         }
     }
 }
 
-/// A mask's card: a rounded surface around its header and, while
-/// `selected`, its components. The selected card is tinted in the accent
-/// and outlined like a selected preset; the others take a neutral fill that
-/// brightens on hover.
-pub(super) fn mask_card<R>(
-    ui: &mut Ui,
-    selected: bool,
-    add_contents: impl FnOnce(&mut Ui) -> R,
-) -> R {
-    let visuals = ui.visuals().clone();
-    let accent = visuals.selection.bg_fill;
-    let radius = moduwu_design::Metrics::of(ui.ctx()).card_radius * 0.75;
-    // A frame grows by its stroke's width, so every card lays out with the
-    // outline's width and only the selected one colours it: the outline
-    // then stays within the space the card took, and the contents do not
-    // move when the selection changes.
-    let outline = moduwu_design::selected_card_stroke(&visuals);
-    let mut prepared = egui::Frame::new()
-        .corner_radius(radius)
-        .inner_margin(egui::Margin::symmetric(CARD_INSET, 0))
-        .stroke(Stroke::new(outline.width, egui::Color32::TRANSPARENT))
-        .begin(ui);
-    // The header and component rows follow each other without a gap.
-    prepared.content_ui.spacing_mut().item_spacing.y = 0.0;
-    let inner = add_contents(&mut prepared.content_ui);
-    let rect = prepared.frame.widget_rect(prepared.content_ui.min_rect());
-    if selected {
-        prepared.frame.fill = accent.gamma_multiply(SELECTED_CARD_TINT);
-        prepared.frame.stroke = outline;
-    } else if ui.rect_contains_pointer(rect) {
-        prepared.frame.fill = visuals.widgets.hovered.weak_bg_fill;
+/// Height of a component row in the Portrait Mask tab.
+pub(super) fn sheet_component_row(ctx: &egui::Context) -> f32 {
+    let metrics = moduwu_design::Metrics::of(ctx);
+    if metrics.touch_layout {
+        42.0
+    } else if metrics.density.is_compact() {
+        26.0
     } else {
-        prepared.frame.fill = visuals.faint_bg_color.gamma_multiply(0.9);
+        30.0
     }
-    prepared.end(ui);
-    inner
 }
 
-/// A mask card's header: the coverage thumbnail `thumbnail` paints, the
-/// name, the enable eye and the menu `menu` fills. The row left of the eye
+/// A mask that is not open in the list: a small coverage thumbnail that
+/// `thumbnail` paints, the name and the enable eye on a row `height` points
+/// tall, tinted while `selected`. Touch layouts add the menu `menu` fills;
+/// elsewhere it opens with a secondary click. The row left of the buttons
 /// selects the mask (and drags it, with a pointer). Returns that response
 /// and whether the eye was clicked.
-pub(super) fn mask_card_header(
+pub(super) fn mask_row(
     ui: &mut Ui,
     name: &str,
     selected: bool,
     enabled: bool,
-    header: MaskCardHeader,
+    height: f32,
     thumbnail: impl FnOnce(&egui::Painter, Rect),
     menu: impl FnOnce(&mut Ui),
 ) -> (Response, bool) {
-    let height = header.row;
     let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
     let edge = if touch {
         40.0
     } else {
-        (height - 16.0).max(24.0)
+        (height - 8.0).max(20.0)
     };
-    let width = ui.available_width();
-    let (id, rect) = ui.allocate_space(egui::vec2(width, height + header.preview));
+    let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().interact_size.y = edge;
+            let full = ui.available_rect_before_wrap();
+            let full = Rect::from_min_size(full.min, egui::vec2(full.width(), height));
+            let buttons = if touch { 2.0 } else { 1.0 };
+            let end_gap = (height - edge) * 0.5;
+            let width = (ui.available_width() - buttons * (edge + 2.0) - end_gap).max(1.0);
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(width, height), mask_selection_sense(ui));
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::SelectableLabel,
+                    ui.is_enabled(),
+                    selected,
+                    name,
+                )
+            });
+            let visuals = ui.visuals().clone();
+            let painter = ui.painter().clone();
+            if selected {
+                painter.rect_filled(
+                    full,
+                    radius,
+                    visuals.selection.bg_fill.gamma_multiply(SELECTED_ROW_TINT),
+                );
+            } else if ui.rect_contains_pointer(full) {
+                painter.rect_filled(full, radius, visuals.widgets.hovered.weak_bg_fill);
+            }
+            if response.has_focus() {
+                painter.rect_stroke(full, radius, visuals.selection.stroke, StrokeKind::Inside);
+            }
+            // A thumbnail of the photo's usual 3:2, inset like the rows'
+            // icons.
+            let thumb_height = (height - 12.0).max(16.0);
+            let thumb = Rect::from_min_size(
+                egui::pos2(rect.left() + 4.0, rect.center().y - thumb_height * 0.5),
+                egui::vec2(thumb_height * 1.5, thumb_height),
+            );
+            thumbnail(&painter, thumb);
+            let color = if enabled {
+                visuals.text_color()
+            } else {
+                visuals.weak_text_color()
+            };
+            let text_left = thumb.right() + 8.0;
+            let text = egui::WidgetText::from(egui::RichText::new(name).color(color)).into_galley(
+                ui,
+                Some(egui::TextWrapMode::Truncate),
+                (rect.right() - text_left - 2.0).max(1.0),
+                egui::TextStyle::Body,
+            );
+            painter.galley(
+                egui::pos2(text_left, rect.center().y - text.size().y * 0.5),
+                text,
+                color,
+            );
+            if touch {
+                more_button(ui, name, edge, menu);
+            }
+            let eye = eye_button(ui, name, enabled, edge);
+            (response.on_hover_text(name), eye.clicked())
+        },
+    )
+    .inner
+}
+
+/// The mask open in the list: its coverage preview `height` points tall
+/// across the list, which `thumbnail` paints, with the name, the enable eye
+/// and the menu `menu` fills on a scrim along its lower edge. The preview
+/// selects the mask (and drags it, with a pointer). Returns that response
+/// and whether the eye was clicked.
+pub(super) fn mask_preview(
+    ui: &mut Ui,
+    name: &str,
+    enabled: bool,
+    height: f32,
+    thumbnail: impl FnOnce(&egui::Painter, Rect),
+    menu: impl FnOnce(&mut Ui),
+) -> (Response, bool) {
+    let (id, rect) = ui.allocate_space(egui::vec2(ui.available_width(), height));
     let selection = ui.interact(rect, id, mask_selection_sense(ui));
     selection.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::SelectableLabel,
             ui.is_enabled(),
-            selected,
+            true,
             name,
         )
     });
-
-    let row = Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - height), rect.max);
-    let (thumb, text_left) = if header.preview > 0.0 {
-        let thumb = Rect::from_min_max(
-            rect.left_top() + egui::vec2(0.0, f32::from(CARD_INSET)),
-            row.right_top() - egui::vec2(0.0, 1.0),
-        );
-        (thumb, row.left() + 3.0)
-    } else {
-        let thumb_height = height - 2.0 * f32::from(CARD_INSET);
-        let thumb = Rect::from_min_size(
-            egui::pos2(row.left(), row.center().y - thumb_height * 0.5),
-            egui::vec2(thumb_height * THUMBNAIL_ASPECT, thumb_height),
-        );
-        (thumb, thumb.right() + 7.0)
-    };
-    thumbnail(ui.painter(), thumb);
-    if header.preview > 0.0 {
-        ui.painter().rect_stroke(
-            thumb,
-            6.0,
-            Stroke::new(1.0, moduwu_design::selection_outline(ui.visuals())),
-            StrokeKind::Inside,
-        );
-    }
+    let radius = Sidebar::COVER_RADIUS;
+    thumbnail(ui.painter(), rect);
+    let bar_height = MaskListMetrics::of(ui.ctx()).mask_row;
+    let bar = Rect::from_min_max(
+        egui::pos2(rect.left(), rect.bottom() - bar_height),
+        rect.max,
+    );
+    paint_bottom_scrim(ui.painter(), rect, bar.top() - 12.0, radius);
+    ui.painter().rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0, moduwu_design::selection_outline(ui.visuals())),
+        StrokeKind::Inside,
+    );
     if selection.has_focus() {
         ui.painter().rect_stroke(
             rect,
-            moduwu_design::Metrics::of(ui.ctx()).control_radius(),
+            radius,
             ui.visuals().selection.stroke,
             StrokeKind::Inside,
         );
     }
-    let color = if enabled {
-        ui.visuals().strong_text_color()
-    } else {
-        ui.visuals().weak_text_color()
-    };
-    let actions_left = row.right() - 2.0 * edge - 2.0;
-    let mut job = egui::text::LayoutJob::simple(
-        name.to_owned(),
-        egui::TextStyle::Body.resolve(ui.style()),
-        color,
-        (actions_left - text_left - 3.0).max(1.0),
+
+    // The name and buttons read in white over the scrim in every theme.
+    let mut bar_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(bar.shrink2(egui::vec2(4.0, 0.0)))
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
-    job.wrap.max_rows = if header.preview > 0.0 { 2 } else { 1 };
-    let text = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    {
+        let visuals = bar_ui.visuals_mut();
+        visuals.override_text_color = Some(Color32::WHITE);
+        visuals.widgets.hovered.weak_bg_fill = Color32::from_white_alpha(36);
+        visuals.widgets.active.weak_bg_fill = Color32::from_white_alpha(56);
+    }
+    let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
+    let edge = if touch {
+        40.0
+    } else {
+        (bar_height - 8.0).max(20.0)
+    };
+    bar_ui.spacing_mut().item_spacing.x = 2.0;
+    bar_ui.spacing_mut().interact_size.y = edge;
+    more_button(&mut bar_ui, name, edge, menu);
+    let eye = eye_button(&mut bar_ui, name, enabled, edge);
+    let name_rect = bar_ui.available_rect_before_wrap();
+    let color = if enabled {
+        Color32::WHITE
+    } else {
+        Color32::from_white_alpha(150)
+    };
+    let text = egui::WidgetText::from(egui::RichText::new(name).strong().color(color)).into_galley(
+        &bar_ui,
+        Some(egui::TextWrapMode::Truncate),
+        (name_rect.width() - 6.0).max(1.0),
+        egui::TextStyle::Body,
+    );
     ui.painter().galley(
-        egui::pos2(text_left, row.center().y - text.size().y * 0.5),
+        egui::pos2(name_rect.left() + 4.0, bar.center().y - text.size().y * 0.5),
         text,
         color,
     );
-    let mut actions = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(Rect::from_x_y_ranges(
-                actions_left..=row.right(),
-                row.y_range(),
-            ))
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    actions.spacing_mut().item_spacing.x = 2.0;
-    actions.spacing_mut().interact_size.y = edge;
-    let eye = eye_button(&mut actions, name, enabled, edge);
+    (selection.on_hover_text(name), eye.clicked())
+}
+
+/// A mask's or component's ⋯ button `edge` points square, opening `menu`
+/// under the title `name`.
+fn more_button(ui: &mut Ui, name: &str, edge: f32, menu: impl FnOnce(&mut Ui)) {
     let more = moduwu_design::ghost_icon_button(
-        &mut actions,
+        ui,
         moduwu_design::Icon::More,
         egui::Vec2::splat(edge),
         tr("More actions"),
@@ -746,7 +934,125 @@ pub(super) fn mask_card_header(
         moduwu_design::menu_title(ui, name);
         menu(ui);
     });
-    (selection.on_hover_text(name), eye.clicked())
+}
+
+/// Darkens the lower part of `rect`, whose corners are rounded by `radius`,
+/// from clear at `top` to a scrim at its bottom edge, so text over a photo
+/// stays legible.
+fn paint_bottom_scrim(painter: &egui::Painter, rect: Rect, top: f32, radius: f32) {
+    const STEPS: usize = 6;
+    const DARKEST: f32 = 190.0;
+    let top = top.clamp(rect.top(), rect.bottom() - radius);
+    let shade = |y: f32| {
+        let t = ((y - top) / (rect.bottom() - top)).clamp(0.0, 1.0);
+        Color32::from_black_alpha((t * DARKEST) as u8)
+    };
+    // The outline from the top left, clockwise: down the right edge, round
+    // both lower corners, and up the left edge. It is convex, so a fan from
+    // its middle fills it; the shade varies linearly with height, which the
+    // triangles interpolate exactly.
+    let mut outline = vec![egui::pos2(rect.left(), top), egui::pos2(rect.right(), top)];
+    let corners = [
+        (
+            egui::pos2(rect.right() - radius, rect.bottom() - radius),
+            0.0,
+        ),
+        (
+            egui::pos2(rect.left() + radius, rect.bottom() - radius),
+            std::f32::consts::FRAC_PI_2,
+        ),
+    ];
+    for (center, start) in corners {
+        for step in 0..=STEPS {
+            let angle = start + std::f32::consts::FRAC_PI_2 * step as f32 / STEPS as f32;
+            outline.push(center + radius * egui::vec2(angle.cos(), angle.sin()));
+        }
+    }
+    let middle = egui::pos2(rect.center().x, (top + rect.bottom()) * 0.5);
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(middle, shade(middle.y));
+    for point in &outline {
+        mesh.colored_vertex(*point, shade(point.y));
+    }
+    let count = outline.len() as u32;
+    for index in 0..count {
+        mesh.add_triangle(0, 1 + index, 1 + (index + 1) % count);
+    }
+    painter.add(mesh);
+}
+
+/// The selected mask's component rows and its Add component row, indented
+/// under its preview with a guide line down the indent.
+pub(super) fn component_group<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let left = ui.max_rect().left();
+    let shown = egui::Frame::new()
+        .inner_margin(egui::Margin {
+            left: COMPONENT_INDENT as i8,
+            ..Default::default()
+        })
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            add_contents(ui)
+        });
+    let rows = shown.response.rect;
+    ui.painter().vline(
+        left + COMPONENT_INDENT * 0.5,
+        rows.y_range().shrink(4.0),
+        Stroke::new(1.0, moduwu_design::divider_color(ui.visuals())),
+    );
+    shown.inner
+}
+
+/// A plain row `height` points tall that starts the action `label`: a plus
+/// where component rows show their combine sign, then the label where their
+/// kind icon starts. It fills on hover like the rows around it.
+pub(super) fn action_row(ui: &mut Ui, label: &str, height: f32) -> Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.visuals();
+        let painter = ui.painter();
+        let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
+        let active = ui.is_enabled() && (response.hovered() || response.has_focus());
+        if active {
+            painter.rect_filled(rect, radius, visuals.widgets.hovered.weak_bg_fill);
+        }
+        if response.has_focus() {
+            painter.rect_stroke(rect, radius, visuals.selection.stroke, StrokeKind::Inside);
+        }
+        let color = if !ui.is_enabled() {
+            visuals.weak_text_color().gamma_multiply(0.5)
+        } else if active {
+            visuals.text_color()
+        } else {
+            visuals.weak_text_color()
+        };
+        moduwu_design::paint_icon(
+            painter,
+            Rect::from_center_size(
+                egui::pos2(rect.left() + SIGN_CENTER, rect.center().y),
+                egui::Vec2::splat(12.0),
+            ),
+            moduwu_design::Icon::Plus,
+            color,
+        );
+        let text_left = rect.left() + KIND_CENTER - KIND_ICON_EDGE * 0.5;
+        let text = egui::WidgetText::from(label).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            (rect.right() - text_left - 4.0).max(1.0),
+            egui::TextStyle::Body,
+        );
+        painter.galley(
+            egui::pos2(text_left, rect.center().y - text.size().y * 0.5),
+            text,
+            color,
+        );
+    }
+    response
 }
 
 /// How a component row draws its kind.
@@ -758,10 +1064,10 @@ pub(super) struct ComponentGlyphs {
     pub(super) ai: bool,
 }
 
-/// A component row inside its mask's card: the combine sign, the kind's
-/// icon, the name, an AI badge where it applies and the enable eye. The
-/// selected row is tinted and also offers its menu. Returns the selection
-/// response (which also drags the row) and whether the eye was clicked.
+/// A component row: the combine sign, the kind's icon, the name, an AI
+/// badge where it applies and the enable eye. The selected row is tinted
+/// and also offers its menu. Returns the selection response (which also
+/// drags the row) and whether the eye was clicked.
 pub(super) fn component_row(
     ui: &mut Ui,
     name: &str,
@@ -778,118 +1084,106 @@ pub(super) fn component_row(
         (height - 6.0).max(20.0)
     };
     let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
-    let row = ui
-        .allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), height),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                ui.spacing_mut().interact_size.y = edge;
-                let full = ui.available_rect_before_wrap();
-                let full = Rect::from_min_size(full.min, egui::vec2(full.width(), height));
-                // The eye ends the row, where every row has it; the
-                // selected row's menu sits before it.
-                let buttons = if selected { 2.0 } else { 1.0 };
-                let end_gap = (height - edge) * 0.5;
-                let width = (ui.available_width() - buttons * (edge + 2.0) - end_gap).max(1.0);
-                let (rect, response) =
-                    ui.allocate_exact_size(egui::vec2(width, height), mask_selection_sense(ui));
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::WidgetType::SelectableLabel,
-                        ui.is_enabled(),
-                        selected,
-                        name,
-                    )
-                });
-                let visuals = ui.visuals().clone();
-                let painter = ui.painter().clone();
-                if selected {
-                    painter.rect_filled(
-                        full,
-                        radius,
-                        visuals.selection.bg_fill.gamma_multiply(SELECTED_ROW_TINT),
-                    );
-                } else if ui.rect_contains_pointer(full) {
-                    painter.rect_filled(full, radius, visuals.widgets.hovered.weak_bg_fill);
-                }
-                if response.has_focus() {
-                    painter.rect_stroke(full, radius, visuals.selection.stroke, StrokeKind::Inside);
-                }
-                let color = if enabled {
-                    visuals.text_color()
-                } else {
-                    visuals.weak_text_color()
-                };
-                let sign = match glyphs.combine {
-                    None | Some(MaskCombineMode::Add) => moduwu_design::Icon::Plus,
-                    Some(MaskCombineMode::Subtract) => moduwu_design::Icon::Minus,
-                    Some(MaskCombineMode::Intersect) => moduwu_design::Icon::Intersect,
-                };
-                let y = rect.center().y;
-                moduwu_design::paint_icon(
-                    &painter,
-                    Rect::from_center_size(
-                        egui::pos2(rect.left() + 14.0, y),
-                        egui::Vec2::splat(12.0),
-                    ),
-                    sign,
-                    color,
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().interact_size.y = edge;
+            let full = ui.available_rect_before_wrap();
+            let full = Rect::from_min_size(full.min, egui::vec2(full.width(), height));
+            // The eye ends the row, where every row has it; the
+            // selected row's menu sits before it.
+            let buttons = if selected { 2.0 } else { 1.0 };
+            let end_gap = (height - edge) * 0.5;
+            let width = (ui.available_width() - buttons * (edge + 2.0) - end_gap).max(1.0);
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(width, height), mask_selection_sense(ui));
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::SelectableLabel,
+                    ui.is_enabled(),
+                    selected,
+                    name,
+                )
+            });
+            let visuals = ui.visuals().clone();
+            let painter = ui.painter().clone();
+            if selected {
+                painter.rect_filled(
+                    full,
+                    radius,
+                    visuals.selection.bg_fill.gamma_multiply(SELECTED_ROW_TINT),
                 );
-                moduwu_design::paint_icon(
-                    &painter,
-                    Rect::from_center_size(
-                        egui::pos2(rect.left() + 34.0, y),
-                        egui::Vec2::splat(15.0),
-                    ),
-                    glyphs.kind_icon,
-                    color,
-                );
-                let badge = glyphs.ai.then(|| {
-                    painter.layout_no_wrap(
-                        "AI".to_owned(),
-                        egui::FontId::proportional(10.0),
-                        visuals.weak_text_color(),
-                    )
-                });
-                let badge_width = badge.as_ref().map_or(0.0, |badge| badge.size().x + 6.0);
-                let text = egui::WidgetText::from(egui::RichText::new(name).color(color))
-                    .into_galley(
-                        ui,
-                        Some(egui::TextWrapMode::Truncate),
-                        (rect.right() - rect.left() - 50.0 - badge_width).max(1.0),
-                        egui::TextStyle::Body,
-                    );
+            } else if ui.rect_contains_pointer(full) {
+                painter.rect_filled(full, radius, visuals.widgets.hovered.weak_bg_fill);
+            }
+            if response.has_focus() {
+                painter.rect_stroke(full, radius, visuals.selection.stroke, StrokeKind::Inside);
+            }
+            let color = if enabled {
+                visuals.text_color()
+            } else {
+                visuals.weak_text_color()
+            };
+            let sign = match glyphs.combine {
+                None | Some(MaskCombineMode::Add) => moduwu_design::Icon::Plus,
+                Some(MaskCombineMode::Subtract) => moduwu_design::Icon::Minus,
+                Some(MaskCombineMode::Intersect) => moduwu_design::Icon::Intersect,
+            };
+            let y = rect.center().y;
+            moduwu_design::paint_icon(
+                &painter,
+                Rect::from_center_size(
+                    egui::pos2(rect.left() + SIGN_CENTER, y),
+                    egui::Vec2::splat(12.0),
+                ),
+                sign,
+                color,
+            );
+            moduwu_design::paint_icon(
+                &painter,
+                Rect::from_center_size(
+                    egui::pos2(rect.left() + KIND_CENTER, y),
+                    egui::Vec2::splat(KIND_ICON_EDGE),
+                ),
+                glyphs.kind_icon,
+                color,
+            );
+            let badge = glyphs.ai.then(|| {
+                painter.layout_no_wrap(
+                    "AI".to_owned(),
+                    egui::FontId::proportional(10.0),
+                    visuals.weak_text_color(),
+                )
+            });
+            let badge_width = badge.as_ref().map_or(0.0, |badge| badge.size().x + 6.0);
+            let text = egui::WidgetText::from(egui::RichText::new(name).color(color)).into_galley(
+                ui,
+                Some(egui::TextWrapMode::Truncate),
+                (rect.width() - NAME_LEFT - badge_width).max(1.0),
+                egui::TextStyle::Body,
+            );
+            painter.galley(
+                egui::pos2(rect.left() + NAME_LEFT, y - text.size().y * 0.5),
+                text,
+                color,
+            );
+            if let Some(badge) = badge {
                 painter.galley(
-                    egui::pos2(rect.left() + 50.0, y - text.size().y * 0.5),
-                    text,
-                    color,
+                    egui::pos2(rect.right() - badge.size().x, y - badge.size().y * 0.5),
+                    badge,
+                    visuals.weak_text_color(),
                 );
-                if let Some(badge) = badge {
-                    painter.galley(
-                        egui::pos2(rect.right() - badge.size().x, y - badge.size().y * 0.5),
-                        badge,
-                        visuals.weak_text_color(),
-                    );
-                }
-                if selected {
-                    let more = moduwu_design::ghost_icon_button(
-                        ui,
-                        moduwu_design::Icon::More,
-                        egui::Vec2::splat(edge),
-                        tr("More actions"),
-                    );
-                    moduwu_design::dropdown_menu(&more, |ui| {
-                        moduwu_design::menu_title(ui, name);
-                        menu(ui);
-                    });
-                }
-                let eye = eye_button(ui, name, enabled, edge);
-                (response.on_hover_text(name), eye.clicked())
-            },
-        )
-        .inner;
-    row
+            }
+            if selected {
+                more_button(ui, name, edge, menu);
+            }
+            let eye = eye_button(ui, name, enabled, edge);
+            (response.on_hover_text(name), eye.clicked())
+        },
+    )
+    .inner
 }
 
 /// The enable eye of the mask or component `name`, an `edge`-point button

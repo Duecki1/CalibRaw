@@ -2200,6 +2200,7 @@
   "Add component": "Add component",
   "Keep overlay visible": "Keep overlay visible",
   "Overlay": "Overlay",
+  "Overlay color": "Overlay colour",
   "Enable {name}": "Enable {name}",
   "Disable {name}": "Disable {name}",
   "Expand mask list": "Expand mask list",

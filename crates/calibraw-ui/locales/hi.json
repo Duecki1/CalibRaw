@@ -2207,6 +2207,7 @@
   "Add component": "घटक जोड़ें",
   "Keep overlay visible": "ओवरले दिखाते रहें",
   "Overlay": "ओवरले",
+  "Overlay color": "ओवरले रंग",
   "Enable {name}": "{name} चालू करें",
   "Disable {name}": "{name} बंद करें",
   "Expand mask list": "मास्क सूची विस्तृत करें",

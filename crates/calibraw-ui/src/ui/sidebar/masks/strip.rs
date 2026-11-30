@@ -1,9 +1,16 @@
 use super::list::{
-    component_row, mask_card, mask_card_header, ComponentGlyphs, MaskCardHeader, MaskCardMetrics,
-    MaskListStyle, CARD_GAP, CARD_INSET, THUMBNAIL_TARGET,
+    component_group, component_row, mask_preview, mask_row, sheet_component_row, ComponentGlyphs,
+    MaskListMetrics, MaskListStyle, THUMBNAIL_TARGET,
 };
 use super::*;
 use crate::app::{MaskStripActions, MaskStripCommand};
+
+/// What the mask cards took: the height of all of them, those scrolled out
+/// of view included, and where the open mask's preview shows in the list.
+pub(super) struct MaskCardsShown {
+    pub(super) height: f32,
+    pub(super) preview: Option<egui::Rect>,
+}
 
 impl Sidebar {
     fn strip_drag_id() -> egui::Id {
@@ -85,17 +92,25 @@ impl Sidebar {
         app: &mut CalibRawApp,
         frame: &eframe::Frame,
         style: MaskListStyle,
-    ) {
+    ) -> MaskCardsShown {
         Self::requesting_new_content(app, frame, |app| {
             ui.spacing_mut().item_spacing =
                 egui::vec2(moduwu_design::SPACE_XS, moduwu_design::SPACE_XXS);
             app.masks.stack.ensure_selection();
             Self::refresh_mask_thumbnails(ui, app);
-            let actions = Self::show_mask_strip_contents(ui, &MaskStripInput::of(app), style);
+            // The preview takes its height from the list's width before a
+            // scroll bar narrows it, so the list's height does not depend on
+            // whether it scrolls.
+            let input = MaskStripInput {
+                preview_height: super::list::preview_height(ui.available_width()),
+                ..MaskStripInput::of(app)
+            };
+            let (actions, shown) = Self::show_mask_strip_contents(ui, &input, style);
             Self::apply_mask_list_actions(ui, app, frame, actions);
             Self::show_mask_rename_dialog(ui.ctx(), app);
             Self::show_mask_delete_dialog(ui, app);
-        });
+            shown
+        })
     }
 
     pub(super) fn apply_mask_list_actions(
@@ -131,7 +146,7 @@ impl Sidebar {
         let pointer = StripPointer::of(ui);
         let mut drag = StripDrag::load(ui.ctx(), Self::portrait_component_drag_id());
         let mut requests = MaskStripRequests::default();
-        let card = MaskCardMetrics::of(ui.ctx(), false);
+        let row_height = sheet_component_row(ui.ctx());
         // The strip above already shows the mask, so the sheet starts with
         // its components: the header row holds the mask's menu and eye, and
         // its name only where the tabs show no labels.
@@ -170,7 +185,7 @@ impl Sidebar {
             ui,
             &input,
             index,
-            card.row,
+            row_height,
             pointer,
             &mut drag,
             &mut requests,
@@ -179,7 +194,7 @@ impl Sidebar {
         requests.add_component = kind_picker::add_component(
             ui,
             mask.components.len() < MAX_MASK_COMPONENTS,
-            card.row + 2.0,
+            row_height + 2.0,
         );
         if let Some(state) = &mut drag.state {
             if let Some(target) = ui
@@ -201,12 +216,13 @@ impl Sidebar {
         Self::apply_mask_list_actions(ui, app, frame, actions);
     }
 
-    /// Draw the group and sub-mask cards and return what the user changed.
+    /// Draw the group and sub-mask cards and return what the user changed
+    /// and what the cards took.
     fn show_mask_strip_contents(
         ui: &mut Ui,
         input: &MaskStripInput<'_>,
         style: MaskListStyle,
-    ) -> MaskStripActions {
+    ) -> (MaskStripActions, MaskCardsShown) {
         let orientation = style.orientation();
         let pointer = StripPointer::of(ui);
         let mut drag = StripDrag::load(ui.ctx(), Self::strip_drag_id());
@@ -229,11 +245,11 @@ impl Sidebar {
                     Self::scroll_strip_near_edge(ui, orientation, position);
                 }
             }
-            Self::show_mask_cards(ui, input, style, pointer, &mut drag, &mut requests);
+            Self::show_mask_cards(ui, input, style, pointer, &mut drag, &mut requests)
         };
-        match orientation {
+        let shown = match orientation {
             MaskStripOrientation::Horizontal => {
-                egui::ScrollArea::horizontal()
+                let shown = egui::ScrollArea::horizontal()
                     .id_salt("vertical-mask-card-strip")
                     .scroll_source(scroll_source)
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -241,12 +257,17 @@ impl Sidebar {
                     .show(ui, |ui| {
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             show_cards(ui)
-                        });
+                        })
+                        .inner
                     });
+                MaskCardsShown {
+                    height: shown.content_size.y,
+                    preview: shown.inner,
+                }
             }
             MaskStripOrientation::Vertical => {
                 ui.spacing_mut().scroll = moduwu_design::solid_scroll_style(ui);
-                egui::ScrollArea::vertical()
+                let shown = egui::ScrollArea::vertical()
                     .id_salt("desktop-mask-list-scroll")
                     .scroll_source(scroll_source)
                     .scroll_bar_visibility(if style == MaskListStyle::Thumbnails {
@@ -254,20 +275,28 @@ impl Sidebar {
                     } else {
                         egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
                     })
-                    // As tall as its cards, so the overlay row follows them.
+                    // As tall as its cards, so the list's last row follows
+                    // them.
                     .auto_shrink([false, true])
                     .show(ui, |ui| show_cards(ui));
+                MaskCardsShown {
+                    height: shown.content_size.y,
+                    preview: shown.inner,
+                }
             }
-        }
+        };
 
         let drop = drag.finish(ui, pointer);
-        MaskStripActions {
+        let actions = MaskStripActions {
             command: requests.command(ui.ctx(), drop),
             edits: requests.edits,
             open_group: drag.open_group,
-        }
+        };
+        (actions, shown)
     }
 
+    /// Draw a card per mask, the last mask first, and return where the open
+    /// mask's preview shows (`style` Rows).
     fn show_mask_cards(
         ui: &mut Ui,
         input: &MaskStripInput<'_>,
@@ -275,7 +304,8 @@ impl Sidebar {
         pointer: StripPointer,
         drag: &mut StripDrag,
         requests: &mut MaskStripRequests,
-    ) {
+    ) -> Option<egui::Rect> {
+        let mut preview = None;
         if style == MaskListStyle::Strip {
             requests.new_mask = ui
                 .allocate_ui(egui::vec2(THUMBNAIL_TARGET, THUMBNAIL_TARGET), |ui| {
@@ -293,52 +323,34 @@ impl Sidebar {
                 continue;
             }
             ui.push_id(("mask-group-row", index), |ui| {
-                if style != MaskListStyle::Rows {
-                    Self::show_mask_group_card(
-                        ui,
-                        input,
-                        index,
-                        style,
-                        MaskCardHeader::default(),
-                        pointer,
-                        drag,
-                        requests,
-                    );
-                    return;
-                }
-                // The floating list and the column share one card design.
-                let card = MaskCardMetrics::of(ui.ctx(), true);
-                let open = dragged_group.is_none() && input.selected_mask == Some(index);
-                mask_card(ui, open, |ui| {
-                    Self::show_mask_group_card(
-                        ui,
-                        input,
-                        index,
-                        style,
-                        card.header(open),
-                        pointer,
-                        drag,
-                        requests,
-                    );
-                    if open {
-                        Self::show_submask_cards(
-                            ui, input, index, card.row, pointer, drag, requests,
-                        );
-                        ui.add_space(4.0);
-                        requests.add_component = kind_picker::add_component(
+                // The floating list and the column open the selected mask:
+                // its preview, then its components indented below it.
+                let open = style == MaskListStyle::Rows
+                    && dragged_group.is_none()
+                    && input.selected_mask == Some(index);
+                let card = Self::show_mask_group_card(
+                    ui, input, index, style, open, pointer, drag, requests,
+                );
+                if open {
+                    preview = Some(card.rect);
+                    let row = MaskListMetrics::of(ui.ctx()).component_row;
+                    ui.add_space(moduwu_design::SPACE_XXS);
+                    component_group(ui, |ui| {
+                        Self::show_submask_cards(ui, input, index, row, pointer, drag, requests);
+                        requests.add_component = kind_picker::add_component_row(
                             ui,
                             input.masks[index].components.len() < MAX_MASK_COMPONENTS,
-                            card.row + 2.0,
+                            row,
                         );
-                        ui.add_space(f32::from(CARD_INSET));
-                    }
-                });
-                ui.add_space(CARD_GAP);
+                    });
+                    ui.add_space(moduwu_design::SPACE_XS);
+                }
             });
         }
         if drag.displayed_drop_target == Some(StripDropTarget::Group(0)) {
             Self::show_drop_placeholder(ui, pointer, drag, MaskCardSize::Group);
         }
+        preview
     }
 
     /// Scroll toward the end of the strip a dragged card nears, because
@@ -373,43 +385,59 @@ impl Sidebar {
         ui.ctx().request_repaint();
     }
 
-    /// A mask's header in the list (`style` Rows),
-    /// or its thumbnail in the collapsed list and the Portrait strip.
+    /// A mask's row in the list (`style` Rows), or its preview there while
+    /// `open`; its thumbnail in the collapsed list and the Portrait strip.
+    /// Returns the card's response.
     #[allow(clippy::too_many_arguments)]
     fn show_mask_group_card(
         ui: &mut Ui,
         input: &MaskStripInput<'_>,
         index: usize,
         style: MaskListStyle,
-        header: MaskCardHeader,
+        open: bool,
         pointer: StripPointer,
         drag: &mut StripDrag,
         requests: &mut MaskStripRequests,
-    ) {
+    ) -> egui::Response {
         let mask = &input.masks[index];
         let badge = CardBadge::Count(mask.components.len());
         let selected = input.selected_mask == Some(index);
         let thumbnail = input.group_textures.get(index);
         let can_add_group = input.can_add_group();
         let response = if style == MaskListStyle::Rows {
-            let (selection, eye_clicked) = mask_card_header(
-                ui,
-                &mask.name,
-                selected,
-                mask.enabled,
-                header,
-                |painter, rect| {
-                    Self::paint_mask_cover_thumbnail(
-                        painter,
-                        rect,
-                        input.photo,
-                        thumbnail,
-                        mask.enabled,
-                        input.tint,
-                    );
-                },
-                |ui| Self::mask_group_context_menu(ui, mask, can_add_group, index, requests),
-            );
+            let paint_thumbnail = |painter: &egui::Painter, rect: egui::Rect| {
+                Self::paint_mask_cover_thumbnail(
+                    painter,
+                    rect,
+                    input.photo,
+                    thumbnail,
+                    mask.enabled,
+                    input.tint,
+                );
+            };
+            let menu = |ui: &mut Ui| {
+                Self::mask_group_context_menu(ui, mask, can_add_group, index, requests)
+            };
+            let (selection, eye_clicked) = if open {
+                mask_preview(
+                    ui,
+                    &mask.name,
+                    mask.enabled,
+                    input.preview_height,
+                    paint_thumbnail,
+                    menu,
+                )
+            } else {
+                mask_row(
+                    ui,
+                    &mask.name,
+                    selected,
+                    mask.enabled,
+                    MaskListMetrics::of(ui.ctx()).mask_row,
+                    paint_thumbnail,
+                    menu,
+                )
+            };
             if eye_clicked {
                 requests.edits.push(MaskStripEdit::SetGroupEnabled {
                     mask_index: index,
@@ -510,6 +538,7 @@ impl Sidebar {
                 Self::mask_group_context_menu(ui, mask, can_add_group, index, requests);
             });
         }
+        response
     }
 
     fn show_submask_cards(
@@ -687,6 +716,8 @@ struct MaskStripInput<'a> {
     component_textures: &'a [egui::TextureHandle],
     /// The colour thumbnails show coverage in: the whole-mask overlay colour.
     tint: egui::Color32,
+    /// Height of the open mask's preview in the list, in points.
+    preview_height: f32,
 }
 
 impl<'a> MaskStripInput<'a> {
@@ -708,6 +739,7 @@ impl<'a> MaskStripInput<'a> {
                 .mask_overlay_tint
                 .color()
                 .unwrap_or(crate::ui::theme::MASK_ADD),
+            preview_height: 0.0,
         }
     }
 

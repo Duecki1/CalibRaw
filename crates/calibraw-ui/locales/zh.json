@@ -2207,6 +2207,7 @@
   "Add component": "添加组件",
   "Keep overlay visible": "保持叠加层可见",
   "Overlay": "叠加层",
+  "Overlay color": "叠加层颜色",
   "Enable {name}": "启用{name}",
   "Disable {name}": "停用{name}",
   "Expand mask list": "展开蒙版列表",

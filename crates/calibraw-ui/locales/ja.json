@@ -2207,6 +2207,7 @@
   "Add component": "コンポーネントを追加",
   "Keep overlay visible": "オーバーレイを常に表示",
   "Overlay": "オーバーレイ",
+  "Overlay color": "オーバーレイの色",
   "Enable {name}": "{name}を有効にする",
   "Disable {name}": "{name}を無効にする",
   "Expand mask list": "マスク一覧を展開",

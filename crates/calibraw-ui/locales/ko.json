@@ -2201,6 +2201,7 @@
   "Add component": "구성 요소 추가",
   "Keep overlay visible": "오버레이 계속 표시",
   "Overlay": "오버레이",
+  "Overlay color": "오버레이 색상",
   "Enable {name}": "{name} 활성화",
   "Disable {name}": "{name} 비활성화",
   "Expand mask list": "마스크 목록 펼치기",

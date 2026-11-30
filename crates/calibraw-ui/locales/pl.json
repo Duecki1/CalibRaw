@@ -2205,6 +2205,7 @@
   "Add component": "Dodaj składnik",
   "Keep overlay visible": "Zawsze pokazuj nakładkę",
   "Overlay": "Nakładka",
+  "Overlay color": "Kolor nakładki",
   "Enable {name}": "Włącz {name}",
   "Disable {name}": "Wyłącz {name}",
   "Expand mask list": "Rozwiń listę masek",

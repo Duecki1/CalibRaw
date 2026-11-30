@@ -927,13 +927,13 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         (Setup::MaskPicker, 2) => {
                             let list = crate::ui::preview::mask_list_rect(&context)
                                 .expect("visible mask list");
-                            // New starts the Portrait strip and ends the
-                            // desktop list's header, before its placement
-                            // and collapse buttons.
+                            // New starts the Portrait strip and the desktop
+                            // list's last row, before its placement and
+                            // collapse buttons.
                             tap(if caps.is_mobile() {
                                 egui::pos2(list.left() + 30.0, list.center().y)
                             } else {
-                                egui::pos2(list.right() - 100.0, list.top() + 26.0)
+                                egui::pos2(list.left() + 50.0, list.bottom() - 21.0)
                             })
                         }
                         (Setup::MaskBrush, 2) => {

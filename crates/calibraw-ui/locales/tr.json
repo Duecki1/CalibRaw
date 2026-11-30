@@ -2207,6 +2207,7 @@
   "Add component": "Bileşen ekle",
   "Keep overlay visible": "Kaplamayı görünür tut",
   "Overlay": "Kaplama",
+  "Overlay color": "Kaplama rengi",
   "Enable {name}": "{name} öğesini etkinleştir",
   "Disable {name}": "{name} öğesini devre dışı bırak",
   "Expand mask list": "Maske listesini genişlet",

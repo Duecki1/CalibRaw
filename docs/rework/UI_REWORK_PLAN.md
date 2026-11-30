@@ -423,18 +423,22 @@ Retouch moves here.
 
 ### Masks
 
-**Desktop.** Float a translucent mask list about 236 pt wide at the top right
-of the canvas by default. Put Dock / Float on the list itself and remember
-the choice in application settings. Docking places it between canvas and
-adjustment panel. Collapse is a separate action in either placement and
-reduces the list to thumbnails. Keep New mask reachable when collapsed or
-when the stack is empty.
+**Desktop.** Float a translucent mask list 176 pt wide at the top right
+of the canvas by default, as tall as its rows. Put Dock / Float on the list
+itself and remember the choice in application settings. Docking places it
+between canvas and adjustment panel. Collapse is a separate action in either
+placement and reduces the list to thumbnails. Keep New mask reachable when
+collapsed or when the stack is empty.
 
-Each entry shows a rounded photo-backed coverage thumbnail, ellipsized mask
-name, enable eye and menu. The selected entry lists its components with their
-combine operation, kind icon, name, AI badge when applicable and enable eye.
-End it with a dashed Add component row. The footer groups overlay swatches
-and the overlay switch. The adjustment panel is titled with the selected
+The list has no header. Masks keep their stack order as flat rows: a small
+photo-backed coverage thumbnail, ellipsized name and enable eye; the menu
+opens with a secondary click, and on touch layouts from a ⋯ on the row. The
+selected mask opens in place into a coverage preview across the list, with
+its name, eye and ⋯ on a scrim along the preview's lower edge and the
+overlay switch and colour dot at its top right. Below the preview its
+components follow as indented rows with their combine operation, kind icon,
+name, AI badge when applicable and enable eye, then a plain Add component
+row. The last row holds New mask, Dock / Float and Collapse. The adjustment panel is titled with the selected
 mask's name and starts with the selected component's operation, Invert and
 kind-specific controls. Follow with mask adjustments, removable effect
 sections and Add effect. Preserve mask opacity, reorder, duplicate and invert,
@@ -891,9 +895,14 @@ Decided on 2026-11-30:
      the panel's ⋯ menu; mask Invert stays in the mask's menu.
    - The overlay switch shows "Overlay" (accessible name "Keep overlay
      visible"). Auto stays as the first swatch, drawn in the add and
-     subtract colours. The narrower floating desktop list puts a larger
-     preview above the selected mask’s name and gives the surface a clear
+     subtract colours. The floating desktop list gives the surface a clear
      outline.
+   - Decided later on 2026-11-30, after comparing seven layouts: the desktop
+     list becomes the "mini list" in section 7. It is 176 pt wide and as
+     tall as its rows, with no header. The selected mask opens in place
+     with its preview, and its components stay in the list. On desktop the
+     overlay switch is a drop glyph on the preview, and the colour dot
+     beside it opens the swatches.
    - The Portrait sheet shows the section's header (switch, reset, effect
      menu) instead of a footer.
    - Desktop Presets lists every group under its name with a group menu;

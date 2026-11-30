@@ -5,6 +5,9 @@ const STRIP_THUMBNAIL: egui::Vec2 = egui::vec2(60.0, 40.0);
 const STRIP_CARD_HEIGHT: f32 = 66.0;
 
 impl Sidebar {
+    /// Corner radius of a coverage thumbnail ([`Self::paint_mask_cover_thumbnail`]).
+    pub(super) const COVER_RADIUS: f32 = 6.0;
+
     pub(super) fn refresh_mask_thumbnails(ui: &mut Ui, app: &mut CalibRawApp) {
         let selected_mask = app.masks.stack.selected_mask;
         // The selected mask's thumbnail is sharper, so a new selection
@@ -255,7 +258,7 @@ impl Sidebar {
     ) {
         use eframe::egui::epaint::RectShape;
         use eframe::egui::{pos2, vec2, Color32, Rect};
-        const RADIUS: f32 = 6.0;
+        const RADIUS: f32 = Sidebar::COVER_RADIUS;
         painter.rect_filled(rect, RADIUS, Color32::from_gray(24));
         let [width, height] = photo.map_or([1, 1], |(_, size)| size);
         let photo_aspect = width.max(1) as f32 / height.max(1) as f32;

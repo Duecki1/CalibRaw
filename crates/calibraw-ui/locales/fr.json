@@ -2207,6 +2207,7 @@
   "Add component": "Ajouter un composant",
   "Keep overlay visible": "Garder la superposition visible",
   "Overlay": "Superposition",
+  "Overlay color": "Couleur de superposition",
   "Enable {name}": "Activer {name}",
   "Disable {name}": "Désactiver {name}",
   "Expand mask list": "Développer la liste des masques",
