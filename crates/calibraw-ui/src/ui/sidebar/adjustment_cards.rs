@@ -173,6 +173,54 @@ pub(super) fn card_title_text(title: &'static str) -> &'static str {
 /// A card's switch, showing `on`. Its title names it for assistive
 /// technology; on a header the title shows beside it. A click on the returned
 /// response asks to flip it.
+/// The header and body of a foldable sidebar section, shared by adjustment
+/// and effect cards: the disclosure chevron, then the row `header` draws given
+/// whether the section is open, returning whether that row was clicked
+/// outside its controls, which folds the section like the chevron. `reveal`
+/// opens it; with `single_open` it takes part, under that key, in closing the
+/// other sections when one opens ([`single_open_cards`]). Returns whether the
+/// section is open.
+pub(super) fn foldable_section(
+    ui: &mut Ui,
+    default_open: bool,
+    reveal: bool,
+    single_open: Option<egui::Id>,
+    header: impl FnOnce(&mut Ui, bool) -> bool,
+    body: impl FnOnce(&mut Ui),
+) -> bool {
+    let ctx = ui.ctx().clone();
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+        &ctx,
+        ui.make_persistent_id("expanded"),
+        default_open,
+    );
+    let was_open = state.is_open();
+    if reveal {
+        state.set_open(true);
+    }
+    let header_clicked = ui
+        .horizontal(|ui| {
+            // The chevron's place, which toggles by itself.
+            let spacing = ui.spacing().item_spacing.x;
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.spacing_mut().indent = moduwu_design::SECTION_DISCLOSURE_WIDTH;
+            state.show_toggle_button(ui, moduwu_design::section_disclosure_icon);
+            ui.spacing_mut().item_spacing.x = spacing;
+            header(ui, state.is_open())
+        })
+        .inner;
+    if header_clicked {
+        state.toggle(ui);
+    }
+    if let Some(card) = single_open {
+        let open = single_open_cards::stays_open(&ctx, card, was_open, reveal, state.is_open());
+        state.set_open(open);
+    }
+    let open = state.is_open();
+    state.show_body_unindented(ui, body);
+    open
+}
+
 pub(super) fn card_switch(ui: &mut Ui, on: bool, title: &str) -> egui::Response {
     let mut on = on;
     moduwu_design::toggle_switch(ui, &mut on, title)
@@ -332,42 +380,19 @@ impl Sidebar {
                     ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.5);
                 };
                 if foldable && !Self::cards_use_footer(ui.ctx()) {
-                    let mut header_clicked = false;
-                    let ctx = ui.ctx().clone();
-                    let mut header =
-                        egui::collapsing_header::CollapsingState::load_with_default_open(
-                            ui.ctx(),
-                            ui.make_persistent_id("expanded"),
-                            default_open,
-                        );
-                    let was_open = header.is_open();
-                    if reveal {
-                        header.set_open(true);
-                    }
-                    ui.horizontal(|ui| {
-                        // The triangle's place, which toggles by itself.
-                        let spacing = ui.spacing().item_spacing.x;
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        ui.spacing_mut().indent = moduwu_design::SECTION_DISCLOSURE_WIDTH;
-                        header.show_toggle_button(ui, moduwu_design::section_disclosure_icon);
-                        ui.spacing_mut().item_spacing.x = spacing;
-                        (action, header_clicked) =
-                            Self::card_header_row(ui, title, name, true, header.is_open(), state);
-                    });
-                    if header_clicked {
-                        header.toggle(ui);
-                    }
-                    if single_open {
-                        let open = single_open_cards::stays_open(
-                            &ctx,
-                            card_reveal_id(title),
-                            was_open,
-                            reveal,
-                            header.is_open(),
-                        );
-                        header.set_open(open);
-                    }
-                    header.show_body_unindented(ui, body);
+                    foldable_section(
+                        ui,
+                        default_open,
+                        reveal,
+                        single_open.then(|| card_reveal_id(title)),
+                        |ui, open| {
+                            let clicked;
+                            (action, clicked) =
+                                Self::card_header_row(ui, title, name, true, open, state);
+                            clicked
+                        },
+                        body,
+                    );
                 } else {
                     action = Self::section_header(ui, |ui, titled| {
                         Self::card_header_row(ui, title, name, titled, true, state)

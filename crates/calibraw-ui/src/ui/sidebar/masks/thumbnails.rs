@@ -7,8 +7,11 @@ const STRIP_CARD_HEIGHT: f32 = 66.0;
 impl Sidebar {
     pub(super) fn refresh_mask_thumbnails(ui: &mut Ui, app: &mut CalibRawApp) {
         let selected_mask = app.masks.stack.selected_mask;
+        // The selected mask's thumbnail is sharper, so a new selection
+        // redraws the mask thumbnails.
         let group_cache_valid = app.masks.thumbnail_revision == app.masks.overlay_revision
-            && app.masks.thumbnail_group_textures.len() == app.masks.stack.masks.len();
+            && app.masks.thumbnail_group_textures.len() == app.masks.stack.masks.len()
+            && app.masks.thumbnail_component_mask == selected_mask;
         let component_len = selected_mask
             .and_then(|index| app.masks.stack.masks.get(index))
             .map_or(0, |mask| mask.components.len());
@@ -44,14 +47,20 @@ impl Sidebar {
         if !group_cache_valid {
             let images: Vec<_> = (0..app.masks.stack.masks.len())
                 .map(|index| {
+                    let edge = if selected_mask == Some(index) {
+                        Self::SELECTED_MASK_THUMBNAIL_EDGE
+                    } else {
+                        edge
+                    };
+                    let (width, height) = Self::thumbnail_fit_size(image_width, image_height, edge);
                     let gray = app.masks.stack.rasterize_layer(
                         index,
-                        thumbnail_width,
-                        thumbnail_height,
+                        width,
+                        height,
                         image_width,
                         image_height,
                     );
-                    Self::coverage_thumbnail_image(gray, thumbnail_width, thumbnail_height, edge)
+                    Self::coverage_thumbnail_image(gray, width, height, edge)
                 })
                 .collect();
             Self::update_thumbnail_textures(
@@ -269,9 +278,11 @@ impl Sidebar {
             painter.add(RectShape::filled(rect, RADIUS, shade).with_texture(texture, crop));
         }
         if let Some(coverage) = coverage {
-            let edge = Self::MASK_THUMBNAIL_EDGE as f32;
-            let (fit_width, fit_height) =
-                Self::thumbnail_fit_size(width, height, Self::MASK_THUMBNAIL_EDGE);
+            // Thumbnails differ in size; each is a square.
+            let [texture_edge, _] = coverage.size();
+            let texture_edge = texture_edge as u32;
+            let edge = texture_edge as f32;
+            let (fit_width, fit_height) = Self::thumbnail_fit_size(width, height, texture_edge);
             let region = Rect::from_min_size(
                 pos2(
                     (edge - fit_width as f32) * 0.5 / edge,

@@ -21,10 +21,9 @@ pub(super) const CARD_INSET: i8 = 7;
 pub(super) const THUMBNAIL_ASPECT: f32 = 1.4;
 /// Space between mask cards, in points.
 pub(super) const CARD_GAP: f32 = 6.0;
-/// Accent opacity of the selected card's fill and outline, and of the
+/// Accent opacity of the selected card's fill and of the
 /// selected component row.
 const SELECTED_CARD_TINT: f32 = 0.16;
-const SELECTED_CARD_OUTLINE: f32 = 0.6;
 const SELECTED_ROW_TINT: f32 = 0.28;
 /// Opacity of the surfaces that float over the photo.
 const SURFACE_OPACITY: f32 = 0.84;
@@ -119,6 +118,9 @@ impl Sidebar {
             // list are 2 points apart beside their gap.
             let footer = overlay_footer_height(metrics, width - 2.0 * f32::from(LIST_MARGIN));
             let spacing = moduwu_design::SPACE_XXS;
+            // Every card keeps room for the selected card's outline
+            // ([`mask_card`]).
+            let outline = moduwu_design::selected_card_stroke(&ctx.global_style().visuals).width;
             // Rows in a card follow each other without a gap; Add
             // component is a row and 2 points tall.
             let open_card = if components > 0.0 {
@@ -141,7 +143,7 @@ impl Sidebar {
                 + moduwu_design::SPACE_XS
                 + preview
                 + moduwu_design::SPACE_SM
-                + groups * (card.header + CARD_GAP + 2.0 * spacing)
+                + groups * (card.header + CARD_GAP + 2.0 * spacing + 2.0 * outline)
                 + components * card.row
                 + open_card
                 + footer
@@ -603,8 +605,9 @@ impl MaskCardMetrics {
 }
 
 /// A mask's card: a rounded surface around its header and, while
-/// `selected`, its components. The selected card is tinted and outlined in
-/// the accent; the others take a neutral fill that brightens on hover.
+/// `selected`, its components. The selected card is tinted in the accent
+/// and outlined like a selected preset; the others take a neutral fill that
+/// brightens on hover.
 pub(super) fn mask_card<R>(
     ui: &mut Ui,
     selected: bool,
@@ -613,20 +616,23 @@ pub(super) fn mask_card<R>(
     let visuals = ui.visuals().clone();
     let accent = visuals.selection.bg_fill;
     let radius = moduwu_design::Metrics::of(ui.ctx()).card_radius * 0.75;
+    // A frame grows by its stroke's width, so every card lays out with the
+    // outline's width and only the selected one colours it: the outline
+    // then stays within the space the card took, and the contents do not
+    // move when the selection changes.
+    let outline = moduwu_design::selected_card_stroke(&visuals);
     let mut prepared = egui::Frame::new()
         .corner_radius(radius)
         .inner_margin(egui::Margin::symmetric(CARD_INSET, 0))
+        .stroke(Stroke::new(outline.width, egui::Color32::TRANSPARENT))
         .begin(ui);
     // The header and component rows follow each other without a gap.
     prepared.content_ui.spacing_mut().item_spacing.y = 0.0;
     let inner = add_contents(&mut prepared.content_ui);
-    let rect = prepared
-        .content_ui
-        .min_rect()
-        .expand2(egui::vec2(f32::from(CARD_INSET), 0.0));
+    let rect = prepared.frame.widget_rect(prepared.content_ui.min_rect());
     if selected {
         prepared.frame.fill = accent.gamma_multiply(SELECTED_CARD_TINT);
-        prepared.frame.stroke = Stroke::new(1.0, accent.gamma_multiply(SELECTED_CARD_OUTLINE));
+        prepared.frame.stroke = outline;
     } else if ui.rect_contains_pointer(rect) {
         prepared.frame.fill = visuals.widgets.hovered.weak_bg_fill;
     } else {

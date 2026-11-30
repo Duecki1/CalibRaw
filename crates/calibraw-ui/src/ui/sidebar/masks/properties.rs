@@ -611,14 +611,34 @@ impl Sidebar {
                             moduwu_design::toggle_switch(ui, &mut invert, tr("Invert")).changed();
                         ui.label(tr("Invert"));
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            let name = ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(component.name.as_str())
-                                        .size(moduwu_design::section_title_size(metrics))
-                                        .strong(),
+                            // The name truncates in what the combine label
+                            // after it leaves.
+                            let combine_width = egui::WidgetText::from(combine_past(combine))
+                                .into_galley(
+                                    ui,
+                                    Some(egui::TextWrapMode::Extend),
+                                    f32::INFINITY,
+                                    egui::TextStyle::Body,
                                 )
-                                .truncate(),
-                            );
+                                .size()
+                                .x;
+                            let name_width = (ui.available_width()
+                                - combine_width
+                                - ui.spacing().item_spacing.x)
+                                .max(0.0);
+                            let name = ui
+                                .scope(|ui| {
+                                    ui.set_max_width(name_width);
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(component.name.as_str())
+                                                .size(moduwu_design::section_title_size(metrics))
+                                                .strong(),
+                                        )
+                                        .truncate(),
+                                    )
+                                })
+                                .inner;
                             if matches!(&component.geometry, MaskGeometry::Fullscreen) {
                                 name.on_hover_text(tr(
                                     "Covers the complete image with uniform mask strength.",
@@ -629,9 +649,7 @@ impl Sidebar {
                                     edits.push(MaskPropertyAction::SetCombine(combine));
                                 }
                             } else {
-                                ui.label(
-                                    egui::RichText::new(combine_past(MaskCombineMode::Add)).weak(),
-                                );
+                                ui.label(egui::RichText::new(combine_past(combine)).weak());
                             }
                         });
                         changed

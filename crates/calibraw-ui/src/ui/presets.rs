@@ -517,7 +517,7 @@ fn show_preset_row(
             visuals.widgets.inactive.weak_bg_fill
         };
         let stroke = if selected {
-            egui::Stroke::new(2.0, moduwu_design::selection_outline(&visuals))
+            moduwu_design::selected_card_stroke(&visuals)
         } else if response.hovered() {
             visuals.widgets.hovered.bg_stroke
         } else {

@@ -84,7 +84,12 @@ impl Sidebar {
         moduwu_design::tool_rail_width(moduwu_design::Metrics::of(ctx))
     }
     pub(crate) const ANDROID_LANDSCAPE_TOOL_RAIL_WIDTH: f32 = 72.0;
-    const MASK_THUMBNAIL_EDGE: u32 = 64;
+    /// Long edge, in pixels, of a mask's or component's coverage thumbnail
+    /// on a mask card or in the Portrait strip, about 60 points wide.
+    const MASK_THUMBNAIL_EDGE: u32 = 128;
+    /// Long edge of the selected mask's coverage thumbnail, which its card
+    /// shows as a preview across the mask list's width (about 250 points).
+    const SELECTED_MASK_THUMBNAIL_EDGE: u32 = 512;
     pub(crate) const PORTRAIT_MASK_STRIP_HEIGHT: f32 = 82.0;
 }
 

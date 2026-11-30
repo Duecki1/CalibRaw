@@ -191,9 +191,8 @@ fn effect_card_frame(
         ui.push_id(effect.label(), |ui| {
             ui.spacing_mut().interact_size.y =
                 moduwu_design::section_header_height(moduwu_design::Metrics::of(ui.ctx()));
-            // The Portrait sheet shows one section at a time: its header
-            // does not fold.
-            let portrait = ui.ctx().content_rect().height() > ui.ctx().content_rect().width();
+            // The switch, which the header sets and the body reads.
+            let on = std::cell::Cell::new(*enabled);
             let mut header_row = |ui: &mut Ui, titled: bool| {
                 let name = effect_card_name(effect);
                 let edited = reset.as_ref().is_some_and(|reset| reset.edited);
@@ -201,7 +200,9 @@ fn effect_card_frame(
                 let row = moduwu_design::section_header_row(ui, shown, titled && edited, |ui| {
                     // Right to left: the switch in line with the adjustment
                     // cards', the menu, then reset while there are edits.
-                    let switch = moduwu_design::toggle_switch(ui, enabled, name);
+                    let mut value = on.get();
+                    let switch = moduwu_design::toggle_switch(ui, &mut value, name);
+                    on.set(value);
                     changed |= switch.changed();
                     let menu = moduwu_design::section_menu_button(
                         ui,
@@ -236,41 +237,36 @@ fn effect_card_frame(
                 }
                 row.background_clicked
             };
-            if portrait {
+            // Off greys out the body, and it ends with the same space as an
+            // adjustment card's.
+            let controls = |ui: &mut Ui| {
+                let changed = ui.add_enabled_ui(on.get(), body).inner;
+                ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.5);
+                changed
+            };
+            // The Portrait sheet shows one section at a time: its header
+            // does not fold.
+            if Sidebar::cards_use_footer(ui.ctx()) {
                 Sidebar::section_header(ui, |ui, titled| ((), header_row(ui, titled)));
                 if !*remove {
-                    ui.add_enabled_ui(*enabled, |ui| changed |= body(ui));
+                    changed |= controls(ui);
                 }
             } else {
-                let mut header_clicked = false;
-                let ctx = ui.ctx().clone();
-                let header = egui::collapsing_header::CollapsingState::load_with_default_open(
-                    ui.ctx(),
-                    ui.make_persistent_id("expanded"),
+                let mut body_changed = false;
+                let open = super::adjustment_cards::foldable_section(
+                    ui,
                     true,
-                );
-                let was_open = header.is_open();
-                let mut header = header.show_header(ui, |ui| {
-                    header_clicked = header_row(ui, true);
-                });
-                if header_clicked {
-                    header.toggle();
-                }
-                let open = super::single_open_cards::stays_open(
-                    &ctx,
-                    effect_card_scroll_target(effect),
-                    was_open,
                     revealed,
-                    header.is_open(),
+                    Some(effect_card_scroll_target(effect)),
+                    |ui, _open| header_row(ui, true),
+                    |ui| body_changed = controls(ui),
                 );
-                header.set_open(open);
+                changed |= body_changed;
                 if open {
-                    note_open_effect_card(&ctx, effect);
+                    note_open_effect_card(ui.ctx(), effect);
                 }
-                header.body_unindented(|ui| {
-                    ui.add_enabled_ui(*enabled, |ui| changed |= body(ui));
-                });
             }
+            *enabled = on.get();
         });
     });
     super::single_open_cards::keep_in_view(
