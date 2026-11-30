@@ -462,11 +462,7 @@ fn channel_row(
 
 /// Edge of the reset and placement buttons beside the channel choice.
 fn channel_button_edge(ui: &Ui) -> f32 {
-    if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
-        48.0
-    } else {
-        32.0
-    }
+    moduwu_design::reset_button_edge(moduwu_design::Metrics::of(ui.ctx()))
 }
 
 fn reset_button(
@@ -474,13 +470,7 @@ fn reset_button(
     curves: &mut ToneCurveChannels<'_>,
     selected_tab: ToneCurveTab,
 ) -> bool {
-    let clicked = moduwu_design::ghost_icon_button(
-        ui,
-        moduwu_design::Icon::Reset,
-        egui::Vec2::splat(channel_button_edge(ui)),
-        tr("Reset the selected tone curve"),
-    )
-    .clicked();
+    let clicked = moduwu_design::reset_button(ui, tr("Reset the selected tone curve")).clicked();
     if clicked {
         reset_selected_tone_curve(curves, selected_tab);
     }

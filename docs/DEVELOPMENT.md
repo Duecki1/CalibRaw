@@ -360,6 +360,11 @@ canvases, mask cards, and colour controls in their existing components.
   the section chevron. A header ends with its switch, so reset (shown only
   with edits) and the menu sit left of it; a folded section without edits
   shows no switch.
+- A reset beside what it resets (section header or control row) is
+  `moduwu_design::reset_button` (`section_reset_button` in headers), never a
+  labelled button or an icon of another size, and its icon means nothing else.
+  A whole-panel reset is a ⋯ menu item; a reset of a settings page or dialog
+  is a secondary text button.
 - Show every 0–1 amount (opacity, feather, flow) in whole percent with
   `fraction_percent_slider`, and put units after values (`suffix`: " %",
   "°", " K"), never in the label.

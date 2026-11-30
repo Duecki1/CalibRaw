@@ -835,7 +835,7 @@ impl Sidebar {
         ui.horizontal_wrapped(|ui| {
             if moduwu_design::ghost_icon_button(
                 ui,
-                moduwu_design::Icon::Reset,
+                egui_phosphor::bold::ARROWS_CLOCKWISE,
                 moduwu_design::toolbar_icon_size(),
                 tr("Recalculate object selection"),
             )

@@ -239,10 +239,8 @@ impl Settings {
         // Right to left: reset sits at the row's end, the keys before it.
         moduwu_design::property_row(ui, action.label(), |ui| {
             ui.add_enabled_ui(changed, |ui| {
-                if moduwu_design::ghost_icon_button(
+                if moduwu_design::reset_button(
                     ui,
-                    egui_phosphor::bold::ARROW_COUNTER_CLOCKWISE,
-                    size,
                     &tr_fmt("Reset {name} to its default", &[("name", &action.label())]),
                 )
                 .clicked()

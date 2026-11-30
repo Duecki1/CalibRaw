@@ -345,28 +345,6 @@ impl Sidebar {
             full_image_mask_changed = full_image_mask_before != mask.reads_full_image_mask();
         }
 
-        // Vertical details only show in the portrait shell; touch devices
-        // reset the section's adjustments from here.
-        if app.caps().is_mobile()
-            && vertical_section.is_some_and(|section| section != MaskSection::Properties)
-        {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if moduwu_design::labelled_icon_button(
-                    ui,
-                    moduwu_design::ButtonKind::Secondary,
-                    Some(moduwu_design::Icon::Reset),
-                    tr("Reset local adjustments"),
-                    None,
-                )
-                .clicked()
-                {
-                    app.masks.stack.masks[mask_index].adjustments.reset();
-                    adjustments_changed = true;
-                }
-            });
-            ui.add_space(moduwu_design::SPACE_XS);
-        }
-
         if previous_point_color_preview != point_color_preview(&app.develop_ui) {
             app.refresh_mask_overlay_preview();
         }

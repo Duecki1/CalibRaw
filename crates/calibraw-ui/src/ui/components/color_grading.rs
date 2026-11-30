@@ -62,14 +62,7 @@ fn color_grading_editor_contents(
         moduwu_design::toolbar_row(ui, |ui| {
             ui.strong(tr("Four-way color grading"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if moduwu_design::ghost_icon_button(
-                    ui,
-                    moduwu_design::Icon::Reset,
-                    moduwu_design::toolbar_icon_size(),
-                    tr("Reset all color grading"),
-                )
-                .clicked()
-                {
+                if moduwu_design::reset_button(ui, tr("Reset all color grading")).clicked() {
                     grading.reset();
                     changed = true;
                 }
@@ -141,14 +134,7 @@ fn color_wheel_toolbar(ui: &mut Ui, wheel: &mut ColorGradeWheel) -> bool {
     moduwu_design::toolbar_row(ui, |ui| {
         ui.strong(tr("Hue / Saturation"));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if moduwu_design::ghost_icon_button(
-                ui,
-                moduwu_design::Icon::Reset,
-                moduwu_design::toolbar_icon_size(),
-                tr("Reset this color wheel"),
-            )
-            .clicked()
-            {
+            if moduwu_design::reset_button(ui, tr("Reset this color wheel")).clicked() {
                 wheel.reset();
                 changed = true;
             }

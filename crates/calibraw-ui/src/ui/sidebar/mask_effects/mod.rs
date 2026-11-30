@@ -223,7 +223,6 @@ fn effect_card_frame(
                         if let Some(button) = moduwu_design::section_reset_button(
                             ui,
                             reset.edited,
-                            moduwu_design::Icon::Reset,
                             &tr_fmt("Reset {title}", &[("title", &name)]),
                         ) {
                             *reset.requested = button.clicked();

@@ -113,10 +113,8 @@ fn hsl_mixer(
     moduwu_design::toolbar_row(ui, |ui| {
         ui.label(RichText::new(tr_fmt("{name} adjustments", &[("name", &name)])).strong());
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            reset_color = moduwu_design::ghost_icon_button(
+            reset_color = moduwu_design::reset_button(
                 ui,
-                moduwu_design::Icon::Reset,
-                moduwu_design::toolbar_icon_size(),
                 tr("Reset Hue, Saturation, and Luminance for this color"),
             )
             .clicked();

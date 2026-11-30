@@ -275,7 +275,6 @@ impl Sidebar {
         let reset = moduwu_design::section_reset_button(
             ui,
             state.offers_reset(),
-            moduwu_design::Icon::Reset,
             &tr_fmt("Reset {title}", &[("title", &name)]),
         );
         if reset.as_ref().is_some_and(egui::Response::clicked) {

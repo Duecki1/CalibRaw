@@ -66,12 +66,7 @@ pub(crate) fn point_color(
                 .clicked();
             reset = ui
                 .add_enabled_ui(!colors.is_empty(), |ui| {
-                    moduwu_design::ghost_icon_button(
-                        ui,
-                        moduwu_design::Icon::Reset,
-                        moduwu_design::toolbar_icon_size(),
-                        tr("Reset this color's adjustments and ranges"),
-                    )
+                    moduwu_design::reset_button(ui, tr("Reset this color's adjustments and ranges"))
                 })
                 .inner
                 .clicked();
