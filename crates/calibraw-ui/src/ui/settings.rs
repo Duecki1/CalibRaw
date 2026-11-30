@@ -1,8 +1,6 @@
 use crate::app::maximum_raw_cache_limit;
 use crate::app::OnnxRuntimeMode;
-use crate::app::{
-    CalibRawApp, PreviewQuality, SettingsSection, GITHUB_UPDATE_CHECKS_AVAILABLE, UPDATE_STORE_NAME,
-};
+use crate::app::{CalibRawApp, PreviewQuality, GITHUB_UPDATE_CHECKS_AVAILABLE, UPDATE_STORE_NAME};
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::CameraProfileMode;
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
@@ -19,7 +17,10 @@ const RUST_DEPENDENCY_LICENSES: &str =
 
 mod card_order;
 mod editors;
+mod entries;
 mod lut_library;
+use entries::Setting;
+mod pages;
 mod shortcuts;
 mod xmp_reviews;
 
@@ -40,94 +41,6 @@ impl FolderChoice {
             Self::AppCache => tr("App cache"),
             Self::Photo => tr("Photo's folder"),
             Self::Other => tr("Other folder"),
-        }
-    }
-}
-
-/// How long the header of a section that just opened is kept in view: longer
-/// than the fold animation of the section that closes.
-const OPENING_SETTLE_SECONDS: f64 = 0.4;
-
-fn opening_id() -> egui::Id {
-    egui::Id::new("settings-section-opening")
-}
-
-/// The section that opened less than [`OPENING_SETTLE_SECONDS`] ago.
-fn opening(ctx: &egui::Context) -> Option<SettingsSection> {
-    let (section, until) =
-        ctx.data(|data| data.get_temp::<(SettingsSection, f64)>(opening_id()))?;
-    (ctx.input(|input| input.time) < until).then_some(section)
-}
-
-impl SettingsSection {
-    /// Every section, in the order Settings shows them: what is changed
-    /// often first, reference and troubleshooting last.
-    const ALL: [Self; 12] = [
-        Self::General,
-        Self::Editing,
-        Self::KeyboardShortcuts,
-        Self::NewPhotos,
-        Self::CopyPaste,
-        Self::Export,
-        Self::ColorProfiles,
-        Self::Performance,
-        Self::Ai,
-        Self::Updates,
-        Self::About,
-        Self::Diagnostics,
-    ];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::General => tr("General"),
-            Self::Editing => tr("Editing"),
-            Self::KeyboardShortcuts => tr("Keyboard shortcuts"),
-            Self::NewPhotos => tr("New photos"),
-            Self::CopyPaste => tr("Copy & paste adjustments"),
-            // File names, the export folder and Edit In.
-            Self::Export => tr("Export"),
-            Self::ColorProfiles => tr("Color profiles & LUTs"),
-            Self::Performance => tr("Performance"),
-            Self::Ai => tr("AI"),
-            Self::Updates => tr("Updates"),
-            Self::About => tr("About"),
-            Self::Diagnostics => tr("Diagnostics"),
-        }
-    }
-
-    fn icon(self) -> &'static str {
-        use egui_phosphor::regular;
-        match self {
-            Self::General => regular::GEAR_SIX,
-            Self::Editing => regular::SLIDERS_HORIZONTAL,
-            Self::KeyboardShortcuts => regular::KEYBOARD,
-            Self::NewPhotos => regular::IMAGE,
-            Self::CopyPaste => regular::COPY,
-            Self::Export => regular::EXPORT,
-            Self::ColorProfiles => regular::PALETTE,
-            Self::Performance => regular::GAUGE,
-            Self::Ai => regular::SPARKLE,
-            Self::Updates => regular::ARROWS_CLOCKWISE,
-            Self::About => regular::INFO,
-            Self::Diagnostics => regular::BUG,
-        }
-    }
-
-    /// Keeps each section's fold state apart; never shown.
-    const fn key(self) -> &'static str {
-        match self {
-            Self::General => "general",
-            Self::Editing => "editing",
-            Self::KeyboardShortcuts => "keyboard-shortcuts",
-            Self::NewPhotos => "new-photos",
-            Self::CopyPaste => "copy-paste",
-            Self::Export => "export",
-            Self::ColorProfiles => "color-profiles",
-            Self::Performance => "performance",
-            Self::Ai => "ai",
-            Self::Updates => "updates",
-            Self::About => "about",
-            Self::Diagnostics => "diagnostics",
         }
     }
 }
@@ -255,17 +168,15 @@ pub(crate) fn subject_mask_quality_control(
 
 /// The interface language, in setup and in the General section of Settings.
 /// Chosen first in setup so the rest of setup already speaks it.
-pub(crate) fn language_control(ui: &mut Ui, app: &mut CalibRawApp, id_salt: &'static str) {
+fn language_control(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
     let mut language = app.preferences.language;
     moduwu_design::form_combo_with_help(
         ui,
-        tr("Language"),
-        id_salt,
+        tr(setting.label),
+        setting.key,
         language.label(),
         220.0,
-        tr(
-            "System default follows the language set in your operating system. Text without a translation is shown in English.",
-        ),
+        tr(setting.description),
         |ui| {
             for option in crate::i18n::LanguageChoice::ALL {
                 ui.selectable_value(&mut language, option, option.label());
@@ -428,168 +339,12 @@ pub(crate) fn export_name_template_controls(
 }
 
 impl Settings {
-    /// Whether a section is settling after opening. The Settings scroll area
-    /// must not animate meanwhile: an animated scroll lags a frame behind the
-    /// header it follows.
-    pub(crate) fn section_settling(ctx: &egui::Context) -> bool {
-        opening(ctx).is_some()
-    }
-
-    pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, layout: ScreenLayout) {
-        let available_width = ui.available_width().max(1.0);
-        let content_width = match layout {
-            ScreenLayout::Horizontal => available_width.min(760.0),
-            ScreenLayout::Vertical => available_width,
-        }
-        .max(1.0);
-        let left_margin = ((available_width - content_width) * 0.5).max(0.0);
-
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.add_space(left_margin);
-            ui.vertical(|ui| {
-                ui.set_width(content_width);
-                ui.set_max_width(content_width);
-                Self::show_content(ui, app, layout);
-            });
-        });
-    }
-
-    fn show_content(ui: &mut Ui, app: &mut CalibRawApp, layout: ScreenLayout) {
-        if app.caps().is_mobile() {
-            moduwu_design::toolbar_row(ui, |ui| {
-                if crate::ui::top_bar::TopBar::back_icon_button(
-                    ui,
-                    moduwu_design::toolbar_icon_size(),
-                )
-                .clicked()
-                {
-                    app.activate_tab(crate::app::AppTab::Library);
-                }
-            });
-        }
-        moduwu_design::card_gap(ui);
-        Self::take_recorded_key(ui, app);
-
-        for section in SettingsSection::ALL {
-            if !Self::section_shown(app, section) {
-                continue;
-            }
-            Self::section(ui, app, section, |ui, app| match section {
-                SettingsSection::General => Self::show_general_section(ui, app),
-                SettingsSection::Editing => Self::show_editing_section(ui, app),
-                SettingsSection::KeyboardShortcuts => Self::show_shortcuts_section(ui, app),
-                SettingsSection::NewPhotos => Self::show_new_photos_section(ui, app),
-                SettingsSection::CopyPaste => Self::show_adjustment_clipboard_section(ui, app),
-                SettingsSection::Export => Self::show_export_section(ui, app),
-                SettingsSection::ColorProfiles => Self::show_color_profiles_section(ui, app),
-                SettingsSection::Performance => Self::show_performance_section(ui, app),
-                SettingsSection::Ai => Self::show_ai_section(ui, app),
-                SettingsSection::Updates => Self::show_updates_section(ui, app),
-                SettingsSection::About => Self::show_about_section(ui, app),
-                SettingsSection::Diagnostics => Self::show_diagnostics_section(ui, app, layout),
-            });
-        }
-
-        // Dialogs opened from the sections, drawn whether or not their
-        // section is open.
-        Self::show_develop_card_order_dialog(ui.ctx(), app);
-        Self::show_editors_dialog(ui.ctx(), app);
-        if app.luts.is_available() || app.luts.failure().is_some() {
-            Self::show_lut_library_dialog(ui.ctx(), app);
-            Self::show_lut_rename_dialog(ui.ctx(), app);
-            Self::show_lut_remove_confirmation(ui.ctx(), app);
-        }
-    }
-
-    /// Whether this platform and build have anything to show in `section`.
-    fn section_shown(app: &CalibRawApp, section: SettingsSection) -> bool {
-        match section {
-            // Keyboards are a desktop matter.
-            SettingsSection::KeyboardShortcuts => app.caps().is_desktop(),
-            _ => true,
-        }
-    }
-
-    /// One foldable section card. Only one section is open at a time:
-    /// opening one closes the one that was open.
-    fn section(
-        ui: &mut Ui,
-        app: &mut CalibRawApp,
-        section: SettingsSection,
-        body: impl FnOnce(&mut Ui, &mut CalibRawApp),
-    ) {
-        let open = app.ui.settings_section == Some(section);
-        let mut header_rect = None;
-        moduwu_design::content_card(ui, |ui| {
-            ui.push_id(section.key(), |ui| {
-                // Reserve the button height before laying out the title, as
-                // the Develop cards do.
-                ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.max(26.0);
-                let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
-                    ui.ctx(),
-                    ui.make_persistent_id("open"),
-                    open,
-                );
-                state.set_open(open);
-                let ctx = ui.ctx().clone();
-                let mut header_clicked = false;
-                let mut header = state.show_header(ui, |ui| {
-                    let available = ui.available_rect_before_wrap();
-                    ui.label(
-                        egui::RichText::new(section.icon())
-                            .size(16.0)
-                            .color(ui.visuals().weak_text_color()),
-                    );
-                    ui.add_space(moduwu_design::SPACE_XS);
-                    ui.strong(section.label());
-                    let response = ui
-                        .interact(available, ui.id().with("header"), egui::Sense::click())
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(
-                            egui::WidgetType::CollapsingHeader,
-                            ui.is_enabled(),
-                            open,
-                            section.label(),
-                        )
-                    });
-                    header_clicked = response.clicked();
-                    header_rect = Some(available);
-                });
-                // The built-in arrow toggles the state itself.
-                let now_open = header.is_open() != header_clicked;
-                header.set_open(now_open);
-                if now_open != open {
-                    app.ui.settings_section = now_open.then_some(section);
-                    if now_open {
-                        let until = ctx.input(|input| input.time) + OPENING_SETTLE_SECONDS;
-                        ctx.data_mut(|data| data.insert_temp(opening_id(), (section, until)));
-                    }
-                }
-                header.body_unindented(|ui| {
-                    ui.add_space(moduwu_design::SPACE_XS);
-                    body(ui, app);
-                });
-            });
-        });
-        // Keeps the header of a section that just opened in view while the
-        // one above it folds.
-        if let Some(rect) = header_rect.filter(|_| opening(ui.ctx()) == Some(section)) {
-            ui.scroll_to_rect(rect, None);
-            ui.ctx().request_repaint();
-        }
-        moduwu_design::card_gap(ui);
-    }
-
-    fn show_general_section(ui: &mut Ui, app: &mut CalibRawApp) {
-        language_control(ui, app, "settings-language");
-
+    fn show_design(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         let mut design = app.preferences.ui_design;
         moduwu_design::form_combo_with_help(
             ui,
-            tr("Design"),
-            "settings-ui-design",
+            tr(setting.label),
+            setting.key,
             design.label(),
             220.0,
             design.description(),
@@ -603,34 +358,36 @@ impl Settings {
         if design != app.preferences.ui_design {
             app.set_ui_design(design);
         }
+    }
 
+    fn show_layout(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         let mut density = app.preferences.ui_density;
         let density_options =
             crate::appearance::UiDensity::ALL.map(|option| (option, option.label()));
         moduwu_design::form_row_with_help(
             ui,
-            tr("Layout"),
+            tr(setting.label),
             220.0,
-            tr("Modern labels the editing tools and gives each slider two lines. Compact fits more controls on screen with one-line sliders and an icon-only tool rail. Buttons and switches keep their size."),
+            tr(setting.description),
             |ui, width| moduwu_design::segmented_control(ui, &mut density, &density_options, width),
         );
         if density != app.preferences.ui_density {
             app.set_ui_density(density);
         }
+    }
 
+    fn show_backdrop(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         let mut backdrop = app.preferences.preview_backdrop;
         let backdrop_help = match backdrop {
             crate::appearance::PreviewBackdrop::MatchPhoto => {
                 tr("Derives a quiet, low-contrast canvas color from each image without competing with the edit. Toolbars, sidebars, and panels keep the selected design.")
             }
-            _ => {
-                tr("Changes only the canvas around the photo. Toolbars, sidebars, and panels keep the selected design.")
-            }
+            _ => tr(setting.description),
         };
         moduwu_design::form_combo_with_help(
             ui,
-            tr("Preview background"),
-            "settings-preview-backdrop",
+            tr(setting.label),
+            setting.key,
             backdrop.label(),
             220.0,
             backdrop_help,
@@ -643,25 +400,9 @@ impl Settings {
         if backdrop != app.preferences.preview_backdrop {
             app.set_preview_backdrop(backdrop);
         }
+    }
 
-        if app.caps().xmp_reviews {
-            moduwu_design::section_separator(ui);
-            Self::show_xmp_reviews(ui, app);
-        }
-
-        moduwu_design::section_separator(ui);
-
-        let mut tips_enabled = app.preferences.tips.enabled;
-        if moduwu_design::toggle_with_help(
-            ui,
-            &mut tips_enabled,
-            tr("Show feature tips"),
-            tr("Shows a short animated tip the first time you use a feature, such as the Masks tab or the object mask."),
-        )
-        .changed()
-        {
-            app.set_tips_enabled(tips_enabled);
-        }
+    fn show_reset_tips(ui: &mut Ui, app: &mut CalibRawApp) {
         if moduwu_design::secondary_button_enabled(
             ui,
             !app.preferences.tips.seen.is_empty(),
@@ -671,66 +412,9 @@ impl Settings {
         {
             app.reset_seen_tips();
         }
-
-        if app.discord_rich_presence_supported() {
-            let mut enabled = app.preferences.discord_rich_presence;
-            if moduwu_design::toggle_with_help(
-                ui,
-                &mut enabled,
-                tr("Discord Rich Presence"),
-                tr("Shares only whether you are browsing the Library or editing, plus the elapsed edit time. Photo names and paths are never sent. Discord's desktop client must be running."),
-            )
-            .changed()
-            {
-                app.set_discord_rich_presence(enabled);
-            }
-            if !app.discord_rich_presence_configured() {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    tr("Unavailable in this build: CALIBRAW_DISCORD_APPLICATION_ID is not configured."),
-                );
-            }
-        }
     }
 
-    fn show_editing_section(ui: &mut Ui, app: &mut CalibRawApp) {
-        if moduwu_design::toggle_with_help(
-            ui,
-            &mut app.preferences.show_develop_navigation_labels,
-            tr("Show Develop navigation labels"),
-            tr("Shows a short name below each icon in the Develop navigation bars. Turn this off for a quieter, more compact interface."),
-        )
-        .changed()
-        {
-            app.persist_performance_settings();
-        }
-
-        if moduwu_design::toggle_with_help(
-            ui,
-            &mut app.preferences.close_other_cards,
-            tr("Close other cards when opening a card"),
-            tr("Opening an Edit card in the sidebar closes the others. Mask Properties stays as it is."),
-        )
-        .changed()
-        {
-            app.persist_performance_settings();
-        }
-
-        Self::show_develop_card_order(ui, app);
-
-        if moduwu_design::toggle_with_help(
-            ui,
-            &mut app.preferences.image_relative_brush_size,
-            tr("Keep brush size fixed to the image"),
-            tr("When enabled, the brush keeps the same image footprint at every zoom level. When disabled, it keeps the same on-screen footprint."),
-        )
-        .changed()
-        {
-            app.persist_performance_settings();
-        }
-    }
-
-    fn show_performance_section(ui: &mut Ui, app: &mut CalibRawApp) {
+    fn show_preview_quality(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         let previous_quality = app.preview.quality;
         let quality_help = if app.caps().constrained_memory() {
             tr("Controls how many pixels the preview renders compared with the screen pixels it covers: Low 50%, Medium 75%, High 90%, and Max 100%, one rendered pixel per screen pixel. Zoom detail uses the same density. A device with little GPU memory may render fewer pixels than asked.")
@@ -739,8 +423,8 @@ impl Settings {
         };
         moduwu_design::form_combo_with_help(
             ui,
-            tr("Preview quality"),
-            "settings-preview-quality",
+            tr(setting.label),
+            setting.key,
             app.preview.quality.label(),
             160.0,
             quality_help,
@@ -758,103 +442,56 @@ impl Settings {
         if app.preview.quality != previous_quality {
             app.preview_quality_changed();
         }
-        if app.caps().full_resolution_preview() {
-            let mut full_resolution = app.preview.full_resolution.enabled();
-            if moduwu_design::toggle_with_help(
-                ui,
-                &mut full_resolution,
-                tr("Full-resolution preview"),
-                tr("When nothing has changed for a moment, renders the whole photo from the original RAW instead of the reduced preview and shows it scaled to your screen. Editing and zooming stay on the fast preview. Needs extra GPU memory and a few seconds on large photos."),
-            )
-            .changed()
-            {
-                app.preview.full_resolution.set_enabled(full_resolution);
-                app.persist_performance_settings();
-            }
+    }
+
+    fn show_decoded_raw_cache(ui: &mut Ui, app: &mut CalibRawApp) {
+        let mut raw_cache_files = app.develop.decoded_raws.limit();
+        if count_setting(
+            ui,
+            tr("Decoded RAW cache (files)"),
+            &mut raw_cache_files,
+            0..=maximum_raw_cache_limit(),
+            crate::app::default_raw_cache_limit(),
+            tr("Keeps decoded RAW files in memory for faster switching, including the current image. Files beyond the current one are used to prepare the next and previous photos in advance. Set to 0 to disable reuse; the current edit stays loaded."),
+        ) {
+            app.set_raw_cache_limit(raw_cache_files);
         }
+    }
+
+    fn show_thumbnail_workers(ui: &mut Ui, app: &mut CalibRawApp) {
+        let mut automatic_workers = app.library.automatic_thumbnail_workers();
+        let automatic_help = tr_fmt(
+            "Uses {count} concurrent thumbnail jobs on this computer, sized from its processor cores and memory. Turn off to set the number yourself. Changing this restarts the queue.",
+            &[("count", &crate::ui::library::automatic_thumbnail_worker_count())],
+        );
         if moduwu_design::toggle_with_help(
             ui,
-            &mut app.preferences.interactive_preview_fallback,
-            tr("Fall back to lower quality when the GPU is too slow"),
-            tr("When the GPU cannot keep up while a control is dragged, the preview follows the pointer at half resolution and renders the full preview when you let go. Turn it off to keep full quality while dragging, even if the preview lags."),
+            &mut automatic_workers,
+            tr("Automatic thumbnail workers"),
+            &automatic_help,
         )
         .changed()
         {
-            app.persist_performance_settings();
-        }
-        // Only a machine with more than one usable backend has a choice.
-        if let Some(support) =
-            crate::graphics_backend::support().filter(|support| support.available.len() > 1)
-        {
-            Self::show_graphics_backend(ui, app, &support);
+            app.set_automatic_thumbnail_workers(automatic_workers);
         }
 
-        moduwu_design::section_separator(ui);
-        moduwu_design::strong_with_help(
-            ui,
-            tr("Library performance"),
-            tr("Tune memory use and background preview generation. Conservative values are recommended on phones."),
-        );
-        if !app.caps().constrained_memory() {
-            let mut raw_cache_files = app.develop.decoded_raws.limit();
+        if !app.library.automatic_thumbnail_workers() {
+            ui.add_space(moduwu_design::SPACE_SM);
+            let mut thumbnail_workers = app.thumbnail_worker_count();
             if count_setting(
                 ui,
-                tr("Decoded RAW cache (files)"),
-                &mut raw_cache_files,
-                0..=maximum_raw_cache_limit(),
-                crate::app::default_raw_cache_limit(),
-                tr("Keeps decoded RAW files in memory for faster switching, including the current image. Files beyond the current one are used to prepare the next and previous photos in advance. Set to 0 to disable reuse; the current edit stays loaded."),
+                tr("Thumbnail workers"),
+                &mut thumbnail_workers,
+                1..=maximum_thumbnail_worker_count(),
+                crate::ui::library::default_thumbnail_worker_count(),
+                tr("Concurrent thumbnail jobs. More workers can fill the library faster but use more memory, especially for edited RAW files or files without embedded previews. Changing this restarts the queue."),
             ) {
-                app.set_raw_cache_limit(raw_cache_files);
-            }
-
-            ui.add_space(moduwu_design::SPACE_SM);
-            let mut hdd_mode = app.preferences.hdd_mode;
-            if moduwu_design::toggle_with_help(
-                ui,
-                &mut hdd_mode,
-                tr("HDD mode"),
-                tr("Reads one photo file at a time, which is faster for libraries on spinning hard drives. Thumbnail workers still decode in parallel. Leave it off for SSDs and memory cards."),
-            )
-            .changed()
-            {
-                app.set_hdd_mode(hdd_mode);
-            }
-
-            ui.add_space(moduwu_design::SPACE_SM);
-            let mut automatic_workers = app.library.automatic_thumbnail_workers();
-            let automatic_help = tr_fmt(
-                "Uses {count} concurrent thumbnail jobs on this computer, sized from its processor cores and memory. Turn off to set the number yourself. Changing this restarts the queue.",
-                &[("count", &crate::ui::library::automatic_thumbnail_worker_count())],
-            );
-            if moduwu_design::toggle_with_help(
-                ui,
-                &mut automatic_workers,
-                tr("Automatic thumbnail workers"),
-                &automatic_help,
-            )
-            .changed()
-            {
-                app.set_automatic_thumbnail_workers(automatic_workers);
-            }
-
-            if !app.library.automatic_thumbnail_workers() {
-                ui.add_space(moduwu_design::SPACE_SM);
-                let mut thumbnail_workers = app.thumbnail_worker_count();
-                if count_setting(
-                    ui,
-                    tr("Thumbnail workers"),
-                    &mut thumbnail_workers,
-                    1..=maximum_thumbnail_worker_count(),
-                    crate::ui::library::default_thumbnail_worker_count(),
-                    tr("Concurrent thumbnail jobs. More workers can fill the library faster but use more memory, especially for edited RAW files or files without embedded previews. Changing this restarts the queue."),
-                ) {
-                    app.set_thumbnail_worker_count(thumbnail_workers);
-                }
+                app.set_thumbnail_worker_count(thumbnail_workers);
             }
         }
+    }
 
-        moduwu_design::section_separator(ui);
+    fn show_thumbnail_cache(ui: &mut Ui, app: &mut CalibRawApp) {
         moduwu_design::strong_with_help(
             ui,
             tr("Thumbnail cache"),
@@ -919,98 +556,6 @@ impl Settings {
         if support.resolve(choice) != support.active {
             ui.small(tr("Restart CalibRaw to switch the graphics backend."));
         }
-    }
-
-    fn show_adjustment_clipboard_section(ui: &mut Ui, app: &mut CalibRawApp) {
-        Self::description(
-            ui,
-            tr("Choose which categories Library > Copy Adjustments stores for later pasting. The selection is remembered across restarts."),
-        );
-
-        let mut settings = app.preferences.adjustment_copy_settings;
-        let mut changed = false;
-        changed |= moduwu_design::toggle_with_help(
-            ui,
-            &mut settings.adjustments,
-            tr("Adjustments"),
-            tr("Global light, color, white-balance temperature/tint, tone curve, effects (including the effects added on the Adjustments tab), color mixer, and RAW adjustment values."),
-        )
-            .changed();
-        changed |= moduwu_design::toggle_with_help(
-            ui,
-            &mut settings.geometry,
-            tr("Geometry"),
-            tr("Crop, rotation, straighten, perspective, flips, and geometry transforms. Disabled by default."),
-        )
-            .changed();
-        changed |= moduwu_design::toggle_with_help(
-            ui,
-            &mut settings.camera_profile,
-            tr("Camera profile"),
-            tr("The per-image camera/DCP profile selection. Enabled by default."),
-        )
-        .changed();
-        changed |= moduwu_design::toggle_with_help(
-            ui,
-            &mut settings.lut,
-            tr("LUT"),
-            tr("The LUT and its amount. Enabled by default."),
-        )
-        .changed();
-        changed |= moduwu_design::toggle_with_help(
-            ui,
-            &mut settings.camera_match,
-            tr("Camera match"),
-            tr("Whether Camera match is on, and its amount. Each photo is matched to its own embedded preview. Enabled by default."),
-        )
-        .changed();
-        changed |= moduwu_design::toggle_with_help(
-            ui,
-            &mut settings.masks,
-            tr("Normal masks"),
-            tr("Brush, radial-gradient, and linear-gradient mask components, including local adjustments. Mixed groups are split so disabling this never copies their manual components."),
-        )
-            .changed();
-        changed |= moduwu_design::toggle_with_help(
-            ui,
-            &mut settings.ai_masks,
-            tr("AI masks"),
-            tr("Subject, background, sky, object, luminance-range, and color-range components. Source-dependent results are marked for regeneration on the destination image."),
-        )
-            .changed();
-        changed |= moduwu_design::toggle_with_help(
-            ui,
-            &mut settings.lens_correction,
-            tr("Lens correction"),
-            tr("Lens correction enabled state and selected lens profile."),
-        )
-        .changed();
-        if changed {
-            app.set_adjustment_copy_settings(settings);
-        }
-    }
-
-    fn show_new_photos_section(ui: &mut Ui, app: &mut CalibRawApp) {
-        Self::description(
-            ui,
-            tr("Applied when you open a photo that has no saved edits. Photos you have already edited keep their edits."),
-        );
-        if app.presets.is_available() {
-            Self::show_new_photo_preset(ui, app);
-        }
-        let mut camera_match = app.camera_match_enabled();
-        if moduwu_design::toggle_with_help(
-            ui,
-            &mut camera_match,
-            tr("Match new photos to the camera's look"),
-            tr("Adjusts each photo that opens without saved edits to look like the JPEG your camera made. Photos with saved edits are never changed, and the look can be removed from any photo."),
-        )
-        .changed()
-        {
-            app.set_camera_match_new_photos(camera_match);
-        }
-        moduwu_design::section_separator(ui);
-        Self::show_lens_correction(ui, app);
     }
 
     fn show_new_photo_preset(ui: &mut Ui, app: &mut CalibRawApp) {
@@ -1083,25 +628,6 @@ impl Settings {
         }
         app.set_automatic_lens_correction(automatic);
         app.set_missing_lens_profile_prompt(missing_profile_prompt);
-    }
-
-    fn show_export_section(ui: &mut Ui, app: &mut CalibRawApp) {
-        Self::description(
-            ui,
-            tr("Build export file names from the original name, dates, and capture metadata. The selected image format adds its extension automatically."),
-        );
-        export_name_template_controls(ui, app, "settings-export-name-template");
-        // A media library chooses its own destinations.
-        if app.caps().has_folders() {
-            moduwu_design::section_separator(ui);
-            Self::show_export_folder(ui, app);
-        }
-        moduwu_design::section_separator(ui);
-        Self::show_edit_replay_detail(ui, app);
-        if app.edit_in_support() != crate::platform::EditInSupport::Unavailable {
-            moduwu_design::section_separator(ui);
-            Self::show_edit_in(ui, app);
-        }
     }
 
     fn show_edit_replay_detail(ui: &mut Ui, app: &mut CalibRawApp) {
@@ -1261,14 +787,6 @@ impl Settings {
                 .clicked()
         })
         .inner
-    }
-
-    fn show_color_profiles_section(ui: &mut Ui, app: &mut CalibRawApp) {
-        Self::show_raw_color_profiles(ui, app);
-        if app.luts.is_available() || app.luts.failure().is_some() {
-            moduwu_design::section_separator(ui);
-            Self::show_luts(ui, app);
-        }
     }
 
     fn show_raw_color_profiles(ui: &mut Ui, app: &mut CalibRawApp) {
@@ -1469,30 +987,7 @@ impl Settings {
         }
     }
 
-    fn show_ai_section(ui: &mut Ui, app: &mut CalibRawApp) {
-        // A configurable runtime offers GPU AI as a setting; elsewhere it is
-        // experimental and offered only with enough memory.
-        let gpu_toggle = if app.caps().configurable_ai_runtime {
-            Some((
-                tr("Use GPU acceleration when available"),
-                tr("Allows AI masks and AI denoise to use a supported GPU execution provider. A model that does not fit in free GPU memory runs on the CPU, and CPU fallback remains automatic. Turn this off if GPU inference causes driver errors, instability, or incorrect results."),
-            ))
-        } else if app.caps().gpu_ai == crate::platform::GpuAi::Experimental
-            && calibraw_ai::gpu_ai_memory_sufficient()
-        {
-            Some((
-                tr("Use the GPU for AI (experimental)"),
-                tr("Lets AI masks and AI denoise run on the GPU. Experimental: on some devices it is slower than the CPU or fails. A model that does not fit in free memory still runs on the CPU."),
-            ))
-        } else {
-            None
-        };
-        if let Some((label, help)) = gpu_toggle {
-            let mut acceleration = app.ai.gpu_acceleration;
-            if moduwu_design::toggle_with_help(ui, &mut acceleration, label, help).changed() {
-                app.set_ai_gpu_acceleration(acceleration);
-            }
-        }
+    fn show_ai_status(ui: &mut Ui, _app: &mut CalibRawApp) {
         let statuses = calibraw_ai::ai_session_statuses();
         let mut in_use: Vec<String> = statuses.iter().map(|status| status.label()).collect();
         in_use.sort_unstable();
@@ -1506,16 +1001,6 @@ impl Settings {
             } else {
                 ui.small(text);
             }
-        }
-
-        moduwu_design::section_separator(ui);
-        subject_mask_quality_control(ui, app, "settings-subject-mask-quality");
-        people_mask_quality_control(ui, app, "settings-people-mask-quality");
-        scene_depth_quality_control(ui, app, "settings-scene-depth-quality");
-
-        if app.caps().configurable_ai_runtime {
-            moduwu_design::section_separator(ui);
-            Self::show_onnx_runtime(ui, app);
         }
     }
 
@@ -1630,6 +1115,23 @@ impl Settings {
         }
     }
 
+    fn show_automatic_updates(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
+        let mut auto_check = app.preferences.auto_check_updates;
+        let permission_denied = app.version_check_permission_denied();
+        ui.add_enabled_ui(!permission_denied, |ui| {
+            if moduwu_design::toggle_with_help(
+                ui,
+                &mut auto_check,
+                tr(setting.label),
+                tr(setting.description),
+            )
+            .changed()
+            {
+                app.set_auto_check_updates(auto_check);
+            }
+        });
+    }
+
     fn show_updates_section(ui: &mut Ui, app: &mut CalibRawApp) {
         ui.strong(format!("CalibRaw {}", env!("CARGO_PKG_VERSION")));
         if !GITHUB_UPDATE_CHECKS_AVAILABLE {
@@ -1641,20 +1143,7 @@ impl Settings {
         }
 
         moduwu_design::section_separator(ui);
-        let mut auto_check = app.preferences.auto_check_updates;
         let permission_denied = app.version_check_permission_denied();
-        ui.add_enabled_ui(!permission_denied, |ui| {
-            if moduwu_design::toggle_with_help(
-                ui,
-                &mut auto_check,
-                tr("Automatically check for updates via GitHub"),
-                tr("Requires GitHub version-check permission. When enabled, CalibRaw checks once at startup. The connection exposes its public IP address and sends CalibRaw/<version> as its User-Agent; CalibRaw sends no photos, paths, account identifier, or analytics/telemetry."),
-            )
-            .changed()
-            {
-                app.set_auto_check_updates(auto_check);
-            }
-        });
         if permission_denied {
             ui.small(
                 tr("Automatic and manual GitHub checks are disabled. Use ‘Review privacy & permission’ to explicitly change this choice."),
@@ -1708,14 +1197,16 @@ impl Settings {
         ui.small(status);
     }
 
-    fn show_about_section(ui: &mut Ui, app: &mut CalibRawApp) {
-        ui.strong(format!("CalibRaw {}", env!("CARGO_PKG_VERSION")));
+    fn show_usage(ui: &mut Ui, app: &mut CalibRawApp) {
         moduwu_design::property_row(ui, tr("Total app use"), |ui| {
             ui.label(crate::app::format_usage_duration(app.app_usage_duration()));
         });
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs(1));
+    }
 
+    fn show_about_section(ui: &mut Ui, app: &mut CalibRawApp) {
+        ui.strong(format!("CalibRaw {}", env!("CARGO_PKG_VERSION")));
         moduwu_design::section_separator(ui);
         moduwu_design::strong_with_help(
             ui,

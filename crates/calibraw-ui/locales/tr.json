@@ -2237,5 +2237,14 @@
   "Draw line": "Çizgi çiz",
   "Guided": "Kılavuzlu",
   "New preset in this group": "Bu grupta yeni hazır ayar",
-  "Preset group": "Hazır ayar grubu"
+  "Preset group": "Hazır ayar grubu",
+  "Add folder": "Klasör ekle",
+  "Choose a folder to browse its photos.": "Fotoğraflarına göz atmak için bir klasör seçin.",
+  "Import photos to start editing.": "Düzenlemeye başlamak için fotoğrafları içe aktarın.",
+  "Import": "İçe aktar",
+  "Appearance": "Görünüm",
+  "Color & lens": "Renk ve objektif",
+  "Preview & performance": "Önizleme ve performans",
+  "Search settings…": "Ayarlarda ara…",
+  "No matching settings": "Eşleşen ayar yok"
 }

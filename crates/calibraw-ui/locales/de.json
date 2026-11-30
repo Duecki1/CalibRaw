@@ -2237,5 +2237,14 @@
   "Draw line": "Linie ziehen",
   "Guided": "Geführt",
   "New preset in this group": "Neue Vorgabe in dieser Gruppe",
-  "Preset group": "Vorgabengruppe"
+  "Preset group": "Vorgabengruppe",
+  "Add folder": "Ordner hinzufügen",
+  "Choose a folder to browse its photos.": "Wähle einen Ordner, um seine Fotos zu durchsuchen.",
+  "Import photos to start editing.": "Importiere Fotos, um mit der Bearbeitung zu beginnen.",
+  "Import": "Importieren",
+  "Appearance": "Erscheinungsbild",
+  "Color & lens": "Farbe und Objektiv",
+  "Preview & performance": "Vorschau und Leistung",
+  "Search settings…": "Einstellungen durchsuchen…",
+  "No matching settings": "Keine passenden Einstellungen"
 }

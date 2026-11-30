@@ -2237,5 +2237,14 @@
   "Draw line": "Провести лінію",
   "Guided": "За напрямними",
   "New preset in this group": "Новий пресет у цій групі",
-  "Preset group": "Група пресетів"
+  "Preset group": "Група пресетів",
+  "Add folder": "Додати теку",
+  "Choose a folder to browse its photos.": "Виберіть теку, щоб переглянути її фотографії.",
+  "Import photos to start editing.": "Імпортуйте фотографії, щоб почати редагування.",
+  "Import": "Імпортувати",
+  "Appearance": "Вигляд",
+  "Color & lens": "Колір і об’єктив",
+  "Preview & performance": "Перегляд і продуктивність",
+  "Search settings…": "Пошук у налаштуваннях…",
+  "No matching settings": "Відповідних налаштувань немає"
 }

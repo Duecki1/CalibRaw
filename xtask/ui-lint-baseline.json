@@ -11,30 +11,6 @@
       "function": "show_additional_selection",
       "code": "moduwu_design::content_card(ui, |ui| {",
       "reason": "Inside the Copy adjustments and Create preset dialogs: the card groups the dialog's other checkboxes, and dialogs keep cards."
-    },
-    {
-      "rule": "panel-section",
-      "function": "show_folder_sidebar",
-      "code": "moduwu_design::card_header(ui, |ui| {",
-      "reason": "Library folder sidebar; its redesign is UI rework Part 8, after the separate Library review."
-    },
-    {
-      "rule": "panel-section",
-      "function": "show_folder_sidebar",
-      "code": "moduwu_design::content_card(ui, |ui| {",
-      "reason": "Library folder sidebar; its redesign is UI rework Part 8, after the separate Library review."
-    },
-    {
-      "rule": "panel-section",
-      "function": "show",
-      "code": "moduwu_design::card_header(ui, show_header);",
-      "reason": "Library grid header; its redesign is UI rework Part 8, after the separate Library review."
-    },
-    {
-      "rule": "panel-section",
-      "function": "section",
-      "code": "moduwu_design::content_card(ui, |ui| {",
-      "reason": "Settings page sections; the Settings redesign is UI rework Part 9, after the separate Settings review."
     }
   ]
 }

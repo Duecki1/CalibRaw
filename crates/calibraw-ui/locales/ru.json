@@ -2237,5 +2237,14 @@
   "Draw line": "Провести линию",
   "Guided": "По направляющим",
   "New preset in this group": "Новый пресет в этой группе",
-  "Preset group": "Группа пресетов"
+  "Preset group": "Группа пресетов",
+  "Add folder": "Добавить папку",
+  "Choose a folder to browse its photos.": "Выберите папку для просмотра фотографий.",
+  "Import photos to start editing.": "Импортируйте фотографии, чтобы начать редактирование.",
+  "Import": "Импортировать",
+  "Appearance": "Внешний вид",
+  "Color & lens": "Цвет и объектив",
+  "Preview & performance": "Просмотр и производительность",
+  "Search settings…": "Поиск по настройкам…",
+  "No matching settings": "Подходящих настроек нет"
 }

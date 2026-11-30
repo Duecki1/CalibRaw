@@ -259,10 +259,10 @@ fn view_choice<T: PartialEq + Copy>(
 
 /// The header's View menu, where it has room for one.
 pub(super) fn view_popup(ui: &mut Ui, view: &mut LibraryView, width: f32) {
-    let label = format!("{} {}", tr("View"), regular::CARET_DOWN);
+    let label = format!("{} {}", tr("Size"), regular::CARET_DOWN);
     let response = moduwu_design::toolbar_button(ui, label, width);
     moduwu_design::dropdown_menu(&response, |ui| {
-        moduwu_design::menu_title_with_close(ui, tr("View"));
+        moduwu_design::menu_title_with_close(ui, tr("Size"));
         view_menu_items(ui, view);
     });
 }

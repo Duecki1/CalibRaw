@@ -2237,5 +2237,14 @@
   "Draw line": "Trasează linia",
   "Guided": "Ghidat",
   "New preset in this group": "Presetare nouă în acest grup",
-  "Preset group": "Grup de presetări"
+  "Preset group": "Grup de presetări",
+  "Add folder": "Adaugă dosar",
+  "Choose a folder to browse its photos.": "Alege un dosar pentru a-i răsfoi fotografiile.",
+  "Import photos to start editing.": "Importă fotografii pentru a începe editarea.",
+  "Import": "Importă",
+  "Appearance": "Aspect",
+  "Color & lens": "Culoare și obiectiv",
+  "Preview & performance": "Previzualizare și performanță",
+  "Search settings…": "Caută în setări…",
+  "No matching settings": "Nicio setare nu corespunde"
 }

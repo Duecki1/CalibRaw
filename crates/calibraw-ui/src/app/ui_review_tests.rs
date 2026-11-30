@@ -9,7 +9,8 @@
 //! CALIBRAW_UI_REVIEW_FILTER optionally selects comma-separated substrings of
 //! `theme/size/state.png`, e.g. `obsidian-blue/desktop-1280x800/presets-populated`.
 //! The `-compact` theme is Plain Grey Dark at compact density, captured in the
-//! desktop sizes only; `-de` themes show the German translation. Desktop sizes
+//! desktop sizes only; `-de` shows German and `-ja` shows the Library and
+//! Settings in Japanese. Desktop sizes
 //! run with desktop capabilities (`portrait-480x800` is a narrow desktop
 //! window); `phone-*` sizes run with Android's, at the density a phone starts
 //! with. With no filter, every combination of [`THEMES`], [`SIZES`] and
@@ -52,7 +53,7 @@ const fn theme(design: UiDesign, name: &'static str) -> Theme {
     }
 }
 
-const THEMES: [Theme; 8] = [
+const THEMES: [Theme; 9] = [
     theme(UiDesign::ObsidianBlue, "obsidian-blue"),
     theme(UiDesign::ObsidianRed, "obsidian-red"),
     theme(UiDesign::PlainGreyDark, "plain-grey-dark"),
@@ -66,6 +67,10 @@ const THEMES: [Theme; 8] = [
     Theme {
         language: LanguageChoice::German,
         ..theme(UiDesign::ObsidianBlue, "obsidian-blue-de")
+    },
+    Theme {
+        language: LanguageChoice::Japanese,
+        ..theme(UiDesign::ObsidianBlue, "obsidian-blue-ja")
     },
 ];
 
@@ -112,6 +117,10 @@ enum Setup {
     /// A folder of generated photos open in the library, with the filmstrip
     /// open on one of them. Folders are a desktop library feature.
     PopulatedLibrary,
+    /// A populated phone grid in selection mode.
+    LibrarySelecting,
+    SettingsPage(SettingsPage),
+    SettingsSearch,
     /// Phones: the top bar's ⋯ menu tapped open.
     PortraitMenu,
     /// Phones: Compare tapped on, showing the original.
@@ -146,7 +155,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 22] = [
+const CASES: [Case; 34] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -159,6 +168,78 @@ const CASES: [Case; 22] = [
     case("inpainting", AppTab::Develop, SidebarTab::Inpainting),
     case("info", AppTab::Develop, SidebarTab::Info),
     case("settings", AppTab::Settings, SidebarTab::Adjustments),
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::General),
+        ..case(
+            "settings-general",
+            AppTab::Settings,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::Appearance),
+        ..case(
+            "settings-appearance",
+            AppTab::Settings,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::Library),
+        ..case(
+            "settings-library",
+            AppTab::Settings,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::Editing),
+        ..case(
+            "settings-editing",
+            AppTab::Settings,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::ColorLens),
+        ..case(
+            "settings-color-lens",
+            AppTab::Settings,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::Export),
+        ..case("settings-export", AppTab::Settings, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::Performance),
+        ..case(
+            "settings-performance",
+            AppTab::Settings,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::Ai),
+        ..case("settings-ai", AppTab::Settings, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::Keyboard),
+        ..case(
+            "settings-keyboard",
+            AppTab::Settings,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::About),
+        ..case("settings-about", AppTab::Settings, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::SettingsSearch,
+        ..case("settings-search", AppTab::Settings, SidebarTab::Adjustments)
+    },
     case("library", AppTab::Library, SidebarTab::Adjustments),
     Case {
         setup: Setup::PresetCreate,
@@ -209,6 +290,14 @@ const CASES: [Case; 22] = [
         )
     },
     Case {
+        setup: Setup::LibrarySelecting,
+        ..case(
+            "library-selecting",
+            AppTab::Library,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
         document: Document::LandscapeEdited,
         setup: Setup::PopulatedLibrary,
         ..case("filmstrip", AppTab::Develop, SidebarTab::Adjustments)
@@ -226,9 +315,15 @@ const CASES: [Case; 22] = [
 ];
 
 impl Case {
-    fn applies(&self, caps: PlatformCaps) -> bool {
+    fn applies(&self, theme: &Theme, caps: PlatformCaps) -> bool {
+        if theme.language == LanguageChoice::Japanese && self.tab == AppTab::Develop {
+            return false;
+        }
         match self.setup {
-            Setup::PopulatedLibrary => caps.has_folders(),
+            Setup::PopulatedLibrary => self.tab == AppTab::Library || caps.has_folders(),
+            Setup::LibrarySelecting => caps.has_media_library(),
+            Setup::SettingsPage(SettingsPage::Keyboard) => caps.is_desktop(),
+            Setup::SettingsPage(_) | Setup::SettingsSearch => true,
             Setup::PortraitMenu
             | Setup::CompareOn
             | Setup::MaskPicker
@@ -341,7 +436,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
             if !captured(theme, caps) {
                 continue;
             }
-            for case in CASES.iter().filter(|case| case.applies(caps)) {
+            for case in CASES.iter().filter(|case| case.applies(theme, caps)) {
                 let name = format!("{}/{size}/{}.png", theme.name, case.name);
                 if selected(&name) {
                     filenames.push(name);
@@ -463,12 +558,13 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 ..PerformanceSettings::default_for(caps)
             };
             crate::performance_settings::save(Some(&settings_path), settings.clone()).unwrap();
+            let platform = crate::platform::fake::FakePlatform::new(caps);
             // Same constructor as empty(), with an explicit isolated settings path.
             let mut app = CalibRawApp::from_performance_settings(
                 &context,
                 Some(settings_path.clone()),
                 settings,
-                crate::platform::fake::FakePlatform::new(caps),
+                Arc::clone(&platform) as Arc<dyn crate::platform::Platform>,
             );
             app.inpaint.tool = InpaintTool::Clone;
             let mut renderer = Renderer::new(
@@ -479,7 +575,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
             let mut open: Option<(Document, egui::TextureId)> = None;
             let mut frame = eframe::Frame::_new_kittest();
             let mut frame_number = 0;
-            for case in CASES.iter().filter(|case| case.applies(caps)) {
+            for case in CASES.iter().filter(|case| case.applies(theme, caps)) {
                 let name = format!("{prefix}{}.png", case.name);
                 if !selected(&name) {
                     continue;
@@ -499,6 +595,15 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 let image_id = open.map(|(_, image_id)| image_id).unwrap();
                 app.ui.active_tab = case.tab;
+                app.ui.settings_page = match case.setup {
+                    Setup::SettingsPage(page) => Some(page),
+                    _ => None,
+                };
+                app.ui.settings_search.clear();
+                if case.setup == Setup::SettingsSearch {
+                    app.ui.settings_search.push_str("thumbnail");
+                }
+
                 // Docked Develop shows Info in a popover from the top bar.
                 let docked = crate::ui::layout::DevelopArrangement::of(
                     caps,
@@ -552,7 +657,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         editor.name = "Evening light".to_owned();
                         editor.group = "Landscape".to_owned();
                     }
-                    Setup::PopulatedLibrary => {
+                    Setup::PopulatedLibrary | Setup::LibrarySelecting => {
                         app.develop.current_path = Some(library_photos[OPEN_LIBRARY_PHOTO].clone());
                         app.develop_ui.filmstrip_open = case.tab == AppTab::Develop;
                         let mut run_frame = |app: &mut CalibRawApp| {
@@ -575,13 +680,35 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 renderer.free_texture(&id);
                             }
                         };
-                        open_library(
-                            &mut app,
-                            &context,
-                            &library_folder,
-                            library_photos.len(),
-                            &mut run_frame,
-                        );
+                        if caps.has_media_library() {
+                            use crate::platform::{LibraryDocument, ListedSidecar};
+                            *platform.library_documents.lock().unwrap() = library_photos
+                                .iter()
+                                .enumerate()
+                                .map(|(index, path)| {
+                                    let name = path.file_name().unwrap().to_string_lossy();
+                                    LibraryDocument {
+                                        uri: format!("file://{}", path.display()),
+                                        display_name: name.to_string(),
+                                        display_path: name.to_string(),
+                                        bytes: path.metadata().unwrap().len(),
+                                        modified_seconds: 1_000_000 + index as u64,
+                                        sidecar: ListedSidecar::Absent,
+                                        xmp_sidecars: None,
+                                        subfolder: String::new(),
+                                    }
+                                })
+                                .collect();
+                            if app.library.filmstrip_entry_indices().len() != library_photos.len() {
+                                app.library.refresh(&context);
+                            }
+                        } else if app.library.folder() != Some(library_folder.as_path()) {
+                            app.library.open_folder(library_folder.clone(), &context);
+                        }
+                        wait_for_library(&mut app, library_photos.len(), &mut run_frame);
+                        if case.setup == Setup::LibrarySelecting {
+                            app.library.begin_selection();
+                        }
                     }
                     Setup::MaskBrush => {
                         let (mask, component) = app
@@ -602,6 +729,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     }
                     Setup::CompareOn => app.toggle_original_preview(),
                     Setup::None
+                    | Setup::SettingsPage(_)
+                    | Setup::SettingsSearch
                     | Setup::PresetsEmpty
                     | Setup::PortraitMenu
                     | Setup::MasksDocked
@@ -814,19 +943,13 @@ fn take_document_pipeline(app: &mut CalibRawApp) -> RawGpuPipeline {
         .into_gpu()
 }
 
-/// Opens `folder` in the library and runs frames until its `count` photos are
-/// listed with their thumbnails, so the capture does not depend on timing.
-/// The frames draw the case's tab, which requests the thumbnails it shows.
-fn open_library(
+/// Runs frames until the listed photos have their previews, so a capture
+/// does not depend on how long scans and preview extraction take.
+fn wait_for_library(
     app: &mut CalibRawApp,
-    context: &egui::Context,
-    folder: &Path,
     count: usize,
     run_frame: &mut impl FnMut(&mut CalibRawApp),
 ) {
-    if app.library.folder() != Some(folder) {
-        app.library.open_folder(folder.to_path_buf(), context);
-    }
     let started = Instant::now();
     let loaded = |app: &CalibRawApp| {
         let entries = app.library.filmstrip_entry_indices();

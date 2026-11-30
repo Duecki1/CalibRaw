@@ -282,8 +282,8 @@ and compare the JSON.
 
 ### Part 8: Settings screen
 
-Redesign and new feature. Needs your choice of layout before it is built.
-Medium to large.
+Redesign and new feature. Option A was chosen on 2026-11-30 and implemented
+in Part 9 of [the UI rework plan](UI_REWORK_PLAN.md#part-9-settings).
 
 | Layout | Description |
 |---|---|
@@ -379,9 +379,8 @@ Recommended split:
 
 ## 7. Open decisions
 
-1. Settings layout: A, B or C (Part 8).
-2. Runtime keys on masks and components in the core model (Part 2, step 5).
+1. Runtime keys on masks and components in the core model (Part 2, step 5).
    Recommended; the alternative keeps index-based IDs for list rows.
-3. The release split of section 5.
-4. Which regressions you have seen, so each gets a root cause and a part.
-5. Which further features belong in 1.5.0.
+2. The release split of section 5.
+3. Which regressions you have seen, so each gets a root cause and a part.
+4. Which further features belong in 1.5.0.

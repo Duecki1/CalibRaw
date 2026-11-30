@@ -2237,5 +2237,14 @@
   "Draw line": "Tracer une ligne",
   "Guided": "Guidé",
   "New preset in this group": "Nouveau préréglage dans ce groupe",
-  "Preset group": "Groupe de préréglages"
+  "Preset group": "Groupe de préréglages",
+  "Add folder": "Ajouter un dossier",
+  "Choose a folder to browse its photos.": "Choisissez un dossier pour parcourir ses photos.",
+  "Import photos to start editing.": "Importez des photos pour commencer à les retoucher.",
+  "Import": "Importer",
+  "Appearance": "Apparence",
+  "Color & lens": "Couleur et objectif",
+  "Preview & performance": "Aperçu et performances",
+  "Search settings…": "Rechercher dans les paramètres…",
+  "No matching settings": "Aucun paramètre correspondant"
 }

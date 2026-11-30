@@ -530,11 +530,16 @@ pub(super) fn thumbnail_check_circle(
     thumbnail_rect: egui::Rect,
     selected: bool,
 ) -> egui::Response {
+    let edge = if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
+        48.0
+    } else {
+        CHECK_HIT_EDGE
+    };
     let hit_rect = egui::Rect::from_min_size(
         thumbnail_rect.min,
         egui::vec2(
-            CHECK_HIT_EDGE.min(thumbnail_rect.width()),
-            CHECK_HIT_EDGE.min(thumbnail_rect.height()),
+            edge.min(thumbnail_rect.width()),
+            edge.min(thumbnail_rect.height()),
         ),
     );
     let response = ui

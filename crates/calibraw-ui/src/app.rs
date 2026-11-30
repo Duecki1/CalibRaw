@@ -32,7 +32,6 @@ use calibraw_ai::models::remove::{
     spawn_remove, spawn_retouch, RemoveEvent, RemoveRequest, RetouchRequest,
 };
 use eframe::{egui, wgpu};
-use moduwu_design::slider_scroll_locked;
 use moduwu_design::ScreenLayout;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -190,6 +189,25 @@ impl CalibRawApp {
         }
     }
 
+    /// A category list is a separate screen on phones and narrow windows.
+    pub(crate) fn back_from_settings(&mut self, separate_categories: bool) {
+        if self.luts.pending_remove.take().is_some()
+            || self.luts.rename.take().is_some()
+            || self.ui.settings_dialog.take().is_some()
+        {
+            return;
+        }
+        if !self.ui.settings_search.trim().is_empty() {
+            self.ui.settings_search.clear();
+            return;
+        }
+        if separate_categories && self.ui.settings_page.take().is_some() {
+            self.ui.shortcut_recording = None;
+            return;
+        }
+        self.toggle_settings();
+    }
+
     pub(crate) fn activate_tab(&mut self, tab: AppTab) {
         if self.ui.active_tab == tab {
             return;
@@ -211,6 +229,10 @@ impl CalibRawApp {
         }
         if tab == AppTab::Settings {
             self.ui.tab_before_settings = self.ui.active_tab;
+            self.ui.settings_search.clear();
+            if self.caps().is_mobile() {
+                self.ui.settings_page = None;
+            }
             self.ui.thumbnail_cache_size = None;
             self.ui.thumbnail_cache_size_receiver = None;
         }

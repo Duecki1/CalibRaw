@@ -2237,5 +2237,14 @@
   "Draw line": "रेखा खींचें",
   "Guided": "निर्देशित",
   "New preset in this group": "इस समूह में नया प्रीसेट",
-  "Preset group": "प्रीसेट समूह"
+  "Preset group": "प्रीसेट समूह",
+  "Add folder": "फ़ोल्डर जोड़ें",
+  "Choose a folder to browse its photos.": "उसकी फ़ोटो देखने के लिए कोई फ़ोल्डर चुनें।",
+  "Import photos to start editing.": "संपादन शुरू करने के लिए फ़ोटो आयात करें।",
+  "Import": "आयात करें",
+  "Appearance": "दिखावट",
+  "Color & lens": "रंग और लेंस",
+  "Preview & performance": "पूर्वावलोकन और प्रदर्शन",
+  "Search settings…": "सेटिंग खोजें…",
+  "No matching settings": "कोई मेल खाती सेटिंग नहीं"
 }

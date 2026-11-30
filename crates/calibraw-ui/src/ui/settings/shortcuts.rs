@@ -204,12 +204,12 @@ impl Settings {
 
     /// Takes the key press the recording shortcut waits for. Call it before
     /// any control of the page is drawn, so none sees the press. Escape
-    /// cancels, and so does folding the Keyboard shortcuts section.
-    pub(super) fn take_recorded_key(ui: &mut Ui, app: &mut CalibRawApp) {
+    /// cancels, as does leaving the shortcut editor.
+    pub(super) fn take_recorded_key(ui: &mut Ui, app: &mut CalibRawApp, keyboard_visible: bool) {
         let Some(recording) = app.ui.shortcut_recording else {
             return;
         };
-        if app.ui.settings_section != Some(crate::app::SettingsSection::KeyboardShortcuts) {
+        if !keyboard_visible {
             app.cancel_shortcut_recording();
             return;
         }

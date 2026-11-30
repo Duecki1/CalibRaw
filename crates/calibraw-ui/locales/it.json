@@ -2237,5 +2237,14 @@
   "Draw line": "Traccia linea",
   "Guided": "Guidata",
   "New preset in this group": "Nuovo predefinito in questo gruppo",
-  "Preset group": "Gruppo di predefiniti"
+  "Preset group": "Gruppo di predefiniti",
+  "Add folder": "Aggiungi cartella",
+  "Choose a folder to browse its photos.": "Scegli una cartella per sfogliare le sue foto.",
+  "Import photos to start editing.": "Importa foto per iniziare a modificarle.",
+  "Import": "Importa",
+  "Appearance": "Aspetto",
+  "Color & lens": "Colore e obiettivo",
+  "Preview & performance": "Anteprima e prestazioni",
+  "Search settings…": "Cerca nelle impostazioni…",
+  "No matching settings": "Nessuna impostazione corrispondente"
 }

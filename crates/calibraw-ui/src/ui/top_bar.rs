@@ -794,78 +794,13 @@ impl TopBar {
                 {
                     app.activate_tab(tab);
                 }
-                let library_search_separator = ui.separator();
+                let divider = ui.separator();
                 ui.ctx().data_mut(|data| {
                     data.insert_temp(
                         egui::Id::new(LIBRARY_SIDEBAR_ALIGNMENT_ID),
-                        library_search_separator.rect.center().x,
+                        divider.rect.center().x,
                     );
                 });
-                if app.ui.active_tab == AppTab::Library {
-                    let search_width = if compact { 142.0 } else { 210.0 };
-                    let focus_search = app.app_shortcuts_allowed(ui.ctx())
-                        && ui.input(|input| {
-                            app.preferences
-                                .shortcuts
-                                .pressed(input, crate::app::ShortcutAction::SearchFilenames)
-                        });
-                    let search_help = match app
-                        .preferences
-                        .shortcuts
-                        .label(crate::app::ShortcutAction::SearchFilenames)
-                    {
-                        Some(shortcut) => tr_fmt(
-                            "Filter by filename. Separate names with commas and press Enter to select every match ({shortcut}).",
-                            &[("shortcut", &shortcut)],
-                        ),
-                        None => tr("Filter by filename. Separate names with commas and press Enter to select every match.").to_owned(),
-                    };
-                    let search_response = ui
-                        .add_sized(
-                            [search_width, moduwu_design::Metrics::of(ui.ctx()).control_height],
-                            moduwu_design::singleline_text_edit(app.library.search_query_mut()).hint_text(
-                                format!(
-                                    "{} {}",
-                                    egui_phosphor::regular::MAGNIFYING_GLASS,
-                                    tr("Search filenames…"),
-                                ),
-                            ),
-                        )
-                        .on_hover_text(search_help);
-                    if focus_search {
-                        search_response.request_focus();
-                    }
-                    let select_matches = search_response.has_focus()
-                        && ui.input_mut(|input| {
-                            input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
-                        });
-                    let clear_search = search_response.has_focus()
-                        && ui.input_mut(|input| {
-                            input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-                        });
-                    if select_matches {
-                        app.library.select_search_matches();
-                    }
-                    if clear_search {
-                        app.library.clear_search();
-                        search_response.surrender_focus();
-                    }
-
-                    let open = if compact {
-                        moduwu_design::ghost_icon_button(
-                            ui,
-                            egui_phosphor::regular::FOLDER_OPEN,
-                            moduwu_design::toolbar_icon_size(),
-                            tr("Open photo folder"),
-                        )
-                    } else {
-                        moduwu_design::toolbar_button(ui, tr("Open Folder…"), 108.0)
-                            .on_hover_text(tr("Open photo folder"))
-                    };
-                    if open.clicked() {
-                        app.open_library_folder_dialog();
-                    }
-                }
 
                 if app.ui.active_tab == AppTab::Develop {
                     Self::show_photo_title(ui, app);

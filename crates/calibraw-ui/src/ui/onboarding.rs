@@ -1,4 +1,5 @@
 use crate::app::{CalibRawApp, ErrorKind, OnboardingStep, PreviewQuality};
+use crate::ui::settings::Settings;
 use eframe::egui;
 
 use crate::i18n::{tr, tr_fmt};
@@ -64,9 +65,9 @@ fn show_step_body(
         OnboardingStep::Appearance => show_appearance(ui, app),
         OnboardingStep::Preview => show_preview(ui, app),
         OnboardingStep::AiQuality => show_ai_quality(ui, app),
-        OnboardingStep::CopyPaste => show_copy_paste(ui, app),
-        OnboardingStep::CameraMatch => show_camera_match(ui, app),
-        OnboardingStep::ExportNames => show_export_names(ui, app),
+        OnboardingStep::CopyPaste | OnboardingStep::CameraMatch | OnboardingStep::ExportNames => {
+            Settings::show_setup_options(ui, app, step);
+        }
         OnboardingStep::CameraProfiles => show_camera_profiles(ui, app),
         OnboardingStep::Discord => show_discord(ui, app),
     }
@@ -85,50 +86,12 @@ fn show_header(ui: &mut egui::Ui, steps: &[OnboardingStep], step: OnboardingStep
 }
 
 fn show_appearance(ui: &mut egui::Ui, app: &mut CalibRawApp) {
-    // Asked first so the remaining setup steps already speak the chosen language.
-    crate::ui::settings::language_control(ui, app, "onboarding-language");
-
+    Settings::show_setup_options(ui, app, OnboardingStep::Appearance);
     ui.add_space(moduwu_design::SPACE_SM);
-    let mut design = app.preferences.ui_design;
-    moduwu_design::form_combo_with_help(
-        ui,
-        tr("Design"),
-        "onboarding-ui-design",
-        design.label(),
-        220.0,
-        design.description(),
-        |ui| {
-            for option in crate::appearance::UiDesign::ALL {
-                ui.selectable_value(&mut design, option, option.label())
-                    .on_hover_text(option.description());
-            }
-        },
-    );
-    if design != app.preferences.ui_design {
-        app.set_ui_design(design);
-    }
-
-    ui.add_space(moduwu_design::SPACE_SM);
-    let mut backdrop = app.preferences.preview_backdrop;
-    moduwu_design::form_combo_with_help(
-        ui,
-        tr("Preview background"),
-        "onboarding-preview-backdrop",
-        backdrop.label(),
-        220.0,
-        tr("Sets the canvas color around the photo. Match photo derives a quiet color from each image."),
-        |ui| {
-            for option in crate::appearance::PreviewBackdrop::ALL {
-                ui.selectable_value(&mut backdrop, option, option.label());
-            }
-        },
-    );
-    if backdrop != app.preferences.preview_backdrop {
-        app.set_preview_backdrop(backdrop);
-    }
-
-    ui.add_space(moduwu_design::SPACE_SM);
-    let sample_color = backdrop.color(app.ui.adaptive_preview_backdrop);
+    let sample_color = app
+        .preferences
+        .preview_backdrop
+        .color(app.ui.adaptive_preview_backdrop);
     let (sample, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width().max(1.0), 38.0),
         egui::Sense::hover(),
@@ -143,36 +106,9 @@ fn show_appearance(ui: &mut egui::Ui, app: &mut CalibRawApp) {
 }
 
 fn show_preview(ui: &mut egui::Ui, app: &mut CalibRawApp) {
+    Settings::show_setup_options(ui, app, OnboardingStep::Preview);
     let constrained = app.caps().constrained_memory();
-    let mut quality = app.preview.quality;
-    let help = if constrained {
-        tr("Higher quality renders more preview pixels and uses more GPU memory. Max matches your screen pixel for pixel.")
-    } else {
-        tr("Higher quality renders more preview pixels and uses more GPU memory. Max renders 150% of your screen pixels and averages them down, for the sharpest preview.")
-    };
-    moduwu_design::form_combo_with_help(
-        ui,
-        tr("Preview quality"),
-        "onboarding-preview-quality",
-        quality.label(),
-        180.0,
-        help,
-        |ui| {
-            for option in [
-                PreviewQuality::Low,
-                PreviewQuality::Medium,
-                PreviewQuality::High,
-                PreviewQuality::Max,
-            ] {
-                ui.selectable_value(&mut quality, option, option.label());
-            }
-        },
-    );
-    if quality != app.preview.quality {
-        app.preview.quality = quality;
-        app.preview_quality_changed();
-    }
-
+    let quality = app.preview.quality;
     ui.add_space(moduwu_design::SPACE_SM);
     ui.small(if constrained {
         match quality {
@@ -192,93 +128,9 @@ fn show_preview(ui: &mut egui::Ui, app: &mut CalibRawApp) {
 }
 
 fn show_ai_quality(ui: &mut egui::Ui, app: &mut CalibRawApp) {
-    crate::ui::settings::subject_mask_quality_control(ui, app, "onboarding-subject-mask-quality");
-    crate::ui::settings::people_mask_quality_control(ui, app, "onboarding-people-mask-quality");
-    crate::ui::settings::scene_depth_quality_control(ui, app, "onboarding-scene-depth-quality");
+    Settings::show_setup_options(ui, app, OnboardingStep::AiQuality);
     ui.add_space(moduwu_design::SPACE_SM);
     ui.small(crate::ui::settings::subject_mask_quality_descriptions());
-}
-
-fn show_copy_paste(ui: &mut egui::Ui, app: &mut CalibRawApp) {
-    let mut settings = app.preferences.adjustment_copy_settings;
-    let mut changed = false;
-    changed |= moduwu_design::toggle_with_help(
-        ui,
-        &mut settings.adjustments,
-        tr("Adjustments"),
-        tr("Exposure, color, tone, detail, effects, and other Develop adjustments."),
-    )
-    .changed();
-    changed |= moduwu_design::toggle_with_help(
-        ui,
-        &mut settings.geometry,
-        tr("Crop & geometry"),
-        tr("Crop, rotation, transforms, and flips."),
-    )
-    .changed();
-    changed |= moduwu_design::toggle_with_help(
-        ui,
-        &mut settings.camera_profile,
-        tr("Camera profile"),
-        tr("The selected camera profile, when it is available for the destination image."),
-    )
-    .changed();
-    changed |= moduwu_design::toggle_with_help(
-        ui,
-        &mut settings.lut,
-        tr("LUT"),
-        tr("The LUT and its amount."),
-    )
-    .changed();
-    changed |= moduwu_design::toggle_with_help(
-        ui,
-        &mut settings.camera_match,
-        tr("Camera match"),
-        tr("Whether Camera match is on, and its amount. Each photo is matched to its own embedded preview."),
-    )
-    .changed();
-    changed |= moduwu_design::toggle_with_help(
-        ui,
-        &mut settings.masks,
-        tr("Manual masks"),
-        tr("Brush, linear, radial, and fullscreen mask components with their local edits."),
-    )
-    .changed();
-    changed |= moduwu_design::toggle_with_help(
-        ui,
-        &mut settings.ai_masks,
-        tr("Content-aware masks"),
-        tr("Subject, background, sky, object, luminance-range, and color-range components. They are regenerated for the destination image when needed."),
-    )
-    .changed();
-    changed |= moduwu_design::toggle_with_help(
-        ui,
-        &mut settings.lens_correction,
-        tr("Lens correction"),
-        tr("The enabled state and selected lens profile."),
-    )
-    .changed();
-    if changed {
-        app.set_adjustment_copy_settings(settings);
-    }
-}
-
-fn show_camera_match(ui: &mut egui::Ui, app: &mut CalibRawApp) {
-    let mut enabled = app.camera_match_enabled();
-    if moduwu_design::toggle_with_help(
-        ui,
-        &mut enabled,
-        tr("Match new photos to the camera's look"),
-        tr("Adjusts each photo that opens without saved edits to look like the JPEG your camera made. Photos with saved edits are never changed, and the look can be removed from any photo."),
-    )
-    .changed()
-    {
-        app.set_camera_match_new_photos(enabled);
-    }
-}
-
-fn show_export_names(ui: &mut egui::Ui, app: &mut CalibRawApp) {
-    crate::ui::settings::export_name_template_controls(ui, app, "onboarding-export-name-template");
 }
 
 fn show_camera_profiles(ui: &mut egui::Ui, app: &mut CalibRawApp) {
@@ -336,29 +188,11 @@ fn show_camera_profiles(ui: &mut egui::Ui, app: &mut CalibRawApp) {
 }
 
 fn show_discord(ui: &mut egui::Ui, app: &mut CalibRawApp) {
-    let mut enabled = app.preferences.discord_rich_presence;
-    if moduwu_design::toggle_with_help(
-        ui,
-        &mut enabled,
-        tr("Enable Discord Rich Presence"),
-        tr("Shares only whether you are browsing the Library or editing, plus the elapsed edit time. Photo names and paths are never sent. Discord's desktop client must be running."),
-    )
-    .changed()
-    {
-        app.set_discord_rich_presence(enabled);
-    }
-
+    Settings::show_setup_options(ui, app, OnboardingStep::Discord);
     ui.add_space(moduwu_design::SPACE_SM);
     ui.small(tr(
         "This is optional and disabled by default. You can change it later in Settings.",
     ));
-    if !app.discord_rich_presence_configured() {
-        ui.add_space(moduwu_design::SPACE_SM);
-        ui.colored_label(
-            ui.visuals().warn_fg_color,
-            tr("Unavailable in this build: CALIBRAW_DISCORD_APPLICATION_ID is not configured."),
-        );
-    }
 }
 
 fn show_navigation(
@@ -441,7 +275,7 @@ impl OnboardingStep {
             quality_choices_outstanding,
             app.preferences.camera_match_new_photos.is_none(),
             app.caps().has_folders(),
-            crate::platform::discord::presence_supported(),
+            app.discord_rich_presence_supported() && app.discord_rich_presence_configured(),
         )
     }
 

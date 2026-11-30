@@ -2237,5 +2237,14 @@
   "Draw line": "畫線",
   "Guided": "引導",
   "New preset in this group": "在此群組新增預設集",
-  "Preset group": "預設集群組"
+  "Preset group": "預設集群組",
+  "Add folder": "新增資料夾",
+  "Choose a folder to browse its photos.": "選擇資料夾以瀏覽其中的照片。",
+  "Import photos to start editing.": "匯入照片以開始編輯。",
+  "Import": "匯入",
+  "Appearance": "外觀",
+  "Color & lens": "色彩與鏡頭",
+  "Preview & performance": "預覽與效能",
+  "Search settings…": "搜尋設定…",
+  "No matching settings": "沒有相符的設定"
 }

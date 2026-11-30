@@ -142,6 +142,8 @@ impl CalibRawApp {
                 self.set_library_folder_sidebar_open(false);
             } else if self.ui.active_tab == AppTab::Library && self.library.is_selecting() {
                 self.library.clear_selection();
+            } else if self.ui.active_tab == AppTab::Settings {
+                self.back_from_settings(true);
             } else {
                 self.activate_tab(AppTab::Library);
             }
@@ -489,18 +491,7 @@ impl eframe::App for CalibRawApp {
                     self.show_preview(ui, frame, None);
                 }
             }
-            AppTab::Settings => {
-                let settings_scroll_source = if slider_scroll_locked(ui.ctx()) {
-                    egui::scroll_area::ScrollSource::NONE
-                } else {
-                    egui::scroll_area::ScrollSource::default()
-                };
-                egui::ScrollArea::vertical()
-                    .scroll_source(settings_scroll_source)
-                    .animated(!Settings::section_settling(ui.ctx()))
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| Settings::show(ui, self, layout));
-            }
+            AppTab::Settings => Settings::show(ui, self),
         });
         if self.ui.active_tab == AppTab::Develop && !overlay_develop {
             Develop::show_filmstrip_toggle(ui.ctx(), self, central.response.rect);

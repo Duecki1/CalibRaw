@@ -534,8 +534,7 @@ Portrait. Its contents (`ui/sidebar/info.rs`) do not change.
 
 ### Library
 
-Separate proposal for Part 8. The Develop review covered its entry point.
-Review this destination before scheduling its redesign.
+Part 8 builds the Library destination alongside the Develop shell.
 
 ```text
 +---------------------------------------------------------------------------------------------------+
@@ -576,8 +575,7 @@ right; on Android a list that opens pages). This plan adds:
 - Appearance holds Layout (Modern or Compact), Design and Preview background.
 - The Discord row is hidden in builds without an application ID.
 
-Review the full Settings destination separately before scheduling Part 9.
-Moving the entry point can ship independently of redesigning its pages.
+Part 9 uses a standalone Settings destination with categories and pages.
 
 ## 8. Names and units
 
@@ -767,11 +765,25 @@ Behaviour change: where folders are opened, search in the grid header,
 selection boxes on hover or in selection mode, the Android Import button.
 Medium.
 
+As built: the Folders sidebar has Add folder and retains folder creation and
+refresh in its menu. The grid header holds the selected folder, photo count,
+filename search, view and sort/filter choices. The narrow header puts search
+and its combined filter menu in a second row. Android uses a labelled Import
+button and shows selection checks while selection mode is active.
+
 ### Part 9: Settings
 
 After the Settings destination review, coordinate its pages with PLAN.md
 Part 8. Hide the Discord row when unavailable. The shell entry point ships
 in Parts 4 and 5 if approved.
+
+As built: Settings has ten categories, a desktop category column and an
+Android category list that opens each page. Narrow desktop windows use the
+list layout. Search draws matching controls from all pages, using the same
+descriptions and handlers as the pages. First-run setup shares the controls
+it asks for. Back returns to the category list on a phone, then to the
+previous destination. Discord appears in builds that support it and have an
+application ID.
 
 ### Part 10: tips, screenshots and documentation
 
@@ -801,8 +813,8 @@ Not part of the rework; listed so they are not mixed into it.
 ### Order and releases
 
 Part 0, then 1, 2 and 3 (the look and the density), then 4 and 5 (the
-shells), then 6 and 7. Schedule 8 and 9 after separate destination reviews.
-Refresh the affected tips and screenshots in Part 10. The proposed release
+shells), then 6 and 7, Library in 8 and Settings in 9. Refresh the affected
+tips and screenshots in Part 10. The proposed release
 rhythm is one pre-release per group with before/after captures in a GitHub
 discussion and feedback before the next group starts. Keep sidecar and
 preset formats stable. Version the Moduwu API separately.
@@ -850,10 +862,11 @@ Decided on 2026-11-29:
    Portrait context-bar convention from section 4 and the label preference
    from decision 2.
 
-Still awaiting review:
+Decided on 2026-11-30:
 
-5. Library and full Settings destinations (Parts 8 and 9), plus publication
-   of pre-releases and the feedback channel. Review the destinations separately.
+5. Part 9 uses the standalone category and page layout (option A in PLAN.md).
+
+Publication of pre-releases and the feedback channel still await review.
 
 Dock / Float belongs on the list. Stable IDs for affected controls follow
 the baseline. Neither choice depends on a Settings redesign.

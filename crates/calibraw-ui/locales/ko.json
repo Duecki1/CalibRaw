@@ -2231,5 +2231,14 @@
   "Draw line": "선 그리기",
   "Guided": "가이드",
   "New preset in this group": "이 그룹에 새 프리셋",
-  "Preset group": "프리셋 그룹"
+  "Preset group": "프리셋 그룹",
+  "Add folder": "폴더 추가",
+  "Choose a folder to browse its photos.": "폴더를 선택해 사진을 둘러보세요.",
+  "Import photos to start editing.": "사진을 가져와 편집을 시작하세요.",
+  "Import": "가져오기",
+  "Appearance": "모양",
+  "Color & lens": "색상 및 렌즈",
+  "Preview & performance": "미리 보기 및 성능",
+  "Search settings…": "설정 검색…",
+  "No matching settings": "일치하는 설정 없음"
 }

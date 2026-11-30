@@ -2237,5 +2237,14 @@
   "Draw line": "線を引く",
   "Guided": "ガイド",
   "New preset in this group": "このグループに新規プリセット",
-  "Preset group": "プリセットグループ"
+  "Preset group": "プリセットグループ",
+  "Add folder": "フォルダーを追加",
+  "Choose a folder to browse its photos.": "フォルダーを選択して写真を表示します。",
+  "Import photos to start editing.": "写真を読み込んで編集を始めましょう。",
+  "Import": "読み込む",
+  "Appearance": "外観",
+  "Color & lens": "色とレンズ",
+  "Preview & performance": "プレビューとパフォーマンス",
+  "Search settings…": "設定を検索…",
+  "No matching settings": "一致する設定がありません"
 }

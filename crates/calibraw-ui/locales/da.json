@@ -2237,5 +2237,14 @@
   "Draw line": "Tegn linje",
   "Guided": "Guidet",
   "New preset in this group": "Ny forudindstilling i denne gruppe",
-  "Preset group": "Forudindstillingsgruppe"
+  "Preset group": "Forudindstillingsgruppe",
+  "Add folder": "Tilføj mappe",
+  "Choose a folder to browse its photos.": "Vælg en mappe for at se dens fotos.",
+  "Import photos to start editing.": "Importér fotos for at begynde at redigere.",
+  "Import": "Importér",
+  "Appearance": "Udseende",
+  "Color & lens": "Farve og objektiv",
+  "Preview & performance": "Forhåndsvisning og ydeevne",
+  "Search settings…": "Søg i indstillinger…",
+  "No matching settings": "Ingen matchende indstillinger"
 }
