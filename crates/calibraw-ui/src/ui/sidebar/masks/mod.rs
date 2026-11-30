@@ -234,6 +234,7 @@ struct SubmaskMenu {
 mod adjustments;
 mod details;
 mod kind_picker;
+pub(in crate::ui::sidebar) use kind_picker::picker_columns;
 mod list;
 mod menus;
 mod properties;

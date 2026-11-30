@@ -256,8 +256,15 @@ impl Preview {
             10.0
         };
         let preview_size = (available - egui::Vec2::splat(inset * 2.0)).max(egui::Vec2::ZERO);
+        // A docked canvas is a rounded surface; the overlay canvas fills
+        // the screen.
+        let radius = if unobscured.is_some() {
+            0
+        } else {
+            crate::ui::layout::DockedSurfaces::of(ui.ctx()).radius()
+        };
         ui.painter()
-            .rect_filled(ui.available_rect_before_wrap(), 0.0, backdrop);
+            .rect_filled(ui.available_rect_before_wrap(), radius, backdrop);
         PreviewCanvas {
             available,
             inset,

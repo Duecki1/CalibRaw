@@ -49,14 +49,14 @@ impl Sidebar {
             return;
         }
 
-        Self::show_sidebar_header(ui, app);
+        Self::show_sidebar_header(ui, app, frame);
         Self::show_histogram(ui, app);
         Self::show_sidebar_content(ui, app, layout, frame, false);
     }
 
     /// The panel's header: its title and, where the panel has actions, a ⋯
     /// menu holding them.
-    fn show_sidebar_header(ui: &mut Ui, app: &mut CalibRawApp) {
+    fn show_sidebar_header(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         let width = ui.available_width().max(1.0);
         ui.allocate_ui_with_layout(
             egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).toolbar_height),
@@ -70,7 +70,9 @@ impl Sidebar {
                             moduwu_design::toolbar_icon_size(),
                             tr("More actions"),
                         );
-                        moduwu_design::dropdown_menu(&menu, |ui| Self::show_panel_actions(ui, app));
+                        moduwu_design::dropdown_menu(&menu, |ui| {
+                            Self::show_panel_actions(ui, app, frame)
+                        });
                     }
                     let title = match app.ui.sidebar_tab {
                         SidebarTab::Masks => app
@@ -103,7 +105,7 @@ impl Sidebar {
             | SidebarTab::Crop
             | SidebarTab::Inpainting
             | SidebarTab::Masks => true,
-            SidebarTab::Presets => app.caps().has_folders(),
+            SidebarTab::Presets => true,
             SidebarTab::Export | SidebarTab::Info => false,
         }
     }
@@ -111,7 +113,7 @@ impl Sidebar {
     /// The current panel's actions: its reset or clear, its import, and in
     /// Edit and Masks whether the histogram shows. The panel's ⋯ menu holds
     /// them, and in Portrait the top bar's. An action closes the menu.
-    pub(crate) fn show_panel_actions(ui: &mut Ui, app: &mut CalibRawApp) {
+    pub(crate) fn show_panel_actions(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         use egui_phosphor::regular as icons;
         // The icons show where the menu is a sheet.
         let item = |ui: &mut Ui, enabled: bool, icon: &'static str, label: &str| {
@@ -169,6 +171,32 @@ impl Sidebar {
                 }
             }
             SidebarTab::Masks => {
+                // The selected mask's resets, which its header rows held.
+                if let Some((mask_index, component_index)) = app.masks.stack.ensure_selection() {
+                    use super::adjustment_cards::CardAction;
+                    let component = tr_fmt("Reset {title}", &[("title", &tr("Component"))]);
+                    if item(ui, true, icons::ARROW_COUNTER_CLOCKWISE, &component) {
+                        let mask = &mut app.masks.stack.masks[mask_index];
+                        let changed = Self::reset_submask(mask, component_index, CardAction::Reset);
+                        Self::apply_mask_geometry_change(ui, app, mask_index, changed);
+                    }
+                    let mask_label = tr_fmt("Reset {title}", &[("title", &tr("Mask"))]);
+                    if item(ui, true, icons::ARROW_COUNTER_CLOCKWISE, &mask_label) {
+                        let mask = &mut app.masks.stack.masks[mask_index];
+                        let changed = Self::reset_mask_group(mask, CardAction::Reset);
+                        Self::apply_mask_geometry_change(ui, app, mask_index, changed);
+                    }
+                    if item(
+                        ui,
+                        true,
+                        icons::ARROW_COUNTER_CLOCKWISE,
+                        tr("Reset local adjustments"),
+                    ) {
+                        app.masks.stack.masks[mask_index].adjustments.reset();
+                        app.mark_mask_adjustments_dirty();
+                    }
+                    ui.separator();
+                }
                 if item(
                     ui,
                     true,
@@ -182,15 +210,27 @@ impl Sidebar {
                 if item(
                     ui,
                     app.presets.is_available(),
-                    icons::DOWNLOAD_SIMPLE,
-                    tr("Import presets"),
+                    icons::FOLDER_PLUS,
+                    tr("New group"),
                 ) {
+                    app.open_group_dialog(crate::app::GroupDialogMode::Create);
+                }
+                if app.caps().has_folders()
+                    && item(
+                        ui,
+                        app.presets.is_available(),
+                        icons::DOWNLOAD_SIMPLE,
+                        tr("Import presets"),
+                    )
+                {
                     app.choose_preset_files_to_import();
                 }
             }
             SidebarTab::Export | SidebarTab::Info => {}
         }
         if Self::tab_shows_histogram(app.ui.sidebar_tab) {
+            ui.separator();
+            crate::ui::library::show_current_photo_adjustment_actions(ui, app, frame);
             ui.separator();
             if moduwu_design::menu_checkbox_item(
                 ui,
@@ -220,10 +260,6 @@ impl Sidebar {
             egui::scroll_area::ScrollSource::default()
         };
         ui.scope(|ui| {
-            if layout == ScreenLayout::Vertical {
-                Self::begin_vertical_card_actions(ui.ctx());
-            }
-
             ui.spacing_mut().scroll = moduwu_design::solid_scroll_style(ui);
 
             if app.ui.sidebar_tab == SidebarTab::Export {
@@ -232,7 +268,6 @@ impl Sidebar {
                 });
             }
 
-            let mut mask_edit_header_rect = None;
             let scroll_output = egui::ScrollArea::vertical()
                 .id_salt("develop-sidebar-content")
                 .animated(!single_open_cards::settling(ui.ctx()))
@@ -269,17 +304,13 @@ impl Sidebar {
                                         }
                                         SidebarTab::Crop => Self::show_crop(ui, app, layout),
                                         SidebarTab::Masks => {
-                                            mask_edit_header_rect =
-                                                Self::show_masks(ui, app, layout, frame)
+                                            Self::show_masks(ui, app, layout, frame)
                                         }
                                         SidebarTab::Inpainting => {
                                             Self::show_inpainting(ui, app, layout, frame)
                                         }
                                         SidebarTab::Export => Self::show_export(ui, app, frame),
                                         SidebarTab::Info => Self::show_info(ui, app),
-                                    }
-                                    if layout == ScreenLayout::Vertical {
-                                        Self::show_mobile_footer_actions(ui);
                                     }
                                     ui.add_space(moduwu_design::SPACE_SM);
                                 },
@@ -290,17 +321,6 @@ impl Sidebar {
                 ui.ctx(),
                 scroll_output.content_size.y - scroll_output.inner_rect.height(),
             );
-
-            if layout == ScreenLayout::Horizontal && app.ui.sidebar_tab == SidebarTab::Masks {
-                if let Some(header_rect) = mask_edit_header_rect {
-                    Self::show_sticky_mask_edit_header(
-                        ui.ctx(),
-                        app,
-                        header_rect,
-                        scroll_output.inner_rect,
-                    );
-                }
-            }
         });
     }
 
@@ -774,8 +794,22 @@ impl Sidebar {
             .then_some(app.develop.exposure.profile_tone_curve);
         let mut combo = None;
         let mut chosen_tone_curve = None;
-        moduwu_design::section_card(ui, tr("Camera profile"), |ui| {
-            combo = Some(preview_combo(ui, "current-image-camera-profile", items));
+        // A compact row at the head of the panel: the label, then the
+        // dropdown at the right edge.
+        moduwu_design::flat_section(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(tr("Profile")).weak())
+                    .on_hover_text(tr("Camera profile"));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let width = (ui.available_width() * 0.62).clamp(1.0, PROFILE_COMBO_WIDTH);
+                    ui.allocate_ui(
+                        egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).control_height),
+                        |ui| {
+                            combo = Some(preview_combo(ui, "current-image-camera-profile", items));
+                        },
+                    );
+                });
+            });
             if let Some(current) = profile_tone_curve {
                 let mut applied = current == ProfileToneCurve::Applied;
                 let toggled = moduwu_design::toggle_with_help(
@@ -793,6 +827,7 @@ impl Sidebar {
                     });
                 }
             }
+            ui.add_space(moduwu_design::SECTION_BOTTOM_SPACE);
         });
 
         if let Some(choice) = chosen_tone_curve {
@@ -809,6 +844,9 @@ impl Sidebar {
         }
     }
 }
+
+/// Widest the camera profile dropdown gets, in points.
+const PROFILE_COMBO_WIDTH: f32 = 180.0;
 
 /// The rows of the Camera profile card for `raw` with `selected` chosen:
 /// automatic selection, which names the profile it applies, the embedded

@@ -170,9 +170,47 @@ fn finish_library_edit_transfer(
     } = outcome;
     app.library.clear_selection();
     app.library.refresh(context);
-    app.library.status = edit_transfer_status(&verb, completed, total, &failures);
+    let status = edit_transfer_status(&verb, completed, total, &failures);
+    if matches!(verb, LibraryEditVerb::PastedAdjustments) {
+        report_adjustment_status(app, context, status);
+    } else {
+        app.library.status = status;
+    }
     app.library.ai_mask_refresh_prompt =
         (!ai_refresh.is_empty()).then_some(LibraryAiMaskRefreshPrompt { assets: ai_refresh });
+}
+
+pub(super) fn report_adjustment_status(app: &mut CalibRawApp, ctx: &egui::Context, status: String) {
+    if app.ui.active_tab == crate::app::AppTab::Develop {
+        let until = ctx.input(|input| input.time) + 3.5;
+        app.library.develop_adjustment_feedback = Some((status.clone(), until));
+    }
+    app.library.status = status;
+}
+
+pub(crate) fn show_develop_adjustment_feedback(ui: &mut Ui, app: &mut CalibRawApp) {
+    let Some((message, until)) = &app.library.develop_adjustment_feedback else {
+        return;
+    };
+    let remaining = until - ui.input(|input| input.time);
+    if remaining <= 0.0 {
+        app.library.develop_adjustment_feedback = None;
+        return;
+    }
+    let top = moduwu_design::Metrics::of(ui.ctx()).toolbar_height + 20.0;
+    let width = (ui.ctx().content_rect().width() - 48.0).clamp(1.0, 440.0);
+    egui::Area::new(egui::Id::new("develop-adjustment-feedback"))
+        .order(egui::Order::Foreground)
+        .interactable(false)
+        .anchor(Align2::CENTER_TOP, egui::vec2(0.0, top))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_max_width(width);
+                ui.label(message);
+            });
+        });
+    ui.ctx()
+        .request_repaint_after(Duration::from_secs_f64(remaining));
 }
 
 pub(super) fn start_library_ai_mask_refresh_for_assets(

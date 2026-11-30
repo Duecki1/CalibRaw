@@ -98,6 +98,14 @@ where
         }
     }
 
+    /// A unit after the value where the number alone is unclear: "°", " %"
+    /// or " K". The stored value does not change.
+    pub(crate) fn suffix(self, suffix: &'a str) -> Self {
+        Self {
+            slider: self.slider.suffix(suffix),
+        }
+    }
+
     /// Renders the full labelled row and returns whether the value changed.
     pub(crate) fn show(self, ui: &mut Ui) -> bool {
         self.slider.show(ui)

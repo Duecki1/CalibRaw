@@ -1,12 +1,9 @@
-use super::super::adjustment_cards::{CardAction, CardState};
 use super::adjustments::{
     apply_local_adjustment_response, LocalAdjustmentTabs, LocalAdjustmentTarget,
 };
 use super::quick_controls::QuickControl;
 use super::*;
-use crate::app::{
-    apply_mask_property_actions, MaskPropertiesControls, MaskPropertyAction, MaskPropertyChanges,
-};
+use crate::app::{apply_mask_property_actions, MaskPropertiesControls, MaskPropertyChanges};
 use crate::i18n::tr;
 
 impl Sidebar {
@@ -90,8 +87,8 @@ impl Sidebar {
         ui: &mut Ui,
         app: &mut CalibRawApp,
         frame: &eframe::Frame,
-    ) -> Option<egui::Rect> {
-        Self::show_mask_details(ui, app, frame, MaskStripOrientation::Horizontal)
+    ) {
+        Self::show_mask_details(ui, app, frame, MaskStripOrientation::Horizontal);
     }
 
     pub(super) fn show_masks_vertical_details(
@@ -102,86 +99,27 @@ impl Sidebar {
         Self::show_mask_details(ui, app, frame, MaskStripOrientation::Vertical);
     }
 
-    /// The heading of the selected mask's adjustments: a flat header row with
-    /// their reset, and a divider below.
-    fn render_mask_edit_header(ui: &mut Ui, on_reset: impl FnOnce()) -> egui::InnerResponse<()> {
-        moduwu_design::flat_section(ui, |ui| {
-            let width = ui.available_width().max(1.0);
-            let height = moduwu_design::section_header_height(moduwu_design::Metrics::of(ui.ctx()));
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, height),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    moduwu_design::section_title(ui, tr("Edit"));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if moduwu_design::ghost_icon_button(
-                            ui,
-                            egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
-                            moduwu_design::toolbar_icon_size(),
-                            tr("Reset local adjustments"),
-                        )
-                        .clicked()
-                        {
-                            on_reset();
-                        }
-                    });
-                },
-            );
-        })
-    }
-
-    pub(crate) fn show_sticky_mask_edit_header(
-        ctx: &egui::Context,
-        app: &mut CalibRawApp,
-        header_rect: egui::Rect,
-        viewport_rect: egui::Rect,
-    ) {
-        if header_rect.top() >= viewport_rect.top() {
-            return;
-        }
-
-        egui::Area::new(egui::Id::new("sticky-mask-edit-header"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(viewport_rect.min)
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(ui.visuals().panel_fill)
-                    .inner_margin(egui::Margin::ZERO)
-                    .show(ui, |ui| {
-                        ui.set_width(viewport_rect.width());
-                        ui.set_max_width(viewport_rect.width());
-                        Self::render_mask_edit_header(ui, || {
-                            if let Some(mask) = app.masks.stack.selected_mask_mut() {
-                                mask.adjustments.reset();
-                            }
-                            app.mark_mask_adjustments_dirty();
-                        });
-                    });
-            });
-    }
-
-    /// The selected component's properties, then the mask's own controls.
-    /// On Portrait the group's footer reset also resets the component.
+    /// The selected component's header and controls, then the mask's
+    /// opacity, as one flat block at the head of the panel. A component or
+    /// mask that is off greys out its controls; its eye switches it on.
     fn show_mask_property_cards(
         ui: &mut Ui,
         mask: &mut LocalMask,
         selection: (usize, usize),
         controls: &mut MaskPropertiesControls,
         people: &crate::app::PeopleChoices,
-        foldable: bool,
         on_photo: &[QuickControl],
     ) -> MaskPropertyChanges {
         let (mask_index, component_index) = selection;
-        let mut submask_actions = Vec::new();
-        let submask_on = mask
+        let component_on = mask
             .components
             .get(component_index)
             .is_some_and(|component| component.enabled);
-        // Reset restores the kind's geometry settings, which are not tracked here.
-        let submask_action =
-            Self::submask_card(ui, CardState::untracked(submask_on), foldable, |ui| {
-                submask_actions = ui
-                    .push_id(selection, |ui| {
+        let mut actions = Vec::new();
+        moduwu_design::flat_section(ui, |ui| {
+            let submask_actions = ui
+                .push_id(selection, |ui| {
+                    ui.add_enabled_ui(component_on, |ui| {
                         Self::show_submask_properties(
                             ui,
                             mask,
@@ -191,33 +129,22 @@ impl Sidebar {
                             on_photo,
                         )
                     })
-                    .inner;
-            });
-        if matches!(submask_action, CardAction::Toggle) {
-            submask_actions.push(MaskPropertyAction::SetComponentEnabled(!submask_on));
-        }
-        let mut group_actions = Vec::new();
-        let group_on = mask.enabled;
-        // Reset clears Invert and restores full opacity.
-        let group_state = CardState::new(group_on, mask.invert || mask.opacity != 1.0);
-        let group_action = Self::mask_group_card(ui, group_state, foldable, |ui| {
-            group_actions = ui
-                .push_id(mask_index, |ui| Self::show_mask_group_properties(ui, mask))
+                    .inner
+                })
                 .inner;
+            let group_actions = ui
+                .push_id(mask_index, |ui| {
+                    ui.add_enabled_ui(mask.enabled, |ui| {
+                        Self::show_mask_group_properties(ui, mask)
+                    })
+                    .inner
+                })
+                .inner;
+            actions.extend(group_actions);
+            actions.extend(submask_actions);
+            ui.add_space(moduwu_design::SECTION_BOTTOM_SPACE);
         });
-        if matches!(group_action, CardAction::Toggle) {
-            group_actions.push(MaskPropertyAction::SetGroupEnabled(!group_on));
-        }
-        group_actions.extend(submask_actions);
-        let mut changes =
-            apply_mask_property_actions(mask, component_index, controls, group_actions);
-        let footer_reset = Self::cards_use_footer(ui.ctx());
-        changes.geometry |= Self::reset_mask_group(mask, group_action);
-        if footer_reset {
-            changes.geometry |= Self::reset_submask(mask, component_index, group_action);
-        }
-        changes.geometry |= Self::reset_submask(mask, component_index, submask_action);
-        changes
+        apply_mask_property_actions(mask, component_index, controls, actions)
     }
 
     fn show_mask_details(
@@ -225,8 +152,10 @@ impl Sidebar {
         app: &mut CalibRawApp,
         frame: &eframe::Frame,
         orientation: MaskStripOrientation,
-    ) -> Option<egui::Rect> {
-        let (mask_index, component_index) = app.masks.stack.ensure_selection()?;
+    ) {
+        let Some((mask_index, component_index)) = app.masks.stack.ensure_selection() else {
+            return;
+        };
         if app.develop_ui.mask_point_color_mask != Some(mask_index) {
             let was_visualizing = app.develop_ui.mask_point_color.visualize_range;
             app.develop_ui.mask_point_color = Default::default();
@@ -235,10 +164,6 @@ impl Sidebar {
                 app.refresh_mask_overlay_preview();
             }
         }
-        crate::app::preview_visibility::PreviewVisibility::set_mask_scope(
-            ui.ctx(),
-            Some(mask_index),
-        );
 
         let vertical_section =
             (orientation == MaskStripOrientation::Vertical).then_some(app.develop_ui.mask_section);
@@ -246,7 +171,6 @@ impl Sidebar {
         let mut geometry_changed = false;
         let mut adjustments_changed = false;
         let full_image_mask_changed;
-        let mut edit_header_rect = None;
         let selected_is_subject = app.masks.stack.masks[mask_index]
             .components
             .get(component_index)
@@ -321,20 +245,10 @@ impl Sidebar {
                         (mask_index, component_index),
                         &mut controls,
                         &people,
-                        true,
                         &[],
                     );
                     geometry_changed |= changes.geometry;
                     adjustments_changed |= changes.adjustments;
-
-                    edit_header_rect = Some(
-                        Self::render_mask_edit_header(ui, || {
-                            mask.adjustments.reset();
-                            adjustments_changed = true;
-                        })
-                        .response
-                        .rect,
-                    );
 
                     for (section, label, default_open) in [
                         (MaskSection::Light, "Light", true),
@@ -387,7 +301,6 @@ impl Sidebar {
                                 (mask_index, component_index),
                                 &mut controls,
                                 &people,
-                                false,
                                 on_photo,
                             );
                             geometry_changed |= changes.geometry;
@@ -505,7 +418,5 @@ impl Sidebar {
         } else if adjustments_changed {
             app.mark_mask_adjustments_dirty();
         }
-        crate::app::preview_visibility::PreviewVisibility::set_mask_scope(ui.ctx(), None);
-        edit_header_rect
     }
 }

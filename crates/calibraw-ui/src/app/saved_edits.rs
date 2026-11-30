@@ -482,6 +482,31 @@ fn render_saved_edits(render: SavedEditsRender<'_>) -> Result<(RawThumbnail, boo
     Ok((thumbnail, complete))
 }
 
+/// `edits` rendered on `raw`, a reduced copy of a photo, as the editor's
+/// fitted preview would show them, fitted into `maximum_edge`. Without the
+/// source corrections, which a reduced copy no longer holds, and without
+/// fitting a pending Camera match, which needs the embedded preview.
+pub(crate) fn render_edit_preview(
+    gpu: &SavedEditsGpu,
+    settings: &SavedEditsSettings,
+    raw: LoadedRaw,
+    edits: EditState,
+    label: &str,
+    maximum_edge: u32,
+) -> Result<RawThumbnail, String> {
+    render_saved_edits(SavedEditsRender {
+        gpu,
+        settings,
+        full_raw: raw,
+        edits,
+        camera_preview: None,
+        label,
+        maximum_edge,
+        source_corrections: false,
+    })
+    .map(|(thumbnail, _)| thumbnail)
+}
+
 impl CalibRawApp {
     pub(crate) fn saved_edits_settings(&self) -> SavedEditsSettings {
         SavedEditsSettings {

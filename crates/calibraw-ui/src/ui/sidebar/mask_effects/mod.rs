@@ -163,8 +163,7 @@ struct EffectReset<'a> {
 
 /// An effect card, a flat section: its title, the edit dot, then its switch,
 /// given `reset` a Reset shown while it has edits, and a menu holding Remove,
-/// in the header (in the shared footer on portrait screens), and `body`,
-/// collapsible. Returns whether the switch or `body` changed anything.
+/// in the header, and `body`, collapsible except in the Portrait sheet. Returns whether the switch or `body` changed anything.
 fn effect_card_frame(
     ui: &mut Ui,
     effect: MaskEffect,
@@ -182,29 +181,57 @@ fn effect_card_frame(
         ui.push_id(effect.label(), |ui| {
             ui.spacing_mut().interact_size.y =
                 moduwu_design::section_header_height(moduwu_design::Metrics::of(ui.ctx()));
-            if ui.ctx().content_rect().height() > ui.ctx().content_rect().width() {
-                match super::Sidebar::take_pending_vertical_effect_action(ui.ctx(), effect.label())
-                {
-                    super::adjustment_cards::EffectCardAction::None => {}
-                    super::adjustment_cards::EffectCardAction::Reset => {
-                        if let Some(reset) = &mut reset {
-                            *reset.requested = true;
+            // The Portrait sheet shows one section at a time: its header
+            // does not fold.
+            let portrait = ui.ctx().content_rect().height() > ui.ctx().content_rect().width();
+            let mut header_row = |ui: &mut Ui| {
+                let name = effect_card_name(effect);
+                let edited = reset.as_ref().is_some_and(|reset| reset.edited);
+                let row = moduwu_design::section_header_row(ui, name, edited, |ui| {
+                    let mut rects = Vec::with_capacity(3);
+                    if let Some(reset) = &mut reset {
+                        if let Some(button) = moduwu_design::section_reset_button(
+                            ui,
+                            reset.edited,
+                            egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
+                            &tr_fmt("Reset {title}", &[("title", &name)]),
+                        ) {
+                            *reset.requested = button.clicked();
+                            rects.push(button.rect);
                         }
                     }
-                    super::adjustment_cards::EffectCardAction::Toggle => {
-                        *enabled = !*enabled;
-                        changed = true;
-                    }
-                    super::adjustment_cards::EffectCardAction::Remove => *remove = true,
+                    // Switch and reset line up with the adjustment cards'.
+                    let switch = moduwu_design::toggle_switch(ui, enabled, name);
+                    changed |= switch.changed();
+                    rects.push(switch.rect);
+                    let menu = moduwu_design::section_menu_button(
+                        ui,
+                        egui_phosphor::regular::DOTS_THREE,
+                        tr("More actions"),
+                        |ui| {
+                            let label = tr_fmt("Remove {title}", &[("title", &name)]);
+                            if ui
+                                .add(moduwu_design::MenuItem::new(label).destructive())
+                                .clicked()
+                            {
+                                *remove = true;
+                            }
+                        },
+                    );
+                    rects.push(menu.rect);
+                    rects
+                });
+                if let Some(help) = effect_description(effect) {
+                    row.title.on_hover_text(help);
                 }
+                row.background_clicked
+            };
+            if portrait {
+                ui.horizontal(|ui| {
+                    header_row(ui);
+                });
                 if !*remove {
                     ui.add_enabled_ui(*enabled, |ui| changed |= body(ui));
-                    super::Sidebar::register_vertical_effect_actions(
-                        ui,
-                        effect.label(),
-                        *enabled,
-                        reset.is_some(),
-                    );
                 }
             } else {
                 let mut header_clicked = false;
@@ -216,46 +243,7 @@ fn effect_card_frame(
                 );
                 let was_open = header.is_open();
                 let mut header = header.show_header(ui, |ui| {
-                    let name = effect_card_name(effect);
-                    let edited = reset.as_ref().is_some_and(|reset| reset.edited);
-                    let row = moduwu_design::section_header_row(ui, name, edited, |ui| {
-                        let mut rects = Vec::with_capacity(3);
-                        if let Some(reset) = &mut reset {
-                            if let Some(button) = moduwu_design::section_reset_button(
-                                ui,
-                                reset.edited,
-                                egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
-                                &tr_fmt("Reset {title}", &[("title", &name)]),
-                            ) {
-                                *reset.requested = button.clicked();
-                                rects.push(button.rect);
-                            }
-                        }
-                        // Switch and reset line up with the adjustment cards'.
-                        let switch = moduwu_design::toggle_switch(ui, enabled, name);
-                        changed |= switch.changed();
-                        rects.push(switch.rect);
-                        let menu = moduwu_design::section_menu_button(
-                            ui,
-                            egui_phosphor::regular::DOTS_THREE,
-                            tr("More actions"),
-                            |ui| {
-                                let label = tr_fmt("Remove {title}", &[("title", &name)]);
-                                if ui
-                                    .add(moduwu_design::MenuItem::new(label).destructive())
-                                    .clicked()
-                                {
-                                    *remove = true;
-                                }
-                            },
-                        );
-                        rects.push(menu.rect);
-                        rects
-                    });
-                    if let Some(help) = effect_description(effect) {
-                        row.title.on_hover_text(help);
-                    }
-                    header_clicked = row.background_clicked;
+                    header_clicked = header_row(ui);
                 });
                 if header_clicked {
                     header.toggle();

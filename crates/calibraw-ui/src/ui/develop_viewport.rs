@@ -155,7 +155,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         Sidebar::show_mask_list_on_photo(&context, app, frame, rect, true);
     }
 
-    show_top_controls(&context, top, app);
+    show_top_controls(&context, top, app, frame);
     show_sheet(&context, app, frame, sheet, bar, stops, height_id);
     egui::Area::new(egui::Id::new("portrait-tool-bars"))
         .order(egui::Order::Middle)
@@ -379,7 +379,12 @@ fn compare_button(ui: &mut Ui, rect: Rect, on: bool) -> egui::Response {
     response
 }
 
-fn show_top_controls(context: &egui::Context, top: Rect, app: &mut CalibRawApp) {
+fn show_top_controls(
+    context: &egui::Context,
+    top: Rect,
+    app: &mut CalibRawApp,
+    frame: &eframe::Frame,
+) {
     egui::Area::new(egui::Id::new("portrait-top-controls"))
         .order(egui::Order::Middle)
         .fixed_pos(top.min)
@@ -392,7 +397,7 @@ fn show_top_controls(context: &egui::Context, top: Rect, app: &mut CalibRawApp) 
             egui::Frame::new()
                 .fill(ui.visuals().panel_fill)
                 .inner_margin(egui::Margin::symmetric(moduwu_design::SPACE_SM as i8, 6))
-                .show(ui, |ui| TopBar::show_portrait(ui, app));
+                .show(ui, |ui| TopBar::show_portrait(ui, app, frame));
         });
 }
 
@@ -406,7 +411,7 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
             moduwu_design::Metrics::of(ui.ctx()).toolbar_height + 12.0,
         ),
     );
-    show_top_controls(&context, top, app);
+    show_top_controls(&context, top, app, frame);
     let rail_width = Sidebar::ANDROID_LANDSCAPE_TOOL_RAIL_WIDTH;
     let rail = Rect::from_min_max(
         egui::pos2(canvas.right() - rail_width, top.bottom()),

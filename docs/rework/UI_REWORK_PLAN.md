@@ -866,6 +866,29 @@ Decided on 2026-11-30:
 
 5. Part 9 uses the standalone category and page layout (option A in PLAN.md).
 
+6. The `develop_preview` mock in Moduwu decides the look; existing
+   behaviour stays. Where the mock drops a feature it moves, as built:
+   - Desktop canvas, filmstrip, mask column and panel are rounded surfaces
+     inset by the surface gap; top bar and rail sit on the window colour.
+     The Dark grey backdrop is #16171a.
+   - The zoom slider moves into the top bar's Fit menu. Below 1440 pt the
+     rating and flag move into the Info popover.
+   - The Component, Mask and Edit headers of the Masks panel become one flat
+     block (operation menu, Invert switch, opacities). Their resets move to
+     the panel's ⋯ menu; mask Invert stays in the mask's menu.
+   - The overlay switch shows "Overlay" (accessible name "Keep overlay
+     visible"); Auto stays as the first swatch, drawn in the add and
+     subtract colours.
+   - The Portrait sheet shows the section's header (switch, reset, effect
+     menu) instead of a footer.
+   - Desktop Presets lists every group under its name with a group menu;
+     New group joins Import in the panel menu. Preset thumbnails render the
+     open photo with its edit and the preset applied, kept per photo and
+     preset (`app/presets/thumbnails.rs`).
+   - Section titles are sentence case (Tone curve, Color grading, Color
+     mixer, Lens corrections). Body text is 15 pt on touch and 12 pt at
+     Compact density.
+
 Publication of pre-releases and the feedback channel still await review.
 
 Dock / Float belongs on the list. Stable IDs for affected controls follow

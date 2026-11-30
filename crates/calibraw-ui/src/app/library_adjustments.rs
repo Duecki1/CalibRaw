@@ -18,6 +18,16 @@ pub(crate) enum EditTransfer<'a> {
 }
 
 impl EditTransfer<'_> {
+    /// `destination`, the open photo's edit, as `self` would leave it, for
+    /// previews that do not change the edit (`raw` is the open photo).
+    pub(in crate::app) fn preview_on_open(
+        self,
+        destination: &mut SidecarEditState,
+        raw: &LoadedRaw,
+    ) {
+        self.apply(destination, TransferDestination::Open(raw));
+    }
+
     fn selection(self) -> EditSelection {
         match self {
             Self::Paste { clipboard, .. } => clipboard.selection,

@@ -106,31 +106,23 @@ fn export_format_card(
 ) -> bool {
     let previous_format = *format;
     moduwu_design::section_card(ui, tr("File"), |ui| {
-        ui.horizontal(|ui| {
-            let spacing = ui.spacing().item_spacing.x;
-            let format_width = ((ui.available_width() - spacing * 3.0) / 4.0).max(1.0);
-            for (export_format, label) in [
+        let width = ui.available_width().max(1.0);
+        moduwu_design::segmented_control(
+            ui,
+            format,
+            &[
                 (ExportFormat::Jpeg, "JPEG"),
                 (ExportFormat::Png, "PNG"),
                 (ExportFormat::Tiff, "TIFF"),
                 (ExportFormat::JpegXl, "JXL"),
-            ] {
-                if moduwu_design::segmented_button(
-                    ui,
-                    label,
-                    *format == export_format,
-                    format_width,
-                )
-                .clicked()
-                {
-                    *format = export_format;
-                }
-            }
-        });
+            ],
+            width,
+        );
         enforce_export_bit_depth(*format, settings);
-        moduwu_design::section_separator(ui);
+        ui.add_space(moduwu_design::SPACE_XS);
 
         if *format == ExportFormat::Jpeg {
+            ui.label(egui::RichText::new(tr("JPEG quality")).weak());
             jpeg_quality(ui, &mut settings.jpeg_quality);
         } else {
             moduwu_design::form_combo_with_help(
@@ -462,10 +454,10 @@ impl Sidebar {
             }
             let export = ui
                 .scope_builder(egui::UiBuilder::new().max_rect(export_rect), |ui| {
-                    ui.add_enabled(
-                        export_enabled,
-                        egui::Button::new(export_label).min_size(export_rect.size()),
-                    )
+                    ui.add_enabled_ui(export_enabled, |ui| {
+                        moduwu_design::primary_button(ui, export_label, export_rect.width())
+                    })
+                    .inner
                 })
                 .inner;
             if square_icon_action(
@@ -482,7 +474,8 @@ impl Sidebar {
             export
         } else {
             ui.add_enabled_ui(export_enabled, |ui| {
-                moduwu_design::full_width_button(ui, export_label)
+                let width = ui.available_width().max(1.0);
+                moduwu_design::primary_button(ui, export_label, width)
             })
             .inner
         };

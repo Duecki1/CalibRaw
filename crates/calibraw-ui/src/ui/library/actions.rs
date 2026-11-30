@@ -112,33 +112,8 @@ pub(crate) fn photo_actions_menu(
     }
 
     ui.separator();
-    if menu_row(
-        ui,
-        enabled && single.is_some(),
-        MenuItem::new(tr("Copy adjustments")).icon(BarAction::CopyAdjustments.glyph()),
-    )
-    .clicked()
-    {
-        action = single.cloned().map(LibraryAction::CopyAdjustments);
-    }
-    if menu_row(
-        ui,
-        enabled && single.is_some(),
-        MenuItem::new(tr("Choose adjustments to copy…")).icon(regular::LIST_CHECKS),
-    )
-    .clicked()
-    {
-        action = single.cloned().map(LibraryAction::ChooseAdjustmentsToCopy);
-    }
-    if menu_row(
-        ui,
-        enabled && app.library.has_copied_adjustments(),
-        MenuItem::new(tr("Paste adjustments")).icon(BarAction::PasteAdjustments.glyph()),
-    )
-    .on_disabled_hover_text(tr("Copy adjustments from an image first"))
-    .clicked()
-    {
-        action = Some(LibraryAction::PasteAdjustments(assets.to_vec()));
+    if let Some(adjustment_action) = adjustment_actions_menu(ui, app, assets, enabled) {
+        action = Some(adjustment_action);
     }
     if let Some(preset) = apply_preset_menu(ui, app, enabled) {
         action = Some(LibraryAction::ApplyPreset(assets.to_vec(), preset));
@@ -202,6 +177,60 @@ pub(crate) fn photo_actions_menu(
         action = Some(LibraryAction::Delete(assets.to_vec()));
     }
     action
+}
+
+fn adjustment_actions_menu(
+    ui: &mut Ui,
+    app: &CalibRawApp,
+    assets: &[LibraryAsset],
+    enabled: bool,
+) -> Option<LibraryAction> {
+    let single = match assets {
+        [asset] => Some(asset),
+        _ => None,
+    };
+    if menu_row(
+        ui,
+        enabled && single.is_some(),
+        MenuItem::new(tr("Copy adjustments")).icon(BarAction::CopyAdjustments.glyph()),
+    )
+    .clicked()
+    {
+        return single.cloned().map(LibraryAction::CopyAdjustments);
+    }
+    if menu_row(
+        ui,
+        enabled && single.is_some(),
+        MenuItem::new(tr("Choose adjustments to copy…")).icon(regular::LIST_CHECKS),
+    )
+    .clicked()
+    {
+        return single.cloned().map(LibraryAction::ChooseAdjustmentsToCopy);
+    }
+    if menu_row(
+        ui,
+        enabled && app.library.has_copied_adjustments(),
+        MenuItem::new(tr("Paste adjustments")).icon(BarAction::PasteAdjustments.glyph()),
+    )
+    .on_disabled_hover_text(tr("Copy adjustments from an image first"))
+    .clicked()
+    {
+        return Some(LibraryAction::PasteAdjustments(assets.to_vec()));
+    }
+    None
+}
+
+pub(crate) fn show_current_photo_adjustment_actions(
+    ui: &mut Ui,
+    app: &mut CalibRawApp,
+    frame: &eframe::Frame,
+) {
+    let asset = current_photo_asset(app);
+    let enabled =
+        asset.is_some() && library_actions_enabled(app) && !app.foreground_operation_active();
+    if let Some(action) = adjustment_actions_menu(ui, app, asset.as_slice(), enabled) {
+        apply_library_action(ui, app, frame, action);
+    }
 }
 
 /// Adds a menu row, closing the menu when it is chosen.
@@ -355,13 +384,14 @@ pub(crate) fn apply_library_action(
             }
         }
         LibraryAction::CopyAdjustments(asset) => {
-            app.library.status = match app.copy_library_adjustments(&asset) {
+            let status = match app.copy_library_adjustments(&asset) {
                 Ok(()) => tr_fmt(
                     "Copied adjustments from {display_name}",
                     &[("display_name", &asset.display_name)],
                 ),
                 Err(error) => tr_fmt("Could not copy adjustments: {error}", &[("error", &error)]),
             };
+            report_adjustment_status(app, ui.ctx(), status);
         }
         LibraryAction::ChooseAdjustmentsToCopy(asset) => {
             if let Err(error) = app.open_library_adjustment_copy_dialog(&asset) {
@@ -374,10 +404,11 @@ pub(crate) fn apply_library_action(
         LibraryAction::PasteAdjustments(assets) => {
             let (edited_count, failures) = app.library_adjustment_edit_count(&assets);
             if !failures.is_empty() {
-                app.library.status = tr_fmt(
+                let status = tr_fmt(
                     "Could not inspect selected adjustments. {details}",
                     &[("details", &failures.join(" · "))],
                 );
+                report_adjustment_status(app, ui.ctx(), status);
             } else if edited_count > 0 {
                 app.library.adjustment_paste_dialog = Some(LibraryAdjustmentPasteDialog {
                     assets,
@@ -1013,10 +1044,11 @@ pub(crate) fn show_library_action_overlays(
                 app.library.chosen_copy_selection = Some(dialog.selection);
                 app.library
                     .install_adjustment_clipboard(*dialog.edits, dialog.selection);
-                app.library.status = tr_fmt(
+                let status = tr_fmt(
                     "Copied adjustments from {display_name}",
                     &[("display_name", &dialog.asset.display_name)],
                 );
+                report_adjustment_status(app, ui.ctx(), status);
             }
         }
         Some(moduwu_design::DialogAction::Cancel) => app.library.adjustment_copy_dialog = None,

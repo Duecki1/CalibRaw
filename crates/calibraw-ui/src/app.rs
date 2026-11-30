@@ -249,6 +249,7 @@ impl CalibRawApp {
         self.ui.active_tab != AppTab::Library
             || self.library.is_selecting()
             || self.library.folder_sidebar_open()
+            || self.library.transient_dialog_open()
     }
 
     fn clear_android_original_hold(&mut self) {

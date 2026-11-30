@@ -27,7 +27,7 @@ impl Sidebar {
             ScreenLayout::Horizontal => {
                 moduwu_design::section_card(ui, tr("Aspect ratio"), |ui| {
                     Self::edit_aspect_ratio(app, |ratio, crop_is_portrait| {
-                        Self::show_aspect_chips(ui, ratio, crop_is_portrait);
+                        Self::show_aspect_tiles(ui, ratio, crop_is_portrait);
                         Self::show_aspect_orientation(ui, ratio);
                         Self::show_custom_aspect_terms(ui, ratio);
                     });
@@ -52,13 +52,53 @@ impl Sidebar {
                 });
             }
         }
-        moduwu_design::section_card(ui, tr("Rotate & flip"), |ui| {
-            let size = moduwu_design::toolbar_icon_size();
+        moduwu_design::section_card(ui, tr("Straighten"), |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(tr("Rotate"));
-                if moduwu_design::ghost_icon_button(
+                if ui
+                    .add_enabled_ui(app.auto_geometry_available(), |ui| {
+                        moduwu_design::secondary_button(ui, format!("{}  {}", regular::SPARKLE, tr("Auto")))
+                            .on_hover_text(tr("Auto straighten: level the image using its horizon and vertical edges"))
+                    })
+                    .inner
+                    .clicked()
+                {
+                    app.develop_ui.set_crop_tool(CropTool::Crop);
+                    app.start_auto_geometry(AutoGeometry::Straighten);
+                }
+                let straightening = app.develop_ui.crop_tool == CropTool::Straighten;
+                let straighten_tooltip = if straightening {
+                    tr("Cancel straighten line")
+                } else {
+                    tr("Draw straighten line: drag along a horizon or vertical edge in the preview to level it")
+                };
+                let label = format!("{}  {}", regular::PEN_NIB, tr("Draw line"));
+                if moduwu_design::toggle_button(ui, label, straightening)
+                    .on_hover_text(straighten_tooltip).clicked()
+                {
+                    app.develop_ui.set_crop_tool(if straightening {
+                        CropTool::Crop
+                    } else {
+                        CropTool::Straighten
+                    });
+                }
+            });
+            AdjustmentSlider::new(
+                tr("Angle"),
+                &mut app.develop.geometry.rotation_degrees,
+                -GeometryTransform::MAX_ROTATION_DEGREES..=GeometryTransform::MAX_ROTATION_DEGREES,
+            )
+            .id_salt("Straighten")
+            .decimals(1)
+            .step(0.1)
+            .suffix("°")
+            .show(ui);
+        });
+        moduwu_design::section_card(ui, tr("Rotate & flip"), |ui| {
+            let size = egui::Vec2::splat(moduwu_design::Metrics::of(ui.ctx()).control_height);
+            ui.horizontal_wrapped(|ui| {
+                if moduwu_design::icon_button(
                     ui,
-                    egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
+                    regular::ARROW_COUNTER_CLOCKWISE,
                     size,
                     tr("Rotate 90° counter-clockwise"),
                 )
@@ -66,9 +106,9 @@ impl Sidebar {
                 {
                     app.develop.geometry.rotate_quarter_turn(false);
                 }
-                if moduwu_design::ghost_icon_button(
+                if moduwu_design::icon_button(
                     ui,
-                    egui_phosphor::regular::ARROW_CLOCKWISE,
+                    regular::ARROW_CLOCKWISE,
                     size,
                     tr("Rotate 90° clockwise"),
                 )
@@ -76,11 +116,9 @@ impl Sidebar {
                 {
                     app.develop.geometry.rotate_quarter_turn(true);
                 }
-                ui.separator();
-                ui.label(tr("Flip"));
-                if moduwu_design::ghost_icon_toggle_button(
+                if moduwu_design::icon_toggle_button(
                     ui,
-                    egui_phosphor::regular::FLIP_HORIZONTAL,
+                    regular::FLIP_HORIZONTAL,
                     app.develop.geometry.flip_horizontal,
                     size,
                     tr("Flip horizontal"),
@@ -89,9 +127,9 @@ impl Sidebar {
                 {
                     app.develop.geometry.flip_horizontal = !app.develop.geometry.flip_horizontal;
                 }
-                if moduwu_design::ghost_icon_toggle_button(
+                if moduwu_design::icon_toggle_button(
                     ui,
-                    egui_phosphor::regular::FLIP_VERTICAL,
+                    regular::FLIP_VERTICAL,
                     app.develop.geometry.flip_vertical,
                     size,
                     tr("Flip vertical"),
@@ -102,51 +140,12 @@ impl Sidebar {
                 }
             });
         });
-        moduwu_design::section_card(ui, tr("Straighten"), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let straightening = app.develop_ui.crop_tool == CropTool::Straighten;
-                let straighten_tooltip = if straightening {
-                    tr("Cancel straighten line")
-                } else {
-                    tr("Draw straighten line: drag along a horizon or vertical edge in the preview to level it")
-                };
-                let label = format!("{}  {}", regular::RULER, tr("Draw line"));
-                if moduwu_design::toggle_button(ui, label, straightening)
-                    .on_hover_text(straighten_tooltip).clicked()
-                {
-                    app.develop_ui.set_crop_tool(if straightening {
-                        CropTool::Crop
-                    } else {
-                        CropTool::Straighten
-                    });
-                }
-                if ui
-                    .add_enabled_ui(app.auto_geometry_available(), |ui| {
-                        moduwu_design::secondary_button(ui, format!("{}  {}", regular::MAGIC_WAND, tr("Auto")))
-                            .on_hover_text(tr("Auto straighten: level the image using its horizon and vertical edges"))
-                    })
-                    .inner
-                    .clicked()
-                {
-                    app.develop_ui.set_crop_tool(CropTool::Crop);
-                    app.start_auto_geometry(AutoGeometry::Straighten);
-                }
-            });
-            AdjustmentSlider::new(
-                tr("Straighten"),
-                &mut app.develop.geometry.rotation_degrees,
-                -GeometryTransform::MAX_ROTATION_DEGREES..=GeometryTransform::MAX_ROTATION_DEGREES,
-            )
-            .decimals(1)
-            .step(0.1)
-            .show(ui);
-        });
 
         moduwu_design::section_card(ui, tr("Transform"), |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled_ui(app.auto_geometry_available(), |ui| {
-                        moduwu_design::secondary_button(ui, format!("{}  {}", regular::MAGIC_WAND, tr("Auto")))
+                        moduwu_design::secondary_button(ui, format!("{}  {}", regular::SPARKLE, tr("Auto")))
                             .on_hover_text(tr("Auto perspective: make vertical lines parallel and level the image"))
                     })
                     .inner
@@ -278,19 +277,28 @@ impl Sidebar {
         true
     }
 
-    /// The ratio chips, wrapping across the card. `crop_is_portrait` orients
-    /// a ratio picked while none is fixed.
-    fn show_aspect_chips(ui: &mut Ui, ratio: &mut CropAspectRatio, crop_is_portrait: bool) {
-        moduwu_design::action_row(ui, |ui| {
-            Self::aspect_chip_items(ui, ratio, crop_is_portrait);
-        });
-    }
-
-    fn aspect_chip_items(ui: &mut Ui, ratio: &mut CropAspectRatio, crop_is_portrait: bool) {
-        for choice in AspectChoice::ALL {
-            if choice.button(ui, *ratio, 56.0, 42.0).clicked() {
-                *ratio = choice.pick(*ratio, crop_is_portrait);
-            }
+    /// The ratio tiles, three to a row. `crop_is_portrait` orients a ratio
+    /// picked while none is fixed.
+    fn show_aspect_tiles(ui: &mut Ui, ratio: &mut CropAspectRatio, crop_is_portrait: bool) {
+        const PER_ROW: usize = 3;
+        const GAP: f32 = 6.0;
+        let width =
+            ((ui.available_width() - GAP * (PER_ROW as f32 - 1.0)) / PER_ROW as f32).max(1.0);
+        let height = if moduwu_design::Metrics::of(ui.ctx()).density.is_compact() {
+            46.0
+        } else {
+            54.0
+        };
+        for row in AspectChoice::ALL.chunks(PER_ROW) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                for &choice in row {
+                    if choice.button(ui, *ratio, width, height).clicked() {
+                        *ratio = choice.pick(*ratio, crop_is_portrait);
+                    }
+                }
+            });
+            ui.add_space(GAP - ui.spacing().item_spacing.y);
         }
     }
 
@@ -393,37 +401,80 @@ impl AspectChoice {
                 label,
             )
         });
-        let visuals = moduwu_design::interaction_visuals(ui, &response, selected);
+        // A tile: the ratio's shape, dashed for Free, over its name. The
+        // selected tile takes the accent tint and outline.
+        let widget = ui.visuals().clone();
+        let accent = widget.selection.bg_fill;
+        let (fill, stroke) = if selected {
+            (accent.gamma_multiply(0.28), egui::Stroke::new(1.0, accent))
+        } else if response.hovered() {
+            (
+                widget.widgets.hovered.weak_bg_fill,
+                widget.widgets.hovered.bg_stroke,
+            )
+        } else {
+            (widget.widgets.inactive.weak_bg_fill, egui::Stroke::NONE)
+        };
         let painter = ui.painter_at(rect);
-        let inner = rect.shrink2(egui::vec2(1.0, 3.0));
-        painter.rect(
-            inner,
-            6.0,
-            visuals.weak_fill,
-            visuals.stroke,
-            egui::StrokeKind::Inside,
-        );
-        let terms = self.pick(ratio, false).terms();
-        let mut text = rect.center();
-        if let Some((w, h)) = terms {
-            let shape = egui::vec2(w as f32, h as f32) * (14.0 / w.max(h) as f32);
-            let outline =
-                egui::Rect::from_center_size(rect.center_top() + egui::vec2(0.0, 14.0), shape);
+        let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
+        painter.rect(rect, radius, fill, stroke, egui::StrokeKind::Inside);
+        if response.has_focus() {
             painter.rect_stroke(
-                outline,
-                1.0,
-                egui::Stroke::new(1.0, visuals.foreground),
+                rect,
+                radius,
+                widget.selection.stroke,
                 egui::StrokeKind::Inside,
             );
-            text.y += 8.0;
         }
-        let galley = egui::WidgetText::from(egui::RichText::new(label).size(11.0)).into_galley(
+        let color = if selected {
+            widget.strong_text_color()
+        } else {
+            widget.text_color()
+        };
+        let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
+        let glyph_box = if touch {
+            egui::vec2(18.0, 12.0)
+        } else {
+            egui::vec2(24.0, 16.0)
+        };
+        let shape = match self.pick(ratio, false).terms() {
+            Some((w, h)) => egui::vec2(w as f32, h as f32),
+            None => egui::vec2(4.0, 3.0),
+        };
+        let scale = (glyph_box.x / shape.x).min(glyph_box.y / shape.y);
+        let glyph = egui::Rect::from_center_size(
+            egui::pos2(rect.center().x, rect.top() + height * 0.36),
+            shape * scale,
+        );
+        let line = egui::Stroke::new(1.4, color);
+        if self == Self::Free {
+            let corners = [
+                glyph.left_top(),
+                glyph.right_top(),
+                glyph.right_bottom(),
+                glyph.left_bottom(),
+                glyph.left_top(),
+            ];
+            painter.extend(egui::Shape::dashed_line(&corners, line, 3.0, 2.5));
+        } else {
+            painter.rect_stroke(glyph, 2.0, line, egui::StrokeKind::Middle);
+        }
+        let galley = egui::WidgetText::from(egui::RichText::new(label).size(if touch {
+            11.0
+        } else {
+            12.0
+        }))
+        .into_galley(
             ui,
             Some(egui::TextWrapMode::Truncate),
             (width - 4.0).max(1.0),
             egui::TextStyle::Small,
         );
-        painter.galley(text - galley.size() * 0.5, galley, visuals.foreground);
+        painter.galley(
+            egui::pos2(rect.center().x, rect.bottom() - height * 0.24) - galley.size() * 0.5,
+            galley,
+            color,
+        );
         response.on_hover_text(label)
     }
 

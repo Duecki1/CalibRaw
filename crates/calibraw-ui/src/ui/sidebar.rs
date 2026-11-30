@@ -85,7 +85,7 @@ impl Sidebar {
     }
     pub(crate) const ANDROID_LANDSCAPE_TOOL_RAIL_WIDTH: f32 = 72.0;
     const MASK_THUMBNAIL_EDGE: u32 = 64;
-    pub(crate) const PORTRAIT_MASK_STRIP_HEIGHT: f32 = 68.0;
+    pub(crate) const PORTRAIT_MASK_STRIP_HEIGHT: f32 = 82.0;
 }
 
 mod ai_update;

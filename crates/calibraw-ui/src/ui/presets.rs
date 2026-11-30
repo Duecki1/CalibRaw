@@ -18,8 +18,6 @@ enum PresetAction {
     Export(PathBuf),
     Delete(PathBuf),
     NewPreset(String),
-    NewGroup,
-    Import,
     RenameGroup(String),
     DeleteGroup(String),
 }
@@ -213,96 +211,99 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
 
     let caps = app.caps();
     let can_create_preset = app.can_create_preset();
+    let metrics = moduwu_design::Metrics::of(ui.ctx());
+    let touch = metrics.touch_layout;
+    // Compact lists each group's presets in one outlined list of short
+    // rows; the other layouts give each preset a row with its thumbnail.
+    let compact = metrics.density.is_compact() && !touch;
+    let active = app.selected_preset_path().map(std::path::Path::to_path_buf);
+    let active = active.as_deref();
     let mut hovered = None;
+    let mut new_preset_group = None;
     if !list.groups.is_empty() {
-        let mut index = app
-            .presets
-            .panel_group
-            .as_ref()
-            .map_or(0, |(previous, index)| {
-                list.groups
-                    .iter()
-                    .position(|group| group.name == *previous)
-                    .unwrap_or((*index).min(list.groups.len() - 1))
-            });
-        show_preset_group_selector(ui, &list.groups, &mut index, can_create_preset, &mut action);
-        let group = &list.groups[index];
-        if app
-            .presets
-            .panel_group
-            .as_ref()
-            .is_none_or(|(name, old)| *old != index || *name != group.name)
-        {
-            app.presets.panel_group = Some((group.name.clone(), index));
-        }
-        let metrics = moduwu_design::Metrics::of(ui.ctx());
-        let compact = metrics.density.is_compact() && !metrics.touch_layout;
-        let active = app.selected_preset_path();
-        let mut rows = |ui: &mut Ui| {
-            for (row, entry) in group.presets.iter().enumerate() {
-                if compact && row > 0 {
-                    moduwu_design::section_divider(ui);
-                }
-                if show_preset_row(
-                    ui,
-                    caps,
-                    entry,
-                    active == Some(entry.path.as_path()),
-                    compact,
-                    &mut action,
-                ) {
-                    hovered = Some(entry.path.clone());
-                }
-            }
-        };
-        if compact && !group.presets.is_empty() {
-            egui::Frame::new()
-                .fill(ui.visuals().panel_fill)
-                .stroke(egui::Stroke::new(
-                    1.0,
-                    moduwu_design::divider_color(ui.visuals()),
-                ))
-                .corner_radius(8.0)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    rows(ui);
+        // Touch shows one group at a time, chosen above its presets; the
+        // desktop panel lists every group under its name.
+        let shown: Vec<usize> = if touch {
+            let mut index = app
+                .presets
+                .panel_group
+                .as_ref()
+                .map_or(0, |(previous, index)| {
+                    list.groups
+                        .iter()
+                        .position(|group| group.name == *previous)
+                        .unwrap_or((*index).min(list.groups.len() - 1))
                 });
+            show_preset_group_selector(
+                ui,
+                &list.groups,
+                &mut index,
+                can_create_preset,
+                &mut action,
+            );
+            let group = &list.groups[index];
+            if app
+                .presets
+                .panel_group
+                .as_ref()
+                .is_none_or(|(name, old)| *old != index || *name != group.name)
+            {
+                app.presets.panel_group = Some((group.name.clone(), index));
+            }
+            vec![index]
         } else {
-            rows(ui);
+            (0..list.groups.len()).collect()
+        };
+        for &index in &shown {
+            let group = &list.groups[index];
+            ui.push_id(("preset-group", index), |ui| {
+                if !touch {
+                    show_group_heading(ui, group, can_create_preset, &mut action);
+                }
+                if compact {
+                    if let Some(path) = show_preset_list(ui, caps, group, active, &mut action) {
+                        hovered = Some(path);
+                    }
+                } else {
+                    for entry in &group.presets {
+                        let selected = active == Some(entry.path.as_path());
+                        let thumbnail = app
+                            .presets
+                            .thumbnail(&entry.path)
+                            .map(PresetThumbnail::Ready)
+                            .unwrap_or(if app.presets.thumbnails_rendering() {
+                                PresetThumbnail::Rendering
+                            } else {
+                                PresetThumbnail::None
+                            });
+                        if show_preset_row(ui, caps, entry, selected, thumbnail, &mut action) {
+                            hovered = Some(entry.path.clone());
+                        }
+                        ui.add_space(PRESET_ROW_GAP - ui.spacing().item_spacing.y);
+                    }
+                }
+                ui.add_space(moduwu_design::SPACE_XS);
+            });
         }
-        if show_new_preset(ui, can_create_preset).clicked() {
-            action = Some(PresetAction::NewPreset(group.name.clone()));
-        }
+        new_preset_group = Some(
+            shown
+                .first()
+                .map_or_else(String::new, |&index| list.groups[index].name.clone()),
+        );
+        app.presets.request_thumbnails(
+            list.groups
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| shown.contains(index) && !compact)
+                .flat_map(|(_, group)| group.presets.iter().map(|entry| entry.path.clone())),
+        );
     }
-    if ui
-        .add_enabled_ui(app.presets.is_available(), |ui| {
-            moduwu_design::full_width_button(
-                ui,
-                format!("{}  {}", egui_phosphor::regular::PLUS, tr("New group")),
-            )
-        })
-        .inner
-        .clicked()
-    {
-        action = Some(PresetAction::NewGroup);
+    if show_new_preset(ui, can_create_preset).clicked() {
+        action = Some(PresetAction::NewPreset(
+            new_preset_group.unwrap_or_default(),
+        ));
     }
-    moduwu_design::card_gap(ui);
-    if ui
-        .add_enabled_ui(app.presets.is_available(), |ui| {
-            moduwu_design::full_width_button(
-                ui,
-                format!(
-                    "{}  {}",
-                    egui_phosphor::regular::DOWNLOAD_SIMPLE,
-                    tr("Import presets")
-                ),
-            )
-        })
-        .inner
-        .clicked()
-    {
-        action = Some(PresetAction::Import);
-    }
+    app.sync_preset_thumbnails();
     // A touch has no hover; a tap applies the preset directly.
     if let Some(path) = hovered.filter(|_| pointer_previews(ui)) {
         app.presets.hover.request(path);
@@ -314,8 +315,6 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
         Some(PresetAction::Export(path)) => app.export_preset(&path),
         Some(PresetAction::Delete(path)) => app.presets.pending_delete = Some(path),
         Some(PresetAction::NewPreset(group)) => app.open_new_preset_editor(group),
-        Some(PresetAction::NewGroup) => app.open_group_dialog(GroupDialogMode::Create),
-        Some(PresetAction::Import) => app.choose_preset_files_to_import(),
         Some(PresetAction::RenameGroup(group)) => {
             app.open_group_dialog(GroupDialogMode::Rename { group });
         }
@@ -342,40 +341,7 @@ fn show_preset_group_selector(
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
             let group = &groups[*selected].name;
-            let more = moduwu_design::ghost_icon_button(
-                ui,
-                regular::DOTS_THREE,
-                moduwu_design::toolbar_icon_size(),
-                tr("More actions"),
-            );
-            moduwu_design::dropdown_menu(&more, |ui| {
-                moduwu_design::menu_title(ui, group);
-                if ui
-                    .add_enabled(
-                        can_create_preset,
-                        MenuItem::new(tr("New preset in this group")).icon(regular::PLUS),
-                    )
-                    .clicked()
-                {
-                    *action = Some(PresetAction::NewPreset(group.clone()));
-                    ui.close();
-                }
-                if ui
-                    .add(MenuItem::new(tr("Rename group…")).icon(regular::PENCIL_SIMPLE))
-                    .clicked()
-                {
-                    *action = Some(PresetAction::RenameGroup(group.clone()));
-                    ui.close();
-                }
-                ui.separator();
-                let delete = MenuItem::new(tr("Delete group…"))
-                    .icon(regular::TRASH)
-                    .destructive();
-                if ui.add(delete).clicked() {
-                    *action = Some(PresetAction::DeleteGroup(group.clone()));
-                    ui.close();
-                }
-            });
+            group_menu_button(ui, group, can_create_preset, action);
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let width = ui.available_width();
                 let limit = width / groups.len() as f32 - 16.0;
@@ -417,6 +383,69 @@ fn show_preset_group_selector(
     );
 }
 
+/// A group's ⋯ button and its menu: a new preset in it, rename and delete.
+fn group_menu_button(
+    ui: &mut Ui,
+    group: &str,
+    can_create_preset: bool,
+    action: &mut Option<PresetAction>,
+) {
+    let more = moduwu_design::ghost_icon_button(
+        ui,
+        regular::DOTS_THREE,
+        moduwu_design::toolbar_icon_size(),
+        tr("More actions"),
+    );
+    moduwu_design::dropdown_menu(&more, |ui| {
+        moduwu_design::menu_title(ui, group);
+        if ui
+            .add_enabled(
+                can_create_preset,
+                MenuItem::new(tr("New preset in this group")).icon(regular::PLUS),
+            )
+            .clicked()
+        {
+            *action = Some(PresetAction::NewPreset(group.to_owned()));
+            ui.close();
+        }
+        if ui
+            .add(MenuItem::new(tr("Rename group…")).icon(regular::PENCIL_SIMPLE))
+            .clicked()
+        {
+            *action = Some(PresetAction::RenameGroup(group.to_owned()));
+            ui.close();
+        }
+        ui.separator();
+        let delete = MenuItem::new(tr("Delete group…"))
+            .icon(regular::TRASH)
+            .destructive();
+        if ui.add(delete).clicked() {
+            *action = Some(PresetAction::DeleteGroup(group.to_owned()));
+            ui.close();
+        }
+    });
+}
+
+/// A group's name over its presets in the desktop panel, with its menu.
+fn show_group_heading(
+    ui: &mut Ui,
+    group: &PresetListGroup,
+    can_create_preset: bool,
+    action: &mut Option<PresetAction>,
+) {
+    let height = moduwu_design::section_header_height(moduwu_design::Metrics::of(ui.ctx()));
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), height),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            group_menu_button(ui, &group.name, can_create_preset, action);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                moduwu_design::section_title(ui, group.name.as_str());
+            });
+        },
+    );
+}
+
 fn show_new_preset(ui: &mut Ui, enabled: bool) -> egui::Response {
     ui.add_enabled_ui(enabled, |ui| {
         moduwu_design::dashed_button(ui, regular::PLUS, tr("New preset"))
@@ -425,95 +454,281 @@ fn show_new_preset(ui: &mut Ui, enabled: bool) -> egui::Response {
     .on_disabled_hover_text(tr("Open a photo to create a preset from its settings"))
 }
 
-/// Presets use individual outlined rows, or one grouped list at compact density.
+/// A preset row's thumbnail: rendered (its texture and size), on its way,
+/// or not coming, as without a GPU.
+#[derive(Clone, Copy)]
+enum PresetThumbnail {
+    Ready((egui::TextureId, egui::Vec2)),
+    Rendering,
+    None,
+}
+
+/// Space between preset rows, in points.
+const PRESET_ROW_GAP: f32 = 6.0;
+/// Height of a compact preset list's rows, in points.
+const PRESET_LIST_ROW_HEIGHT: f32 = 28.0;
+
+/// A preset as a rounded, outlined row: a thumbnail of the open photo in
+/// its look (empty until it renders), its name and, while selected, the
+/// selection outline and a check. Its menu opens on a right-click or a long
+/// press. Returns whether the pointer rests on it, to preview it.
 fn show_preset_row(
     ui: &mut Ui,
     caps: PlatformCaps,
     entry: &PresetListEntry,
     selected: bool,
-    compact: bool,
+    thumbnail: PresetThumbnail,
     action: &mut Option<PresetAction>,
 ) -> bool {
-    let height = if compact {
-        28.0
-    } else {
-        moduwu_design::Metrics::of(ui.ctx())
-            .control_height
-            .max(36.0)
-    };
+    let metrics = moduwu_design::Metrics::of(ui.ctx());
+    let height = if metrics.touch_layout { 58.0 } else { 50.0 };
     ui.push_id(&entry.path, |ui| {
-        let (rect, _) = ui.allocate_exact_size(
+        let (rect, response) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), height),
-            egui::Sense::hover(),
+            egui::Sense::click(),
         );
-        let (fill, outline) = if selected {
-            let color = moduwu_design::selection_outline(ui.visuals());
-            (
-                ui.visuals()
-                    .panel_fill
-                    .lerp_to_gamma(ui.visuals().selection.bg_fill, 0.22),
-                if compact {
-                    egui::Stroke::NONE
-                } else {
-                    egui::Stroke::new(2.0, color)
-                },
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                ui.is_enabled(),
+                selected,
+                &entry.name,
             )
+        });
+        let visuals = ui.visuals().clone();
+        let fill = if selected {
+            visuals
+                .panel_fill
+                .lerp_to_gamma(visuals.selection.bg_fill, 0.28)
+        } else if response.hovered() {
+            visuals.widgets.hovered.weak_bg_fill
         } else {
-            (
-                ui.visuals().panel_fill,
-                if compact {
-                    egui::Stroke::NONE
-                } else {
-                    egui::Stroke::new(1.0, moduwu_design::divider_color(ui.visuals()))
-                },
-            )
+            visuals.widgets.inactive.weak_bg_fill
         };
-        ui.painter().rect(
-            rect,
-            if compact { 0.0 } else { 8.0 },
-            fill,
-            outline,
-            egui::StrokeKind::Inside,
-        );
-
-        let mut row = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(rect)
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
-        );
-        row.shrink_clip_rect(rect);
-        if caps.is_mobile() {
-            let more = moduwu_design::ghost_icon_button(
-                &mut row,
-                regular::DOTS_THREE,
-                egui::Vec2::splat(height),
-                tr("More actions"),
+        let stroke = if selected {
+            egui::Stroke::new(2.0, moduwu_design::selection_outline(&visuals))
+        } else if response.hovered() {
+            visuals.widgets.hovered.bg_stroke
+        } else {
+            visuals.widgets.inactive.bg_stroke
+        };
+        let corner = metrics.card_radius * 0.75;
+        let painter = ui.painter_at(rect);
+        painter.rect(rect, corner, fill, stroke, egui::StrokeKind::Inside);
+        if response.has_focus() {
+            painter.rect_stroke(
+                rect.expand(1.0),
+                corner + 1.0,
+                visuals.selection.stroke,
+                egui::StrokeKind::Outside,
             );
-            moduwu_design::dropdown_menu(&more, |ui| {
-                moduwu_design::menu_title(ui, &entry.name);
-                preset_actions_menu(ui, caps, entry, action);
-            });
         }
-        row.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            let button = egui::Button::selectable(selected, ())
-                .left_text(entry.name.as_str())
-                .right_text(if selected { regular::CHECK } else { "" })
-                .frame(false)
-                .truncate();
-            let response = ui.add_sized(egui::vec2(ui.available_width(), height), button);
-            if caps.is_desktop() {
-                moduwu_design::context_menu(&response, |ui| {
-                    preset_actions_menu(ui, caps, entry, action)
-                });
+        let thumb_height = height - 14.0;
+        let thumb = egui::Rect::from_min_size(
+            rect.min + egui::vec2(7.0, 7.0),
+            egui::vec2(thumb_height * 1.5, thumb_height),
+        );
+        let thumb_corner = (corner - 7.0).max(3.0);
+        match thumbnail {
+            PresetThumbnail::Ready((texture, size)) => {
+                painter.add(
+                    egui::epaint::RectShape::filled(thumb, thumb_corner, egui::Color32::WHITE)
+                        .with_texture(texture, cover_uv(size, thumb.size())),
+                );
             }
-            if response.clicked() {
-                *action = Some(PresetAction::Apply(entry.path.clone()));
+            PresetThumbnail::Rendering => {
+                painter.rect_filled(thumb, thumb_corner, visuals.extreme_bg_color);
+                crate::ui::components::loading_wave::paint_loading_wave(ui, thumb, thumb_corner);
             }
-            response.hovered() && !egui::Popup::is_any_open(ui.ctx())
-        })
-        .inner
+            PresetThumbnail::None => {
+                painter.rect_filled(thumb, thumb_corner, visuals.extreme_bg_color);
+            }
+        }
+        let color = if selected {
+            visuals.strong_text_color()
+        } else {
+            visuals.text_color()
+        };
+        let check_room = if selected { 36.0 } else { 8.0 };
+        let text = egui::WidgetText::from(egui::RichText::new(&entry.name).color(color))
+            .into_galley(
+                ui,
+                Some(egui::TextWrapMode::Truncate),
+                (rect.right() - thumb.right() - 12.0 - check_room).max(1.0),
+                if metrics.touch_layout {
+                    egui::TextStyle::Heading
+                } else {
+                    egui::TextStyle::Body
+                },
+            );
+        painter.galley(
+            egui::pos2(thumb.right() + 12.0, rect.center().y - text.size().y * 0.5),
+            text,
+            color,
+        );
+        if selected {
+            painter.text(
+                egui::pos2(rect.right() - 20.0, rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                regular::CHECK,
+                egui::FontId::proportional(16.0),
+                color,
+            );
+        }
+        let response = response.on_hover_text(&entry.summary);
+        moduwu_design::context_menu(&response, |ui| {
+            moduwu_design::menu_title(ui, &entry.name);
+            preset_actions_menu(ui, caps, entry, action);
+        });
+        if response.clicked() {
+            *action = Some(PresetAction::Apply(entry.path.clone()));
+        }
+        response.hovered() && !egui::Popup::is_any_open(ui.ctx())
     })
     .inner
+}
+
+/// The part of an image of `image` size that fills `target` without
+/// distortion, centred, in texture coordinates.
+fn cover_uv(image: egui::Vec2, target: egui::Vec2) -> egui::Rect {
+    let image_aspect = image.x / image.y.max(1.0);
+    let target_aspect = target.x / target.y.max(1.0);
+    if image_aspect > target_aspect {
+        let fraction = target_aspect / image_aspect;
+        egui::Rect::from_min_max(
+            egui::pos2((1.0 - fraction) * 0.5, 0.0),
+            egui::pos2((1.0 + fraction) * 0.5, 1.0),
+        )
+    } else {
+        let fraction = image_aspect / target_aspect.max(f32::EPSILON);
+        egui::Rect::from_min_max(
+            egui::pos2(0.0, (1.0 - fraction) * 0.5),
+            egui::pos2(1.0, (1.0 + fraction) * 0.5),
+        )
+    }
+}
+
+/// Compact's presets of `group`: one outlined list of short rows separated
+/// by dividers, without thumbnails; the selected row is tinted and checked.
+/// Returns the preset the pointer rests on.
+fn show_preset_list(
+    ui: &mut Ui,
+    caps: PlatformCaps,
+    group: &PresetListGroup,
+    active: Option<&std::path::Path>,
+    action: &mut Option<PresetAction>,
+) -> Option<PathBuf> {
+    if group.presets.is_empty() {
+        return None;
+    }
+    let row = PRESET_LIST_ROW_HEIGHT;
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), row * group.presets.len() as f32),
+        egui::Sense::hover(),
+    );
+    let visuals = ui.visuals().clone();
+    let corner = moduwu_design::Metrics::of(ui.ctx()).control_radius();
+    let painter = ui.painter_at(rect.expand(1.0));
+    painter.rect(
+        rect,
+        corner,
+        visuals.widgets.inactive.weak_bg_fill,
+        visuals.widgets.inactive.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    let mut hovered = None;
+    let selected_at = |position: usize| {
+        group
+            .presets
+            .get(position)
+            .is_some_and(|entry| active == Some(entry.path.as_path()))
+    };
+    for (position, entry) in group.presets.iter().enumerate() {
+        let item = egui::Rect::from_min_size(
+            rect.min + egui::vec2(0.0, row * position as f32),
+            egui::vec2(rect.width(), row),
+        );
+        let response = ui.interact(
+            item,
+            ui.id().with(("preset", &entry.path)),
+            egui::Sense::click(),
+        );
+        let selected = selected_at(position);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                ui.is_enabled(),
+                selected,
+                &entry.name,
+            )
+        });
+        if selected {
+            painter.rect_filled(
+                item.shrink(2.0),
+                corner - 2.0,
+                visuals.selection.bg_fill.gamma_multiply(0.32),
+            );
+        } else if response.hovered() {
+            painter.rect_filled(
+                item.shrink(2.0),
+                corner - 2.0,
+                visuals.widgets.hovered.weak_bg_fill,
+            );
+        }
+        if response.has_focus() {
+            painter.rect_stroke(
+                item.shrink(2.0),
+                corner - 2.0,
+                visuals.selection.stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        if position > 0 && !selected && !selected_at(position - 1) {
+            painter.hline(
+                (item.left() + 10.0)..=(item.right() - 10.0),
+                item.top(),
+                egui::Stroke::new(1.0, moduwu_design::divider_color(&visuals)),
+            );
+        }
+        let color = if selected {
+            visuals.strong_text_color()
+        } else {
+            visuals.text_color()
+        };
+        let text = egui::WidgetText::from(egui::RichText::new(&entry.name).color(color))
+            .into_galley(
+                ui,
+                Some(egui::TextWrapMode::Truncate),
+                (item.width() - 44.0).max(1.0),
+                egui::TextStyle::Body,
+            );
+        painter.galley(
+            egui::pos2(item.left() + 10.0, item.center().y - text.size().y * 0.5),
+            text,
+            color,
+        );
+        if selected {
+            painter.text(
+                egui::pos2(item.right() - 16.0, item.center().y),
+                egui::Align2::CENTER_CENTER,
+                regular::CHECK,
+                egui::FontId::proportional(13.0),
+                color,
+            );
+        }
+        let response = response.on_hover_text(&entry.summary);
+        moduwu_design::context_menu(&response, |ui| {
+            moduwu_design::menu_title(ui, &entry.name);
+            preset_actions_menu(ui, caps, entry, action);
+        });
+        if response.clicked() {
+            *action = Some(PresetAction::Apply(entry.path.clone()));
+        }
+        if response.hovered() && !egui::Popup::is_any_open(ui.ctx()) {
+            hovered = Some(entry.path.clone());
+        }
+    }
+    hovered
 }
 
 fn preset_actions_menu(

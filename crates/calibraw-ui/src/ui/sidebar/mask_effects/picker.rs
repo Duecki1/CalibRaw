@@ -9,7 +9,7 @@ use crate::pipeline::{
 };
 
 /// The picker's width when its button is narrower, as the touch Add tab is.
-const PICKER_MIN_WIDTH: f32 = 264.0;
+const PICKER_MIN_WIDTH: f32 = 360.0;
 
 /// What an effect picker adds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,11 +157,11 @@ fn effect_picker(
     photo_tiles: PhotoTiles,
 ) -> Option<EffectPick> {
     let full = effect_places(components) >= MAX_EFFECT_COMPONENTS;
-    let gap = moduwu_design::SPACE_XS;
+    let gap = moduwu_design::SPACE_SM;
     let mut picked = None;
     ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
     // Narrower than the popup while the scrollbar shows.
-    let columns = if ui.available_width() >= 290.0 { 3 } else { 2 };
+    let columns = crate::ui::sidebar::masks::picker_columns(ui.available_width());
     let tile_width = moduwu_design::tile_width(ui, columns);
     for (index, category) in MaskEffectCategory::ALL.into_iter().enumerate() {
         if index > 0 {
@@ -283,8 +283,8 @@ fn effect_tile(ui: &mut Ui, tile: &Tile, width: f32) -> egui::Response {
     let mut icon_tile = moduwu_design::IconTile::new(tile.icon, tile.label)
         .size(moduwu_design::TileSize {
             height: 64.0,
-            icon: 20.0,
-            label: 11.5,
+            icon: 22.0,
+            label: 11.0,
         })
         .wrap()
         .width(width)

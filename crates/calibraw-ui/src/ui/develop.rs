@@ -11,15 +11,27 @@ use moduwu_design::MenuItem;
 use std::collections::HashSet;
 use std::sync::{mpsc, Mutex, OnceLock};
 
-pub(crate) const FILMSTRIP_HEIGHT: f32 = 128.0;
-const FILMSTRIP_CARD_HEIGHT: f32 = 96.0;
+/// Space above the filmstrip's thumbnails, in points; the space below them
+/// is [`FILMSTRIP_BOTTOM_MARGIN`].
+const FILMSTRIP_TOP_MARGIN: i8 = 8;
+const FILMSTRIP_BOTTOM_MARGIN: i8 = 12;
+/// Space before the first and after the last thumbnail, in points.
+const FILMSTRIP_SIDE_MARGIN: i8 = 12;
+/// Room inside the scroll area around the thumbnails, in points, for the
+/// selection ring (a 2 point gap, then 3 points of ring), which the scroll
+/// area would otherwise clip.
+const FILMSTRIP_RING_ROOM: i8 = 6;
 const FILMSTRIP_GAP: f32 = 8.0;
+/// Corner radius of a filmstrip thumbnail, in points.
+const FILMSTRIP_THUMBNAIL_RADIUS: f32 = 6.0;
 const FILMSTRIP_PRELOAD_POINTS: f32 = 360.0;
-const FILMSTRIP_HOVER_OVERLAY_ALPHA: u8 = 156;
 const FILMSTRIP_HOVER_ANIMATION_SECONDS: f32 = 0.18;
-const FILMSTRIP_HOVER_TEXT_PADDING: f32 = 8.0;
-const FILMSTRIP_HOVER_FONT_MAX: f32 = 14.5;
-const FILMSTRIP_HOVER_FONT_MIN: f32 = 8.0;
+/// The name strip shown over a hovered thumbnail: its height, opacity, text
+/// size and side padding.
+const FILMSTRIP_NAME_STRIP_HEIGHT: f32 = 16.0;
+const FILMSTRIP_NAME_STRIP_ALPHA: u8 = 170;
+const FILMSTRIP_NAME_SIZE: f32 = 10.0;
+const FILMSTRIP_NAME_PADDING: f32 = 4.0;
 const SPLIT_GAP: f32 = 8.0;
 const SPLIT_MIN_PANE_WIDTH: f32 = 160.0;
 const SPLIT_HANDLE_HIT_SLOP: f32 = 5.0;
@@ -28,6 +40,21 @@ const REFERENCE_PREVIEW_EDGE: u32 = 2048;
 static REFERENCE_PREVIEW_SERIAL: OnceLock<Mutex<()>> = OnceLock::new();
 
 pub(crate) struct Develop;
+
+/// Height of the docked filmstrip in points: 84 at comfortable density and
+/// 62 at compact, the thumbnails filling it between its margins.
+pub(crate) fn filmstrip_height(ctx: &egui::Context) -> f32 {
+    if moduwu_design::Metrics::of(ctx).density.is_compact() {
+        62.0
+    } else {
+        84.0
+    }
+}
+
+/// Height of a filmstrip thumbnail in points.
+fn filmstrip_card_height(ctx: &egui::Context) -> f32 {
+    filmstrip_height(ctx) - f32::from(FILMSTRIP_TOP_MARGIN + FILMSTRIP_BOTTOM_MARGIN)
+}
 
 /// Opens the folder photo before or after the open one, as the library
 /// shows them; media-library photos have no neighbours here.
@@ -134,18 +161,19 @@ impl Develop {
     pub(crate) fn show_filmstrip(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         app.library.poll(ui.ctx());
         sync_reference_texture(app, ui.ctx());
-        let shelf_rect = ui.max_rect();
-        ui.painter().hline(
-            shelf_rect.x_range(),
-            shelf_rect.top(),
-            Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
-        );
-
+        // The filmstrip is the lower end of the canvas surface, whose frame
+        // paints the backdrop around the thumbnails.
         egui::Frame::new()
-            .fill(ui.visuals().panel_fill)
-            .inner_margin(egui::Margin::symmetric(moduwu_design::CONTENT_MARGIN, 10))
+            .inner_margin(egui::Margin {
+                left: FILMSTRIP_SIDE_MARGIN - FILMSTRIP_RING_ROOM,
+                right: FILMSTRIP_SIDE_MARGIN - FILMSTRIP_RING_ROOM,
+                top: FILMSTRIP_TOP_MARGIN - FILMSTRIP_RING_ROOM,
+                bottom: FILMSTRIP_BOTTOM_MARGIN - FILMSTRIP_RING_ROOM,
+            })
             .show(ui, |ui| {
-                ui.set_min_height(FILMSTRIP_CARD_HEIGHT);
+                ui.set_min_height(
+                    filmstrip_card_height(ui.ctx()) + 2.0 * f32::from(FILMSTRIP_RING_ROOM),
+                );
                 show_filmstrip_contents(ui, app, frame);
             });
     }
@@ -250,6 +278,7 @@ fn show_filmstrip_contents(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::F
         return;
     }
 
+    let card_height = filmstrip_card_height(ui.ctx());
     let active_id = current_document_id(app);
     let reference_path = app.develop_ui.reference.path.clone();
     let center_request = active_id.as_ref().and_then(|id| {
@@ -270,41 +299,46 @@ fn show_filmstrip_contents(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::F
     let filmstrip_cards = filmstrip
         .iter()
         .map(|&index| {
-            let width = app.library.filmstrip_item_aspect(index) * FILMSTRIP_CARD_HEIGHT;
+            let width = app.library.filmstrip_item_aspect(index) * card_height;
             let card = (cards_width, width);
             cards_width += width + FILMSTRIP_GAP;
             card
         })
         .collect::<Vec<_>>();
-    cards_width = (cards_width - FILMSTRIP_GAP).max(0.0);
+    let ring_room = f32::from(FILMSTRIP_RING_ROOM);
+    cards_width = (cards_width - FILMSTRIP_GAP).max(0.0) + 2.0 * ring_room;
 
     ui.scope(|ui| {
         ui.style_mut().always_scroll_the_only_direction = true;
-        ui.spacing_mut().scroll = moduwu_design::solid_scroll_style(ui);
+        // A thin floating bar, so the thumbnails keep the strip's height;
+        // the edge fade still shows that more photos follow.
+        let fade = ui.spacing().scroll.fade;
+        ui.spacing_mut().scroll = egui::style::ScrollStyle {
+            fade,
+            ..egui::style::ScrollStyle::thin()
+        };
 
         egui::ScrollArea::horizontal()
             .scroll_source(egui::scroll_area::ScrollSource::default())
             .wheel_scroll_multiplier(egui::vec2(1.35, 1.0))
             .id_salt("develop-filmstrip-scroll")
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .auto_shrink([false, false])
             .show_viewport(ui, |ui, viewport| {
-                let content_height = ui.available_height().max(FILMSTRIP_CARD_HEIGHT);
+                let content_height = ui.available_height().max(card_height);
                 let (content_rect, _) = ui.allocate_exact_size(
                     egui::vec2(cards_width.max(1.0), content_height),
                     Sense::hover(),
                 );
-                let items_left = content_rect.left();
+                let items_left = content_rect.left() + ring_room;
 
                 if let Some((position, id)) = center_request.as_ref() {
                     let index = filmstrip[*position];
                     let (offset, width) = filmstrip_cards[*position];
                     let x = items_left + offset;
-                    let y = content_rect.center().y - FILMSTRIP_CARD_HEIGHT * 0.5;
-                    let active_rect = egui::Rect::from_min_size(
-                        egui::pos2(x, y),
-                        egui::vec2(width, FILMSTRIP_CARD_HEIGHT),
-                    );
+                    let y = content_rect.center().y - card_height * 0.5;
+                    let active_rect =
+                        egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(width, card_height));
                     ui.scroll_to_rect(active_rect, Some(egui::Align::Center));
                     centered_id = Some(id.clone());
                     protected_indices.insert(index);
@@ -336,11 +370,9 @@ fn show_filmstrip_contents(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::F
                     };
 
                     let x = items_left + offset;
-                    let y = content_rect.center().y - FILMSTRIP_CARD_HEIGHT * 0.5;
-                    let rect = egui::Rect::from_min_size(
-                        egui::pos2(x, y),
-                        egui::vec2(width, FILMSTRIP_CARD_HEIGHT),
-                    );
+                    let y = content_rect.center().y - card_height * 0.5;
+                    let rect =
+                        egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(width, card_height));
                     let active = active_id.as_ref() == Some(&item.asset.id);
                     let item_path = item.asset.desktop_path();
                     let reference = item_path.is_some() && reference_path.as_deref() == item_path;
@@ -652,8 +684,8 @@ fn filmstrip_thumbnail(
         Sense::click(),
     );
     let painter = ui.painter_at(rect);
-    let card_radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
-    let photo_rect = if active { rect.shrink(5.0) } else { rect };
+    let card_radius = FILMSTRIP_THUMBNAIL_RADIUS;
+    let photo_rect = rect;
     let format_label = crate::ui::library::rendered_format_label(&item.asset.display_name);
 
     if let Some(texture) = item.texture.as_ref() {
@@ -675,12 +707,14 @@ fn filmstrip_thumbnail(
         );
     }
 
+    // The other photos dim slightly, so the open one stands out.
     if !active && !response.hovered() {
-        painter.rect_filled(photo_rect, card_radius, Color32::from_black_alpha(76));
+        painter.rect_filled(photo_rect, card_radius, Color32::from_black_alpha(80));
     }
 
     filmstrip_name_hover_overlay(ui, &response, rect, &item.asset.display_name);
-    let edit_badge = crate::ui::library::paint_edit_badge(
+    let response = response.on_hover_text(&item.asset.display_name);
+    crate::ui::library::paint_edit_badge(
         ui,
         rect,
         crate::ui::library::EditBadge {
@@ -688,35 +722,19 @@ fn filmstrip_thumbnail(
             stale: item.developed_thumbnail_pending,
         },
     );
+    // The file format shows in the name strip; a small thumbnail keeps
+    // only the edit and review badges.
     if !response.hovered() {
         crate::ui::library::paint_review_badge(ui, rect, item.asset.metadata.review);
-        if let Some(label) = format_label.filter(|_| item.texture.is_some()) {
-            let inset = edit_badge.map_or(0.0, |pill| {
-                crate::ui::library::corner_inset_beside(rect, pill)
-            });
-            crate::ui::library::paint_format_badge(ui, rect, label, inset);
-        }
     }
 
     if active {
-        painter.rect_stroke(
-            rect,
-            card_radius,
+        // A 2 point gap, then a 3 point ring in the selection colour, so the
+        // selection shows over photos of any colour.
+        ui.painter().rect_stroke(
+            rect.expand(5.0),
+            card_radius + 5.0,
             Stroke::new(3.0, moduwu_design::selection_outline(ui.visuals())),
-            StrokeKind::Inside,
-        );
-    } else {
-        painter.rect_stroke(
-            rect,
-            card_radius,
-            Stroke::new(
-                1.0,
-                if response.hovered() {
-                    ui.visuals().widgets.hovered.bg_stroke.color
-                } else {
-                    ui.visuals().widgets.noninteractive.bg_stroke.color
-                },
-            ),
             StrokeKind::Inside,
         );
     }
@@ -737,6 +755,8 @@ fn filmstrip_thumbnail(
     response
 }
 
+/// While the pointer is on a thumbnail, its name runs along a dark strip at
+/// the thumbnail's lower edge, ellipsized to fit; the tooltip has it whole.
 fn filmstrip_name_hover_overlay(ui: &Ui, response: &egui::Response, rect: egui::Rect, name: &str) {
     let hover_progress = ui.ctx().animate_bool_with_time_and_easing(
         response.id.with("overlay"),
@@ -749,66 +769,37 @@ fn filmstrip_name_hover_overlay(ui: &Ui, response: &egui::Response, rect: egui::
     }
 
     let painter = ui.painter_at(rect);
-    painter.rect_filled(
-        rect,
-        moduwu_design::CARD_RADIUS,
-        Color32::from_black_alpha(
-            (f32::from(FILMSTRIP_HOVER_OVERLAY_ALPHA) * hover_progress).round() as u8,
-        ),
+    let strip = egui::Rect::from_min_max(
+        egui::pos2(rect.left(), rect.bottom() - FILMSTRIP_NAME_STRIP_HEIGHT),
+        rect.max,
     );
-    let text_color = Color32::from_white_alpha((255.0 * hover_progress).round() as u8);
-    // Portrait cards run the name along their long edge, rotated a quarter turn.
-    let portrait = rect.height() > rect.width();
-    let inner = rect
-        .shrink(FILMSTRIP_HOVER_TEXT_PADDING)
-        .size()
-        .max(egui::Vec2::splat(1.0));
-    let (line_width, block_height) = if portrait {
-        (inner.y, inner.x)
-    } else {
-        (inner.x, inner.y)
-    };
-    let galley = fitted_name_galley(ui, name, line_width, block_height, text_color);
-    let slide = egui::vec2(0.0, 7.0 * (1.0 - hover_progress));
-    // Centred rows put the galley rect around its origin, so place by the rect centre.
-    let text_pos = rect.center() + slide - galley.rect.center().to_vec2();
-    let shape = egui::epaint::TextShape::new(text_pos, galley, text_color);
-    painter.add(if portrait {
-        shape.with_angle_and_anchor(std::f32::consts::FRAC_PI_2, Align2::CENTER_CENTER)
-    } else {
-        shape
-    });
-}
-
-/// Lays out the whole file name wrapped to `line_width`, stepping the font down
-/// until the block fits within `block_height` points. At the smallest size the
-/// name is still shown in full; the card painter clips anything left over.
-fn fitted_name_galley(
-    ui: &Ui,
-    name: &str,
-    line_width: f32,
-    block_height: f32,
-    color: Color32,
-) -> std::sync::Arc<egui::Galley> {
-    let layout = |font_size: f32| {
-        let mut job = egui::text::LayoutJob::simple(
-            name.to_owned(),
-            FontId::proportional(font_size),
-            color,
-            line_width,
-        );
-        job.halign = egui::Align::Center;
-        job.wrap.break_anywhere = true;
-        ui.fonts_mut(|fonts| fonts.layout_job(job))
-    };
-    let mut font_size = FILMSTRIP_HOVER_FONT_MAX;
-    loop {
-        let galley = layout(font_size);
-        if galley.size().y <= block_height || font_size <= FILMSTRIP_HOVER_FONT_MIN {
-            return galley;
-        }
-        font_size = (font_size - 0.5).max(FILMSTRIP_HOVER_FONT_MIN);
-    }
+    let alpha = |full: u8| (f32::from(full) * hover_progress).round() as u8;
+    painter.rect_filled(
+        strip,
+        egui::CornerRadius {
+            nw: 0,
+            ne: 0,
+            sw: FILMSTRIP_THUMBNAIL_RADIUS as u8,
+            se: FILMSTRIP_THUMBNAIL_RADIUS as u8,
+        },
+        Color32::from_black_alpha(alpha(FILMSTRIP_NAME_STRIP_ALPHA)),
+    );
+    let text_color = Color32::from_white_alpha(alpha(255));
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        name.to_owned(),
+        FontId::proportional(FILMSTRIP_NAME_SIZE),
+        text_color,
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(
+        (strip.width() - 2.0 * FILMSTRIP_NAME_PADDING).max(1.0),
+    );
+    job.halign = egui::Align::Center;
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    painter.galley(
+        egui::pos2(strip.center().x, strip.center().y - galley.size().y * 0.5),
+        galley,
+        text_color,
+    );
 }
 
 fn cover_uv(source_size: Option<[u32; 2]>, target_size: egui::Vec2) -> egui::Rect {

@@ -42,6 +42,129 @@ impl DevelopArrangement {
     }
 }
 
+/// The docked Develop shell's surfaces. With a pointer the top bar and tool
+/// rail sit on the window colour, and the photo canvas (with the filmstrip
+/// below it), the mask column and the adjustment panel are rounded surfaces
+/// inset by the surface gap: 8 points at comfortable density and 6 at
+/// compact (Moduwu's `card_gap`), with the matching surface radius. Touch
+/// metrics have no gap, so a tablet keeps flat, edge-to-edge panels.
+#[derive(Clone, Copy)]
+pub(crate) struct DockedSurfaces {
+    /// Space between surfaces and from the window edges, in points.
+    gap: i8,
+    /// Corner radius of each surface, in points.
+    radius: u8,
+}
+
+impl DockedSurfaces {
+    pub(crate) fn of(ctx: &egui::Context) -> Self {
+        let metrics = moduwu_design::Metrics::of(ctx);
+        let gap = metrics.card_gap.round() as i8;
+        Self {
+            gap,
+            radius: if gap > 0 {
+                metrics.card_radius.round() as u8
+            } else {
+                0
+            },
+        }
+    }
+
+    /// The gap between surfaces, in points.
+    pub(crate) fn gap(self) -> f32 {
+        f32::from(self.gap)
+    }
+
+    /// The corner radius of the surfaces, in points; 0 when flat.
+    pub(crate) fn radius(self) -> u8 {
+        self.radius
+    }
+
+    /// Whether the surfaces are inset, rather than flat panels.
+    pub(crate) const fn inset(self) -> bool {
+        self.gap > 0
+    }
+
+    /// The tool rail: on the window colour beside the inset panel.
+    pub(crate) fn rail_frame(self, ui: &egui::Ui) -> egui::Frame {
+        if self.inset() {
+            moduwu_design::window_frame(ui)
+        } else {
+            moduwu_design::panel_frame(ui)
+        }
+    }
+
+    /// The adjustment panel, next to the rail with the gap below it.
+    pub(crate) fn panel_frame(self, ui: &egui::Ui) -> egui::Frame {
+        if !self.inset() {
+            return moduwu_design::panel_frame(ui);
+        }
+        moduwu_design::surface_frame(ui, ui.visuals().panel_fill)
+            .inner_margin(egui::Margin::same(moduwu_design::content_margin(ui)))
+            .outer_margin(egui::Margin {
+                bottom: self.gap,
+                ..egui::Margin::ZERO
+            })
+    }
+
+    /// The docked mask column, between the canvas and the panel, with
+    /// `inner` around its contents.
+    pub(crate) fn column_frame(self, ui: &egui::Ui, inner: egui::Margin) -> egui::Frame {
+        if !self.inset() {
+            return moduwu_design::panel_frame(ui).inner_margin(inner);
+        }
+        moduwu_design::surface_frame(ui, ui.visuals().panel_fill)
+            .inner_margin(inner)
+            .outer_margin(egui::Margin {
+                right: self.gap,
+                bottom: self.gap,
+                ..egui::Margin::ZERO
+            })
+    }
+
+    /// The photo canvas in `backdrop`. While the filmstrip shows it shares
+    /// the canvas surface, so the canvas keeps square lower corners.
+    pub(crate) fn canvas_frame(self, backdrop: egui::Color32, filmstrip: bool) -> egui::Frame {
+        let radius = self.radius;
+        let lower = if filmstrip { 0 } else { radius };
+        egui::Frame::new()
+            .fill(backdrop)
+            .inner_margin(egui::Margin::ZERO)
+            .corner_radius(egui::CornerRadius {
+                nw: radius,
+                ne: radius,
+                sw: lower,
+                se: lower,
+            })
+            .outer_margin(egui::Margin {
+                left: self.gap,
+                right: self.gap,
+                top: 0,
+                bottom: if filmstrip { 0 } else { self.gap },
+            })
+    }
+
+    /// The filmstrip: the lower end of the canvas surface, in `backdrop`.
+    pub(crate) fn filmstrip_frame(self, backdrop: egui::Color32) -> egui::Frame {
+        let radius = self.radius;
+        egui::Frame::new()
+            .fill(backdrop)
+            .inner_margin(egui::Margin::ZERO)
+            .corner_radius(egui::CornerRadius {
+                nw: 0,
+                ne: 0,
+                sw: radius,
+                se: radius,
+            })
+            .outer_margin(egui::Margin {
+                left: self.gap,
+                right: self.gap,
+                top: 0,
+                bottom: self.gap,
+            })
+    }
+}
+
 /// Returns the width explicitly selected with the Develop sidebar resize handle.
 ///
 /// `egui::Panel` also persists content-driven width changes, so this separate

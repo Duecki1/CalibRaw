@@ -12,7 +12,7 @@ const PERSON_CHIP_SIZE: f32 = 44.0;
 impl Sidebar {
     /// Reset the group's switches and opacity; its card's switch is a
     /// property action (`SetGroupEnabled`). Returns whether anything reset.
-    pub(super) fn reset_mask_group(
+    pub(in crate::ui::sidebar) fn reset_mask_group(
         mask: &mut LocalMask,
         action: super::super::adjustment_cards::CardAction,
     ) -> bool {
@@ -30,7 +30,7 @@ impl Sidebar {
 
     /// Reset a sub-mask's switches, opacity and property controls, keeping
     /// its selection itself. Returns whether anything reset.
-    pub(super) fn reset_submask(
+    pub(in crate::ui::sidebar) fn reset_submask(
         mask: &mut LocalMask,
         component_index: usize,
         action: super::super::adjustment_cards::CardAction,
@@ -404,7 +404,7 @@ impl Sidebar {
             )
     }
 
-    pub(super) fn apply_mask_geometry_change(
+    pub(in crate::ui::sidebar) fn apply_mask_geometry_change(
         ui: &Ui,
         app: &mut CalibRawApp,
         mask_index: usize,
@@ -441,17 +441,14 @@ impl Sidebar {
             .show(ui)
     }
 
-    /// The group card's body: the group's name and switches, and its
-    /// opacity. Returns the edits in the order they apply.
+    /// The mask's own control below its component's: its opacity. Invert
+    /// is in the mask's menu and whether it applies is its eye. Returns the
+    /// edits in the order they apply.
     pub(super) fn show_mask_group_properties(
         ui: &mut Ui,
         mask: &LocalMask,
     ) -> Vec<MaskPropertyAction> {
         let mut actions = Vec::new();
-        let switches = switches_row(ui, mask.name.as_str(), mask.invert);
-        if switches.invert {
-            actions.push(MaskPropertyAction::ToggleGroupInvert);
-        }
         let mut opacity = mask.opacity;
         if AdjustmentSlider::new(tr("Mask opacity"), &mut opacity, 0.0..=1.0)
             .id_salt("Mask opacity")
@@ -579,30 +576,63 @@ impl Sidebar {
         edits.actions
     }
 
-    /// The component's name and switches, after the base its combine mode,
-    /// and its opacity.
+    /// The component's header row, then its opacity. The row shows how it
+    /// combines with the components above it (a menu for all but the
+    /// first), its name, and Invert with its switch at the row's end.
     fn component_header(
         ui: &mut Ui,
         component: &MaskComponent,
         component_index: usize,
         edits: &mut PropertyEdits,
     ) {
-        if component_index > 0 {
-            let mut combine = component.combine;
-            super::kind_picker::combine_choices(ui, &mut combine);
-            if combine != component.combine {
-                edits.push(MaskPropertyAction::SetCombine(combine));
-            }
-        }
-        let switches = switches_row(ui, component.name.as_str(), component.invert);
-        if matches!(&component.geometry, MaskGeometry::Fullscreen) {
-            switches
-                .name
-                .on_hover_text(tr("Covers the complete image with uniform mask strength."));
-        }
-        if switches.invert {
-            edits.push(MaskPropertyAction::ToggleComponentInvert);
-        }
+        use egui_phosphor::regular;
+        let metrics = moduwu_design::Metrics::of(ui.ctx());
+        let height = moduwu_design::section_header_height(metrics);
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width().max(1.0), height),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().interact_size.y = height;
+                let sign = match (component_index, component.combine) {
+                    (0, _) | (_, MaskCombineMode::Add) => regular::PLUS,
+                    (_, MaskCombineMode::Subtract) => regular::MINUS,
+                    (_, MaskCombineMode::Intersect) => regular::INTERSECT,
+                };
+                ui.label(egui::RichText::new(sign).size(14.0));
+                let mut invert = component.invert;
+                let invert_changed = ui
+                    .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let changed =
+                            moduwu_design::toggle_switch(ui, &mut invert, tr("Invert")).changed();
+                        ui.label(tr("Invert"));
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            let name = ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(component.name.as_str())
+                                        .size(moduwu_design::SECTION_TITLE_TEXT_SIZE)
+                                        .strong(),
+                                )
+                                .truncate(),
+                            );
+                            if matches!(&component.geometry, MaskGeometry::Fullscreen) {
+                                name.on_hover_text(tr(
+                                    "Covers the complete image with uniform mask strength.",
+                                ));
+                            }
+                            if component_index > 0 {
+                                if let Some(combine) = combine_menu(ui, component.combine) {
+                                    edits.push(MaskPropertyAction::SetCombine(combine));
+                                }
+                            }
+                        });
+                        changed
+                    })
+                    .inner;
+                if invert_changed {
+                    edits.push(MaskPropertyAction::ToggleComponentInvert);
+                }
+            },
+        );
         let mut opacity = component.opacity;
         if AdjustmentSlider::new(tr("Component opacity"), &mut opacity, 0.0..=1.0)
             .id_salt("Sub-mask opacity")
@@ -1178,35 +1208,34 @@ fn person_chip(
     response
 }
 
-/// Which of a [`switches_row`]'s switches were clicked, and its name label.
-struct Switches {
-    name: egui::Response,
-    invert: bool,
-}
-
-/// A group's or sub-mask's name with its Invert switch at the row's end, as
-/// a chip that fills while on. Whether it applies is its card's switch.
-fn switches_row(ui: &mut Ui, name: &str, invert: bool) -> Switches {
+/// How a component combines with the ones above it, as quiet text that
+/// opens a menu of the three operations. Returns the operation chosen.
+fn combine_menu(ui: &mut Ui, current: MaskCombineMode) -> Option<MaskCombineMode> {
     use egui_phosphor::regular;
-
-    let height = ui.spacing().interact_size.y;
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width().max(1.0), height),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            let invert = moduwu_design::chip(
-                ui,
-                format!("{}  {}", regular::SELECTION_INVERSE, tr("Invert")),
-                invert,
-            )
-            .clicked();
-            let name = ui
-                .with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate())
-                })
-                .inner;
-            Switches { name, invert }
-        },
-    )
-    .inner
+    let response = ui.add(
+        egui::Button::new(
+            egui::RichText::new(format!("{} {}", tr(current.label()), regular::CARET_DOWN))
+                .color(ui.visuals().weak_text_color()),
+        )
+        .frame_when_inactive(false),
+    );
+    let mut chosen = None;
+    moduwu_design::dropdown_menu(&response, |ui| {
+        for (mode, icon) in [
+            (MaskCombineMode::Add, regular::PLUS),
+            (MaskCombineMode::Subtract, regular::MINUS),
+            (MaskCombineMode::Intersect, regular::INTERSECT),
+        ] {
+            let item = moduwu_design::MenuItem::new(tr(mode.label()))
+                .icon(icon)
+                .selected(mode == current);
+            if ui.add(item).clicked() {
+                if mode != current {
+                    chosen = Some(mode);
+                }
+                ui.close();
+            }
+        }
+    });
+    chosen
 }

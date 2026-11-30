@@ -447,19 +447,6 @@ impl Sidebar {
         picked
     }
 
-    /// The actions of the section the Portrait sheet shows, after its
-    /// controls: its reset, removal and switch
-    /// ([`Self::show_vertical_card_footer_actions`]).
-    pub(super) fn show_mobile_footer_actions(ui: &mut Ui) {
-        ui.add_space(moduwu_design::SPACE_XS);
-        let width = ui.available_width().max(1.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).toolbar_height),
-            egui::Layout::right_to_left(egui::Align::Center),
-            Self::show_vertical_card_footer_actions,
-        );
-    }
-
     /// The sideways phone's tool rail along the right edge: the editing
     /// tools ([`SidebarTab::EDITING_TOOLS`]).
     pub(crate) fn show_android_landscape_primary_tabs(ui: &mut Ui, app: &mut CalibRawApp) {

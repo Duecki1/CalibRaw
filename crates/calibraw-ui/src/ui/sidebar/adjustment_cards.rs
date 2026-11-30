@@ -26,48 +26,11 @@ impl CardActionLayout {
 }
 
 #[derive(Clone, Copy)]
-struct VerticalCardActions {
-    /// The card's key ([`card_title_text`]).
-    title: &'static str,
-    /// The translated name its actions are labelled with.
-    name: &'static str,
-    kind: VerticalCardKind,
-    scope: Option<usize>,
-}
-
-#[derive(Clone, Copy)]
-enum VerticalCardKind {
-    Adjustment {
-        on: bool,
-        /// Has its own reset; a sub-mask's is its group's.
-        reset: bool,
-    },
-    Effect {
-        enabled: bool,
-        /// Has a reset; a legacy effect's card has none.
-        reset: bool,
-    },
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum EffectCardAction {
-    #[default]
-    None,
-    Reset,
-    Toggle,
-    Remove,
-}
-
-#[derive(Clone, Copy)]
 struct CardHeaderControls {
     /// The card's switch and edits.
     state: CardState,
     /// Takes part in closing other cards when one opens ([`single_open_cards`]).
     single_open: bool,
-    /// Puts its reset in the shared footer on portrait screens, where cards
-    /// have no header; its switch goes there in any case. A card without it
-    /// relies on another card's reset.
-    footer_reset: bool,
 }
 
 /// A section's switch and whether it has edits, which its header shows.
@@ -181,17 +144,17 @@ pub(super) fn reveal_adjustment_card(ctx: &egui::Context, title: &'static str) {
 pub(super) fn card_title_text(title: &'static str) -> &'static str {
     match title {
         "Light" => tr("Light"),
-        "Tone Curve" => tr("Tone Curve"),
+        "Tone Curve" => tr("Tone curve"),
         "Color" => tr("Color"),
-        "Color Grading" => tr("Color Grading"),
+        "Color Grading" => tr("Color grading"),
         "Detail" => tr("Detail"),
         "Effects" => tr("Effects"),
-        "Color Mixer" => tr("Color Mixer"),
+        "Color Mixer" => tr("Color mixer"),
         "Calibration" => tr("Calibration"),
         "Mask" => tr("Mask"),
         "Sub-mask" => tr("Component"),
         "Subject refinement" => tr("Subject refinement"),
-        "Lens Corrections" => tr("Lens Corrections"),
+        "Lens Corrections" => tr("Lens corrections"),
         "Film negative" => tr("Film negative"),
         "Camera match" => tr("Camera match"),
         "LUT" => tr("LUT"),
@@ -266,216 +229,6 @@ impl Sidebar {
         }
     }
 
-    fn vertical_card_actions_id() -> egui::Id {
-        egui::Id::new("develop-vertical-card-actions")
-    }
-
-    fn pending_vertical_card_action_id(scope: Option<usize>, title: &'static str) -> egui::Id {
-        egui::Id::new(("develop-vertical-card-action", scope, title))
-    }
-
-    fn pending_vertical_effect_action_id(scope: Option<usize>, title: &'static str) -> egui::Id {
-        egui::Id::new(("develop-vertical-effect-action", scope, title))
-    }
-
-    pub(super) fn begin_vertical_card_actions(ctx: &egui::Context) {
-        ctx.data_mut(|data| {
-            data.remove::<Vec<VerticalCardActions>>(Self::vertical_card_actions_id())
-        });
-    }
-
-    fn register_vertical_card_actions(
-        ui: &Ui,
-        title: &'static str,
-        name: &'static str,
-        on: bool,
-        reset: bool,
-    ) {
-        Self::register_vertical_actions(
-            ui,
-            title,
-            name,
-            VerticalCardKind::Adjustment { on, reset },
-        );
-    }
-
-    pub(super) fn register_vertical_effect_actions(
-        ui: &Ui,
-        title: &'static str,
-        enabled: bool,
-        reset: bool,
-    ) {
-        Self::register_vertical_actions(
-            ui,
-            title,
-            card_title_text(title),
-            VerticalCardKind::Effect { enabled, reset },
-        );
-    }
-
-    fn register_vertical_actions(
-        ui: &Ui,
-        title: &'static str,
-        name: &'static str,
-        kind: VerticalCardKind,
-    ) {
-        let scope = crate::app::preview_visibility::PreviewVisibility::current_scope(ui.ctx());
-        let id = Self::vertical_card_actions_id();
-        ui.ctx().data_mut(|data| {
-            let mut actions = data
-                .get_temp::<Vec<VerticalCardActions>>(id)
-                .unwrap_or_default();
-            if !actions
-                .iter()
-                .any(|entry| entry.title == title && entry.scope == scope)
-            {
-                actions.push(VerticalCardActions {
-                    title,
-                    name,
-                    kind,
-                    scope,
-                });
-            }
-            data.insert_temp(id, actions);
-        });
-    }
-
-    fn take_pending_vertical_card_action(ctx: &egui::Context, title: &'static str) -> CardAction {
-        let scope = crate::app::preview_visibility::PreviewVisibility::current_scope(ctx);
-        let id = Self::pending_vertical_card_action_id(scope, title);
-        ctx.data_mut(|data| {
-            let action = data.get_temp::<CardAction>(id).unwrap_or_default();
-            data.remove::<CardAction>(id);
-            action
-        })
-    }
-
-    fn queue_vertical_card_action(
-        ctx: &egui::Context,
-        scope: Option<usize>,
-        title: &'static str,
-        action: CardAction,
-    ) {
-        ctx.data_mut(|data| {
-            data.insert_temp(Self::pending_vertical_card_action_id(scope, title), action)
-        });
-        ctx.request_repaint();
-    }
-
-    pub(super) fn take_pending_vertical_effect_action(
-        ctx: &egui::Context,
-        title: &'static str,
-    ) -> EffectCardAction {
-        let scope = crate::app::preview_visibility::PreviewVisibility::current_scope(ctx);
-        let id = Self::pending_vertical_effect_action_id(scope, title);
-        ctx.data_mut(|data| {
-            let action = data.get_temp::<EffectCardAction>(id).unwrap_or_default();
-            data.remove::<EffectCardAction>(id);
-            action
-        })
-    }
-
-    fn queue_vertical_effect_action(
-        ctx: &egui::Context,
-        scope: Option<usize>,
-        title: &'static str,
-        action: EffectCardAction,
-    ) {
-        ctx.data_mut(|data| {
-            data.insert_temp(
-                Self::pending_vertical_effect_action_id(scope, title),
-                action,
-            )
-        });
-        ctx.request_repaint();
-    }
-
-    pub(super) fn show_vertical_card_footer_actions(ui: &mut Ui) {
-        let actions = ui
-            .ctx()
-            .data(|data| {
-                data.get_temp::<Vec<VerticalCardActions>>(Self::vertical_card_actions_id())
-            })
-            .unwrap_or_default();
-        let size = moduwu_design::toolbar_icon_size();
-
-        for entry in actions {
-            crate::app::preview_visibility::PreviewVisibility::set_mask_scope(
-                ui.ctx(),
-                entry.scope,
-            );
-            let title = entry.name;
-            let reset = match entry.kind {
-                VerticalCardKind::Adjustment { reset, .. } => reset,
-                VerticalCardKind::Effect { reset, .. } => reset,
-            };
-            if reset
-                && moduwu_design::ghost_icon_button(
-                    ui,
-                    egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
-                    size,
-                    &tr_fmt("Reset {title}", &[("title", &title)]),
-                )
-                .clicked()
-            {
-                match entry.kind {
-                    VerticalCardKind::Adjustment { .. } => Self::queue_vertical_card_action(
-                        ui.ctx(),
-                        entry.scope,
-                        entry.title,
-                        CardAction::Reset,
-                    ),
-                    VerticalCardKind::Effect { .. } => Self::queue_vertical_effect_action(
-                        ui.ctx(),
-                        entry.scope,
-                        entry.title,
-                        EffectCardAction::Reset,
-                    ),
-                }
-            }
-
-            match entry.kind {
-                VerticalCardKind::Effect { enabled, .. } => {
-                    if moduwu_design::ghost_icon_button(
-                        ui,
-                        egui_phosphor::regular::TRASH,
-                        size,
-                        &tr_fmt("Remove {title}", &[("title", &title)]),
-                    )
-                    .clicked()
-                    {
-                        Self::queue_vertical_effect_action(
-                            ui.ctx(),
-                            entry.scope,
-                            entry.title,
-                            EffectCardAction::Remove,
-                        );
-                    }
-                    if card_switch(ui, enabled, title).clicked() {
-                        Self::queue_vertical_effect_action(
-                            ui.ctx(),
-                            entry.scope,
-                            entry.title,
-                            EffectCardAction::Toggle,
-                        );
-                    }
-                }
-                VerticalCardKind::Adjustment { on, .. } => {
-                    if card_switch(ui, on, title).clicked() {
-                        Self::queue_vertical_card_action(
-                            ui.ctx(),
-                            entry.scope,
-                            entry.title,
-                            CardAction::Toggle,
-                        );
-                    }
-                }
-            }
-        }
-
-        crate::app::preview_visibility::PreviewVisibility::set_mask_scope(ui.ctx(), None);
-    }
-
     /// A card with a switch in its header, set from `state`; off greys out
     /// its body. Its handler applies the returned action, flipping the switch
     /// and resetting.
@@ -519,54 +272,6 @@ impl Sidebar {
             CardHeaderControls {
                 state,
                 single_open: true,
-                footer_reset: true,
-            },
-            contents,
-        )
-    }
-
-    /// The selected mask group's card, switched by whether the mask applies.
-    /// On portrait screens, where cards have no header, its footer reset
-    /// also stands for the sub-mask card.
-    pub(super) fn mask_group_card(
-        ui: &mut Ui,
-        state: CardState,
-        foldable: bool,
-        contents: impl FnOnce(&mut Ui),
-    ) -> CardAction {
-        Self::adjustment_card_controls(
-            ui,
-            "Mask",
-            card_title_text("Mask"),
-            true,
-            foldable,
-            CardHeaderControls {
-                state,
-                single_open: false,
-                footer_reset: true,
-            },
-            contents,
-        )
-    }
-
-    /// The selected sub-mask's card, below its group's, switched by whether
-    /// the sub-mask takes part in the mask.
-    pub(super) fn submask_card(
-        ui: &mut Ui,
-        state: CardState,
-        foldable: bool,
-        contents: impl FnOnce(&mut Ui),
-    ) -> CardAction {
-        Self::adjustment_card_controls(
-            ui,
-            "Sub-mask",
-            card_title_text("Sub-mask"),
-            true,
-            foldable,
-            CardHeaderControls {
-                state,
-                single_open: false,
-                footer_reset: false,
             },
             contents,
         )
@@ -591,11 +296,7 @@ impl Sidebar {
         header_controls: CardHeaderControls,
         contents: impl FnOnce(&mut Ui),
     ) -> CardAction {
-        let CardHeaderControls {
-            state,
-            single_open,
-            footer_reset,
-        } = header_controls;
+        let CardHeaderControls { state, single_open } = header_controls;
         let reveal = ui
             .ctx()
             .data_mut(|data| data.remove_temp::<bool>(card_reveal_id(title)))
@@ -607,15 +308,9 @@ impl Sidebar {
                     moduwu_design::section_header_height(moduwu_design::Metrics::of(ui.ctx()));
                 let body = |ui: &mut Ui| {
                     ui.add_enabled_ui(state.on, contents);
+                    ui.add_space(moduwu_design::SECTION_BOTTOM_SPACE);
                 };
-                if Self::cards_use_footer(ui.ctx()) {
-                    // Vertical-screen cards deliberately have no header. Their switch and reset
-                    // are registered here and rendered outside the cards in the shared sidebar
-                    // footer alongside the other mobile actions.
-                    body(ui);
-                    Self::register_vertical_card_actions(ui, title, name, state.on, footer_reset);
-                    action = Self::take_pending_vertical_card_action(ui.ctx(), title);
-                } else if foldable {
+                if foldable && !Self::cards_use_footer(ui.ctx()) {
                     let mut header_clicked = false;
                     let ctx = ui.ctx().clone();
                     let mut header =

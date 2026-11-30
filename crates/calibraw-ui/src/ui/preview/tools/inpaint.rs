@@ -192,25 +192,31 @@ impl Preview {
                 None
             };
             if let Some(label) = status {
+                // A status chip: a dark pill centred at the top of the photo.
                 let viewport = layout.viewport_rect;
-                let origin = crate::ui::sidebar::Sidebar::canvas_label_origin(ui.ctx(), viewport);
+                let photo = visible_rect.intersect(viewport);
                 let painter = ui.painter_at(viewport);
-                let padding = egui::vec2(9.0, 5.0);
+                let padding = egui::vec2(12.0, 6.0);
                 let text = egui::WidgetText::from(label).into_galley(
                     ui,
                     Some(egui::TextWrapMode::Wrap),
-                    (viewport.right() - origin.x - 30.0).max(1.0),
+                    (viewport.width() - 2.0 * padding.x - 24.0).max(1.0),
                     egui::TextStyle::Body,
                 );
-                let rect = egui::Rect::from_min_size(origin, text.size() + 2.0 * padding);
+                let size = text.size() + 2.0 * padding;
+                let top = photo.top().max(viewport.top()) + 14.0;
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(photo.center().x - size.x * 0.5, top),
+                    size,
+                );
                 ui.interact(
                     rect,
                     ui.id().with("retouch-source-status"),
                     egui::Sense::hover(),
                 )
                 .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
-                painter.rect_filled(rect, 8.0, egui::Color32::from_black_alpha(180));
-                painter.galley(origin + padding, text, egui::Color32::WHITE);
+                painter.rect_filled(rect, size.y * 0.5, egui::Color32::from_black_alpha(170));
+                painter.galley(rect.min + padding, text, egui::Color32::WHITE);
             }
         }
         let projection = layout.projection(

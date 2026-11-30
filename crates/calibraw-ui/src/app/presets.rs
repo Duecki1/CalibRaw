@@ -5,8 +5,10 @@ use crate::presets::{Preset, PresetError, StoredPreset};
 
 mod amount;
 mod preview;
+mod thumbnails;
 use amount::AppliedPreset;
 use preview::PresetHoverPreview;
+use thumbnails::PresetThumbnails;
 
 /// The folder that stores presets, next to the app settings file.
 pub(crate) fn preset_folder_for_settings(settings_path: &Path) -> Option<PathBuf> {
@@ -33,6 +35,8 @@ pub(crate) struct PresetState {
     panel_preset: Option<(PathBuf, u64)>,
     /// The preset applied last, whose amount may still change.
     applied: Option<AppliedPreset>,
+    /// Thumbnails of the open photo in each preset's look.
+    thumbnails: PresetThumbnails,
 }
 
 impl PresetState {
@@ -109,6 +113,24 @@ impl PresetState {
                 && Some(stored.path.as_path()) != except
                 && stored.preset.is_named(name, group)
         })
+    }
+
+    /// The thumbnail of the preset at `path` and its size in pixels, once
+    /// it has rendered.
+    pub(crate) fn thumbnail(&self, path: &Path) -> Option<(egui::TextureId, egui::Vec2)> {
+        self.thumbnails
+            .texture(path)
+            .map(|texture| (texture.id(), texture.size_vec2()))
+    }
+
+    /// Whether preset thumbnails are rendering.
+    pub(crate) fn thumbnails_rendering(&self) -> bool {
+        self.thumbnails.rendering()
+    }
+
+    /// Asks for the thumbnails of the presets the panel shows.
+    pub(crate) fn request_thumbnails(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.thumbnails.request(paths);
     }
 
     pub(crate) fn dialog_open(&self) -> bool {

@@ -32,12 +32,12 @@ impl AdjustmentGroup {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Light => "Light",
-            Self::ToneCurve => "Tone Curve",
+            Self::ToneCurve => "Tone curve",
             Self::Color => "Color",
-            Self::ColorGrading => "Color Grading",
+            Self::ColorGrading => "Color grading",
             Self::Detail => "Detail",
             Self::Effects => "Effects",
-            Self::ColorMixer => "Color Mixer",
+            Self::ColorMixer => "Color mixer",
             Self::Calibration => "Calibration",
         }
     }

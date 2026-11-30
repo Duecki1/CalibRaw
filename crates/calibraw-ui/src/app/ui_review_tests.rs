@@ -567,6 +567,13 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 Arc::clone(&platform) as Arc<dyn crate::platform::Platform>,
             );
             app.inpaint.tool = InpaintTool::Clone;
+            // Preset thumbnails render on the editor's device, as in the app.
+            app.library
+                .set_saved_edits_gpu(crate::app::SavedEditsGpu::new(
+                    device.clone(),
+                    queue.clone(),
+                    Arc::new(crate::pipeline::GpuProgramPrewarm::on_demand(None)),
+                ));
             let mut renderer = Renderer::new(
                 &device,
                 wgpu::TextureFormat::Rgba8Unorm,
@@ -746,6 +753,42 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     Setup::MaskBrush => SETTLE_FRAMES + 3,
                     _ => SETTLE_FRAMES,
                 };
+                // Preset thumbnails render on a worker: wait until the panel
+                // has asked for them and they have arrived, so the capture
+                // shows them however long rendering takes.
+                if case.tab == AppTab::Develop && case.sidebar == SidebarTab::Presets {
+                    let started = Instant::now();
+                    for warm_frame in 0.. {
+                        let mut output = context.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(size[0] as f32, size[1] as f32),
+                                )),
+                                time: Some(frame_number as f64 / 10.0),
+                                ..Default::default()
+                            },
+                            |ui| eframe::App::ui(&mut app, ui, &mut frame),
+                        );
+                        frame_number += 1;
+                        for (id, deltas) in output.textures_delta.set.drain() {
+                            for delta in &deltas {
+                                renderer.update_texture(&device, &queue, id, delta);
+                            }
+                        }
+                        for id in output.textures_delta.free.drain() {
+                            renderer.free_texture(&id);
+                        }
+                        if warm_frame > 0 && !app.presets.thumbnails_rendering() {
+                            break;
+                        }
+                        assert!(
+                            started.elapsed() < LIBRARY_TIMEOUT,
+                            "{name}: preset thumbnails did not render within {LIBRARY_TIMEOUT:?}"
+                        );
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                }
                 let mut final_output = None;
                 let mut drag_start = None;
                 let mut thumbnail_before_drag = None;

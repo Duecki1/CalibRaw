@@ -6,7 +6,7 @@ use egui_phosphor::regular;
 use moduwu_design::{IconTile, TileSize};
 
 /// The picker's width when its button is narrower, as the strip's are.
-pub(super) const KIND_PICKER_MIN_WIDTH: f32 = 300.0;
+pub(super) const KIND_PICKER_MIN_WIDTH: f32 = 360.0;
 
 const GROUPS: [(&str, &[MaskKind]); 3] = [
     (
@@ -65,18 +65,86 @@ pub(super) fn new_mask(ui: &mut Ui, compact: bool, enabled: bool) -> Option<Mask
     let response = ui
         .add_enabled_ui(enabled, |ui| {
             if compact {
-                moduwu_design::rail_item(ui, regular::PLUS, Some(tr("New")), title, false)
+                new_tile(ui, title)
             } else {
                 add_row(ui, title)
             }
         })
         .inner;
+    show_new_mask_picker(&response, title)
+}
+
+/// New mask as the mask list's header button: a plus and "New", opening
+/// the kind picker.
+pub(super) fn new_mask_button(ui: &mut Ui, enabled: bool) -> Option<MaskKind> {
+    let title = tr("New mask");
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            moduwu_design::secondary_button(ui, format!("{}  {}", regular::PLUS, tr("New")))
+                .on_hover_text(title)
+        })
+        .inner;
+    show_new_mask_picker(&response, title)
+}
+
+/// New mask as a plus icon, for the collapsed mask list.
+pub(super) fn new_mask_icon(ui: &mut Ui, enabled: bool) -> Option<MaskKind> {
+    let title = tr("New mask");
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            moduwu_design::ghost_icon_button(ui, regular::PLUS, egui::Vec2::splat(32.0), title)
+        })
+        .inner;
+    show_new_mask_picker(&response, title)
+}
+
+/// New mask at the start of the Portrait strip: a rounded tile with a plus,
+/// over "New".
+fn new_tile(ui: &mut Ui, title: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(52.0, ui.available_height().clamp(40.0, 66.0)),
+        egui::Sense::click(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), title)
+    });
+    let visuals = ui.style().interact(&response);
+    let tile = egui::Rect::from_min_size(
+        egui::pos2(rect.center().x - 23.0, rect.top() + 6.0),
+        egui::vec2(46.0, 40.0),
+    );
+    let painter = ui.painter();
+    painter.rect(
+        tile,
+        moduwu_design::Metrics::of(ui.ctx()).control_radius(),
+        visuals.weak_bg_fill,
+        visuals.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        tile.center(),
+        egui::Align2::CENTER_CENTER,
+        regular::PLUS,
+        egui::FontId::proportional(20.0),
+        visuals.text_color(),
+    );
+    painter.text(
+        egui::pos2(rect.center().x, tile.bottom() + 5.0),
+        egui::Align2::CENTER_TOP,
+        tr("New"),
+        egui::FontId::proportional(11.0),
+        visuals.text_color(),
+    );
+    response.on_hover_text(title)
+}
+
+fn show_new_mask_picker(response: &egui::Response, title: &str) -> Option<MaskKind> {
     moduwu_design::Picker::new(
         KIND_PICKER_MIN_WIDTH,
         moduwu_design::PickerPlacement::BelowOrAbove,
     )
     .title(title)
-    .show_menu(&response, mask_kind_tiles)
+    .show_menu(response, mask_kind_tiles)
 }
 
 pub(super) fn add_component(ui: &mut Ui, enabled: bool) -> Option<(MaskKind, MaskCombineMode)> {
@@ -105,6 +173,18 @@ pub(super) fn add_component(ui: &mut Ui, enabled: bool) -> Option<(MaskKind, Mas
 
 fn add_row(ui: &mut Ui, label: &str) -> egui::Response {
     moduwu_design::dashed_button(ui, regular::PLUS, label)
+}
+
+/// Tiles per row in a picker `width` points wide: four where they keep
+/// about 70 points each, fewer in narrow pickers.
+pub(in crate::ui::sidebar) fn picker_columns(width: f32) -> usize {
+    if width >= 300.0 {
+        4
+    } else if width >= 220.0 {
+        3
+    } else {
+        2
+    }
 }
 
 pub(super) fn mask_kind_icon(kind: MaskKind) -> &'static str {
@@ -147,15 +227,19 @@ fn mask_kind_tile_label(kind: MaskKind) -> &'static str {
 /// Every available kind as a tile, filling the available width. An
 /// experimental kind carries a flask badge. Returns the clicked kind.
 pub(super) fn mask_kind_tiles(ui: &mut Ui) -> Option<MaskKind> {
-    let gap = moduwu_design::SPACE_XS;
+    let gap = moduwu_design::SPACE_SM;
     ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
     let mut picked = None;
     let size = TileSize {
-        height: 64.0,
-        icon: 20.0,
-        label: 11.5,
+        height: if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
+            64.0
+        } else {
+            62.0
+        },
+        icon: 22.0,
+        label: 11.0,
     };
-    let per_row = if ui.available_width() >= 290.0 { 3 } else { 2 };
+    let per_row = picker_columns(ui.available_width());
     let width = moduwu_design::tile_width(ui, per_row);
     for (index, (label, kinds)) in GROUPS.into_iter().enumerate() {
         let kinds: Vec<_> = kinds

@@ -29,61 +29,46 @@ fn retouch_alignment_help(alignment: RetouchAlignment) -> &'static str {
 }
 
 impl Sidebar {
-    /// The Remove, Clone and Heal buttons across the row.
+    /// Remove, Clone and Heal as one segmented control across the row.
     pub(super) fn show_inpaint_tool_row(ui: &mut Ui, app: &mut CalibRawApp) {
-        ui.horizontal(|ui| {
-            let spacing = ui.spacing().item_spacing.x;
-            let tool_width = ((ui.available_width() - spacing * 2.0) / 3.0).max(1.0);
-            for tool in InpaintTool::ALL {
-                if moduwu_design::segmented_button(
-                    ui,
-                    tool.label(),
-                    app.inpaint.tool == tool,
-                    tool_width,
-                )
-                .on_hover_text(inpaint_tool_help(tool))
-                .clicked()
-                {
-                    app.dispatch_action(AppAction::SelectInpaintTool(tool));
-                }
-            }
-        });
+        let mut tool = app.inpaint.tool;
+        let options = InpaintTool::ALL.map(|tool| (tool, tool.label()));
+        let width = ui.available_width().max(1.0);
+        if moduwu_design::segmented_control(ui, &mut tool, &options, width)
+            .on_hover_text(inpaint_tool_help(app.inpaint.tool))
+            .changed()
+        {
+            app.dispatch_action(AppAction::SelectInpaintTool(tool));
+        }
     }
 
-    /// The Tool card: the tool row when `tool_row`, then a Clone or Heal
-    /// source's alignment and placement.
-    fn show_inpaint_tool_card(ui: &mut Ui, app: &mut CalibRawApp, tool_row: bool) {
-        let tool_help = inpaint_tool_help(app.inpaint.tool);
-        moduwu_design::section_card_with_help(ui, tr("Tool"), tool_help, |ui| {
-            if tool_row {
-                Self::show_inpaint_tool_row(ui, app);
-            }
-
-            if app.inpaint.tool.retouch().is_some() {
-                let previous_alignment = app.inpaint.alignment;
-                let alignment_help = retouch_alignment_help(app.inpaint.alignment);
-                moduwu_design::form_combo_with_help(
-                    ui,
-                    tr("Source alignment"),
-                    "retouch-source-alignment",
-                    tr(app.inpaint.alignment.label()),
-                    180.0,
-                    alignment_help,
-                    |ui| {
-                        for alignment in RetouchAlignment::ALL {
-                            ui.selectable_value(
-                                &mut app.inpaint.alignment,
-                                alignment,
-                                tr(alignment.label()),
-                            )
-                            .on_hover_text(retouch_alignment_help(alignment));
-                        }
-                    },
-                );
-                if previous_alignment != app.inpaint.alignment {
-                    app.inpaint.aligned_offset = None;
+    /// A Clone or Heal source's section: its alignment and placement.
+    fn show_inpaint_source_card(ui: &mut Ui, app: &mut CalibRawApp) {
+        moduwu_design::section_card(ui, tr("Source alignment"), |ui| {
+            let previous_alignment = app.inpaint.alignment;
+            let alignment_help = retouch_alignment_help(app.inpaint.alignment);
+            let width = ui.available_width().max(1.0);
+            moduwu_design::combo_box(
+                "retouch-source-alignment",
+                tr(app.inpaint.alignment.label()),
+                width,
+            )
+            .show_ui(ui, |ui| {
+                for alignment in RetouchAlignment::ALL {
+                    ui.selectable_value(
+                        &mut app.inpaint.alignment,
+                        alignment,
+                        tr(alignment.label()),
+                    )
+                    .on_hover_text(retouch_alignment_help(alignment));
                 }
-                if ui
+            })
+            .response
+            .on_hover_text(alignment_help);
+            if previous_alignment != app.inpaint.alignment {
+                app.inpaint.aligned_offset = None;
+            }
+            if ui
                     .add_enabled_ui(!app.inpaint_processing(), |ui| {
                         moduwu_design::toggle_button(
                             ui,
@@ -101,7 +86,6 @@ impl Sidebar {
                 {
                     app.inpaint.source_pick_active = !app.inpaint.source_pick_active;
                 }
-            }
         });
     }
 
@@ -117,38 +101,45 @@ impl Sidebar {
             crate::ui::components::ai_edit_notice::ai_edit_notice(ui);
             moduwu_design::card_gap(ui);
         }
-        let tool_row = layout == ScreenLayout::Horizontal;
-        if tool_row || app.inpaint.tool.retouch().is_some() {
-            Self::show_inpaint_tool_card(ui, app, tool_row);
+        // The portrait layout picks the tool in the context bar.
+        if layout == ScreenLayout::Horizontal {
+            ui.add_space(moduwu_design::SPACE_XS);
+            Self::show_inpaint_tool_row(ui, app);
+            ui.add_space(moduwu_design::SPACE_XS);
         }
         moduwu_design::section_card(ui, tr("Brush"), |ui| {
             ui.add_enabled_ui(!app.inpaint_processing(), |ui| {
                 let mut size_percent = app.inpaint.brush_size * 100.0;
-                if AdjustmentSlider::new(tr("Size (%)"), &mut size_percent, 0.25..=25.0)
+                if AdjustmentSlider::new(tr("Size"), &mut size_percent, 0.25..=25.0)
                     .id_salt("Size")
                     .decimals(1)
                     .step(0.25)
                     .reset_to(5.5)
+                    .suffix(" %")
                     .show(ui)
                 {
                     app.inpaint.brush_size = size_percent / 100.0;
                 }
                 if app.inpaint.tool.retouch().is_some() {
                     let mut feather_percent = (1.0 - app.inpaint.brush_hardness) * 100.0;
-                    if AdjustmentSlider::new(tr("Feather (%)"), &mut feather_percent, 0.0..=100.0)
+                    if AdjustmentSlider::new(tr("Feather"), &mut feather_percent, 0.0..=100.0)
+                        .id_salt("Feather (%)")
                         .decimals(0)
                         .step(1.0)
                         .reset_to(50.0)
+                        .suffix(" %")
                         .show(ui)
                     {
                         app.inpaint.brush_hardness = 1.0 - feather_percent / 100.0;
                     }
                 }
                 let mut opacity_percent = app.inpaint.brush_opacity * 100.0;
-                if AdjustmentSlider::new(tr("Opacity (%)"), &mut opacity_percent, 1.0..=100.0)
+                if AdjustmentSlider::new(tr("Opacity"), &mut opacity_percent, 1.0..=100.0)
+                    .id_salt("Opacity (%)")
                     .decimals(0)
                     .step(1.0)
                     .reset_to(100.0)
+                    .suffix(" %")
                     .show(ui)
                 {
                     app.inpaint.brush_opacity = opacity_percent / 100.0;
@@ -167,6 +158,10 @@ impl Sidebar {
                 });
             }
         });
+
+        if app.inpaint.tool.retouch().is_some() {
+            Self::show_inpaint_source_card(ui, app);
+        }
 
         let history_title = tr_fmt(
             "{tool} stroke history",
@@ -273,7 +268,9 @@ impl Sidebar {
                 let mut opacity_percent = opacity * 100.0;
                 let changed = ui
                     .add_enabled_ui(!app.inpaint_processing(), |ui| {
-                        AdjustmentSlider::new(tr("Opacity (%)"), &mut opacity_percent, 0.0..=100.0)
+                        AdjustmentSlider::new(tr("Opacity"), &mut opacity_percent, 0.0..=100.0)
+                            .id_salt("Opacity (%)")
+                            .suffix(" %")
                             .decimals(0)
                             .step(1.0)
                             .reset_to(100.0)

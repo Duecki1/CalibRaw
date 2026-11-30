@@ -1,5 +1,9 @@
 use super::*;
 
+/// A Portrait strip card's thumbnail size and the card's height.
+const STRIP_THUMBNAIL: egui::Vec2 = egui::vec2(60.0, 40.0);
+const STRIP_CARD_HEIGHT: f32 = 66.0;
+
 impl Sidebar {
     pub(super) fn refresh_mask_thumbnails(ui: &mut Ui, app: &mut CalibRawApp) {
         let selected_mask = app.masks.stack.selected_mask;
@@ -169,6 +173,8 @@ impl Sidebar {
         textures.truncate(desired_len);
     }
 
+    /// A mask in the Portrait strip: its coverage thumbnail over its name,
+    /// ringed in the selection colour while `selected`.
     pub(super) fn mask_thumbnail_card(
         ui: &mut Ui,
         photo: Option<(egui::TextureId, [u32; 2])>,
@@ -176,9 +182,10 @@ impl Sidebar {
         label: &str,
         selected: bool,
         enabled: bool,
+        tint: egui::Color32,
     ) -> egui::Response {
         use eframe::egui::{Stroke, StrokeKind};
-        let size = egui::vec2(super::list::THUMBNAIL_TARGET, 58.0);
+        let size = egui::vec2(super::list::THUMBNAIL_TARGET, STRIP_CARD_HEIGHT);
         let (rect, response) = ui.allocate_exact_size(size, super::list::mask_selection_sense(ui));
         response.widget_info(|| {
             egui::WidgetInfo::selected(
@@ -189,16 +196,15 @@ impl Sidebar {
             )
         });
         if ui.is_rect_visible(rect) {
-            let painter = ui.painter();
-            let image = egui::Rect::from_center_size(
-                egui::pos2(rect.center().x, rect.top() + 24.0),
-                egui::Vec2::splat(36.0),
+            let image = egui::Rect::from_min_size(
+                egui::pos2(rect.center().x - STRIP_THUMBNAIL.x * 0.5, rect.top() + 6.0),
+                STRIP_THUMBNAIL,
             );
-            Self::paint_mask_thumbnail(painter, image, photo, texture, enabled);
-            let text = egui::WidgetText::from(egui::RichText::new(label).size(10.0)).into_galley(
+            Self::paint_mask_cover_thumbnail(ui.painter(), image, photo, texture, enabled, tint);
+            let text = egui::WidgetText::from(egui::RichText::new(label).size(11.0)).into_galley(
                 ui,
                 Some(egui::TextWrapMode::Truncate),
-                rect.width() - 4.0,
+                rect.width() - 2.0,
                 egui::TextStyle::Small,
             );
             let color = if enabled {
@@ -206,57 +212,131 @@ impl Sidebar {
             } else {
                 ui.visuals().weak_text_color()
             };
+            let painter = ui.painter();
             painter.galley(
-                egui::pos2(
-                    rect.center().x - text.size().x * 0.5,
-                    rect.bottom() - text.size().y,
-                ),
+                egui::pos2(rect.center().x - text.size().x * 0.5, image.bottom() + 5.0),
                 text,
                 color,
             );
             if selected || response.has_focus() {
+                // A 2 point gap, then a 3 point ring.
                 painter.rect_stroke(
-                    image.expand(2.0),
-                    6.0,
+                    image.expand(5.0),
+                    11.0,
                     Stroke::new(3.0, moduwu_design::selection_outline(ui.visuals())),
-                    StrokeKind::Outside,
+                    StrokeKind::Inside,
                 );
             }
         }
         response.on_hover_text(label)
     }
 
-    /// Coverage is in source coordinates. Fit the source texture behind it
-    /// using the same aspect-preserving letterbox as the raster.
-    pub(super) fn paint_mask_thumbnail(
+    /// A mask's coverage over the photo, filling `rect` with rounded corners
+    /// (the photo cropped to `rect`'s shape) and the coverage in `tint`.
+    /// The coverage texture is the photo's shape letterboxed in a square
+    /// ([`Self::coverage_thumbnail_image`]), so it takes the same crop of
+    /// the photo's part of the square.
+    pub(super) fn paint_mask_cover_thumbnail(
         painter: &egui::Painter,
         rect: egui::Rect,
         photo: Option<(egui::TextureId, [u32; 2])>,
         coverage: Option<&egui::TextureHandle>,
         enabled: bool,
+        tint: egui::Color32,
     ) {
-        use eframe::egui::{pos2, Color32, Rect};
-        let uv = Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0));
-        painter.rect_filled(rect, 4.0, Color32::from_gray(24));
-        if let Some((photo, [width, height])) = photo {
-            let (width, height) =
+        use eframe::egui::epaint::RectShape;
+        use eframe::egui::{pos2, vec2, Color32, Rect};
+        const RADIUS: f32 = 6.0;
+        painter.rect_filled(rect, RADIUS, Color32::from_gray(24));
+        let [width, height] = photo.map_or([1, 1], |(_, size)| size);
+        let photo_aspect = width.max(1) as f32 / height.max(1) as f32;
+        let rect_aspect = rect.width() / rect.height().max(1.0);
+        let crop = if photo_aspect > rect_aspect {
+            let fraction = rect_aspect / photo_aspect;
+            Rect::from_min_max(
+                pos2((1.0 - fraction) * 0.5, 0.0),
+                pos2((1.0 + fraction) * 0.5, 1.0),
+            )
+        } else {
+            let fraction = photo_aspect / rect_aspect;
+            Rect::from_min_max(
+                pos2(0.0, (1.0 - fraction) * 0.5),
+                pos2(1.0, (1.0 + fraction) * 0.5),
+            )
+        };
+        if let Some((texture, _)) = photo {
+            let shade = Color32::from_gray(if enabled { 210 } else { 90 });
+            painter.add(RectShape::filled(rect, RADIUS, shade).with_texture(texture, crop));
+        }
+        if let Some(coverage) = coverage {
+            let edge = Self::MASK_THUMBNAIL_EDGE as f32;
+            let (fit_width, fit_height) =
                 Self::thumbnail_fit_size(width, height, Self::MASK_THUMBNAIL_EDGE);
-            let size = rect.size() * egui::vec2(width as f32, height as f32)
-                / Self::MASK_THUMBNAIL_EDGE as f32;
-            painter.image(
-                photo,
-                Rect::from_center_size(rect.center(), size),
-                uv,
-                Color32::from_gray(if enabled { 130 } else { 70 }),
+            let region = Rect::from_min_size(
+                pos2(
+                    (edge - fit_width as f32) * 0.5 / edge,
+                    (edge - fit_height as f32) * 0.5 / edge,
+                ),
+                vec2(fit_width as f32 / edge, fit_height as f32 / edge),
+            );
+            let uv = Rect::from_min_max(
+                region.lerp_inside(crop.min.to_vec2()),
+                region.lerp_inside(crop.max.to_vec2()),
+            );
+            let strength = if enabled { 0.6 } else { 0.25 };
+            painter.add(
+                RectShape::filled(rect, RADIUS, tint.gamma_multiply(strength))
+                    .with_texture(coverage.id(), uv),
             );
         }
-        if let Some(texture) = coverage {
-            painter.image(
-                texture.id(),
-                rect,
-                uv,
-                Color32::from_white_alpha(if enabled { 180 } else { 72 }),
-            );
+    }
+
+    /// A mask in the collapsed list: its coverage thumbnail, ringed in the
+    /// selection colour while `selected`. The name shows on hover.
+    pub(super) fn collapsed_mask_thumbnail(
+        ui: &mut Ui,
+        photo: Option<(egui::TextureId, [u32; 2])>,
+        coverage: Option<&egui::TextureHandle>,
+        name: &str,
+        selected: bool,
+        enabled: bool,
+        tint: egui::Color32,
+    ) -> egui::Response {
+        use eframe::egui::{Stroke, StrokeKind};
+        const THUMBNAIL: egui::Vec2 = egui::vec2(42.0, 30.0);
+        const SLOT_HEIGHT: f32 = 40.0;
+        let (slot, response) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width().max(THUMBNAIL.x), SLOT_HEIGHT),
+            super::list::mask_selection_sense(ui),
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                ui.is_enabled(),
+                selected,
+                name,
+            )
+        });
+        let rect = egui::Rect::from_center_size(slot.center(), THUMBNAIL);
+        if ui.is_rect_visible(slot) {
+            Self::paint_mask_cover_thumbnail(ui.painter(), rect, photo, coverage, enabled, tint);
+            let painter = ui.painter();
+            if selected || response.has_focus() {
+                painter.rect_stroke(
+                    rect.expand(5.0),
+                    11.0,
+                    Stroke::new(3.0, moduwu_design::selection_outline(ui.visuals())),
+                    StrokeKind::Inside,
+                );
+            } else {
+                painter.rect_stroke(
+                    rect.expand(1.0),
+                    7.0,
+                    Stroke::new(1.0, egui::Color32::from_white_alpha(60)),
+                    StrokeKind::Outside,
+                );
+            }
         }
+        response.on_hover_text(name)
     }
 }

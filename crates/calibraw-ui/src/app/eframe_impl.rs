@@ -136,7 +136,9 @@ impl CalibRawApp {
                 self.ui.error_dialogs.dismiss_current();
             } else if moduwu_design::dismiss_menu_sheet(ui.ctx()) {
                 // Back left a menu's submenu page, or closed the menu.
-            } else if self.android_foreground_task_active() {
+            } else if self.library.dismiss_adjustment_dialog()
+                || self.android_foreground_task_active()
+            {
                 ui.ctx().request_repaint();
             } else if self.ui.active_tab == AppTab::Library && self.library.folder_sidebar_open() {
                 self.set_library_folder_sidebar_open(false);
@@ -352,9 +354,18 @@ impl eframe::App for CalibRawApp {
             && crate::ui::layout::DevelopArrangement::of(caps, ui.ctx().content_rect().size())
                 == crate::ui::layout::DevelopArrangement::Overlay;
         self.refresh_status();
+        let surfaces = crate::ui::layout::DockedSurfaces::of(ui.ctx());
+        let docked_develop = self.ui.active_tab == AppTab::Develop && !overlay_develop;
+        if docked_develop && surfaces.inset() {
+            // The window colour around the inset surfaces and behind the
+            // top bar and tool rail.
+            ui.painter()
+                .rect_filled(ui.max_rect(), 0.0, ui.visuals().window_fill);
+        }
         // On mobile the library and settings draw their own headers.
         if !overlay_develop && (caps.is_desktop() || self.ui.active_tab == AppTab::Develop) {
             egui::Panel::top("top_bar")
+                .show_separator_line(!(docked_develop && surfaces.inset()))
                 .frame(moduwu_design::toolbar_frame(ui))
                 .show(ui, |ui| TopBar::show(ui, self, frame));
         }
@@ -363,8 +374,9 @@ impl eframe::App for CalibRawApp {
         if self.ui.active_tab == AppTab::Develop && !overlay_develop {
             egui::Panel::right(crate::ui::layout::DEVELOP_TOOL_RAIL_ID)
                 .resizable(false)
+                .show_separator_line(!surfaces.inset())
                 .exact_size(Sidebar::docked_tool_rail_width(ui.ctx()))
-                .frame(moduwu_design::panel_frame(ui))
+                .frame(surfaces.rail_frame(ui))
                 .show(ui, |ui| {
                     crate::ui::layout::docked_panel_contents(ui, |ui| {
                         Sidebar::show_docked_tool_rail(ui, self)
@@ -391,6 +403,7 @@ impl eframe::App for CalibRawApp {
                 set_develop_sidebar_panel_width(ui.ctx(), panel_id, panel_width);
                 egui::Panel::right(panel_id)
                     .resizable(true)
+                    .show_separator_line(!surfaces.inset())
                     .min_size(ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH)
                     // Keep the sidebar at the user's chosen width
                     // even while it is being resized. This prevents
@@ -398,7 +411,7 @@ impl eframe::App for CalibRawApp {
                     // panel through their layout.
                     .max_size(panel_width)
                     .default_size(panel_width)
-                    .frame(moduwu_design::panel_frame(ui))
+                    .frame(surfaces.panel_frame(ui))
                     .show(ui, |ui| {
                         crate::ui::layout::docked_panel_contents(ui, |ui| {
                             Sidebar::show(ui, self, layout, frame)
@@ -408,8 +421,9 @@ impl eframe::App for CalibRawApp {
             if let Some(width) = Sidebar::mask_list_docked_width(self, ui) {
                 egui::Panel::right(crate::ui::layout::DEVELOP_MASK_STRIP_ID)
                     .resizable(false)
+                    .show_separator_line(!surfaces.inset())
                     .exact_size(width)
-                    .frame(Sidebar::mask_list_frame(ui))
+                    .frame(Sidebar::mask_list_frame(ui, surfaces))
                     .show(ui, |ui| {
                         crate::ui::layout::docked_panel_contents(ui, |ui| {
                             Sidebar::show_desktop_mask_list(ui, self, frame, true);
@@ -422,9 +436,12 @@ impl eframe::App for CalibRawApp {
             && !overlay_develop
             && self.develop_ui.filmstrip_open
         {
+            let backdrop = self.preview_backdrop_color();
             egui::Panel::bottom("filmstrip")
                 .resizable(false)
-                .exact_size(crate::ui::develop::FILMSTRIP_HEIGHT)
+                .show_separator_line(false)
+                .exact_size(crate::ui::develop::filmstrip_height(ui.ctx()) + surfaces.gap())
+                .frame(surfaces.filmstrip_frame(backdrop))
                 .show(ui, |ui| {
                     crate::ui::layout::docked_panel_contents(ui, |ui| {
                         Develop::show_filmstrip(ui, self, frame)
@@ -464,7 +481,12 @@ impl eframe::App for CalibRawApp {
         }
 
         self.flush_mask_geometry_interaction();
-        let central_panel = if self.ui.active_tab == AppTab::Develop {
+        let central_panel = if docked_develop {
+            egui::CentralPanel::default().frame(surfaces.canvas_frame(
+                self.preview_backdrop_color(),
+                self.develop_ui.filmstrip_open,
+            ))
+        } else if self.ui.active_tab == AppTab::Develop {
             egui::CentralPanel::default().frame(
                 egui::Frame::new()
                     .fill(self.preview_backdrop_color())
@@ -499,9 +521,10 @@ impl eframe::App for CalibRawApp {
         self.sync_ai_runtime();
         self.sync_discord_presence();
 
-        // The filmstrip's photo actions confirm and name through these dialogs.
-        if self.ui.active_tab == AppTab::Develop && !overlay_develop {
+        // The panel menu and filmstrip share the Library's photo dialogs.
+        if self.ui.active_tab == AppTab::Develop {
             crate::ui::library::show_library_action_overlays(ui, self, frame);
+            crate::ui::library::show_develop_adjustment_feedback(ui, self);
         }
 
         self.advance_background_work(ui.ctx(), frame);

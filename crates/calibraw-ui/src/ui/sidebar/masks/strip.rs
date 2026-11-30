@@ -1,4 +1,7 @@
-use super::list::{mask_row, row_selection, MaskListStyle, THUMBNAIL_TARGET};
+use super::list::{
+    component_row, mask_card, mask_card_header, ComponentGlyphs, MaskCardMetrics, MaskListStyle,
+    CARD_GAP, CARD_INSET, THUMBNAIL_TARGET,
+};
 use super::*;
 use crate::app::{MaskStripActions, MaskStripCommand};
 
@@ -25,7 +28,7 @@ impl Sidebar {
         app: &mut CalibRawApp,
         layout: ScreenLayout,
         frame: &eframe::Frame,
-    ) -> Option<egui::Rect> {
+    ) {
         Self::show_ai_update_card(ui, app, frame);
 
         let sheet =
@@ -46,7 +49,7 @@ impl Sidebar {
                     );
                 }
             }
-            return None;
+            return;
         }
 
         if sheet
@@ -59,9 +62,21 @@ impl Sidebar {
         match layout {
             ScreenLayout::Vertical => {
                 Self::show_masks_vertical_details(ui, app, frame);
-                None
+                // The Mask tab ends with the overlay colour and switch.
+                if sheet && app.develop_ui.mask_section == MaskSection::Properties {
+                    moduwu_design::section_divider(ui);
+                    ui.add_space(moduwu_design::SPACE_XS);
+                    Self::show_mask_overlay_controls(ui, app);
+                }
             }
-            ScreenLayout::Horizontal => Self::show_masks_horizontal_details(ui, app, frame),
+            ScreenLayout::Horizontal => {
+                Self::show_masks_horizontal_details(ui, app, frame);
+                if sheet {
+                    moduwu_design::section_divider(ui);
+                    ui.add_space(moduwu_design::SPACE_XS);
+                    Self::show_mask_overlay_controls(ui, app);
+                }
+            }
         }
     }
 
@@ -83,7 +98,7 @@ impl Sidebar {
         });
     }
 
-    fn apply_mask_list_actions(
+    pub(super) fn apply_mask_list_actions(
         ui: &mut Ui,
         app: &mut CalibRawApp,
         frame: &eframe::Frame,
@@ -116,24 +131,54 @@ impl Sidebar {
         let pointer = StripPointer::of(ui);
         let mut drag = StripDrag::load(ui.ctx(), Self::portrait_component_drag_id());
         let mut requests = MaskStripRequests::default();
-        let (_, eye_clicked) = mask_row(
-            ui,
-            &mask.name,
-            mask.enabled,
-            |ui| ui.add(egui::Label::new(egui::RichText::new(&mask.name).strong()).truncate()),
-            |ui| {
-                Self::mask_group_context_menu(ui, mask, input.can_add_group(), index, &mut requests)
-            },
-        );
-        if eye_clicked {
-            requests.edits.push(MaskStripEdit::SetGroupEnabled {
-                mask_index: index,
-                enabled: !mask.enabled,
-            });
-        }
-        Self::show_submask_cards(ui, &input, index, pointer, &mut drag, &mut requests);
-        requests.add_component =
-            kind_picker::add_component(ui, mask.components.len() < MAX_MASK_COMPONENTS);
+        let card = MaskCardMetrics::of(ui.ctx(), false);
+        mask_card(ui, true, |ui| {
+            let (_, eye_clicked) = mask_card_header(
+                ui,
+                &mask.name,
+                true,
+                mask.enabled,
+                card.header,
+                |painter, rect| {
+                    Self::paint_mask_cover_thumbnail(
+                        painter,
+                        rect,
+                        input.photo,
+                        input.group_textures.get(index),
+                        mask.enabled,
+                        input.tint,
+                    );
+                },
+                |ui| {
+                    Self::mask_group_context_menu(
+                        ui,
+                        mask,
+                        input.can_add_group(),
+                        index,
+                        &mut requests,
+                    );
+                },
+            );
+            if eye_clicked {
+                requests.edits.push(MaskStripEdit::SetGroupEnabled {
+                    mask_index: index,
+                    enabled: !mask.enabled,
+                });
+            }
+            Self::show_submask_cards(
+                ui,
+                &input,
+                index,
+                card.row,
+                pointer,
+                &mut drag,
+                &mut requests,
+            );
+            ui.add_space(4.0);
+            requests.add_component =
+                kind_picker::add_component(ui, mask.components.len() < MAX_MASK_COMPONENTS);
+            ui.add_space(f32::from(CARD_INSET));
+        });
         if let Some(state) = &mut drag.state {
             if let Some(target) = ui
                 .ctx()
@@ -152,7 +197,6 @@ impl Sidebar {
             open_group: None,
         };
         Self::apply_mask_list_actions(ui, app, frame, actions);
-        Self::show_mask_overlay_controls(ui, app);
     }
 
     /// Draw the group and sub-mask cards and return what the user changed.
@@ -175,10 +219,8 @@ impl Sidebar {
             moduwu_design::Metrics::of(ui.ctx()).touch_layout,
             drag.state.is_some() || component_drag,
         );
+        // The list's header offers New mask; the strip shows it first.
         let mut requests = MaskStripRequests::default();
-        if orientation == MaskStripOrientation::Vertical {
-            requests.new_mask = kind_picker::new_mask(ui, false, input.can_add_group());
-        }
         let mut show_cards = |ui: &mut Ui| {
             if drag.state.is_some() || component_drag {
                 if let Some(position) = pointer.position {
@@ -250,19 +292,39 @@ impl Sidebar {
                 continue;
             }
             ui.push_id(("mask-group-row", index), |ui| {
-                Self::show_mask_group_card(ui, input, index, style, pointer, drag, requests);
-                if matches!(style, MaskListStyle::Rows { .. })
-                    && dragged_group.is_none()
-                    && input.selected_mask == Some(index)
-                {
-                    ui.indent("components", |ui| {
-                        Self::show_submask_cards(ui, input, index, pointer, drag, requests);
+                let MaskListStyle::Rows { docked } = style else {
+                    Self::show_mask_group_card(
+                        ui, input, index, style, 0.0, pointer, drag, requests,
+                    );
+                    return;
+                };
+                // The floating list packs its cards tighter than the column.
+                let card = MaskCardMetrics::of(ui.ctx(), !docked);
+                let open = dragged_group.is_none() && input.selected_mask == Some(index);
+                mask_card(ui, open, |ui| {
+                    Self::show_mask_group_card(
+                        ui,
+                        input,
+                        index,
+                        style,
+                        card.header,
+                        pointer,
+                        drag,
+                        requests,
+                    );
+                    if open {
+                        Self::show_submask_cards(
+                            ui, input, index, card.row, pointer, drag, requests,
+                        );
+                        ui.add_space(4.0);
                         requests.add_component = kind_picker::add_component(
                             ui,
                             input.masks[index].components.len() < MAX_MASK_COMPONENTS,
                         );
-                    });
-                }
+                        ui.add_space(f32::from(CARD_INSET));
+                    }
+                });
+                ui.add_space(CARD_GAP);
             });
         }
         if drag.displayed_drop_target == Some(StripDropTarget::Group(0)) {
@@ -302,11 +364,15 @@ impl Sidebar {
         ui.ctx().request_repaint();
     }
 
+    /// A mask's header in the list (`style` Rows, `header_height` tall),
+    /// or its thumbnail in the collapsed list and the Portrait strip.
+    #[allow(clippy::too_many_arguments)]
     fn show_mask_group_card(
         ui: &mut Ui,
         input: &MaskStripInput<'_>,
         index: usize,
         style: MaskListStyle,
+        header_height: f32,
         pointer: StripPointer,
         drag: &mut StripDrag,
         requests: &mut MaskStripRequests,
@@ -317,30 +383,21 @@ impl Sidebar {
         let thumbnail = input.group_textures.get(index);
         let can_add_group = input.can_add_group();
         let response = if matches!(style, MaskListStyle::Rows { .. }) {
-            let (selection, eye_clicked) = mask_row(
+            let (selection, eye_clicked) = mask_card_header(
                 ui,
                 &mask.name,
+                selected,
                 mask.enabled,
-                |ui| {
-                    row_selection(
-                        ui,
-                        &mask.name,
-                        selected,
+                header_height,
+                |painter, rect| {
+                    Self::paint_mask_cover_thumbnail(
+                        painter,
+                        rect,
+                        input.photo,
+                        thumbnail,
                         mask.enabled,
-                        36.0,
-                        |painter, rect| {
-                            Self::paint_mask_thumbnail(
-                                painter,
-                                egui::Rect::from_center_size(
-                                    rect.center(),
-                                    egui::Vec2::splat(28.0),
-                                ),
-                                input.photo,
-                                thumbnail,
-                                mask.enabled,
-                            );
-                        },
-                    )
+                        input.tint,
+                    );
                 },
                 |ui| Self::mask_group_context_menu(ui, mask, can_add_group, index, requests),
             );
@@ -351,6 +408,16 @@ impl Sidebar {
                 });
             }
             selection
+        } else if style == MaskListStyle::Thumbnails {
+            Self::collapsed_mask_thumbnail(
+                ui,
+                input.photo,
+                thumbnail,
+                &mask.name,
+                selected,
+                mask.enabled,
+                input.tint,
+            )
         } else {
             Self::mask_thumbnail_card(
                 ui,
@@ -359,6 +426,7 @@ impl Sidebar {
                 &mask.name,
                 selected,
                 mask.enabled,
+                input.tint,
             )
         };
         let group_can_drag = input.masks.len() > 1;
@@ -439,6 +507,7 @@ impl Sidebar {
         ui: &mut Ui,
         input: &MaskStripInput<'_>,
         mask_index: usize,
+        row_height: f32,
         pointer: StripPointer,
         drag: &mut StripDrag,
         requests: &mut MaskStripRequests,
@@ -467,6 +536,7 @@ impl Sidebar {
                     ui,
                     input,
                     (mask_index, component_index),
+                    row_height,
                     pointer,
                     drag,
                     requests,
@@ -505,6 +575,7 @@ impl Sidebar {
         ui: &mut Ui,
         input: &MaskStripInput<'_>,
         (mask_index, component_index): (usize, usize),
+        row_height: f32,
         pointer: StripPointer,
         drag: &mut StripDrag,
         requests: &mut MaskStripRequests,
@@ -518,57 +589,25 @@ impl Sidebar {
             can_delete: component_count > 1,
             can_add_component: component_count < MAX_MASK_COMPONENTS,
         };
-        let (response, eye_clicked) = mask_row(
+        let ai = matches!(
+            component.kind,
+            MaskKind::Subject
+                | MaskKind::Background
+                | MaskKind::Sky
+                | MaskKind::Person
+                | MaskKind::Object
+                | MaskKind::DepthRange
+        );
+        let (response, eye_clicked) = component_row(
             ui,
             &component.name,
+            input.selected_component == Some(component_index),
             component.enabled,
-            |ui| {
-                let foreground = ui.visuals().text_color();
-                let background = ui.visuals().panel_fill;
-                let ai = matches!(
-                    component.kind,
-                    MaskKind::Subject
-                        | MaskKind::Background
-                        | MaskKind::Sky
-                        | MaskKind::Person
-                        | MaskKind::Object
-                        | MaskKind::DepthRange
-                );
-                row_selection(
-                    ui,
-                    &component.name,
-                    input.selected_component == Some(component_index),
-                    component.enabled,
-                    if ai { 56.0 } else { 36.0 },
-                    |painter, rect| {
-                        if component_index > 0 {
-                            paint_combine_glyph(
-                                painter,
-                                egui::pos2(rect.left() + 8.0, rect.center().y),
-                                12.0,
-                                component.combine,
-                                foreground,
-                                background,
-                            );
-                        }
-                        painter.text(
-                            egui::pos2(rect.left() + 26.0, rect.center().y),
-                            egui::Align2::CENTER_CENTER,
-                            kind_picker::mask_kind_icon(component.kind),
-                            egui::FontId::proportional(16.0),
-                            foreground,
-                        );
-                        if ai {
-                            painter.text(
-                                egui::pos2(rect.left() + 46.0, rect.center().y),
-                                egui::Align2::CENTER_CENTER,
-                                "AI",
-                                egui::FontId::proportional(9.0),
-                                foreground,
-                            );
-                        }
-                    },
-                )
+            row_height,
+            ComponentGlyphs {
+                combine: (component_index > 0).then_some(component.combine),
+                kind_icon: kind_picker::mask_kind_icon(component.kind),
+                ai,
             },
             |ui| Self::submask_context_menu(ui, component, menu, requests),
         );
@@ -637,6 +676,8 @@ struct MaskStripInput<'a> {
     group_textures: &'a [egui::TextureHandle],
     /// Thumbnails of the selected group's sub-masks.
     component_textures: &'a [egui::TextureHandle],
+    /// The colour thumbnails show coverage in: the whole-mask overlay colour.
+    tint: egui::Color32,
 }
 
 impl<'a> MaskStripInput<'a> {
@@ -653,6 +694,11 @@ impl<'a> MaskStripInput<'a> {
             }),
             group_textures: &app.masks.thumbnail_group_textures,
             component_textures: &app.masks.thumbnail_component_textures,
+            tint: app
+                .preferences
+                .mask_overlay_tint
+                .color()
+                .unwrap_or(crate::ui::theme::MASK_ADD),
         }
     }
 

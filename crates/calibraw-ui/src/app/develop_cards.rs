@@ -39,14 +39,14 @@ impl DevelopCard {
         match self {
             Self::CameraProfile => tr("Camera profile"),
             Self::Light => tr("Light"),
-            Self::ToneCurve => tr("Tone Curve"),
+            Self::ToneCurve => tr("Tone curve"),
             Self::Lut => tr("LUT"),
             Self::Color => tr("Color"),
-            Self::ColorGrading => tr("Color Grading"),
+            Self::ColorGrading => tr("Color grading"),
             Self::Detail => tr("Detail"),
             Self::Effects => tr("Effects"),
-            Self::ColorMixer => tr("Color Mixer"),
-            Self::LensCorrections => tr("Lens Corrections"),
+            Self::ColorMixer => tr("Color mixer"),
+            Self::LensCorrections => tr("Lens corrections"),
             Self::Calibration => tr("Calibration"),
         }
     }
