@@ -223,14 +223,17 @@ impl CalibRawApp {
         }
         if self.ui.active_tab == AppTab::Library && tab != AppTab::Library {
             self.library.prepare_for_develop();
-            if self.caps().is_mobile() {
+            // A phone's Folders page closes with the Library; the desktop
+            // shell's column stays.
+            if self.shell() == crate::ui::layout::Shell::Phone {
                 self.library.set_folder_sidebar_open(false);
             }
         }
         if tab == AppTab::Settings {
             self.ui.tab_before_settings = self.ui.active_tab;
             self.ui.settings_search.clear();
-            if self.caps().is_mobile() {
+            // A phone's Settings opens on its list of pages.
+            if self.shell() == crate::ui::layout::Shell::Phone {
                 self.ui.settings_page = None;
             }
             self.ui.thumbnail_cache_size = None;
@@ -248,8 +251,14 @@ impl CalibRawApp {
     pub(crate) fn handles_back_navigation(&self) -> bool {
         self.ui.active_tab != AppTab::Library
             || self.library.is_selecting()
-            || self.library.folder_sidebar_open()
+            || self.folders_page_open()
             || self.library.transient_dialog_open()
+    }
+
+    /// Whether a phone's Folders page covers the library, which Back
+    /// closes. The desktop shell's Folders column is no page to go back from.
+    pub(crate) fn folders_page_open(&self) -> bool {
+        self.shell() == crate::ui::layout::Shell::Phone && self.library.folder_sidebar_open()
     }
 
     fn clear_android_original_hold(&mut self) {

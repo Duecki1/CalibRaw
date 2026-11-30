@@ -7,12 +7,7 @@ impl CalibRawApp {
             return;
         }
         self.preferences.ui_design = design;
-        crate::ui::theme::apply(
-            &self.egui_ctx,
-            design,
-            self.preferences.ui_density,
-            self.caps(),
-        );
+        self.apply_theme();
         if let Err(error) = self.platform.set_light_system_bars(!design.is_dark()) {
             log::warn!("{error}");
         }
@@ -24,13 +19,34 @@ impl CalibRawApp {
             return;
         }
         self.preferences.ui_density = density;
+        self.apply_theme();
+        self.persist_performance_settings();
+    }
+
+    /// Installs the theme for the design and density with the metrics of
+    /// the current shell.
+    pub(crate) fn apply_theme(&mut self) {
+        self.ui.shell = crate::ui::layout::Shell::current(self.caps(), &self.egui_ctx);
         crate::ui::theme::apply(
             &self.egui_ctx,
             self.preferences.ui_design,
-            density,
+            self.preferences.ui_density,
             self.caps(),
+            self.ui.shell,
         );
-        self.persist_performance_settings();
+    }
+
+    /// Follows a change of shell, as when a tablet enters split screen or a
+    /// foldable opens, before the frame lays anything out.
+    pub(crate) fn sync_shell(&mut self) {
+        if crate::ui::layout::Shell::current(self.caps(), &self.egui_ctx) != self.ui.shell {
+            self.apply_theme();
+        }
+    }
+
+    /// The shell of the frame being drawn.
+    pub(crate) fn shell(&self) -> crate::ui::layout::Shell {
+        self.ui.shell
     }
 
     pub(crate) fn set_ui_scale(&mut self, scale: crate::appearance::UiScale) {
@@ -87,7 +103,9 @@ impl CalibRawApp {
         if let Err(error) = crate::i18n::set_active(language.resolve()) {
             self.report_error(ErrorKind::Settings, error.to_string());
         }
+        // Installing the fonts also installs a placeholder theme.
         crate::ui::theme::install(&self.egui_ctx);
+        self.apply_theme();
         self.persist_performance_settings();
         self.egui_ctx.request_repaint();
     }

@@ -431,6 +431,7 @@ impl CalibRawApp {
                 version_check: Default::default(),
                 settings_page: caps.is_desktop().then_some(SettingsPage::General),
                 settings_search: String::new(),
+                shell: crate::ui::layout::Shell::current(caps, ctx),
                 shortcut_recording: None,
                 shortcut_feedback: None,
                 settings_dialog: None,
@@ -604,12 +605,7 @@ impl CalibRawApp {
             app.report_error(ErrorKind::Settings, error.to_string());
         }
         crate::ui::theme::install(&cc.egui_ctx);
-        crate::ui::theme::apply(
-            &cc.egui_ctx,
-            app.preferences.ui_design,
-            app.preferences.ui_density,
-            app.caps(),
-        );
+        app.apply_theme();
         crate::ui::theme::apply_scale(&cc.egui_ctx, app.preferences.ui_scale);
         if let Err(error) = app
             .platform

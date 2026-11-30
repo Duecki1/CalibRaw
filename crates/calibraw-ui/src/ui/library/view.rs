@@ -113,7 +113,8 @@ impl Library {
         app.run_library_developed_renders();
 
         let caps = app.caps();
-        if caps.is_mobile() && app.library.folder_sidebar_open() {
+        // A phone opens Folders as a page; the desktop shell shows a column.
+        if app.folders_page_open() {
             Self::show_folder_sidebar(ui, app);
             sources::show_page_dialogs(ui, app);
             return;
@@ -126,7 +127,8 @@ impl Library {
         let narrow = narrow_library(ui.available_width());
         // A phone's narrow library moves search and Sort & filter from the
         // header into a bar at the bottom, beside Add photos.
-        let bottom_bar = caps.has_media_library() && narrow;
+        let bottom_bar =
+            caps.has_media_library() && narrow && app.shell() == crate::ui::layout::Shell::Phone;
         show_grid_header(ui, app, narrow, bottom_bar);
         app.library
             .follow_document(super::review::current_document_id(app));
@@ -439,6 +441,9 @@ fn add_photos_menu(response: &egui::Response, app: &mut CalibRawApp, frame: &efr
 fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool, bottom_bar: bool) {
     let has_location = app.library.location.is_some();
     let mobile = app.caps().is_mobile();
+    // A phone's header stands in for the desktop shell's top bar, with
+    // background tasks and Settings.
+    let phone = app.shell() == crate::ui::layout::Shell::Phone;
     let title = library_header_title(app);
     let toolbar_size = egui::Vec2::splat(if mobile {
         48.0
@@ -458,7 +463,7 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool, bottom_bar
             app.set_library_folder_sidebar_open(true);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if mobile {
+            if phone {
                 app.show_background_tasks(ui);
             }
             let more =
@@ -477,7 +482,7 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool, bottom_bar
                     app.library.refresh(ui.ctx());
                     ui.close();
                 }
-                if mobile
+                if phone
                     && ui
                         .add(MenuItem::new(tr("Settings")).icon(Icon::Gear))
                         .clicked()
@@ -757,11 +762,13 @@ fn show_thumbnail_grid(
     let caps = app.caps();
     let available_height = ui.available_height().max(1.0);
     let gap = moduwu_design::SPACE_SM;
-    // Touch layouts scroll under an overlay bar, as their platforms do, and
-    // let the grid reach to the thumbnail gap from the screen's edges.
+    // Touch layouts scroll under an overlay bar, as their platforms do. A
+    // phone's edge-to-edge library lets the grid reach to the thumbnail gap
+    // from the screen's edges; the desktop shell keeps it in its surface.
     let touch = Metrics::of(ui.ctx()).touch_layout;
+    let edge_to_edge = app.shell() == crate::ui::layout::Shell::Phone;
     let column = ui.available_rect_before_wrap();
-    let grid_rect = if touch {
+    let grid_rect = if edge_to_edge {
         let outset = (moduwu_design::content_margin(ui) as f32 - gap).max(0.0);
         column.expand2(egui::vec2(outset, 0.0))
     } else {
@@ -771,6 +778,8 @@ fn show_thumbnail_grid(
     let mut grid_ui = parent.new_child(egui::UiBuilder::new().max_rect(grid_rect));
     if touch {
         grid_ui.spacing_mut().scroll = moduwu_design::overlay_scroll_style(&grid_ui);
+    }
+    if edge_to_edge {
         grid_ui.set_clip_rect(grid_rect.intersect(parent.ctx().content_rect()));
     }
     let ui = &mut grid_ui;

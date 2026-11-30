@@ -347,9 +347,16 @@ installation and photo/editor-specific colours, and `appearance.rs` the
 persisted `UiDesign`, `UiScale` (Interface size) and `PreviewBackdrop`
 settings. Interface size is egui's zoom factor: layout code that picks a
 device class (phone or tablet) reads the unscaled size
-(`DevelopArrangement::of`), and code that sizes renders or decodes reads
-physical pixels, never points. Keep specialized image
+(`DevelopArrangement::of`, `Shell::of`), and code that sizes renders or
+decodes reads physical pixels, never points. Keep specialized image
 canvases, mask cards, and colour controls in their existing components.
+
+- Tablets get the desktop shell (`ui::layout::Shell`): the same top bar,
+  Folders column, Settings categories, Presets list and inset surfaces as a
+  desktop, with touch metrics (`Metrics::tablet`). Branch on
+  `CalibRawApp::shell()` for what is laid out differently on a phone, on
+  `Metrics::touch_layout` for finger sizes, long presses and the missing
+  hover, and on `PlatformCaps` for what the platform offers.
 
 - Use secondary/primary action buttons for forms, settings and dialog footers.
   A row of buttons has one height: icon buttons beside labelled ones take

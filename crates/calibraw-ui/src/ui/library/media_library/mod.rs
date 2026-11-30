@@ -193,7 +193,11 @@ pub(super) fn apply_android_library_folder_ui_action(
     match action {
         AndroidLibraryFolderUiAction::Select { root, folder } => {
             app.select_android_library_root_folder(root, folder);
-            app.set_library_folder_sidebar_open(false);
+            // A phone's Folders page gives way to the chosen folder; the
+            // desktop shell's column stays beside it.
+            if app.shell() == crate::ui::layout::Shell::Phone {
+                app.set_library_folder_sidebar_open(false);
+            }
         }
         AndroidLibraryFolderUiAction::Link => app.library.media.link_dialog = true,
         AndroidLibraryFolderUiAction::Unlink(folder) => {

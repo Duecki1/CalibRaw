@@ -212,18 +212,19 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
     let caps = app.caps();
     let can_create_preset = app.can_create_preset();
     let metrics = moduwu_design::Metrics::of(ui.ctx());
-    let touch = metrics.touch_layout;
     // Compact lists each group's presets in one outlined list of short
-    // rows; the other layouts give each preset a row with its thumbnail.
-    let compact = metrics.density.is_compact() && !touch;
+    // rows, too short for a finger; the other layouts give each preset a row
+    // with its thumbnail.
+    let compact = metrics.density.is_compact() && !metrics.touch_layout;
+    // A phone shows one group at a time, chosen above its presets; the
+    // desktop shell's panel lists every group under its name.
+    let one_group = app.shell() == crate::ui::layout::Shell::Phone;
     let active = app.selected_preset_path().map(std::path::Path::to_path_buf);
     let active = active.as_deref();
     let mut hovered = None;
     let mut new_preset_group = None;
     if !list.groups.is_empty() {
-        // Touch shows one group at a time, chosen above its presets; the
-        // desktop panel lists every group under its name.
-        let shown: Vec<usize> = if touch {
+        let shown: Vec<usize> = if one_group {
             let mut index = app
                 .presets
                 .panel_group
@@ -257,7 +258,7 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
         for &index in &shown {
             let group = &list.groups[index];
             ui.push_id(("preset-group", index), |ui| {
-                if !touch {
+                if !one_group {
                     show_group_heading(ui, group, can_create_preset, &mut action);
                 }
                 if compact {

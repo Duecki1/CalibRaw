@@ -140,7 +140,7 @@ impl CalibRawApp {
                 || self.android_foreground_task_active()
             {
                 ui.ctx().request_repaint();
-            } else if self.ui.active_tab == AppTab::Library && self.library.folder_sidebar_open() {
+            } else if self.ui.active_tab == AppTab::Library && self.folders_page_open() {
                 self.set_library_folder_sidebar_open(false);
             } else if self.ui.active_tab == AppTab::Library && self.library.is_selecting() {
                 self.library.clear_selection();
@@ -318,6 +318,7 @@ impl eframe::App for CalibRawApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let caps = self.caps();
+        self.sync_shell();
         if caps.can_restart {
             self.handle_gpu_device_loss(ui.ctx());
         }
@@ -362,22 +363,22 @@ impl eframe::App for CalibRawApp {
             ui.painter()
                 .rect_filled(ui.max_rect(), 0.0, ui.visuals().window_fill);
         }
-        // On mobile the library and settings draw their own headers; a
-        // desktop keeps the Library/Develop switch and Settings in its bar
-        // on every destination.
+        // On a phone the library and settings draw their own headers; the
+        // desktop shell keeps the Library/Develop switch and Settings in its
+        // bar on every destination.
+        let desktop_shell = self.shell() == crate::ui::layout::Shell::Desktop;
         if !overlay_develop
             && (self.ui.active_tab == AppTab::Develop
-                || (caps.is_desktop()
+                || (desktop_shell
                     && matches!(self.ui.active_tab, AppTab::Library | AppTab::Settings)))
         {
-            let mut top_bar = egui::Panel::top("top_bar")
-                .show_separator_line(!surfaces.inset())
-                .frame(moduwu_design::toolbar_frame(ui));
+            // The desktop shell's bar, on desktops and tablets alike.
             let metrics = moduwu_design::Metrics::of(ui.ctx());
-            if !metrics.touch_layout {
-                top_bar = top_bar.exact_size(moduwu_design::toolbar_frame_height(metrics));
-            }
-            top_bar.show(ui, |ui| TopBar::show(ui, self, frame));
+            egui::Panel::top("top_bar")
+                .show_separator_line(!surfaces.inset())
+                .frame(moduwu_design::toolbar_frame(ui))
+                .exact_size(moduwu_design::toolbar_frame_height(metrics))
+                .show(ui, |ui| TopBar::show(ui, self, frame));
         }
 
         // Docked Develop: the tool rail, adjustment panel and optional mask column.
@@ -460,7 +461,7 @@ impl eframe::App for CalibRawApp {
 
         let folder_column = self.ui.active_tab == AppTab::Library
             && self.library.folder_sidebar_open()
-            && caps.is_desktop();
+            && desktop_shell;
         let gap = surfaces.gap() as i8;
         if folder_column {
             let panel_max = (viewport_size.x * 0.42).clamp(244.0, 380.0);
@@ -526,11 +527,7 @@ impl eframe::App for CalibRawApp {
                 if let Some(rect) = list {
                     Sidebar::show_mask_list_on_photo(ui.ctx(), self, frame, rect, false);
                 }
-                if caps.is_desktop() {
-                    Develop::show_preview(ui, self, frame);
-                } else {
-                    self.show_preview(ui, frame, None);
-                }
+                Develop::show_preview(ui, self, frame);
             }
             AppTab::Settings => Settings::show(ui, self),
         });

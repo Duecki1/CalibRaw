@@ -14,8 +14,9 @@
 //! `phone-360x800-largest`, run at the platform's largest interface size
 //! (150 % and 120 %) in Plain Grey Dark and German only. Desktop sizes
 //! run with desktop capabilities (`portrait-480x800` is a narrow desktop
-//! window); `phone-*` sizes run with Android's, at the density a phone starts
-//! with. With no filter, every combination of [`THEMES`], [`SIZES`] and
+//! window); `phone-*` and `tablet-*` sizes run with Android's, at the
+//! density the app starts with (the tablets show the desktop shell with touch
+//! controls). With no filter, every combination of [`THEMES`], [`SIZES`] and
 //! [`CASES`] that applies is captured. Reuse a directory to replace the same
 //! captures, or separate baseline/after directories for manual comparison.
 //! A child test process isolates config/cache without mutating this process's
@@ -82,7 +83,7 @@ const THEMES: [Theme; 9] = [
 /// A window size in pixels at the system's scale, the platform it stands
 /// for, and whether it runs at the platform's largest interface size
 /// instead of 100 %.
-const SIZES: [(&str, [u32; 2], PlatformCaps, bool); 8] = [
+const SIZES: [(&str, [u32; 2], PlatformCaps, bool); 10] = [
     (
         "desktop-1280x800",
         [1280, 800],
@@ -96,6 +97,13 @@ const SIZES: [(&str, [u32; 2], PlatformCaps, bool); 8] = [
     (
         "phone-sideways-915x412",
         [915, 412],
+        PlatformCaps::ANDROID,
+        false,
+    ),
+    ("tablet-1280x800", [1280, 800], PlatformCaps::ANDROID, false),
+    (
+        "tablet-portrait-800x1280",
+        [800, 1280],
         PlatformCaps::ANDROID,
         false,
     ),
@@ -114,7 +122,8 @@ const SIZES: [(&str, [u32; 2], PlatformCaps, bool); 8] = [
 ];
 
 /// Whether `theme` is captured at a size with `caps`: a phone has no density
-/// setting in the reworked layouts, so it is captured at its default only.
+/// setting in the reworked layouts, so touch sizes are captured at the
+/// default only.
 /// The largest interface size is checked in the default theme and in German,
 /// the longest translation.
 fn captured(theme: &Theme, caps: PlatformCaps, largest: bool) -> bool {
@@ -596,12 +605,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
             if !filenames.iter().any(|name| name.starts_with(&prefix)) {
                 continue;
             }
-            let density = theme.density.unwrap_or(UiDensity::default_for(caps));
+            let density = theme.density.unwrap_or_default();
             // The app's startup activates the saved language; this constructor does not.
             crate::i18n::set_active(theme.language.resolve()).expect("activate review language");
             let context = egui::Context::default();
             crate::ui::theme::install(&context);
-            crate::ui::theme::apply(&context, theme.design, density, caps);
+            let shell =
+                crate::ui::layout::Shell::of(caps, egui::vec2(size[0] as f32, size[1] as f32), 1.0);
+            crate::ui::theme::apply(&context, theme.design, density, caps, shell);
             context.set_pixels_per_point(1.0);
             let ui_scale = interface_size(caps, largest);
             crate::ui::theme::apply_scale(&context, ui_scale);
@@ -816,6 +827,13 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             app.library.open_folder(library_folder.clone(), &context);
                         }
                         wait_for_library(&mut app, library_photos.len(), &mut run_frame);
+                        // A tablet shows Folders beside the grid, as a desktop
+                        // does; a phone's would cover it.
+                        if caps.has_media_library()
+                            && app.shell() == crate::ui::layout::Shell::Desktop
+                        {
+                            app.set_library_folder_sidebar_open(true);
+                        }
                         if case.setup == Setup::LibrarySelecting {
                             app.library.begin_selection();
                         }

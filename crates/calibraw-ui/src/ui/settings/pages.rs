@@ -59,7 +59,8 @@ impl Settings {
     }
 
     fn show_settings(ui: &mut Ui, app: &mut CalibRawApp) {
-        let side_by_side = app.caps().is_desktop() && ui.available_width() >= 650.0;
+        let side_by_side =
+            app.shell() == crate::ui::layout::Shell::Desktop && ui.available_width() >= 650.0;
         if side_by_side && app.ui.settings_page.is_none() {
             app.ui.settings_page = Some(SettingsPage::General);
         }

@@ -9,6 +9,38 @@ pub(crate) const DEVELOP_TOOL_RAIL_ID: &str = "develop_tool_rail";
 pub(crate) const DEVELOP_SIDEBAR_ID: &str = "develop_sidebar_right";
 pub(crate) const DEVELOP_MASK_STRIP_ID: &str = "develop_horizontal_mask_strip";
 
+/// The frame the app puts around its destinations. It follows the device
+/// class, not the orientation, so turning a tablet keeps its shell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shell {
+    /// Library | Develop and Settings in a top bar on every destination,
+    /// Folders in a column beside the library, Settings categories beside
+    /// their page, and inset surfaces: desktops, and tablets with touch
+    /// controls.
+    Desktop,
+    /// Each destination draws its own header, Folders and Settings open as
+    /// pages, and Develop is Portrait: phones.
+    Phone,
+}
+
+impl Shell {
+    /// The shell for the app's `screen` area in points at the interface
+    /// `zoom` factor: Desktop wherever the docked Develop arrangement fits in
+    /// some orientation ([`DevelopArrangement::can_dock`]).
+    pub(crate) fn of(caps: PlatformCaps, screen: Vec2, zoom: f32) -> Self {
+        if DevelopArrangement::roomy(caps, screen, zoom) {
+            Self::Desktop
+        } else {
+            Self::Phone
+        }
+    }
+
+    /// The shell for the frame `ctx` is drawing.
+    pub(crate) fn current(caps: PlatformCaps, ctx: &egui::Context) -> Self {
+        Self::of(caps, ctx.content_rect().size(), ctx.zoom_factor())
+    }
+}
+
 /// How the Develop tab places the photo and its tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DevelopArrangement {
@@ -65,8 +97,9 @@ impl DevelopArrangement {
 /// rail sit on the window colour, and the photo canvas (with the filmstrip
 /// below it), the mask column and the adjustment panel are rounded surfaces
 /// inset by the surface gap: 8 points at comfortable density and 6 at
-/// compact (Moduwu's `card_gap`), with the matching surface radius. Touch
-/// metrics have no gap, so a tablet keeps flat, edge-to-edge panels.
+/// compact (Moduwu's `card_gap`), with the matching surface radius. A
+/// tablet's metrics (`Metrics::tablet`) keep the same gaps; a phone's have
+/// none, so its panels are flat and edge to edge.
 #[derive(Clone, Copy)]
 pub(crate) struct DockedSurfaces {
     /// Space between surfaces and from the window edges, in points.

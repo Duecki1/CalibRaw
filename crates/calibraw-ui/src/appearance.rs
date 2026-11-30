@@ -2,6 +2,7 @@
 
 use crate::i18n::tr;
 use crate::platform::PlatformCaps;
+use crate::ui::layout::Shell;
 use eframe::egui::Color32;
 use serde::{Deserialize, Serialize};
 
@@ -58,12 +59,13 @@ impl UiDesign {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 /// How tightly panels, cards and sliders are packed. Serde names are
 /// persisted in settings files. Control heights follow the input method, not
 /// this setting.
 pub(crate) enum UiDensity {
+    #[default]
     Comfortable,
     Compact,
 }
@@ -71,23 +73,23 @@ pub(crate) enum UiDensity {
 impl UiDensity {
     pub(crate) const ALL: [Self; 2] = [Self::Comfortable, Self::Compact];
 
-    /// Compact on mobile, where the panel shares a small screen with the
-    /// photo; comfortable elsewhere.
-    pub(crate) const fn default_for(caps: PlatformCaps) -> Self {
-        if caps.is_mobile() {
-            Self::Compact
-        } else {
-            Self::Comfortable
-        }
-    }
-
-    /// The Moduwu metrics for this density with the device's input method.
-    pub(crate) const fn metrics(self, caps: PlatformCaps) -> moduwu_design::Metrics {
+    /// The Moduwu metrics for this density with the device's input method
+    /// in `shell`. A phone is always Compact: Portrait, where the panel
+    /// shares a small screen with the photo, is laid out for it, and the
+    /// setting is not offered there. A tablet keeps touch controls with a
+    /// desktop's surfaces.
+    pub(crate) const fn metrics(self, caps: PlatformCaps, shell: Shell) -> moduwu_design::Metrics {
         let density = match self {
             Self::Comfortable => moduwu_design::Density::Comfortable,
             Self::Compact => moduwu_design::Density::Compact,
         };
-        moduwu_design::Metrics::new(caps.is_mobile(), density)
+        if caps.is_desktop() {
+            return moduwu_design::Metrics::new(false, density);
+        }
+        match shell {
+            Shell::Desktop => moduwu_design::Metrics::tablet(density),
+            Shell::Phone => moduwu_design::Metrics::new(true, moduwu_design::Density::Compact),
+        }
     }
 
     /// The layout's name in Settings: Comfortable is the Modern layout.
@@ -96,12 +98,6 @@ impl UiDensity {
             Self::Comfortable => tr("Modern"),
             Self::Compact => tr("Compact"),
         }
-    }
-}
-
-impl Default for UiDensity {
-    fn default() -> Self {
-        Self::default_for(PlatformCaps::CURRENT)
     }
 }
 

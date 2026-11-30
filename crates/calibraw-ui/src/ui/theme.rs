@@ -1,6 +1,7 @@
 use crate::appearance::{UiDensity, UiDesign};
 use crate::pipeline::MaskCombineMode;
 use crate::platform::{self, PlatformCaps, SystemFont};
+use crate::ui::layout::Shell;
 use eframe::egui::{self, Color32};
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -161,6 +162,7 @@ pub(crate) fn install(ctx: &egui::Context) {
         UiDesign::default(),
         UiDensity::default(),
         PlatformCaps::CURRENT,
+        Shell::current(PlatformCaps::CURRENT, ctx),
     );
 }
 
@@ -185,14 +187,20 @@ fn add_fallback_font(fonts: &mut egui::FontDefinitions, font: SystemFont, name: 
 }
 
 /// Installs `design`'s colours with `density`'s metrics for a device with
-/// `caps`. Views read the touch layout and control sizes from these metrics
-/// (`moduwu_design::Metrics::of`), so they follow the app's platform rather
-/// than the build target.
-pub(crate) fn apply(ctx: &egui::Context, design: UiDesign, density: UiDensity, caps: PlatformCaps) {
+/// `caps` in `shell`. Views read the touch layout and control sizes from
+/// these metrics (`moduwu_design::Metrics::of`), so they follow the app's
+/// platform rather than the build target.
+pub(crate) fn apply(
+    ctx: &egui::Context,
+    design: UiDesign,
+    density: UiDensity,
+    caps: PlatformCaps,
+    shell: Shell,
+) {
     design
         .design()
         .theme()
-        .apply_with_metrics(ctx, density.metrics(caps));
+        .apply_with_metrics(ctx, density.metrics(caps, shell));
 }
 
 /// Scales the interface by `scale` on top of the system's display scale.

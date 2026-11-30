@@ -484,7 +484,7 @@ impl PerformanceSettings {
             edit_in_color_space: OutputColorSpace::ProPhotoRgb,
             edit_in_editors: Vec::new(),
             ui_design: crate::appearance::UiDesign::default(),
-            ui_density: crate::appearance::UiDensity::default_for(caps),
+            ui_density: crate::appearance::UiDensity::default(),
             preview_backdrop: crate::appearance::PreviewBackdrop::default(),
             ui_scale: crate::appearance::UiScale::DEFAULT,
             // A first open shows English; `System` is only the decode default for

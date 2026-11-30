@@ -165,6 +165,9 @@ pub(crate) struct UiState {
     pub(in crate::app) version_check: version_update::VersionCheckState,
     pub(crate) settings_page: Option<SettingsPage>,
     pub(crate) settings_search: String,
+    /// The shell the installed theme's metrics are for; the frame starts by
+    /// following the screen ([`CalibRawApp::sync_shell`]).
+    pub(crate) shell: crate::ui::layout::Shell,
     /// The shortcut whose keys Settings is waiting for.
     pub(crate) shortcut_recording: Option<ShortcutRecording>,
     /// What the last recorded key did, shown under that shortcut's row.

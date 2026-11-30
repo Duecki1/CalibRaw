@@ -140,15 +140,48 @@ fn develop_slider_to_zoom(position: f32) -> f32 {
 }
 
 impl TopBar {
-    /// The toolbar panel above docked Develop and, on desktop, the other tabs.
-    /// Touch screens show it only for docked Develop; elsewhere the overlay
-    /// controls ([`Self::show_portrait`]) and the tabs' own headers stand in.
-    pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
-        if app.caps().is_mobile() {
-            Self::show_tablet(ui, app);
+    /// The toolbar panel of the desktop shell, on desktops and tablets:
+    /// above docked Develop and the other destinations. Portrait Develop has
+    /// its overlay controls ([`Self::show_portrait`]) instead, and a phone's
+    /// destinations draw their own headers.
+    pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, _frame: &eframe::Frame) {
+        moduwu_design::prepare_toolbar(ui);
+        let toolbar_width = ui.available_width();
+        let metrics = moduwu_design::Metrics::of(ui.ctx());
+        let tabs_width = if toolbar_width < TOOLBAR_COMPACT_WIDTH || metrics.density.is_compact() {
+            TABS_COMPACT_WIDTH
         } else {
-            Self::show_desktop(ui, app, frame);
-        }
+            TABS_WIDTH
+        };
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if app.ui.active_tab == AppTab::Develop {
+                Self::show_develop_controls(ui, app, toolbar_width);
+            } else {
+                Self::show_settings_button(ui, app);
+            }
+
+            app.show_background_tasks(ui);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let mut tab = app.ui.active_tab;
+                if moduwu_design::segmented_control(
+                    ui,
+                    &mut tab,
+                    &[
+                        (AppTab::Library, tr("Library")),
+                        (AppTab::Develop, tr("Develop")),
+                    ],
+                    tabs_width,
+                )
+                .changed()
+                {
+                    app.activate_tab(tab);
+                }
+                if app.ui.active_tab == AppTab::Develop {
+                    ui.add_space(Self::group_gap(ui));
+                    Self::show_photo_title(ui, app);
+                }
+            });
+        });
     }
 
     pub(crate) fn back_icon_button(ui: &mut Ui, size: egui::Vec2) -> egui::Response {
@@ -587,21 +620,14 @@ impl TopBar {
     }
 
     /// The Develop controls at the right of a right-to-left toolbar row,
-    /// rightmost first: the panel toggle, Settings (desktop), Export, zoom,
-    /// the rating where the row is wide, Compare (desktop), Redo, Undo and
-    /// the save status. `toolbar_width` chooses how much of each fits; a
-    /// narrower row keeps the rating in the photo's Info popover.
-    fn show_develop_controls(
-        ui: &mut Ui,
-        app: &mut CalibRawApp,
-        toolbar_width: f32,
-        settings: bool,
-    ) {
+    /// rightmost first: the panel toggle, Settings, Export, zoom, the rating
+    /// where the row is wide, Compare, Redo, Undo and the save status.
+    /// `toolbar_width` chooses how much of each fits; a narrower row keeps
+    /// the rating in the photo's Info popover.
+    fn show_develop_controls(ui: &mut Ui, app: &mut CalibRawApp, toolbar_width: f32) {
         let group_gap = Self::group_gap(ui);
         Self::show_sidebar_toggle(ui, app);
-        if settings {
-            Self::show_settings_button(ui, app);
-        }
+        Self::show_settings_button(ui, app);
         ui.add_space(4.0);
         Self::show_export_button(ui, app);
         ui.add_space(group_gap);
@@ -612,9 +638,7 @@ impl TopBar {
         if toolbar_width >= TOOLBAR_COMPACT_DEVELOP_REVIEW_WIDTH {
             crate::ui::library::show_current_photo_review(ui, app, false);
         }
-        if app.caps().is_desktop() {
-            Self::show_compare_toggle(ui, app, toolbar_width >= TOOLBAR_COMPACT_COMPARE_WIDTH);
-        }
+        Self::show_compare_toggle(ui, app, toolbar_width >= TOOLBAR_COMPACT_COMPARE_WIDTH);
         ui.add_space(group_gap);
         Self::show_history_controls(ui, app, app.caps().is_desktop());
         ui.add_space(group_gap);
@@ -735,64 +759,5 @@ impl TopBar {
         {
             app.toggle_settings();
         }
-    }
-
-    /// The docked Develop toolbar of a tablet: the desktop one with Back in
-    /// place of the tab switcher. It has no original toggle, since a finger
-    /// resting on the photo shows the original, and no keyboard shortcuts.
-    fn show_tablet(ui: &mut Ui, app: &mut CalibRawApp) {
-        moduwu_design::prepare_toolbar(ui);
-        let toolbar_width = ui.available_width();
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            Self::show_develop_controls(ui, app, toolbar_width, false);
-            app.show_background_tasks(ui);
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                if Self::back_icon_button(ui, Self::icon_edge(ui)).clicked() {
-                    app.activate_tab(AppTab::Library);
-                }
-                ui.separator();
-                Self::show_photo_title(ui, app);
-            });
-        });
-    }
-
-    fn show_desktop(ui: &mut Ui, app: &mut CalibRawApp, _frame: &eframe::Frame) {
-        moduwu_design::prepare_toolbar(ui);
-        let toolbar_width = ui.available_width();
-        let metrics = moduwu_design::Metrics::of(ui.ctx());
-        let tabs_width = if toolbar_width < TOOLBAR_COMPACT_WIDTH || metrics.density.is_compact() {
-            TABS_COMPACT_WIDTH
-        } else {
-            TABS_WIDTH
-        };
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if app.ui.active_tab == AppTab::Develop {
-                Self::show_develop_controls(ui, app, toolbar_width, true);
-            } else {
-                Self::show_settings_button(ui, app);
-            }
-
-            app.show_background_tasks(ui);
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                let mut tab = app.ui.active_tab;
-                if moduwu_design::segmented_control(
-                    ui,
-                    &mut tab,
-                    &[
-                        (AppTab::Library, tr("Library")),
-                        (AppTab::Develop, tr("Develop")),
-                    ],
-                    tabs_width,
-                )
-                .changed()
-                {
-                    app.activate_tab(tab);
-                }
-                if app.ui.active_tab == AppTab::Develop {
-                    ui.add_space(Self::group_gap(ui));
-                    Self::show_photo_title(ui, app);
-                }
-            });
-        });
     }
 }
