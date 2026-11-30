@@ -60,7 +60,7 @@ impl Sidebar {
                         );
                         if moduwu_design::ghost_icon_toggle_button(
                             ui,
-                            egui_phosphor::regular::EYEDROPPER,
+                            egui_phosphor::bold::EYEDROPPER,
                             picking_base,
                             size,
                             tr("Pick unexposed film, such as the border between frames"),
@@ -71,7 +71,7 @@ impl Sidebar {
                         }
                         if moduwu_design::ghost_icon_button(
                         ui,
-                        egui_phosphor::regular::MAGIC_WAND,
+                        egui_phosphor::bold::MAGIC_WAND,
                         size,
                         tr("Estimate the base from the whole scan and the colors from the crop"),
                     )

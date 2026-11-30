@@ -2,7 +2,7 @@ use super::*;
 use crate::app::{AutoGeometry, CropTool};
 use crate::i18n::tr;
 use crate::pipeline::{CropAspectRatio, GeometryTransform, PerspectiveCorrection};
-use egui_phosphor::regular;
+use egui_phosphor::bold;
 
 impl Sidebar {
     pub(super) fn reset_crop(app: &mut CalibRawApp) {
@@ -56,7 +56,7 @@ impl Sidebar {
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled_ui(app.auto_geometry_available(), |ui| {
-                        moduwu_design::secondary_button(ui, format!("{}  {}", regular::SPARKLE, tr("Auto")))
+                        moduwu_design::secondary_button(ui, format!("{}  {}", bold::SPARKLE, tr("Auto")))
                             .on_hover_text(tr("Auto straighten: level the image using its horizon and vertical edges"))
                     })
                     .inner
@@ -71,7 +71,7 @@ impl Sidebar {
                 } else {
                     tr("Draw straighten line: drag along a horizon or vertical edge in the preview to level it")
                 };
-                let label = format!("{}  {}", regular::PEN_NIB, tr("Draw line"));
+                let label = format!("{}  {}", bold::PEN_NIB, tr("Draw line"));
                 if moduwu_design::toggle_button(ui, label, straightening)
                     .on_hover_text(straighten_tooltip).clicked()
                 {
@@ -98,7 +98,7 @@ impl Sidebar {
             ui.horizontal_wrapped(|ui| {
                 if moduwu_design::icon_button(
                     ui,
-                    regular::ARROW_COUNTER_CLOCKWISE,
+                    bold::ARROW_COUNTER_CLOCKWISE,
                     size,
                     tr("Rotate 90° counter-clockwise"),
                 )
@@ -108,7 +108,7 @@ impl Sidebar {
                 }
                 if moduwu_design::icon_button(
                     ui,
-                    regular::ARROW_CLOCKWISE,
+                    bold::ARROW_CLOCKWISE,
                     size,
                     tr("Rotate 90° clockwise"),
                 )
@@ -118,7 +118,7 @@ impl Sidebar {
                 }
                 if moduwu_design::icon_toggle_button(
                     ui,
-                    regular::FLIP_HORIZONTAL,
+                    bold::FLIP_HORIZONTAL,
                     app.develop.geometry.flip_horizontal,
                     size,
                     tr("Flip horizontal"),
@@ -129,7 +129,7 @@ impl Sidebar {
                 }
                 if moduwu_design::icon_toggle_button(
                     ui,
-                    regular::FLIP_VERTICAL,
+                    bold::FLIP_VERTICAL,
                     app.develop.geometry.flip_vertical,
                     size,
                     tr("Flip vertical"),
@@ -145,7 +145,7 @@ impl Sidebar {
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled_ui(app.auto_geometry_available(), |ui| {
-                        moduwu_design::secondary_button(ui, format!("{}  {}", regular::SPARKLE, tr("Auto")))
+                        moduwu_design::secondary_button(ui, format!("{}  {}", bold::SPARKLE, tr("Auto")))
                             .on_hover_text(tr("Auto perspective: make vertical lines parallel and level the image"))
                     })
                     .inner
@@ -160,7 +160,7 @@ impl Sidebar {
                 } else {
                     tr("Guided perspective: draw up to four lines along edges that should be vertical or horizontal; right-click a line to remove it")
                 };
-                let label = format!("{}  {}", regular::LINE_SEGMENTS, tr("Guided"));
+                let label = format!("{}  {}", bold::LINE_SEGMENTS, tr("Guided"));
                 if moduwu_design::toggle_button(ui, label, guiding).on_hover_text(guides_tooltip).clicked()
                 {
                     app.develop_ui.set_crop_tool(if guiding {

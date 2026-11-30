@@ -6,7 +6,7 @@ use crate::ui::components::feathered_range::{
     self, FeatheredRange, RangeEdit, RangeHandle, RangePoints,
 };
 use eframe::egui::{self, Color32, Mesh, Rect, Sense, Shape, Stroke, StrokeKind, Ui};
-use egui_phosphor::regular;
+use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 
 #[derive(Clone, Debug, Default)]
@@ -35,7 +35,7 @@ pub(crate) fn point_color(
         ui.add_enabled_ui(colors.len() < MAX_POINT_COLORS, |ui| {
             if moduwu_design::ghost_icon_toggle_button(
                 ui,
-                regular::EYEDROPPER,
+                bold::EYEDROPPER,
                 state.picker_active,
                 moduwu_design::toolbar_icon_size(),
                 tr("Sample a color from the image"),
@@ -57,7 +57,7 @@ pub(crate) fn point_color(
                 .add_enabled_ui(!colors.is_empty(), |ui| {
                     moduwu_design::ghost_icon_button(
                         ui,
-                        regular::TRASH,
+                        bold::TRASH,
                         moduwu_design::toolbar_icon_size(),
                         tr("Delete selected color"),
                     )
@@ -68,7 +68,7 @@ pub(crate) fn point_color(
                 .add_enabled_ui(!colors.is_empty(), |ui| {
                     moduwu_design::ghost_icon_button(
                         ui,
-                        regular::ARROW_COUNTER_CLOCKWISE,
+                        bold::ARROW_COUNTER_CLOCKWISE,
                         moduwu_design::toolbar_icon_size(),
                         tr("Reset this color's adjustments and ranges"),
                     )
@@ -105,14 +105,14 @@ pub(crate) fn point_color(
                 }
                 moduwu_design::context_menu(&response, |ui| {
                     let reset_item =
-                        MenuItem::new(tr("Reset color")).icon(regular::ARROW_COUNTER_CLOCKWISE);
+                        MenuItem::new(tr("Reset color")).icon(bold::ARROW_COUNTER_CLOCKWISE);
                     if ui.add(reset_item).clicked() {
                         state.selected = index;
                         reset = true;
                         ui.close();
                     }
                     let delete_item = MenuItem::new(tr("Delete color"))
-                        .icon(regular::TRASH)
+                        .icon(bold::TRASH)
                         .destructive();
                     if ui.add(delete_item).clicked() {
                         state.selected = index;
@@ -120,7 +120,7 @@ pub(crate) fn point_color(
                         ui.close();
                     }
                     let delete_all_item = MenuItem::new(tr("Delete all colors"))
-                        .icon(regular::TRASH)
+                        .icon(bold::TRASH)
                         .destructive();
                     if ui.add(delete_all_item).clicked() {
                         delete_all = true;
@@ -131,7 +131,7 @@ pub(crate) fn point_color(
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    regular::PLUS,
+                    bold::PLUS,
                     egui::FontId::proportional(14.0),
                     ui.visuals().weak_text_color(),
                 );

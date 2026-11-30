@@ -397,7 +397,7 @@ impl Sidebar {
                 ui.add_space(moduwu_design::SPACE_XS);
                 if exposure.renders_monochrome() {
                     // The mix is in another card, which this leads to.
-                    let label = format!("{}  {}", egui_phosphor::regular::SWATCHES, tr("B&W Mix"));
+                    let label = format!("{}  {}", egui_phosphor::bold::SWATCHES, tr("B&W Mix"));
                     show_mix = moduwu_design::full_width_button(ui, label).clicked();
                     ui.add_space(moduwu_design::SPACE_XS);
                 }
@@ -522,7 +522,7 @@ impl Sidebar {
                         });
                         let picker = moduwu_design::ghost_icon_toggle_button(
                             ui,
-                            egui_phosphor::regular::EYEDROPPER,
+                            egui_phosphor::bold::EYEDROPPER,
                             *white_balance_picker_active,
                             egui::vec2(
                                 picker_width,

@@ -587,7 +587,7 @@ pub(super) fn compact_review_editor(
     painter.text(
         rect.right_center() - egui::vec2(13.0, 0.0),
         Align2::CENTER_CENTER,
-        egui_phosphor::regular::CARET_DOWN,
+        egui_phosphor::bold::CARET_DOWN,
         FontId::proportional(12.0),
         ui.visuals().weak_text_color(),
     );

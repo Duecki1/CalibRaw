@@ -16,7 +16,7 @@ impl Library {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if moduwu_design::ghost_icon_button(
                     ui,
-                    egui_phosphor::regular::X,
+                    egui_phosphor::bold::X,
                     moduwu_design::toolbar_icon_size(),
                     tr("Close folder sidebar"),
                 )
@@ -26,7 +26,7 @@ impl Library {
                 }
                 let more = moduwu_design::ghost_icon_button(
                     ui,
-                    egui_phosphor::regular::DOTS_THREE,
+                    egui_phosphor::bold::DOTS_THREE,
                     moduwu_design::toolbar_icon_size(),
                     tr("More actions"),
                 );
@@ -36,13 +36,13 @@ impl Library {
                         (
                             can_create_folder,
                             tr("Create folder here"),
-                            egui_phosphor::regular::FOLDER_PLUS,
+                            egui_phosphor::bold::FOLDER_PLUS,
                             LocalFolderToolbarAction::New,
                         ),
                         (
                             folders_available,
                             tr("Refresh folders"),
-                            egui_phosphor::regular::ARROW_CLOCKWISE,
+                            egui_phosphor::bold::ARROW_CLOCKWISE,
                             LocalFolderToolbarAction::Refresh,
                         ),
                     ] {
@@ -199,11 +199,7 @@ fn show_import_actions(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame
     let mut import = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(
         egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
     ));
-    let label = format!(
-        "{} {}",
-        egui_phosphor::regular::DOWNLOAD_SIMPLE,
-        tr("Import")
-    );
+    let label = format!("{} {}", egui_phosphor::bold::DOWNLOAD_SIMPLE, tr("Import"));
     let response = if linked {
         moduwu_design::secondary_button(&mut import, label)
     } else {
@@ -229,7 +225,7 @@ fn show_import_actions(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame
         if moduwu_design::floating_action_button(
             ui,
             link_rect,
-            egui_phosphor::regular::FOLDER_OPEN,
+            egui_phosphor::bold::FOLDER_OPEN,
             tr("Link a folder"),
         )
         .clicked()
@@ -252,7 +248,7 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp) {
         if !app.library.folder_sidebar_open()
             && moduwu_design::ghost_icon_button(
                 ui,
-                egui_phosphor::regular::SIDEBAR_SIMPLE,
+                egui_phosphor::bold::SIDEBAR_SIMPLE,
                 toolbar_size,
                 tr("Open folder sidebar"),
             )
@@ -266,18 +262,18 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp) {
             }
             let more = moduwu_design::ghost_icon_button(
                 ui,
-                egui_phosphor::regular::DOTS_THREE,
+                egui_phosphor::bold::DOTS_THREE,
                 toolbar_size,
                 tr("More actions"),
             );
             moduwu_design::dropdown_menu(&more, |ui| {
-                use egui_phosphor::regular;
+                use egui_phosphor::bold;
                 use moduwu_design::MenuItem;
                 moduwu_design::menu_title(ui, tr("Library"));
                 if ui
                     .add_enabled(
                         app.library.location.is_some() && !app.library.scanning,
-                        MenuItem::new(tr("Refresh library")).icon(regular::ARROW_CLOCKWISE),
+                        MenuItem::new(tr("Refresh library")).icon(bold::ARROW_CLOCKWISE),
                     )
                     .clicked()
                 {
@@ -286,7 +282,7 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp) {
                 }
                 if mobile
                     && ui
-                        .add(MenuItem::new(tr("Settings")).icon(regular::GEAR))
+                        .add(MenuItem::new(tr("Settings")).icon(bold::GEAR))
                         .clicked()
                 {
                     app.activate_tab(AppTab::Settings);
@@ -299,7 +295,7 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp) {
                 .add_enabled_ui(!app.library.entries.is_empty(), |ui| {
                     moduwu_design::ghost_icon_toggle_button(
                         ui,
-                        egui_phosphor::regular::CHECK_SQUARE_OFFSET,
+                        egui_phosphor::bold::CHECK_SQUARE_OFFSET,
                         selecting,
                         toolbar_size,
                         tr("Select photos"),
@@ -402,7 +398,7 @@ fn show_filename_search(ui: &mut Ui, app: &mut CalibRawApp, width: f32) {
                 .id(id)
                 .hint_text(format!(
                     "{} {}",
-                    egui_phosphor::regular::MAGNIFYING_GLASS,
+                    egui_phosphor::bold::MAGNIFYING_GLASS,
                     tr("Search filenames…")
                 )),
         )
@@ -425,7 +421,7 @@ fn library_header_title(app: &CalibRawApp) -> String {
     };
     let count = app.library.photo_count();
     if app.library.linked_folder_label().is_some() {
-        format!("{} {name} ({count})", egui_phosphor::regular::LINK)
+        format!("{} {name} ({count})", egui_phosphor::bold::LINK)
     } else {
         format!("{name} ({count})")
     }

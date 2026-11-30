@@ -44,7 +44,7 @@ pub(super) fn pattern_seed(ui: &mut Ui, value: &mut f32, spec: FloatParamSpec) -
             .changed();
         let shuffle = moduwu_design::secondary_button(
             ui,
-            format!("{}  {}", egui_phosphor::regular::SHUFFLE, tr("Shuffle")),
+            format!("{}  {}", egui_phosphor::bold::SHUFFLE, tr("Shuffle")),
         );
         if shuffle
             .on_hover_text(

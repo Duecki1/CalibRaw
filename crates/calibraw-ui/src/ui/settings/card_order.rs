@@ -43,7 +43,7 @@ impl Settings {
                             let down = ui.add_enabled_ui(index < last, |ui| {
                                 moduwu_design::ghost_icon_button(
                                     ui,
-                                    egui_phosphor::regular::CARET_DOWN,
+                                    egui_phosphor::bold::CARET_DOWN,
                                     size,
                                     &tr_fmt("Move {name} down", &[("name", &card.label())]),
                                 )
@@ -51,7 +51,7 @@ impl Settings {
                             let up = ui.add_enabled_ui(index > 0, |ui| {
                                 moduwu_design::ghost_icon_button(
                                     ui,
-                                    egui_phosphor::regular::CARET_UP,
+                                    egui_phosphor::bold::CARET_UP,
                                     size,
                                     &tr_fmt("Move {name} up", &[("name", &card.label())]),
                                 )

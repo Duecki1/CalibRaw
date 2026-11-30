@@ -174,10 +174,10 @@ impl QuickValue {
     fn icon(self) -> &'static str {
         match self {
             Self::BrushSize | Self::ObjectBrushSize | Self::RefinementSize => {
-                egui_phosphor::regular::CIRCLE
+                egui_phosphor::bold::CIRCLE
             }
-            Self::BrushFeather | Self::RefinementFeather => egui_phosphor::regular::CIRCLE_DASHED,
-            Self::ColorTolerance => egui_phosphor::regular::DROP_HALF,
+            Self::BrushFeather | Self::RefinementFeather => egui_phosphor::bold::CIRCLE_DASHED,
+            Self::ColorTolerance => egui_phosphor::bold::DROP_HALF,
         }
     }
 
@@ -219,10 +219,10 @@ enum RailButton {
 impl RailButton {
     fn icon(self) -> &'static str {
         match self {
-            Self::Mode(BrushMode::Paint, false) => egui_phosphor::regular::PAINT_BRUSH,
-            Self::Mode(BrushMode::Erase, false) => egui_phosphor::regular::ERASER,
-            Self::Mode(BrushMode::Paint, true) => egui_phosphor::regular::PLUS_CIRCLE,
-            Self::Mode(BrushMode::Erase, true) => egui_phosphor::regular::MINUS_CIRCLE,
+            Self::Mode(BrushMode::Paint, false) => egui_phosphor::bold::PAINT_BRUSH,
+            Self::Mode(BrushMode::Erase, false) => egui_phosphor::bold::ERASER,
+            Self::Mode(BrushMode::Paint, true) => egui_phosphor::bold::PLUS_CIRCLE,
+            Self::Mode(BrushMode::Erase, true) => egui_phosphor::bold::MINUS_CIRCLE,
             Self::Value(value) => value.icon(),
         }
     }

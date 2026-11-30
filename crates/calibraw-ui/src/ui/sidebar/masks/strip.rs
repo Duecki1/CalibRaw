@@ -175,8 +175,11 @@ impl Sidebar {
                 &mut requests,
             );
             ui.add_space(4.0);
-            requests.add_component =
-                kind_picker::add_component(ui, mask.components.len() < MAX_MASK_COMPONENTS);
+            requests.add_component = kind_picker::add_component(
+                ui,
+                mask.components.len() < MAX_MASK_COMPONENTS,
+                card.row + 2.0,
+            );
             ui.add_space(f32::from(CARD_INSET));
         });
         if let Some(state) = &mut drag.state {
@@ -254,7 +257,8 @@ impl Sidebar {
                             egui::scroll_area::ScrollBarVisibility::AlwaysHidden
                         },
                     )
-                    .auto_shrink([false, false])
+                    // As tall as its cards, so the overlay row follows them.
+                    .auto_shrink([false, true])
                     .show(ui, |ui| show_cards(ui));
             }
         }
@@ -320,6 +324,7 @@ impl Sidebar {
                         requests.add_component = kind_picker::add_component(
                             ui,
                             input.masks[index].components.len() < MAX_MASK_COMPONENTS,
+                            card.row + 2.0,
                         );
                         ui.add_space(f32::from(CARD_INSET));
                     }

@@ -350,7 +350,7 @@ impl Sidebar {
                 if ui
                     .button(format!(
                         "{}  {}",
-                        egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
+                        egui_phosphor::bold::ARROW_COUNTER_CLOCKWISE,
                         tr("Reset local adjustments")
                     ))
                     .on_hover_text(tr("Reset local adjustments"))

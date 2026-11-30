@@ -193,7 +193,7 @@ fn effect_card_frame(
                         if let Some(button) = moduwu_design::section_reset_button(
                             ui,
                             reset.edited,
-                            egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
+                            egui_phosphor::bold::ARROW_COUNTER_CLOCKWISE,
                             &tr_fmt("Reset {title}", &[("title", &name)]),
                         ) {
                             *reset.requested = button.clicked();
@@ -206,7 +206,7 @@ fn effect_card_frame(
                     rects.push(switch.rect);
                     let menu = moduwu_design::section_menu_button(
                         ui,
-                        egui_phosphor::regular::DOTS_THREE,
+                        egui_phosphor::bold::DOTS_THREE,
                         tr("More actions"),
                         |ui| {
                             let label = tr_fmt("Remove {title}", &[("title", &name)]);
@@ -361,7 +361,7 @@ fn add_effect_buttons(
             let present = components
                 .iter()
                 .any(|component| component.effect == effect);
-            let label = format!("{}  {}", egui_phosphor::regular::PLUS, tr(effect.label()));
+            let label = format!("{}  {}", egui_phosphor::bold::PLUS, tr(effect.label()));
             let response = ui
                 .add_enabled_ui(!present && !full, |ui| {
                     moduwu_design::full_width_button(ui, label)

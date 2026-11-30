@@ -7,7 +7,7 @@ use crate::sidecar::EditSelection;
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
 use crate::ui::components::preview_list::pointer_previews;
 use eframe::egui::{self, Ui};
-use egui_phosphor::regular;
+use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 use std::path::PathBuf;
 
@@ -392,7 +392,7 @@ fn group_menu_button(
 ) {
     let more = moduwu_design::ghost_icon_button(
         ui,
-        regular::DOTS_THREE,
+        bold::DOTS_THREE,
         moduwu_design::toolbar_icon_size(),
         tr("More actions"),
     );
@@ -401,7 +401,7 @@ fn group_menu_button(
         if ui
             .add_enabled(
                 can_create_preset,
-                MenuItem::new(tr("New preset in this group")).icon(regular::PLUS),
+                MenuItem::new(tr("New preset in this group")).icon(bold::PLUS),
             )
             .clicked()
         {
@@ -409,7 +409,7 @@ fn group_menu_button(
             ui.close();
         }
         if ui
-            .add(MenuItem::new(tr("Rename group…")).icon(regular::PENCIL_SIMPLE))
+            .add(MenuItem::new(tr("Rename group…")).icon(bold::PENCIL_SIMPLE))
             .clicked()
         {
             *action = Some(PresetAction::RenameGroup(group.to_owned()));
@@ -417,7 +417,7 @@ fn group_menu_button(
         }
         ui.separator();
         let delete = MenuItem::new(tr("Delete group…"))
-            .icon(regular::TRASH)
+            .icon(bold::TRASH)
             .destructive();
         if ui.add(delete).clicked() {
             *action = Some(PresetAction::DeleteGroup(group.to_owned()));
@@ -448,7 +448,7 @@ fn show_group_heading(
 
 fn show_new_preset(ui: &mut Ui, enabled: bool) -> egui::Response {
     ui.add_enabled_ui(enabled, |ui| {
-        moduwu_design::dashed_button(ui, regular::PLUS, tr("New preset"))
+        moduwu_design::dashed_button(ui, bold::PLUS, tr("New preset"))
     })
     .inner
     .on_disabled_hover_text(tr("Open a photo to create a preset from its settings"))
@@ -570,7 +570,7 @@ fn show_preset_row(
             painter.text(
                 egui::pos2(rect.right() - 20.0, rect.center().y),
                 egui::Align2::CENTER_CENTER,
-                regular::CHECK,
+                bold::CHECK,
                 egui::FontId::proportional(16.0),
                 color,
             );
@@ -711,7 +711,7 @@ fn show_preset_list(
             painter.text(
                 egui::pos2(item.right() - 16.0, item.center().y),
                 egui::Align2::CENTER_CENTER,
-                regular::CHECK,
+                bold::CHECK,
                 egui::FontId::proportional(13.0),
                 color,
             );
@@ -738,14 +738,14 @@ fn preset_actions_menu(
     action: &mut Option<PresetAction>,
 ) {
     if ui
-        .add(MenuItem::new(tr("Apply to this photo")).icon(regular::PALETTE))
+        .add(MenuItem::new(tr("Apply to this photo")).icon(bold::PALETTE))
         .clicked()
     {
         *action = Some(PresetAction::Apply(entry.path.clone()));
         ui.close();
     }
     if ui
-        .add(MenuItem::new(tr("Rename…")).icon(regular::PENCIL_SIMPLE))
+        .add(MenuItem::new(tr("Rename…")).icon(bold::PENCIL_SIMPLE))
         .clicked()
     {
         *action = Some(PresetAction::Rename(entry.path.clone()));
@@ -753,16 +753,14 @@ fn preset_actions_menu(
     }
     if caps.has_folders()
         && ui
-            .add(MenuItem::new(tr("Export…")).icon(regular::EXPORT))
+            .add(MenuItem::new(tr("Export…")).icon(bold::EXPORT))
             .clicked()
     {
         *action = Some(PresetAction::Export(entry.path.clone()));
         ui.close();
     }
     ui.separator();
-    let delete_item = MenuItem::new(tr("Delete…"))
-        .icon(regular::TRASH)
-        .destructive();
+    let delete_item = MenuItem::new(tr("Delete…")).icon(bold::TRASH).destructive();
     if ui.add(delete_item).clicked() {
         *action = Some(PresetAction::Delete(entry.path.clone()));
         ui.close();
@@ -918,7 +916,7 @@ fn show_group_dropdown(ui: &mut Ui, editor: &mut PresetEditor, groups: &[String]
         if ui
             .selectable_label(
                 false,
-                format!("{}  {}", egui_phosphor::regular::PLUS, tr("New group…")),
+                format!("{}  {}", egui_phosphor::bold::PLUS, tr("New group…")),
             )
             .clicked()
         {

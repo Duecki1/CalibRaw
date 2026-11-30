@@ -250,10 +250,11 @@ impl Preview {
         unobscured: Option<Rect>,
     ) -> PreviewCanvas {
         let available = ui.available_size();
+        // The fitted photo keeps 18 points clear of a pointer canvas's edges.
         let inset = if unobscured.is_some() || moduwu_design::Metrics::of(ui.ctx()).touch_layout {
             0.0
         } else {
-            10.0
+            18.0
         };
         let preview_size = (available - egui::Vec2::splat(inset * 2.0)).max(egui::Vec2::ZERO);
         // A docked canvas is a rounded surface; the overlay canvas fills

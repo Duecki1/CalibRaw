@@ -43,7 +43,7 @@ impl Sidebar {
                 }
                 if moduwu_design::full_width_button(
                     ui,
-                    format!("{}  {}", egui_phosphor::regular::TRASH, tr("Remove")),
+                    format!("{}  {}", egui_phosphor::bold::TRASH, tr("Remove")),
                 )
                 .clicked()
                 {

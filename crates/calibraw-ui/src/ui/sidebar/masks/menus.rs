@@ -1,6 +1,6 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
-use egui_phosphor::regular;
+use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 
 impl Sidebar {
@@ -12,7 +12,7 @@ impl Sidebar {
         requests: &mut MaskStripRequests,
     ) {
         if ui
-            .add(MenuItem::new(tr("Rename…")).icon(regular::PENCIL_SIMPLE))
+            .add(MenuItem::new(tr("Rename…")).icon(bold::PENCIL_SIMPLE))
             .clicked()
         {
             Self::open_mask_rename_dialog(
@@ -33,7 +33,7 @@ impl Sidebar {
         if ui
             .add_enabled(
                 can_add_group,
-                MenuItem::new(tr("Duplicate")).icon(regular::COPY_SIMPLE),
+                MenuItem::new(tr("Duplicate")).icon(bold::COPY_SIMPLE),
             )
             .clicked()
         {
@@ -50,7 +50,7 @@ impl Sidebar {
         if ui
             .add_enabled(
                 can_add_group,
-                MenuItem::new(tr("Duplicate & Invert")).icon(regular::SELECTION_INVERSE),
+                MenuItem::new(tr("Duplicate & Invert")).icon(bold::SELECTION_INVERSE),
             )
             .clicked()
         {
@@ -59,7 +59,7 @@ impl Sidebar {
         }
         ui.separator();
         if ui
-            .add(MenuItem::new(tr("Copy Mask Group")).icon(regular::COPY))
+            .add(MenuItem::new(tr("Copy Mask Group")).icon(bold::COPY))
             .clicked()
         {
             ui.ctx().data_mut(|data| {
@@ -71,7 +71,7 @@ impl Sidebar {
         if ui
             .add_enabled(
                 can_paste,
-                MenuItem::new(tr("Paste Mask Group")).icon(regular::CLIPBOARD),
+                MenuItem::new(tr("Paste Mask Group")).icon(bold::CLIPBOARD),
             )
             .on_disabled_hover_text(tr("Copy a mask group first"))
             .clicked()
@@ -81,7 +81,7 @@ impl Sidebar {
         }
         ui.separator();
         let delete_item = MenuItem::new(tr("Delete mask group"))
-            .icon(regular::TRASH)
+            .icon(bold::TRASH)
             .destructive();
         if ui.add(delete_item).clicked() {
             Self::open_mask_delete_dialog(
@@ -106,7 +106,7 @@ impl Sidebar {
             can_add_component,
         } = menu;
         if ui
-            .add(MenuItem::new(tr("Rename…")).icon(regular::PENCIL_SIMPLE))
+            .add(MenuItem::new(tr("Rename…")).icon(bold::PENCIL_SIMPLE))
             .clicked()
         {
             Self::open_mask_rename_dialog(
@@ -131,7 +131,7 @@ impl Sidebar {
         if ui
             .add_enabled(
                 can_add_component,
-                MenuItem::new(tr("Duplicate")).icon(regular::COPY_SIMPLE),
+                MenuItem::new(tr("Duplicate")).icon(bold::COPY_SIMPLE),
             )
             .clicked()
         {
@@ -149,7 +149,7 @@ impl Sidebar {
         if ui
             .add_enabled(
                 can_add_component,
-                MenuItem::new(tr("Duplicate & Invert")).icon(regular::SELECTION_INVERSE),
+                MenuItem::new(tr("Duplicate & Invert")).icon(bold::SELECTION_INVERSE),
             )
             .clicked()
         {
@@ -158,7 +158,7 @@ impl Sidebar {
         }
         ui.separator();
         if ui
-            .add(MenuItem::new(tr("Copy Component")).icon(regular::COPY))
+            .add(MenuItem::new(tr("Copy Component")).icon(bold::COPY))
             .clicked()
         {
             ui.ctx().data_mut(|data| {
@@ -170,7 +170,7 @@ impl Sidebar {
         if ui
             .add_enabled(
                 can_paste,
-                MenuItem::new(tr("Paste Component")).icon(regular::CLIPBOARD),
+                MenuItem::new(tr("Paste Component")).icon(bold::CLIPBOARD),
             )
             .on_disabled_hover_text(tr("Copy a component first"))
             .clicked()
@@ -183,7 +183,7 @@ impl Sidebar {
             .add_enabled(
                 can_delete,
                 MenuItem::new(tr("Delete component"))
-                    .icon(regular::TRASH)
+                    .icon(bold::TRASH)
                     .destructive(),
             )
             .on_disabled_hover_text(tr("A mask must contain at least one component"))

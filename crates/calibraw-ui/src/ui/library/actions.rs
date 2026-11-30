@@ -1,7 +1,7 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{FilmSource, FilmStock};
-use egui_phosphor::regular;
+use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 
 const SELECTION_BAR_COUNT_LABEL_BREAKPOINT: f32 = 360.0;
@@ -91,7 +91,7 @@ pub(crate) fn photo_actions_menu(
                     }
                     crate::edit_in::EditInTarget::SystemChooser => tr("Edit in…").to_owned(),
                 };
-                let item = MenuItem::new(label).icon(regular::ARROW_SQUARE_OUT);
+                let item = MenuItem::new(label).icon(bold::ARROW_SQUARE_OUT);
                 if menu_row(ui, enabled, item).clicked() {
                     action = Some(LibraryAction::EditIn(asset.clone(), target));
                 }
@@ -100,11 +100,7 @@ pub(crate) fn photo_actions_menu(
     }
     if assets.len() >= 2 {
         let merge = ui.add_enabled_ui(enabled, |ui| {
-            moduwu_design::submenu(
-                ui,
-                MenuItem::new(tr("Merge")).icon(regular::STACK),
-                merge_menu,
-            )
+            moduwu_design::submenu(ui, MenuItem::new(tr("Merge")).icon(bold::STACK), merge_menu)
         });
         if let Some(Some(kind)) = merge.inner.inner {
             action = Some(LibraryAction::Merge(kind, assets.to_vec()));
@@ -121,7 +117,7 @@ pub(crate) fn photo_actions_menu(
     let film = ui.add_enabled_ui(enabled, |ui| {
         moduwu_design::submenu(
             ui,
-            MenuItem::new(tr("Film negative")).icon(regular::FILM_STRIP),
+            MenuItem::new(tr("Film negative")).icon(bold::FILM_STRIP),
             film_menu,
         )
     });
@@ -131,7 +127,7 @@ pub(crate) fn photo_actions_menu(
     if menu_row(
         ui,
         enabled,
-        MenuItem::new(tr("Reset adjustments")).icon(regular::ARROW_COUNTER_CLOCKWISE),
+        MenuItem::new(tr("Reset adjustments")).icon(bold::ARROW_COUNTER_CLOCKWISE),
     )
     .clicked()
     {
@@ -144,7 +140,7 @@ pub(crate) fn photo_actions_menu(
         let file = ui.add_enabled_ui(enabled, |ui| {
             moduwu_design::submenu(
                 ui,
-                MenuItem::new(tr("File")).icon(regular::FOLDER_SIMPLE),
+                MenuItem::new(tr("File")).icon(bold::FOLDER_SIMPLE),
                 |ui| file_menu(ui, app, assets, anchor, enabled),
             )
         });
@@ -157,7 +153,7 @@ pub(crate) fn photo_actions_menu(
     if menu_row(
         ui,
         enabled && single.is_some(),
-        MenuItem::new(tr("Rename…")).icon(regular::PENCIL_SIMPLE),
+        MenuItem::new(tr("Rename…")).icon(bold::PENCIL_SIMPLE),
     )
     .clicked()
     {
@@ -168,9 +164,7 @@ pub(crate) fn photo_actions_menu(
     if menu_row(
         ui,
         enabled,
-        MenuItem::new(tr("Delete…"))
-            .icon(regular::TRASH)
-            .destructive(),
+        MenuItem::new(tr("Delete…")).icon(bold::TRASH).destructive(),
     )
     .clicked()
     {
@@ -201,7 +195,7 @@ fn adjustment_actions_menu(
     if menu_row(
         ui,
         enabled && single.is_some(),
-        MenuItem::new(tr("Choose adjustments to copy…")).icon(regular::LIST_CHECKS),
+        MenuItem::new(tr("Choose adjustments to copy…")).icon(bold::LIST_CHECKS),
     )
     .clicked()
     {
@@ -243,7 +237,7 @@ fn menu_row(ui: &mut Ui, enabled: bool, item: MenuItem<'_>) -> egui::Response {
 }
 
 fn duplicate_item() -> MenuItem<'static> {
-    MenuItem::new(tr("Duplicate")).icon(regular::COPY_SIMPLE)
+    MenuItem::new(tr("Duplicate")).icon(bold::COPY_SIMPLE)
 }
 
 /// How the photos are read: as colour or black-and-white negatives, each
@@ -254,14 +248,14 @@ fn film_menu(ui: &mut Ui) -> Option<FilmSource> {
         (
             FilmSource::NegativeToEstimate(FilmStock::Color),
             tr("Color negative"),
-            regular::DROP_HALF_BOTTOM,
+            bold::DROP_HALF_BOTTOM,
         ),
         (
             FilmSource::NegativeToEstimate(FilmStock::BlackAndWhite),
             tr("Black & white negative"),
-            regular::CIRCLE_HALF,
+            bold::CIRCLE_HALF,
         ),
-        (FilmSource::Positive, tr("Not a negative"), regular::IMAGE),
+        (FilmSource::Positive, tr("Not a negative"), bold::IMAGE),
     ] {
         if menu_row(ui, true, MenuItem::new(label).icon(icon)).clicked() {
             chosen = Some(film);
@@ -313,20 +307,14 @@ fn file_menu(
     {
         action = Some(LibraryAction::Copy(assets.to_vec()));
     }
-    if menu_row(
-        ui,
-        enabled,
-        MenuItem::new(tr("Cut")).icon(regular::SCISSORS),
-    )
-    .clicked()
-    {
+    if menu_row(ui, enabled, MenuItem::new(tr("Cut")).icon(bold::SCISSORS)).clicked() {
         action = Some(LibraryAction::Cut(assets.to_vec()));
     }
     if let Some(anchor) = anchor {
         let clipboard = app.library.image_clipboard.as_ref();
         let label =
             clipboard.map_or_else(|| tr("Paste here").to_owned(), ImageClipboard::paste_label);
-        let item = MenuItem::new(label).icon(regular::CLIPBOARD);
+        let item = MenuItem::new(label).icon(bold::CLIPBOARD);
         if menu_row(ui, enabled && clipboard.is_some(), item)
             .on_disabled_hover_text(tr("Copy or cut photos first"))
             .clicked()
@@ -345,7 +333,7 @@ fn file_menu(
             [asset] => asset.desktop_path().is_some().then_some(asset),
             _ => None,
         };
-        let item = MenuItem::new(tr("Show in File Manager")).icon(regular::FOLDER_OPEN);
+        let item = MenuItem::new(tr("Show in File Manager")).icon(bold::FOLDER_OPEN);
         if menu_row(ui, enabled && revealable.is_some(), item).clicked() {
             action = revealable.cloned().map(LibraryAction::RevealFile);
         }
@@ -525,7 +513,7 @@ fn apply_preset_menu(ui: &mut Ui, app: &CalibRawApp, enabled: bool) -> Option<Pa
     ui.add_enabled_ui(enabled && !presets.is_empty(), |ui| {
         let menu = moduwu_design::submenu(
             ui,
-            MenuItem::new(tr("Apply preset")).icon(regular::PALETTE),
+            MenuItem::new(tr("Apply preset")).icon(bold::PALETTE),
             |ui| presets.show_menu(ui),
         );
         menu.response
@@ -715,13 +703,13 @@ impl BarAction {
 
     fn glyph(self) -> &'static str {
         match self {
-            Self::Export => egui_phosphor::regular::EXPORT,
-            Self::Merge(super::MergeKind::Hdr) => egui_phosphor::regular::STACK,
-            Self::Merge(super::MergeKind::FocusStack) => egui_phosphor::regular::CROSSHAIR_SIMPLE,
-            Self::Merge(super::MergeKind::Panorama) => egui_phosphor::regular::PANORAMA,
-            Self::CopyAdjustments => egui_phosphor::regular::SLIDERS_HORIZONTAL,
-            Self::PasteAdjustments => egui_phosphor::regular::CLIPBOARD_TEXT,
-            Self::Copy => egui_phosphor::regular::COPY,
+            Self::Export => egui_phosphor::bold::EXPORT,
+            Self::Merge(super::MergeKind::Hdr) => egui_phosphor::bold::STACK,
+            Self::Merge(super::MergeKind::FocusStack) => egui_phosphor::bold::CROSSHAIR_SIMPLE,
+            Self::Merge(super::MergeKind::Panorama) => egui_phosphor::bold::PANORAMA,
+            Self::CopyAdjustments => egui_phosphor::bold::SLIDERS_HORIZONTAL,
+            Self::PasteAdjustments => egui_phosphor::bold::CLIPBOARD_TEXT,
+            Self::Copy => egui_phosphor::bold::COPY,
         }
     }
 
@@ -767,7 +755,7 @@ enum BarLayout {
 fn bar_more_text() -> String {
     tr_fmt(
         "{dots_three}  More",
-        &[("dots_three", &egui_phosphor::regular::DOTS_THREE)],
+        &[("dots_three", &egui_phosphor::bold::DOTS_THREE)],
     )
 }
 /// egui's default separator width, fixed here so the bar can measure itself.
@@ -931,7 +919,7 @@ pub(super) fn show_library_selection_action_bar(
                         });
                         select_all = moduwu_design::ghost_icon_button(
                             ui,
-                            egui_phosphor::regular::SELECTION_ALL,
+                            egui_phosphor::bold::SELECTION_ALL,
                             moduwu_design::toolbar_icon_size(),
                             tr("Select all"),
                         )
@@ -961,7 +949,7 @@ pub(super) fn show_library_selection_action_bar(
                         let more_label = if labeled {
                             egui::RichText::new(bar_more_text())
                         } else {
-                            egui::RichText::new(egui_phosphor::regular::DOTS_THREE)
+                            egui::RichText::new(egui_phosphor::bold::DOTS_THREE)
                                 .size(moduwu_design::Metrics::of(ui.ctx()).control_height * 0.55)
                         };
                         let more = ui
@@ -976,7 +964,7 @@ pub(super) fn show_library_selection_action_bar(
                         ui.add(egui::Separator::default().spacing(BAR_SEPARATOR_SPACING));
                         clear_selection = moduwu_design::ghost_icon_button(
                             ui,
-                            egui_phosphor::regular::X,
+                            egui_phosphor::bold::X,
                             moduwu_design::toolbar_icon_size(),
                             tr("Clear selection"),
                         )

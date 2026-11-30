@@ -5,15 +5,14 @@ pub(super) fn show_export_action_panel<R>(
     ui: &mut Ui,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> egui::InnerResponse<R> {
+    let padding = crate::ui::layout::panel_padding(ui.ctx());
     egui::Panel::bottom("develop-export-action")
         .resizable(false)
-        .exact_size(
-            moduwu_design::Metrics::of(ui.ctx()).control_height + 2.0 * moduwu_design::SPACE_SM,
-        )
+        .exact_size(moduwu_design::Metrics::of(ui.ctx()).control_height + 2.0 * padding)
         .frame(
             egui::Frame::new()
                 .fill(ui.visuals().panel_fill)
-                .inner_margin(egui::Margin::symmetric(0, moduwu_design::SPACE_SM as i8)),
+                .inner_margin(egui::Margin::same(padding.round() as i8)),
         )
         .show(ui, |ui| {
             crate::ui::layout::docked_panel_contents(ui, contents)
@@ -445,7 +444,7 @@ impl Sidebar {
                 ui,
                 replay_rect,
                 app.can_export(),
-                egui_phosphor::regular::FILM_STRIP,
+                egui_phosphor::bold::FILM_STRIP,
                 tr("Create and share edit replay"),
             )
             .clicked()
@@ -464,7 +463,7 @@ impl Sidebar {
                 ui,
                 share_rect,
                 export_enabled,
-                egui_phosphor::regular::SHARE_NETWORK,
+                egui_phosphor::bold::SHARE_NETWORK,
                 tr("Export and share"),
             )
             .clicked()

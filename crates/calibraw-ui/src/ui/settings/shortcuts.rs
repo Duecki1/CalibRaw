@@ -238,7 +238,7 @@ impl Settings {
             ui.add_enabled_ui(changed, |ui| {
                 if moduwu_design::ghost_icon_button(
                     ui,
-                    egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
+                    egui_phosphor::bold::ARROW_COUNTER_CLOCKWISE,
                     size,
                     &tr_fmt("Reset {name} to its default", &[("name", &action.label())]),
                 )
@@ -256,7 +256,7 @@ impl Settings {
             } else if bindings.len() < MAX_BINDINGS
                 && moduwu_design::ghost_icon_button(
                     ui,
-                    egui_phosphor::regular::PLUS,
+                    egui_phosphor::bold::PLUS,
                     size,
                     &tr_fmt("Add a shortcut for {name}", &[("name", &action.label())]),
                 )
@@ -276,7 +276,7 @@ impl Settings {
                 if replacing {
                     if moduwu_design::ghost_icon_button(
                         ui,
-                        egui_phosphor::regular::TRASH,
+                        egui_phosphor::bold::TRASH,
                         size,
                         &tr_fmt("Remove {shortcut}", &[("shortcut", &binding.label())]),
                     )

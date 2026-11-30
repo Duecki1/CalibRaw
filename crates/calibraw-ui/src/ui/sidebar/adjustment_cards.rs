@@ -203,7 +203,7 @@ impl Sidebar {
         let reset = moduwu_design::section_reset_button(
             ui,
             state.offers_reset(),
-            egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
+            egui_phosphor::bold::ARROW_CLOCKWISE,
             &tr_fmt("Reset {title}", &[("title", &name)]),
         );
         if reset.as_ref().is_some_and(egui::Response::clicked) {
@@ -323,12 +323,17 @@ impl Sidebar {
                     if reveal {
                         header.set_open(true);
                     }
-                    let mut header = header.show_header(ui, |ui| {
-                        // The built-in arrow already toggles.
+                    ui.horizontal(|ui| {
+                        // The triangle's place, which toggles by itself.
+                        let spacing = ui.spacing().item_spacing.x;
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.spacing_mut().indent = moduwu_design::SECTION_DISCLOSURE_WIDTH;
+                        header.show_toggle_button(ui, moduwu_design::section_disclosure_icon);
+                        ui.spacing_mut().item_spacing.x = spacing;
                         (action, header_clicked) = Self::card_header_row(ui, title, name, state);
                     });
                     if header_clicked {
-                        header.toggle();
+                        header.toggle(ui);
                     }
                     if single_open {
                         let open = single_open_cards::stays_open(
@@ -340,7 +345,7 @@ impl Sidebar {
                         );
                         header.set_open(open);
                     }
-                    header.body_unindented(body);
+                    header.show_body_unindented(ui, body);
                 } else {
                     ui.horizontal(|ui| {
                         (action, _) = Self::card_header_row(ui, title, name, state);

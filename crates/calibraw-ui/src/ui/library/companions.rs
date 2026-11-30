@@ -135,8 +135,8 @@ pub(crate) fn paint_edit_badge(ui: &Ui, rect: egui::Rect, badge: EditBadge) -> O
     const ICON_SIZE: f32 = 12.0;
 
     let icons = [
-        (badge.edited, egui_phosphor::regular::SLIDERS_HORIZONTAL),
-        (badge.stale, egui_phosphor::regular::ARROWS_CLOCKWISE),
+        (badge.edited, egui_phosphor::bold::SLIDERS_HORIZONTAL),
+        (badge.stale, egui_phosphor::bold::ARROWS_CLOCKWISE),
     ];
     let count = icons.iter().filter(|(shown, _)| *shown).count();
     if count == 0 {

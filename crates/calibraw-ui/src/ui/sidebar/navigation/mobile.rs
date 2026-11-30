@@ -177,7 +177,7 @@ impl Sidebar {
         tab_size: egui::Vec2,
         added: Option<MaskEffect>,
     ) {
-        use egui_phosphor::regular;
+        use egui_phosphor::bold;
 
         let show_labels = app.preferences.show_develop_navigation_labels;
         match app.ui.sidebar_tab {
@@ -196,19 +196,19 @@ impl Sidebar {
                     .collect();
                 for section in sections {
                     let (icon, label) = match section {
-                        AdjustmentSection::Light => (regular::SUN, tr("Light")),
-                        AdjustmentSection::ToneCurve => (regular::WAVE_SINE, tr("Curve")),
-                        AdjustmentSection::Lut => (regular::CUBE, tr("LUT")),
-                        AdjustmentSection::Color => (regular::DROP, tr("Color")),
-                        AdjustmentSection::ColorGrading => (regular::CIRCLES_THREE, tr("Grading")),
-                        AdjustmentSection::Detail => (regular::APERTURE, tr("Detail")),
-                        AdjustmentSection::Effects => (regular::SPARKLE, tr("Effects")),
+                        AdjustmentSection::Light => (bold::SUN, tr("Light")),
+                        AdjustmentSection::ToneCurve => (bold::WAVE_SINE, tr("Curve")),
+                        AdjustmentSection::Lut => (bold::CUBE, tr("LUT")),
+                        AdjustmentSection::Color => (bold::DROP, tr("Color")),
+                        AdjustmentSection::ColorGrading => (bold::CIRCLES_THREE, tr("Grading")),
+                        AdjustmentSection::Detail => (bold::APERTURE, tr("Detail")),
+                        AdjustmentSection::Effects => (bold::SPARKLE, tr("Effects")),
                         AdjustmentSection::ColorMixer => (
-                            regular::SWATCHES,
+                            bold::SWATCHES,
                             Self::color_mixer_name(app.develop.exposure.renders_monochrome(), true),
                         ),
-                        AdjustmentSection::Optics => (regular::EYE, tr("Optics")),
-                        AdjustmentSection::Calibration => (regular::FADERS, tr("Calibration")),
+                        AdjustmentSection::Optics => (bold::EYE, tr("Optics")),
+                        AdjustmentSection::Calibration => (bold::FADERS, tr("Calibration")),
                     };
                     let selected = app.develop_ui.adjustment_section == section
                         && (section != AdjustmentSection::Effects
@@ -251,19 +251,19 @@ impl Sidebar {
                     .selected_mask()
                     .is_none_or(|mask| mask.effect.uses_adjustments());
                 for (section, icon, label) in [
-                    (MaskSection::Properties, regular::SELECTION, tr("Mask")),
-                    (MaskSection::Light, regular::SUN, tr("Light")),
-                    (MaskSection::ToneCurve, regular::WAVE_SINE, tr("Curve")),
-                    (MaskSection::Color, regular::DROP, tr("Color")),
+                    (MaskSection::Properties, bold::SELECTION, tr("Mask")),
+                    (MaskSection::Light, bold::SUN, tr("Light")),
+                    (MaskSection::ToneCurve, bold::WAVE_SINE, tr("Curve")),
+                    (MaskSection::Color, bold::DROP, tr("Color")),
                     (
                         MaskSection::ColorGrading,
-                        regular::CIRCLES_THREE,
+                        bold::CIRCLES_THREE,
                         tr("Grading"),
                     ),
-                    (MaskSection::Effects, regular::SPARKLE, tr("Effects")),
+                    (MaskSection::Effects, bold::SPARKLE, tr("Effects")),
                     (
                         MaskSection::ColorMixer,
-                        regular::SWATCHES,
+                        bold::SWATCHES,
                         Self::color_mixer_name(monochrome, true),
                     ),
                 ] {
@@ -394,7 +394,7 @@ impl Sidebar {
                 .push_id(("effect-component-tab", effect.label()), |ui| {
                     Self::context_tab(
                         ui,
-                        egui_phosphor::regular::SPARKLE,
+                        egui_phosphor::bold::SPARKLE,
                         tr(effect.label()),
                         show_labels,
                         *selection == Some(effect),
@@ -428,7 +428,7 @@ impl Sidebar {
             .add_enabled_ui(!full, |ui| {
                 moduwu_design::rail_item(
                     ui,
-                    egui_phosphor::regular::PLUS,
+                    egui_phosphor::bold::PLUS,
                     show_labels.then(|| tr("Add")),
                     name,
                     false,

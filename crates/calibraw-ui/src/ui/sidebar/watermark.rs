@@ -7,7 +7,7 @@ use crate::i18n::tr;
 use crate::pipeline::{WatermarkAnchor, WatermarkOpacity, WatermarkPlacement};
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
 use eframe::egui::{self, Ui};
-use egui_phosphor::regular;
+use egui_phosphor::bold;
 
 pub(super) fn watermark_card(ui: &mut Ui, view: WatermarkView) -> Option<WatermarkAction> {
     let mut action = None;
@@ -116,14 +116,14 @@ fn anchor_grid(ui: &mut Ui, current: WatermarkAnchor) -> Option<WatermarkAnchor>
 
 fn anchor_glyph(anchor: WatermarkAnchor) -> &'static str {
     match anchor {
-        WatermarkAnchor::TopLeft => regular::ARROW_UP_LEFT,
-        WatermarkAnchor::Top => regular::ARROW_UP,
-        WatermarkAnchor::TopRight => regular::ARROW_UP_RIGHT,
-        WatermarkAnchor::Left => regular::ARROW_LEFT,
-        WatermarkAnchor::Center => regular::DOT_OUTLINE,
-        WatermarkAnchor::Right => regular::ARROW_RIGHT,
-        WatermarkAnchor::BottomLeft => regular::ARROW_DOWN_LEFT,
-        WatermarkAnchor::Bottom => regular::ARROW_DOWN,
-        WatermarkAnchor::BottomRight => regular::ARROW_DOWN_RIGHT,
+        WatermarkAnchor::TopLeft => bold::ARROW_UP_LEFT,
+        WatermarkAnchor::Top => bold::ARROW_UP,
+        WatermarkAnchor::TopRight => bold::ARROW_UP_RIGHT,
+        WatermarkAnchor::Left => bold::ARROW_LEFT,
+        WatermarkAnchor::Center => bold::DOT_OUTLINE,
+        WatermarkAnchor::Right => bold::ARROW_RIGHT,
+        WatermarkAnchor::BottomLeft => bold::ARROW_DOWN_LEFT,
+        WatermarkAnchor::Bottom => bold::ARROW_DOWN,
+        WatermarkAnchor::BottomRight => bold::ARROW_DOWN_RIGHT,
     }
 }

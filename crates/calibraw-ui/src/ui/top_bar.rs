@@ -177,7 +177,7 @@ impl TopBar {
     pub(crate) fn back_icon_button(ui: &mut Ui, size: egui::Vec2) -> egui::Response {
         moduwu_design::ghost_icon_button(
             ui,
-            egui_phosphor::regular::ARROW_LEFT,
+            egui_phosphor::bold::ARROW_LEFT,
             size,
             tr("Back to Library"),
         )
@@ -191,9 +191,9 @@ impl TopBar {
         hover_text: &str,
     ) -> egui::Response {
         let icon = if redo {
-            egui_phosphor::regular::ARROW_U_UP_RIGHT
+            egui_phosphor::bold::ARROW_U_UP_RIGHT
         } else {
-            egui_phosphor::regular::ARROW_U_UP_LEFT
+            egui_phosphor::bold::ARROW_U_UP_LEFT
         };
         ui.add_enabled_ui(enabled, |ui| {
             moduwu_design::ghost_icon_button(ui, icon, size, hover_text)
@@ -244,7 +244,7 @@ impl TopBar {
     /// button that saves now; a failed save shows in the warning colour and
     /// retries. Nothing shows while the photo cannot be saved.
     fn show_save_status(ui: &mut Ui, app: &mut CalibRawApp) {
-        use egui_phosphor::regular as icons;
+        use egui_phosphor::bold as icons;
         let status = app.save_status();
         let (icon, label, color) = match status {
             SaveStatus::Unavailable => return,
@@ -312,7 +312,7 @@ impl TopBar {
     fn show_portrait_menu(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         use crate::app::SidebarTab;
         use crate::ui::sidebar::Sidebar;
-        use egui_phosphor::regular as icons;
+        use egui_phosphor::bold as icons;
 
         let info_shown = app.develop_ui.sidebar_open && app.ui.sidebar_tab == SidebarTab::Info;
         let response = moduwu_design::ghost_icon_toggle_button(
@@ -386,7 +386,7 @@ impl TopBar {
             SaveStatus::Failed => tr("Not saved"),
         };
         let item = moduwu_design::MenuItem::new(tr("Save edits now"))
-            .icon(egui_phosphor::regular::FLOPPY_DISK)
+            .icon(egui_phosphor::bold::FLOPPY_DISK)
             .value(status);
         if ui
             .add_enabled(app.action_enabled(AppAction::SaveEdits), item)
@@ -664,7 +664,7 @@ impl TopBar {
     /// Opens the Export panel. It is the screen's primary button until the
     /// panel shows, whose own Export… then is, so it shows as selected.
     fn show_export_button(ui: &mut Ui, app: &mut CalibRawApp) {
-        let label = format!("{} {}", egui_phosphor::regular::EXPORT, tr("Export"));
+        let label = moduwu_design::icon_text(egui_phosphor::bold::EXPORT, tr("Export"));
         let panel_open =
             app.develop_ui.sidebar_open && app.ui.sidebar_tab == crate::app::SidebarTab::Export;
         let response = if panel_open {
@@ -685,13 +685,13 @@ impl TopBar {
         } else {
             tr("Show original preview")
         };
-        let icon = egui_phosphor::regular::CIRCLE_HALF;
+        let icon = egui_phosphor::bold::CIRCLE_HALF;
         let clicked = ui
             .add_enabled_ui(app.preview.gpu_pipeline.is_some(), |ui| {
                 if labelled {
                     moduwu_design::toggle_button(
                         ui,
-                        format!("{icon} {}", tr("Compare")),
+                        moduwu_design::icon_text(icon, tr("Compare")),
                         original_visible,
                     )
                     .on_hover_text(tooltip)
@@ -717,7 +717,7 @@ impl TopBar {
     fn show_settings_button(ui: &mut Ui, app: &mut CalibRawApp) {
         if moduwu_design::neutral_icon_toggle_button(
             ui,
-            egui_phosphor::regular::GEAR,
+            egui_phosphor::bold::GEAR_SIX,
             app.ui.active_tab == AppTab::Settings,
             moduwu_design::toolbar_icon_size(),
             tr("Settings"),

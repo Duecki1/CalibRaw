@@ -296,9 +296,9 @@ AGENTS.md).
 | Non-text contrast | Slider tracks, switch outlines and focus indicators reach 3:1 against adjacent colours. Check focus and selection over real photos. Decorative dividers may stay subtle. |
 | Status colours | Orange only for warnings that need action, red for destructive actions and clipping. Never for hints. |
 | Type | One typeface, tabular figures for values (the zoom readout loses its monospace font). Sizes 11 caption, 13 body, 15 section title, 17 panel title. Sentence case. |
-| Spacing | 4 px grid. Panel padding 12 px in Modern, 8 px in Compact, 16 dp in Portrait. |
+| Spacing | 4 px grid. Panel padding 14 px in Modern, 10 px in Compact, 16 dp in Portrait (the mock's values, decision 6). |
 | Radius | Modern / Compact / Portrait control radii 10 / 8 / 12 pt, surface radii 16 / 12 / 20 pt and surface gaps 8 / 6 / 0 pt. Round the inset desktop surfaces, thumbnails and rail selections. |
-| Icons | Phosphor regular, as today: 20 px in rails, 16 px in rows. Every rail and tool-row icon has a label in Modern and Portrait. |
+| Icons | Phosphor bold, the stroke weight of the mock's icons: 18 px in rails, 16 px in labelled buttons. Every rail and tool-row icon has a label in Modern and Portrait. |
 | Motion | Sections and sheet stops animate in 150 ms. Nothing animates during a slider drag. |
 | Themes | All six stay with their serialized names. Use the reviewed base hues and surfaces. Give primary buttons a hover fill that preserves white-text contrast. |
 
@@ -888,6 +888,12 @@ Decided on 2026-11-30:
    - Section titles are sentence case (Tone curve, Color grading, Color
      mixer, Lens corrections). Body text is 15 pt on touch and 12 pt at
      Compact density.
+   - As built after a pixel comparison with the mock: Phosphor bold icons
+     with the mock's glyph choices, the docked panel 320 pt wide (284 in
+     Compact) with its scroll bar at the panel edge and the histogram
+     scrolling with the controls, slider values right-aligned, picker
+     titles beside a close button, the photo 18 pt clear of the canvas
+     edge, and the docked mask column 244 pt wide (212 in Compact).
 
 Publication of pre-releases and the feedback channel still await review.
 

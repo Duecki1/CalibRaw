@@ -50,52 +50,61 @@ impl Sidebar {
         }
 
         Self::show_sidebar_header(ui, app, frame);
-        Self::show_histogram(ui, app);
-        Self::show_sidebar_content(ui, app, layout, frame, false);
+        Self::show_sidebar_content(ui, app, layout, frame, true);
     }
 
     /// The panel's header: its title and, where the panel has actions, a ⋯
     /// menu holding them.
     fn show_sidebar_header(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
+        let padding = crate::ui::layout::panel_padding(ui.ctx());
+        let metrics = moduwu_design::Metrics::of(ui.ctx());
+        let height = if metrics.touch_layout {
+            metrics.toolbar_height + 8.0
+        } else {
+            moduwu_design::section_header_height(metrics) + 12.0
+        };
         let width = ui.available_width().max(1.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).toolbar_height),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if Self::panel_has_actions(app) {
-                        let menu = moduwu_design::ghost_icon_button(
-                            ui,
-                            egui_phosphor::regular::DOTS_THREE,
-                            moduwu_design::toolbar_icon_size(),
-                            tr("More actions"),
-                        );
-                        moduwu_design::dropdown_menu(&menu, |ui| {
-                            Self::show_panel_actions(ui, app, frame)
-                        });
-                    }
-                    let title = match app.ui.sidebar_tab {
-                        SidebarTab::Masks => app
-                            .masks
-                            .stack
-                            .selected_mask()
-                            .map_or(tr("Masks"), |mask| mask.name.as_str()),
-                        tab => tab.title(),
-                    };
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(title)
-                                    .strong()
-                                    .size(moduwu_design::PANEL_TITLE_TEXT_SIZE),
-                            )
-                            .truncate(),
-                        )
-                        .on_hover_text(title);
-                    });
-                });
-            },
+        let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(width, height))
+            .shrink2(egui::vec2(padding, 0.0));
+        ui.allocate_space(egui::vec2(width, height - ui.spacing().item_spacing.y));
+        let mut ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
+        let ui = &mut ui;
+        let more_edge = egui::Vec2::splat(28.0);
+        let title_size = if metrics.density.is_compact() && !metrics.touch_layout {
+            15.0
+        } else {
+            moduwu_design::PANEL_TITLE_TEXT_SIZE
+        };
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if Self::panel_has_actions(app) {
+                let menu = moduwu_design::ghost_icon_button(
+                    ui,
+                    egui_phosphor::bold::DOTS_THREE,
+                    more_edge,
+                    tr("More actions"),
+                );
+                moduwu_design::dropdown_menu(&menu, |ui| Self::show_panel_actions(ui, app, frame));
+            }
+            let title = match app.ui.sidebar_tab {
+                SidebarTab::Masks => app
+                    .masks
+                    .stack
+                    .selected_mask()
+                    .map_or(tr("Masks"), |mask| mask.name.as_str()),
+                tab => tab.title(),
+            };
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(title).strong().size(title_size))
+                        .truncate(),
+                )
+                .on_hover_text(title);
+            });
+        });
     }
 
     /// Whether the panel's ⋯ menu has anything to hold.
@@ -114,7 +123,7 @@ impl Sidebar {
     /// Edit and Masks whether the histogram shows. The panel's ⋯ menu holds
     /// them, and in Portrait the top bar's. An action closes the menu.
     pub(crate) fn show_panel_actions(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
-        use egui_phosphor::regular as icons;
+        use egui_phosphor::bold as icons;
         // The icons show where the menu is a sheet.
         let item = |ui: &mut Ui, enabled: bool, icon: &'static str, label: &str| {
             let clicked = ui
@@ -280,10 +289,10 @@ impl Sidebar {
                     let padding = if layout == ScreenLayout::Vertical {
                         moduwu_design::content_margin(ui)
                     } else {
-                        0
+                        crate::ui::layout::panel_padding(ui.ctx()).round() as i8
                     };
                     egui::Frame::new()
-                        .inner_margin(egui::Margin::symmetric(padding, 0))
+                        .inner_margin(egui::Margin::symmetric(padding, 2))
                         .show(ui, |ui| {
                             let content_width = ui.available_width().max(1.0);
                             ui.allocate_ui_with_layout(
@@ -466,14 +475,21 @@ impl Sidebar {
             }
         } else {
             let mut added = None;
+            let order = app.preferences.develop_card_order.clone();
+            // The profile row heads the panel while it leads the order.
+            let profile_first = order.cards().first() == Some(&DevelopCard::CameraProfile);
+            if profile_first {
+                Self::show_camera_profile_selector(ui, app, frame);
+            }
             // Ahead of the cards the user orders: they change what those edit.
             Self::show_camera_match_card(ui, app, layout);
             Self::show_film_negative_card(ui, app, layout);
-            let order = app.preferences.develop_card_order.clone();
             for card in order.cards() {
                 match card {
                     DevelopCard::CameraProfile => {
-                        Self::show_camera_profile_selector(ui, app, frame);
+                        if !profile_first {
+                            Self::show_camera_profile_selector(ui, app, frame);
+                        }
                     }
                     DevelopCard::Light => {
                         changed |= Self::show_basic(ui, &mut app.develop.exposure, true);
@@ -827,7 +843,9 @@ impl Sidebar {
                     });
                 }
             }
-            ui.add_space(moduwu_design::SECTION_BOTTOM_SPACE);
+            // Three quarters of the panel padding above the divider.
+            let below = crate::ui::layout::panel_padding(ui.ctx()) * 0.75;
+            ui.add_space((below - ui.spacing().item_spacing.y).max(0.0));
         });
 
         if let Some(choice) = chosen_tone_curve {
@@ -846,7 +864,7 @@ impl Sidebar {
 }
 
 /// Widest the camera profile dropdown gets, in points.
-const PROFILE_COMBO_WIDTH: f32 = 180.0;
+const PROFILE_COMBO_WIDTH: f32 = 160.0;
 
 /// The rows of the Camera profile card for `raw` with `selected` chosen:
 /// automatic selection, which names the profile it applies, the embedded

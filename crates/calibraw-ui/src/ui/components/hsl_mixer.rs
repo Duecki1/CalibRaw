@@ -117,7 +117,7 @@ fn hsl_mixer(
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             reset_color = moduwu_design::ghost_icon_button(
                 ui,
-                egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
+                egui_phosphor::bold::ARROW_COUNTER_CLOCKWISE,
                 moduwu_design::toolbar_icon_size(),
                 tr("Reset Hue, Saturation, and Luminance for this color"),
             )

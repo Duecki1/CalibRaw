@@ -1,7 +1,6 @@
 use super::{Sidebar, SidebarTab};
 use crate::app::CalibRawApp;
 use crate::i18n::tr;
-use crate::ui::icons::{icon_toggle_button, UiIcon};
 use crate::ui::theme;
 use eframe::egui::{self, Ui};
 
@@ -28,12 +27,7 @@ impl Sidebar {
         ui: &Ui,
     ) -> [(Option<usize>, &'static str, &'static str, egui::Color32); 5] {
         [
-            (
-                None,
-                tr("All"),
-                tr("All channels"),
-                ui.visuals().text_color(),
-            ),
+            (None, "RGB", tr("All channels"), ui.visuals().text_color()),
             (Some(0), "R", tr("Red"), theme::CHANNEL_RED),
             (Some(1), "G", tr("Green"), theme::CHANNEL_GREEN),
             (Some(2), "B", tr("Blue"), theme::CHANNEL_BLUE),
@@ -61,6 +55,9 @@ impl Sidebar {
         let size = egui::vec2(ui.available_width(), height);
         let rect = Self::show_histogram_plot(ui, app, size, false);
         Self::show_histogram_plot_controls(ui, app, rect);
+        // Three quarters of the panel padding below the plot.
+        let below = crate::ui::layout::panel_padding(ui.ctx()) * 0.75;
+        ui.add_space((below - ui.spacing().item_spacing.y).max(0.0));
     }
 
     /// The controls on the histogram plot `rect`: the shadow and highlight
@@ -69,7 +66,8 @@ impl Sidebar {
     /// The menu also lists the clipping toggles with their names, for touch
     /// screens, where the corners are small targets.
     fn show_histogram_plot_controls(ui: &mut Ui, app: &mut CalibRawApp, rect: egui::Rect) {
-        const CORNER: f32 = 22.0;
+        const CORNER: f32 = 18.0;
+        const INSET: f32 = 4.0;
         let clipping = &mut app.preview.clipping;
         for (left, enabled, color, label, help) in [
             (
@@ -88,10 +86,10 @@ impl Sidebar {
             ),
         ] {
             let corner = if left {
-                egui::Rect::from_min_size(rect.min, egui::Vec2::splat(CORNER))
+                egui::Rect::from_min_size(rect.min + egui::Vec2::splat(INSET), egui::Vec2::splat(CORNER))
             } else {
                 egui::Rect::from_min_size(
-                    egui::pos2(rect.right() - CORNER, rect.top()),
+                    egui::pos2(rect.right() - INSET - CORNER, rect.top() + INSET),
                     egui::Vec2::splat(CORNER),
                 )
             };
@@ -117,33 +115,56 @@ impl Sidebar {
             .iter()
             .find(|(channel, ..)| *channel == selected)
             .map_or("", |(_, short, ..)| *short);
-        let channel_rect =
-            egui::Rect::from_min_size(rect.min + egui::vec2(CORNER, 0.0), egui::vec2(52.0, CORNER));
+        // The channel's short name and a small triangle, opening the menu.
+        let font = egui::FontId::proportional(10.0);
+        let weak = ui.visuals().weak_text_color();
+        let galley = ui.painter().layout_no_wrap(short.to_owned(), font, weak);
+        let label_left = rect.left() + INSET + CORNER + 4.0;
+        let channel_rect = egui::Rect::from_min_size(
+            egui::pos2(label_left - 2.0, rect.top() + INSET),
+            egui::vec2(galley.size().x + 18.0, CORNER),
+        );
         let channel_button = ui
-            .put(
+            .interact(
                 channel_rect,
-                egui::Button::new(
-                    egui::RichText::new(format!("{short} {}", egui_phosphor::regular::CARET_DOWN))
-                        .small()
-                        .color(ui.visuals().weak_text_color()),
-                )
-                .frame(false),
+                ui.id().with("histogram-channel"),
+                egui::Sense::click(),
             )
             .on_hover_text(tr("Histogram"));
+        channel_button.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("Histogram"))
+        });
+        if channel_button.hovered() {
+            ui.painter()
+                .rect_filled(channel_rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+        }
+        let text_top = channel_rect.center().y - galley.size().y * 0.5;
+        let text_right = label_left + galley.size().x;
+        ui.painter()
+            .galley(egui::pos2(label_left, text_top), galley, weak);
+        moduwu_design::paint_disclosure_triangle(
+            ui.painter(),
+            egui::pos2(text_right + 8.0, channel_rect.center().y),
+            1.0,
+            weak,
+        );
         moduwu_design::dropdown_menu(&channel_button, |ui| Self::histogram_menu(ui, app, false));
 
         let placement_rect = egui::Rect::from_min_size(
-            rect.right_bottom() - egui::Vec2::splat(CORNER + 2.0),
-            egui::Vec2::splat(CORNER),
+            rect.right_bottom() - egui::Vec2::splat(28.0),
+            egui::Vec2::splat(24.0),
         );
         let overlay = app.develop_ui.histogram_overlay;
         if ui
             .put(placement_rect, |ui: &mut Ui| {
-                icon_toggle_button(
+                moduwu_design::ghost_icon_button(
                     ui,
-                    UiIcon::PhotoOverlay,
-                    overlay,
-                    egui::Vec2::splat(CORNER),
+                    if overlay {
+                        egui_phosphor::bold::SQUARE_HALF
+                    } else {
+                        egui_phosphor::bold::ARROW_SQUARE_OUT
+                    },
+                    egui::Vec2::splat(24.0),
                     tr("Histogram over the photo"),
                 )
             })
@@ -294,8 +315,8 @@ impl Sidebar {
         } else {
             background
         };
-        painter.rect_filled(rect, 4.0, background);
-        let plot = rect.shrink(4.0);
+        painter.rect_filled(rect, if overlay { 8.0 } else { 10.0 }, background);
+        let plot = rect.shrink2(egui::vec2(10.0, 8.0));
         let grid = egui::Stroke::new(
             1.0,
             ui.visuals()
@@ -377,7 +398,7 @@ fn paint_clipping_corner(
     color: egui::Color32,
     hovered: bool,
 ) {
-    let inner = corner.shrink(5.0);
+    let inner = corner.shrink(3.0);
     let points = if left {
         vec![inner.left_top(), inner.right_top(), inner.left_bottom()]
     } else {

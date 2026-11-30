@@ -64,7 +64,7 @@ fn color_grading_editor_contents(
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if moduwu_design::ghost_icon_button(
                     ui,
-                    egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
+                    egui_phosphor::bold::ARROW_COUNTER_CLOCKWISE,
                     moduwu_design::toolbar_icon_size(),
                     tr("Reset all color grading"),
                 )
@@ -176,7 +176,7 @@ fn color_wheel_toolbar(ui: &mut Ui, wheel: &mut ColorGradeWheel) -> bool {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if moduwu_design::ghost_icon_button(
                 ui,
-                egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
+                egui_phosphor::bold::ARROW_COUNTER_CLOCKWISE,
                 moduwu_design::toolbar_icon_size(),
                 tr("Reset this color wheel"),
             )

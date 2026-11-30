@@ -386,25 +386,24 @@ impl eframe::App for CalibRawApp {
             if self.develop_ui.sidebar_open {
                 let panel_id = egui::Id::new(crate::ui::layout::DEVELOP_SIDEBAR_ID);
                 let panel_max = crate::ui::layout::develop_sidebar_max_width(viewport_size);
+                let panel_min = crate::ui::layout::develop_sidebar_min_width(ui.ctx());
+                let panel_default =
+                    crate::ui::layout::develop_sidebar_default_width(ui.ctx(), sidebar_size);
                 let panel_width = crate::ui::layout::develop_sidebar_user_width(
                     ui.ctx(),
                     panel_id,
-                    sidebar_size.min(panel_max),
-                    ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH,
+                    panel_default.min(panel_max),
+                    panel_min,
                     panel_max,
                 );
-                let panel_width = dragged_develop_sidebar_width(
-                    ui.ctx(),
-                    panel_id,
-                    ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH,
-                    panel_max,
-                )
-                .unwrap_or(panel_width);
+                let panel_width =
+                    dragged_develop_sidebar_width(ui.ctx(), panel_id, panel_min, panel_max)
+                        .unwrap_or(panel_width);
                 set_develop_sidebar_panel_width(ui.ctx(), panel_id, panel_width);
                 egui::Panel::right(panel_id)
                     .resizable(true)
                     .show_separator_line(!surfaces.inset())
-                    .min_size(ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH)
+                    .min_size(panel_min)
                     // Keep the sidebar at the user's chosen width
                     // even while it is being resized. This prevents
                     // newly shown mask controls from widening the

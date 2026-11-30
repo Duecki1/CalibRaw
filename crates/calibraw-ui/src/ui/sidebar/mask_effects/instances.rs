@@ -78,7 +78,7 @@ pub(super) fn instance_row<T: Copy + Default>(
         let add = moduwu_design::icon_button_enabled(
             ui,
             can_add,
-            egui_phosphor::regular::PLUS,
+            egui_phosphor::bold::PLUS,
             size,
             tr(names.add),
         )
@@ -94,7 +94,7 @@ pub(super) fn instance_row<T: Copy + Default>(
         let remove = moduwu_design::icon_button_enabled(
             ui,
             instances.count() > 1,
-            egui_phosphor::regular::MINUS,
+            egui_phosphor::bold::MINUS,
             size,
             tr(names.remove),
         );
@@ -112,7 +112,7 @@ fn chip_label(ui: &Ui, color: [f32; 3], index: usize) -> egui::text::LayoutJob {
     let font = egui::TextStyle::Button.resolve(ui.style());
     let mut job = egui::text::LayoutJob::default();
     job.append(
-        egui_phosphor::regular::CIRCLE,
+        egui_phosphor::bold::CIRCLE,
         0.0,
         egui::TextFormat::simple(font.clone(), egui::Color32::from_rgb(r, g, b)),
     );

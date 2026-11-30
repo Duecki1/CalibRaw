@@ -122,7 +122,7 @@ impl Sidebar {
             ],
             moduwu_design::singleline_text_edit(&mut query).hint_text(tr_fmt(
                 "{icon} Search LUTs…",
-                &[("icon", &egui_phosphor::regular::MAGNIFYING_GLASS)],
+                &[("icon", &egui_phosphor::bold::MAGNIFYING_GLASS)],
             )),
         );
         let lowercase = query.trim().to_lowercase();

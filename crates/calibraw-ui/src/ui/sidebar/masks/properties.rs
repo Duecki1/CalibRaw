@@ -222,13 +222,17 @@ impl Sidebar {
             components.remove(index);
             changed = true;
         }
+        // Below the last section's divider by three quarters of the panel
+        // padding, and the panel padding above the end of the panel.
+        let padding = crate::ui::layout::panel_padding(ui.ctx());
+        ui.add_space(padding * 0.75);
         let picked = mask_effects::add_effect_button(ui, components, photo_tiles);
         if let Some(effect) = picked.and_then(mask_effects::EffectPick::effect) {
             components.push(crate::pipeline::EffectComponent::new(effect));
             mask_effects::reveal_effect_card(ui.ctx(), effect);
             changed = true;
         }
-        moduwu_design::card_gap(ui);
+        ui.add_space((padding - ui.spacing().item_spacing.y).max(0.0));
         (changed, picked.filter(|pick| pick.effect().is_none()))
     }
 
@@ -585,7 +589,7 @@ impl Sidebar {
         component_index: usize,
         edits: &mut PropertyEdits,
     ) {
-        use egui_phosphor::regular;
+        use egui_phosphor::bold;
         let metrics = moduwu_design::Metrics::of(ui.ctx());
         let height = moduwu_design::section_header_height(metrics);
         ui.allocate_ui_with_layout(
@@ -594,9 +598,9 @@ impl Sidebar {
             |ui| {
                 ui.spacing_mut().interact_size.y = height;
                 let sign = match (component_index, component.combine) {
-                    (0, _) | (_, MaskCombineMode::Add) => regular::PLUS,
-                    (_, MaskCombineMode::Subtract) => regular::MINUS,
-                    (_, MaskCombineMode::Intersect) => regular::INTERSECT,
+                    (0, _) | (_, MaskCombineMode::Add) => bold::PLUS,
+                    (_, MaskCombineMode::Subtract) => bold::MINUS,
+                    (_, MaskCombineMode::Intersect) => bold::INTERSECT,
                 };
                 ui.label(egui::RichText::new(sign).size(14.0));
                 let mut invert = component.invert;
@@ -698,7 +702,7 @@ impl Sidebar {
         });
         if moduwu_design::ghost_icon_button(
             ui,
-            egui_phosphor::regular::ERASER,
+            egui_phosphor::bold::ERASER,
             moduwu_design::toolbar_icon_size(),
             tr("Clear brush strokes"),
         )
@@ -803,7 +807,7 @@ impl Sidebar {
         ui.horizontal_wrapped(|ui| {
             if moduwu_design::ghost_icon_button(
                 ui,
-                egui_phosphor::regular::ARROW_CLOCKWISE,
+                egui_phosphor::bold::ARROW_CLOCKWISE,
                 moduwu_design::toolbar_icon_size(),
                 tr("Recalculate object selection"),
             )
@@ -813,7 +817,7 @@ impl Sidebar {
             }
             if moduwu_design::ghost_icon_button(
                 ui,
-                egui_phosphor::regular::X,
+                egui_phosphor::bold::X,
                 moduwu_design::toolbar_icon_size(),
                 tr("Clear object selection"),
             )
@@ -1059,7 +1063,7 @@ impl Sidebar {
             }
             if moduwu_design::ghost_icon_button(
                 ui,
-                egui_phosphor::regular::ERASER,
+                egui_phosphor::bold::ERASER,
                 moduwu_design::toolbar_icon_size(),
                 tr("Clear subject refinement"),
             )
@@ -1211,10 +1215,10 @@ fn person_chip(
 /// How a component combines with the ones above it, as quiet text that
 /// opens a menu of the three operations. Returns the operation chosen.
 fn combine_menu(ui: &mut Ui, current: MaskCombineMode) -> Option<MaskCombineMode> {
-    use egui_phosphor::regular;
+    use egui_phosphor::bold;
     let response = ui.add(
         egui::Button::new(
-            egui::RichText::new(format!("{} {}", tr(current.label()), regular::CARET_DOWN))
+            egui::RichText::new(format!("{} {}", tr(current.label()), bold::CARET_DOWN))
                 .color(ui.visuals().weak_text_color()),
         )
         .frame_when_inactive(false),
@@ -1222,9 +1226,9 @@ fn combine_menu(ui: &mut Ui, current: MaskCombineMode) -> Option<MaskCombineMode
     let mut chosen = None;
     moduwu_design::dropdown_menu(&response, |ui| {
         for (mode, icon) in [
-            (MaskCombineMode::Add, regular::PLUS),
-            (MaskCombineMode::Subtract, regular::MINUS),
-            (MaskCombineMode::Intersect, regular::INTERSECT),
+            (MaskCombineMode::Add, bold::PLUS),
+            (MaskCombineMode::Subtract, bold::MINUS),
+            (MaskCombineMode::Intersect, bold::INTERSECT),
         ] {
             let item = moduwu_design::MenuItem::new(tr(mode.label()))
                 .icon(icon)

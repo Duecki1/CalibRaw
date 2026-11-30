@@ -74,7 +74,7 @@ fn task_row(ui: &mut Ui, task: &BackgroundTaskView) -> bool {
                 .add_enabled_ui(!task.cancelling, |ui| {
                     moduwu_design::ghost_icon_button(
                         ui,
-                        egui_phosphor::regular::X,
+                        egui_phosphor::bold::X,
                         moduwu_design::toolbar_icon_size(),
                         &tr_fmt("Cancel {title}", &[("title", &task.title)]),
                     )

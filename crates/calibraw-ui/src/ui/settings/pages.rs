@@ -6,7 +6,7 @@ use super::Settings;
 use crate::app::{CalibRawApp, SettingsPage};
 use crate::i18n::tr;
 use eframe::egui::{self, Ui};
-use egui_phosphor::regular;
+use egui_phosphor::bold;
 
 impl SettingsPage {
     pub(super) fn label(self) -> &'static str {
@@ -26,16 +26,16 @@ impl SettingsPage {
 
     fn icon(self) -> &'static str {
         match self {
-            Self::General => regular::GEAR_SIX,
-            Self::Appearance => regular::PALETTE,
-            Self::Library => regular::FOLDERS,
-            Self::Editing => regular::SLIDERS_HORIZONTAL,
-            Self::ColorLens => regular::APERTURE,
-            Self::Export => regular::EXPORT,
-            Self::Performance => regular::GAUGE,
-            Self::Ai => regular::SPARKLE,
-            Self::Keyboard => regular::KEYBOARD,
-            Self::About => regular::INFO,
+            Self::General => bold::GEAR_SIX,
+            Self::Appearance => bold::PALETTE,
+            Self::Library => bold::FOLDERS,
+            Self::Editing => bold::SLIDERS_HORIZONTAL,
+            Self::ColorLens => bold::APERTURE,
+            Self::Export => bold::EXPORT,
+            Self::Performance => bold::GAUGE,
+            Self::Ai => bold::SPARKLE,
+            Self::Keyboard => bold::KEYBOARD,
+            Self::About => bold::INFO,
         }
     }
 
@@ -167,7 +167,7 @@ impl Settings {
             );
             if escape
                 || (clear
-                    && moduwu_design::ghost_icon_button(ui, regular::X, icon, tr("Clear search"))
+                    && moduwu_design::ghost_icon_button(ui, bold::X, icon, tr("Clear search"))
                         .clicked())
             {
                 app.ui.settings_search.clear();

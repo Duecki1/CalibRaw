@@ -3,7 +3,7 @@ use crate::app::{MaskStripActions, MaskStripCommand};
 use crate::i18n::{tr, tr_fmt};
 use crate::performance_settings::{MaskListPlacement, MaskOverlayTint};
 use eframe::egui::{Rect, Response, Sense, Stroke, StrokeKind};
-use egui_phosphor::regular;
+use egui_phosphor::bold;
 
 const LIST_WIDTH: f32 = 236.0;
 const COLLAPSED_WIDTH: f32 = 64.0;
@@ -44,7 +44,11 @@ impl Sidebar {
         (Self::shows_mask_list(app)
             && app.preferences.mask_list_placement == MaskListPlacement::Docked)
             .then(|| {
-                let requested = Self::mask_list_width(ui.ctx());
+                let requested = if Self::mask_list_collapsed(ui.ctx()) {
+                    COLLAPSED_WIDTH
+                } else {
+                    Self::docked_mask_list_width(ui.ctx())
+                };
                 if ui.available_width() >= requested + 160.0 {
                     requested
                 } else {
@@ -59,6 +63,18 @@ impl Sidebar {
         } else {
             LIST_WIDTH
         }
+    }
+
+    /// The docked column's width, the gap beside it included: 244 points
+    /// wide in Modern and 212 in Compact.
+    fn docked_mask_list_width(ctx: &egui::Context) -> f32 {
+        let surfaces = crate::ui::layout::DockedSurfaces::of(ctx);
+        let column = if moduwu_design::Metrics::of(ctx).density.is_compact() {
+            212.0
+        } else {
+            244.0
+        };
+        column + surfaces.gap()
     }
 
     fn mask_list_collapsed(ctx: &egui::Context) -> bool {
@@ -90,13 +106,14 @@ impl Sidebar {
             96.0 + groups * 40.0
         } else {
             // The header, the cards (the selected one with its components
-            // and Add component row) and the overlay footer. Rows in the
-            // list are 2 points apart.
+            // and Add component row) and the overlay footer. Cards in the
+            // list are 2 points apart beside their gap.
             let footer = overlay_footer_height(moduwu_design::Metrics::of(ctx));
-            let control = moduwu_design::Metrics::of(ctx).control_height;
             let spacing = moduwu_design::SPACE_XXS;
+            // Rows in a card follow each other without a gap; Add
+            // component is a row and 2 points tall.
             let open_card = if components > 0.0 {
-                4.0 + control + 4.0 + f32::from(CARD_INSET) + 3.0 * spacing
+                4.0 + card.row + 2.0 + f32::from(CARD_INSET)
             } else {
                 0.0
             };
@@ -108,7 +125,7 @@ impl Sidebar {
                 + LIST_HEADER_HEIGHT
                 + moduwu_design::SPACE_SM
                 + groups * (card.header + CARD_GAP + 2.0 * spacing)
-                + components * (card.row + spacing)
+                + components * card.row
                 + open_card
                 + footer
         };
@@ -201,7 +218,9 @@ impl Sidebar {
         ui: &Ui,
         surfaces: crate::ui::layout::DockedSurfaces,
     ) -> egui::Frame {
-        surfaces.column_frame(ui, egui::Margin::same(LIST_MARGIN))
+        // The column pads like the panel, up to 12 points.
+        let margin = crate::ui::layout::panel_padding(ui.ctx()).min(12.0);
+        surfaces.column_frame(ui, egui::Margin::same(margin.round() as i8))
     }
 
     /// The desktop mask list, floating over the photo or `docked` beside
@@ -236,7 +255,7 @@ impl Sidebar {
                     .add_enabled_ui(can_expand, |ui| {
                         moduwu_design::ghost_icon_button(
                             ui,
-                            regular::CARET_DOUBLE_LEFT,
+                            bold::CARET_DOUBLE_LEFT,
                             icon_size,
                             collapse_label,
                         )
@@ -265,7 +284,7 @@ impl Sidebar {
                             .add_enabled_ui(can_expand, |ui| {
                                 moduwu_design::ghost_icon_button(
                                     ui,
-                                    regular::CARET_DOUBLE_RIGHT,
+                                    bold::CARET_DOUBLE_RIGHT,
                                     icon_size,
                                     collapse_label,
                                 )
@@ -277,13 +296,13 @@ impl Sidebar {
                         }
                         let (glyph, label, next) = if docked {
                             (
-                                regular::CORNERS_OUT,
+                                bold::CORNERS_OUT,
                                 tr("Float mask list"),
                                 MaskListPlacement::Floating,
                             )
                         } else {
                             (
-                                regular::CORNERS_IN,
+                                bold::CORNERS_IN,
                                 tr("Dock mask list"),
                                 MaskListPlacement::Docked,
                             )
@@ -324,6 +343,13 @@ impl Sidebar {
         let mut list = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
         list.shrink_clip_rect(list_rect);
         Self::show_mask_strip(&mut list, app, frame, MaskListStyle::Rows { docked });
+        // The overlay row follows the last card, and stays at the bottom
+        // once the cards fill the list.
+        let footer_top = list.min_rect().bottom().clamp(body.top(), split);
+        let footer_rect = Rect::from_min_max(
+            egui::pos2(footer_rect.left(), footer_top),
+            egui::pos2(footer_rect.right(), footer_top + footer_height),
+        );
         let mut footer = ui.new_child(egui::UiBuilder::new().max_rect(footer_rect));
         footer.shrink_clip_rect(footer_rect);
         footer.add_space(moduwu_design::SPACE_XS);
@@ -517,6 +543,8 @@ pub(super) fn mask_card<R>(
         .corner_radius(radius)
         .inner_margin(egui::Margin::symmetric(CARD_INSET, 0))
         .begin(ui);
+    // The header and component rows follow each other without a gap.
+    prepared.content_ui.spacing_mut().item_spacing.y = 0.0;
     let inner = add_contents(&mut prepared.content_ui);
     let rect = prepared
         .content_ui
@@ -558,6 +586,7 @@ pub(super) fn mask_card_header(
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().interact_size.y = edge;
             let width = (ui.available_width() - 2.0 * (edge + 2.0)).max(1.0);
             let (rect, response) =
                 ui.allocate_exact_size(egui::vec2(width, height), mask_selection_sense(ui));
@@ -602,7 +631,7 @@ pub(super) fn mask_card_header(
             let eye = eye_button(ui, name, enabled, edge);
             let more = moduwu_design::ghost_icon_button(
                 ui,
-                regular::DOTS_THREE,
+                bold::DOTS_THREE,
                 egui::Vec2::splat(edge),
                 tr("More actions"),
             );
@@ -651,9 +680,14 @@ pub(super) fn component_row(
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
+                ui.spacing_mut().interact_size.y = edge;
                 let full = ui.available_rect_before_wrap();
                 let full = Rect::from_min_size(full.min, egui::vec2(full.width(), height));
-                let width = (ui.available_width() - 2.0 * (edge + 2.0)).max(1.0);
+                // The eye ends the row, where every row has it; the
+                // selected row's menu sits before it.
+                let buttons = if selected { 2.0 } else { 1.0 };
+                let end_gap = (height - edge) * 0.5;
+                let width = (ui.available_width() - buttons * (edge + 2.0) - end_gap).max(1.0);
                 let (rect, response) =
                     ui.allocate_exact_size(egui::vec2(width, height), mask_selection_sense(ui));
                 response.widget_info(|| {
@@ -684,9 +718,9 @@ pub(super) fn component_row(
                     visuals.weak_text_color()
                 };
                 let sign = match glyphs.combine {
-                    None | Some(MaskCombineMode::Add) => regular::PLUS,
-                    Some(MaskCombineMode::Subtract) => regular::MINUS,
-                    Some(MaskCombineMode::Intersect) => regular::INTERSECT,
+                    None | Some(MaskCombineMode::Add) => bold::PLUS,
+                    Some(MaskCombineMode::Subtract) => bold::MINUS,
+                    Some(MaskCombineMode::Intersect) => bold::INTERSECT,
                 };
                 let y = rect.center().y;
                 painter.text(
@@ -730,11 +764,10 @@ pub(super) fn component_row(
                         visuals.weak_text_color(),
                     );
                 }
-                let eye = eye_button(ui, name, enabled, edge);
                 if selected {
                     let more = moduwu_design::ghost_icon_button(
                         ui,
-                        regular::DOTS_THREE,
+                        bold::DOTS_THREE,
                         egui::Vec2::splat(edge),
                         tr("More actions"),
                     );
@@ -742,9 +775,8 @@ pub(super) fn component_row(
                         moduwu_design::menu_title(ui, name);
                         menu(ui);
                     });
-                } else {
-                    ui.allocate_exact_size(egui::Vec2::splat(edge), Sense::hover());
                 }
+                let eye = eye_button(ui, name, enabled, edge);
                 (response.on_hover_text(name), eye.clicked())
             },
         )
@@ -763,11 +795,7 @@ fn eye_button(ui: &mut Ui, name: &str, enabled: bool, edge: f32) -> Response {
     let label = tr_fmt(action, &[("name", &name)]);
     moduwu_design::ghost_icon_button(
         ui,
-        if enabled {
-            regular::EYE
-        } else {
-            regular::EYE_SLASH
-        },
+        if enabled { bold::EYE } else { bold::EYE_SLASH },
         egui::Vec2::splat(edge),
         &label,
     )

@@ -16,7 +16,7 @@ pub(crate) fn ai_edit_notice(ui: &mut Ui) -> Response {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(egui_phosphor::regular::SPARKLE)
+                    RichText::new(egui_phosphor::bold::SPARKLE)
                         .size(moduwu_design::toolbar_icon_size().y)
                         .color(warn),
                 );

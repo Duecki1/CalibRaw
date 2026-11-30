@@ -1,5 +1,5 @@
 use eframe::egui::{self, Response, Sense, Ui, Vec2};
-use egui_phosphor::regular;
+use egui_phosphor::bold;
 
 use crate::i18n::tr;
 
@@ -13,9 +13,9 @@ pub(crate) enum UiIcon {
 impl UiIcon {
     pub(crate) fn glyph(self) -> &'static str {
         match self {
-            Self::Sidebar => regular::SIDEBAR_SIMPLE,
-            Self::Filmstrip => regular::IMAGE,
-            Self::PhotoOverlay => regular::PICTURE_IN_PICTURE,
+            Self::Sidebar => bold::SIDEBAR_SIMPLE,
+            Self::Filmstrip => bold::IMAGE,
+            Self::PhotoOverlay => bold::PICTURE_IN_PICTURE,
         }
     }
 }
@@ -42,9 +42,9 @@ pub(crate) fn folder_tree_row(
     sense: Sense,
 ) -> moduwu_design::TreeRowResponse {
     let icon = if expanded == Some(true) {
-        regular::FOLDER_OPEN
+        bold::FOLDER_OPEN
     } else {
-        regular::FOLDER
+        bold::FOLDER
     };
     folder_tree_row_with_icon(ui, id_salt, name, depth, expanded, selected, sense, icon)
 }

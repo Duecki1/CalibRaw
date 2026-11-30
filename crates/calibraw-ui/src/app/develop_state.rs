@@ -122,15 +122,15 @@ impl SidebarTab {
     }
 
     pub(crate) const fn glyph(self) -> &'static str {
-        use egui_phosphor::regular;
+        use egui_phosphor::bold;
         match self {
-            Self::Adjustments => regular::SLIDERS_HORIZONTAL,
-            Self::Presets => regular::PALETTE,
-            Self::Crop => regular::CROP,
-            Self::Masks => regular::SELECTION,
-            Self::Inpainting => regular::BANDAIDS,
-            Self::Export => regular::EXPORT,
-            Self::Info => regular::INFO,
+            Self::Adjustments => bold::SLIDERS_HORIZONTAL,
+            Self::Presets => bold::PALETTE,
+            Self::Crop => bold::CROP,
+            Self::Masks => bold::SELECTION,
+            Self::Inpainting => bold::PLUS_CIRCLE,
+            Self::Export => bold::EXPORT,
+            Self::Info => bold::INFO,
         }
     }
 }

@@ -127,7 +127,7 @@ enum Setup {
     CompareOn,
     /// The mask column is docked beside the adjustment panel.
     MasksDocked,
-    /// New mask is open over the populated Portrait strip.
+    /// New mask is open over the populated Portrait strip or desktop list.
     MaskPicker,
     /// A local curve takes the sheet when there is too little canvas.
     MaskCurve,
@@ -324,11 +324,10 @@ impl Case {
             Setup::LibrarySelecting => caps.has_media_library(),
             Setup::SettingsPage(SettingsPage::Keyboard) => caps.is_desktop(),
             Setup::SettingsPage(_) | Setup::SettingsSearch => true,
-            Setup::PortraitMenu
-            | Setup::CompareOn
-            | Setup::MaskPicker
-            | Setup::MaskCurve
-            | Setup::MaskBrush => caps.is_mobile(),
+            Setup::PortraitMenu | Setup::CompareOn | Setup::MaskCurve | Setup::MaskBrush => {
+                caps.is_mobile()
+            }
+            Setup::MaskPicker => true,
             Setup::MasksDocked => caps.is_desktop(),
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
         }
@@ -803,9 +802,16 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             tap(egui::pos2(size[0] as f32 - 24.0, top_bar * 0.5))
                         }
                         (Setup::MaskPicker, 2) => {
-                            let strip = crate::ui::preview::mask_list_rect(&context)
-                                .expect("visible mask strip");
-                            tap(egui::pos2(strip.left() + 30.0, strip.center().y))
+                            let list = crate::ui::preview::mask_list_rect(&context)
+                                .expect("visible mask list");
+                            // New starts the Portrait strip and sits in the
+                            // desktop list's header, left of Dock and
+                            // Collapse.
+                            tap(if caps.is_mobile() {
+                                egui::pos2(list.left() + 30.0, list.center().y)
+                            } else {
+                                egui::pos2(list.right() - 112.0, list.top() + 26.0)
+                            })
                         }
                         (Setup::MaskBrush, 2) => {
                             let exposed = crate::ui::preview::exposed_canvas(&context)

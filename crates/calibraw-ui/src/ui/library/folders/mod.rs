@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
-use egui_phosphor::regular;
+use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 
 pub(super) mod catalog;
@@ -112,7 +112,7 @@ pub(super) fn show_library_folder_node(
         row(
             ui,
             enabled,
-            MenuItem::new(tr("New Folder…")).icon(regular::FOLDER_PLUS),
+            MenuItem::new(tr("New Folder…")).icon(bold::FOLDER_PLUS),
             LibraryFolderUiAction::New(path.clone()),
         );
         let paste_label = image_clipboard.map_or_else(
@@ -132,7 +132,7 @@ pub(super) fn show_library_folder_node(
         row(
             ui,
             enabled && (clipboard.is_some() || image_clipboard.is_some()),
-            MenuItem::new(paste_label).icon(regular::CLIPBOARD),
+            MenuItem::new(paste_label).icon(bold::CLIPBOARD),
             if image_clipboard.is_some() {
                 LibraryFolderUiAction::PasteImages(path.clone())
             } else {
@@ -144,19 +144,19 @@ pub(super) fn show_library_folder_node(
         row(
             ui,
             movable,
-            MenuItem::new(tr("Copy Folder")).icon(regular::COPY),
+            MenuItem::new(tr("Copy Folder")).icon(bold::COPY),
             LibraryFolderUiAction::Copy(path.clone()),
         );
         row(
             ui,
             movable,
-            MenuItem::new(tr("Cut Folder")).icon(regular::SCISSORS),
+            MenuItem::new(tr("Cut Folder")).icon(bold::SCISSORS),
             LibraryFolderUiAction::Cut(path.clone()),
         );
         row(
             ui,
             movable,
-            MenuItem::new(tr("Rename Folder…")).icon(regular::PENCIL_SIMPLE),
+            MenuItem::new(tr("Rename Folder…")).icon(bold::PENCIL_SIMPLE),
             LibraryFolderUiAction::Rename(path.clone()),
         );
         ui.separator();
@@ -164,14 +164,14 @@ pub(super) fn show_library_folder_node(
             ui,
             movable,
             MenuItem::new(tr("Delete Folder…"))
-                .icon(regular::TRASH)
+                .icon(bold::TRASH)
                 .destructive(),
             LibraryFolderUiAction::Delete(path.clone()),
         );
         row(
             ui,
             enabled,
-            MenuItem::new(tr("Refresh Folders")).icon(regular::ARROWS_CLOCKWISE),
+            MenuItem::new(tr("Refresh Folders")).icon(bold::ARROWS_CLOCKWISE),
             LibraryFolderUiAction::Refresh,
         );
     });

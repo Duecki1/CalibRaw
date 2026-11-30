@@ -372,7 +372,7 @@ fn compare_button(ui: &mut Ui, rect: Rect, on: bool) -> egui::Response {
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
-        format!("{} {label}", egui_phosphor::regular::CIRCLE_HALF),
+        format!("{} {label}", egui_phosphor::bold::CIRCLE_HALF),
         egui::TextStyle::Button.resolve(ui.style()),
         egui::Color32::WHITE,
     );

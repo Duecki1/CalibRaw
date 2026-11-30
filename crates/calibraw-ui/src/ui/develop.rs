@@ -6,7 +6,7 @@ use crate::ui::library::{
     take_review_key, FilmstripItem, LibraryLocator,
 };
 use eframe::egui::{self, Align2, Color32, FontId, Sense, Stroke, StrokeKind, Ui};
-use egui_phosphor::regular;
+use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 use std::collections::HashSet;
 use std::sync::{mpsc, Mutex, OnceLock};
@@ -400,7 +400,7 @@ fn show_filmstrip_contents(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::F
                             tr("Set as Reference Image")
                         };
                         let reference_item =
-                            MenuItem::new(label).icon(regular::SQUARE_SPLIT_HORIZONTAL);
+                            MenuItem::new(label).icon(bold::SQUARE_SPLIT_HORIZONTAL);
                         if ui.add(reference_item).clicked() {
                             if reference {
                                 app.develop_ui.reference.clear();
@@ -646,7 +646,7 @@ fn show_reference_pane(ui: &mut Ui, app: &mut CalibRawApp) {
             );
             let close = ui.put(
                 close_rect,
-                egui::Button::new(egui_phosphor::regular::X)
+                egui::Button::new(egui_phosphor::bold::X)
                     .min_size(close_rect.size())
                     .corner_radius(5.0),
             );

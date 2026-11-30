@@ -511,7 +511,7 @@ fn reset_button(
 ) -> bool {
     let clicked = moduwu_design::ghost_icon_button(
         ui,
-        egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
+        egui_phosphor::bold::ARROW_COUNTER_CLOCKWISE,
         moduwu_design::toolbar_icon_size(),
         tr("Reset the selected tone curve"),
     )

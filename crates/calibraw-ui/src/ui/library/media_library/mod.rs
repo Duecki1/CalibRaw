@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
-use egui_phosphor::regular;
+use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 
 pub(super) mod catalog;
@@ -87,8 +87,8 @@ fn show_android_library_folder_node(
                 Sense::click(),
                 match linked {
                     Some((_, available)) => linked_folder_icon(!available),
-                    None if expanded => regular::FOLDER_OPEN,
-                    None => regular::FOLDER,
+                    None if expanded => bold::FOLDER_OPEN,
+                    None => bold::FOLDER,
                 },
             )
         })
@@ -110,20 +110,20 @@ fn show_android_library_folder_node(
     if shown || linked.is_some() {
         moduwu_design::context_menu(&row.row, |ui| {
             if shown {
-                let new_item = MenuItem::new(tr("New folder here…")).icon(regular::FOLDER_PLUS);
+                let new_item = MenuItem::new(tr("New folder here…")).icon(bold::FOLDER_PLUS);
                 if ui.add(new_item).clicked() {
                     *requested_action = Some(AndroidLibraryFolderUiAction::New(path.to_owned()));
                     ui.close();
                 }
                 let refresh_item =
-                    MenuItem::new(tr("Refresh folders")).icon(regular::ARROWS_CLOCKWISE);
+                    MenuItem::new(tr("Refresh folders")).icon(bold::ARROWS_CLOCKWISE);
                 if ui.add(refresh_item).clicked() {
                     *requested_action = Some(AndroidLibraryFolderUiAction::Refresh);
                     ui.close();
                 }
             }
             if let Some((folder, _)) = linked {
-                let unlink_item = MenuItem::new(tr("Unlink folder")).icon(regular::LINK_BREAK);
+                let unlink_item = MenuItem::new(tr("Unlink folder")).icon(bold::LINK_BREAK);
                 if ui.add(unlink_item).clicked() {
                     *requested_action = Some(AndroidLibraryFolderUiAction::Unlink(folder.clone()));
                     ui.close();
@@ -151,9 +151,9 @@ fn show_android_library_folder_node(
 /// not be reached.
 fn linked_folder_icon(unavailable: bool) -> &'static str {
     if unavailable {
-        regular::WARNING
+        bold::WARNING
     } else {
-        regular::LINK
+        bold::LINK
     }
 }
 
@@ -322,7 +322,7 @@ pub(in crate::ui::library) fn show_local_folder_tree(
                         None,
                         false,
                         Sense::click(),
-                        regular::PLUS,
+                        bold::PLUS,
                     )
                 })
                 .inner;

@@ -107,7 +107,7 @@ pub(in crate::ui::sidebar) fn add_effect_button(
     let full = effect_places(components) >= MAX_EFFECT_COMPONENTS;
     let response = ui
         .add_enabled_ui(!full, |ui| {
-            moduwu_design::dashed_button(ui, egui_phosphor::regular::PLUS, tr("Add effect"))
+            moduwu_design::dashed_button(ui, egui_phosphor::bold::PLUS, tr("Add effect"))
         })
         .inner
         .on_disabled_hover_text(tr_fmt(
@@ -163,11 +163,8 @@ fn effect_picker(
     // Narrower than the popup while the scrollbar shows.
     let columns = crate::ui::sidebar::masks::picker_columns(ui.available_width());
     let tile_width = moduwu_design::tile_width(ui, columns);
-    for (index, category) in MaskEffectCategory::ALL.into_iter().enumerate() {
-        if index > 0 {
-            ui.add_space(moduwu_design::SPACE_SM);
-        }
-        category_heading(ui, tr(category.label()));
+    for category in MaskEffectCategory::ALL {
+        moduwu_design::picker_heading(ui, tr(category.label()));
         let mut tiles = Vec::new();
         if category == MaskEffectCategory::FilmAndFinish {
             let photo_wide = [
@@ -175,14 +172,14 @@ fn effect_picker(
                     photo_tiles.film_negative,
                     EffectPick::FilmNegative,
                     FILM_NEGATIVE_CARD_TITLE,
-                    egui_phosphor::regular::FILM_STRIP,
+                    egui_phosphor::bold::FILM_STRIP,
                     tr("Develop a scanned film negative as its positive."),
                 ),
                 (
                     photo_tiles.camera_match,
                     EffectPick::CameraMatch,
                     CAMERA_MATCH_CARD_TITLE,
-                    egui_phosphor::regular::CAMERA,
+                    egui_phosphor::bold::CAMERA,
                     tr("Match the colors and tones of the camera's own JPEG."),
                 ),
             ];
@@ -252,73 +249,52 @@ fn effect_picker(
     picked
 }
 
-/// A category's name followed by a hairline to the right edge. Painted into
-/// one rect of the text's height: a row of widgets lays out at another height
-/// in the popup's sizing pass, which would misplace a popup opening upwards.
-fn category_heading(ui: &mut Ui, label: &str) {
-    let galley = egui::WidgetText::from(egui::RichText::new(label).small()).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Extend),
-        f32::INFINITY,
-        egui::TextStyle::Small,
-    );
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), galley.size().y),
-        egui::Sense::hover(),
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
-    let line_start = rect.left() + galley.size().x + ui.spacing().item_spacing.x;
-    let painter = ui.painter();
-    painter.hline(
-        line_start..=rect.right(),
-        rect.center().y,
-        ui.visuals().widgets.noninteractive.bg_stroke,
-    );
-    painter.galley(rect.left_top(), galley, ui.visuals().weak_text_color());
-}
-
 /// `tile` as an icon tile `width` wide. An added tile shows a check mark and
 /// reports itself selected to assistive technology.
 fn effect_tile(ui: &mut Ui, tile: &Tile, width: f32) -> egui::Response {
     let mut icon_tile = moduwu_design::IconTile::new(tile.icon, tile.label)
         .size(moduwu_design::TileSize {
-            height: 64.0,
-            icon: 22.0,
+            height: if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
+                64.0
+            } else {
+                62.0
+            },
+            icon: 20.0,
             label: 11.0,
         })
         .wrap()
         .width(width)
         .selected(tile.added);
     if tile.added {
-        icon_tile = icon_tile.badge(egui_phosphor::regular::CHECK);
+        icon_tile = icon_tile.badge(egui_phosphor::bold::CHECK);
     }
     ui.add_enabled(tile.enabled, icon_tile)
 }
 
 fn effect_icon(effect: MaskEffect) -> &'static str {
-    use egui_phosphor::regular;
+    use egui_phosphor::bold;
 
     match effect {
-        MaskEffect::Adjustment => regular::SLIDERS_HORIZONTAL,
-        MaskEffect::Blur => regular::DROP_HALF,
-        MaskEffect::Defocus | MaskEffect::LensBlur => regular::APERTURE,
-        MaskEffect::MotionBlur => regular::ARROW_FAT_LINES_RIGHT,
-        MaskEffect::RadialBlur => regular::SPIRAL,
-        MaskEffect::Sharpen => regular::TRIANGLE,
-        MaskEffect::TiltShift => regular::ARROWS_IN_LINE_VERTICAL,
-        MaskEffect::StyledGlow => regular::SUN,
-        MaskEffect::Glow => regular::SPARKLE,
-        MaskEffect::LightShafts | MaskEffect::LightRays => regular::SUN_HORIZON,
-        MaskEffect::Neon => regular::LIGHTNING,
-        MaskEffect::Relight => regular::LIGHTBULB,
-        MaskEffect::EdgeGlow => regular::SCRIBBLE,
-        MaskEffect::Pixelate => regular::CHECKERBOARD,
-        MaskEffect::ColorFringe => regular::INTERSECT_THREE,
-        MaskEffect::Fog => regular::CLOUD_FOG,
-        MaskEffect::Smoke => regular::WIND,
-        MaskEffect::Grain => regular::DOTS_NINE,
-        MaskEffect::Halation => regular::CIRCLE_DASHED,
-        MaskEffect::LegacyHighlightGlow => regular::SUN_DIM,
-        MaskEffect::Vignette => regular::VIGNETTE,
+        MaskEffect::Adjustment => bold::SLIDERS_HORIZONTAL,
+        MaskEffect::Blur => bold::TARGET,
+        MaskEffect::Defocus | MaskEffect::LensBlur => bold::HEXAGON,
+        MaskEffect::MotionBlur => bold::ARROW_FAT_LINES_RIGHT,
+        MaskEffect::RadialBlur => bold::ASTERISK,
+        MaskEffect::Sharpen => bold::TRIANGLE,
+        MaskEffect::TiltShift => bold::TEXT_ALIGN_JUSTIFY,
+        MaskEffect::StyledGlow => bold::SUN,
+        MaskEffect::Glow => bold::RADIO_BUTTON,
+        MaskEffect::LightShafts | MaskEffect::LightRays => bold::SUN_HORIZON,
+        MaskEffect::Neon => bold::WAVE_TRIANGLE,
+        MaskEffect::Relight => bold::LIGHTBULB,
+        MaskEffect::EdgeGlow => bold::SCAN,
+        MaskEffect::Pixelate => bold::CHECKERBOARD,
+        MaskEffect::ColorFringe => bold::INTERSECT,
+        MaskEffect::Fog => bold::WAVES,
+        MaskEffect::Smoke => bold::WIND,
+        MaskEffect::Grain => bold::DOTS_NINE,
+        MaskEffect::Halation => bold::CIRCLE_DASHED,
+        MaskEffect::LegacyHighlightGlow => bold::SUN_DIM,
+        MaskEffect::Vignette => bold::VIGNETTE,
     }
 }

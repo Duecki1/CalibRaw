@@ -94,13 +94,19 @@ impl DockedSurfaces {
         }
     }
 
-    /// The adjustment panel, next to the rail with the gap below it.
+    /// The adjustment panel, next to the rail with the gap below it. Its
+    /// contents pad themselves ([`panel_padding`]), so the scroll bar runs
+    /// along the panel's edge; the bottom keeps clear of the rounded corners.
     pub(crate) fn panel_frame(self, ui: &egui::Ui) -> egui::Frame {
+        let inner = egui::Margin {
+            bottom: (f32::from(self.radius) * 0.4).round() as i8,
+            ..egui::Margin::ZERO
+        };
         if !self.inset() {
-            return moduwu_design::panel_frame(ui);
+            return moduwu_design::panel_frame(ui).inner_margin(inner);
         }
         moduwu_design::surface_frame(ui, ui.visuals().panel_fill)
-            .inner_margin(egui::Margin::same(moduwu_design::content_margin(ui)))
+            .inner_margin(inner)
             .outer_margin(egui::Margin {
                 bottom: self.gap,
                 ..egui::Margin::ZERO
@@ -165,6 +171,19 @@ impl DockedSurfaces {
     }
 }
 
+/// Space between the adjustment panel's edges and its contents, in points:
+/// 14 at comfortable density, 10 at compact and 16 on touch layouts.
+pub(crate) fn panel_padding(ctx: &egui::Context) -> f32 {
+    let metrics = moduwu_design::Metrics::of(ctx);
+    if metrics.touch_layout {
+        16.0
+    } else if metrics.density.is_compact() {
+        10.0
+    } else {
+        14.0
+    }
+}
+
 /// Returns the width explicitly selected with the Develop sidebar resize handle.
 ///
 /// `egui::Panel` also persists content-driven width changes, so this separate
@@ -202,6 +221,34 @@ pub(crate) fn docked_panel_contents<R>(
     ui.expand_to_include_rect(rect);
     inner
 }
+
+/// The docked Develop panel's width before the user resizes it: 320 points
+/// in Modern and 284 in Compact with a pointer; touch tablets keep
+/// `screen_default`, a share of the screen.
+pub(crate) fn develop_sidebar_default_width(ctx: &egui::Context, screen_default: f32) -> f32 {
+    let metrics = moduwu_design::Metrics::of(ctx);
+    if metrics.touch_layout {
+        screen_default
+    } else if metrics.density.is_compact() {
+        COMPACT_SIDEBAR_WIDTH
+    } else {
+        ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH
+    }
+}
+
+/// The narrowest the docked Develop panel gets: Compact's default width at
+/// compact pointer density, otherwise Moduwu's minimum.
+pub(crate) fn develop_sidebar_min_width(ctx: &egui::Context) -> f32 {
+    let metrics = moduwu_design::Metrics::of(ctx);
+    if metrics.density.is_compact() && !metrics.touch_layout {
+        COMPACT_SIDEBAR_WIDTH
+    } else {
+        ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH
+    }
+}
+
+/// Default and minimum width of the docked Develop panel in Compact.
+const COMPACT_SIDEBAR_WIDTH: f32 = 284.0;
 
 pub(crate) fn develop_sidebar_max_width(viewport: Vec2) -> f32 {
     (viewport.x * 0.48).clamp(

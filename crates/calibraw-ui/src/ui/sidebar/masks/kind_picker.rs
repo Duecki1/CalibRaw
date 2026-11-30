@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::i18n::tr;
-use egui_phosphor::regular;
+use egui_phosphor::bold;
 use moduwu_design::{IconTile, TileSize};
 
 /// The picker's width when its button is narrower, as the strip's are.
@@ -47,10 +47,9 @@ pub(super) fn combine_choices(ui: &mut Ui, selected: &mut MaskCombineMode) {
     ];
     ui.horizontal(|ui| {
         let width = moduwu_design::tile_width(ui, modes.len());
-        for (mode, icon) in
-            modes
-                .into_iter()
-                .zip([regular::PLUS, regular::MINUS, regular::INTERSECT])
+        for (mode, icon) in modes
+            .into_iter()
+            .zip([bold::PLUS, bold::MINUS, bold::INTERSECT])
         {
             let label = format!("{icon} {}", tr(mode.label()));
             if moduwu_design::segmented_button(ui, &label, *selected == mode, width).clicked() {
@@ -80,7 +79,7 @@ pub(super) fn new_mask_button(ui: &mut Ui, enabled: bool) -> Option<MaskKind> {
     let title = tr("New mask");
     let response = ui
         .add_enabled_ui(enabled, |ui| {
-            moduwu_design::secondary_button(ui, format!("{}  {}", regular::PLUS, tr("New")))
+            moduwu_design::secondary_button(ui, moduwu_design::icon_text(bold::PLUS, tr("New")))
                 .on_hover_text(title)
         })
         .inner;
@@ -92,7 +91,7 @@ pub(super) fn new_mask_icon(ui: &mut Ui, enabled: bool) -> Option<MaskKind> {
     let title = tr("New mask");
     let response = ui
         .add_enabled_ui(enabled, |ui| {
-            moduwu_design::ghost_icon_button(ui, regular::PLUS, egui::Vec2::splat(32.0), title)
+            moduwu_design::ghost_icon_button(ui, bold::PLUS, egui::Vec2::splat(32.0), title)
         })
         .inner;
     show_new_mask_picker(&response, title)
@@ -124,7 +123,7 @@ fn new_tile(ui: &mut Ui, title: &str) -> egui::Response {
     painter.text(
         tile.center(),
         egui::Align2::CENTER_CENTER,
-        regular::PLUS,
+        bold::PLUS,
         egui::FontId::proportional(20.0),
         visuals.text_color(),
     );
@@ -147,9 +146,19 @@ fn show_new_mask_picker(response: &egui::Response, title: &str) -> Option<MaskKi
     .show_menu(response, mask_kind_tiles)
 }
 
-pub(super) fn add_component(ui: &mut Ui, enabled: bool) -> Option<(MaskKind, MaskCombineMode)> {
+/// Add component as a dashed row `height` points tall, opening the kind
+/// picker with the combine choices. Returns the picked kind and mode.
+pub(super) fn add_component(
+    ui: &mut Ui,
+    enabled: bool,
+    height: f32,
+) -> Option<(MaskKind, MaskCombineMode)> {
     let title = tr("Add component");
-    let response = ui.add_enabled_ui(enabled, |ui| add_row(ui, title)).inner;
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            moduwu_design::dashed_button_with_height(ui, bold::PLUS, title, height)
+        })
+        .inner;
     let mode_id = response.id.with("combine");
     if response.clicked() {
         ui.ctx()
@@ -172,7 +181,7 @@ pub(super) fn add_component(ui: &mut Ui, enabled: bool) -> Option<(MaskKind, Mas
 }
 
 fn add_row(ui: &mut Ui, label: &str) -> egui::Response {
-    moduwu_design::dashed_button(ui, regular::PLUS, label)
+    moduwu_design::dashed_button(ui, bold::PLUS, label)
 }
 
 /// Tiles per row in a picker `width` points wide: four where they keep
@@ -189,19 +198,19 @@ pub(in crate::ui::sidebar) fn picker_columns(width: f32) -> usize {
 
 pub(super) fn mask_kind_icon(kind: MaskKind) -> &'static str {
     match kind {
-        MaskKind::Subject => regular::USER_FOCUS,
-        MaskKind::Background => regular::MOUNTAINS,
-        MaskKind::Linear => regular::GRADIENT,
-        MaskKind::Radial => regular::CIRCLE_DASHED,
-        MaskKind::Brush => regular::PAINT_BRUSH,
-        MaskKind::Sky => regular::CLOUD,
-        MaskKind::Person => regular::USERS_THREE,
-        MaskKind::Object => regular::CUBE,
-        MaskKind::Path => regular::PEN_NIB,
-        MaskKind::LuminanceRange => regular::CIRCLE_HALF,
-        MaskKind::ColorRange => regular::EYEDROPPER,
-        MaskKind::DepthRange => regular::STACK,
-        MaskKind::Fullscreen => regular::FRAME_CORNERS,
+        MaskKind::Subject => bold::USER,
+        MaskKind::Background => bold::MOUNTAINS,
+        MaskKind::Linear => bold::ARTICLE,
+        MaskKind::Radial => bold::CIRCLE_DASHED,
+        MaskKind::Brush => bold::PAINT_BRUSH,
+        MaskKind::Sky => bold::CLOUD,
+        MaskKind::Person => bold::USERS,
+        MaskKind::Object => bold::CUBE,
+        MaskKind::Path => bold::PEN_NIB,
+        MaskKind::LuminanceRange => bold::CIRCLE_HALF,
+        MaskKind::ColorRange => bold::DROP,
+        MaskKind::DepthRange => bold::STACK,
+        MaskKind::Fullscreen => bold::CORNERS_OUT,
     }
 }
 
@@ -236,12 +245,12 @@ pub(super) fn mask_kind_tiles(ui: &mut Ui) -> Option<MaskKind> {
         } else {
             62.0
         },
-        icon: 22.0,
+        icon: 20.0,
         label: 11.0,
     };
     let per_row = picker_columns(ui.available_width());
     let width = moduwu_design::tile_width(ui, per_row);
-    for (index, (label, kinds)) in GROUPS.into_iter().enumerate() {
+    for (label, kinds) in GROUPS {
         let kinds: Vec<_> = kinds
             .iter()
             .copied()
@@ -250,10 +259,7 @@ pub(super) fn mask_kind_tiles(ui: &mut Ui) -> Option<MaskKind> {
         if kinds.is_empty() {
             continue;
         }
-        if index > 0 {
-            ui.add_space(moduwu_design::SPACE_XS);
-        }
-        ui.strong(tr(label));
+        moduwu_design::picker_heading(ui, tr(label));
         for row in kinds.chunks(per_row) {
             ui.horizontal(|ui| {
                 for &kind in row {
@@ -263,7 +269,7 @@ pub(super) fn mask_kind_tiles(ui: &mut Ui) -> Option<MaskKind> {
                             .wrap()
                             .width(width);
                     if kind.is_experimental() {
-                        tile = tile.badge(regular::FLASK);
+                        tile = tile.badge(bold::FLASK);
                     }
                     let mut response = ui.add(tile);
                     if kind.is_experimental() {
