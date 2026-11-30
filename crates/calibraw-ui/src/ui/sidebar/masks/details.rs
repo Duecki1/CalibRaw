@@ -99,9 +99,10 @@ impl Sidebar {
         Self::show_mask_details(ui, app, frame, MaskStripOrientation::Vertical);
     }
 
-    /// The selected component's header and controls, then the mask's
-    /// opacity, as one flat block at the head of the panel. A component or
-    /// mask that is off greys out its controls; its eye switches it on.
+    /// The selected component's header and controls, then, after a thin
+    /// divider, the mask's own controls led by its opacity, as one flat
+    /// block at the head of the panel. A component or mask that is off
+    /// greys out its controls; its eye switches it on.
     fn show_mask_property_cards(
         ui: &mut Ui,
         mask: &mut LocalMask,
@@ -132,6 +133,9 @@ impl Sidebar {
                     .inner
                 })
                 .inner;
+            // Component controls end; the mask's begin.
+            ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.5);
+            moduwu_design::section_divider(ui);
             let group_actions = ui
                 .push_id(mask_index, |ui| {
                     ui.add_enabled_ui(mask.enabled, |ui| {
@@ -347,14 +351,14 @@ impl Sidebar {
             && vertical_section.is_some_and(|section| section != MaskSection::Properties)
         {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .button(format!(
-                        "{}  {}",
-                        egui_phosphor::bold::ARROW_COUNTER_CLOCKWISE,
-                        tr("Reset local adjustments")
-                    ))
-                    .on_hover_text(tr("Reset local adjustments"))
-                    .clicked()
+                if moduwu_design::labelled_icon_button(
+                    ui,
+                    moduwu_design::ButtonKind::Secondary,
+                    Some(moduwu_design::Icon::Reset),
+                    tr("Reset local adjustments"),
+                    None,
+                )
+                .clicked()
                 {
                     app.masks.stack.masks[mask_index].adjustments.reset();
                     adjustments_changed = true;

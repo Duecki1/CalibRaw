@@ -97,6 +97,10 @@ pub(crate) struct PerformanceSettings {
     pub interactive_preview_fallback: bool,
     pub image_relative_brush_size: bool,
     pub show_develop_navigation_labels: bool,
+    /// The stop the Portrait tool sheet opens at. Missing in files written
+    /// before it existed, which therefore open at the half stop as they did.
+    #[serde(deserialize_with = "lenient")]
+    pub develop_sheet_stop: crate::ui::develop_viewport::SheetStop,
     /// Opening a sidebar card closes the other open ones, except Mask Properties.
     /// Missing in files written before it existed, which therefore turn it on.
     pub close_other_cards: bool,
@@ -141,6 +145,10 @@ pub(crate) struct PerformanceSettings {
     #[serde(deserialize_with = "lenient")]
     pub ui_density: crate::appearance::UiDensity,
     pub preview_backdrop: crate::appearance::PreviewBackdrop,
+    /// Missing in files written before it existed, which therefore keep
+    /// 100 %; a value the platform does not offer moves to its nearest step.
+    #[serde(deserialize_with = "lenient")]
+    pub ui_scale: crate::appearance::UiScale,
     /// Missing in files written before it existed, which therefore follow the
     /// system; a first open starts in English and asks for another language in
     /// setup.
@@ -456,6 +464,7 @@ impl PerformanceSettings {
             interactive_preview_fallback: caps.constrained_memory(),
             image_relative_brush_size: false,
             show_develop_navigation_labels: true,
+            develop_sheet_stop: crate::ui::develop_viewport::SheetStop::Half,
             close_other_cards: true,
             develop_card_order: crate::app::DevelopCardOrder::default(),
             keyboard_shortcuts: crate::app::Shortcuts::default(),
@@ -477,6 +486,7 @@ impl PerformanceSettings {
             ui_design: crate::appearance::UiDesign::default(),
             ui_density: crate::appearance::UiDensity::default_for(caps),
             preview_backdrop: crate::appearance::PreviewBackdrop::default(),
+            ui_scale: crate::appearance::UiScale::DEFAULT,
             // A first open shows English; `System` is only the decode default for
             // files written before the language setting existed, whose users had
             // no choice to make.
@@ -608,6 +618,7 @@ impl PerformanceSettings {
             self.scene_depth_quality =
                 calibraw_ai::models::scene_geometry::SceneDepthQuality::default();
         }
+        self.ui_scale = self.ui_scale.nearest(PlatformCaps::CURRENT);
         self.raw_cache_files = self
             .raw_cache_files
             .min(crate::app::maximum_raw_cache_limit());

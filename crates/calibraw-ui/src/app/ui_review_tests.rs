@@ -10,7 +10,9 @@
 //! `theme/size/state.png`, e.g. `obsidian-blue/desktop-1280x800/presets-populated`.
 //! The `-compact` theme is Plain Grey Dark at compact density, captured in the
 //! desktop sizes only; `-de` shows German and `-ja` shows the Library and
-//! Settings in Japanese. Desktop sizes
+//! Settings in Japanese. Two sizes, `desktop-1280x800-largest` and
+//! `phone-360x800-largest`, run at the platform's largest interface size
+//! (150 % and 120 %) in Plain Grey Dark and German only. Desktop sizes
 //! run with desktop capabilities (`portrait-480x800` is a narrow desktop
 //! window); `phone-*` sizes run with Android's, at the density a phone starts
 //! with. With no filter, every combination of [`THEMES`], [`SIZES`] and
@@ -20,7 +22,7 @@
 //! environment. The parent bounds the entire capture, including GPU startup.
 
 use super::*;
-use crate::appearance::UiDensity;
+use crate::appearance::{UiDensity, UiScale};
 use crate::i18n::LanguageChoice;
 use crate::performance_settings::{MaskListPlacement, MaskOverlayTint, PerformanceSettings};
 use crate::pipeline::{
@@ -77,20 +79,40 @@ const THEMES: [Theme; 9] = [
     },
 ];
 
-/// A window size in points and the platform it stands for.
-const SIZES: [(&str, [u32; 2], PlatformCaps); 6] = [
-    ("desktop-1280x800", [1280, 800], PlatformCaps::DESKTOP),
-    ("compact-900x680", [900, 680], PlatformCaps::DESKTOP),
-    ("portrait-480x800", [480, 800], PlatformCaps::DESKTOP),
-    ("phone-412x915", [412, 915], PlatformCaps::ANDROID),
-    ("phone-360x800", [360, 800], PlatformCaps::ANDROID),
-    ("phone-sideways-915x412", [915, 412], PlatformCaps::ANDROID),
+/// A window size in pixels at the system's scale, the platform it stands
+/// for, and whether it runs at the platform's largest interface size
+/// instead of 100 %.
+const SIZES: [(&str, [u32; 2], PlatformCaps, bool); 8] = [
+    ("desktop-1280x800", [1280, 800], PlatformCaps::DESKTOP, false),
+    ("compact-900x680", [900, 680], PlatformCaps::DESKTOP, false),
+    ("portrait-480x800", [480, 800], PlatformCaps::DESKTOP, false),
+    ("phone-412x915", [412, 915], PlatformCaps::ANDROID, false),
+    ("phone-360x800", [360, 800], PlatformCaps::ANDROID, false),
+    ("phone-sideways-915x412", [915, 412], PlatformCaps::ANDROID, false),
+    ("desktop-1280x800-largest", [1280, 800], PlatformCaps::DESKTOP, true),
+    ("phone-360x800-largest", [360, 800], PlatformCaps::ANDROID, true),
 ];
 
 /// Whether `theme` is captured at a size with `caps`: a phone has no density
 /// setting in the reworked layouts, so it is captured at its default only.
-fn captured(theme: &Theme, caps: PlatformCaps) -> bool {
-    caps.is_desktop() || theme.density.is_none()
+/// The largest interface size is checked in the default theme and in German,
+/// the longest translation.
+fn captured(theme: &Theme, caps: PlatformCaps, largest: bool) -> bool {
+    let density = caps.is_desktop() || theme.density.is_none();
+    let scale = !largest
+        || (theme.density.is_none()
+            && (theme.design == UiDesign::PlainGreyDark
+                || theme.language == LanguageChoice::German));
+    density && scale
+}
+
+/// The interface size a size runs at.
+fn interface_size(caps: PlatformCaps, largest: bool) -> UiScale {
+    let steps = UiScale::steps(caps);
+    match steps.last() {
+        Some(&step) if largest => step,
+        _ => UiScale::DEFAULT,
+    }
 }
 
 /// The photo and edits a case opens.
@@ -455,8 +477,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
         |name: &str| filters.is_empty() || filters.iter().any(|part| name.contains(part));
     let mut filenames = Vec::new();
     for theme in &THEMES {
-        for (size, _, caps) in SIZES {
-            if !captured(theme, caps) {
+        for (size, _, caps, largest) in SIZES {
+            if !captured(theme, caps, largest) {
                 continue;
             }
             for case in CASES.iter().filter(|case| case.applies(theme, caps)) {
@@ -549,7 +571,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
 
     let mut count = 0;
     for theme in &THEMES {
-        for (size_name, size, caps) in SIZES {
+        for (size_name, size, caps, largest) in SIZES {
             let prefix = format!("{}/{size_name}/", theme.name);
             if !filenames.iter().any(|name| name.starts_with(&prefix)) {
                 continue;
@@ -561,10 +583,15 @@ fn capture_review(root: &Path, output_dir: &Path) {
             crate::ui::theme::install(&context);
             crate::ui::theme::apply(&context, theme.design, density, caps);
             context.set_pixels_per_point(1.0);
+            let ui_scale = interface_size(caps, largest);
+            crate::ui::theme::apply_scale(&context, ui_scale);
+            // The window in points: the capture's pixels at the interface size.
+            let screen = egui::vec2(size[0] as f32, size[1] as f32) / ui_scale.zoom_factor();
             context.all_styles_mut(|style| style.animation_time = 0.0);
             let settings = PerformanceSettings {
                 ui_design: theme.design,
                 ui_density: density,
+                ui_scale,
                 language: theme.language,
                 onboarding_completed: true,
                 subject_mask_quality_chosen: true,
@@ -635,10 +662,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
 
                 // Docked Develop shows Info in a popover from the top bar.
-                let docked = crate::ui::layout::DevelopArrangement::of(
-                    caps,
-                    egui::vec2(size[0] as f32, size[1] as f32),
-                ) == crate::ui::layout::DevelopArrangement::Docked;
+                let docked =
+                    crate::ui::layout::DevelopArrangement::of(caps, screen, ui_scale.zoom_factor())
+                        == crate::ui::layout::DevelopArrangement::Docked;
                 let info_popover = docked && case.sidebar == SidebarTab::Info;
                 app.ui.sidebar_tab = if info_popover {
                     SidebarTab::Adjustments
@@ -729,7 +755,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 egui::RawInput {
                                     screen_rect: Some(egui::Rect::from_min_size(
                                         egui::Pos2::ZERO,
-                                        egui::vec2(size[0] as f32, size[1] as f32),
+                                        screen,
                                     )),
                                     ..Default::default()
                                 },
@@ -821,7 +847,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             egui::RawInput {
                                 screen_rect: Some(egui::Rect::from_min_size(
                                     egui::Pos2::ZERO,
-                                    egui::vec2(size[0] as f32, size[1] as f32),
+                                    screen,
                                 )),
                                 time: Some(frame_number as f64 / 10.0),
                                 ..Default::default()
@@ -857,18 +883,19 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     let events = match (case.setup, settle_frame) {
                         (Setup::PortraitMenu, 2) => {
                             let top_bar =
-                                moduwu_design::Metrics::of(&context).toolbar_height + 12.0;
-                            tap(egui::pos2(size[0] as f32 - 24.0, top_bar * 0.5))
+                                crate::ui::develop_viewport::portrait_top_bar_height(&context);
+                            tap(egui::pos2(screen.x - 24.0, top_bar * 0.5))
                         }
                         (Setup::MaskPicker, 2) => {
                             let list = crate::ui::preview::mask_list_rect(&context)
                                 .expect("visible mask list");
-                            // New starts the Portrait strip and sits below
-                            // the desktop list's title and placement buttons.
+                            // New starts the Portrait strip and ends the
+                            // desktop list's header, before its placement
+                            // and collapse buttons.
                             tap(if caps.is_mobile() {
                                 egui::pos2(list.left() + 30.0, list.center().y)
                             } else {
-                                egui::pos2(list.center().x, list.top() + 62.0)
+                                egui::pos2(list.right() - 100.0, list.top() + 26.0)
                             })
                         }
                         (Setup::MaskBrush, 2) => {
@@ -893,7 +920,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         (Setup::LightRays, 2) if docked => {
                             vec![
                                 egui::Event::PointerMoved(egui::pos2(
-                                    size[0] as f32 - 140.0,
+                                    screen.x - 140.0,
                                     280.0,
                                 )),
                                 egui::Event::MouseWheel {
@@ -904,7 +931,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 },
                             ]
                         }
-                        (Setup::MaskCurve | Setup::LightRays, 2) if size[0] < size[1] => {
+                        (Setup::MaskCurve | Setup::LightRays, 2) if screen.x < screen.y => {
                             let exposed = crate::ui::preview::exposed_canvas(&context)
                                 .expect("visible canvas");
                             let start = egui::pos2(exposed.center().x, exposed.bottom() + 12.0);
@@ -915,7 +942,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             ]
                         }
                         (Setup::MaskCurve | Setup::LightRays, 3 | 4) if drag_start.is_some() => {
-                            let end = egui::pos2(size[0] as f32 * 0.5, 220.0);
+                            let end = egui::pos2(screen.x * 0.5, 220.0);
                             if settle_frame == 3 {
                                 vec![egui::Event::PointerMoved(end)]
                             } else {
@@ -931,7 +958,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(
                                 egui::Pos2::ZERO,
-                                egui::vec2(size[0] as f32, size[1] as f32),
+                                screen,
                             )),
                             time: Some(frame_number as f64 / 10.0),
                             events,
@@ -1000,7 +1027,15 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 let path = output_dir.join(&name);
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                save_snapshot(&device, &queue, &mut renderer, &jobs, size, &path);
+                save_snapshot(
+                    &device,
+                    &queue,
+                    &mut renderer,
+                    &jobs,
+                    size,
+                    ui_scale.zoom_factor(),
+                    &path,
+                );
                 for id in output.textures_delta.free.drain() {
                     renderer.free_texture(&id);
                 }
@@ -1286,11 +1321,12 @@ fn save_snapshot(
     renderer: &mut Renderer,
     jobs: &[egui::ClippedPrimitive],
     size: [u32; 2],
+    pixels_per_point: f32,
     path: &Path,
 ) {
     let descriptor = ScreenDescriptor {
         size_in_pixels: size,
-        pixels_per_point: 1.0,
+        pixels_per_point,
     };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("UI review screenshot"),

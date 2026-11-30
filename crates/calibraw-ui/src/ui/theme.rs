@@ -195,6 +195,14 @@ pub(crate) fn apply(ctx: &egui::Context, design: UiDesign, density: UiDensity, c
         .apply_with_metrics(ctx, density.metrics(caps));
 }
 
+/// Scales the interface by `scale` on top of the system's display scale.
+/// egui multiplies its native pixels per point by the zoom factor, so text
+/// and icons stay sharp; the change takes effect, and repaints, on the next
+/// frame. Keyboard zoom stays off ([`install`]): Ctrl/Cmd +/- zoom the photo.
+pub(crate) fn apply_scale(ctx: &egui::Context, scale: crate::appearance::UiScale) {
+    ctx.set_zoom_factor(scale.zoom_factor());
+}
+
 impl crate::performance_settings::MaskOverlayTint {
     pub(crate) fn color(self) -> Option<egui::Color32> {
         use egui::Color32;

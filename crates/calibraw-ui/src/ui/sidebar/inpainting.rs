@@ -173,32 +173,35 @@ impl Sidebar {
             "{tool} stroke history",
             &[("tool", &app.inpaint.tool.label())],
         );
+        app.inpaint.hovered_stroke = None;
+        let visible_strokes = app
+            .inpaint
+            .edits
+            .strokes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, stroke)| {
+                app.inpaint
+                    .tool
+                    .matches_stroke_tool(stroke.retouch.map(|retouch| retouch.tool))
+                    .then_some(index)
+            })
+            .collect::<Vec<_>>();
+        if app.preview.gpu_pipeline.is_none() {
+            ui.add_space(moduwu_design::SPACE_SM);
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                tr("Open a photo to use Remove, Clone or Heal."),
+            );
+        }
+        // The history shows once the tool has strokes; an empty one would
+        // only explain itself.
+        if visible_strokes.is_empty() {
+            return;
+        }
         moduwu_design::section_card(ui, &history_title, |ui| {
-            app.inpaint.hovered_stroke = None;
             let mut delete_stroke = None;
-            let visible_strokes = app
-                .inpaint
-                .edits
-                .strokes
-                .iter()
-                .enumerate()
-                .filter_map(|(index, stroke)| {
-                    app.inpaint
-                        .tool
-                        .matches_stroke_tool(stroke.retouch.map(|retouch| retouch.tool))
-                        .then_some(index)
-                })
-                .collect::<Vec<_>>();
-            if visible_strokes.is_empty() {
-                ui.label(
-                    egui::RichText::new(tr_fmt(
-                        "No {tool} strokes yet.",
-                        &[("tool", &app.inpaint.tool.label())],
-                    ))
-                    .small()
-                    .color(ui.visuals().weak_text_color()),
-                );
-            } else {
+            {
                 for (history_index, index) in visible_strokes.iter().copied().enumerate().rev() {
                     moduwu_design::toolbar_row(ui, |ui| {
                         let selected = app.inpaint.selected_stroke == Some(index);
@@ -292,14 +295,6 @@ impl Sidebar {
             }
             if !ui.input(|input| input.pointer.any_down()) {
                 app.finish_inpaint_stroke_opacity_edit();
-            }
-
-            if app.preview.gpu_pipeline.is_none() {
-                ui.add_space(moduwu_design::SPACE_SM);
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    tr("Open a photo to use Remove, Clone or Heal."),
-                );
             }
             ui.add_space(padding * 0.5);
         });

@@ -42,7 +42,9 @@ pub(super) fn carousel_card(ui: &mut Ui, view: CarouselView) -> Option<CarouselA
             let mut size = view.carousel.size();
             // A slider's id comes from its label, which the watermark's size slider shares.
             ui.push_id("carousel-size", |ui| {
-                AdjustmentSlider::new(tr("Size (%)"), &mut size, Carousel::SIZE_RANGE)
+                AdjustmentSlider::new(tr("Size"), &mut size, Carousel::SIZE_RANGE)
+                    .id_salt("Size (%)")
+                    .suffix(" %")
                     .decimals(0)
                     .step(1.0)
                     .reset_to(Carousel::LARGEST_SIZE)

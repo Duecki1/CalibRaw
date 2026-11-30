@@ -192,14 +192,17 @@ impl Settings {
         });
 
         moduwu_design::section_separator(ui);
-        egui::CollapsingHeader::new(tr("Mouse and other controls"))
-            .id_salt("settings-fixed-controls")
-            .default_open(false)
-            .show(ui, |ui| {
+        moduwu_design::disclosure(
+            ui,
+            "settings-fixed-controls",
+            tr("Mouse and other controls"),
+            false,
+            |ui| {
                 for group in fixed_groups() {
                     Self::fixed_group(ui, &group);
                 }
-            });
+            },
+        );
     }
 
     /// Takes the key press the recording shortcut waits for. Call it before

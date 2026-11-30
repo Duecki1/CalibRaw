@@ -64,9 +64,13 @@ impl Settings {
             app.ui.settings_page = Some(SettingsPage::General);
         }
 
-        Self::show_settings_header(ui, app, side_by_side);
-        if app.ui.active_tab != crate::app::AppTab::Settings {
-            return;
+        // Side by side, the app's top bar leads back, and search heads the
+        // categories.
+        if !side_by_side {
+            Self::show_settings_header(ui, app);
+            if app.ui.active_tab != crate::app::AppTab::Settings {
+                return;
+            }
         }
 
         let terms: Vec<String> = app
@@ -98,6 +102,8 @@ impl Settings {
             let categories = egui::Rect::from_min_max(body.min, egui::pos2(divider, body.bottom()));
             let content = egui::Rect::from_min_max(egui::pos2(divider + gap, body.top()), body.max);
             Self::show_surface(ui, surfaces, categories, "settings-category-column", |ui| {
+                Self::show_settings_search(ui, app, ui.available_width());
+                ui.add_space(moduwu_design::SPACE_SM);
                 Self::show_settings_categories(ui, app, true);
             });
             Self::show_surface(ui, surfaces, content, "settings-page-column", |ui| {
@@ -134,14 +140,12 @@ impl Settings {
         });
     }
 
-    fn show_settings_header(ui: &mut Ui, app: &mut CalibRawApp, side_by_side: bool) {
-        let title = if side_by_side {
-            tr("Settings")
-        } else {
-            app.ui
-                .settings_page
-                .map_or(tr("Settings"), SettingsPage::label)
-        };
+    /// The header of the one-column Settings: Back and the page's title.
+    fn show_settings_header(ui: &mut Ui, app: &mut CalibRawApp) {
+        let title = app
+            .ui
+            .settings_page
+            .map_or(tr("Settings"), SettingsPage::label);
         moduwu_design::toolbar_frame(ui)
             .stroke(egui::Stroke::NONE)
             .show(ui, |ui| {
@@ -160,15 +164,11 @@ impl Settings {
                     )
                     .clicked()
                     {
-                        app.back_from_settings(!side_by_side);
+                        app.back_from_settings(true);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if !metrics.touch_layout {
                             app.show_background_tasks(ui);
-                        }
-                        if side_by_side {
-                            let width = (ui.available_width() * 0.40).clamp(180.0, 340.0);
-                            Self::show_settings_search(ui, app, width);
                         }
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             ui.add(

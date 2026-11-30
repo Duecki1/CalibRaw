@@ -115,21 +115,24 @@ pub enum MaskKind {
 }
 
 impl MaskKind {
+    /// The name a new component of this kind gets, in sentence case: the
+    /// picker's name for the kind, with "gradient" for the gradients. Names
+    /// are stored, so components made before keep theirs.
     pub const fn label(self) -> &'static str {
         match self {
             Self::Brush => "Brush",
             Self::Fullscreen => "Fullscreen",
-            Self::Radial => "Radial Gradient",
-            Self::Linear => "Linear Gradient",
-            Self::Path => "Freeform / Path",
-            Self::Subject => "Select Subject",
-            Self::Background => "Select Background",
-            Self::Sky => "Select Sky",
-            Self::Object => "Select Object",
-            Self::LuminanceRange => "Luminance Range",
-            Self::ColorRange => "Color Range",
+            Self::Radial => "Radial gradient",
+            Self::Linear => "Linear gradient",
+            Self::Path => "Freeform / path",
+            Self::Subject => "Select subject",
+            Self::Background => "Select background",
+            Self::Sky => "Select sky",
+            Self::Object => "Select object",
+            Self::LuminanceRange => "Luminance range",
+            Self::ColorRange => "Color range",
             Self::DepthRange => "Depth",
-            Self::Person => "Select People",
+            Self::Person => "Select people",
         }
     }
 

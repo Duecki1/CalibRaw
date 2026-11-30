@@ -116,7 +116,7 @@ pub(crate) fn paint_format_badge(
     Some(badge)
 }
 
-/// What a thumbnail's edit pill tells.
+/// What a thumbnail's edit mark tells.
 #[derive(Clone, Copy)]
 pub(crate) struct EditBadge {
     /// The photo's saved edits differ from its start.
@@ -125,50 +125,57 @@ pub(crate) struct EditBadge {
     pub(crate) stale: bool,
 }
 
-/// Paints the edit pill in the top-right corner of a thumbnail, beside the
-/// format pill and in its look: the Adjustments icon for an edited photo,
-/// then a refresh arrow while the thumbnail is out of date. Returns the pill,
-/// if it has anything to show.
+/// Paints the edit mark in the top-right corner of a thumbnail: a pill with
+/// a refresh arrow while the thumbnail is out of date, otherwise a small dot
+/// for an edited photo, quiet enough to sit on every tile of a grid. Returns
+/// the mark, if it has anything to show.
 pub(crate) fn paint_edit_badge(ui: &Ui, rect: egui::Rect, badge: EditBadge) -> Option<egui::Rect> {
-    /// Between the centres of neighbouring icons.
-    const ICON_STEP: f32 = 15.0;
     const ICON_SIZE: f32 = 12.0;
+    /// Radius of the edited dot and width of its ring, in points.
+    const DOT_RADIUS: f32 = 4.0;
+    const DOT_RING: f32 = 1.5;
 
-    let icons = [
-        (badge.edited, egui_phosphor::bold::SLIDERS_HORIZONTAL),
-        (badge.stale, egui_phosphor::bold::ARROWS_CLOCKWISE),
-    ];
-    let count = icons.iter().filter(|(shown, _)| *shown).count();
-    if count == 0 {
+    if !badge.edited && !badge.stale {
         return None;
     }
     // Shrinks with tiny tiles rather than vanishing: the status always shows.
     let scale = (rect.width().min(rect.height()) * 0.3 / CORNER_BADGE_HEIGHT).clamp(0.0, 1.0);
-    let height = CORNER_BADGE_HEIGHT * scale;
-    let width = height + (count - 1) as f32 * ICON_STEP * scale;
-    let pill = egui::Rect::from_min_size(
-        egui::pos2(
-            rect.right() - CORNER_BADGE_MARGIN - width,
-            rect.top() + CORNER_BADGE_MARGIN,
-        ),
-        egui::vec2(width, height),
-    );
     let painter = ui.painter_at(rect);
-    painter.rect_filled(pill, CORNER_BADGE_RADIUS * scale, CORNER_BADGE_FILL);
-    let shown = icons.iter().filter(|(shown, _)| *shown);
-    for (index, (_, icon)) in shown.enumerate() {
-        painter.text(
+    if badge.stale {
+        let height = CORNER_BADGE_HEIGHT * scale;
+        let pill = egui::Rect::from_min_size(
             egui::pos2(
-                pill.left() + height * 0.5 + index as f32 * ICON_STEP * scale,
-                pill.center().y,
+                rect.right() - CORNER_BADGE_MARGIN - height,
+                rect.top() + CORNER_BADGE_MARGIN,
             ),
+            egui::vec2(height, height),
+        );
+        painter.rect_filled(pill, CORNER_BADGE_RADIUS * scale, CORNER_BADGE_FILL);
+        painter.text(
+            pill.center(),
             Align2::CENTER_CENTER,
-            *icon,
+            egui_phosphor::bold::ARROWS_CLOCKWISE,
             FontId::proportional(ICON_SIZE * scale),
             Color32::WHITE,
         );
+        return Some(pill);
     }
-    Some(pill)
+    let radius = DOT_RADIUS * scale;
+    // Centred where a pill's centre would be, so it lines up with the format pill.
+    let center = egui::pos2(
+        rect.right() - CORNER_BADGE_MARGIN - CORNER_BADGE_HEIGHT * 0.5 * scale,
+        rect.top() + CORNER_BADGE_MARGIN + CORNER_BADGE_HEIGHT * 0.5 * scale,
+    );
+    painter.circle(
+        center,
+        radius,
+        Color32::WHITE,
+        egui::Stroke::new(DOT_RING * scale, CORNER_BADGE_FILL),
+    );
+    Some(egui::Rect::from_center_size(
+        center,
+        egui::Vec2::splat(2.0 * (radius + DOT_RING * scale)),
+    ))
 }
 
 /// The `right_inset` that places a format pill to the left of `pill`, a

@@ -209,7 +209,7 @@ pub(crate) fn point_color(
             .show(ui) {
             set_point_color_feather(point, feather);
         }
-        egui::CollapsingHeader::new(tr("Refine range")).show(ui, |ui| {
+        moduwu_design::disclosure(ui, tr("Refine range"), tr("Refine range"), false, |ui| {
             ui.weak(tr("Solid handles move where the selection reaches full strength; hollow handles move where it starts to fade."));
             let sample = point.sample_hsl;
             range_editor(ui, tr("Hue range"), &mut point.hue_range, sample, 0);

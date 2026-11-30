@@ -200,32 +200,7 @@ impl Preview {
                 None
             };
             if let Some(label) = status {
-                // A status chip: a dark pill centred at the top of the photo.
-                let viewport = layout.viewport_rect;
-                let photo = visible_rect.intersect(viewport);
-                let painter = ui.painter_at(viewport);
-                let padding = egui::vec2(12.0, 6.0);
-                let text = egui::WidgetText::from(egui::RichText::new(label).size(13.0))
-                    .into_galley(
-                        ui,
-                        Some(egui::TextWrapMode::Wrap),
-                        (viewport.width() - 2.0 * padding.x - 24.0).max(1.0),
-                        egui::TextStyle::Body,
-                    );
-                let size = text.size() + 2.0 * padding;
-                let top = photo.top().max(viewport.top()) + 14.0;
-                let rect = egui::Rect::from_min_size(
-                    egui::pos2(photo.center().x - size.x * 0.5, top),
-                    size,
-                );
-                ui.interact(
-                    rect,
-                    ui.id().with("retouch-source-status"),
-                    egui::Sense::hover(),
-                )
-                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
-                painter.rect_filled(rect, size.y * 0.5, egui::Color32::from_black_alpha(170));
-                painter.galley(rect.min + padding, text, egui::Color32::WHITE);
+                layout.paint_status_chip(ui, label);
             }
         }
         let projection = layout.projection(

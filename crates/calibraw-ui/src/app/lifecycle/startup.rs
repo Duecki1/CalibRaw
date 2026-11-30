@@ -387,6 +387,8 @@ impl CalibRawApp {
                 ui_design: performance.ui_design,
                 ui_density: performance.ui_density,
                 preview_backdrop: performance.preview_backdrop,
+                ui_scale: performance.ui_scale,
+                develop_sheet_stop: performance.develop_sheet_stop,
                 language: performance.language,
                 onboarding_completed: performance.onboarding_completed,
                 subject_mask_quality_chosen: performance.subject_mask_quality_chosen,
@@ -608,6 +610,7 @@ impl CalibRawApp {
             app.preferences.ui_density,
             app.caps(),
         );
+        crate::ui::theme::apply_scale(&cc.egui_ctx, app.preferences.ui_scale);
         if let Err(error) = app
             .platform
             .set_light_system_bars(!app.preferences.ui_design.is_dark())

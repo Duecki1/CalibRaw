@@ -85,6 +85,13 @@ const RULES: &[Rule] = &[
                  bottom sheets on touch layouts",
     },
     Rule {
+        id: "disclosure",
+        functions: &[],
+        patterns: &["CollapsingHeader"],
+        advice: "use moduwu_design::disclosure, or section_header_row for a section, \
+                 so every disclosure shows the section chevron",
+    },
+    Rule {
         id: "panel-section",
         functions: &[],
         patterns: &["content_card", "card_header"],

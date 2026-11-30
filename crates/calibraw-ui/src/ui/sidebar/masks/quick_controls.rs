@@ -6,7 +6,9 @@
 //!
 //! The rail and slider float over the photo, so they are painted dark and
 //! translucent with white marks in every theme, like the other on-photo
-//! controls; the selection uses the theme's accent.
+//! controls; the selection uses the theme's accent. On touch layouts each
+//! button carries a short label below its icon; with a pointer the tooltip
+//! names it.
 
 use super::*;
 use crate::app::{MaskPropertiesControls, MaskPropertyAction};
@@ -19,6 +21,10 @@ const MARGIN: f32 = 12.0;
 const PADDING: f32 = 4.0;
 /// Edge of a rail button.
 const BUTTON: f32 = 40.0;
+/// Height of the label below a button on touch layouts, and the width the
+/// labelled rail gives it.
+const LABEL_HEIGHT: f32 = 14.0;
+const LABEL_WIDTH: f32 = 56.0;
 /// Space between rail buttons, and the larger one between groups.
 const BUTTON_GAP: f32 = 2.0;
 const GROUP_GAP: f32 = 10.0;
@@ -127,7 +133,7 @@ impl QuickValue {
             Self::BrushSize | Self::ObjectBrushSize | Self::RefinementSize => ValueSpec {
                 scale: 100.0,
                 id_salt: "Size",
-                label: "Size (%)",
+                label: "Size",
                 range: 0.25..=25.0,
                 decimals: 2,
                 step: 0.25,
@@ -140,7 +146,7 @@ impl QuickValue {
             Self::BrushFeather | Self::RefinementFeather => ValueSpec {
                 scale: 100.0,
                 id_salt: "Feather",
-                label: "Feather (%)",
+                label: "Feather",
                 range: 0.0..=100.0,
                 decimals: 0,
                 step: 1.0,
@@ -167,6 +173,7 @@ impl QuickValue {
             .decimals(spec.decimals)
             .step(spec.step)
             .reset_to(spec.reset)
+            .suffix(if spec.scale == 100.0 { " %" } else { "" })
             .show(ui)
             .then_some(displayed / spec.scale)
     }
@@ -236,6 +243,47 @@ impl RailButton {
             Self::Value(value) => tr(value.spec().label),
         }
     }
+
+    /// The one-word label below the button on touch layouts.
+    fn short_label(self) -> &'static str {
+        match self {
+            Self::Mode(BrushMode::Paint, true) => tr("Add"),
+            Self::Mode(BrushMode::Erase, true) => tr("Subtract"),
+            _ => self.label(),
+        }
+    }
+}
+
+/// The rail's buttons and labels: labelled on touch layouts.
+#[derive(Clone, Copy)]
+struct RailLayout {
+    labelled: bool,
+}
+
+impl RailLayout {
+    fn of(ctx: &egui::Context) -> Self {
+        Self {
+            labelled: moduwu_design::Metrics::of(ctx).touch_layout,
+        }
+    }
+
+    /// Height of one button and its label.
+    fn slot_height(self) -> f32 {
+        if self.labelled {
+            BUTTON + LABEL_HEIGHT
+        } else {
+            BUTTON
+        }
+    }
+
+    /// Width of the rail's contents.
+    fn content_width(self) -> f32 {
+        if self.labelled {
+            LABEL_WIDTH
+        } else {
+            BUTTON
+        }
+    }
 }
 
 /// The unsnapped value a slider drag has reached, so steps finer than one
@@ -254,7 +302,7 @@ impl Sidebar {
     ) -> &'static [QuickControl] {
         let controls = QuickControl::of(component, tool);
         let fits = Self::photo_overlay_region(ctx)
-            .and_then(|region| rail_rect(region, controls))
+            .and_then(|region| rail_rect(region, controls, RailLayout::of(ctx)))
             .is_some();
         if fits {
             controls
@@ -273,8 +321,9 @@ impl Sidebar {
         tool: &MaskPropertiesControls,
     ) -> Vec<MaskPropertyAction> {
         let mut actions = Vec::new();
+        let layout = RailLayout::of(ctx);
         let Some((region, rail)) = Self::photo_overlay_region(ctx)
-            .and_then(|region| rail_rect(region, controls).map(|rail| (region, rail)))
+            .and_then(|region| rail_rect(region, controls, layout).map(|rail| (region, rail)))
         else {
             return actions;
         };
@@ -302,7 +351,12 @@ impl Sidebar {
             .constrain(false)
             .show(ctx, |ui| {
                 ui.allocate_exact_size(rail.size(), egui::Sense::hover());
-                ui.painter().rect_filled(rail, rail.width() * 0.5, SURFACE);
+                let radius = if layout.labelled {
+                    BUTTON * 0.5 + PADDING
+                } else {
+                    rail.width() * 0.5
+                };
+                ui.painter().rect_filled(rail, radius, SURFACE);
                 let mut top = rail.top() + PADDING;
                 for (group, &control) in controls.iter().enumerate() {
                     if group > 0 {
@@ -310,11 +364,18 @@ impl Sidebar {
                     }
                     let enabled = control.enabled(component, tool);
                     for (index, &button) in control.buttons().iter().enumerate() {
-                        let rect = egui::Rect::from_min_size(
+                        let slot = egui::Rect::from_min_size(
                             egui::pos2(rail.left() + PADDING, top),
+                            egui::vec2(layout.content_width(), layout.slot_height()),
+                        );
+                        top += layout.slot_height() + BUTTON_GAP;
+                        let rect = egui::Rect::from_center_size(
+                            egui::pos2(slot.center().x, slot.top() + BUTTON * 0.5),
                             egui::Vec2::splat(BUTTON),
                         );
-                        top += BUTTON + BUTTON_GAP;
+                        if layout.labelled {
+                            paint_rail_label(ui, slot, button, enabled);
+                        }
                         let selected = match button {
                             RailButton::Mode(mode, _) => tool.brush_mode == mode,
                             RailButton::Value(value) => open == Some(value),
@@ -372,18 +433,38 @@ impl Sidebar {
     }
 }
 
+/// A button's short label below it in `slot`, dimmed with a disabled button.
+fn paint_rail_label(ui: &Ui, slot: egui::Rect, button: RailButton, enabled: bool) {
+    let color = if enabled {
+        MARK
+    } else {
+        MARK.gamma_multiply(0.35)
+    };
+    ui.painter().with_clip_rect(slot).text(
+        egui::pos2(slot.center().x, slot.bottom() - LABEL_HEIGHT * 0.5),
+        egui::Align2::CENTER_CENTER,
+        button.short_label(),
+        egui::FontId::proportional(10.0),
+        color,
+    );
+}
+
 /// The rail for `controls` at the right edge of `region`, centred in its
 /// height, or `None` when it and an open slider do not fit.
-fn rail_rect(region: egui::Rect, controls: &[QuickControl]) -> Option<egui::Rect> {
+fn rail_rect(
+    region: egui::Rect,
+    controls: &[QuickControl],
+    layout: RailLayout,
+) -> Option<egui::Rect> {
     if controls.is_empty() {
         return None;
     }
     let buttons: usize = controls.iter().map(|control| control.buttons().len()).sum();
     let height = PADDING * 2.0
-        + BUTTON * buttons as f32
+        + layout.slot_height() * buttons as f32
         + BUTTON_GAP * (buttons - 1) as f32
         + (GROUP_GAP - BUTTON_GAP) * (controls.len() - 1) as f32;
-    let size = egui::vec2(BUTTON + PADDING * 2.0, height);
+    let size = egui::vec2(layout.content_width() + PADDING * 2.0, height);
     let room = region.shrink(MARGIN);
     let fits = room.height() >= size.y.max(SLIDER_SIZE.y * 0.5)
         && room.width() >= size.x + SLIDER_GAP + SLIDER_SIZE.x;

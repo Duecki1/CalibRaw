@@ -33,6 +33,30 @@ impl CalibRawApp {
         self.persist_performance_settings();
     }
 
+    pub(crate) fn set_ui_scale(&mut self, scale: crate::appearance::UiScale) {
+        if self.preferences.ui_scale == scale {
+            return;
+        }
+        self.preferences.ui_scale = scale;
+        crate::ui::theme::apply_scale(&self.egui_ctx, scale);
+        self.persist_performance_settings();
+    }
+
+    /// Remembers the stop the Portrait tool sheet opens at.
+    pub(crate) fn set_develop_sheet_stop(&mut self, stop: crate::ui::develop_viewport::SheetStop) {
+        if self.preferences.develop_sheet_stop == stop {
+            return;
+        }
+        self.preferences.develop_sheet_stop = stop;
+        self.persist_performance_settings();
+    }
+
+    /// Whether this device can show the docked Develop arrangement in some
+    /// orientation: desktops and tablets, not phones.
+    pub(crate) fn can_dock(&self) -> bool {
+        crate::ui::layout::DevelopArrangement::can_dock(self.caps(), &self.egui_ctx)
+    }
+
     pub(crate) fn set_preview_backdrop(&mut self, backdrop: crate::appearance::PreviewBackdrop) {
         if self.preferences.preview_backdrop == backdrop {
             return;
@@ -583,6 +607,8 @@ impl CalibRawApp {
             ui_design: self.preferences.ui_design,
             ui_density: self.preferences.ui_density,
             preview_backdrop: self.preferences.preview_backdrop,
+            ui_scale: self.preferences.ui_scale,
+            develop_sheet_stop: self.preferences.develop_sheet_stop,
             language: self.preferences.language,
             onboarding_completed: self.preferences.onboarding_completed,
             subject_mask_quality_chosen: self.preferences.subject_mask_quality_chosen,

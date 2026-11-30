@@ -154,6 +154,9 @@ impl Library {
 
         ui.add_space(moduwu_design::SPACE_XS);
 
+        // Whether an empty state offers Add photos, which then replaces the
+        // floating one.
+        let mut empty_adds_photos = false;
         if app.library.location.is_none() {
             if caps.has_folders() {
                 if show_library_empty_state(
@@ -161,28 +164,36 @@ impl Library {
                     tr("Build your photo library"),
                     tr("Choose a folder to browse its photos."),
                     Some(tr("Open Folder…")),
-                ) {
+                )
+                .is_some_and(|response| response.clicked())
+                {
                     app.open_library_folder_dialog();
                 }
             } else {
-                show_library_empty_state(
+                let action = show_library_empty_state(
                     ui,
                     tr("Your library is ready"),
                     tr("Import photos to start editing."),
-                    None,
+                    Some(tr("Add photos")),
                 );
+                empty_adds_photos = true;
+                if let Some(response) = action {
+                    add_photos_menu(&response, app, frame);
+                }
             }
         } else if app.library.scanning && !app.library.catalog_ready {
             show_library_loading_state(ui);
         } else if app.library.catalog_ready && app.library.entries.is_empty() {
-            show_folder_without_photos(ui, app);
+            empty_adds_photos = show_folder_without_photos(ui, app, frame);
         } else if visible.is_empty() {
             if show_library_empty_state(
                 ui,
                 tr("No matching photos"),
                 tr("Change the filename, rating, flag or edit filters to show more photos."),
                 Some(tr("Clear search & filters")),
-            ) {
+            )
+            .is_some_and(|response| response.clicked())
+            {
                 app.library.clear_search();
                 app.library.photo_filter = LibraryPhotoFilter::default();
             }
@@ -199,8 +210,8 @@ impl Library {
         sources::show_page_dialogs(ui, app);
         show_library_action_overlays(ui, app, frame);
 
-        if caps.has_media_library() && !app.library.is_selecting() {
-            show_import_actions(ui, app, frame, in_linked_folder);
+        if caps.has_media_library() && !app.library.is_selecting() && !empty_adds_photos {
+            show_add_photos_action(ui, app, frame, in_linked_folder);
         }
         if let Some(asset) = open_asset {
             match &asset.locator {
@@ -214,48 +225,74 @@ impl Library {
     }
 }
 
-fn show_import_actions(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame, linked: bool) {
-    let anchor = moduwu_design::floating_action_rect(ui.max_rect());
-    let width = 132.0_f32.min(ui.max_rect().width().max(anchor.width()));
-    let rect =
-        egui::Rect::from_min_max(egui::pos2(anchor.right() - width, anchor.top()), anchor.max);
-    let mut import = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(
-        egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-    ));
-    let label = moduwu_design::icon_text(egui_phosphor::bold::DOWNLOAD_SIMPLE, tr("Import"));
-    let response = if linked {
-        moduwu_design::secondary_button(&mut import, label)
+/// The floating Add photos action of media-library platforms, in the
+/// bottom-right corner: primary unless the library shows a linked folder,
+/// where importing copies photos into a folder kept elsewhere.
+fn show_add_photos_action(
+    ui: &mut Ui,
+    app: &mut CalibRawApp,
+    frame: &eframe::Frame,
+    linked: bool,
+) {
+    let margin = Metrics::of(ui.ctx()).floating_action_margin;
+    let bounds = ui.max_rect().shrink(margin);
+    let mut action = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(bounds)
+            .layout(egui::Layout::right_to_left(egui::Align::Max)),
+    );
+    let kind = if linked {
+        ButtonKind::Secondary
     } else {
-        moduwu_design::primary_button(&mut import, label, width)
+        ButtonKind::Primary
+    };
+    let response =
+        moduwu_design::labelled_icon_button(&mut action, kind, Some(Icon::Plus), tr("Add photos"), None);
+    add_photos_menu(&response, app, frame);
+}
+
+/// Height the floating Add photos action covers at the bottom of the
+/// library, which the grid leaves free at the end of its scrolling content.
+fn add_photos_clearance(ui: &Ui) -> f32 {
+    moduwu_design::labelled_icon_button_height(ui.ctx())
+        + 2.0 * Metrics::of(ui.ctx()).floating_action_margin
+}
+
+/// What Add photos, `response`, does: import (copy) photos, or link a
+/// folder where the platform can, chosen in a sheet; with nothing to choose
+/// it imports at once. Link a folder also stays in the Folders sheet.
+fn add_photos_menu(response: &egui::Response, app: &mut CalibRawApp, frame: &eframe::Frame) {
+    if !app.caps().linked_folders {
+        if response.clicked() {
+            app.open_file_dialog(frame);
+        }
+        return;
     }
-    .on_hover_text(if linked {
-        tr("Copy photos here")
-    } else {
-        tr("Import RAW files")
-    });
-    if response.clicked() {
-        app.open_file_dialog(frame);
-    }
-    if app.caps().linked_folders {
-        let edge = 48.0;
-        let link_rect = egui::Rect::from_center_size(
-            egui::pos2(
-                rect.left() - moduwu_design::SPACE_SM - edge * 0.5,
-                rect.center().y,
-            ),
-            egui::Vec2::splat(edge),
-        );
-        if moduwu_design::floating_action_button(
-            ui,
-            link_rect,
-            egui_phosphor::bold::FOLDER_OPEN,
-            tr("Link a folder"),
-        )
-        .clicked()
+    moduwu_design::dropdown_menu(response, |ui| {
+        moduwu_design::menu_title(ui, tr("Add photos"));
+        if ui
+            .add(
+                moduwu_design::MenuItem::new(tr("Import photos"))
+                    .icon(egui_phosphor::bold::DOWNLOAD_SIMPLE),
+            )
+            .on_hover_text(tr("Copy photos into the library"))
+            .clicked()
+        {
+            app.open_file_dialog(frame);
+            ui.close();
+        }
+        if ui
+            .add(
+                moduwu_design::MenuItem::new(tr("Link a folder"))
+                    .icon(egui_phosphor::bold::FOLDER_OPEN),
+            )
+            .on_hover_text(tr("Edit photos where they are"))
+            .clicked()
         {
             app.library.media.link_dialog = true;
+            ui.close();
         }
-    }
+    });
 }
 
 fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp) {
@@ -468,21 +505,29 @@ fn library_header_title(app: &CalibRawApp) -> String {
 }
 
 /// What the library shows for a folder with no photos, or one it could not
-/// read.
-fn show_folder_without_photos(ui: &mut Ui, app: &mut CalibRawApp) {
+/// read. Returns whether it offers Add photos.
+fn show_folder_without_photos(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) -> bool {
     let caps = app.caps();
     if app.library.linked_folder_label().is_none() {
-        show_library_empty_state(
+        if caps.has_folders() {
+            show_library_empty_state(
+                ui,
+                tr("No photos here yet"),
+                tr("Choose another folder in the sidebar or add RAW, JPEG, PNG or HEIC photos to this folder."),
+                None,
+            );
+            return false;
+        }
+        let action = show_library_empty_state(
             ui,
             tr("No photos here yet"),
-            if caps.has_folders() {
-                tr("Choose another folder in the sidebar or add RAW, JPEG, PNG or HEIC photos to this folder.")
-            } else {
-                tr("Import photos to start editing.")
-            },
-            None,
+            tr("Import photos to start editing."),
+            Some(tr("Add photos")),
         );
-        return;
+        if let Some(response) = action {
+            add_photos_menu(&response, app, frame);
+        }
+        return true;
     }
     let media = &app.library.media;
     if media.unavailable_roots.contains(&media.root) {
@@ -491,10 +536,12 @@ fn show_folder_without_photos(ui: &mut Ui, app: &mut CalibRawApp) {
             tr("This folder is not available"),
             tr("Reconnect its storage, then try again."),
             Some(tr("Try again")),
-        ) {
+        )
+        .is_some_and(|response| response.clicked())
+        {
             app.library.refresh(ui.ctx());
         }
-        return;
+        return false;
     }
     let folder = media.folder.as_str();
     // Shown subfolders have no photos either.
@@ -511,7 +558,7 @@ fn show_folder_without_photos(ui: &mut Ui, app: &mut CalibRawApp) {
             tr("Photos added to this folder appear here."),
             None,
         );
-        return;
+        return false;
     }
     // Linking a parent of the photo folders looks like a failure otherwise.
     if show_library_empty_state(
@@ -519,11 +566,14 @@ fn show_folder_without_photos(ui: &mut Ui, app: &mut CalibRawApp) {
         tr("No photos in this folder"),
         tr("Open a subfolder to see its photos."),
         Some(tr("Show folders")),
-    ) {
+    )
+    .is_some_and(|response| response.clicked())
+    {
         let folder = folder.to_owned();
         app.library.media.shown_tree_mut().expanded.insert(folder);
         app.set_library_folder_sidebar_open(true);
     }
+    false
 }
 
 fn selected_library_folder_name(app: &CalibRawApp) -> Option<String> {
@@ -563,14 +613,31 @@ fn show_thumbnail_grid(
     library_action: &mut Option<LibraryAction>,
 ) {
     let caps = app.caps();
-    let import_clearance = if caps.has_media_library() && !app.library.is_selecting() {
-        let metrics = Metrics::of(ui.ctx());
-        metrics.floating_action_edge + metrics.floating_action_margin
+    // The last row scrolls clear of the floating Add photos action.
+    let add_photos_clearance = if caps.has_media_library() && !app.library.is_selecting() {
+        add_photos_clearance(ui)
     } else {
         0.0
     };
-    let available_height = (ui.available_height() - import_clearance).max(1.0);
+    let available_height = ui.available_height().max(1.0);
     let gap = moduwu_design::SPACE_SM;
+    // Touch layouts scroll under an overlay bar, as their platforms do, and
+    // let the grid reach to the thumbnail gap from the screen's edges.
+    let touch = Metrics::of(ui.ctx()).touch_layout;
+    let column = ui.available_rect_before_wrap();
+    let grid_rect = if touch {
+        let outset = (moduwu_design::content_margin(ui) as f32 - gap).max(0.0);
+        column.expand2(egui::vec2(outset, 0.0))
+    } else {
+        column
+    };
+    let parent = ui;
+    let mut grid_ui = parent.new_child(egui::UiBuilder::new().max_rect(grid_rect));
+    if touch {
+        grid_ui.spacing_mut().scroll = moduwu_design::overlay_scroll_style(&grid_ui);
+        grid_ui.set_clip_rect(grid_rect.intersect(parent.ctx().content_rect()));
+    }
+    let ui = &mut grid_ui;
     let view = app.library.view();
     let selecting = app.library.is_selecting();
     let active = app
@@ -601,7 +668,11 @@ fn show_thumbnail_grid(
             let target_thumbnail_height = responsive_thumbnail_target_height(
                 available,
                 available_height,
-                ui.ctx().pixels_per_point(),
+                // The display's own density: a larger interface size
+                // already enlarges the thumbnails it lays out.
+                ui.ctx()
+                    .native_pixels_per_point()
+                    .unwrap_or_else(|| ui.ctx().pixels_per_point()),
                 caps.is_mobile(),
             ) * view.thumbnail_size.scale();
             let layout = |entries: &[LibraryEntry], visible: &[usize]| {
@@ -642,6 +713,7 @@ fn show_thumbnail_grid(
                 .and_then(|position| placements.get(position).copied());
             let (content_rect, _) =
                 ui.allocate_exact_size(egui::vec2(available, grid_height.max(1.0)), Sense::hover());
+            ui.add_space(add_photos_clearance);
             if let Some(rect) = reveal {
                 ui.scroll_to_rect(rect.translate(content_rect.min.to_vec2()), None);
             }
@@ -733,6 +805,7 @@ fn show_thumbnail_grid(
         app.library.end_drag_selection();
     }
     app.library.evict_old_textures(&protected_thumbnail_indices);
+    parent.advance_cursor_after_rect(column);
 }
 
 /// Right-click on a thumbnail. While selecting, the menu applies to the
@@ -794,13 +867,15 @@ fn show_library_loading_state(ui: &mut Ui) {
     });
 }
 
+/// A centred empty state: `title`, `description` and, given an `action`,
+/// a primary button whose response it returns.
 fn show_library_empty_state(
     ui: &mut Ui,
     title: &str,
     description: &str,
     action: Option<&str>,
-) -> bool {
-    let mut action_clicked = false;
+) -> Option<egui::Response> {
+    let mut action_response = None;
     ui.add_space((ui.available_height() - 124.0).max(0.0) * 0.5);
     ui.vertical_centered(|ui| {
         let text_width = ui.available_width().clamp(1.0, 420.0);
@@ -820,8 +895,8 @@ fn show_library_empty_state(
         );
         if let Some(action) = action {
             ui.add_space(moduwu_design::SPACE_MD);
-            action_clicked = moduwu_design::primary_button(ui, action, 132.0).clicked();
+            action_response = Some(moduwu_design::primary_button(ui, action, 132.0));
         }
     });
-    action_clicked
+    action_response
 }

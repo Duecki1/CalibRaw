@@ -503,7 +503,11 @@ impl Preview {
         }
     }
 
-    pub(in crate::ui::preview) fn paint_tool_hint(ui: &Ui, app: &CalibRawApp, preview_rect: Rect) {
+    pub(in crate::ui::preview) fn paint_tool_hint(
+        ui: &Ui,
+        app: &CalibRawApp,
+        layout: PreviewLayout,
+    ) {
         let Some(kind) = app.masks.active_tool else {
             return;
         };
@@ -563,15 +567,7 @@ impl Preview {
             }
             _ => return,
         };
-        let painter = ui.painter_at(preview_rect);
-        let position = crate::ui::sidebar::Sidebar::canvas_label_origin(ui.ctx(), preview_rect);
-        painter.text(
-            position,
-            egui::Align2::LEFT_TOP,
-            text,
-            egui::FontId::proportional(13.0),
-            Color32::WHITE,
-        );
+        layout.paint_status_chip(ui, text);
     }
 }
 

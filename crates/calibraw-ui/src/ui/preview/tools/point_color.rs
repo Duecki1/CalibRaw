@@ -152,7 +152,7 @@ impl Preview {
     pub(in crate::ui::preview) fn paint_point_color_picker(
         ui: &Ui,
         app: &CalibRawApp,
-        preview_rect: Rect,
+        layout: PreviewLayout,
         response: &egui::Response,
     ) {
         let active = match app.ui.sidebar_tab {
@@ -163,14 +163,9 @@ impl Preview {
         if !active {
             return;
         }
+        layout.paint_status_chip(ui, tr("Click a color in the image"));
+        let preview_rect = layout.visible_rect;
         let painter = ui.painter_at(preview_rect);
-        painter.text(
-            crate::ui::sidebar::Sidebar::canvas_label_origin(ui.ctx(), preview_rect),
-            egui::Align2::LEFT_TOP,
-            tr("Click a color in the image"),
-            egui::FontId::proportional(13.0),
-            Color32::WHITE,
-        );
         if let Some(pointer) = response.hover_pos().filter(|p| preview_rect.contains(*p)) {
             painter.circle_stroke(pointer, 8.0, Stroke::new(1.5, Color32::WHITE));
             painter.line_segment(

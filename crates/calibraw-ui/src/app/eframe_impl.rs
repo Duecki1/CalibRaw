@@ -351,7 +351,7 @@ impl eframe::App for CalibRawApp {
         let sidebar_size = layout.sidebar_default_size(viewport_size);
 
         let overlay_develop = self.ui.active_tab == AppTab::Develop
-            && crate::ui::layout::DevelopArrangement::of(caps, ui.ctx().content_rect().size())
+            && crate::ui::layout::DevelopArrangement::current(caps, ui.ctx())
                 == crate::ui::layout::DevelopArrangement::Overlay;
         self.refresh_status();
         let surfaces = crate::ui::layout::DockedSurfaces::of(ui.ctx());
@@ -362,10 +362,13 @@ impl eframe::App for CalibRawApp {
             ui.painter()
                 .rect_filled(ui.max_rect(), 0.0, ui.visuals().window_fill);
         }
-        // On mobile the library and settings draw their own headers.
+        // On mobile the library and settings draw their own headers; a
+        // desktop keeps the Library/Develop switch and Settings in its bar
+        // on every destination.
         if !overlay_develop
             && (self.ui.active_tab == AppTab::Develop
-                || (caps.is_desktop() && self.ui.active_tab == AppTab::Library))
+                || (caps.is_desktop()
+                    && matches!(self.ui.active_tab, AppTab::Library | AppTab::Settings)))
         {
             let mut top_bar = egui::Panel::top("top_bar")
                 .show_separator_line(!surfaces.inset())
@@ -518,6 +521,8 @@ impl eframe::App for CalibRawApp {
                 let canvas = ui.available_rect_before_wrap();
                 let list = Sidebar::floating_mask_list_rect(self, ui.ctx(), canvas);
                 crate::ui::preview::remember_mask_list(ui.ctx(), list);
+                // Compare sits in the top bar here, not over the photo.
+                crate::ui::preview::remember_photo_control(ui.ctx(), None);
                 if let Some(rect) = list {
                     Sidebar::show_mask_list_on_photo(ui.ctx(), self, frame, rect, false);
                 }

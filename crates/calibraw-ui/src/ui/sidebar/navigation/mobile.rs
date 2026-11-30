@@ -6,33 +6,28 @@ use super::*;
 use crate::i18n::{tr, tr_fmt};
 use eframe::egui::Rect;
 
-/// Width of a context tab.
-const CONTEXT_TAB_WIDTH: f32 = 64.0;
-/// Width of the Add tab pinned at the end of the context bar.
-const ADD_TAB_WIDTH: f32 = 66.0;
-/// Padding above and below a bar's items.
-const BAR_PADDING: f32 = 4.0;
-/// Share of the last tab in view that an overflowing context-tab row shows.
-/// The scroll fade dims it, which shows the row scrolls; a row cut between
-/// two tabs would leave the fade nothing to dim.
-const CONTEXT_TAB_PEEK: f32 = 0.7;
+/// Padding above and below the tool bar's items.
+const BAR_PADDING: f32 = 2.0;
+/// Space between context tabs, and before the first and around Add.
+const CONTEXT_TAB_GAP: f32 = 4.0;
 
 impl Sidebar {
     /// Height of Portrait's bottom bars for the current tool: the tools,
     /// and below the sheet in Edit and Masks their tabs.
     pub(crate) fn portrait_bars_height(app: &CalibRawApp) -> f32 {
-        let bar = Self::portrait_bar_height(app);
+        let tools = Self::portrait_tool_bar_height(app);
         if Self::shows_context_tabs(app) {
-            2.0 * bar
+            tools + moduwu_design::RAIL_CHIP_ROW_HEIGHT
         } else {
-            bar
+            tools
         }
     }
 
-    /// Height of one bottom bar: a labelled tool, unless the saved
-    /// preference hides labels, and its padding.
-    fn portrait_bar_height(app: &CalibRawApp) -> f32 {
-        moduwu_design::rail_item_height(app.preferences.show_develop_navigation_labels)
+    /// Height of the tool bar: a labelled tool, unless the saved preference
+    /// hides labels, and its padding. The context tabs above it are a row of
+    /// sideways chips ([`moduwu_design::RAIL_CHIP_ROW_HEIGHT`]).
+    fn portrait_tool_bar_height(app: &CalibRawApp) -> f32 {
+        moduwu_design::rail_item_height(app.preferences.show_develop_navigation_labels, true)
             + 2.0 * BAR_PADDING
     }
 
@@ -48,7 +43,7 @@ impl Sidebar {
     pub(crate) fn show_portrait_bars(ui: &mut Ui, app: &mut CalibRawApp) {
         let rect = ui.max_rect();
         ui.painter().rect_filled(rect, 0.0, ui.visuals().panel_fill);
-        let bar = Self::portrait_bar_height(app);
+        let bar = Self::portrait_tool_bar_height(app);
         let tools = Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - bar), rect.max);
         if Self::shows_context_tabs(app) {
             let tabs = Rect::from_min_max(rect.min, tools.right_top());
@@ -92,25 +87,32 @@ impl Sidebar {
     }
 
     /// The tabs of Edit or Masks: a scrolling row of the tool's sections
-    /// and added effects, and Add pinned at its end, which opens the effect
-    /// picker and reveals the tab of the effect it adds.
+    /// and added effects as sideways chips, each as wide as its label, and
+    /// Add pinned at its end, which opens the effect picker and reveals the
+    /// tab of the effect it adds.
     fn show_mobile_context_tabs(ui: &mut Ui, app: &mut CalibRawApp) {
         if app.develop_ui.mask_effect_mask != app.masks.stack.selected_mask {
             app.develop_ui.mask_effect_mask = app.masks.stack.selected_mask;
             app.develop_ui.mask_effect_component = None;
         }
-        let rect = ui.max_rect().shrink2(egui::vec2(0.0, BAR_PADDING));
+        let rect = ui.max_rect();
         let mut added = None;
         let mut tabs_right = rect.right();
         if Self::shows_context_add_tab(app) {
-            let add = Rect::from_min_max(
-                egui::pos2(rect.right() - ADD_TAB_WIDTH, rect.top()),
-                rect.max,
+            let label = app
+                .preferences
+                .show_develop_navigation_labels
+                .then(|| tr("Add"));
+            let width = moduwu_design::rail_chip_width(ui, label) + 2.0 * CONTEXT_TAB_GAP;
+            let add = Rect::from_min_max(egui::pos2(rect.right() - width, rect.top()), rect.max);
+            let mut add_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(add.shrink2(egui::vec2(CONTEXT_TAB_GAP, 0.0)))
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
-            let mut add_ui = ui.new_child(egui::UiBuilder::new().max_rect(add));
             added = Self::show_context_add_tab(&mut add_ui, app);
             let stroke = egui::Stroke::new(1.0, moduwu_design::divider_color(ui.visuals()));
-            let divider = egui::Rangef::new(add.top(), add.bottom()).shrink(add.height() * 0.2);
+            let divider = egui::Rangef::new(add.top(), add.bottom()).shrink(add.height() * 0.25);
             ui.painter().vline(add.left(), divider, stroke);
             tabs_right = add.left() - 1.0;
         }
@@ -121,60 +123,43 @@ impl Sidebar {
 
     /// The scrolling row of context tabs across `ui`, revealing the tab of
     /// the effect just `added`. It sits in a frame filled with the bar's
-    /// colour, which the scroll fade dims into.
+    /// colour, which the scroll fade dims into; the fade also shows that
+    /// more tabs follow.
     fn show_context_tab_row(ui: &mut Ui, app: &mut CalibRawApp, added: Option<MaskEffect>) {
         let width = ui.available_width().max(1.0);
-        let height = ui.available_height().max(1.0);
-        // Whether the tabs overflowed last frame; their width depends on it.
-        let overflow_id = ui.id().with("develop-portrait-context-tabs-overflow");
-        let overflowing = ui
-            .ctx()
-            .data(|data| data.get_temp::<bool>(overflow_id))
-            .unwrap_or(false);
-        let tab_size = egui::vec2(context_tab_width(width, overflowing), height);
         egui::Frame::new()
             .fill(ui.visuals().panel_fill)
             .show(ui, |ui| {
                 ui.set_width(width);
-                let output = egui::ScrollArea::horizontal()
+                egui::ScrollArea::horizontal()
                     .id_salt("develop-portrait-context-tabs")
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            Self::show_mobile_context_tab_items(ui, app, tab_size, added);
+                            ui.spacing_mut().item_spacing.x = CONTEXT_TAB_GAP;
+                            ui.add_space(CONTEXT_TAB_GAP);
+                            Self::show_mobile_context_tab_items(ui, app, added);
+                            ui.add_space(CONTEXT_TAB_GAP);
                         });
                     });
-                let overflows = output.content_size.x > output.inner_rect.width() + 0.5;
-                if overflows != overflowing {
-                    ui.ctx()
-                        .data_mut(|data| data.insert_temp(overflow_id, overflows));
-                    ui.ctx().request_repaint();
-                }
             });
     }
 
-    /// A context tab of `size`: `icon` over `label`, which the saved
-    /// preference may hide, named `label` for assistive technology.
+    /// A context tab: `icon` before `label`, which the saved preference may
+    /// hide, named `label` for assistive technology.
     fn context_tab<'a>(
         ui: &mut Ui,
         icon: impl Into<moduwu_design::Glyph<'a>>,
         label: &str,
         show_label: bool,
         selected: bool,
-        size: egui::Vec2,
     ) -> egui::Response {
-        ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Center), |ui| {
-            ui.set_width(size.x);
-            moduwu_design::rail_item(ui, icon, show_label.then_some(label), label, selected)
-        })
-        .inner
+        moduwu_design::rail_chip(ui, icon, show_label.then_some(label), label, selected)
     }
 
     fn show_mobile_context_tab_items(
         ui: &mut Ui,
         app: &mut CalibRawApp,
-        tab_size: egui::Vec2,
         added: Option<MaskEffect>,
     ) {
         use egui_phosphor::bold;
@@ -223,7 +208,7 @@ impl Sidebar {
                     let selected = app.develop_ui.adjustment_section == section
                         && (section != AdjustmentSection::Effects
                             || app.develop_ui.effect_component.is_none());
-                    if Self::context_tab(ui, icon, label, show_labels, selected, tab_size).clicked()
+                    if Self::context_tab(ui, icon, label, show_labels, selected).clicked()
                     {
                         app.develop_ui.adjustment_section = section;
                         app.develop_ui.effect_component = None;
@@ -240,7 +225,6 @@ impl Sidebar {
                     ui,
                     &app.masks.stack.global_effects,
                     &mut app.develop_ui.effect_component,
-                    tab_size,
                     show_labels,
                     added,
                 );
@@ -304,7 +288,7 @@ impl Sidebar {
                     let selected = app.develop_ui.mask_section == section
                         && (section != MaskSection::Effects
                             || app.develop_ui.mask_effect_component.is_none());
-                    if Self::context_tab(ui, icon, label, show_labels, selected, tab_size).clicked()
+                    if Self::context_tab(ui, icon, label, show_labels, selected).clicked()
                     {
                         app.develop_ui.mask_section = section;
                         app.develop_ui.mask_effect_component = None;
@@ -319,7 +303,6 @@ impl Sidebar {
                         ui,
                         &app.masks.stack.masks[mask_index].effect_components,
                         &mut app.develop_ui.mask_effect_component,
-                        tab_size,
                         show_labels,
                         added,
                     );
@@ -415,7 +398,6 @@ impl Sidebar {
         ui: &mut Ui,
         components: &[crate::pipeline::EffectComponent],
         selection: &mut Option<MaskEffect>,
-        tab_size: egui::Vec2,
         show_labels: bool,
         added: Option<MaskEffect>,
     ) {
@@ -429,7 +411,6 @@ impl Sidebar {
                         tr(effect.label()),
                         show_labels,
                         *selection == Some(effect),
-                        tab_size,
                     )
                 })
                 .inner;
@@ -457,7 +438,7 @@ impl Sidebar {
             crate::pipeline::effect_places(components) >= crate::pipeline::MAX_EFFECT_COMPONENTS;
         let response = ui
             .add_enabled_ui(!full, |ui| {
-                moduwu_design::rail_item(
+                moduwu_design::rail_chip(
                     ui,
                     moduwu_design::Icon::Plus,
                     show_labels.then(|| tr("Add")),
@@ -499,20 +480,4 @@ impl Sidebar {
             }
         }
     }
-}
-
-/// Width of each context tab in a row `row_width` wide. An overflowing row
-/// widens its tabs, from [`CONTEXT_TAB_WIDTH`], until the last tab in view
-/// is cut at [`CONTEXT_TAB_PEEK`] of its width. Widening never makes an
-/// overflowing row fit, so the width does not flip between frames.
-fn context_tab_width(row_width: f32, overflowing: bool) -> f32 {
-    let width = CONTEXT_TAB_WIDTH;
-    if !overflowing {
-        return width;
-    }
-    let whole_tabs = ((row_width - CONTEXT_TAB_PEEK * width) / width)
-        .floor()
-        .max(0.0);
-    // `whole_tabs` tabs, then the peeking tab's share.
-    row_width / (whole_tabs + CONTEXT_TAB_PEEK)
 }

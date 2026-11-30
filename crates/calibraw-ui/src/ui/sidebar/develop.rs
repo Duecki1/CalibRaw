@@ -565,10 +565,12 @@ impl Sidebar {
                     let kelvin_changed = ui
                         .push_id(base_kelvin.to_bits(), |ui| {
                             AdjustmentSlider::new(
-                                tr("Temperature (K)"),
+                                tr("Temperature"),
                                 &mut kelvin,
                                 ranges.temperature.clone(),
                             )
+                            .id_salt("Temperature (K)")
+                            .suffix(" K")
                             .decimals(0)
                             .step(10.0)
                             .scale(moduwu_design::SliderScale::Reciprocal)

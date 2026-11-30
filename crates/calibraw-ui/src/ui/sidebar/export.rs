@@ -13,7 +13,7 @@ pub(super) fn show_export_action_panel<R>(
     egui::Panel::bottom("develop-export-action")
         .resizable(false)
         .show_separator_line(false)
-        .exact_size(moduwu_design::Metrics::of(ui.ctx()).control_height + padding + bottom)
+        .exact_size(moduwu_design::labelled_icon_button_height(ui.ctx()) + padding + bottom)
         .frame(
             egui::Frame::new()
                 .fill(ui.visuals().panel_fill)
@@ -116,10 +116,11 @@ pub(super) fn end_group(ui: &mut Ui) {
     moduwu_design::section_divider(ui);
 }
 
-/// A caption over a control of a group, such as Quality: weak body text
-/// with a small gap below.
-fn caption(ui: &mut Ui, text: &str) {
-    ui.label(egui::RichText::new(text).weak());
+/// The label of a full-width control inside a group, such as Quality:
+/// body text like every other row label, with a small gap below; the
+/// group's heading stays the only heading.
+fn row_label(ui: &mut Ui, text: &str) {
+    ui.label(text);
     ui.add_space(4.0);
 }
 
@@ -175,10 +176,10 @@ fn export_format_card(
     ui.add_space(padding);
 
     if *format == ExportFormat::Jpeg {
-        caption(ui, tr("Quality"));
+        row_label(ui, tr("Quality"));
         jpeg_quality(ui, &mut settings.jpeg_quality);
     } else {
-        caption(ui, tr("Precision"));
+        row_label(ui, tr("Precision"));
         moduwu_design::combo_box("export-bit-depth", tr(settings.bit_depth.label()), width)
             .show_ui(ui, |ui| {
                 for depth in [
@@ -240,18 +241,14 @@ fn jpeg_quality(ui: &mut Ui, quality: &mut u8) {
             .iter()
             .find(|(choice, _)| *choice == selected)
             .map_or(tr("Custom"), |(_, label)| *label);
-        moduwu_design::form_combo(
-            ui,
-            tr("JPEG quality"),
-            "jpeg-quality-choice",
-            label,
-            EXPORT_FIELD_WIDTH,
-            |ui| {
+        // The Quality label above names it already.
+        moduwu_design::combo_box("jpeg-quality-choice", label, width)
+            .title(tr("Quality"))
+            .show_ui(ui, |ui| {
                 for (choice, label) in choices {
                     moduwu_design::combo_value(ui, &mut selected, choice, label);
                 }
-            },
-        );
+            });
     }
     if selected != current {
         ui.ctx()
@@ -328,7 +325,9 @@ fn export_size_card(ui: &mut Ui, settings: &mut crate::pipeline::ExportSettings)
         ExportResizeMode::Original => {}
         ExportResizeMode::Percentage => {
             ui.add_space(4.0);
-            AdjustmentSlider::new(tr("Scale (%)"), &mut settings.percentage, 1.0..=400.0)
+            AdjustmentSlider::new(tr("Scale"), &mut settings.percentage, 1.0..=400.0)
+                .id_salt("Scale (%)")
+                .suffix(" %")
                 .decimals(1)
                 .step(0.1)
                 .reset_to(crate::pipeline::ExportSettings::default().percentage)
@@ -381,41 +380,6 @@ fn export_metadata_card(ui: &mut Ui, settings: &mut crate::pipeline::ExportSetti
     ui.add_space(crate::ui::layout::panel_padding(ui.ctx()));
 }
 
-/// A square, glyph-only touch action filling `rect` exactly.
-fn square_icon_action(
-    ui: &mut Ui,
-    rect: egui::Rect,
-    enabled: bool,
-    glyph: impl Into<moduwu_design::Glyph<'static>>,
-    label: &str,
-) -> egui::Response {
-    let glyph = glyph.into();
-    let response = ui
-        .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-            ui.add_enabled_ui(enabled, |ui| {
-                // The touch button padding would widen the square past `rect`.
-                ui.spacing_mut().button_padding = egui::Vec2::ZERO;
-                let response = ui.add(egui::Button::new("").min_size(rect.size()));
-                // Painted rather than laid out by the button, which does not
-                // centre a lone glyph in a fixed-size button. The disabled
-                // painter fades it with the frame.
-                let color = ui.style().interact(&response).text_color();
-                glyph.paint(
-                    ui.painter(),
-                    response.rect.center(),
-                    rect.height() * 0.5,
-                    color,
-                );
-                response
-            })
-            .inner
-        })
-        .inner
-        .on_hover_text(label);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
-    response
-}
-
 impl Sidebar {
     pub(super) fn show_export_action(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         let carousel = app.carousel_view();
@@ -443,61 +407,56 @@ impl Sidebar {
             tr("Export…").to_owned()
         };
 
-        // Android row: square replay and share actions flank a shortened Export.
-        // Each control gets an exact rect so the touch button padding cannot
-        // push the row past the panel edge.
+        // Media-library platforms: Replay and Share flank a shortened Export,
+        // one row of one height.
         let publishes = app.caps().has_media_library();
         let response = if publishes {
-            let edge = moduwu_design::Metrics::of(ui.ctx()).control_height;
-            let gap = ui.spacing().item_spacing.x;
-            let (row, _) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width().max(3.0 * edge), edge),
-                egui::Sense::hover(),
-            );
-            let replay_rect = egui::Rect::from_min_size(row.min, egui::vec2(edge, edge));
-            let share_rect = egui::Rect::from_min_size(
-                egui::pos2(row.right() - edge, row.top()),
-                egui::vec2(edge, edge),
-            );
-            let export_rect = egui::Rect::from_min_max(
-                egui::pos2(replay_rect.right() + gap, row.top()),
-                egui::pos2(
-                    (share_rect.left() - gap).max(replay_rect.right() + gap),
-                    row.bottom(),
-                ),
-            );
-
-            if square_icon_action(
-                ui,
-                replay_rect,
-                app.can_export(),
-                moduwu_design::Icon::Film,
-                tr("Create and share edit replay"),
-            )
-            .clicked()
-            {
-                app.create_edit_replay(frame);
-            }
-            let export = ui
-                .scope_builder(egui::UiBuilder::new().max_rect(export_rect), |ui| {
-                    ui.add_enabled_ui(export_enabled, |ui| {
-                        moduwu_design::primary_button(ui, export_label, export_rect.width())
+            let height = moduwu_design::labelled_icon_button_height(ui.ctx());
+            ui.horizontal(|ui| {
+                let replay = ui
+                    .add_enabled_ui(app.can_export(), |ui| {
+                        moduwu_design::labelled_icon_button(
+                            ui,
+                            moduwu_design::ButtonKind::Secondary,
+                            Some(moduwu_design::Icon::Film),
+                            tr("Replay"),
+                            None,
+                        )
                     })
                     .inner
-                })
-                .inner;
-            if square_icon_action(
-                ui,
-                share_rect,
-                export_enabled,
-                egui_phosphor::bold::SHARE_NETWORK,
-                tr("Export and share"),
-            )
-            .clicked()
-            {
-                app.export_and_share(frame);
-            }
-            export
+                    .on_hover_text(tr("Create and share edit replay"));
+                if replay.clicked() {
+                    app.create_edit_replay(frame);
+                }
+                let gap = ui.spacing().item_spacing.x;
+                let export_width = (ui.available_width() - height - gap).max(height);
+                let export = ui
+                    .add_enabled_ui(export_enabled, |ui| {
+                        moduwu_design::labelled_icon_button(
+                            ui,
+                            moduwu_design::ButtonKind::Primary,
+                            None,
+                            &export_label,
+                            Some(export_width),
+                        )
+                    })
+                    .inner;
+                let share = ui
+                    .add_enabled_ui(export_enabled, |ui| {
+                        moduwu_design::ghost_icon_button(
+                            ui,
+                            moduwu_design::Icon::Share,
+                            egui::Vec2::splat(height),
+                            tr("Export and share"),
+                        )
+                    })
+                    .inner;
+                if share.clicked() {
+                    app.export_and_share(frame);
+                }
+                export
+            })
+            .inner
         } else {
             ui.add_enabled_ui(export_enabled, |ui| {
                 let width = ui.available_width().max(1.0);
@@ -636,22 +595,8 @@ impl Sidebar {
                 }
 
                 ui.add_space(moduwu_design::SPACE_SM);
-                // Android offers the replay as an icon beside Export.
-                if app.caps().has_folders() {
-                    let export_enabled = app.can_export();
-                    moduwu_design::section_separator(ui);
-                    let replay_response = ui
-                        .add_enabled_ui(export_enabled, |ui| {
-                            moduwu_design::full_width_button(ui, tr("Create Edit Replay…"))
-                        })
-                        .inner
-                        .on_hover_text(
-                            tr("Create a short 30 FPS MP4 that replays the current edit by category."),
-                        );
-                    if replay_response.clicked() {
-                        app.create_edit_replay(_frame);
-                    }
-                }
+                // The edit replay is in the panel's ⋯ menu, and beside Export
+                // where photos are published.
                 if app.edit_in_support() != crate::platform::EditInSupport::Unavailable {
                     Self::show_edit_in_action(ui, app, _frame);
                 }

@@ -242,6 +242,10 @@ impl PreviewDetailImage {
     }
 }
 
+/// Space Crop keeps between the fitted photo and the canvas edge: half a
+/// crop handle, in points.
+const CROP_HANDLE_CLEARANCE: f32 = 12.0;
+
 impl Preview {
     /// Fill the preview area with the backdrop and measure the canvas.
     pub(crate) fn begin_canvas(
@@ -344,14 +348,21 @@ impl Preview {
             source_size
         };
         let image_aspect = geometry_width as f32 / geometry_height.max(1) as f32;
+        // Crop's handles sit on the photo's edges: the fitted photo keeps
+        // half a handle clear of the canvas, so none is cut off.
+        let fit_rect = if crop_preview {
+            canvas_rect.shrink(CROP_HANDLE_CLEARANCE)
+        } else {
+            canvas_rect
+        };
         let base_size = if unobscured.is_some() && canvas_rect.height() > canvas_rect.width() {
             // Portrait has a width-fitted image, independent of the tool sheet.
             egui::vec2(
-                canvas_rect.width(),
-                canvas_rect.width() / image_aspect.max(f32::EPSILON),
+                fit_rect.width(),
+                fit_rect.width() / image_aspect.max(f32::EPSILON),
             )
         } else {
-            fitted_image_size(canvas_rect.size(), image_aspect)
+            fitted_image_size(fit_rect.size(), image_aspect)
         };
         actions.push(PreviewViewportAction::SetSourceAxesSwapped(
             input.geometry.quarter_turns % 2 == 1,
@@ -833,7 +844,7 @@ impl Preview {
             if !viewport.touch_navigation && !viewport.space_pan {
                 Self::handle_point_color_picker(ui, app, frame, layout, response);
             }
-            Self::paint_point_color_picker(ui, app, layout.visible_rect, response);
+            Self::paint_point_color_picker(ui, app, layout, response);
         }
 
         if app.ui.sidebar_tab == SidebarTab::Masks {
@@ -843,7 +854,10 @@ impl Preview {
                 app.apply_mask_tool_actions(ui.ctx(), frame, actions);
             }
             Self::paint_mask_overlay(ui, app, layout);
-            Self::paint_tool_hint(ui, app, layout.visible_rect);
+            Self::paint_tool_hint(ui, app, layout);
+        }
+        if let Some(label) = super::requested_status_chip(ui.ctx()) {
+            layout.paint_status_chip(ui, label);
         }
 
         Self::paint_focus_depth_overlay(ui, app, layout);
@@ -923,18 +937,19 @@ pub(super) fn keyboard_zoom(
     }
 }
 
-/// "ORIGINAL" while the unedited image shows, and the rendered-format pill.
+/// "Original" while the unedited image shows, unless the Compare chip over
+/// the photo already says so, and the rendered-format pill.
 fn paint_preview_labels(
     painter: &egui::Painter,
     outer_rect: Rect,
     original_visible: bool,
     rendered_format: Option<crate::pipeline::RenderedImageFormat>,
 ) {
-    if original_visible {
+    if original_visible && super::photo_control(painter.ctx()).is_none() {
         painter.text(
             outer_rect.right_top() + egui::vec2(-12.0, 12.0),
             egui::Align2::RIGHT_TOP,
-            tr("ORIGINAL"),
+            tr("Original"),
             egui::FontId::proportional(12.0),
             Color32::WHITE,
         );

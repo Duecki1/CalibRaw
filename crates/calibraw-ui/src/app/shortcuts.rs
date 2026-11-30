@@ -171,7 +171,7 @@ impl ShortcutAction {
             Self::SearchFilenames => tr("Search filenames"),
             Self::SelectAll => tr("Select all"),
             Self::CopyAdjustments => tr("Copy edits"),
-            Self::ChooseAdjustmentsToCopy => tr("Choose edits to copy…"),
+            Self::ChooseAdjustmentsToCopy => tr("Copy some edits…"),
             Self::PasteAdjustments => tr("Paste edits"),
             Self::Export => tr("Export"),
             Self::Delete => tr("Delete"),

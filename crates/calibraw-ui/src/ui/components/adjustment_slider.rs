@@ -128,6 +128,36 @@ impl<'a> AdjustmentSlider<'a, f32> {
     }
 }
 
+/// A slider for an amount stored as a fraction, such as an opacity or a
+/// feather, shown in whole percent with a " %" suffix, as every such amount
+/// is. `range` and `reset` are fractions; the stored value keeps its
+/// hundredths. Returns whether the value changed.
+pub(crate) fn fraction_percent_slider(
+    ui: &mut Ui,
+    label: &str,
+    id_salt: &str,
+    fraction: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    reset: f32,
+) -> bool {
+    let mut percent = *fraction * 100.0;
+    let changed = AdjustmentSlider::new(
+        label,
+        &mut percent,
+        *range.start() * 100.0..=*range.end() * 100.0,
+    )
+    .id_salt(id_salt)
+    .decimals(0)
+    .step(1.0)
+    .reset_to(reset * 100.0)
+    .suffix(" %")
+    .show(ui);
+    if changed {
+        *fraction = percent / 100.0;
+    }
+    changed
+}
+
 pub(crate) fn hue_adjustment_slider(ui: &mut Ui, value: &mut f32) -> bool {
     let spec = crate::pipeline::effect_params::adjustment::HUE;
     AdjustmentSlider::from_spec(value, spec)

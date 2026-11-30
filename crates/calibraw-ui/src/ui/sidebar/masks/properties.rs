@@ -3,6 +3,7 @@ use super::*;
 use crate::app::{MaskPropertiesControls, MaskPropertyAction, PeopleChoices, PersonThumbnail};
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::PersonPart;
+use crate::ui::components::adjustment_slider::fraction_percent_slider;
 use crate::ui::components::luminance_range_slider::{luminance_range_slider, LuminanceRange};
 use std::collections::BTreeSet;
 
@@ -425,10 +426,7 @@ impl Sidebar {
     }
 
     fn mask_grow_slider(ui: &mut Ui, grow: &mut f32) -> bool {
-        AdjustmentSlider::new(tr("Grow"), grow, -1.0..=1.0)
-            .decimals(2)
-            .step(0.01)
-            .show(ui)
+        fraction_percent_slider(ui, tr("Grow"), "Grow", grow, -1.0..=1.0, 0.0)
     }
 
     fn mask_feather_slider(
@@ -438,11 +436,7 @@ impl Sidebar {
         range: std::ops::RangeInclusive<f32>,
         reset: f32,
     ) -> bool {
-        AdjustmentSlider::new(label, feather, range)
-            .decimals(2)
-            .step(0.01)
-            .reset_to(reset)
-            .show(ui)
+        fraction_percent_slider(ui, label, label, feather, range, reset)
     }
 
     /// The mask's own control below its component's: its opacity. Invert
@@ -454,13 +448,14 @@ impl Sidebar {
     ) -> Vec<MaskPropertyAction> {
         let mut actions = Vec::new();
         let mut opacity = mask.opacity;
-        if AdjustmentSlider::new(tr("Mask opacity"), &mut opacity, 0.0..=1.0)
-            .id_salt("Mask opacity")
-            .decimals(2)
-            .step(0.01)
-            .reset_to(1.0)
-            .show(ui)
-        {
+        if fraction_percent_slider(
+            ui,
+            tr("Mask opacity"),
+            "Mask opacity",
+            &mut opacity,
+            0.0..=1.0,
+            1.0,
+        ) {
             actions.push(MaskPropertyAction::SetOpacity(opacity));
         }
         actions
@@ -648,13 +643,14 @@ impl Sidebar {
             },
         );
         let mut opacity = component.opacity;
-        if AdjustmentSlider::new(tr("Component opacity"), &mut opacity, 0.0..=1.0)
-            .id_salt("Sub-mask opacity")
-            .decimals(2)
-            .step(0.01)
-            .reset_to(1.0)
-            .show(ui)
-        {
+        if fraction_percent_slider(
+            ui,
+            tr("Component opacity"),
+            "Sub-mask opacity",
+            &mut opacity,
+            0.0..=1.0,
+            1.0,
+        ) {
             edits.push(MaskPropertyAction::SetComponentOpacity(opacity));
         }
     }
@@ -701,12 +697,14 @@ impl Sidebar {
         }
         ui.add_enabled_ui(opacity_enabled, |ui| {
             let mut opacity = *opacity;
-            if AdjustmentSlider::new(tr("Stroke opacity"), &mut opacity, 0.0..=1.0)
-                .decimals(2)
-                .step(0.01)
-                .reset_to(1.0)
-                .show(ui)
-            {
+            if fraction_percent_slider(
+                ui,
+                tr("Stroke opacity"),
+                "Stroke opacity",
+                &mut opacity,
+                0.0..=1.0,
+                1.0,
+            ) {
                 edits.push(MaskPropertyAction::SetBrushStrokeOpacity(opacity));
             }
         });
@@ -801,12 +799,14 @@ impl Sidebar {
             0.0,
         ));
         let mut edge_refine = *edge_refine;
-        if AdjustmentSlider::new(tr("Edge refine"), &mut edge_refine, 0.0..=1.0)
-            .decimals(2)
-            .step(0.01)
-            .reset_to(0.55)
-            .show(ui)
-        {
+        if fraction_percent_slider(
+            ui,
+            tr("Edge refine"),
+            "Edge refine",
+            &mut edge_refine,
+            0.0..=1.0,
+            0.55,
+        ) {
             edits.push(MaskPropertyAction::SetEdgeRefine(edge_refine));
             if !strokes.is_empty() {
                 edits.push(MaskPropertyAction::RequestObject);
@@ -1063,12 +1063,14 @@ impl Sidebar {
             let feather = edits.controls.refinement_feather;
             edits.value_slider(ui, QuickValue::RefinementFeather, feather);
             let mut flow = edits.controls.refinement_flow;
-            if AdjustmentSlider::new(tr("Flow / opacity"), &mut flow, 0.01..=1.0)
-                .decimals(2)
-                .step(0.01)
-                .reset_to(1.0)
-                .show(ui)
-            {
+            if fraction_percent_slider(
+                ui,
+                tr("Flow / opacity"),
+                "Flow / opacity",
+                &mut flow,
+                0.01..=1.0,
+                1.0,
+            ) {
                 edits.set_refinement_flow(flow);
             }
             if moduwu_design::ghost_icon_button(

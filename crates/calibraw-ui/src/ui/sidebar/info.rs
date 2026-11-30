@@ -126,13 +126,19 @@ impl Sidebar {
     }
 }
 
+/// A row of the table: `label` in weak caption text, centred on the first
+/// line of `value` in body text, as the type scale pairs them.
 fn metadata_row(ui: &mut Ui, label: &str, value: &str) {
+    let label_width = (ui.available_width() * 0.36).clamp(92.0, 132.0);
+    let line_gap = ui.text_style_height(&egui::TextStyle::Body)
+        - ui.text_style_height(&egui::TextStyle::Small);
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(
-            egui::vec2(92.0, 18.0),
+            egui::vec2(label_width, 0.0),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                ui.set_min_width(92.0);
+                ui.set_width(label_width);
+                ui.add_space((line_gap * 0.5).max(0.0));
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(label)
@@ -145,6 +151,7 @@ fn metadata_row(ui: &mut Ui, label: &str, value: &str) {
         );
         ui.add(egui::Label::new(value).wrap());
     });
+    ui.add_space(moduwu_design::SPACE_XXS);
 }
 
 fn optional_metadata_row(ui: &mut Ui, label: &str, value: Option<String>) {

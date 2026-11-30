@@ -376,6 +376,28 @@ impl Settings {
         }
     }
 
+    /// A dropdown rather than a slider: rescaling while a finger or the
+    /// pointer is held would move the control under it.
+    fn show_ui_scale(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
+        let mut scale = app.preferences.ui_scale;
+        moduwu_design::form_combo_with_help(
+            ui,
+            tr(setting.label),
+            setting.key,
+            scale.label(),
+            220.0,
+            tr(setting.description),
+            |ui| {
+                for &option in crate::appearance::UiScale::steps(app.caps()) {
+                    moduwu_design::combo_value(ui, &mut scale, option, option.label());
+                }
+            },
+        );
+        if scale != app.preferences.ui_scale {
+            app.set_ui_scale(scale);
+        }
+    }
+
     fn show_backdrop(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         let mut backdrop = app.preferences.preview_backdrop;
         let backdrop_help = match backdrop {
@@ -1263,15 +1285,18 @@ impl Settings {
             }
         });
 
-        egui::CollapsingHeader::new("GNU GPL v3 or later")
-            .default_open(false)
-            .show(ui, |ui| Self::legal_text(ui, PROJECT_LICENSE, 16));
-        egui::CollapsingHeader::new(tr("Project and third-party notices"))
-            .default_open(false)
-            .show(ui, |ui| Self::legal_text(ui, THIRD_PARTY_NOTICES, 18));
-        egui::CollapsingHeader::new(tr("Rust dependencies, fonts, and icons"))
-            .default_open(false)
-            .show(ui, |ui| Self::legal_text(ui, RUST_DEPENDENCY_LICENSES, 18));
+        let license = "GNU GPL v3 or later";
+        moduwu_design::disclosure(ui, license, license, false, |ui| {
+            Self::legal_text(ui, PROJECT_LICENSE, 16)
+        });
+        let notices = tr("Project and third-party notices");
+        moduwu_design::disclosure(ui, notices, notices, false, |ui| {
+            Self::legal_text(ui, THIRD_PARTY_NOTICES, 18)
+        });
+        let dependencies = tr("Rust dependencies, fonts, and icons");
+        moduwu_design::disclosure(ui, dependencies, dependencies, false, |ui| {
+            Self::legal_text(ui, RUST_DEPENDENCY_LICENSES, 18)
+        });
     }
 
     fn show_diagnostics_section(ui: &mut Ui, app: &mut CalibRawApp, layout: ScreenLayout) {
@@ -1312,9 +1337,8 @@ impl Settings {
             ScreenLayout::Vertical => 10,
         };
         let mut diagnostic_view = diagnostic_log.as_str();
-        egui::CollapsingHeader::new(tr("View diagnostic log"))
-            .default_open(false)
-            .show(ui, |ui| {
+        let view_log = tr("View diagnostic log");
+        moduwu_design::disclosure(ui, view_log, view_log, false, |ui| {
                 ui.add(
                     egui::TextEdit::multiline(&mut diagnostic_view)
                         .font(egui::TextStyle::Monospace)

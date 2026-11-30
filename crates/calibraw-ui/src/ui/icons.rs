@@ -13,7 +13,7 @@ impl UiIcon {
     pub(crate) fn glyph(self) -> moduwu_design::Glyph<'static> {
         match self {
             Self::Sidebar => moduwu_design::Icon::Panel.into(),
-            Self::Filmstrip => moduwu_design::Icon::PanelBottom.into(),
+            Self::Filmstrip => moduwu_design::Icon::Film.into(),
         }
     }
 }

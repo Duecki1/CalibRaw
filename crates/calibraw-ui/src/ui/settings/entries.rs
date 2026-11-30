@@ -209,7 +209,12 @@ const GENERAL: &[Setting] = &[
 const APPEARANCE: &[Setting] = &[
     Setting::form("layout", "Layout",
         "Modern labels the editing tools and gives each slider two lines. Compact fits more controls on screen with one-line sliders and an icon-only tool rail. Buttons and switches keep their size.",
-        Settings::show_layout),
+        Settings::show_layout)
+        // Phones always show Portrait, whose touch metrics override density.
+        .when(CalibRawApp::can_dock),
+    Setting::form("interface-size", "Interface size",
+        "Makes text, controls and panels larger or smaller. The photo keeps its full sharpness.",
+        Settings::show_ui_scale).in_setup(OnboardingStep::Appearance),
     Setting::form("design", "Design", "", Settings::show_design).in_setup(OnboardingStep::Appearance),
     Setting::form("preview-background", "Preview background",
         "Changes only the canvas around the photo. Toolbars, sidebars, and panels keep the selected design.",

@@ -238,15 +238,21 @@ impl Sidebar {
         ui: &Ui,
         surfaces: crate::ui::layout::DockedSurfaces,
     ) -> egui::Frame {
-        // The column pads like the panel, up to 12 points.
-        let margin = crate::ui::layout::panel_padding(ui.ctx()).min(12.0);
+        let margin = Self::docked_mask_list_margin(ui.ctx());
         surfaces.column_frame(ui, egui::Margin::same(margin.round() as i8))
     }
 
+    /// The docked column pads like the panel, up to 12 points.
+    fn docked_mask_list_margin(ctx: &egui::Context) -> f32 {
+        crate::ui::layout::panel_padding(ctx).min(12.0)
+    }
+
     /// The desktop mask list, floating over the photo or `docked` beside
-    /// the panel: a header with the title, New, Dock or Float and Collapse,
-    /// one card per mask, then the overlay colour and switch in one row.
-    /// Collapsed, it shows Expand, New and a thumbnail per mask.
+    /// the panel, the same in both: a header with the title, New, Dock or
+    /// Float and Collapse, one card per mask, the selected one with a larger
+    /// preview, then the overlay colour and switch in one row. Collapsed, it
+    /// shows Expand, New and a thumbnail per mask. New's picker opens left
+    /// of the list, over the canvas.
     pub(crate) fn show_desktop_mask_list(
         ui: &mut Ui,
         app: &mut CalibRawApp,
@@ -270,6 +276,11 @@ impl Sidebar {
         } else {
             tr("Collapse mask list")
         };
+        let list_edge = if docked {
+            ui.max_rect().left() - Self::docked_mask_list_margin(ui.ctx())
+        } else {
+            ui.max_rect().left() - f32::from(LIST_MARGIN)
+        };
         let mut new_mask = None;
         if collapsed {
             ui.vertical_centered(|ui| {
@@ -288,7 +299,7 @@ impl Sidebar {
                 {
                     Self::set_mask_list_collapsed(ui.ctx(), false);
                 }
-                new_mask = kind_picker::new_mask_icon(ui, can_add_group);
+                new_mask = kind_picker::new_mask_icon(ui, can_add_group, list_edge);
                 ui.add_space(moduwu_design::SPACE_XS);
             });
         } else {
@@ -333,18 +344,11 @@ impl Sidebar {
                         if moduwu_design::ghost_icon_button(ui, glyph, icon_size, label).clicked() {
                             app.set_mask_list_placement(next);
                         }
-                        if docked {
-                            ui.add_space(4.0);
-                            new_mask = kind_picker::new_mask_button(ui, can_add_group, None);
-                        }
+                        ui.add_space(4.0);
+                        new_mask = kind_picker::new_mask_button(ui, can_add_group, list_edge);
                     });
                 },
             );
-            if !docked {
-                ui.add_space(moduwu_design::SPACE_XS);
-                new_mask =
-                    kind_picker::new_mask_button(ui, can_add_group, Some(ui.available_width()));
-            }
             ui.add_space(moduwu_design::SPACE_SM);
         }
         if let Some(kind) = new_mask {
@@ -373,7 +377,7 @@ impl Sidebar {
         let footer_rect = Rect::from_min_max(egui::pos2(body.left(), split), body.max);
         let mut list = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
         list.shrink_clip_rect(list_rect);
-        Self::show_mask_strip(&mut list, app, frame, MaskListStyle::Rows { docked });
+        Self::show_mask_strip(&mut list, app, frame, MaskListStyle::Rows);
         // The overlay row follows the last card, and stays at the bottom
         // once the cards fill the list.
         let footer_top = list.min_rect().bottom().clamp(body.top(), split);
@@ -545,7 +549,7 @@ fn overlay_footer_height(metrics: moduwu_design::Metrics, width: f32) -> f32 {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum MaskListStyle {
-    Rows { docked: bool },
+    Rows,
     Thumbnails,
     Strip,
 }
@@ -554,7 +558,7 @@ impl MaskListStyle {
     pub(super) fn orientation(self) -> MaskStripOrientation {
         match self {
             Self::Strip => MaskStripOrientation::Horizontal,
-            Self::Rows { .. } | Self::Thumbnails => MaskStripOrientation::Vertical,
+            Self::Rows | Self::Thumbnails => MaskStripOrientation::Vertical,
         }
     }
 }
@@ -884,7 +888,7 @@ pub(super) fn component_row(
 
 /// The enable eye of the mask or component `name`, an `edge`-point button
 /// named for what it does, such as "Disable Sky".
-fn eye_button(ui: &mut Ui, name: &str, enabled: bool, edge: f32) -> Response {
+pub(super) fn eye_button(ui: &mut Ui, name: &str, enabled: bool, edge: f32) -> Response {
     let action = if enabled {
         "Disable {name}"
     } else {

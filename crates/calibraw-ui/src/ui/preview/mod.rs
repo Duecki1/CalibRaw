@@ -31,9 +31,13 @@ pub(super) fn loaded_lens_geometry(app: &CalibRawApp) -> Option<&Arc<LensGeometr
         .and_then(|raw| raw.lens_geometry.as_ref())
 }
 
+/// Screen pixels per point, including the interface size: egui's points
+/// are `native × zoom` pixels, so a preview sized in points renders at the
+/// screen's own resolution at every interface size.
 fn physical_pixels_per_point(ctx: &egui::Context) -> f32 {
     let native = ctx.input(|input| input.viewport().native_pixels_per_point);
     native
+        .map(|native| native * ctx.zoom_factor())
         .unwrap_or_else(|| ctx.pixels_per_point())
         .max(ctx.pixels_per_point())
         .max(0.1)
@@ -139,6 +143,28 @@ pub(crate) fn photo_control(ctx: &egui::Context) -> Option<Rect> {
     ctx.data(|data| data.get_temp(photo_control_id()))
 }
 
+fn status_request_id() -> egui::Id {
+    egui::Id::new("develop-preview-status-request")
+}
+
+/// Asks the preview to show `label` as its status chip: an instruction for
+/// a gesture on a control outside the photo, such as the curve's, which
+/// touch cannot give as a tooltip. Ask each frame it applies; the request
+/// lasts into the next frame, whichever of the panel and the preview is
+/// drawn first.
+pub(crate) fn request_status_chip(ctx: &egui::Context, label: &'static str) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| data.insert_temp(status_request_id(), (pass, label)));
+}
+
+/// The status chip asked for this frame or the last.
+fn requested_status_chip(ctx: &egui::Context) -> Option<&'static str> {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|data| data.get_temp::<(u64, &'static str)>(status_request_id()))
+        .filter(|(asked, _)| pass.saturating_sub(*asked) <= 1)
+        .map(|(_, label)| label)
+}
+
 fn mask_list_rect_id() -> egui::Id {
     egui::Id::new("develop-mask-list-rect")
 }
@@ -178,6 +204,29 @@ pub(super) struct PreviewLayout {
 }
 
 impl PreviewLayout {
+    /// An instruction over the photo as a status chip: a dark pill centred
+    /// at the top of the visible photo, wrapping within the viewport. Every
+    /// on-photo instruction uses it.
+    fn paint_status_chip(self, ui: &Ui, label: &str) {
+        let viewport = self.viewport_rect;
+        let photo = self.visible_rect.intersect(viewport);
+        let painter = ui.painter_at(viewport);
+        let padding = egui::vec2(12.0, 6.0);
+        let text = egui::WidgetText::from(egui::RichText::new(label).size(13.0)).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Wrap),
+            (viewport.width() - 2.0 * padding.x - 24.0).max(1.0),
+            egui::TextStyle::Body,
+        );
+        let size = text.size() + 2.0 * padding;
+        let top = photo.top().max(viewport.top()) + 14.0;
+        let rect = Rect::from_min_size(egui::pos2(photo.center().x - size.x * 0.5, top), size);
+        ui.interact(rect, ui.id().with("preview-status-chip"), egui::Sense::hover())
+            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
+        painter.rect_filled(rect, size.y * 0.5, Color32::from_black_alpha(170));
+        painter.galley(rect.min + padding, text, Color32::WHITE);
+    }
+
     fn projection<'a>(
         self,
         geometry: GeometryTransform,

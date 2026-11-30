@@ -8,7 +8,18 @@ use crate::ui::capture_format::{
 /// selected thumbnail height rather than enlarging their images to fill space.
 const THUMBNAIL_IMAGE_HORIZONTAL_INSET: f32 = 0.0;
 const THUMBNAIL_IMAGE_VERTICAL_CHROME: f32 = 0.0;
-pub(super) const THUMBNAIL_CARD_RADIUS: f32 = moduwu_design::CARD_RADIUS;
+/// Corner radius of a library thumbnail. Touch layouts use the control
+/// radius rather than their larger surface radius, which leaves more of the
+/// photo at thumbnail size; with a pointer it matches the hover card nested
+/// in the tile.
+pub(super) fn thumbnail_radius(ctx: &egui::Context) -> f32 {
+    let metrics = moduwu_design::Metrics::of(ctx);
+    if metrics.touch_layout {
+        metrics.control_radius()
+    } else {
+        moduwu_design::CARD_RADIUS
+    }
+}
 
 pub(super) fn send_scan_failure(
     sender: &mpsc::SyncSender<ScanEvent>,
@@ -385,11 +396,12 @@ pub(super) fn thumbnail_tile(
     });
     let tile_rect = rect;
     let image_rect = tile_rect;
+    let radius = thumbnail_radius(ui.ctx());
     let painter = ui.painter_at(tile_rect);
     if let Some(texture) = &entry.texture {
         let uv = thumbnail_cover_uv(entry.thumbnail_size, image_rect.size());
         painter.add(
-            egui::epaint::RectShape::filled(image_rect, THUMBNAIL_CARD_RADIUS, Color32::WHITE)
+            egui::epaint::RectShape::filled(image_rect, radius, Color32::WHITE)
                 .with_texture(texture.id(), uv),
         );
         // The thumbnail stays until the saved edits it lacks have rendered.
@@ -397,19 +409,19 @@ pub(super) fn thumbnail_tile(
             crate::ui::components::loading_wave::paint_loading_wave(
                 ui,
                 image_rect,
-                THUMBNAIL_CARD_RADIUS,
+                radius,
             );
         }
     } else {
         painter.rect_filled(
             image_rect,
-            THUMBNAIL_CARD_RADIUS,
+            radius,
             ui.visuals().extreme_bg_color,
         );
         crate::ui::components::loading_wave::paint_loading_wave(
             ui,
             image_rect,
-            THUMBNAIL_CARD_RADIUS,
+            radius,
         );
         painter.text(
             image_rect.center(),
@@ -456,11 +468,12 @@ pub(super) fn thumbnail_tile(
 pub(super) fn paint_thumbnail_selection(ui: &Ui, rect: egui::Rect, selected: bool, active: bool) {
     let painter = ui.painter_at(rect);
     let accent = ui.visuals().selection.bg_fill;
+    let radius = thumbnail_radius(ui.ctx());
     if selected {
-        painter.rect_filled(rect, THUMBNAIL_CARD_RADIUS, accent.gamma_multiply(0.28));
+        painter.rect_filled(rect, radius, accent.gamma_multiply(0.28));
         painter.rect_stroke(
             rect,
-            THUMBNAIL_CARD_RADIUS,
+            radius,
             Stroke::new(3.0, accent),
             StrokeKind::Inside,
         );
@@ -469,7 +482,7 @@ pub(super) fn paint_thumbnail_selection(ui: &Ui, rect: egui::Rect, selected: boo
         let inset = if selected { 3.0 } else { 0.0 };
         painter.rect_stroke(
             rect.shrink(inset),
-            THUMBNAIL_CARD_RADIUS,
+            radius,
             Stroke::new(2.0, ui.visuals().strong_text_color()),
             StrokeKind::Inside,
         );

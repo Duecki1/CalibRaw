@@ -102,6 +102,7 @@ mod look_lut;
 mod masks;
 mod navigation;
 mod portrait_fill;
+mod sheet_header;
 mod single_open_cards;
 mod watermark;
 

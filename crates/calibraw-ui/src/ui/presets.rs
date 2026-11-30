@@ -566,11 +566,9 @@ fn show_preset_row(
                 ui,
                 Some(egui::TextWrapMode::Truncate),
                 (rect.right() - thumb.right() - 12.0 - check_room).max(1.0),
-                if metrics.touch_layout {
-                    egui::TextStyle::Heading
-                } else {
-                    egui::TextStyle::Body
-                },
+                // Body text on every layout, which the type scale sets to
+                // 15 points on touch.
+                egui::TextStyle::Body,
             );
         painter.galley(
             egui::pos2(thumb.right() + 12.0, rect.center().y - text.size().y * 0.5),

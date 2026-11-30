@@ -379,6 +379,20 @@ pub(crate) fn tone_curve_channel_editor(
     let mut changed = false;
     // Touch puts the channel tabs in a rail beside the curve.
     let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
+    // Touch has no hover: until the shown curve has a point of its own, the
+    // preview states the gestures in its status chip.
+    let shown_points = match *selected_tab {
+        ToneCurveTab::Rgb => curves.rgb.len,
+        ToneCurveTab::Red => curves.red.len,
+        ToneCurveTab::Green => curves.green.len,
+        ToneCurveTab::Blue => curves.blue.len,
+    };
+    if touch && shown_points <= 2 {
+        crate::ui::preview::request_status_chip(
+            ui.ctx(),
+            tr("Double-tap to add a point. Long-press a point to remove it."),
+        );
+    }
 
     if let Some(square) = overlay.square() {
         // Only the controls stay in the panel; the curve is over the photo.
@@ -412,20 +426,6 @@ pub(crate) fn tone_curve_channel_editor(
         let (curve, color) =
             selected_tone_curve(curves, *selected_tab, ui.visuals().strong_text_color());
         changed |= tone_curve_editor(ui, curve, color, touch, Surface::Panel);
-    }
-
-    // Touch has no hover, so the gestures are stated as visible text.
-    if touch {
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(tr(
-                    "Double-tap to add a point. Long-press a point to remove it.",
-                ))
-                .small()
-                .color(ui.visuals().weak_text_color()),
-            )
-            .wrap(),
-        );
     }
 
     changed

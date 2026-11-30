@@ -24,7 +24,7 @@ pub(super) use picker::{
     add_effect_button, add_effect_controls, effect_picker_menu, EffectPick, PhotoTiles,
 };
 
-use super::{egui, MaskEffect, Ui};
+use super::{egui, MaskEffect, Sidebar, Ui};
 use crate::pipeline::effect_params::{ColorParamSpec, ToggleSpec};
 use crate::pipeline::{
     effect_places, EffectComponent, EffectSettings, EffectStyle, LightColorMode,
@@ -194,26 +194,15 @@ fn effect_card_frame(
             // The Portrait sheet shows one section at a time: its header
             // does not fold.
             let portrait = ui.ctx().content_rect().height() > ui.ctx().content_rect().width();
-            let mut header_row = |ui: &mut Ui| {
+            let mut header_row = |ui: &mut Ui, titled: bool| {
                 let name = effect_card_name(effect);
                 let edited = reset.as_ref().is_some_and(|reset| reset.edited);
-                let row = moduwu_design::section_header_row(ui, name, edited, |ui| {
-                    let mut rects = Vec::with_capacity(3);
-                    if let Some(reset) = &mut reset {
-                        if let Some(button) = moduwu_design::section_reset_button(
-                            ui,
-                            reset.edited,
-                            moduwu_design::Icon::Reset,
-                            &tr_fmt("Reset {title}", &[("title", &name)]),
-                        ) {
-                            *reset.requested = button.clicked();
-                            rects.push(button.rect);
-                        }
-                    }
-                    // Switch and reset line up with the adjustment cards'.
+                let shown = if titled { name } else { "" };
+                let row = moduwu_design::section_header_row(ui, shown, titled && edited, |ui| {
+                    // Right to left: the switch in line with the adjustment
+                    // cards', the menu, then reset while there are edits.
                     let switch = moduwu_design::toggle_switch(ui, enabled, name);
                     changed |= switch.changed();
-                    rects.push(switch.rect);
                     let menu = moduwu_design::section_menu_button(
                         ui,
                         moduwu_design::Icon::More,
@@ -228,7 +217,18 @@ fn effect_card_frame(
                             }
                         },
                     );
-                    rects.push(menu.rect);
+                    let mut rects = vec![switch.rect, menu.rect];
+                    if let Some(reset) = &mut reset {
+                        if let Some(button) = moduwu_design::section_reset_button(
+                            ui,
+                            reset.edited,
+                            moduwu_design::Icon::Reset,
+                            &tr_fmt("Reset {title}", &[("title", &name)]),
+                        ) {
+                            *reset.requested = button.clicked();
+                            rects.push(button.rect);
+                        }
+                    }
                     rects
                 });
                 if let Some(help) = effect_description(effect) {
@@ -237,9 +237,7 @@ fn effect_card_frame(
                 row.background_clicked
             };
             if portrait {
-                ui.horizontal(|ui| {
-                    header_row(ui);
-                });
+                Sidebar::section_header(ui, |ui, titled| ((), header_row(ui, titled)));
                 if !*remove {
                     ui.add_enabled_ui(*enabled, |ui| changed |= body(ui));
                 }
@@ -253,7 +251,7 @@ fn effect_card_frame(
                 );
                 let was_open = header.is_open();
                 let mut header = header.show_header(ui, |ui| {
-                    header_clicked = header_row(ui);
+                    header_clicked = header_row(ui, true);
                 });
                 if header_clicked {
                     header.toggle();

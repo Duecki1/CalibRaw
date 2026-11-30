@@ -547,9 +547,8 @@ impl CalibRawApp {
                         "CalibRaw could not decode this file with the available RAW decoders. \
                          The camera or RAW variant may not be supported yet.",
                     );
-                    egui::CollapsingHeader::new(tr("Technical details"))
-                        .default_open(false)
-                        .show(ui, |ui| {
+                    let details = tr("Technical details");
+                    moduwu_design::disclosure(ui, details, details, false, |ui| {
                             ui.add(
                                 egui::Label::new(egui::RichText::new(&dialog.detail).monospace())
                                     .wrap()

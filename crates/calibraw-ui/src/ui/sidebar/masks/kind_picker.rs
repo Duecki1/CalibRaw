@@ -83,12 +83,13 @@ pub(super) fn new_mask(ui: &mut Ui, compact: bool, enabled: bool) -> Option<Mask
             }
         })
         .inner;
-    show_new_mask_picker(&response, title)
+    show_new_mask_picker(&response, title, None)
 }
 
 /// New mask as the mask list's header button: a plus and "New", opening
-/// the kind picker.
-pub(super) fn new_mask_button(ui: &mut Ui, enabled: bool, width: Option<f32>) -> Option<MaskKind> {
+/// the kind picker left of `list_edge`, the list's left edge, over the
+/// canvas rather than over the list.
+pub(super) fn new_mask_button(ui: &mut Ui, enabled: bool, list_edge: f32) -> Option<MaskKind> {
     let title = tr("New mask");
     let response = ui
         .add_enabled_ui(enabled, |ui| {
@@ -97,23 +98,24 @@ pub(super) fn new_mask_button(ui: &mut Ui, enabled: bool, width: Option<f32>) ->
                 moduwu_design::ButtonKind::Secondary,
                 Some(Icon::Plus),
                 tr("New"),
-                width,
+                None,
             )
             .on_hover_text(title)
         })
         .inner;
-    show_new_mask_picker(&response, title)
+    show_new_mask_picker(&response, title, Some(list_edge))
 }
 
-/// New mask as a plus icon, for the collapsed mask list.
-pub(super) fn new_mask_icon(ui: &mut Ui, enabled: bool) -> Option<MaskKind> {
+/// New mask as a plus icon, for the collapsed mask list; the picker opens
+/// left of `list_edge`.
+pub(super) fn new_mask_icon(ui: &mut Ui, enabled: bool, list_edge: f32) -> Option<MaskKind> {
     let title = tr("New mask");
     let response = ui
         .add_enabled_ui(enabled, |ui| {
             moduwu_design::ghost_icon_button(ui, Icon::Plus, egui::Vec2::splat(32.0), title)
         })
         .inner;
-    show_new_mask_picker(&response, title)
+    show_new_mask_picker(&response, title, Some(list_edge))
 }
 
 /// New mask at the start of the Portrait strip: a rounded tile with a plus,
@@ -155,13 +157,24 @@ fn new_tile(ui: &mut Ui, title: &str) -> egui::Response {
     response.on_hover_text(title)
 }
 
-fn show_new_mask_picker(response: &egui::Response, title: &str) -> Option<MaskKind> {
-    moduwu_design::Picker::new(
-        KIND_PICKER_MIN_WIDTH,
-        moduwu_design::PickerPlacement::BelowOrAbove,
-    )
-    .title(title)
-    .show_menu(response, mask_kind_tiles)
+/// The kind picker for New mask: below or above `response`, or left of
+/// `list_edge` when the button sits in a list beside the canvas.
+fn show_new_mask_picker(
+    response: &egui::Response,
+    title: &str,
+    list_edge: Option<f32>,
+) -> Option<MaskKind> {
+    let picker = match list_edge {
+        Some(edge) => {
+            moduwu_design::Picker::new(KIND_PICKER_MIN_WIDTH, moduwu_design::PickerPlacement::Left)
+                .left_of(edge)
+        }
+        None => moduwu_design::Picker::new(
+            KIND_PICKER_MIN_WIDTH,
+            moduwu_design::PickerPlacement::BelowOrAbove,
+        ),
+    };
+    picker.title(title).show_menu(response, mask_kind_tiles)
 }
 
 /// Add component as a dashed row `height` points tall, opening the kind

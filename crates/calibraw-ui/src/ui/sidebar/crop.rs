@@ -28,21 +28,13 @@ impl Sidebar {
         Self::edit_aspect_ratio(app, |ratio, crop_is_portrait| match layout {
             ScreenLayout::Horizontal => {
                 Self::show_aspect_tiles(ui, ratio, crop_is_portrait);
+                Self::show_custom_aspect_choice(ui, ratio, crop_is_portrait);
                 Self::show_aspect_orientation(ui, ratio);
                 Self::show_custom_aspect_terms(ui, ratio);
             }
             ScreenLayout::Vertical => {
                 Self::show_aspect_row(ui, ratio, crop_is_portrait);
-                if moduwu_design::segmented_button(
-                    ui,
-                    tr("Custom"),
-                    AspectChoice::of(*ratio) == AspectChoice::Custom,
-                    ui.available_width(),
-                )
-                .clicked()
-                {
-                    *ratio = AspectChoice::Custom.pick(*ratio, crop_is_portrait);
-                }
+                Self::show_custom_aspect_choice(ui, ratio, crop_is_portrait);
                 Self::show_aspect_orientation(ui, ratio);
                 Self::show_custom_aspect_terms(ui, ratio);
             }
@@ -202,9 +194,11 @@ impl Sidebar {
             .into_iter()
             .zip(&mut perspective)
         {
+            // Degrees, with one decimal like Angle.
             perspective_changed |= AdjustmentSlider::new(label, value, range.clone())
                 .decimals(1)
                 .step(0.1)
+                .suffix("°")
                 .show(ui);
         }
         if perspective_changed {
@@ -235,6 +229,7 @@ impl Sidebar {
             AdjustmentSlider::new(label, value, skew_range.clone())
                 .decimals(1)
                 .step(0.1)
+                .suffix("°")
                 .show(ui);
         }
         ui.add_space(padding);
@@ -280,8 +275,9 @@ impl Sidebar {
         true
     }
 
-    /// The ratio tiles, three to a row, each row followed by its gap.
-    /// `crop_is_portrait` orients a ratio picked while none is fixed.
+    /// The six common ratio tiles, three to a row, each row followed by its
+    /// gap; Custom follows as a row of its own. `crop_is_portrait` orients a
+    /// ratio picked while none is fixed.
     fn show_aspect_tiles(ui: &mut Ui, ratio: &mut CropAspectRatio, crop_is_portrait: bool) {
         const PER_ROW: usize = 3;
         const GAP: f32 = 6.0;
@@ -292,7 +288,7 @@ impl Sidebar {
         } else {
             54.0
         };
-        for row in AspectChoice::ALL.chunks(PER_ROW) {
+        for row in AspectChoice::COMMON.chunks(PER_ROW) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
                 for &choice in row {
@@ -309,7 +305,7 @@ impl Sidebar {
     /// follows below it.
     fn show_aspect_row(ui: &mut Ui, ratio: &mut CropAspectRatio, crop_is_portrait: bool) {
         const GAP: f32 = 4.0;
-        let choices = &AspectChoice::ALL[..6];
+        let choices = &AspectChoice::COMMON;
         let width = ((ui.available_width() - GAP * (choices.len() as f32 - 1.0))
             / choices.len() as f32)
             .max(1.0);
@@ -322,6 +318,36 @@ impl Sidebar {
             }
         });
         ui.add_space(GAP);
+    }
+
+    /// Custom, a full-width row below the common ratios rather than a tile
+    /// alone on a row of its own.
+    fn show_custom_aspect_choice(
+        ui: &mut Ui,
+        ratio: &mut CropAspectRatio,
+        crop_is_portrait: bool,
+    ) {
+        let selected = AspectChoice::of(*ratio) == AspectChoice::Custom;
+        let width = ui.available_width();
+        let response = moduwu_design::labelled_icon_button(
+            ui,
+            toggle_kind(selected),
+            None,
+            AspectChoice::Custom.label(),
+            Some(width),
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                ui.is_enabled(),
+                selected,
+                AspectChoice::Custom.label(),
+            )
+        });
+        if response.clicked() {
+            *ratio = AspectChoice::Custom.pick(*ratio, crop_is_portrait);
+        }
+        ui.add_space(6.0);
     }
 
     /// The orientation of a non-square ratio.
@@ -392,14 +418,14 @@ enum AspectChoice {
 }
 
 impl AspectChoice {
-    const ALL: [Self; 7] = [
+    /// Every choice but Custom, which shows as a row of its own.
+    const COMMON: [Self; 6] = [
         Self::Free,
         Self::Original,
         Self::Square,
         Self::FourThree,
         Self::ThreeTwo,
         Self::SixteenNine,
-        Self::Custom,
     ];
 
     /// The chip's text. Ratios are numbers and stay as they are.

@@ -1,7 +1,7 @@
 //! The picker for the settings an edit transfer moves: one chip per Edit card
 //! and one per additional category. Shared by the preset editor and the
 //! "Choose adjustments to copy" dialog.
-use crate::i18n::{tr, tr_fmt};
+use crate::i18n::tr;
 use crate::pipeline::{AdjustmentGroup, AdjustmentGroupSet};
 use crate::sidecar::{EditSelection, EditState};
 use eframe::egui::{self, Ui};
@@ -60,27 +60,24 @@ pub(crate) fn show_selection_controls(
         .into_iter()
         .filter(|included| *included)
         .count();
-    ui.add_space(moduwu_design::SPACE_XS);
-    ui.add(
-        egui::Label::new(
-            egui::RichText::new(if selected_count == 0 {
-                match purpose {
+    // Only an empty selection is explained: it is why the dialog cannot
+    // finish. The checked rows show what is selected.
+    if selected_count == 0 {
+        ui.add_space(moduwu_design::SPACE_XS);
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(match purpose {
                     SelectionPurpose::Preset => {
                         tr("Choose at least one setting to save this preset.")
                     }
                     SelectionPurpose::Copy => tr("Choose at least one setting to copy."),
-                }
-                .to_owned()
-            } else if selected_count == 1 {
-                tr_fmt("{count} setting selected", &[("count", &selected_count)])
-            } else {
-                tr_fmt("{count} settings selected", &[("count", &selected_count)])
-            })
-            .small()
-            .weak(),
-        )
-        .wrap(),
-    );
+                })
+                .small()
+                .weak(),
+            )
+            .wrap(),
+        );
+    }
 
     let has_photo_specific_masks = edits
         .masks

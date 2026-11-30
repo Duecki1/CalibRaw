@@ -144,9 +144,12 @@ impl CalibRawApp {
         if !model_download_needed && !runtime_download_needed {
             return;
         }
-        egui::CollapsingHeader::new(tr("Model, runtime and privacy details"))
-            .id_salt(id)
-            .show(ui, |ui| {
+        moduwu_design::disclosure(
+            ui,
+            id,
+            tr("Model, runtime and privacy details"),
+            false,
+            |ui| {
                 if model_download_needed {
                     model_details(ui);
                 }

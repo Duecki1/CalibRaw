@@ -32,7 +32,7 @@ impl Sidebar {
         Self::show_ai_update_card(ui, app, frame);
 
         let sheet =
-            crate::ui::layout::DevelopArrangement::of(app.caps(), ui.ctx().content_rect().size())
+            crate::ui::layout::DevelopArrangement::current(app.caps(), ui.ctx())
                 == crate::ui::layout::DevelopArrangement::Overlay;
         if app.masks.stack.masks.is_empty() {
             // The photo strip can be obscured by the keyboard or a short window.
@@ -133,56 +133,55 @@ impl Sidebar {
         let mut drag = StripDrag::load(ui.ctx(), Self::portrait_component_drag_id());
         let mut requests = MaskStripRequests::default();
         let card = MaskCardMetrics::of(ui.ctx(), false);
-        mask_card(ui, true, |ui| {
-            let (_, eye_clicked) = mask_card_header(
-                ui,
-                &mask.name,
-                true,
-                mask.enabled,
-                card.header(false),
-                |painter, rect| {
-                    Self::paint_mask_cover_thumbnail(
-                        painter,
-                        rect,
-                        input.photo,
-                        input.group_textures.get(index),
-                        mask.enabled,
-                        input.tint,
-                    );
-                },
-                |ui| {
-                    Self::mask_group_context_menu(
-                        ui,
-                        mask,
-                        input.can_add_group(),
-                        index,
-                        &mut requests,
-                    );
-                },
-            );
-            if eye_clicked {
-                requests.edits.push(MaskStripEdit::SetGroupEnabled {
-                    mask_index: index,
-                    enabled: !mask.enabled,
-                });
-            }
-            Self::show_submask_cards(
-                ui,
-                &input,
-                index,
-                card.row,
-                pointer,
-                &mut drag,
-                &mut requests,
-            );
-            ui.add_space(4.0);
-            requests.add_component = kind_picker::add_component(
-                ui,
-                mask.components.len() < MAX_MASK_COMPONENTS,
-                card.row + 2.0,
-            );
-            ui.add_space(f32::from(CARD_INSET));
+        // The strip above already shows the mask, so the sheet starts with
+        // its components: the header row holds the mask's menu and eye, and
+        // its name only where the tabs show no labels.
+        let eye_clicked = Self::section_header(ui, |ui, titled| {
+            let title = if titled { mask.name.as_str() } else { "" };
+            let mut eye_clicked = false;
+            let row = moduwu_design::section_header_row(ui, title, false, |ui| {
+                let edge = moduwu_design::Metrics::of(ui.ctx()).toolbar_icon_edge;
+                let eye = super::list::eye_button(ui, &mask.name, mask.enabled, edge);
+                eye_clicked = eye.clicked();
+                let menu = moduwu_design::section_menu_button(
+                    ui,
+                    moduwu_design::Icon::More,
+                    tr("More actions"),
+                    |ui| {
+                        Self::mask_group_context_menu(
+                            ui,
+                            mask,
+                            input.can_add_group(),
+                            index,
+                            &mut requests,
+                        );
+                    },
+                );
+                vec![eye.rect, menu.rect]
+            });
+            (eye_clicked, row.background_clicked)
         });
+        if eye_clicked {
+            requests.edits.push(MaskStripEdit::SetGroupEnabled {
+                mask_index: index,
+                enabled: !mask.enabled,
+            });
+        }
+        Self::show_submask_cards(
+            ui,
+            &input,
+            index,
+            card.row,
+            pointer,
+            &mut drag,
+            &mut requests,
+        );
+        ui.add_space(4.0);
+        requests.add_component = kind_picker::add_component(
+            ui,
+            mask.components.len() < MAX_MASK_COMPONENTS,
+            card.row + 2.0,
+        );
         if let Some(state) = &mut drag.state {
             if let Some(target) = ui
                 .ctx()
@@ -295,7 +294,7 @@ impl Sidebar {
                 continue;
             }
             ui.push_id(("mask-group-row", index), |ui| {
-                let MaskListStyle::Rows { docked } = style else {
+                if style != MaskListStyle::Rows {
                     Self::show_mask_group_card(
                         ui,
                         input,
@@ -307,9 +306,9 @@ impl Sidebar {
                         requests,
                     );
                     return;
-                };
-                // The floating list packs its cards tighter than the column.
-                let card = MaskCardMetrics::of(ui.ctx(), !docked);
+                }
+                // The floating list and the column share one card design.
+                let card = MaskCardMetrics::of(ui.ctx(), true);
                 let open = dragged_group.is_none() && input.selected_mask == Some(index);
                 mask_card(ui, open, |ui| {
                     Self::show_mask_group_card(
@@ -317,7 +316,7 @@ impl Sidebar {
                         input,
                         index,
                         style,
-                        card.header(open && !docked),
+                        card.header(open),
                         pointer,
                         drag,
                         requests,
@@ -393,7 +392,7 @@ impl Sidebar {
         let selected = input.selected_mask == Some(index);
         let thumbnail = input.group_textures.get(index);
         let can_add_group = input.can_add_group();
-        let response = if matches!(style, MaskListStyle::Rows { .. }) {
+        let response = if style == MaskListStyle::Rows {
             let (selection, eye_clicked) = mask_card_header(
                 ui,
                 &mask.name,

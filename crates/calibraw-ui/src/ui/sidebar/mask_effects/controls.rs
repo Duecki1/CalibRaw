@@ -20,13 +20,11 @@ pub(super) fn effect_details_with_help(
     body: impl FnOnce(&mut Ui) -> bool,
 ) -> bool {
     ui.add_space(moduwu_design::SPACE_XS);
-    let section = egui::CollapsingHeader::new(label)
-        .default_open(false)
-        .show_unindented(ui, body);
+    let section = moduwu_design::disclosure(ui, label, label, false, body);
     if let Some(help) = help {
-        section.header_response.on_hover_text(help);
+        section.header.on_hover_text(help);
     }
-    section.body_returned.unwrap_or(false)
+    section.body.unwrap_or(false)
 }
 
 /// A random-pattern seed: a Shuffle button and the exact number, so a look

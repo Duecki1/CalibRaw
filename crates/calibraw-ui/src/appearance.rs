@@ -155,3 +155,60 @@ impl PreviewBackdrop {
         }
     }
 }
+
+/// The interface size: a percentage applied on top of the system's display
+/// scale as egui's zoom factor, so text stays sharp. Persisted as the number
+/// (`ui_scale`). Each platform offers its own steps ([`Self::steps`]); a
+/// stored value outside them is moved to the nearest one when settings are
+/// read ([`Self::nearest`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct UiScale(u16);
+
+impl UiScale {
+    pub(crate) const DEFAULT: Self = Self(100);
+    const DESKTOP_STEPS: [Self; 6] = [
+        Self(80),
+        Self(90),
+        Self::DEFAULT,
+        Self(110),
+        Self(125),
+        Self(150),
+    ];
+    /// Narrower than desktop: above 120 % a 360 dp phone falls below the
+    /// width the Portrait layout is designed for.
+    const TOUCH_STEPS: [Self; 5] = [Self(85), Self(90), Self::DEFAULT, Self(110), Self(120)];
+
+    /// The sizes offered on a device with `caps`, smallest first.
+    pub(crate) const fn steps(caps: PlatformCaps) -> &'static [Self] {
+        if caps.is_mobile() {
+            &Self::TOUCH_STEPS
+        } else {
+            &Self::DESKTOP_STEPS
+        }
+    }
+
+    /// The step of `caps` closest to this size; ties go to the smaller one.
+    pub(crate) fn nearest(self, caps: PlatformCaps) -> Self {
+        Self::steps(caps)
+            .iter()
+            .copied()
+            .min_by_key(|step| step.0.abs_diff(self.0))
+            .unwrap_or(Self::DEFAULT)
+    }
+
+    /// The egui zoom factor: 1.0 at 100 %.
+    pub(crate) fn zoom_factor(self) -> f32 {
+        f32::from(self.0) / 100.0
+    }
+
+    pub(crate) fn label(self) -> String {
+        crate::i18n::tr_fmt("{percent}%", &[("percent", &self.0)])
+    }
+}
+
+impl Default for UiScale {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}

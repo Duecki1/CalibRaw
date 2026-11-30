@@ -47,7 +47,9 @@ pub(super) fn watermark_card(ui: &mut Ui, view: WatermarkView) -> Option<Waterma
             if let Some(chosen) = anchor_grid(ui, anchor) {
                 anchor = chosen;
             }
-            AdjustmentSlider::new(tr("Size (%)"), &mut size, WatermarkPlacement::SIZE_RANGE)
+            AdjustmentSlider::new(tr("Size"), &mut size, WatermarkPlacement::SIZE_RANGE)
+                .id_salt("Size (%)")
+                .suffix(" %")
                 .decimals(0)
                 .step(1.0)
                 .reset_to(WatermarkPlacement::DEFAULT_SIZE)
@@ -55,10 +57,12 @@ pub(super) fn watermark_card(ui: &mut Ui, view: WatermarkView) -> Option<Waterma
             // A centered watermark keeps no distance from the edges.
             if anchor != WatermarkAnchor::Center {
                 AdjustmentSlider::new(
-                    tr("Margin (%)"),
+                    tr("Margin"),
                     &mut margin,
                     WatermarkPlacement::MARGIN_RANGE,
                 )
+                .id_salt("Margin (%)")
+                .suffix(" %")
                 .decimals(1)
                 .step(0.5)
                 .reset_to(WatermarkPlacement::DEFAULT_MARGIN)
@@ -70,7 +74,9 @@ pub(super) fn watermark_card(ui: &mut Ui, view: WatermarkView) -> Option<Waterma
             }
 
             let mut opacity = view.opacity.percent();
-            AdjustmentSlider::new(tr("Opacity (%)"), &mut opacity, WatermarkOpacity::RANGE)
+            AdjustmentSlider::new(tr("Opacity"), &mut opacity, WatermarkOpacity::RANGE)
+                .id_salt("Opacity (%)")
+                .suffix(" %")
                 .decimals(0)
                 .step(1.0)
                 .reset_to(WatermarkOpacity::DEFAULT)

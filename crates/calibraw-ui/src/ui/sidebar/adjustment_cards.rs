@@ -63,6 +63,14 @@ impl CardState {
     fn offers_reset(self) -> bool {
         self.edited.unwrap_or(true)
     }
+
+    /// Whether the header shows the switch: while the section is `open`,
+    /// and on a folded section only when switching it would change the
+    /// photo (it has edits, or is off), so untouched folded sections show
+    /// just their title.
+    fn shows_switch(self, open: bool) -> bool {
+        open || self.offers_reset() || !self.on
+    }
 }
 
 /// A photo-wide card: its switch and what its reset sets. One description
@@ -171,18 +179,22 @@ pub(super) fn card_switch(ui: &mut Ui, on: bool, title: &str) -> egui::Response 
 }
 
 impl Sidebar {
-    /// The header row of the card keyed `title`, showing `name`: its title,
-    /// the edit dot and its controls. Returns the action asked for and
-    /// whether the row was clicked outside its controls.
+    /// The header row of the card keyed `title`, showing `name`: while
+    /// `titled` its title and the edit dot, then its controls, given whether
+    /// the card is `open`. Returns the action asked for and whether the row
+    /// was clicked outside its controls.
     fn card_header_row(
         ui: &mut Ui,
         title: &'static str,
         name: &'static str,
+        titled: bool,
+        open: bool,
         state: CardState,
     ) -> (CardAction, bool) {
         let mut action = CardAction::None;
-        let row = moduwu_design::section_header_row(ui, name, state.edited(), |ui| {
-            let card_actions = Self::card_actions(ui, name, state);
+        let shown = if titled { name } else { "" };
+        let row = moduwu_design::section_header_row(ui, shown, titled && state.edited(), |ui| {
+            let card_actions = Self::card_actions(ui, name, open, state);
             action = card_actions.action;
             card_actions.button_rects().to_vec()
         });
@@ -196,10 +208,22 @@ impl Sidebar {
         (action, row.background_clicked)
     }
 
-    /// The header buttons of the card named `name`, right to left: reset
-    /// then the switch.
-    fn card_actions(ui: &mut Ui, name: &'static str, state: CardState) -> CardActionLayout {
+    /// The header buttons of the card named `name`, right to left: the
+    /// switch ([`CardState::shows_switch`] given whether it is `open`), then
+    /// reset while there is something to reset.
+    fn card_actions(
+        ui: &mut Ui,
+        name: &'static str,
+        open: bool,
+        state: CardState,
+    ) -> CardActionLayout {
         let mut action = CardAction::None;
+        let switch = state
+            .shows_switch(open)
+            .then(|| card_switch(ui, state.on, name));
+        if switch.as_ref().is_some_and(egui::Response::clicked) {
+            action = CardAction::Toggle;
+        }
         let reset = moduwu_design::section_reset_button(
             ui,
             state.offers_reset(),
@@ -209,15 +233,12 @@ impl Sidebar {
         if reset.as_ref().is_some_and(egui::Response::clicked) {
             action = CardAction::Reset;
         }
-        let switch = card_switch(ui, state.on, name);
-        if switch.clicked() {
-            action = CardAction::Toggle;
-        }
         let mut buttons = [egui::Rect::NOTHING; 3];
         let mut button_count = 0;
-        for rect in [Some(switch.rect), reset.map(|reset| reset.rect)]
+        for rect in [switch, reset]
             .into_iter()
             .flatten()
+            .map(|response| response.rect)
         {
             buttons[button_count] = rect;
             button_count += 1;
@@ -330,7 +351,8 @@ impl Sidebar {
                         ui.spacing_mut().indent = moduwu_design::SECTION_DISCLOSURE_WIDTH;
                         header.show_toggle_button(ui, moduwu_design::section_disclosure_icon);
                         ui.spacing_mut().item_spacing.x = spacing;
-                        (action, header_clicked) = Self::card_header_row(ui, title, name, state);
+                        (action, header_clicked) =
+                            Self::card_header_row(ui, title, name, true, header.is_open(), state);
                     });
                     if header_clicked {
                         header.toggle(ui);
@@ -347,8 +369,8 @@ impl Sidebar {
                     }
                     header.show_body_unindented(ui, body);
                 } else {
-                    ui.horizontal(|ui| {
-                        (action, _) = Self::card_header_row(ui, title, name, state);
+                    action = Self::section_header(ui, |ui, titled| {
+                        Self::card_header_row(ui, title, name, titled, true, state)
                     });
                     body(ui);
                 }

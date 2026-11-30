@@ -195,7 +195,7 @@ fn adjustment_actions_menu(
     if menu_row(
         ui,
         enabled && single.is_some(),
-        MenuItem::new(tr("Choose edits to copy…")).icon(bold::LIST_CHECKS),
+        MenuItem::new(tr("Copy some edits…")).icon(bold::LIST_CHECKS),
     )
     .clicked()
     {
@@ -859,6 +859,9 @@ pub(super) fn show_library_selection_action_bar(
     let compact = !moduwu_design::ResponsiveWidth::from_width(bounds.width()).is_wide();
     let count = selected.len();
     let caps = app.caps();
+    // A phone keeps the count, Select all, Share, ⋯ and ✕; rating, flag and
+    // the other actions wait in ⋯, which holds them all.
+    let phone = caps.is_mobile() && compact;
     let actions = BarAction::available(count, caps);
     let action_enabled = library_actions_enabled(app) && count > 0;
     let can_paste_adjustments = app.library.has_copied_adjustments();
@@ -893,21 +896,31 @@ pub(super) fn show_library_selection_action_bar(
                     } else {
                         tr_fmt("{count} selected", &[("count", &count)])
                     };
-                    // The count, Select all, rating, ✕ and the separators
-                    // always show; the actions share what is left.
+                    // The count, Select all, rating (not on a phone), ✕ and
+                    // the separators always show; the actions share what is
+                    // left.
+                    let review = if phone {
+                        0.0
+                    } else {
+                        super::review::COMPACT_REVIEW_EDITOR_WIDTH + spacing + separator
+                    };
                     let fixed = text_width(ui, count_label.clone(), egui::TextStyle::Body, 0.0)
                         + spacing
                         + icon
-                        + super::review::COMPACT_REVIEW_EDITOR_WIDTH
-                        + spacing
-                        + 2.0 * separator
+                        + review
+                        + separator
                         + icon;
+                    let shown = if phone {
+                        &actions[..actions.len().min(1)]
+                    } else {
+                        &actions[..]
+                    };
                     let room =
                         bounds.width() - 2.0 * (BAR_OUTER_MARGIN + inner_margin + 1.0) - fixed;
-                    let layout = selection_bar_layout(ui, &actions, room);
+                    let layout = selection_bar_layout(ui, shown, room);
                     let inline = match layout {
-                        BarLayout::Labeled => &actions[..],
-                        BarLayout::Icons { inline } => &actions[..inline],
+                        BarLayout::Labeled => shown,
+                        BarLayout::Icons { inline } => &shown[..inline],
                     };
                     let labeled = layout == BarLayout::Labeled;
 
@@ -924,18 +937,21 @@ pub(super) fn show_library_selection_action_bar(
                             tr("Select all"),
                         )
                         .clicked();
-                        ui.add(egui::Separator::default().spacing(BAR_SEPARATOR_SPACING));
-                        let review = ui
-                            .add_enabled_ui(action_enabled, |ui| {
-                                super::review::compact_review_editor(
-                                    ui,
-                                    "library-selection-review",
-                                    shared_review(&selected),
-                                )
-                            })
-                            .inner;
-                        if let Some(change) = review {
-                            *library_action = Some(LibraryAction::Review(selected.clone(), change));
+                        if !phone {
+                            ui.add(egui::Separator::default().spacing(BAR_SEPARATOR_SPACING));
+                            let review = ui
+                                .add_enabled_ui(action_enabled, |ui| {
+                                    super::review::compact_review_editor(
+                                        ui,
+                                        "library-selection-review",
+                                        shared_review(&selected),
+                                    )
+                                })
+                                .inner;
+                            if let Some(change) = review {
+                                *library_action =
+                                    Some(LibraryAction::Review(selected.clone(), change));
+                            }
                         }
                         for bar_action in inline {
                             let enabled =

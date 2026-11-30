@@ -232,6 +232,17 @@ impl Sidebar {
                 }
             }
             SidebarTab::Export => {
+                // Media-library platforms show Replay beside Export.
+                if app.caps().has_folders()
+                    && item(
+                        ui,
+                        app.can_export(),
+                        moduwu_design::Icon::Film.into(),
+                        tr("Create Edit Replay…"),
+                    )
+                {
+                    app.create_edit_replay(frame);
+                }
                 crate::ui::library::show_current_photo_adjustment_actions(ui, app, frame);
             }
             SidebarTab::Info => {}

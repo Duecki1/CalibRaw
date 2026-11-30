@@ -29,16 +29,35 @@ impl DevelopArrangement {
     pub(crate) const TABLET_MIN_SHORT_SIDE: f32 = 600.0;
 
     /// The arrangement for the app's `screen` area in points
-    /// (`Context::content_rect`). It includes the system bars, which
-    /// Android's smallest width does not subtract either.
-    pub(crate) fn of(caps: PlatformCaps, screen: Vec2) -> Self {
+    /// (`Context::content_rect`) at the interface `zoom` factor. It includes
+    /// the system bars, which Android's smallest width does not subtract
+    /// either. The device class comes from the unscaled size
+    /// ([`Self::roomy`]), so a tablet with a larger interface stays a tablet;
+    /// the fit comes from the scaled one.
+    pub(crate) fn of(caps: PlatformCaps, screen: Vec2, zoom: f32) -> Self {
         let landscape = ScreenLayout::from_size(screen) == ScreenLayout::Horizontal;
-        let roomy = caps.is_desktop() || screen.min_elem() >= Self::TABLET_MIN_SHORT_SIDE;
-        if landscape && roomy {
+        if landscape && Self::roomy(caps, screen, zoom) {
             Self::Docked
         } else {
             Self::Overlay
         }
+    }
+
+    /// The arrangement for the frame `ctx` is drawing.
+    pub(crate) fn current(caps: PlatformCaps, ctx: &egui::Context) -> Self {
+        Self::of(caps, ctx.content_rect().size(), ctx.zoom_factor())
+    }
+
+    /// Whether the device can show the docked arrangement in some
+    /// orientation: desktops and tablets, not phones.
+    pub(crate) fn can_dock(caps: PlatformCaps, ctx: &egui::Context) -> bool {
+        Self::roomy(caps, ctx.content_rect().size(), ctx.zoom_factor())
+    }
+
+    /// A desktop, or a touch screen whose unscaled shortest side reaches
+    /// [`Self::TABLET_MIN_SHORT_SIDE`].
+    fn roomy(caps: PlatformCaps, screen: Vec2, zoom: f32) -> bool {
+        caps.is_desktop() || screen.min_elem() * zoom >= Self::TABLET_MIN_SHORT_SIDE
     }
 }
 
