@@ -105,7 +105,7 @@ fn export_format_card(
     settings: &mut crate::pipeline::ExportSettings,
 ) -> bool {
     let previous_format = *format;
-    moduwu_design::section_card(ui, tr("Format"), |ui| {
+    moduwu_design::section_card(ui, tr("File"), |ui| {
         ui.horizontal(|ui| {
             let spacing = ui.spacing().item_spacing.x;
             let format_width = ((ui.available_width() - spacing * 3.0) / 4.0).max(1.0);
@@ -131,39 +131,7 @@ fn export_format_card(
         moduwu_design::section_separator(ui);
 
         if *format == ExportFormat::Jpeg {
-            let default_quality = crate::pipeline::ExportSettings::default().jpeg_quality;
-            AdjustmentSlider::new(tr("JPEG quality"), &mut settings.jpeg_quality, 1..=100)
-                .reset_to(default_quality)
-                .show(ui);
-            ui.horizontal(|ui| {
-                let spacing = ui.spacing().item_spacing.x;
-                let choice_width = ((ui.available_width() - spacing * 2.0) / 3.0).max(1.0);
-                let default_help = tr_fmt(
-                    "Restore the default JPEG quality: {quality}.",
-                    &[("quality", &default_quality)],
-                );
-                for (quality, label, help) in [
-                    (80, tr("Small"), tr("Quality 80: smaller files.")),
-                    (default_quality, tr("Default"), default_help.as_str()),
-                    (
-                        100,
-                        tr("Max"),
-                        tr("Quality 100: maximum JPEG quality, with larger files."),
-                    ),
-                ] {
-                    if moduwu_design::segmented_button(
-                        ui,
-                        label,
-                        settings.jpeg_quality == quality,
-                        choice_width,
-                    )
-                    .on_hover_text(help)
-                    .clicked()
-                    {
-                        settings.jpeg_quality = quality;
-                    }
-                }
-            });
+            jpeg_quality(ui, &mut settings.jpeg_quality);
         } else {
             moduwu_design::form_combo_with_help(
                 ui,
@@ -194,6 +162,90 @@ fn export_format_card(
         export_color_space_row(ui, *format, settings);
     });
     *format != previous_format
+}
+
+/// Preset values keep their original numbers. Choosing Custom reveals the
+/// exact value without changing it until the user actually edits it.
+fn jpeg_quality(ui: &mut Ui, quality: &mut u8) {
+    let default = crate::pipeline::ExportSettings::default().jpeg_quality;
+    let choices = [
+        (Some(80), tr("Small")),
+        (Some(default), tr("Default")),
+        (Some(100), tr("Max")),
+        (None, tr("Custom")),
+    ];
+    let custom = ui.make_persistent_id("jpeg-quality-custom");
+    let editing = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(custom))
+        .unwrap_or(false);
+    let mut selected = (!editing && [80, default, 100].contains(quality)).then_some(*quality);
+    let current = selected;
+    let width = ui.available_width();
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let fits = ui.fonts_mut(|fonts| {
+        choices.iter().all(|(_, label)| {
+            fonts
+                .layout_no_wrap((*label).to_owned(), font.clone(), egui::Color32::WHITE)
+                .size()
+                .x
+                + 12.0
+                <= width / choices.len() as f32
+        })
+    });
+    if fits {
+        moduwu_design::segmented_control(ui, &mut selected, &choices, width);
+    } else {
+        let label = choices
+            .iter()
+            .find(|(choice, _)| *choice == selected)
+            .map_or(tr("Custom"), |(_, label)| *label);
+        moduwu_design::form_combo(
+            ui,
+            tr("JPEG quality"),
+            "jpeg-quality-choice",
+            label,
+            EXPORT_FIELD_WIDTH,
+            |ui| {
+                for (choice, label) in choices {
+                    ui.selectable_value(&mut selected, choice, label);
+                }
+            },
+        );
+    }
+    if selected != current {
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(custom, selected.is_none()));
+        if let Some(preset) = selected {
+            *quality = preset;
+        }
+    }
+    if selected.is_none() {
+        AdjustmentSlider::new(tr("JPEG quality"), quality, 1..=100)
+            .reset_to(default)
+            .show(ui);
+    }
+}
+
+/// An export section starts folded so file format, quality and the pinned
+/// output action fit together on small screens.
+pub(super) fn export_section(
+    ui: &mut Ui,
+    id: &'static str,
+    title: &str,
+    help: Option<&str>,
+    contents: impl FnOnce(&mut Ui),
+) {
+    moduwu_design::flat_section(ui, |ui| {
+        ui.spacing_mut().interact_size.y =
+            moduwu_design::section_header_height(moduwu_design::Metrics::of(ui.ctx()));
+        let response = egui::CollapsingHeader::new(title)
+            .id_salt(id)
+            .show(ui, contents);
+        if let Some(help) = help {
+            response.header_response.on_hover_text(help);
+        }
+    });
 }
 
 /// The colour space of 8- and 16-bit output, where the format can write
@@ -232,10 +284,11 @@ fn export_color_space_row(
 }
 
 fn export_size_and_metadata_cards(ui: &mut Ui, settings: &mut crate::pipeline::ExportSettings) {
-    moduwu_design::section_card_with_help(
+    export_section(
         ui,
+        "export-resize",
         tr("Resize"),
-        tr("Choose how the exported image is sized. Original uses the full dimensions after cropping and transforms; edge and dimension modes preserve the aspect ratio."),
+        Some(tr("Choose how the exported image is sized. Original uses the full dimensions after cropping and transforms; edge and dimension modes preserve the aspect ratio.")),
         |ui| {
             moduwu_design::form_combo(
                 ui,
@@ -292,7 +345,7 @@ fn export_size_and_metadata_cards(ui: &mut Ui, settings: &mut crate::pipeline::E
         },
     );
 
-    moduwu_design::section_card(ui, tr("Metadata"), |ui| {
+    export_section(ui, "export-metadata", tr("Metadata"), None, |ui| {
         moduwu_design::toggle_with_help(
             ui,
             &mut settings.keep_metadata,

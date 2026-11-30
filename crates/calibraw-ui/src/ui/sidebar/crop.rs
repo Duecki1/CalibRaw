@@ -2,6 +2,7 @@ use super::*;
 use crate::app::{AutoGeometry, CropTool};
 use crate::i18n::tr;
 use crate::pipeline::{CropAspectRatio, GeometryTransform, PerspectiveCorrection};
+use egui_phosphor::regular;
 
 impl Sidebar {
     pub(super) fn reset_crop(app: &mut CalibRawApp) {
@@ -33,21 +34,28 @@ impl Sidebar {
                 });
             }
             ScreenLayout::Vertical => {
-                if matches!(
-                    app.develop.geometry.aspect_ratio,
-                    CropAspectRatio::Custom { .. }
-                ) {
-                    moduwu_design::section_card(ui, tr("Aspect ratio"), |ui| {
-                        Self::edit_aspect_ratio(app, |ratio, _| {
-                            Self::show_custom_aspect_terms(ui, ratio);
-                        });
+                moduwu_design::section_card(ui, tr("Aspect ratio"), |ui| {
+                    Self::edit_aspect_ratio(app, |ratio, crop_is_portrait| {
+                        if moduwu_design::segmented_button(
+                            ui,
+                            tr("Custom"),
+                            AspectChoice::of(*ratio) == AspectChoice::Custom,
+                            ui.available_width(),
+                        )
+                        .clicked()
+                        {
+                            *ratio = AspectChoice::Custom.pick(*ratio, crop_is_portrait);
+                        }
+                        Self::show_aspect_orientation(ui, ratio);
+                        Self::show_custom_aspect_terms(ui, ratio);
                     });
-                }
+                });
             }
         }
         moduwu_design::section_card(ui, tr("Rotate & flip"), |ui| {
             let size = moduwu_design::toolbar_icon_size();
             ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Rotate"));
                 if moduwu_design::ghost_icon_button(
                     ui,
                     egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
@@ -68,6 +76,8 @@ impl Sidebar {
                 {
                     app.develop.geometry.rotate_quarter_turn(true);
                 }
+                ui.separator();
+                ui.label(tr("Flip"));
                 if moduwu_design::ghost_icon_toggle_button(
                     ui,
                     egui_phosphor::regular::FLIP_HORIZONTAL,
@@ -90,21 +100,19 @@ impl Sidebar {
                 {
                     app.develop.geometry.flip_vertical = !app.develop.geometry.flip_vertical;
                 }
-                ui.separator();
+            });
+        });
+        moduwu_design::section_card(ui, tr("Straighten"), |ui| {
+            ui.horizontal_wrapped(|ui| {
                 let straightening = app.develop_ui.crop_tool == CropTool::Straighten;
                 let straighten_tooltip = if straightening {
                     tr("Cancel straighten line")
                 } else {
                     tr("Draw straighten line: drag along a horizon or vertical edge in the preview to level it")
                 };
-                if moduwu_design::ghost_icon_toggle_button(
-                    ui,
-                    egui_phosphor::regular::RULER,
-                    straightening,
-                    size,
-                    straighten_tooltip,
-                )
-                .clicked()
+                let label = format!("{}  {}", regular::RULER, tr("Draw line"));
+                if moduwu_design::toggle_button(ui, label, straightening)
+                    .on_hover_text(straighten_tooltip).clicked()
                 {
                     app.develop_ui.set_crop_tool(if straightening {
                         CropTool::Crop
@@ -114,12 +122,8 @@ impl Sidebar {
                 }
                 if ui
                     .add_enabled_ui(app.auto_geometry_available(), |ui| {
-                        moduwu_design::ghost_icon_button(
-                            ui,
-                            egui_phosphor::regular::MAGIC_WAND,
-                            size,
-                            tr("Auto straighten: level the image using its horizon and vertical edges"),
-                        )
+                        moduwu_design::secondary_button(ui, format!("{}  {}", regular::MAGIC_WAND, tr("Auto")))
+                            .on_hover_text(tr("Auto straighten: level the image using its horizon and vertical edges"))
                     })
                     .inner
                     .clicked()
@@ -139,16 +143,11 @@ impl Sidebar {
         });
 
         moduwu_design::section_card(ui, tr("Transform"), |ui| {
-            let size = moduwu_design::toolbar_icon_size();
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled_ui(app.auto_geometry_available(), |ui| {
-                        moduwu_design::ghost_icon_button(
-                            ui,
-                            egui_phosphor::regular::MAGIC_WAND,
-                            size,
-                            tr("Auto perspective: make vertical lines parallel and level the image"),
-                        )
+                        moduwu_design::secondary_button(ui, format!("{}  {}", regular::MAGIC_WAND, tr("Auto")))
+                            .on_hover_text(tr("Auto perspective: make vertical lines parallel and level the image"))
                     })
                     .inner
                     .clicked()
@@ -162,14 +161,8 @@ impl Sidebar {
                 } else {
                     tr("Guided perspective: draw up to four lines along edges that should be vertical or horizontal; right-click a line to remove it")
                 };
-                if moduwu_design::ghost_icon_toggle_button(
-                    ui,
-                    egui_phosphor::regular::LINE_SEGMENTS,
-                    guiding,
-                    size,
-                    guides_tooltip,
-                )
-                .clicked()
+                let label = format!("{}  {}", regular::LINE_SEGMENTS, tr("Guided"));
+                if moduwu_design::toggle_button(ui, label, guiding).on_hover_text(guides_tooltip).clicked()
                 {
                     app.develop_ui.set_crop_tool(if guiding {
                         CropTool::Crop
@@ -244,42 +237,19 @@ impl Sidebar {
         }
     }
 
-    /// The portrait context bar's row: the ratio chips, scrolling sideways,
-    /// and the orientation of a non-square ratio pinned at its end.
+    /// The six common ratios stay in one row. Custom and orientation are
+    /// in the crop sheet's aspect section.
     pub(super) fn show_crop_aspect_bar(ui: &mut Ui, app: &mut CalibRawApp) {
         let changed = Self::edit_aspect_ratio(app, |ratio, crop_is_portrait| {
             ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(portrait) = is_portrait(*ratio) {
-                        if moduwu_design::ghost_icon_toggle_button(
-                            ui,
-                            egui_phosphor::regular::DEVICE_ROTATE,
-                            portrait,
-                            moduwu_design::toolbar_icon_size(),
-                            if portrait {
-                                tr("Portrait")
-                            } else {
-                                tr("Landscape")
-                            },
-                        )
-                        .clicked()
-                        {
-                            *ratio = ratio.transposed();
-                        }
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let choices = &AspectChoice::ALL[..6];
+                let width = moduwu_design::tile_width(ui, choices.len());
+                for &choice in choices {
+                    if choice.button(ui, *ratio, width, 48.0).clicked() {
+                        *ratio = choice.pick(*ratio, crop_is_portrait);
                     }
-                    // Fills the rest of the row, chips from its left edge.
-                    egui::ScrollArea::horizontal()
-                        .id_salt("portrait-crop-aspect-chips")
-                        .auto_shrink([false, false])
-                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                        .show(ui, |ui| {
-                            let layout = egui::Layout::left_to_right(egui::Align::Center);
-                            ui.with_layout(layout, |ui| {
-                                ui.spacing_mut().item_spacing.x = moduwu_design::SPACE_SM;
-                                Self::aspect_chip_items(ui, ratio, crop_is_portrait);
-                            });
-                        });
-                });
+                }
             });
         });
         if changed {
@@ -318,8 +288,7 @@ impl Sidebar {
 
     fn aspect_chip_items(ui: &mut Ui, ratio: &mut CropAspectRatio, crop_is_portrait: bool) {
         for choice in AspectChoice::ALL {
-            if moduwu_design::chip(ui, choice.label(), AspectChoice::of(*ratio) == choice).clicked()
-            {
+            if choice.button(ui, *ratio, 56.0, 42.0).clicked() {
                 *ratio = choice.pick(*ratio, crop_is_portrait);
             }
         }
@@ -403,6 +372,59 @@ impl AspectChoice {
             Self::SixteenNine => "16:9",
             Self::Custom => tr("Custom"),
         }
+    }
+
+    fn button(
+        self,
+        ui: &mut Ui,
+        ratio: CropAspectRatio,
+        width: f32,
+        height: f32,
+    ) -> egui::Response {
+        let selected = Self::of(ratio) == self;
+        let label = self.label();
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                ui.is_enabled(),
+                selected,
+                label,
+            )
+        });
+        let visuals = moduwu_design::interaction_visuals(ui, &response, selected);
+        let painter = ui.painter_at(rect);
+        let inner = rect.shrink2(egui::vec2(1.0, 3.0));
+        painter.rect(
+            inner,
+            6.0,
+            visuals.weak_fill,
+            visuals.stroke,
+            egui::StrokeKind::Inside,
+        );
+        let terms = self.pick(ratio, false).terms();
+        let mut text = rect.center();
+        if let Some((w, h)) = terms {
+            let shape = egui::vec2(w as f32, h as f32) * (14.0 / w.max(h) as f32);
+            let outline =
+                egui::Rect::from_center_size(rect.center_top() + egui::vec2(0.0, 14.0), shape);
+            painter.rect_stroke(
+                outline,
+                1.0,
+                egui::Stroke::new(1.0, visuals.foreground),
+                egui::StrokeKind::Inside,
+            );
+            text.y += 8.0;
+        }
+        let galley = egui::WidgetText::from(egui::RichText::new(label).size(11.0)).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            (width - 4.0).max(1.0),
+            egui::TextStyle::Small,
+        );
+        painter.galley(text - galley.size() * 0.5, galley, visuals.foreground);
+        response.on_hover_text(label)
     }
 
     fn of(ratio: CropAspectRatio) -> Self {

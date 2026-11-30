@@ -27,6 +27,10 @@ pub(crate) struct PresetState {
     pub(crate) group_dialog: Option<GroupDialog>,
     pub(crate) pending_group_delete: Option<String>,
     pub(crate) hover: PresetHoverPreview,
+    /// The group's name and its position, for selection after a removal.
+    pub(crate) panel_group: Option<(String, usize)>,
+    /// The last preset successfully applied to this open document.
+    panel_preset: Option<(PathBuf, u64)>,
     /// The preset applied last, whose amount may still change.
     applied: Option<AppliedPreset>,
 }
@@ -337,6 +341,16 @@ impl CalibRawApp {
                 return;
             }
         };
+        match &dialog.mode {
+            GroupDialogMode::Create => self.presets.panel_group = Some((name.clone(), 0)),
+            GroupDialogMode::Rename { group } => {
+                if let Some((selected, _)) = &mut self.presets.panel_group {
+                    if group.to_lowercase() == selected.to_lowercase() {
+                        selected.clone_from(&name);
+                    }
+                }
+            }
+        }
         if let Some(editor) = self.presets.editor.as_mut() {
             let follows = match &dialog.mode {
                 GroupDialogMode::Create => true,
@@ -439,6 +453,18 @@ impl CalibRawApp {
         }
     }
 
+    pub(super) fn clear_preset_row_selection(&mut self) {
+        self.presets.panel_preset = None;
+    }
+
+    pub(crate) fn selected_preset_path(&self) -> Option<&Path> {
+        self.presets
+            .panel_preset
+            .as_ref()
+            .filter(|(_, generation)| *generation == self.persistence.document_generation)
+            .map(|(path, _)| path.as_path())
+    }
+
     /// Applies a preset to the open photo as one undoable edit.
     pub(crate) fn apply_preset_to_current(&mut self, path: &Path, frame: &eframe::Frame) {
         let Some(preset) = self.presets.get(path).cloned() else {
@@ -457,6 +483,10 @@ impl CalibRawApp {
                 frame,
             )
         });
+        if result.is_ok() {
+            self.presets.panel_preset =
+                Some((path.to_owned(), self.persistence.document_generation));
+        }
         self.ui.notice = Some(match result {
             Ok(_) => tr_fmt("Applied preset “{name}”.", &[("name", &preset.name())]),
             Err(error) => error,

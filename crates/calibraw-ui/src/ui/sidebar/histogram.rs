@@ -199,8 +199,19 @@ impl Sidebar {
         if let Some(histogram) = Self::histogram_overlay_rect(ctx) {
             region.min.y = region.min.y.max(histogram.bottom());
         }
+        if let Some(list) = crate::ui::preview::mask_list_rect(ctx) {
+            if list.center().y > region.center().y && list.width() > region.width() * 0.7 {
+                region.max.y = list.top().min(region.max.y).max(region.min.y);
+            } else {
+                region.max.x = list.left().min(region.max.x).max(region.min.x);
+            }
+        }
         if let Some(control) = crate::ui::preview::photo_control(ctx) {
-            region.max.y = region.max.y.min(control.top()).max(region.min.y);
+            if control.center().y < region.center().y {
+                region.min.y = region.min.y.max(control.bottom()).min(region.max.y);
+            } else if crate::ui::preview::mask_list_rect(ctx).is_none() {
+                region.max.y = region.max.y.min(control.top()).max(region.min.y);
+            }
         }
         Some(region)
     }

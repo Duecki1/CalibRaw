@@ -181,3 +181,18 @@ pub(crate) fn apply(ctx: &egui::Context, design: UiDesign, density: UiDensity, c
         .theme()
         .apply_with_metrics(ctx, density.metrics(caps));
 }
+
+impl crate::performance_settings::MaskOverlayTint {
+    pub(crate) fn color(self) -> Option<egui::Color32> {
+        use egui::Color32;
+
+        Some(match self {
+            Self::Auto => return None,
+            Self::Red => Color32::from_rgb(248, 65, 73),
+            Self::Green => Color32::from_rgb(66, 228, 112),
+            Self::Blue => Color32::from_rgb(62, 142, 255),
+            Self::Yellow => Color32::from_rgb(255, 225, 54),
+            Self::White => Color32::WHITE,
+        })
+    }
+}

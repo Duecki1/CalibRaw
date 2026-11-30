@@ -737,12 +737,29 @@ controls from section 7. Keep the existing mask commands, undo, clipboards,
 menu dismissal and tips. Verify swatch changes while coverage is in flight
 and thumbnails during a brush drag in a populated document.
 
+As built: the desktop list floats by default and can dock or collapse.
+The Portrait strip keeps mask selection and reordering on the photo. The
+Mask tab contains the selected mask's component rows and overlay controls.
+Dragging a component from the sheet onto a mask thumbnail moves it to that
+mask. Swatches recolour the most recent whole-mask coverage with its existing
+alpha, including while a raster is in flight. Component inspection and
+handles keep their original colours. The two preferences default to Floating
+and Auto when absent from settings.
+
 ### Part 7: tool panels
 
 Behaviour change: Crop's labelled buttons, Retouch's name and status chip,
 Export's quality choice, the preset rows (outlined rows in Modern and
 Portrait, one list per group in Compact) and the New preset add row. Medium.
 The preset thumbnails follow as their own change.
+
+As built: the six common crop ratios share the Portrait context row;
+Custom and Landscape/Portrait are in the sheet. Retouch uses the existing
+Remove, Clone and Heal commands and shows source placement on the photo.
+Export keeps the write action pinned and the numeric quality in the
+existing export settings. Custom exposes its exact value. Presets shows
+one selected group at a time, including empty groups, and retains group
+management in its menu. The rows are ready for the later thumbnail work.
 
 ### Part 8: Library
 

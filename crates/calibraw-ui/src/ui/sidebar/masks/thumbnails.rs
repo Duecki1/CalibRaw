@@ -47,7 +47,7 @@ impl Sidebar {
                         image_width,
                         image_height,
                     );
-                    Self::gray_thumbnail_image(gray, thumbnail_width, thumbnail_height, edge)
+                    Self::coverage_thumbnail_image(gray, thumbnail_width, thumbnail_height, edge)
                 })
                 .collect();
             Self::update_thumbnail_textures(
@@ -78,7 +78,7 @@ impl Sidebar {
                                 image_width,
                                 image_height,
                             );
-                            Self::gray_thumbnail_image(
+                            Self::coverage_thumbnail_image(
                                 gray,
                                 thumbnail_width,
                                 thumbnail_height,
@@ -114,7 +114,12 @@ impl Sidebar {
         }
     }
 
-    fn gray_thumbnail_image(gray: Vec<u8>, width: u32, height: u32, edge: u32) -> egui::ColorImage {
+    fn coverage_thumbnail_image(
+        gray: Vec<u8>,
+        width: u32,
+        height: u32,
+        edge: u32,
+    ) -> egui::ColorImage {
         let width = width.min(edge) as usize;
         let height = height.min(edge) as usize;
         let edge = edge as usize;
@@ -134,7 +139,13 @@ impl Sidebar {
                 .copy_from_slice(&gray[source_start..source_end]);
         }
 
-        egui::ColorImage::from_gray([edge, edge], &square)
+        egui::ColorImage::new(
+            [edge, edge],
+            square
+                .into_iter()
+                .map(egui::Color32::from_white_alpha)
+                .collect(),
+        )
     }
 
     fn update_thumbnail_textures(
@@ -160,81 +171,92 @@ impl Sidebar {
 
     pub(super) fn mask_thumbnail_card(
         ui: &mut Ui,
+        photo: Option<(egui::TextureId, [u32; 2])>,
         texture: Option<&egui::TextureHandle>,
         label: &str,
         selected: bool,
-        badge: CardBadge,
         enabled: bool,
-        card_size: MaskCardSize,
     ) -> egui::Response {
-        use eframe::egui::{Align2, Color32, FontId, Stroke, StrokeKind};
-
-        let size = card_size.card_size();
-        let image_edge = card_size.image_edge();
-        let thumbnail_sense = if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
-            egui::Sense::click()
-        } else {
-            egui::Sense::click_and_drag()
-        };
-        let (rect, response) = ui.allocate_exact_size(size, thumbnail_sense);
-        let visuals = ui.visuals();
-        let interaction = moduwu_design::interaction_visuals(ui, &response, selected);
-        let fill = match interaction.state {
-            moduwu_design::InteractionVisualState::Selected => {
-                interaction.fill.gamma_multiply(0.18)
-            }
-            moduwu_design::InteractionVisualState::Inactive => visuals.faint_bg_color,
-            _ => interaction.weak_fill,
-        };
-        let stroke = if interaction.state == moduwu_design::InteractionVisualState::Selected {
-            Stroke::new(1.5, interaction.stroke.color)
-        } else {
-            interaction.stroke
-        };
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 6.0, fill);
-        painter.rect_stroke(rect, 6.0, stroke, StrokeKind::Inside);
-
-        let image_rect = egui::Rect::from_min_size(
-            egui::pos2(rect.center().x - image_edge * 0.5, rect.min.y + 5.0),
-            egui::vec2(image_edge, image_edge),
-        );
-        painter.rect_filled(image_rect, 4.0, visuals.extreme_bg_color);
-        painter.rect_stroke(
-            image_rect,
-            4.0,
-            Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color),
-            StrokeKind::Inside,
-        );
-        if let Some(texture) = texture {
-            let tint = if enabled {
-                Color32::WHITE
+        use eframe::egui::{Stroke, StrokeKind};
+        let size = egui::vec2(super::list::THUMBNAIL_TARGET, 58.0);
+        let (rect, response) = ui.allocate_exact_size(size, super::list::mask_selection_sense(ui));
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                ui.is_enabled(),
+                selected,
+                label,
+            )
+        });
+        if ui.is_rect_visible(rect) {
+            let painter = ui.painter();
+            let image = egui::Rect::from_center_size(
+                egui::pos2(rect.center().x, rect.top() + 24.0),
+                egui::Vec2::splat(36.0),
+            );
+            Self::paint_mask_thumbnail(painter, image, photo, texture, enabled);
+            let text = egui::WidgetText::from(egui::RichText::new(label).size(10.0)).into_galley(
+                ui,
+                Some(egui::TextWrapMode::Truncate),
+                rect.width() - 4.0,
+                egui::TextStyle::Small,
+            );
+            let color = if enabled {
+                ui.visuals().text_color()
             } else {
-                Color32::from_white_alpha(80)
+                ui.visuals().weak_text_color()
             };
+            painter.galley(
+                egui::pos2(
+                    rect.center().x - text.size().x * 0.5,
+                    rect.bottom() - text.size().y,
+                ),
+                text,
+                color,
+            );
+            if selected || response.has_focus() {
+                painter.rect_stroke(
+                    image.expand(2.0),
+                    6.0,
+                    Stroke::new(3.0, moduwu_design::selection_outline(ui.visuals())),
+                    StrokeKind::Outside,
+                );
+            }
+        }
+        response.on_hover_text(label)
+    }
+
+    /// Coverage is in source coordinates. Fit the source texture behind it
+    /// using the same aspect-preserving letterbox as the raster.
+    pub(super) fn paint_mask_thumbnail(
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        photo: Option<(egui::TextureId, [u32; 2])>,
+        coverage: Option<&egui::TextureHandle>,
+        enabled: bool,
+    ) {
+        use eframe::egui::{pos2, Color32, Rect};
+        let uv = Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0));
+        painter.rect_filled(rect, 4.0, Color32::from_gray(24));
+        if let Some((photo, [width, height])) = photo {
+            let (width, height) =
+                Self::thumbnail_fit_size(width, height, Self::MASK_THUMBNAIL_EDGE);
+            let size = rect.size() * egui::vec2(width as f32, height as f32)
+                / Self::MASK_THUMBNAIL_EDGE as f32;
             painter.image(
-                texture.id(),
-                image_rect,
-                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                tint,
+                photo,
+                Rect::from_center_size(rect.center(), size),
+                uv,
+                Color32::from_gray(if enabled { 130 } else { 70 }),
             );
         }
-
-        paint_card_badge(&painter, visuals, image_rect, badge, card_size);
-
-        let display_label: String = label.chars().take(card_size.max_label_chars()).collect();
-        let label_center_y = (image_rect.bottom() + rect.bottom()) * 0.5;
-        painter.text(
-            egui::pos2(rect.center().x, label_center_y),
-            Align2::CENTER_CENTER,
-            display_label,
-            FontId::proportional(card_size.label_font_size()),
-            if enabled {
-                visuals.text_color()
-            } else {
-                visuals.weak_text_color()
-            },
-        );
-        response.on_hover_text(label)
+        if let Some(texture) = coverage {
+            painter.image(
+                texture.id(),
+                rect,
+                uv,
+                Color32::from_white_alpha(if enabled { 180 } else { 72 }),
+            );
+        }
     }
 }

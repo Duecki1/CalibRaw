@@ -11,7 +11,7 @@ use egui_phosphor::regular;
 
 pub(super) fn watermark_card(ui: &mut Ui, view: WatermarkView) -> Option<WatermarkAction> {
     let mut action = None;
-    moduwu_design::section_card(ui, tr("Watermark"), |ui| {
+    super::export::export_section(ui, "export-watermark", tr("Watermark"), None, |ui| {
         let mut enabled = view.enabled;
         ui.add_enabled_ui(!view.loading, |ui| {
             if moduwu_design::toggle_row(ui, &mut enabled, tr("Add watermark")).changed() {

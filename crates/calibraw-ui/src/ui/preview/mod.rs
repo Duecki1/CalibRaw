@@ -139,6 +139,31 @@ pub(crate) fn photo_control(ctx: &egui::Context) -> Option<Rect> {
     ctx.data(|data| data.get_temp(photo_control_id()))
 }
 
+fn mask_list_rect_id() -> egui::Id {
+    egui::Id::new("develop-mask-list-rect")
+}
+
+pub(crate) fn remember_mask_list(ctx: &egui::Context, rect: Option<Rect>) {
+    ctx.data_mut(|data| {
+        if let Some(rect) = rect {
+            data.insert_temp(mask_list_rect_id(), rect);
+        } else {
+            data.remove::<Rect>(mask_list_rect_id());
+        }
+    });
+}
+
+pub(crate) fn mask_list_rect(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data(|data| data.get_temp(mask_list_rect_id()))
+}
+
+pub(super) fn photo_control_contains(ctx: &egui::Context, point: Pos2) -> bool {
+    [photo_control(ctx), mask_list_rect(ctx)]
+        .into_iter()
+        .flatten()
+        .any(|rect| rect.contains(point))
+}
+
 /// Where the image sits on screen this frame, shared by the preview tools.
 #[derive(Clone, Copy)]
 pub(super) struct PreviewLayout {

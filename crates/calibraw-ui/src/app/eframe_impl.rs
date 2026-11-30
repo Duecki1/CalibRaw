@@ -357,7 +357,7 @@ impl eframe::App for CalibRawApp {
                 .show(ui, |ui| TopBar::show(ui, self, frame));
         }
 
-        // Docked Develop: the tool rail, sidebar and mask strip sit right of the photo.
+        // Docked Develop: the tool rail, adjustment panel and optional mask column.
         if self.ui.active_tab == AppTab::Develop && !overlay_develop {
             egui::Panel::right(crate::ui::layout::DEVELOP_TOOL_RAIL_ID)
                 .resizable(false)
@@ -402,18 +402,17 @@ impl eframe::App for CalibRawApp {
                             Sidebar::show(ui, self, layout, frame)
                         })
                     });
-
-                if Sidebar::shows_mask_strip(self) {
-                    egui::Panel::right(crate::ui::layout::DEVELOP_MASK_STRIP_ID)
-                        .resizable(false)
-                        .exact_size(Sidebar::HORIZONTAL_MASK_STRIP_WIDTH)
-                        .frame(Sidebar::horizontal_mask_strip_frame(ui))
-                        .show(ui, |ui| {
-                            crate::ui::layout::docked_panel_contents(ui, |ui| {
-                                Sidebar::show_horizontal_mask_strip(ui, self, frame)
-                            })
+            }
+            if let Some(width) = Sidebar::mask_list_docked_width(self, ui) {
+                egui::Panel::right(crate::ui::layout::DEVELOP_MASK_STRIP_ID)
+                    .resizable(false)
+                    .exact_size(width)
+                    .frame(Sidebar::mask_list_frame(ui))
+                    .show(ui, |ui| {
+                        crate::ui::layout::docked_panel_contents(ui, |ui| {
+                            Sidebar::show_desktop_mask_list(ui, self, frame, true);
                         });
-                }
+                    });
             }
         }
 
@@ -478,6 +477,12 @@ impl eframe::App for CalibRawApp {
                 crate::ui::develop_viewport::show(ui, self, frame)
             }
             AppTab::Develop => {
+                let canvas = ui.available_rect_before_wrap();
+                let list = Sidebar::floating_mask_list_rect(self, ui.ctx(), canvas);
+                crate::ui::preview::remember_mask_list(ui.ctx(), list);
+                if let Some(rect) = list {
+                    Sidebar::show_mask_list_on_photo(ui.ctx(), self, frame, rect, false);
+                }
                 if caps.is_desktop() {
                     Develop::show_preview(ui, self, frame);
                 } else {

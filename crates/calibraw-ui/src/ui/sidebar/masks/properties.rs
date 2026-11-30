@@ -587,6 +587,13 @@ impl Sidebar {
         component_index: usize,
         edits: &mut PropertyEdits,
     ) {
+        if component_index > 0 {
+            let mut combine = component.combine;
+            super::kind_picker::combine_choices(ui, &mut combine);
+            if combine != component.combine {
+                edits.push(MaskPropertyAction::SetCombine(combine));
+            }
+        }
         let switches = switches_row(ui, component.name.as_str(), component.invert);
         if matches!(&component.geometry, MaskGeometry::Fullscreen) {
             switches
@@ -596,29 +603,8 @@ impl Sidebar {
         if switches.invert {
             edits.push(MaskPropertyAction::ToggleComponentInvert);
         }
-        if component_index > 0 {
-            let mut combine = component.combine;
-            egui::ComboBox::from_id_salt("vertical-mask-combine")
-                .selected_text(tr(combine.label()))
-                // Flat rows, so their labels do not shift on hover.
-                .popup_style(egui::style::StyleModifier::new(
-                    egui::containers::menu::menu_style,
-                ))
-                .show_ui(ui, |ui| {
-                    for mode in [
-                        MaskCombineMode::Add,
-                        MaskCombineMode::Subtract,
-                        MaskCombineMode::Intersect,
-                    ] {
-                        ui.selectable_value(&mut combine, mode, tr(mode.label()));
-                    }
-                });
-            if combine != component.combine {
-                edits.push(MaskPropertyAction::SetCombine(combine));
-            }
-        }
         let mut opacity = component.opacity;
-        if AdjustmentSlider::new(tr("Sub-mask opacity"), &mut opacity, 0.0..=1.0)
+        if AdjustmentSlider::new(tr("Component opacity"), &mut opacity, 0.0..=1.0)
             .id_salt("Sub-mask opacity")
             .decimals(2)
             .step(0.01)

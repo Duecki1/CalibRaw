@@ -21,7 +21,7 @@
 use super::*;
 use crate::appearance::UiDensity;
 use crate::i18n::LanguageChoice;
-use crate::performance_settings::PerformanceSettings;
+use crate::performance_settings::{MaskListPlacement, MaskOverlayTint, PerformanceSettings};
 use crate::pipeline::{EffectComponent, MaskCombineMode, MaskEffect};
 use crate::platform::PlatformCaps;
 use eframe::egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
@@ -116,6 +116,14 @@ enum Setup {
     PortraitMenu,
     /// Phones: Compare tapped on, showing the original.
     CompareOn,
+    /// The mask column is docked beside the adjustment panel.
+    MasksDocked,
+    /// New mask is open over the populated Portrait strip.
+    MaskPicker,
+    /// A local curve takes the sheet when there is too little canvas.
+    MaskCurve,
+    /// Paint a stroke on the populated stack and verify thumbnail reuse.
+    MaskBrush,
 }
 
 struct Case {
@@ -138,7 +146,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 18] = [
+const CASES: [Case; 22] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -159,6 +167,16 @@ const CASES: [Case; 18] = [
     Case {
         document: Document::LandscapeEdited,
         ..case("masks-populated", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::MasksDocked,
+        ..case("masks-docked", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::VerticalEdited,
+        setup: Setup::MaskPicker,
+        ..case("mask-picker", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
         document: Document::VerticalEdited,
@@ -195,13 +213,28 @@ const CASES: [Case; 18] = [
         setup: Setup::PopulatedLibrary,
         ..case("filmstrip", AppTab::Develop, SidebarTab::Adjustments)
     },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::MaskBrush,
+        ..case("mask-brush", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::VerticalEdited,
+        setup: Setup::MaskCurve,
+        ..case("mask-curve", AppTab::Develop, SidebarTab::Masks)
+    },
 ];
 
 impl Case {
     fn applies(&self, caps: PlatformCaps) -> bool {
         match self.setup {
             Setup::PopulatedLibrary => caps.has_folders(),
-            Setup::PortraitMenu | Setup::CompareOn => caps.is_mobile(),
+            Setup::PortraitMenu
+            | Setup::CompareOn
+            | Setup::MaskPicker
+            | Setup::MaskCurve
+            | Setup::MaskBrush => caps.is_mobile(),
+            Setup::MasksDocked => caps.is_desktop(),
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
         }
     }
@@ -492,6 +525,26 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         6
                     }
                 );
+                app.preferences.mask_list_placement = if case.setup == Setup::MasksDocked {
+                    MaskListPlacement::Docked
+                } else {
+                    MaskListPlacement::Floating
+                };
+                if case.setup == Setup::MasksDocked {
+                    crate::app::preview_visibility::PreviewVisibility::toggle_mask_overlay(
+                        &context,
+                    );
+                }
+                app.preferences.mask_overlay_tint = if case.setup == Setup::MasksDocked {
+                    MaskOverlayTint::Yellow
+                } else {
+                    MaskOverlayTint::Auto
+                };
+                app.develop_ui.mask_section = if case.setup == Setup::MaskCurve {
+                    MaskSection::ToneCurve
+                } else {
+                    MaskSection::Properties
+                };
                 match case.setup {
                     Setup::PresetCreate => {
                         app.open_new_preset_editor("Landscape".to_owned());
@@ -530,17 +583,43 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             &mut run_frame,
                         );
                     }
+                    Setup::MaskBrush => {
+                        let (mask, component) = app
+                            .masks
+                            .stack
+                            .masks
+                            .iter()
+                            .enumerate()
+                            .find_map(|(mask, group)| {
+                                group
+                                    .components
+                                    .iter()
+                                    .position(|component| component.kind == MaskKind::Brush)
+                                    .map(|component| (mask, component))
+                            })
+                            .expect("populated review document has a brush");
+                        app.masks.stack.select_component(mask, component);
+                    }
                     Setup::CompareOn => app.toggle_original_preview(),
-                    Setup::None | Setup::PresetsEmpty | Setup::PortraitMenu => {}
+                    Setup::None
+                    | Setup::PresetsEmpty
+                    | Setup::PortraitMenu
+                    | Setup::MasksDocked
+                    | Setup::MaskPicker
+                    | Setup::MaskCurve => {}
                 }
                 // A sheet opened by the tap styles its buttons from their
                 // state the frame before, its sizing pass: it settles in two
                 // more frames.
                 let settle_frames = match case.setup {
-                    Setup::PortraitMenu => SETTLE_FRAMES + 2,
+                    Setup::PortraitMenu | Setup::MaskPicker => SETTLE_FRAMES + 2,
+                    Setup::MaskCurve => SETTLE_FRAMES + 5,
+                    Setup::MaskBrush => SETTLE_FRAMES + 3,
                     _ => SETTLE_FRAMES,
                 };
                 let mut final_output = None;
+                let mut drag_start = None;
+                let mut thumbnail_before_drag = None;
                 for settle_frame in 0..settle_frames {
                     // The ⋯ button ends the Portrait top bar, inside its
                     // margin; it has settled after two frames. The pointer
@@ -551,7 +630,51 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 moduwu_design::Metrics::of(&context).toolbar_height + 12.0;
                             tap(egui::pos2(size[0] as f32 - 24.0, top_bar * 0.5))
                         }
-                        (Setup::PortraitMenu, 3) => vec![egui::Event::PointerGone],
+                        (Setup::MaskPicker, 2) => {
+                            let strip = crate::ui::preview::mask_list_rect(&context)
+                                .expect("visible mask strip");
+                            tap(egui::pos2(strip.left() + 30.0, strip.center().y))
+                        }
+                        (Setup::MaskBrush, 2) => {
+                            let exposed = crate::ui::preview::exposed_canvas(&context)
+                                .expect("visible canvas");
+                            let start = exposed.center();
+                            drag_start = Some(start);
+                            thumbnail_before_drag = Some(app.masks.thumbnail_revision);
+                            vec![
+                                egui::Event::PointerMoved(start),
+                                pointer_button(start, true),
+                            ]
+                        }
+                        (Setup::MaskBrush, 3) => {
+                            let end = drag_start.expect("brush press") + egui::vec2(24.0, 12.0);
+                            vec![egui::Event::PointerMoved(end)]
+                        }
+                        (Setup::MaskBrush, 4) => {
+                            let end = drag_start.expect("brush press") + egui::vec2(24.0, 12.0);
+                            vec![pointer_button(end, false), egui::Event::PointerGone]
+                        }
+                        (Setup::MaskCurve, 2) if size[0] < size[1] => {
+                            let exposed = crate::ui::preview::exposed_canvas(&context)
+                                .expect("visible canvas");
+                            let start = egui::pos2(exposed.center().x, exposed.bottom() + 12.0);
+                            drag_start = Some(start);
+                            vec![
+                                egui::Event::PointerMoved(start),
+                                pointer_button(start, true),
+                            ]
+                        }
+                        (Setup::MaskCurve, 3 | 4) if drag_start.is_some() => {
+                            let end = egui::pos2(size[0] as f32 * 0.5, 220.0);
+                            if settle_frame == 3 {
+                                vec![egui::Event::PointerMoved(end)]
+                            } else {
+                                vec![pointer_button(end, false), egui::Event::PointerGone]
+                            }
+                        }
+                        (Setup::PortraitMenu | Setup::MaskPicker, 3) => {
+                            vec![egui::Event::PointerGone]
+                        }
                         _ => Vec::new(),
                     };
                     let mut output = context.run_ui(
@@ -566,6 +689,27 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         },
                         |ui| eframe::App::ui(&mut app, ui, &mut frame),
                     );
+                    if case.setup == Setup::MaskBrush && settle_frame == 3 {
+                        assert!(
+                            app.masks.interaction_dirty_layer.is_some(),
+                            "{name}: brush is drawing"
+                        );
+                        assert_eq!(
+                            Some(app.masks.thumbnail_revision),
+                            thumbnail_before_drag,
+                            "{name}: reuse thumbnails during the stroke"
+                        );
+                        assert_ne!(
+                            app.masks.overlay_revision, app.masks.thumbnail_revision,
+                            "{name}: coverage follows the stroke"
+                        );
+                    }
+                    if case.setup == Setup::MaskBrush && settle_frame == settle_frames - 1 {
+                        assert_eq!(
+                            app.masks.thumbnail_revision, app.masks.overlay_revision,
+                            "{name}: refresh thumbnails after release"
+                        );
+                    }
                     frame_number += 1;
                     for (id, deltas) in output.textures_delta.set.drain() {
                         for delta in &deltas {
@@ -583,6 +727,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // The next case starts without the menu or the original.
                 moduwu_design::dismiss_menu_sheet(&context);
                 app.hide_original_preview();
+                if case.setup == Setup::MasksDocked {
+                    crate::app::preview_visibility::PreviewVisibility::toggle_mask_overlay(
+                        &context,
+                    );
+                }
                 let jobs = context.tessellate(output.shapes, context.pixels_per_point());
                 if case.tab == AppTab::Develop {
                     assert!(
@@ -612,17 +761,20 @@ fn capture_review(root: &Path, output_dir: &Path) {
 
 /// The events of a tap at `position`.
 fn tap(position: egui::Pos2) -> Vec<egui::Event> {
-    let button = |pressed| egui::Event::PointerButton {
-        pos: position,
+    vec![
+        egui::Event::PointerMoved(position),
+        pointer_button(position, true),
+        pointer_button(position, false),
+    ]
+}
+
+fn pointer_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
         button: egui::PointerButton::Primary,
         pressed,
         modifiers: egui::Modifiers::NONE,
-    };
-    vec![
-        egui::Event::PointerMoved(position),
-        button(true),
-        button(false),
-    ]
+    }
 }
 
 /// Opens `document` in `app` with its edits and a fresh history, and returns

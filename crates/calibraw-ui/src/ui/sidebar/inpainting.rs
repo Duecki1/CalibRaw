@@ -101,20 +101,6 @@ impl Sidebar {
                 {
                     app.inpaint.source_pick_active = !app.inpaint.source_pick_active;
                 }
-                let source_status = if app.inpaint.source_pick_active {
-                    tr("Click or tap the image to place the source")
-                } else if app.inpaint.source_point.is_some() {
-                    tr("Source set · Paint on the image to apply")
-                } else {
-                    tr("Choose a source with Set source on canvas")
-                };
-                ui.label(egui::RichText::new(source_status).small().color(
-                    if app.inpaint.source_point.is_some() {
-                        ui.visuals().weak_text_color()
-                    } else {
-                        ui.visuals().warn_fg_color
-                    },
-                ));
             }
         });
     }
@@ -137,11 +123,16 @@ impl Sidebar {
         }
         moduwu_design::section_card(ui, tr("Brush"), |ui| {
             ui.add_enabled_ui(!app.inpaint_processing(), |ui| {
-                AdjustmentSlider::new(tr("Size"), &mut app.inpaint.brush_size, 0.0025..=0.25)
-                    .decimals(3)
-                    .step(0.0025)
-                    .reset_to(0.055)
-                    .show(ui);
+                let mut size_percent = app.inpaint.brush_size * 100.0;
+                if AdjustmentSlider::new(tr("Size (%)"), &mut size_percent, 0.25..=25.0)
+                    .id_salt("Size")
+                    .decimals(1)
+                    .step(0.25)
+                    .reset_to(5.5)
+                    .show(ui)
+                {
+                    app.inpaint.brush_size = size_percent / 100.0;
+                }
                 if app.inpaint.tool.retouch().is_some() {
                     let mut feather_percent = (1.0 - app.inpaint.brush_hardness) * 100.0;
                     if AdjustmentSlider::new(tr("Feather (%)"), &mut feather_percent, 0.0..=100.0)

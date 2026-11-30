@@ -202,7 +202,7 @@ impl CalibRawApp {
                         paint_brush_dabs(geometry, brush_mode, stroke);
                     if full {
                         self.ui.notice = Some(
-                            tr("This brush sub-mask is full. Add another brush sub-mask to keep painting.")
+                            tr("This brush component is full. Add another brush component to keep painting.")
                                 .to_owned(),
                         );
                     }

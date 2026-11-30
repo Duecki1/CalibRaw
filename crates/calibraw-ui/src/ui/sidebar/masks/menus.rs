@@ -182,11 +182,11 @@ impl Sidebar {
         if ui
             .add_enabled(
                 can_delete,
-                MenuItem::new(tr("Delete sub-mask"))
+                MenuItem::new(tr("Delete component"))
                     .icon(regular::TRASH)
                     .destructive(),
             )
-            .on_disabled_hover_text(tr("A mask group must contain at least one sub-mask"))
+            .on_disabled_hover_text(tr("A mask must contain at least one component"))
             .clicked()
         {
             Self::open_mask_delete_dialog(
@@ -266,7 +266,7 @@ impl Sidebar {
 
         let title = match &dialog.target {
             MaskRenameTarget::Group(_) => tr("Rename mask group"),
-            MaskRenameTarget::Component { .. } => tr("Rename sub-mask"),
+            MaskRenameTarget::Component { .. } => tr("Rename component"),
         };
         let mut save = false;
         let mut cancel = false;
@@ -340,9 +340,9 @@ impl Sidebar {
                 tr("Delete Group"),
             ),
             MaskDeleteTarget::Component { .. } => (
-                tr("Delete sub-mask?"),
-                tr_fmt("Delete the sub-mask “{name}”?", &[("name", &dialog.name)]),
-                tr("Delete Sub-mask"),
+                tr("Delete component?"),
+                tr_fmt("Delete the component “{name}”?", &[("name", &dialog.name)]),
+                tr("Delete component"),
             ),
         };
         let mut action = moduwu_design::DialogAction::None;

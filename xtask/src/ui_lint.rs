@@ -36,36 +36,44 @@ struct Rule {
     /// identifier boundaries.
     patterns: &'static [&'static str],
     advice: &'static str,
+    /// Restrict a rule to these enclosing functions when it is context-specific.
+    functions: &'static [&'static str],
 }
 
 const RULES: &[Rule] = &[
     Rule {
         id: "number-field",
+        functions: &[],
         patterns: &["DragValue"],
         advice: "use moduwu_design::NumberField",
     },
     Rule {
         id: "slider",
+        functions: &[],
         patterns: &["egui::Slider"],
         advice: "use moduwu_design::Slider, or AdjustmentSlider for parameter specifications",
     },
     Rule {
         id: "combo-box",
+        functions: &[],
         patterns: &["ComboBox"],
         advice: "use moduwu_design::combo_box, form_combo or responsive_combo_box",
     },
     Rule {
         id: "text-field",
+        functions: &[],
         patterns: &["TextEdit::singleline"],
         advice: "use moduwu_design::singleline_text_edit or dialog_text_field",
     },
     Rule {
         id: "dialog-window",
+        functions: &[],
         patterns: &["Window::new"],
         advice: "use moduwu_design::dialog_window",
     },
     Rule {
         id: "menu",
+        functions: &[],
         patterns: &[
             "menu_button",
             "Popup::menu",
@@ -78,12 +86,30 @@ const RULES: &[Rule] = &[
     },
     Rule {
         id: "panel-section",
+        functions: &[],
         patterns: &["content_card", "card_header"],
         advice: "group panel controls with moduwu_design::flat_section or section_card; \
                  cards are for selectable items and dialogs",
     },
     Rule {
+        id: "add-row",
+        functions: &[
+            "add_effect_button",
+            "new_mask",
+            "add_component",
+            "show_new_preset",
+        ],
+        patterns: &[
+            "full_width_button",
+            "Button::new",
+            "ui.button",
+            "secondary_button",
+        ],
+        advice: "use moduwu_design::dashed_button for a full-width add row",
+    },
+    Rule {
         id: "moduwu-reexport",
+        functions: &[],
         patterns: &[
             "pub use moduwu_design",
             "pub(crate) use moduwu_design",
@@ -235,6 +261,9 @@ fn scan_source(source: &RustSource) -> Vec<(usize, Key)> {
                     .filter(|(_, body)| body.contains(&offset))
                     .max_by_key(|(_, body)| body.start)
                     .map_or("<module>", |(name, _)| name.as_str());
+                if !rule.functions.is_empty() && !rule.functions.contains(&function) {
+                    continue;
+                }
                 let code = source.text()[source.line_range(line)]
                     .split_whitespace()
                     .collect::<Vec<_>>()

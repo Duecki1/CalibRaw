@@ -57,7 +57,6 @@ impl Sidebar {
     /// The panel's header: its title and, where the panel has actions, a ⋯
     /// menu holding them.
     fn show_sidebar_header(ui: &mut Ui, app: &mut CalibRawApp) {
-        let title = app.ui.sidebar_tab.title();
         let width = ui.available_width().max(1.0);
         ui.allocate_ui_with_layout(
             egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).toolbar_height),
@@ -73,6 +72,14 @@ impl Sidebar {
                         );
                         moduwu_design::dropdown_menu(&menu, |ui| Self::show_panel_actions(ui, app));
                     }
+                    let title = match app.ui.sidebar_tab {
+                        SidebarTab::Masks => app
+                            .masks
+                            .stack
+                            .selected_mask()
+                            .map_or(tr("Masks"), |mask| mask.name.as_str()),
+                        tab => tab.title(),
+                    };
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add(
                             egui::Label::new(
@@ -204,7 +211,10 @@ impl Sidebar {
         frame: &eframe::Frame,
         histogram_in_scroll: bool,
     ) {
-        let sidebar_scroll_source = if moduwu_design::slider_scroll_locked(ui.ctx()) {
+        let sidebar_scroll_source = if moduwu_design::slider_scroll_locked(ui.ctx())
+            || (app.ui.sidebar_tab == SidebarTab::Masks
+                && Self::portrait_component_drag_active(ui.ctx()))
+        {
             egui::scroll_area::ScrollSource::NONE
         } else {
             egui::scroll_area::ScrollSource::default()

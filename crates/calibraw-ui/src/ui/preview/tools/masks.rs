@@ -88,7 +88,11 @@ impl Preview {
             let projection = layout.projection(input.geometry, input.lens_geometry);
             if let Some(point) = response
                 .interact_pointer_pos()
-                .filter(|position| response.clicked() && layout.visible_rect.contains(*position))
+                .filter(|position| {
+                    response.clicked()
+                        && layout.visible_rect.contains(*position)
+                        && !photo_control_contains(ui.ctx(), *position)
+                })
                 .and_then(|position| editable_source_uv(projection.to_source(position)))
             {
                 actions.push(MaskToolAction::PickPerson {
@@ -109,9 +113,9 @@ impl Preview {
         } else {
             layout.visible_rect
         };
-        let pointer = response
-            .interact_pointer_pos()
-            .filter(|position| pointer_bounds.contains(*position));
+        let pointer = response.interact_pointer_pos().filter(|position| {
+            pointer_bounds.contains(*position) && !photo_control_contains(ui.ctx(), *position)
+        });
         let (primary_is_down, primary_released) = ui.input(|input| {
             (
                 input.pointer.primary_down(),

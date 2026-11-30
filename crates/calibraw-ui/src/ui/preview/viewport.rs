@@ -378,6 +378,7 @@ impl Preview {
             ui.input(|input| (input.multi_touch(), input.any_touches()));
         let multi_touch = multi_touch.filter(|touch| {
             outer_rect.contains(touch.start_pos)
+                && !photo_control_contains(ui.ctx(), touch.start_pos)
                 && ui.ctx().layer_id_at(touch.start_pos) == Some(ui.layer_id())
         });
         if moduwu_design::Metrics::of(ui.ctx()).touch_layout && any_touches {

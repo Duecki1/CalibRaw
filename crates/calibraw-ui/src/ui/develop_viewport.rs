@@ -146,8 +146,14 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         egui::pos2(canvas.left(), top.bottom().min(sheet.top())),
         egui::pos2(canvas.right(), sheet.top()),
     );
-    let compare = compare_rect(exposed);
+    let list = Sidebar::portrait_mask_strip_rect(app, exposed);
+    let compare = compare_rect(exposed, Sidebar::shows_mask_list(app));
+    crate::ui::preview::remember_exposed_canvas(&context, exposed);
     crate::ui::preview::remember_photo_control(&context, compare);
+    crate::ui::preview::remember_mask_list(&context, list);
+    if let Some(rect) = list {
+        Sidebar::show_mask_list_on_photo(&context, app, frame, rect, true);
+    }
 
     show_top_controls(&context, top, app);
     show_sheet(&context, app, frame, sheet, bar, stops, height_id);
@@ -232,7 +238,7 @@ fn show_sheet(
                 .intersect(sheet);
                 let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                 bar_ui.set_clip_rect(rect);
-                Sidebar::show_context_bar(&mut bar_ui, app, frame, bar);
+                Sidebar::show_context_bar(&mut bar_ui, app, bar);
                 content_top = rect.bottom();
             }
             // Shown at the collapsed stop too, with no height: the controls
@@ -287,17 +293,29 @@ fn settle(app: &mut CalibRawApp, context: &egui::Context, stop: Option<OpenStop>
     }
 }
 
-/// Compare's place at the lower left of the `exposed` photo, where it fits.
-fn compare_rect(exposed: Rect) -> Option<Rect> {
+/// Compare sits in the upper right in Masks and the lower left in other tools.
+fn compare_rect(exposed: Rect, masks: bool) -> Option<Rect> {
+    let hit_height = 48.0;
     let rect = Rect::from_min_size(
-        egui::pos2(
-            exposed.left() + COMPARE_INSET,
-            exposed.bottom() - COMPARE_INSET - COMPARE_SIZE.y,
-        ),
-        COMPARE_SIZE,
+        if masks {
+            egui::pos2(
+                exposed.right() - COMPARE_INSET - COMPARE_SIZE.x,
+                exposed.top() + 4.0,
+            )
+        } else {
+            egui::pos2(
+                exposed.left() + COMPARE_INSET,
+                exposed.bottom() - COMPARE_INSET - (hit_height + COMPARE_SIZE.y) * 0.5,
+            )
+        },
+        egui::vec2(COMPARE_SIZE.x, hit_height),
     );
-    (exposed.width() >= COMPARE_SIZE.x + 2.0 * COMPARE_INSET
-        && exposed.height() >= 2.0 * (COMPARE_SIZE.y + 2.0 * COMPARE_INSET))
+    let required_height = if masks {
+        Sidebar::PORTRAIT_MASK_STRIP_HEIGHT + hit_height + 12.0
+    } else {
+        2.0 * (COMPARE_SIZE.y + 2.0 * COMPARE_INSET)
+    };
+    (exposed.width() >= COMPARE_SIZE.x + 2.0 * COMPARE_INSET && exposed.height() >= required_height)
         .then_some(rect)
 }
 
@@ -339,6 +357,7 @@ fn compare_button(ui: &mut Ui, rect: Rect, on: bool) -> egui::Response {
     } else {
         SURFACE
     };
+    let rect = Rect::from_center_size(rect.center(), COMPARE_SIZE);
     let radius = rect.height() * 0.5;
     let painter = ui.painter();
     painter.rect_filled(rect, radius, fill);
@@ -416,6 +435,15 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
             ui.painter().rect_filled(rail, 0.0, ui.visuals().panel_fill);
             Sidebar::show_android_landscape_primary_tabs(ui, app);
         });
+    let exposed = Rect::from_min_max(egui::pos2(canvas.left(), top.bottom()), tools.left_bottom());
+    let list = Sidebar::portrait_mask_strip_rect(app, exposed);
+    let compare = compare_rect(exposed, Sidebar::shows_mask_list(app));
+    crate::ui::preview::remember_exposed_canvas(&context, exposed);
+    crate::ui::preview::remember_photo_control(&context, compare);
+    crate::ui::preview::remember_mask_list(&context, list);
+    if let Some(rect) = list {
+        Sidebar::show_mask_list_on_photo(&context, app, frame, rect, true);
+    }
     if app.develop_ui.sidebar_open {
         egui::Area::new(egui::Id::new("landscape-overlay-tools"))
             .order(egui::Order::Middle)
@@ -429,21 +457,9 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
                 ui.painter()
                     .rect_filled(tools, 0.0, ui.visuals().panel_fill.gamma_multiply(0.97));
                 let mut content = ui.new_child(egui::UiBuilder::new().max_rect(tools.shrink(8.0)));
-                if Sidebar::shows_mask_strip(app) {
-                    egui::Panel::top("landscape-overlay-masks")
-                        .resizable(false)
-                        .exact_size(Sidebar::VERTICAL_MASK_STRIP_HEIGHT)
-                        .frame(egui::Frame::NONE)
-                        .show(&mut content, |ui| {
-                            Sidebar::show_vertical_mask_strip(ui, app, frame)
-                        });
-                }
                 Sidebar::show(&mut content, app, ScreenLayout::Horizontal, frame);
             });
     }
-    let exposed = Rect::from_min_max(egui::pos2(canvas.left(), top.bottom()), tools.left_bottom());
-    let compare = compare_rect(exposed);
-    crate::ui::preview::remember_photo_control(&context, compare);
     app.show_preview(ui, frame, Some(exposed));
     if let Some(compare) = compare {
         show_compare(&context, app, compare);

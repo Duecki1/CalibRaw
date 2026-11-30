@@ -19,10 +19,11 @@ const PRESET_RATIOS: [(CarouselRatio, &str); 3] = [
 
 pub(super) fn carousel_card(ui: &mut Ui, view: CarouselView) -> Option<CarouselAction> {
     let mut action = None;
-    moduwu_design::section_card_with_help(
+    super::export::export_section(
         ui,
+        "export-carousel",
         tr("Carousel"),
-        tr("Drag the frame on the photo to place it."),
+        Some(tr("Drag the frame on the photo to place it.")),
         |ui| {
             let mut enabled = view.enabled;
             if moduwu_design::toggle_row(ui, &mut enabled, tr("Split into slides")).changed() {

@@ -41,7 +41,6 @@ enum VerticalCardKind {
         on: bool,
         /// Has its own reset; a sub-mask's is its group's.
         reset: bool,
-        show_mask_overlay_toggle: bool,
     },
     Effect {
         enabled: bool,
@@ -63,7 +62,6 @@ pub(super) enum EffectCardAction {
 struct CardHeaderControls {
     /// The card's switch and edits.
     state: CardState,
-    show_mask_overlay_toggle: bool,
     /// Takes part in closing other cards when one opens ([`single_open_cards`]).
     single_open: bool,
     /// Puts its reset in the shared footer on portrait screens, where cards
@@ -191,7 +189,7 @@ pub(super) fn card_title_text(title: &'static str) -> &'static str {
         "Color Mixer" => tr("Color Mixer"),
         "Calibration" => tr("Calibration"),
         "Mask" => tr("Mask"),
-        "Sub-mask" => tr("Sub-mask"),
+        "Sub-mask" => tr("Component"),
         "Subject refinement" => tr("Subject refinement"),
         "Lens Corrections" => tr("Lens Corrections"),
         "Film negative" => tr("Film negative"),
@@ -209,26 +207,6 @@ pub(super) fn card_switch(ui: &mut Ui, on: bool, title: &str) -> egui::Response 
     moduwu_design::toggle_switch(ui, &mut on, title)
 }
 
-/// The forced mask overlay's eye, which the mask cards keep.
-fn mask_overlay_toggle(ui: &mut Ui, size: egui::Vec2) -> egui::Response {
-    let forced = crate::app::preview_visibility::PreviewVisibility::mask_overlay_forced(ui.ctx());
-    let response = moduwu_design::ghost_icon_toggle_button(
-        ui,
-        egui_phosphor::regular::EYE,
-        forced,
-        size,
-        if forced {
-            tr("Use automatic mask overlay visibility")
-        } else {
-            tr("Always show the selected mask overlay")
-        },
-    );
-    if response.clicked() {
-        crate::app::preview_visibility::PreviewVisibility::toggle_mask_overlay(ui.ctx());
-    }
-    response
-}
-
 impl Sidebar {
     /// The header row of the card keyed `title`, showing `name`: its title,
     /// the edit dot and its controls. Returns the action asked for and
@@ -238,11 +216,10 @@ impl Sidebar {
         title: &'static str,
         name: &'static str,
         state: CardState,
-        show_mask_overlay_toggle: bool,
     ) -> (CardAction, bool) {
         let mut action = CardAction::None;
         let row = moduwu_design::section_header_row(ui, name, state.edited(), |ui| {
-            let card_actions = Self::card_actions(ui, name, state, show_mask_overlay_toggle);
+            let card_actions = Self::card_actions(ui, name, state);
             action = card_actions.action;
             card_actions.button_rects().to_vec()
         });
@@ -257,16 +234,9 @@ impl Sidebar {
     }
 
     /// The header buttons of the card named `name`, right to left: reset
-    /// (its place kept while there is nothing to reset), the mask overlay's
-    /// eye where shown, then the switch.
-    fn card_actions(
-        ui: &mut Ui,
-        name: &'static str,
-        state: CardState,
-        show_mask_overlay_toggle: bool,
-    ) -> CardActionLayout {
+    /// then the switch.
+    fn card_actions(ui: &mut Ui, name: &'static str, state: CardState) -> CardActionLayout {
         let mut action = CardAction::None;
-        let size = egui::vec2(26.0, 26.0);
         let reset = moduwu_design::section_reset_button(
             ui,
             state.offers_reset(),
@@ -276,20 +246,15 @@ impl Sidebar {
         if reset.as_ref().is_some_and(egui::Response::clicked) {
             action = CardAction::Reset;
         }
-        let overlay = show_mask_overlay_toggle.then(|| mask_overlay_toggle(ui, size));
         let switch = card_switch(ui, state.on, name);
         if switch.clicked() {
             action = CardAction::Toggle;
         }
         let mut buttons = [egui::Rect::NOTHING; 3];
         let mut button_count = 0;
-        for rect in [
-            Some(switch.rect),
-            overlay.map(|overlay| overlay.rect),
-            reset.map(|reset| reset.rect),
-        ]
-        .into_iter()
-        .flatten()
+        for rect in [Some(switch.rect), reset.map(|reset| reset.rect)]
+            .into_iter()
+            .flatten()
         {
             buttons[button_count] = rect;
             button_count += 1;
@@ -325,17 +290,12 @@ impl Sidebar {
         name: &'static str,
         on: bool,
         reset: bool,
-        show_mask_overlay_toggle: bool,
     ) {
         Self::register_vertical_actions(
             ui,
             title,
             name,
-            VerticalCardKind::Adjustment {
-                on,
-                reset,
-                show_mask_overlay_toggle,
-            },
+            VerticalCardKind::Adjustment { on, reset },
         );
     }
 
@@ -500,14 +460,7 @@ impl Sidebar {
                         );
                     }
                 }
-                VerticalCardKind::Adjustment {
-                    on,
-                    show_mask_overlay_toggle,
-                    ..
-                } => {
-                    if show_mask_overlay_toggle {
-                        mask_overlay_toggle(ui, size);
-                    }
+                VerticalCardKind::Adjustment { on, .. } => {
                     if card_switch(ui, on, title).clicked() {
                         Self::queue_vertical_card_action(
                             ui.ctx(),
@@ -565,7 +518,6 @@ impl Sidebar {
             foldable,
             CardHeaderControls {
                 state,
-                show_mask_overlay_toggle: false,
                 single_open: true,
                 footer_reset: true,
             },
@@ -590,7 +542,6 @@ impl Sidebar {
             foldable,
             CardHeaderControls {
                 state,
-                show_mask_overlay_toggle: true,
                 single_open: false,
                 footer_reset: true,
             },
@@ -614,7 +565,6 @@ impl Sidebar {
             foldable,
             CardHeaderControls {
                 state,
-                show_mask_overlay_toggle: false,
                 single_open: false,
                 footer_reset: false,
             },
@@ -643,7 +593,6 @@ impl Sidebar {
     ) -> CardAction {
         let CardHeaderControls {
             state,
-            show_mask_overlay_toggle,
             single_open,
             footer_reset,
         } = header_controls;
@@ -664,14 +613,7 @@ impl Sidebar {
                     // are registered here and rendered outside the cards in the shared sidebar
                     // footer alongside the other mobile actions.
                     body(ui);
-                    Self::register_vertical_card_actions(
-                        ui,
-                        title,
-                        name,
-                        state.on,
-                        footer_reset,
-                        show_mask_overlay_toggle,
-                    );
+                    Self::register_vertical_card_actions(ui, title, name, state.on, footer_reset);
                     action = Self::take_pending_vertical_card_action(ui.ctx(), title);
                 } else if foldable {
                     let mut header_clicked = false;
@@ -688,8 +630,7 @@ impl Sidebar {
                     }
                     let mut header = header.show_header(ui, |ui| {
                         // The built-in arrow already toggles.
-                        (action, header_clicked) =
-                            Self::card_header_row(ui, title, name, state, show_mask_overlay_toggle);
+                        (action, header_clicked) = Self::card_header_row(ui, title, name, state);
                     });
                     if header_clicked {
                         header.toggle();
@@ -707,8 +648,7 @@ impl Sidebar {
                     header.body_unindented(body);
                 } else {
                     ui.horizontal(|ui| {
-                        (action, _) =
-                            Self::card_header_row(ui, title, name, state, show_mask_overlay_toggle);
+                        (action, _) = Self::card_header_row(ui, title, name, state);
                     });
                     body(ui);
                 }

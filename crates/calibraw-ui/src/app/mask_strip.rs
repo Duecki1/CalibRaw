@@ -226,14 +226,14 @@ impl CalibRawApp {
                 mask_index,
                 component_index,
                 invert,
-            } => self.commit_mask_change(tr("Sub-mask copy"), Some(mask_index), true, |stack| {
+            } => self.commit_mask_change(tr("Component copy"), Some(mask_index), true, |stack| {
                 stack.duplicate_component(mask_index, component_index, invert)
             }),
             MaskStripCommand::PasteComponent {
                 mask_index,
                 component_index,
                 component,
-            } => self.commit_mask_change(tr("Sub-mask copy"), Some(mask_index), true, |stack| {
+            } => self.commit_mask_change(tr("Component copy"), Some(mask_index), true, |stack| {
                 stack.insert_component_copy(mask_index, component_index, *component, false)
             }),
             MaskStripCommand::CreateGroup(kind) => {

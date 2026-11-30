@@ -89,8 +89,8 @@ impl SidebarTab {
             Self::Adjustments => tr("Edit"),
             Self::Presets => tr("Presets"),
             Self::Crop => tr("Crop"),
-            Self::Masks => tr("Masking"),
-            Self::Inpainting => tr("Inpaint"),
+            Self::Masks => tr("Masks"),
+            Self::Inpainting => tr("Retouch"),
             Self::Export => tr("Export"),
             Self::Info => tr("Image Info"),
         }
@@ -103,7 +103,7 @@ impl SidebarTab {
             Self::Presets => tr("Presets"),
             Self::Crop => tr("Crop"),
             Self::Masks => tr("Mask"),
-            Self::Inpainting => tr("Remove"),
+            Self::Inpainting => tr("Retouch"),
             Self::Export => tr("Export"),
             Self::Info => tr("Info"),
         }
@@ -114,7 +114,7 @@ impl SidebarTab {
             Self::Adjustments => tr("Edit adjustments"),
             Self::Presets => tr("Presets"),
             Self::Crop => tr("Crop"),
-            Self::Masks => tr("Masking"),
+            Self::Masks => tr("Masks"),
             Self::Inpainting => tr("Remove unwanted objects"),
             Self::Export => tr("Export"),
             Self::Info => tr("Image information"),

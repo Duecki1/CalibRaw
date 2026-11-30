@@ -8,7 +8,6 @@ use crate::pipeline::{
     effect_places, EffectComponent, FilmSource, MaskEffectCategory, MAX_EFFECT_COMPONENTS,
 };
 
-const TILES_PER_ROW: usize = 3;
 /// The picker's width when its button is narrower, as the touch Add tab is.
 const PICKER_MIN_WIDTH: f32 = 264.0;
 
@@ -108,10 +107,7 @@ pub(in crate::ui::sidebar) fn add_effect_button(
     let full = effect_places(components) >= MAX_EFFECT_COMPONENTS;
     let response = ui
         .add_enabled_ui(!full, |ui| {
-            moduwu_design::full_width_button(
-                ui,
-                format!("{}  {}", egui_phosphor::regular::PLUS, tr("Add effect")),
-            )
+            moduwu_design::dashed_button(ui, egui_phosphor::regular::PLUS, tr("Add effect"))
         })
         .inner
         .on_disabled_hover_text(tr_fmt(
@@ -165,7 +161,8 @@ fn effect_picker(
     let mut picked = None;
     ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
     // Narrower than the popup while the scrollbar shows.
-    let tile_width = moduwu_design::tile_width(ui, TILES_PER_ROW);
+    let columns = if ui.available_width() >= 290.0 { 3 } else { 2 };
+    let tile_width = moduwu_design::tile_width(ui, columns);
     for (index, category) in MaskEffectCategory::ALL.into_iter().enumerate() {
         if index > 0 {
             ui.add_space(moduwu_design::SPACE_SM);
@@ -230,7 +227,7 @@ fn effect_picker(
                     })
                 }),
         );
-        for row in tiles.chunks(TILES_PER_ROW) {
+        for row in tiles.chunks(columns) {
             ui.horizontal(|ui| {
                 for tile in row {
                     let mut response =
@@ -284,7 +281,12 @@ fn category_heading(ui: &mut Ui, label: &str) {
 /// reports itself selected to assistive technology.
 fn effect_tile(ui: &mut Ui, tile: &Tile, width: f32) -> egui::Response {
     let mut icon_tile = moduwu_design::IconTile::new(tile.icon, tile.label)
-        .size(moduwu_design::TileSize::MEDIUM)
+        .size(moduwu_design::TileSize {
+            height: 64.0,
+            icon: 20.0,
+            label: 11.5,
+        })
+        .wrap()
         .width(width)
         .selected(tile.added);
     if tile.added {

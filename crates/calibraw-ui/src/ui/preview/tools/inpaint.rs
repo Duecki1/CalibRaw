@@ -183,6 +183,36 @@ impl Preview {
         if app.ui.sidebar_tab != SidebarTab::Inpainting {
             return;
         }
+        if app.inpaint.tool.retouch().is_some() {
+            let status = if app.inpaint.source_pick_active {
+                Some(tr("Click or tap the image to place the source"))
+            } else if app.inpaint.source_point.is_none() {
+                Some(tr("Choose a source with Set source on canvas"))
+            } else {
+                None
+            };
+            if let Some(label) = status {
+                let viewport = layout.viewport_rect;
+                let origin = crate::ui::sidebar::Sidebar::canvas_label_origin(ui.ctx(), viewport);
+                let painter = ui.painter_at(viewport);
+                let padding = egui::vec2(9.0, 5.0);
+                let text = egui::WidgetText::from(label).into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Wrap),
+                    (viewport.right() - origin.x - 30.0).max(1.0),
+                    egui::TextStyle::Body,
+                );
+                let rect = egui::Rect::from_min_size(origin, text.size() + 2.0 * padding);
+                ui.interact(
+                    rect,
+                    ui.id().with("retouch-source-status"),
+                    egui::Sense::hover(),
+                )
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
+                painter.rect_filled(rect, 8.0, egui::Color32::from_black_alpha(180));
+                painter.galley(origin + padding, text, egui::Color32::WHITE);
+            }
+        }
         let projection = layout.projection(
             app.develop.geometry,
             loaded_lens_geometry(app).map(AsRef::as_ref),

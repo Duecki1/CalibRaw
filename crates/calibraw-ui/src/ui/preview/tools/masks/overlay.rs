@@ -63,10 +63,9 @@ impl Preview {
             }
         }
         let pointer_editing = ui.input(|input| input.pointer.primary_down())
-            && ui
-                .ctx()
-                .pointer_interact_pos()
-                .is_some_and(|position| visible_rect.contains(position));
+            && ui.ctx().pointer_interact_pos().is_some_and(|position| {
+                visible_rect.contains(position) && !photo_control_contains(ui.ctx(), position)
+            });
         if pointer_editing {
             let editing_live_mask = selected_component.is_some_and(|index| {
                 app.masks.stack.masks[mask_index]
@@ -459,7 +458,7 @@ impl Preview {
         };
 
         let ctx = ui.ctx();
-        app.masks.coverage.poll(ctx);
+        app.masks.coverage.poll(ctx, key);
         if !app.masks.coverage.has(key) {
             // A shape being dragged or painted follows the pointer every
             // frame; its region is small while the pointer is down
@@ -487,8 +486,7 @@ impl Preview {
         if let Some((texture, shown)) = app
             .masks
             .coverage
-            .texture()
-            .filter(|(_, shown)| shown.same_target(key))
+            .texture(key, app.preferences.mask_overlay_tint.color())
         {
             let lens = if shown.corrected_space {
                 None

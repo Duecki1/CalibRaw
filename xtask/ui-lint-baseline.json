@@ -1,12 +1,6 @@
 {
   "approved": [
     {
-      "rule": "combo-box",
-      "function": "component_header",
-      "code": "egui::ComboBox::from_id_salt(\"vertical-mask-combine\")",
-      "reason": "Inline selector in a wrapping header row that sizes to egui's default combo width; moduwu_design::combo_box requires an explicit width and truncates, which would change the compact mask strip layout."
-    },
-    {
       "rule": "panel-section",
       "function": "show_adjustment_selection",
       "code": "moduwu_design::content_card(ui, |ui| {",
@@ -35,12 +29,6 @@
       "function": "show",
       "code": "moduwu_design::card_header(ui, show_header);",
       "reason": "Library grid header; its redesign is UI rework Part 8, after the separate Library review."
-    },
-    {
-      "rule": "panel-section",
-      "function": "show_panel",
-      "code": "moduwu_design::content_card(ui, |ui| {",
-      "reason": "Each preset group is a list of selectable preset rows; UI rework Part 7 replaces it with outlined rows (Modern, Portrait) and one list per group (Compact)."
     },
     {
       "rule": "panel-section",

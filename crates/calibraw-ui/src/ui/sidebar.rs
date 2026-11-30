@@ -76,20 +76,6 @@ impl MaskCardSize {
             Self::Submask => (9.0, 16.0, 8.0),
         }
     }
-
-    /// A creation tile beside cards of this size: a narrow tile as tall as
-    /// the card in a strip along the top, a row as wide as the card in a
-    /// strip along the right edge. The row keeps the desktop control height
-    /// on touch tablets too, so the open group's three rows stay compact.
-    fn create_button_size(self, orientation: MaskStripOrientation) -> egui::Vec2 {
-        const TILE_WIDTH: f32 = 36.0;
-        const ROW_HEIGHT: f32 = moduwu_design::DESKTOP_CONTROL_HEIGHT;
-        let card = self.card_size();
-        match orientation {
-            MaskStripOrientation::Horizontal => egui::vec2(TILE_WIDTH, card.y),
-            MaskStripOrientation::Vertical => egui::vec2(card.x, ROW_HEIGHT),
-        }
-    }
 }
 
 impl Sidebar {
@@ -99,8 +85,7 @@ impl Sidebar {
     }
     pub(crate) const ANDROID_LANDSCAPE_TOOL_RAIL_WIDTH: f32 = 72.0;
     const MASK_THUMBNAIL_EDGE: u32 = 64;
-    pub(crate) const VERTICAL_MASK_STRIP_HEIGHT: f32 = 92.0;
-    pub(crate) const HORIZONTAL_MASK_STRIP_WIDTH: f32 = 92.0;
+    pub(crate) const PORTRAIT_MASK_STRIP_HEIGHT: f32 = 68.0;
 }
 
 mod ai_update;

@@ -523,9 +523,31 @@ impl CalibRawApp {
         }
     }
 
+    pub(crate) fn set_mask_list_placement(
+        &mut self,
+        placement: crate::performance_settings::MaskListPlacement,
+    ) {
+        if self.preferences.mask_list_placement != placement {
+            self.preferences.mask_list_placement = placement;
+            self.persist_performance_settings();
+        }
+    }
+
+    pub(crate) fn set_mask_overlay_tint(
+        &mut self,
+        tint: crate::performance_settings::MaskOverlayTint,
+    ) {
+        if self.preferences.mask_overlay_tint != tint {
+            self.preferences.mask_overlay_tint = tint;
+            self.persist_performance_settings();
+        }
+    }
+
     pub(crate) fn persist_performance_settings(&self) -> bool {
         let settings = crate::performance_settings::PerformanceSettings {
             develop_histogram_open: self.develop_ui.histogram_open,
+            mask_list_placement: self.preferences.mask_list_placement,
+            mask_overlay_tint: self.preferences.mask_overlay_tint,
             develop_histogram_overlay: self.develop_ui.histogram_overlay,
             tone_curve_overlay_vertical: self.develop_ui.tone_curve_overlay.vertical,
             tone_curve_overlay_sidebar: self.develop_ui.tone_curve_overlay.sidebar,

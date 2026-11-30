@@ -101,8 +101,17 @@ impl CoverageKey {
 /// drawn once the current draw finishes, so a gesture never queues work.
 #[derive(Default)]
 pub(crate) struct CoverageOverlay {
-    texture: Option<(egui::TextureHandle, CoverageKey)>,
+    texture: Option<CoverageTexture>,
     job: Option<CoverageJob>,
+}
+
+struct CoverageTexture {
+    texture: egui::TextureHandle,
+    key: CoverageKey,
+    /// The neutral raster is retained so a tint change can reuse its alpha
+    /// immediately, even if another coverage raster is already on a worker.
+    auto: Arc<egui::ColorImage>,
+    tint: Option<egui::Color32>,
 }
 
 struct CoverageJob {
@@ -117,24 +126,51 @@ impl CoverageOverlay {
         *self = Self::default();
     }
 
-    /// The texture on screen and what it shows.
-    pub(crate) fn texture(&self) -> Option<(egui::TextureId, CoverageKey)> {
-        self.texture
-            .as_ref()
-            .map(|(texture, key)| (texture.id(), *key))
+    /// The last visible coverage of this target, in the current display tint.
+    pub(crate) fn texture(
+        &mut self,
+        key: CoverageKey,
+        tint: Option<egui::Color32>,
+    ) -> Option<(egui::TextureId, CoverageKey)> {
+        let shown = self
+            .texture
+            .as_mut()
+            .filter(|shown| shown.key.same_target(key))?;
+        let tint = tint.filter(|_| key.component_index.is_none());
+        if shown.tint != tint {
+            let image = match tint {
+                Some(color) => Arc::new(egui::ColorImage::new(
+                    shown.auto.size,
+                    shown
+                        .auto
+                        .pixels
+                        .iter()
+                        .map(|pixel| {
+                            egui::Color32::from_rgba_unmultiplied(
+                                color.r(),
+                                color.g(),
+                                color.b(),
+                                pixel.a(),
+                            )
+                        })
+                        .collect(),
+                )),
+                None => Arc::clone(&shown.auto),
+            };
+            shown.texture.set(image, egui::TextureOptions::LINEAR);
+            shown.tint = tint;
+        }
+        Some((shown.texture.id(), shown.key))
     }
 
     /// Installs a finished draw, if one has landed.
-    pub(crate) fn poll(&mut self, ctx: &egui::Context) {
+    pub(crate) fn poll(&mut self, ctx: &egui::Context, wanted: CoverageKey) {
         let Some(job) = self.job.as_ref() else {
             return;
         };
         match job.receiver.try_recv() {
-            Ok(image) => {
-                let key = job.key;
-                self.job = None;
-                self.set(ctx, key, image);
-            }
+            Ok(image) if job.key.same_target(wanted) => self.set(ctx, job.key, image),
+            Ok(_) => self.job = None,
             Err(mpsc::TryRecvError::Empty) => {}
             Err(mpsc::TryRecvError::Disconnected) => self.job = None,
         }
@@ -142,9 +178,7 @@ impl CoverageOverlay {
 
     /// Whether the texture shows `key` or a draw of it is in flight.
     pub(crate) fn has(&self, key: CoverageKey) -> bool {
-        self.texture
-            .as_ref()
-            .is_some_and(|(_, shown)| *shown == key)
+        self.texture.as_ref().is_some_and(|shown| shown.key == key)
             || self.job.as_ref().is_some_and(|job| job.key == key)
     }
 
@@ -152,18 +186,28 @@ impl CoverageOverlay {
     /// forgotten, so it cannot replace this one when it lands.
     pub(crate) fn set(&mut self, ctx: &egui::Context, key: CoverageKey, image: egui::ColorImage) {
         self.job = None;
-        match self.texture.as_mut() {
-            Some((texture, shown)) => {
-                texture.set(image, egui::TextureOptions::LINEAR);
-                *shown = key;
+        let auto = Arc::new(image);
+        match &mut self.texture {
+            Some(shown) => {
+                shown
+                    .texture
+                    .set(Arc::clone(&auto), egui::TextureOptions::LINEAR);
+                shown.auto = auto;
+                shown.key = key;
+                shown.tint = None;
             }
             None => {
                 let texture = ctx.load_texture(
                     "selected-mask-coverage",
-                    image,
+                    Arc::clone(&auto),
                     egui::TextureOptions::LINEAR,
                 );
-                self.texture = Some((texture, key));
+                self.texture = Some(CoverageTexture {
+                    texture,
+                    key,
+                    auto,
+                    tint: None,
+                });
             }
         }
     }

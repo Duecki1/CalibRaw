@@ -41,10 +41,32 @@ const DEVELOP_CARD_ORDER_BEFORE_V7: [crate::app::DevelopCard; 11] = [
 ];
 const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MaskListPlacement {
+    #[default]
+    Floating,
+    Docked,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MaskOverlayTint {
+    #[default]
+    Auto,
+    Red,
+    Green,
+    Blue,
+    Yellow,
+    White,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct PerformanceSettings {
     pub develop_histogram_open: bool,
+    pub mask_list_placement: MaskListPlacement,
+    pub mask_overlay_tint: MaskOverlayTint,
     /// Draw the histogram over the preview.
     pub develop_histogram_overlay: bool,
     /// Draw the tone curve over the preview in the portrait layout.
@@ -414,6 +436,8 @@ impl PerformanceSettings {
     pub(crate) fn default_for(caps: PlatformCaps) -> Self {
         Self {
             develop_histogram_open: caps.is_desktop(),
+            mask_list_placement: MaskListPlacement::default(),
+            mask_overlay_tint: MaskOverlayTint::default(),
             develop_histogram_overlay: caps.is_mobile(),
             tone_curve_overlay_vertical: true,
             tone_curve_overlay_sidebar: false,
