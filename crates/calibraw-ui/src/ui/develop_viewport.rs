@@ -236,8 +236,8 @@ struct SheetLayout {
     stops: SheetStops,
 }
 
-/// The height of the Portrait top bar: its 34 pt buttons keep 48 pt touch
-/// rows.
+/// The height of the Portrait top bar. On touch layouts Export takes a 48 pt
+/// row, which fills the bar.
 pub(crate) fn portrait_top_bar_height(ctx: &egui::Context) -> f32 {
     moduwu_design::Metrics::of(ctx).toolbar_height + 8.0
 }
@@ -515,7 +515,9 @@ fn show_top_controls(
             ui.set_clip_rect(top);
             egui::Frame::new()
                 .fill(ui.visuals().panel_fill)
-                .inner_margin(egui::Margin::symmetric(moduwu_design::SPACE_SM as i8, 4))
+                // No vertical margin: a row taller than the space left
+                // grows downward and takes the later buttons off centre.
+                .inner_margin(egui::Margin::symmetric(moduwu_design::SPACE_SM as i8, 0))
                 .show(ui, |ui| TopBar::show_portrait(ui, app, frame));
         });
 }

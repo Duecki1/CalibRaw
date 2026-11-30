@@ -463,29 +463,42 @@ impl Sidebar {
             tr("Export…").to_owned()
         };
 
-        // Media-library platforms: Replay and Share flank a shortened Export,
-        // one row of one height.
+        // Media-library platforms: Replay and Share flank Export in one row.
+        // They share one width, which centres Export.
         let publishes = app.caps().has_media_library();
         let response = if publishes {
-            let height = moduwu_design::labelled_icon_button_height(ui.ctx());
             ui.horizontal(|ui| {
-                let replay = ui
-                    .add_enabled_ui(app.can_export(), |ui| {
+                let gap = ui.spacing().item_spacing.x;
+                let row_width = ui.available_width();
+                let replay_label = tr("Replay");
+                let share_label = tr("Share");
+                // Long labels truncate before Export gets less than a third.
+                let side_width = moduwu_design::labelled_icon_button_width(ui, replay_label)
+                    .max(moduwu_design::labelled_icon_button_width(ui, share_label))
+                    .min(((row_width - gap * 2.0) / 3.0).max(1.0));
+                let side_button = |ui: &mut Ui, enabled, icon, label| {
+                    ui.add_enabled_ui(enabled, |ui| {
                         moduwu_design::labelled_icon_button(
                             ui,
                             moduwu_design::ButtonKind::Secondary,
-                            Some(moduwu_design::Icon::Film),
-                            tr("Replay"),
-                            None,
+                            Some(icon),
+                            label,
+                            Some(side_width),
                         )
                     })
                     .inner
-                    .on_hover_text(tr("Create and share edit replay"));
+                };
+                let replay = side_button(
+                    ui,
+                    app.can_export(),
+                    moduwu_design::Icon::Film,
+                    replay_label,
+                )
+                .on_hover_text(tr("Create and share edit replay"));
                 if replay.clicked() {
                     app.create_edit_replay(frame);
                 }
-                let gap = ui.spacing().item_spacing.x;
-                let export_width = (ui.available_width() - height - gap).max(height);
+                let export_width = (row_width - (side_width + gap) * 2.0).max(1.0);
                 let export = ui
                     .add_enabled_ui(export_enabled, |ui| {
                         moduwu_design::labelled_icon_button(
@@ -497,16 +510,9 @@ impl Sidebar {
                         )
                     })
                     .inner;
-                let share = ui
-                    .add_enabled_ui(export_enabled, |ui| {
-                        moduwu_design::ghost_icon_button(
-                            ui,
-                            moduwu_design::Icon::Share,
-                            egui::Vec2::splat(height),
-                            tr("Export and share"),
-                        )
-                    })
-                    .inner;
+                let share =
+                    side_button(ui, export_enabled, moduwu_design::Icon::Share, share_label)
+                        .on_hover_text(tr("Export and share"));
                 if share.clicked() {
                     app.export_and_share(frame);
                 }
