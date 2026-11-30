@@ -7,8 +7,6 @@ use super::*;
 /// The selector a tab moves into the context bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ContextBar {
-    /// The crop's aspect-ratio chips and orientation.
-    CropAspect,
     /// The retouch tools.
     RetouchTools,
 }
@@ -17,7 +15,6 @@ impl ContextBar {
     /// The bar the current tab shows, if any.
     pub(crate) fn of(app: &CalibRawApp) -> Option<Self> {
         match app.ui.sidebar_tab {
-            SidebarTab::Crop => Some(Self::CropAspect),
             SidebarTab::Inpainting => Some(Self::RetouchTools),
             _ => None,
         }
@@ -27,7 +24,6 @@ impl ContextBar {
     /// installed in `ctx`.
     pub(crate) fn height(self, ctx: &egui::Context) -> f32 {
         match self {
-            Self::CropAspect => 48.0 + 2.0 * moduwu_design::SPACE_SM,
             Self::RetouchTools => {
                 moduwu_design::Metrics::of(ctx).control_height + 2.0 * moduwu_design::SPACE_SM
             }
@@ -39,9 +35,6 @@ impl Sidebar {
     /// The contents of the context `bar`, laid out across `ui`.
     pub(crate) fn show_context_bar(ui: &mut Ui, app: &mut CalibRawApp, bar: ContextBar) {
         match bar {
-            ContextBar::CropAspect => {
-                Self::padded_bar_row(ui, |ui| Self::show_crop_aspect_bar(ui, app));
-            }
             ContextBar::RetouchTools => {
                 Self::padded_bar_row(ui, |ui| Self::show_inpaint_tool_row(ui, app));
             }

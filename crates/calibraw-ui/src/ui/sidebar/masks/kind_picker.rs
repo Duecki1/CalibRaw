@@ -3,6 +3,7 @@
 use super::*;
 use crate::i18n::tr;
 use egui_phosphor::bold;
+use moduwu_design::Icon;
 use moduwu_design::{IconTile, TileSize};
 
 /// The picker's width when its button is narrower, as the strip's are.
@@ -49,10 +50,22 @@ pub(super) fn combine_choices(ui: &mut Ui, selected: &mut MaskCombineMode) {
         let width = moduwu_design::tile_width(ui, modes.len());
         for (mode, icon) in modes
             .into_iter()
-            .zip([bold::PLUS, bold::MINUS, bold::INTERSECT])
+            .zip([Icon::Plus, Icon::Minus, Icon::Intersect])
         {
-            let label = format!("{icon} {}", tr(mode.label()));
-            if moduwu_design::segmented_button(ui, &label, *selected == mode, width).clicked() {
+            let kind = if *selected == mode {
+                moduwu_design::ButtonKind::Selected
+            } else {
+                moduwu_design::ButtonKind::Secondary
+            };
+            if moduwu_design::labelled_icon_button(
+                ui,
+                kind,
+                Some(icon),
+                tr(mode.label()),
+                Some(width),
+            )
+            .clicked()
+            {
                 *selected = mode;
             }
         }
@@ -79,8 +92,14 @@ pub(super) fn new_mask_button(ui: &mut Ui, enabled: bool) -> Option<MaskKind> {
     let title = tr("New mask");
     let response = ui
         .add_enabled_ui(enabled, |ui| {
-            moduwu_design::secondary_button(ui, moduwu_design::icon_text(bold::PLUS, tr("New")))
-                .on_hover_text(title)
+            moduwu_design::labelled_icon_button(
+                ui,
+                moduwu_design::ButtonKind::Secondary,
+                Some(Icon::Plus),
+                tr("New"),
+                None,
+            )
+            .on_hover_text(title)
         })
         .inner;
     show_new_mask_picker(&response, title)
@@ -91,7 +110,7 @@ pub(super) fn new_mask_icon(ui: &mut Ui, enabled: bool) -> Option<MaskKind> {
     let title = tr("New mask");
     let response = ui
         .add_enabled_ui(enabled, |ui| {
-            moduwu_design::ghost_icon_button(ui, bold::PLUS, egui::Vec2::splat(32.0), title)
+            moduwu_design::ghost_icon_button(ui, Icon::Plus, egui::Vec2::splat(32.0), title)
         })
         .inner;
     show_new_mask_picker(&response, title)
@@ -120,11 +139,10 @@ fn new_tile(ui: &mut Ui, title: &str) -> egui::Response {
         visuals.bg_stroke,
         egui::StrokeKind::Inside,
     );
-    painter.text(
-        tile.center(),
-        egui::Align2::CENTER_CENTER,
-        bold::PLUS,
-        egui::FontId::proportional(20.0),
+    moduwu_design::paint_icon(
+        painter,
+        egui::Rect::from_center_size(tile.center(), egui::Vec2::splat(18.0)),
+        Icon::Plus,
         visuals.text_color(),
     );
     painter.text(
@@ -156,7 +174,7 @@ pub(super) fn add_component(
     let title = tr("Add component");
     let response = ui
         .add_enabled_ui(enabled, |ui| {
-            moduwu_design::dashed_button_with_height(ui, bold::PLUS, title, height)
+            moduwu_design::dashed_button_with_height(ui, Icon::Plus, title, height)
         })
         .inner;
     let mode_id = response.id.with("combine");
@@ -181,7 +199,12 @@ pub(super) fn add_component(
 }
 
 fn add_row(ui: &mut Ui, label: &str) -> egui::Response {
-    moduwu_design::dashed_button(ui, bold::PLUS, label)
+    moduwu_design::dashed_button_with_height(
+        ui,
+        Icon::Plus,
+        label,
+        crate::ui::layout::add_row_height(ui.ctx()),
+    )
 }
 
 /// Tiles per row in a picker `width` points wide: four where they keep
@@ -196,21 +219,21 @@ pub(in crate::ui::sidebar) fn picker_columns(width: f32) -> usize {
     }
 }
 
-pub(super) fn mask_kind_icon(kind: MaskKind) -> &'static str {
+pub(super) fn mask_kind_icon(kind: MaskKind) -> Icon {
     match kind {
-        MaskKind::Subject => bold::USER,
-        MaskKind::Background => bold::MOUNTAINS,
-        MaskKind::Linear => bold::ARTICLE,
-        MaskKind::Radial => bold::CIRCLE_DASHED,
-        MaskKind::Brush => bold::PAINT_BRUSH,
-        MaskKind::Sky => bold::CLOUD,
-        MaskKind::Person => bold::USERS,
-        MaskKind::Object => bold::CUBE,
-        MaskKind::Path => bold::PEN_NIB,
-        MaskKind::LuminanceRange => bold::CIRCLE_HALF,
-        MaskKind::ColorRange => bold::DROP,
-        MaskKind::DepthRange => bold::STACK,
-        MaskKind::Fullscreen => bold::CORNERS_OUT,
+        MaskKind::Subject => Icon::Person,
+        MaskKind::Background => Icon::Mountains,
+        MaskKind::Linear => Icon::Gradient,
+        MaskKind::Radial => Icon::Radial,
+        MaskKind::Brush => Icon::Brush,
+        MaskKind::Sky => Icon::Cloud,
+        MaskKind::Person => Icon::People,
+        MaskKind::Object => Icon::Cube,
+        MaskKind::Path => Icon::Pen,
+        MaskKind::LuminanceRange => Icon::HalfCircle,
+        MaskKind::ColorRange => Icon::Droplet,
+        MaskKind::DepthRange => Icon::Layers,
+        MaskKind::Fullscreen => Icon::Frame,
     }
 }
 

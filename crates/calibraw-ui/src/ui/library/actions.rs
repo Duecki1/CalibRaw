@@ -186,7 +186,7 @@ fn adjustment_actions_menu(
     if menu_row(
         ui,
         enabled && single.is_some(),
-        MenuItem::new(tr("Copy adjustments")).icon(BarAction::CopyAdjustments.glyph()),
+        MenuItem::new(tr("Copy edits")).icon(BarAction::CopyAdjustments.glyph()),
     )
     .clicked()
     {
@@ -195,7 +195,7 @@ fn adjustment_actions_menu(
     if menu_row(
         ui,
         enabled && single.is_some(),
-        MenuItem::new(tr("Choose adjustments to copy…")).icon(bold::LIST_CHECKS),
+        MenuItem::new(tr("Choose edits to copy…")).icon(bold::LIST_CHECKS),
     )
     .clicked()
     {
@@ -204,7 +204,7 @@ fn adjustment_actions_menu(
     if menu_row(
         ui,
         enabled && app.library.has_copied_adjustments(),
-        MenuItem::new(tr("Paste adjustments")).icon(BarAction::PasteAdjustments.glyph()),
+        MenuItem::new(tr("Paste edits")).icon(BarAction::PasteAdjustments.glyph()),
     )
     .on_disabled_hover_text(tr("Copy adjustments from an image first"))
     .clicked()
@@ -717,8 +717,8 @@ impl BarAction {
         match self {
             Self::Export => tr("Export"),
             Self::Merge(kind) => kind.title(),
-            Self::CopyAdjustments => tr("Copy adjustments"),
-            Self::PasteAdjustments => tr("Paste adjustments"),
+            Self::CopyAdjustments => tr("Copy edits"),
+            Self::PasteAdjustments => tr("Paste edits"),
             Self::Copy => tr("Copy"),
         }
     }

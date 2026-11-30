@@ -184,6 +184,19 @@ pub(crate) fn panel_padding(ctx: &egui::Context) -> f32 {
     }
 }
 
+/// Height of a dashed add row in a panel (New preset, Add effect): 36 pt,
+/// 32 at compact density and 48 on touch layouts.
+pub(crate) fn add_row_height(ctx: &egui::Context) -> f32 {
+    let metrics = moduwu_design::Metrics::of(ctx);
+    if metrics.touch_layout {
+        48.0
+    } else if metrics.density.is_compact() {
+        32.0
+    } else {
+        36.0
+    }
+}
+
 /// Returns the width explicitly selected with the Develop sidebar resize handle.
 ///
 /// `egui::Panel` also persists content-driven width changes, so this separate

@@ -15,11 +15,9 @@ pub(crate) fn ai_edit_notice(ui: &mut Ui) -> Response {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(egui_phosphor::bold::SPARKLE)
-                        .size(moduwu_design::toolbar_icon_size().y)
-                        .color(warn),
-                );
+                let (icon, _) =
+                    ui.allocate_exact_size(egui::Vec2::splat(18.0), egui::Sense::hover());
+                moduwu_design::paint_icon(ui.painter(), icon, moduwu_design::Icon::Sparkle, warn);
                 ui.label(RichText::new(title).strong().color(warn));
             });
         })

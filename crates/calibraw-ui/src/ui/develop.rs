@@ -644,12 +644,14 @@ fn show_reference_pane(ui: &mut Ui, app: &mut CalibRawApp) {
                 egui::pos2(rect.right() - 34.0, rect.top() + 8.0),
                 egui::vec2(26.0, 26.0),
             );
-            let close = ui.put(
-                close_rect,
-                egui::Button::new(egui_phosphor::bold::X)
-                    .min_size(close_rect.size())
-                    .corner_radius(5.0),
-            );
+            let close = ui.put(close_rect, |ui: &mut egui::Ui| {
+                moduwu_design::icon_button(
+                    ui,
+                    moduwu_design::Icon::Close,
+                    close_rect.size(),
+                    tr("Close"),
+                )
+            });
             if close.clicked() {
                 app.develop_ui.reference.clear();
             }

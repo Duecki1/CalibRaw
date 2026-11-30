@@ -57,7 +57,7 @@ pub(crate) fn point_color(
                 .add_enabled_ui(!colors.is_empty(), |ui| {
                     moduwu_design::ghost_icon_button(
                         ui,
-                        bold::TRASH,
+                        moduwu_design::Icon::Trash,
                         moduwu_design::toolbar_icon_size(),
                         tr("Delete selected color"),
                     )
@@ -68,7 +68,7 @@ pub(crate) fn point_color(
                 .add_enabled_ui(!colors.is_empty(), |ui| {
                     moduwu_design::ghost_icon_button(
                         ui,
-                        bold::ARROW_COUNTER_CLOCKWISE,
+                        moduwu_design::Icon::Reset,
                         moduwu_design::toolbar_icon_size(),
                         tr("Reset this color's adjustments and ranges"),
                     )
@@ -105,14 +105,14 @@ pub(crate) fn point_color(
                 }
                 moduwu_design::context_menu(&response, |ui| {
                     let reset_item =
-                        MenuItem::new(tr("Reset color")).icon(bold::ARROW_COUNTER_CLOCKWISE);
+                        MenuItem::new(tr("Reset color")).icon(moduwu_design::Icon::Reset);
                     if ui.add(reset_item).clicked() {
                         state.selected = index;
                         reset = true;
                         ui.close();
                     }
                     let delete_item = MenuItem::new(tr("Delete color"))
-                        .icon(bold::TRASH)
+                        .icon(moduwu_design::Icon::Trash)
                         .destructive();
                     if ui.add(delete_item).clicked() {
                         state.selected = index;
@@ -120,7 +120,7 @@ pub(crate) fn point_color(
                         ui.close();
                     }
                     let delete_all_item = MenuItem::new(tr("Delete all colors"))
-                        .icon(bold::TRASH)
+                        .icon(moduwu_design::Icon::Trash)
                         .destructive();
                     if ui.add(delete_all_item).clicked() {
                         delete_all = true;
@@ -128,11 +128,10 @@ pub(crate) fn point_color(
                     }
                 });
             } else if index == colors.len() {
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    bold::PLUS,
-                    egui::FontId::proportional(14.0),
+                moduwu_design::paint_icon(
+                    ui.painter(),
+                    egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(12.0)),
+                    moduwu_design::Icon::Plus,
                     ui.visuals().weak_text_color(),
                 );
                 if response.on_hover_text(tr("Sample another color")).clicked() {

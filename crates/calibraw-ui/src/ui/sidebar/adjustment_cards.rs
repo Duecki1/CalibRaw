@@ -203,7 +203,7 @@ impl Sidebar {
         let reset = moduwu_design::section_reset_button(
             ui,
             state.offers_reset(),
-            egui_phosphor::bold::ARROW_CLOCKWISE,
+            moduwu_design::Icon::Reset,
             &tr_fmt("Reset {title}", &[("title", &name)]),
         );
         if reset.as_ref().is_some_and(egui::Response::clicked) {
@@ -308,7 +308,7 @@ impl Sidebar {
                     moduwu_design::section_header_height(moduwu_design::Metrics::of(ui.ctx()));
                 let body = |ui: &mut Ui| {
                     ui.add_enabled_ui(state.on, contents);
-                    ui.add_space(moduwu_design::SECTION_BOTTOM_SPACE);
+                    ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.5);
                 };
                 if foldable && !Self::cards_use_footer(ui.ctx()) {
                     let mut header_clicked = false;

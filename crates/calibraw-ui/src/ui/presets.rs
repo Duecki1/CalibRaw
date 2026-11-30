@@ -155,18 +155,18 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
     let list = PresetList::from_app(app);
     let mut action = None;
 
-    if let Some((name, amount)) = app.applied_preset_amount() {
-        let name = name.to_owned();
+    // The applied preset's amount; its row below shows which preset it is.
+    if let Some((_, amount)) = app.applied_preset_amount() {
+        let padding = crate::ui::layout::panel_padding(ui.ctx());
         let mut percent = amount * 100.0;
-        let changed = moduwu_design::flat_section(ui, |ui| {
-            ui.add(egui::Label::new(egui::RichText::new(&name).strong()).truncate());
-            AdjustmentSlider::new(tr("Amount"), &mut percent, 0.0..=100.0)
-                .decimals(0)
-                .step(1.0)
-                .reset_to(100.0)
-                .show(ui)
-        })
-        .inner;
+        let changed = AdjustmentSlider::new(tr("Amount"), &mut percent, 0.0..=100.0)
+            .decimals(0)
+            .step(1.0)
+            .reset_to(100.0)
+            .show(ui);
+        ui.add_space(padding * 0.5);
+        moduwu_design::section_divider(ui);
+        ui.add_space(padding * 0.5);
         if changed {
             app.set_applied_preset_amount(percent / 100.0);
         }
@@ -282,7 +282,7 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
                         ui.add_space(PRESET_ROW_GAP - ui.spacing().item_spacing.y);
                     }
                 }
-                ui.add_space(moduwu_design::SPACE_XS);
+                ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.5);
             });
         }
         new_preset_group = Some(
@@ -336,6 +336,8 @@ fn show_preset_group_selector(
     action: &mut Option<PresetAction>,
 ) {
     let height = moduwu_design::Metrics::of(ui.ctx()).control_height;
+    let padding = crate::ui::layout::panel_padding(ui.ctx());
+    ui.add_space(4.0);
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), height),
         egui::Layout::right_to_left(egui::Align::Center),
@@ -381,6 +383,7 @@ fn show_preset_group_selector(
             });
         },
     );
+    ui.add_space(padding * 0.75);
 }
 
 /// A group's ⋯ button and its menu: a new preset in it, rename and delete.
@@ -392,8 +395,8 @@ fn group_menu_button(
 ) {
     let more = moduwu_design::ghost_icon_button(
         ui,
-        bold::DOTS_THREE,
-        moduwu_design::toolbar_icon_size(),
+        moduwu_design::Icon::More,
+        egui::Vec2::splat(28.0),
         tr("More actions"),
     );
     moduwu_design::dropdown_menu(&more, |ui| {
@@ -401,7 +404,7 @@ fn group_menu_button(
         if ui
             .add_enabled(
                 can_create_preset,
-                MenuItem::new(tr("New preset in this group")).icon(bold::PLUS),
+                MenuItem::new(tr("New preset in this group")).icon(moduwu_design::Icon::Plus),
             )
             .clicked()
         {
@@ -417,7 +420,7 @@ fn group_menu_button(
         }
         ui.separator();
         let delete = MenuItem::new(tr("Delete group…"))
-            .icon(bold::TRASH)
+            .icon(moduwu_design::Icon::Trash)
             .destructive();
         if ui.add(delete).clicked() {
             *action = Some(PresetAction::DeleteGroup(group.to_owned()));
@@ -433,7 +436,7 @@ fn show_group_heading(
     can_create_preset: bool,
     action: &mut Option<PresetAction>,
 ) {
-    let height = moduwu_design::section_header_height(moduwu_design::Metrics::of(ui.ctx()));
+    let height = moduwu_design::section_heading_height(moduwu_design::Metrics::of(ui.ctx()));
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), height),
         egui::Layout::right_to_left(egui::Align::Center),
@@ -447,11 +450,19 @@ fn show_group_heading(
 }
 
 fn show_new_preset(ui: &mut Ui, enabled: bool) -> egui::Response {
-    ui.add_enabled_ui(enabled, |ui| {
-        moduwu_design::dashed_button(ui, bold::PLUS, tr("New preset"))
-    })
-    .inner
-    .on_disabled_hover_text(tr("Open a photo to create a preset from its settings"))
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            moduwu_design::dashed_button_with_height(
+                ui,
+                moduwu_design::Icon::Plus,
+                tr("New preset"),
+                crate::ui::layout::add_row_height(ui.ctx()),
+            )
+        })
+        .inner
+        .on_disabled_hover_text(tr("Open a photo to create a preset from its settings"));
+    ui.add_space(crate::ui::layout::panel_padding(ui.ctx()));
+    response
 }
 
 /// A preset row's thumbnail: rendered (its texture and size), on its way,
@@ -567,11 +578,13 @@ fn show_preset_row(
             color,
         );
         if selected {
-            painter.text(
-                egui::pos2(rect.right() - 20.0, rect.center().y),
-                egui::Align2::CENTER_CENTER,
-                bold::CHECK,
-                egui::FontId::proportional(16.0),
+            moduwu_design::paint_icon(
+                &painter,
+                egui::Rect::from_center_size(
+                    egui::pos2(rect.right() - 20.0, rect.center().y),
+                    egui::Vec2::splat(16.0),
+                ),
+                moduwu_design::Icon::Check,
                 color,
             );
         }
@@ -708,11 +721,13 @@ fn show_preset_list(
             color,
         );
         if selected {
-            painter.text(
-                egui::pos2(item.right() - 16.0, item.center().y),
-                egui::Align2::CENTER_CENTER,
-                bold::CHECK,
-                egui::FontId::proportional(13.0),
+            moduwu_design::paint_icon(
+                &painter,
+                egui::Rect::from_center_size(
+                    egui::pos2(item.right() - 16.0, item.center().y),
+                    egui::Vec2::splat(13.0),
+                ),
+                moduwu_design::Icon::Check,
                 color,
             );
         }
@@ -738,7 +753,7 @@ fn preset_actions_menu(
     action: &mut Option<PresetAction>,
 ) {
     if ui
-        .add(MenuItem::new(tr("Apply to this photo")).icon(bold::PALETTE))
+        .add(MenuItem::new(tr("Apply to this photo")).icon(moduwu_design::Icon::Palette))
         .clicked()
     {
         *action = Some(PresetAction::Apply(entry.path.clone()));
@@ -753,14 +768,16 @@ fn preset_actions_menu(
     }
     if caps.has_folders()
         && ui
-            .add(MenuItem::new(tr("Export…")).icon(bold::EXPORT))
+            .add(MenuItem::new(tr("Export…")).icon(moduwu_design::Icon::Export))
             .clicked()
     {
         *action = Some(PresetAction::Export(entry.path.clone()));
         ui.close();
     }
     ui.separator();
-    let delete_item = MenuItem::new(tr("Delete…")).icon(bold::TRASH).destructive();
+    let delete_item = MenuItem::new(tr("Delete…"))
+        .icon(moduwu_design::Icon::Trash)
+        .destructive();
     if ui.add(delete_item).clicked() {
         *action = Some(PresetAction::Delete(entry.path.clone()));
         ui.close();

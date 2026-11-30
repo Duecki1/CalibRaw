@@ -1,9 +1,7 @@
 use crate::app::ToneCurveTab;
 use crate::i18n::tr;
 use crate::pipeline::{PointCurve, MAX_POINT_CURVE_POINTS};
-use crate::ui::icons::{icon_toggle_button, UiIcon};
 use crate::ui::theme::{CHANNEL_BLUE, CHANNEL_GREEN, CHANNEL_RED};
-use eframe::egui::Align;
 use eframe::egui::{self, Color32, Pos2, Sense, Stroke, StrokeKind, Ui};
 
 const CURVE_HEIGHT: f32 = 210.0;
@@ -471,7 +469,8 @@ pub(crate) fn tone_curve_channel_editor(
     changed
 }
 
-/// The channel tabs in a row, then the reset and placement buttons.
+/// The channel as one segmented choice, then the reset and placement
+/// buttons, and a small gap before the curve.
 fn channel_row(
     ui: &mut Ui,
     curves: &mut ToneCurveChannels<'_>,
@@ -482,27 +481,25 @@ fn channel_row(
     let mut changed = false;
     ui.horizontal(|ui| {
         let spacing = ui.spacing().item_spacing.x;
-        let segment_width = ((ui.available_width()
-            - moduwu_design::Metrics::of(ui.ctx()).toolbar_icon_edge * 2.0
-            - spacing * 5.0)
-            .max(min_segment_width))
-            / 4.0;
-        for (tab, label, color) in tone_curve_tabs() {
-            let text = egui::RichText::new(label).color(color);
-            if moduwu_design::segmented_button(ui, text, *selected_tab == tab, segment_width)
-                .on_hover_text(tone_curve_description(tab))
-                .clicked()
-            {
-                *selected_tab = tab;
-            }
-        }
-        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-            overlay_toggle(ui, overlay);
-            changed |= reset_button(ui, curves, *selected_tab);
-        });
+        let width = (ui.available_width() - 2.0 * (CHANNEL_BUTTON_EDGE + spacing))
+            .max(min_segment_width * 4.0);
+        let options = [
+            (ToneCurveTab::Rgb, tr("RGB")),
+            (ToneCurveTab::Red, tr("Red")),
+            (ToneCurveTab::Green, tr("Green")),
+            (ToneCurveTab::Blue, tr("Blue")),
+        ];
+        moduwu_design::segmented_control(ui, selected_tab, &options, width)
+            .on_hover_text(tone_curve_description(*selected_tab));
+        changed |= reset_button(ui, curves, *selected_tab);
+        overlay_toggle(ui, overlay);
     });
+    ui.add_space(6.0);
     changed
 }
+
+/// Edge of the reset and placement buttons beside the channel choice.
+const CHANNEL_BUTTON_EDGE: f32 = 32.0;
 
 fn reset_button(
     ui: &mut Ui,
@@ -511,8 +508,8 @@ fn reset_button(
 ) -> bool {
     let clicked = moduwu_design::ghost_icon_button(
         ui,
-        egui_phosphor::bold::ARROW_COUNTER_CLOCKWISE,
-        moduwu_design::toolbar_icon_size(),
+        moduwu_design::Icon::Reset,
+        egui::Vec2::splat(CHANNEL_BUTTON_EDGE),
         tr("Reset the selected tone curve"),
     )
     .clicked();
@@ -524,11 +521,16 @@ fn reset_button(
 
 /// Switches the curve between the panel and the preview.
 fn overlay_toggle(ui: &mut Ui, overlay: &mut bool) {
-    if icon_toggle_button(
+    let icon = if *overlay {
+        moduwu_design::Icon::Dock
+    } else {
+        moduwu_design::Icon::PopOut
+    };
+    if moduwu_design::ghost_icon_toggle_button(
         ui,
-        UiIcon::PhotoOverlay,
+        icon,
         *overlay,
-        moduwu_design::toolbar_icon_size(),
+        egui::Vec2::splat(CHANNEL_BUTTON_EDGE),
         tr("Curve over the photo"),
     )
     .clicked()

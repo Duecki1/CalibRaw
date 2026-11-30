@@ -6,7 +6,7 @@ mod instances;
 pub(super) mod legacy;
 pub(super) mod lens_blur;
 pub(super) mod light_shafts;
-mod picker;
+pub(in crate::ui::sidebar) mod picker;
 pub(super) mod radial_blur;
 pub(super) mod relight;
 pub(super) mod tilt_shift;
@@ -193,7 +193,7 @@ fn effect_card_frame(
                         if let Some(button) = moduwu_design::section_reset_button(
                             ui,
                             reset.edited,
-                            egui_phosphor::bold::ARROW_COUNTER_CLOCKWISE,
+                            moduwu_design::Icon::Reset,
                             &tr_fmt("Reset {title}", &[("title", &name)]),
                         ) {
                             *reset.requested = button.clicked();
@@ -206,7 +206,7 @@ fn effect_card_frame(
                     rects.push(switch.rect);
                     let menu = moduwu_design::section_menu_button(
                         ui,
-                        egui_phosphor::bold::DOTS_THREE,
+                        moduwu_design::Icon::More,
                         tr("More actions"),
                         |ui| {
                             let label = tr_fmt("Remove {title}", &[("title", &name)]);

@@ -160,9 +160,9 @@ impl Sidebar {
                 moduwu_design::ghost_icon_button(
                     ui,
                     if overlay {
-                        egui_phosphor::bold::SQUARE_HALF
+                        moduwu_design::Icon::Dock
                     } else {
-                        egui_phosphor::bold::ARROW_SQUARE_OUT
+                        moduwu_design::Icon::PopOut
                     },
                     egui::Vec2::splat(24.0),
                     tr("Histogram over the photo"),

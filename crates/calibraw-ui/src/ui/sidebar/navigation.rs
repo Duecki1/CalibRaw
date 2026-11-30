@@ -83,7 +83,7 @@ impl Sidebar {
             if Self::panel_has_actions(app) {
                 let menu = moduwu_design::ghost_icon_button(
                     ui,
-                    egui_phosphor::bold::DOTS_THREE,
+                    moduwu_design::Icon::More,
                     more_edge,
                     tr("More actions"),
                 );
@@ -114,8 +114,8 @@ impl Sidebar {
             | SidebarTab::Crop
             | SidebarTab::Inpainting
             | SidebarTab::Masks => true,
-            SidebarTab::Presets => true,
-            SidebarTab::Export | SidebarTab::Info => false,
+            SidebarTab::Presets | SidebarTab::Export => true,
+            SidebarTab::Info => false,
         }
     }
 
@@ -125,23 +125,19 @@ impl Sidebar {
     pub(crate) fn show_panel_actions(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         use egui_phosphor::bold as icons;
         // The icons show where the menu is a sheet.
-        let item = |ui: &mut Ui, enabled: bool, icon: &'static str, label: &str| {
-            let clicked = ui
-                .add_enabled(enabled, moduwu_design::MenuItem::new(label).icon(icon))
-                .clicked();
-            if clicked {
-                ui.close();
-            }
-            clicked
-        };
+        let item =
+            |ui: &mut Ui, enabled: bool, icon: moduwu_design::Glyph<'static>, label: &str| {
+                let clicked = ui
+                    .add_enabled(enabled, moduwu_design::MenuItem::new(label).icon(icon))
+                    .clicked();
+                if clicked {
+                    ui.close();
+                }
+                clicked
+            };
         match app.ui.sidebar_tab {
             SidebarTab::Adjustments => {
-                if item(
-                    ui,
-                    true,
-                    icons::ARROW_COUNTER_CLOCKWISE,
-                    tr("Reset all develop adjustments"),
-                ) {
+                if item(ui, true, moduwu_design::Icon::Reset.into(), tr("Reset all")) {
                     app.reset_develop_adjustments();
                 }
             }
@@ -149,7 +145,7 @@ impl Sidebar {
                 if item(
                     ui,
                     true,
-                    icons::ARROW_COUNTER_CLOCKWISE,
+                    moduwu_design::Icon::Reset.into(),
                     tr("Reset crop and geometry"),
                 ) {
                     Self::reset_crop(app);
@@ -173,7 +169,7 @@ impl Sidebar {
                 if item(
                     ui,
                     active_stroke_count != 0 && !app.inpaint_processing(),
-                    icons::TRASH,
+                    moduwu_design::Icon::Trash.into(),
                     &label,
                 ) {
                     app.clear_inpainting_tool();
@@ -184,13 +180,13 @@ impl Sidebar {
                 if let Some((mask_index, component_index)) = app.masks.stack.ensure_selection() {
                     use super::adjustment_cards::CardAction;
                     let component = tr_fmt("Reset {title}", &[("title", &tr("Component"))]);
-                    if item(ui, true, icons::ARROW_COUNTER_CLOCKWISE, &component) {
+                    if item(ui, true, moduwu_design::Icon::Reset.into(), &component) {
                         let mask = &mut app.masks.stack.masks[mask_index];
                         let changed = Self::reset_submask(mask, component_index, CardAction::Reset);
                         Self::apply_mask_geometry_change(ui, app, mask_index, changed);
                     }
                     let mask_label = tr_fmt("Reset {title}", &[("title", &tr("Mask"))]);
-                    if item(ui, true, icons::ARROW_COUNTER_CLOCKWISE, &mask_label) {
+                    if item(ui, true, moduwu_design::Icon::Reset.into(), &mask_label) {
                         let mask = &mut app.masks.stack.masks[mask_index];
                         let changed = Self::reset_mask_group(mask, CardAction::Reset);
                         Self::apply_mask_geometry_change(ui, app, mask_index, changed);
@@ -198,7 +194,7 @@ impl Sidebar {
                     if item(
                         ui,
                         true,
-                        icons::ARROW_COUNTER_CLOCKWISE,
+                        moduwu_design::Icon::Reset.into(),
                         tr("Reset local adjustments"),
                     ) {
                         app.masks.stack.masks[mask_index].adjustments.reset();
@@ -209,7 +205,7 @@ impl Sidebar {
                 if item(
                     ui,
                     true,
-                    icons::ARROW_COUNTER_CLOCKWISE,
+                    moduwu_design::Icon::Reset.into(),
                     tr("Reset all masks and clear the subject mask cache"),
                 ) {
                     app.reset_masks();
@@ -219,7 +215,7 @@ impl Sidebar {
                 if item(
                     ui,
                     app.presets.is_available(),
-                    icons::FOLDER_PLUS,
+                    icons::FOLDER_PLUS.into(),
                     tr("New group"),
                 ) {
                     app.open_group_dialog(crate::app::GroupDialogMode::Create);
@@ -228,14 +224,17 @@ impl Sidebar {
                     && item(
                         ui,
                         app.presets.is_available(),
-                        icons::DOWNLOAD_SIMPLE,
+                        icons::DOWNLOAD_SIMPLE.into(),
                         tr("Import presets"),
                     )
                 {
                     app.choose_preset_files_to_import();
                 }
             }
-            SidebarTab::Export | SidebarTab::Info => {}
+            SidebarTab::Export => {
+                crate::ui::library::show_current_photo_adjustment_actions(ui, app, frame);
+            }
+            SidebarTab::Info => {}
         }
         if Self::tab_shows_histogram(app.ui.sidebar_tab) {
             ui.separator();
@@ -244,7 +243,7 @@ impl Sidebar {
             if moduwu_design::menu_checkbox_item(
                 ui,
                 &mut app.develop_ui.histogram_open,
-                tr("Show RGB + luminance histogram"),
+                tr("Histogram"),
             )
             .changed()
             {
@@ -281,9 +280,11 @@ impl Sidebar {
                 .id_salt("develop-sidebar-content")
                 .animated(!single_open_cards::settling(ui.ctx()))
                 .scroll_source(sidebar_scroll_source)
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    // Panels lay out like the design mock: no vertical item
+                    // spacing, each control leaving its own space.
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     // The portrait sheet spans the screen, so it pads its flat
                     // sections itself; the docked panel's frame pads them there.
                     let padding = if layout == ScreenLayout::Vertical {

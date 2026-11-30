@@ -1,7 +1,7 @@
 use crate::app::{AppAction, AppTab, CalibRawApp, SaveStatus};
 use crate::i18n::{tr, tr_fmt};
 use crate::ui::capture_format::{
-    format_aperture, format_focal_length, format_iso, format_shutter_speed, FIELD_SEPARATOR,
+    format_aperture, format_iso, format_shutter_speed, FIELD_SEPARATOR,
 };
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
 use eframe::egui::text::{LayoutJob, TextFormat};
@@ -175,12 +175,7 @@ impl TopBar {
     }
 
     pub(crate) fn back_icon_button(ui: &mut Ui, size: egui::Vec2) -> egui::Response {
-        moduwu_design::ghost_icon_button(
-            ui,
-            egui_phosphor::bold::ARROW_LEFT,
-            size,
-            tr("Back to Library"),
-        )
+        moduwu_design::ghost_icon_button(ui, moduwu_design::Icon::Back, size, tr("Back to Library"))
     }
 
     fn history_icon_button(
@@ -191,9 +186,9 @@ impl TopBar {
         hover_text: &str,
     ) -> egui::Response {
         let icon = if redo {
-            egui_phosphor::bold::ARROW_U_UP_RIGHT
+            moduwu_design::Icon::Redo
         } else {
-            egui_phosphor::bold::ARROW_U_UP_LEFT
+            moduwu_design::Icon::Undo
         };
         ui.add_enabled_ui(enabled, |ui| {
             moduwu_design::ghost_icon_button(ui, icon, size, hover_text)
@@ -226,7 +221,7 @@ impl TopBar {
                     AppAction::UndoEdit
                 }),
                 redo,
-                moduwu_design::toolbar_icon_size(),
+                Self::icon_edge(ui),
                 tooltip,
             )
             .clicked()
@@ -245,21 +240,30 @@ impl TopBar {
     /// retries. Nothing shows while the photo cannot be saved.
     fn show_save_status(ui: &mut Ui, app: &mut CalibRawApp) {
         use egui_phosphor::bold as icons;
+        use moduwu_design::{Glyph, Icon};
         let status = app.save_status();
-        let (icon, label, color) = match status {
+        let (icon, label, color): (Glyph<'_>, _, _) = match status {
             SaveStatus::Unavailable => return,
             SaveStatus::Pending => (
-                icons::DOT_OUTLINE,
+                icons::DOT_OUTLINE.into(),
                 tr("Edited"),
                 ui.visuals().weak_text_color(),
             ),
             SaveStatus::Saving => (
-                icons::CLOUD_ARROW_UP,
+                icons::CLOUD_ARROW_UP.into(),
                 tr("Saving…"),
                 ui.visuals().weak_text_color(),
             ),
-            SaveStatus::Saved => (icons::CHECK, tr("Saved"), ui.visuals().weak_text_color()),
-            SaveStatus::Failed => (icons::WARNING, tr("Not saved"), ui.visuals().warn_fg_color),
+            SaveStatus::Saved => (
+                Icon::Check.into(),
+                tr("Saved"),
+                ui.visuals().weak_text_color(),
+            ),
+            SaveStatus::Failed => (
+                icons::WARNING.into(),
+                tr("Not saved"),
+                ui.visuals().warn_fg_color,
+            ),
         };
         let tooltip = if status == SaveStatus::Failed {
             tr("Saving failed. Click to try again.").to_owned()
@@ -273,14 +277,32 @@ impl TopBar {
                 None => tr("Save edits now").to_owned(),
             }
         };
-        let text = egui::RichText::new(format!("{icon} {label}"))
-            .small()
-            .color(color);
-        if ui
-            .add(egui::Button::new(text).frame(false))
-            .on_hover_text(tooltip)
-            .clicked()
-        {
+        // A quiet button: a 14 pt icon, then the status in caption text.
+        let font = egui::FontId::proportional(11.0);
+        let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
+        const ICON: f32 = 14.0;
+        let gap = ui.spacing().item_spacing.x;
+        let size = egui::vec2(ICON + gap + galley.size().x, ui.spacing().interact_size.y);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+        if ui.is_rect_visible(rect) {
+            let painter = ui.painter();
+            icon.paint(
+                painter,
+                egui::pos2(rect.left() + ICON * 0.5, rect.center().y),
+                ICON,
+                color,
+            );
+            painter.galley(
+                egui::pos2(
+                    rect.right() - galley.size().x,
+                    rect.center().y - galley.size().y * 0.5,
+                ),
+                galley,
+                color,
+            );
+        }
+        if response.on_hover_text(tooltip).clicked() {
             app.dispatch_action(AppAction::SaveEdits);
         }
     }
@@ -297,7 +319,7 @@ impl TopBar {
                 Self::show_save_status(ui, app);
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                if Self::back_icon_button(ui, moduwu_design::toolbar_icon_size()).clicked() {
+                if Self::back_icon_button(ui, Self::icon_edge(ui)).clicked() {
                     app.activate_tab(AppTab::Library);
                 }
                 Self::show_history_controls(ui, app, false);
@@ -317,9 +339,9 @@ impl TopBar {
         let info_shown = app.develop_ui.sidebar_open && app.ui.sidebar_tab == SidebarTab::Info;
         let response = moduwu_design::ghost_icon_toggle_button(
             ui,
-            icons::DOTS_THREE,
+            moduwu_design::Icon::More,
             info_shown,
-            moduwu_design::toolbar_icon_size(),
+            Self::icon_edge(ui),
             tr("More actions"),
         );
         moduwu_design::dropdown_menu(&response, |ui| {
@@ -330,7 +352,7 @@ impl TopBar {
             crate::ui::library::show_current_photo_review_row(ui, app);
             ui.separator();
             if ui
-                .add(moduwu_design::MenuItem::new(tr("Image Info")).icon(icons::INFO))
+                .add(moduwu_design::MenuItem::new(tr("Photo info")).icon(moduwu_design::Icon::Info))
                 .clicked()
             {
                 // Selecting the open tab again would fold the sheet.
@@ -366,7 +388,7 @@ impl TopBar {
             }
             ui.separator();
             if ui
-                .add(moduwu_design::MenuItem::new(tr("Settings")).icon(icons::GEAR))
+                .add(moduwu_design::MenuItem::new(tr("Settings")).icon(moduwu_design::Icon::Gear))
                 .clicked()
             {
                 app.activate_tab(AppTab::Settings);
@@ -411,27 +433,19 @@ impl TopBar {
             .original_raw
             .as_deref()
             .or(app.develop.loaded_raw.as_deref())?;
-        let text_color = ui.visuals().text_color();
+        // The exposure in weak text; Info holds the focal length and the
+        // lens and camera.
         let dimmed_color = ui.visuals().weak_text_color();
-        let focal_length = format_focal_length(raw.focal_length);
-        let exposure = [
+        let fields: Vec<(String, Color32)> = [
             format_aperture(raw.aperture),
             format_shutter_speed(raw.capture_metadata.shutter_seconds),
             format_iso(raw.capture_metadata.iso_speed),
-            focal_length.clone(),
         ]
         .into_iter()
         .flatten()
-        .map(|field| (field, text_color));
-        let equipment = [&raw.lens_model, &raw.camera_model]
-            .into_iter()
-            .map(|name| name.trim())
-            .filter(|name| !name.is_empty())
-            .map(|name| (name.to_owned(), dimmed_color));
-        let fields: Vec<(String, Color32)> = exposure.chain(equipment).collect();
-        let single_field = focal_length
-            .map(|field| (field, text_color))
-            .or_else(|| fields.first().cloned());
+        .map(|field| (field, dimmed_color))
+        .collect();
+        let single_field = fields.first().cloned();
 
         let font = egui::TextStyle::Body.resolve(ui.style());
         let summary = |fields: &[(String, Color32)]| {
@@ -536,16 +550,14 @@ impl TopBar {
         let mut requested = None;
         ui.add_enabled_ui(enabled, |ui| {
             let readout = develop_zoom_readout(current_zoom, native_zoom);
-            let response = ui
-                .add(
-                    egui::Button::new(readout)
-                        .frame_when_inactive(false)
-                        .min_size(egui::vec2(
-                            0.0,
-                            moduwu_design::Metrics::of(ui.ctx()).control_height,
-                        )),
-                )
-                .on_hover_text(Self::zoom_help(app));
+            let response = moduwu_design::labelled_icon_button(
+                ui,
+                moduwu_design::ButtonKind::Ghost,
+                None,
+                &readout,
+                None,
+            )
+            .on_hover_text(Self::zoom_help(app));
             moduwu_design::dropdown_menu(&response, |ui| {
                 requested = zoom_preset_rows(ui, current_zoom, native_zoom, true);
                 ui.separator();
@@ -632,6 +644,18 @@ impl TopBar {
         Self::show_save_status(ui, app);
     }
 
+    /// The edge of the top bar's icon buttons: 34 pt, 30 at compact density.
+    fn icon_edge(ui: &Ui) -> egui::Vec2 {
+        let metrics = moduwu_design::Metrics::of(ui.ctx());
+        if metrics.touch_layout {
+            egui::Vec2::splat(metrics.toolbar_icon_edge)
+        } else if metrics.density.is_compact() {
+            egui::Vec2::splat(30.0)
+        } else {
+            egui::Vec2::splat(34.0)
+        }
+    }
+
     /// Space between groups of top bar controls: the panel padding.
     fn group_gap(ui: &Ui) -> f32 {
         if moduwu_design::Metrics::of(ui.ctx()).density.is_compact() {
@@ -648,7 +672,7 @@ impl TopBar {
         if moduwu_design::ghost_icon_button(
             ui,
             crate::ui::icons::UiIcon::Sidebar.glyph(),
-            moduwu_design::toolbar_icon_size(),
+            Self::icon_edge(ui),
             if open {
                 tr("Hide editing sidebar")
             } else {
@@ -664,14 +688,21 @@ impl TopBar {
     /// Opens the Export panel. It is the screen's primary button until the
     /// panel shows, whose own Export… then is, so it shows as selected.
     fn show_export_button(ui: &mut Ui, app: &mut CalibRawApp) {
-        let label = moduwu_design::icon_text(egui_phosphor::bold::EXPORT, tr("Export"));
+        use moduwu_design::ButtonKind;
         let panel_open =
             app.develop_ui.sidebar_open && app.ui.sidebar_tab == crate::app::SidebarTab::Export;
-        let response = if panel_open {
-            moduwu_design::neutral_toggle_button(ui, label, true)
+        let kind = if panel_open {
+            ButtonKind::Selected
         } else {
-            moduwu_design::primary_action_button(ui, label)
+            ButtonKind::Primary
         };
+        let response = moduwu_design::labelled_icon_button(
+            ui,
+            kind,
+            Some(moduwu_design::Icon::Export),
+            tr("Export"),
+            None,
+        );
         if response.clicked() {
             app.dispatch_action(AppAction::SelectSidebarTab(crate::app::SidebarTab::Export));
         }
@@ -685,22 +716,23 @@ impl TopBar {
         } else {
             tr("Show original preview")
         };
-        let icon = egui_phosphor::bold::CIRCLE_HALF;
+        let icon = moduwu_design::Icon::Compare;
         let clicked = ui
             .add_enabled_ui(app.preview.gpu_pipeline.is_some(), |ui| {
                 if labelled {
-                    moduwu_design::toggle_button(
-                        ui,
-                        moduwu_design::icon_text(icon, tr("Compare")),
-                        original_visible,
-                    )
-                    .on_hover_text(tooltip)
+                    let kind = if original_visible {
+                        moduwu_design::ButtonKind::Selected
+                    } else {
+                        moduwu_design::ButtonKind::Secondary
+                    };
+                    moduwu_design::labelled_icon_button(ui, kind, Some(icon), tr("Compare"), None)
+                        .on_hover_text(tooltip)
                 } else {
                     moduwu_design::ghost_icon_toggle_button(
                         ui,
                         icon,
                         original_visible,
-                        moduwu_design::toolbar_icon_size(),
+                        Self::icon_edge(ui),
                         tooltip,
                     )
                 }
@@ -717,9 +749,9 @@ impl TopBar {
     fn show_settings_button(ui: &mut Ui, app: &mut CalibRawApp) {
         if moduwu_design::neutral_icon_toggle_button(
             ui,
-            egui_phosphor::bold::GEAR_SIX,
+            moduwu_design::Icon::Gear,
             app.ui.active_tab == AppTab::Settings,
-            moduwu_design::toolbar_icon_size(),
+            Self::icon_edge(ui),
             tr("Settings"),
         )
         .clicked()
@@ -738,7 +770,7 @@ impl TopBar {
             Self::show_develop_controls(ui, app, toolbar_width, false);
             app.show_background_tasks(ui);
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                if Self::back_icon_button(ui, moduwu_design::toolbar_icon_size()).clicked() {
+                if Self::back_icon_button(ui, Self::icon_edge(ui)).clicked() {
                     app.activate_tab(AppTab::Library);
                 }
                 ui.separator();

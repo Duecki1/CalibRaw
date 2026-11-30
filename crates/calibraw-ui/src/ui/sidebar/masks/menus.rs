@@ -33,7 +33,7 @@ impl Sidebar {
         if ui
             .add_enabled(
                 can_add_group,
-                MenuItem::new(tr("Duplicate")).icon(bold::COPY_SIMPLE),
+                MenuItem::new(tr("Duplicate")).icon(moduwu_design::Icon::Copy),
             )
             .clicked()
         {
@@ -59,7 +59,7 @@ impl Sidebar {
         }
         ui.separator();
         if ui
-            .add(MenuItem::new(tr("Copy Mask Group")).icon(bold::COPY))
+            .add(MenuItem::new(tr("Copy Mask Group")).icon(moduwu_design::Icon::Copy))
             .clicked()
         {
             ui.ctx().data_mut(|data| {
@@ -71,7 +71,7 @@ impl Sidebar {
         if ui
             .add_enabled(
                 can_paste,
-                MenuItem::new(tr("Paste Mask Group")).icon(bold::CLIPBOARD),
+                MenuItem::new(tr("Paste Mask Group")).icon(moduwu_design::Icon::Paste),
             )
             .on_disabled_hover_text(tr("Copy a mask group first"))
             .clicked()
@@ -81,7 +81,7 @@ impl Sidebar {
         }
         ui.separator();
         let delete_item = MenuItem::new(tr("Delete mask group"))
-            .icon(bold::TRASH)
+            .icon(moduwu_design::Icon::Trash)
             .destructive();
         if ui.add(delete_item).clicked() {
             Self::open_mask_delete_dialog(
@@ -131,7 +131,7 @@ impl Sidebar {
         if ui
             .add_enabled(
                 can_add_component,
-                MenuItem::new(tr("Duplicate")).icon(bold::COPY_SIMPLE),
+                MenuItem::new(tr("Duplicate")).icon(moduwu_design::Icon::Copy),
             )
             .clicked()
         {
@@ -158,7 +158,7 @@ impl Sidebar {
         }
         ui.separator();
         if ui
-            .add(MenuItem::new(tr("Copy Component")).icon(bold::COPY))
+            .add(MenuItem::new(tr("Copy Component")).icon(moduwu_design::Icon::Copy))
             .clicked()
         {
             ui.ctx().data_mut(|data| {
@@ -170,7 +170,7 @@ impl Sidebar {
         if ui
             .add_enabled(
                 can_paste,
-                MenuItem::new(tr("Paste Component")).icon(bold::CLIPBOARD),
+                MenuItem::new(tr("Paste Component")).icon(moduwu_design::Icon::Paste),
             )
             .on_disabled_hover_text(tr("Copy a component first"))
             .clicked()
@@ -183,7 +183,7 @@ impl Sidebar {
             .add_enabled(
                 can_delete,
                 MenuItem::new(tr("Delete component"))
-                    .icon(bold::TRASH)
+                    .icon(moduwu_design::Icon::Trash)
                     .destructive(),
             )
             .on_disabled_hover_text(tr("A mask must contain at least one component"))

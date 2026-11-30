@@ -3,7 +3,6 @@ use crate::app::{MaskStripActions, MaskStripCommand};
 use crate::i18n::{tr, tr_fmt};
 use crate::performance_settings::{MaskListPlacement, MaskOverlayTint};
 use eframe::egui::{Rect, Response, Sense, Stroke, StrokeKind};
-use egui_phosphor::bold;
 
 const LIST_WIDTH: f32 = 236.0;
 const COLLAPSED_WIDTH: f32 = 64.0;
@@ -204,7 +203,7 @@ impl Sidebar {
                     ),
                     StrokeKind::Inside,
                 );
-                let content = rect.shrink(if strip { 4.0 } else { LIST_INSET });
+                let content = rect.shrink(if strip { 4.0 } else { f32::from(LIST_MARGIN) });
                 let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(content));
                 if strip {
                     Self::show_mask_strip(&mut ui, app, frame, MaskListStyle::Strip);
@@ -241,6 +240,8 @@ impl Sidebar {
         };
         let collapsed = Self::mask_list_collapsed(ui.ctx()) || ui.available_width() < 196.0;
         let can_add_group = app.masks.stack.masks.len() < MAX_LOCAL_MASKS;
+        // Like the panel, the list leaves its own space between its parts.
+        ui.spacing_mut().item_spacing.y = 0.0;
         let icon_size = egui::Vec2::splat(28.0);
         let collapse_label = if collapsed {
             tr("Expand mask list")
@@ -255,7 +256,7 @@ impl Sidebar {
                     .add_enabled_ui(can_expand, |ui| {
                         moduwu_design::ghost_icon_button(
                             ui,
-                            bold::CARET_DOUBLE_LEFT,
+                            moduwu_design::Icon::Expand,
                             icon_size,
                             collapse_label,
                         )
@@ -284,7 +285,7 @@ impl Sidebar {
                             .add_enabled_ui(can_expand, |ui| {
                                 moduwu_design::ghost_icon_button(
                                     ui,
-                                    bold::CARET_DOUBLE_RIGHT,
+                                    moduwu_design::Icon::Collapse,
                                     icon_size,
                                     collapse_label,
                                 )
@@ -296,13 +297,13 @@ impl Sidebar {
                         }
                         let (glyph, label, next) = if docked {
                             (
-                                bold::CORNERS_OUT,
+                                moduwu_design::Icon::PopOut,
                                 tr("Float mask list"),
                                 MaskListPlacement::Floating,
                             )
                         } else {
                             (
-                                bold::CORNERS_IN,
+                                moduwu_design::Icon::Dock,
                                 tr("Dock mask list"),
                                 MaskListPlacement::Docked,
                             )
@@ -352,9 +353,9 @@ impl Sidebar {
         );
         let mut footer = ui.new_child(egui::UiBuilder::new().max_rect(footer_rect));
         footer.shrink_clip_rect(footer_rect);
-        footer.add_space(moduwu_design::SPACE_XS);
+        footer.add_space(4.0);
         moduwu_design::section_divider(&mut footer);
-        footer.add_space(moduwu_design::SPACE_XS);
+        footer.add_space(6.0);
         Self::show_mask_overlay_controls(&mut footer, app);
         ui.advance_cursor_after_rect(body);
     }
@@ -486,7 +487,7 @@ fn overlay_swatch_edge(metrics: moduwu_design::Metrics) -> f32 {
 
 /// Height of the list's footer: the divider and the overlay row.
 fn overlay_footer_height(metrics: moduwu_design::Metrics) -> f32 {
-    2.0 * moduwu_design::SPACE_XS + 1.0 + overlay_swatch_edge(metrics).max(metrics.control_height)
+    4.0 + 6.0 + 1.0 + overlay_swatch_edge(metrics).max(metrics.control_height)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -631,7 +632,7 @@ pub(super) fn mask_card_header(
             let eye = eye_button(ui, name, enabled, edge);
             let more = moduwu_design::ghost_icon_button(
                 ui,
-                bold::DOTS_THREE,
+                moduwu_design::Icon::More,
                 egui::Vec2::splat(edge),
                 tr("More actions"),
             );
@@ -649,7 +650,7 @@ pub(super) fn mask_card_header(
 pub(super) struct ComponentGlyphs {
     /// How it combines with the components above it; `None` for the first.
     pub(super) combine: Option<MaskCombineMode>,
-    pub(super) kind_icon: &'static str,
+    pub(super) kind_icon: moduwu_design::Icon,
     /// Made by an AI model, which a small badge says.
     pub(super) ai: bool,
 }
@@ -718,23 +719,27 @@ pub(super) fn component_row(
                     visuals.weak_text_color()
                 };
                 let sign = match glyphs.combine {
-                    None | Some(MaskCombineMode::Add) => bold::PLUS,
-                    Some(MaskCombineMode::Subtract) => bold::MINUS,
-                    Some(MaskCombineMode::Intersect) => bold::INTERSECT,
+                    None | Some(MaskCombineMode::Add) => moduwu_design::Icon::Plus,
+                    Some(MaskCombineMode::Subtract) => moduwu_design::Icon::Minus,
+                    Some(MaskCombineMode::Intersect) => moduwu_design::Icon::Intersect,
                 };
                 let y = rect.center().y;
-                painter.text(
-                    egui::pos2(rect.left() + 14.0, y),
-                    egui::Align2::CENTER_CENTER,
+                moduwu_design::paint_icon(
+                    &painter,
+                    Rect::from_center_size(
+                        egui::pos2(rect.left() + 14.0, y),
+                        egui::Vec2::splat(12.0),
+                    ),
                     sign,
-                    egui::FontId::proportional(12.0),
                     color,
                 );
-                painter.text(
-                    egui::pos2(rect.left() + 34.0, y),
-                    egui::Align2::CENTER_CENTER,
+                moduwu_design::paint_icon(
+                    &painter,
+                    Rect::from_center_size(
+                        egui::pos2(rect.left() + 34.0, y),
+                        egui::Vec2::splat(15.0),
+                    ),
                     glyphs.kind_icon,
-                    egui::FontId::proportional(15.0),
                     color,
                 );
                 let badge = glyphs.ai.then(|| {
@@ -767,7 +772,7 @@ pub(super) fn component_row(
                 if selected {
                     let more = moduwu_design::ghost_icon_button(
                         ui,
-                        bold::DOTS_THREE,
+                        moduwu_design::Icon::More,
                         egui::Vec2::splat(edge),
                         tr("More actions"),
                     );
@@ -793,12 +798,33 @@ fn eye_button(ui: &mut Ui, name: &str, enabled: bool, edge: f32) -> Response {
         "Enable {name}"
     };
     let label = tr_fmt(action, &[("name", &name)]);
-    moduwu_design::ghost_icon_button(
-        ui,
-        if enabled { bold::EYE } else { bold::EYE_SLASH },
-        egui::Vec2::splat(edge),
-        &label,
-    )
+    // An eye, struck through and weak while disabled, filling 58 % of the
+    // button; hovering fills a circle behind it.
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(edge), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label)
+    });
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.visuals();
+        let painter = ui.painter();
+        if response.hovered() || response.has_focus() {
+            painter.rect_filled(rect, edge * 0.5, visuals.widgets.hovered.weak_bg_fill);
+        }
+        let color = if enabled {
+            visuals.text_color()
+        } else {
+            visuals.weak_text_color()
+        };
+        let icon = Rect::from_center_size(rect.center(), egui::Vec2::splat(edge * 0.58));
+        moduwu_design::paint_icon(painter, icon, moduwu_design::Icon::Eye, color);
+        if !enabled {
+            painter.line_segment(
+                [icon.left_bottom(), icon.right_top()],
+                egui::Stroke::new(1.5, color),
+            );
+        }
+    }
+    response.on_hover_text(label)
 }
 
 pub(super) fn mask_selection_sense(ui: &Ui) -> Sense {

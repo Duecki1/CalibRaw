@@ -217,13 +217,13 @@ enum RailButton {
 }
 
 impl RailButton {
-    fn icon(self) -> &'static str {
+    fn icon(self) -> moduwu_design::Glyph<'static> {
         match self {
-            Self::Mode(BrushMode::Paint, false) => egui_phosphor::bold::PAINT_BRUSH,
-            Self::Mode(BrushMode::Erase, false) => egui_phosphor::bold::ERASER,
-            Self::Mode(BrushMode::Paint, true) => egui_phosphor::bold::PLUS_CIRCLE,
-            Self::Mode(BrushMode::Erase, true) => egui_phosphor::bold::MINUS_CIRCLE,
-            Self::Value(value) => value.icon(),
+            Self::Mode(BrushMode::Paint, false) => moduwu_design::Icon::Brush.into(),
+            Self::Mode(BrushMode::Erase, false) => egui_phosphor::bold::ERASER.into(),
+            Self::Mode(BrushMode::Paint, true) => moduwu_design::Icon::Retouch.into(),
+            Self::Mode(BrushMode::Erase, true) => egui_phosphor::bold::MINUS_CIRCLE.into(),
+            Self::Value(value) => value.icon().into(),
         }
     }
 
@@ -448,13 +448,11 @@ fn rail_button(
     } else {
         MARK
     };
-    painter.text(
-        center,
-        egui::Align2::CENTER_CENTER,
-        button.icon(),
-        egui::FontId::proportional(20.0),
-        mark,
-    );
+    let size = match button.icon() {
+        moduwu_design::Glyph::Icon(_) => 18.0,
+        moduwu_design::Glyph::Text(_) => 20.0,
+    };
+    button.icon().paint(painter, center, size, mark);
     response
 }
 

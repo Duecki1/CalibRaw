@@ -298,7 +298,7 @@ AGENTS.md).
 | Type | One typeface, tabular figures for values (the zoom readout loses its monospace font). Sizes 11 caption, 13 body, 15 section title, 17 panel title. Sentence case. |
 | Spacing | 4 px grid. Panel padding 14 px in Modern, 10 px in Compact, 16 dp in Portrait (the mock's values, decision 6). |
 | Radius | Modern / Compact / Portrait control radii 10 / 8 / 12 pt, surface radii 16 / 12 / 20 pt and surface gaps 8 / 6 / 0 pt. Round the inset desktop surfaces, thumbnails and rail selections. |
-| Icons | Phosphor bold, the stroke weight of the mock's icons: 18 px in rails, 16 px in labelled buttons. Every rail and tool-row icon has a label in Modern and Portrait. |
+| Icons | The mock's painted line icons (Moduwu `Icon`), one stroke weight at every size: 18 px in rails, 16 px in labelled buttons. Every rail and tool-row icon has a label in Modern and Portrait. |
 | Motion | Sections and sheet stops animate in 150 ms. Nothing animates during a slider drag. |
 | Themes | All six stay with their serialized names. Use the reviewed base hues and surfaces. Give primary buttons a hover fill that preserves white-text contrast. |
 
@@ -888,12 +888,29 @@ Decided on 2026-11-30:
    - Section titles are sentence case (Tone curve, Color grading, Color
      mixer, Lens corrections). Body text is 15 pt on touch and 12 pt at
      Compact density.
-   - As built after a pixel comparison with the mock: Phosphor bold icons
-     with the mock's glyph choices, the docked panel 320 pt wide (284 in
-     Compact) with its scroll bar at the panel edge and the histogram
-     scrolling with the controls, slider values right-aligned, picker
-     titles beside a close button, the photo 18 pt clear of the canvas
-     edge, and the docked mask column 244 pt wide (212 in Compact).
+   - As built after a pixel comparison with the mock: the docked panel
+     320 pt wide (284 in Compact) with its scroll bar at the panel edge and
+     the histogram scrolling with the controls, slider values
+     right-aligned, picker titles beside a close button, the photo 18 pt
+     clear of the canvas edge, and the docked mask column 244 pt wide (212
+     in Compact).
+   - As built after a second comparison of every Develop screen in all
+     three layouts: the mock's painted icons replace Phosphor wherever the
+     mock shows one (Moduwu `Icon`); panels lay out with the mock's heights
+     and gaps (44 pt two-line and 24/48 pt one-line slider rows, 36 pt
+     headings, half the padding before a divider); the scroll bar shows
+     only when the panel scrolls; the top bar is 48 pt (40 in Compact) with
+     34 pt icon buttons; a toggle that is on is tinted with the accent, as
+     is Export while its panel shows; a switch that is off is an outline.
+     Wording follows the mock: Rotate and flip, Source, Quality, Photo
+     info, Copy edits, Paste edits, Reset all, Histogram, a component's
+     Added/Subtracted/Intersected, and the capture summary shows the
+     exposure only. Crop's ratios sit in the Portrait sheet under Aspect
+     ratio. Export groups File, Size, Color space, then Watermark, Carousel
+     and Metadata behind header switches. Features the mock leaves out
+     stay: Custom and orientation in Crop, Set source on canvas and the
+     stroke history in Retouch, per-group preset menus, Dock / Float on the
+     mask list, the per-channel curve reset.
 
 Publication of pre-releases and the feedback channel still await review.
 

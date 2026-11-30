@@ -369,11 +369,21 @@ fn compare_button(ui: &mut Ui, rect: Rect, on: bool) -> egui::Response {
             egui::StrokeKind::Outside,
         );
     }
+    // A 16 pt icon 12 pt from the start, the label 35 pt from it.
+    moduwu_design::paint_icon(
+        painter,
+        Rect::from_min_size(
+            rect.left_center() + egui::vec2(12.0, -8.0),
+            egui::Vec2::splat(16.0),
+        ),
+        moduwu_design::Icon::Compare,
+        egui::Color32::WHITE,
+    );
     painter.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        format!("{} {label}", egui_phosphor::bold::CIRCLE_HALF),
-        egui::TextStyle::Button.resolve(ui.style()),
+        rect.left_center() + egui::vec2(35.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(13.0),
         egui::Color32::WHITE,
     );
     response

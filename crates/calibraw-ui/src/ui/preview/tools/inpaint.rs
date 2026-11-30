@@ -187,7 +187,15 @@ impl Preview {
             let status = if app.inpaint.source_pick_active {
                 Some(tr("Click or tap the image to place the source"))
             } else if app.inpaint.source_point.is_none() {
-                Some(tr("Choose a source with Set source on canvas"))
+                // With a pointer, the gesture that sets a source; on touch,
+                // where a hold shows the original, the button that does.
+                Some(if !app.caps().is_desktop() {
+                    tr("Choose a source with Set source on canvas")
+                } else if ui.ctx().os() == egui::os::OperatingSystem::Mac {
+                    tr("Command-click the photo to set a source")
+                } else {
+                    tr("Ctrl-click the photo to set a source")
+                })
             } else {
                 None
             };
@@ -197,12 +205,13 @@ impl Preview {
                 let photo = visible_rect.intersect(viewport);
                 let painter = ui.painter_at(viewport);
                 let padding = egui::vec2(12.0, 6.0);
-                let text = egui::WidgetText::from(label).into_galley(
-                    ui,
-                    Some(egui::TextWrapMode::Wrap),
-                    (viewport.width() - 2.0 * padding.x - 24.0).max(1.0),
-                    egui::TextStyle::Body,
-                );
+                let text = egui::WidgetText::from(egui::RichText::new(label).size(13.0))
+                    .into_galley(
+                        ui,
+                        Some(egui::TextWrapMode::Wrap),
+                        (viewport.width() - 2.0 * padding.x - 24.0).max(1.0),
+                        egui::TextStyle::Body,
+                    );
                 let size = text.size() + 2.0 * padding;
                 let top = photo.top().max(viewport.top()) + 14.0;
                 let rect = egui::Rect::from_min_size(

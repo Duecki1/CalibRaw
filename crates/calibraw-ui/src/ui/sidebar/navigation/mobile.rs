@@ -156,9 +156,9 @@ impl Sidebar {
 
     /// A context tab of `size`: `icon` over `label`, which the saved
     /// preference may hide, named `label` for assistive technology.
-    fn context_tab(
+    fn context_tab<'a>(
         ui: &mut Ui,
-        icon: &str,
+        icon: impl Into<moduwu_design::Glyph<'a>>,
         label: &str,
         show_label: bool,
         selected: bool,
@@ -195,20 +195,30 @@ impl Sidebar {
                     .filter(|section| *section != AdjustmentSection::Lut || lut_shown)
                     .collect();
                 for section in sections {
-                    let (icon, label) = match section {
-                        AdjustmentSection::Light => (bold::SUN, tr("Light")),
-                        AdjustmentSection::ToneCurve => (bold::WAVE_SINE, tr("Curve")),
-                        AdjustmentSection::Lut => (bold::CUBE, tr("LUT")),
-                        AdjustmentSection::Color => (bold::DROP, tr("Color")),
-                        AdjustmentSection::ColorGrading => (bold::CIRCLES_THREE, tr("Grading")),
-                        AdjustmentSection::Detail => (bold::APERTURE, tr("Detail")),
-                        AdjustmentSection::Effects => (bold::SPARKLE, tr("Effects")),
+                    let (icon, label): (moduwu_design::Glyph<'_>, _) = match section {
+                        AdjustmentSection::Light => (moduwu_design::Icon::Sun.into(), tr("Light")),
+                        AdjustmentSection::ToneCurve => {
+                            (moduwu_design::Icon::Curve.into(), tr("Curve"))
+                        }
+                        AdjustmentSection::Lut => (moduwu_design::Icon::Cube.into(), tr("LUT")),
+                        AdjustmentSection::Color => {
+                            (moduwu_design::Icon::Droplet.into(), tr("Color"))
+                        }
+                        AdjustmentSection::ColorGrading => {
+                            (bold::CIRCLES_THREE.into(), tr("Grading"))
+                        }
+                        AdjustmentSection::Detail => {
+                            (moduwu_design::Icon::Aperture.into(), tr("Detail"))
+                        }
+                        AdjustmentSection::Effects => {
+                            (moduwu_design::Icon::Sparkle.into(), tr("Effects"))
+                        }
                         AdjustmentSection::ColorMixer => (
-                            bold::SWATCHES,
+                            bold::SWATCHES.into(),
                             Self::color_mixer_name(app.develop.exposure.renders_monochrome(), true),
                         ),
-                        AdjustmentSection::Optics => (bold::EYE, tr("Optics")),
-                        AdjustmentSection::Calibration => (bold::FADERS, tr("Calibration")),
+                        AdjustmentSection::Optics => (moduwu_design::Icon::Lens.into(), tr("Lens")),
+                        AdjustmentSection::Calibration => (bold::FADERS.into(), tr("Calibration")),
                     };
                     let selected = app.develop_ui.adjustment_section == section
                         && (section != AdjustmentSection::Effects
@@ -250,23 +260,44 @@ impl Sidebar {
                     .stack
                     .selected_mask()
                     .is_none_or(|mask| mask.effect.uses_adjustments());
-                for (section, icon, label) in [
-                    (MaskSection::Properties, bold::SELECTION, tr("Mask")),
-                    (MaskSection::Light, bold::SUN, tr("Light")),
-                    (MaskSection::ToneCurve, bold::WAVE_SINE, tr("Curve")),
-                    (MaskSection::Color, bold::DROP, tr("Color")),
+                let sections: [(MaskSection, moduwu_design::Glyph<'_>, &str); 7] = [
+                    (
+                        MaskSection::Properties,
+                        moduwu_design::Icon::Mask.into(),
+                        tr("Mask"),
+                    ),
+                    (
+                        MaskSection::Light,
+                        moduwu_design::Icon::Sun.into(),
+                        tr("Light"),
+                    ),
+                    (
+                        MaskSection::ToneCurve,
+                        moduwu_design::Icon::Curve.into(),
+                        tr("Curve"),
+                    ),
+                    (
+                        MaskSection::Color,
+                        moduwu_design::Icon::Droplet.into(),
+                        tr("Color"),
+                    ),
                     (
                         MaskSection::ColorGrading,
-                        bold::CIRCLES_THREE,
+                        bold::CIRCLES_THREE.into(),
                         tr("Grading"),
                     ),
-                    (MaskSection::Effects, bold::SPARKLE, tr("Effects")),
+                    (
+                        MaskSection::Effects,
+                        moduwu_design::Icon::Sparkle.into(),
+                        tr("Effects"),
+                    ),
                     (
                         MaskSection::ColorMixer,
-                        bold::SWATCHES,
+                        bold::SWATCHES.into(),
                         Self::color_mixer_name(monochrome, true),
                     ),
-                ] {
+                ];
+                for (section, icon, label) in sections {
                     if section != MaskSection::Properties && !adjustment_mask {
                         continue;
                     }
@@ -394,7 +425,7 @@ impl Sidebar {
                 .push_id(("effect-component-tab", effect.label()), |ui| {
                     Self::context_tab(
                         ui,
-                        egui_phosphor::bold::SPARKLE,
+                        crate::ui::sidebar::mask_effects::picker::effect_icon(effect),
                         tr(effect.label()),
                         show_labels,
                         *selection == Some(effect),
@@ -428,7 +459,7 @@ impl Sidebar {
             .add_enabled_ui(!full, |ui| {
                 moduwu_design::rail_item(
                     ui,
-                    egui_phosphor::bold::PLUS,
+                    moduwu_design::Icon::Plus,
                     show_labels.then(|| tr("Add")),
                     name,
                     false,

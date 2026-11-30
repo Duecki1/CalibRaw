@@ -363,11 +363,23 @@ canvases, mask cards, and colour controls in their existing components.
   that acts calls `ui.close()`, which closes a sheet as it does a popup. The
   grid, the filmstrip and the selection bar share one photo menu,
   `photo_actions_menu`.
+- Develop draws Moduwu's painted line icons (`moduwu_design::Icon`), the
+  `develop_preview` mock's set: icon controls, `MenuItem::icon`, rail items,
+  tiles and dashed add rows take a `moduwu_design::Glyph`, either a painted
+  `Icon` or a Phosphor glyph. Use the `Icon` the mock shows for a control and
+  keep Phosphor for what the mock has no icon for (Library, Settings, folders).
+  Labelled buttons with an icon, such as Crop's Auto and Draw line, use
+  `labelled_icon_button` (`ButtonKind::Selected` while a toggle is on).
 - Icon actions in toolbars, panel and card headers and tool rows use
-  `ghost_icon_button` and `ghost_icon_toggle_button`, which show a frame only on
+  `ghost_icon_button` and `ghost_icon_toggle_button`, which show a fill only on
   hover, focus or selection; wrap them in `add_enabled_ui` to disable them.
   `icons` holds the folder tree row (`moduwu_design::TreeRow` with folder
-  glyphs) and the desktop tool rail glyphs.
+  glyphs) and the panel and filmstrip toggles' icons.
+- The Develop panel, sheet and mask list lay out with no vertical item
+  spacing, like the mock: headings (`section_heading`), slider rows and
+  section headers have their mock heights, and each group leaves its own
+  space (half the panel padding after sliders, the full padding after a row
+  of buttons) before its divider.
 - Use the shared form rows, text edits, `NumberField` and combo builders.
   `moduwu_design::Slider` owns value editing, reset, focus, keyboard and
   accessibility actions, and pointer/scroll handling on desktop and touch

@@ -64,7 +64,7 @@ fn color_grading_editor_contents(
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if moduwu_design::ghost_icon_button(
                     ui,
-                    egui_phosphor::bold::ARROW_COUNTER_CLOCKWISE,
+                    moduwu_design::Icon::Reset,
                     moduwu_design::toolbar_icon_size(),
                     tr("Reset all color grading"),
                 )
@@ -119,18 +119,14 @@ fn color_grading_editor_contents(
 }
 
 fn color_grade_tab_row(ui: &mut Ui, selected: &mut ColorGradeTab) {
-    ui.horizontal(|ui| {
-        let segment_width =
-            ((ui.available_width() - ui.spacing().item_spacing.x * 3.0).max(4.0)) / 4.0;
-        for (tab, label, tooltip) in color_grade_tabs() {
-            if moduwu_design::segmented_button(ui, label, *selected == tab, segment_width)
-                .on_hover_text(tooltip)
-                .clicked()
-            {
-                *selected = tab;
-            }
-        }
-    });
+    let tabs = color_grade_tabs();
+    let options = tabs.map(|(tab, label, _)| (tab, label));
+    let tooltip = tabs
+        .iter()
+        .find(|(tab, ..)| tab == selected)
+        .map_or("", |(_, _, tooltip)| tooltip);
+    let width = ui.available_width().max(4.0);
+    moduwu_design::segmented_control(ui, selected, &options, width).on_hover_text(tooltip);
 }
 
 fn color_grade_tab_rail(ui: &mut Ui, selected: &mut ColorGradeTab) {
@@ -176,7 +172,7 @@ fn color_wheel_toolbar(ui: &mut Ui, wheel: &mut ColorGradeWheel) -> bool {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if moduwu_design::ghost_icon_button(
                 ui,
-                egui_phosphor::bold::ARROW_COUNTER_CLOCKWISE,
+                moduwu_design::Icon::Reset,
                 moduwu_design::toolbar_icon_size(),
                 tr("Reset this color wheel"),
             )

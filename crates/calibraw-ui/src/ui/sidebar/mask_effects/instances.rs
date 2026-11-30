@@ -78,7 +78,7 @@ pub(super) fn instance_row<T: Copy + Default>(
         let add = moduwu_design::icon_button_enabled(
             ui,
             can_add,
-            egui_phosphor::bold::PLUS,
+            moduwu_design::Icon::Plus,
             size,
             tr(names.add),
         )
@@ -94,7 +94,7 @@ pub(super) fn instance_row<T: Copy + Default>(
         let remove = moduwu_design::icon_button_enabled(
             ui,
             instances.count() > 1,
-            egui_phosphor::bold::MINUS,
+            moduwu_design::Icon::Minus,
             size,
             tr(names.remove),
         );

@@ -1,4 +1,4 @@
-use eframe::egui::{self, Response, Sense, Ui, Vec2};
+use eframe::egui::{self, Sense, Ui};
 use egui_phosphor::bold;
 
 use crate::i18n::tr;
@@ -7,27 +7,15 @@ use crate::i18n::tr;
 pub(crate) enum UiIcon {
     Sidebar,
     Filmstrip,
-    PhotoOverlay,
 }
 
 impl UiIcon {
-    pub(crate) fn glyph(self) -> &'static str {
+    pub(crate) fn glyph(self) -> moduwu_design::Glyph<'static> {
         match self {
-            Self::Sidebar => bold::SIDEBAR_SIMPLE,
-            Self::Filmstrip => bold::IMAGE,
-            Self::PhotoOverlay => bold::PICTURE_IN_PICTURE,
+            Self::Sidebar => moduwu_design::Icon::Panel.into(),
+            Self::Filmstrip => moduwu_design::Icon::PanelBottom.into(),
         }
     }
-}
-
-pub(crate) fn icon_toggle_button(
-    ui: &mut Ui,
-    icon: UiIcon,
-    selected: bool,
-    size: Vec2,
-    tooltip: &str,
-) -> Response {
-    moduwu_design::ghost_icon_toggle_button(ui, icon.glyph(), selected, size, tooltip)
 }
 
 /// One folder of a folder tree, `depth` levels below its top folder.

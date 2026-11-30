@@ -107,7 +107,12 @@ pub(in crate::ui::sidebar) fn add_effect_button(
     let full = effect_places(components) >= MAX_EFFECT_COMPONENTS;
     let response = ui
         .add_enabled_ui(!full, |ui| {
-            moduwu_design::dashed_button(ui, egui_phosphor::bold::PLUS, tr("Add effect"))
+            moduwu_design::dashed_button_with_height(
+                ui,
+                moduwu_design::Icon::Plus,
+                tr("Add effect"),
+                crate::ui::layout::add_row_height(ui.ctx()),
+            )
         })
         .inner
         .on_disabled_hover_text(tr_fmt(
@@ -139,7 +144,7 @@ pub(in crate::ui::sidebar) fn effect_picker_menu(
 struct Tile {
     pick: EffectPick,
     label: &'static str,
-    icon: &'static str,
+    icon: moduwu_design::Icon,
     help: Option<&'static str>,
     added: bool,
     enabled: bool,
@@ -172,14 +177,14 @@ fn effect_picker(
                     photo_tiles.film_negative,
                     EffectPick::FilmNegative,
                     FILM_NEGATIVE_CARD_TITLE,
-                    egui_phosphor::bold::FILM_STRIP,
+                    moduwu_design::Icon::Film,
                     tr("Develop a scanned film negative as its positive."),
                 ),
                 (
                     photo_tiles.camera_match,
                     EffectPick::CameraMatch,
                     CAMERA_MATCH_CARD_TITLE,
-                    egui_phosphor::bold::CAMERA,
+                    moduwu_design::Icon::Camera,
                     tr("Match the colors and tones of the camera's own JPEG."),
                 ),
             ];
@@ -271,30 +276,29 @@ fn effect_tile(ui: &mut Ui, tile: &Tile, width: f32) -> egui::Response {
     ui.add_enabled(tile.enabled, icon_tile)
 }
 
-fn effect_icon(effect: MaskEffect) -> &'static str {
-    use egui_phosphor::bold;
+pub(in crate::ui::sidebar) fn effect_icon(effect: MaskEffect) -> moduwu_design::Icon {
+    use moduwu_design::Icon;
 
     match effect {
-        MaskEffect::Adjustment => bold::SLIDERS_HORIZONTAL,
-        MaskEffect::Blur => bold::TARGET,
-        MaskEffect::Defocus | MaskEffect::LensBlur => bold::HEXAGON,
-        MaskEffect::MotionBlur => bold::ARROW_FAT_LINES_RIGHT,
-        MaskEffect::RadialBlur => bold::ASTERISK,
-        MaskEffect::Sharpen => bold::TRIANGLE,
-        MaskEffect::TiltShift => bold::TEXT_ALIGN_JUSTIFY,
-        MaskEffect::StyledGlow => bold::SUN,
-        MaskEffect::Glow => bold::RADIO_BUTTON,
-        MaskEffect::LightShafts | MaskEffect::LightRays => bold::SUN_HORIZON,
-        MaskEffect::Neon => bold::WAVE_TRIANGLE,
-        MaskEffect::Relight => bold::LIGHTBULB,
-        MaskEffect::EdgeGlow => bold::SCAN,
-        MaskEffect::Pixelate => bold::CHECKERBOARD,
-        MaskEffect::ColorFringe => bold::INTERSECT,
-        MaskEffect::Fog => bold::WAVES,
-        MaskEffect::Smoke => bold::WIND,
-        MaskEffect::Grain => bold::DOTS_NINE,
-        MaskEffect::Halation => bold::CIRCLE_DASHED,
-        MaskEffect::LegacyHighlightGlow => bold::SUN_DIM,
-        MaskEffect::Vignette => bold::VIGNETTE,
+        MaskEffect::Adjustment => Icon::Sliders,
+        MaskEffect::Blur => Icon::Blur,
+        MaskEffect::Defocus | MaskEffect::LensBlur => Icon::Hexagon,
+        MaskEffect::MotionBlur => Icon::Motion,
+        MaskEffect::RadialBlur => Icon::Rays,
+        MaskEffect::Sharpen => Icon::Sharpen,
+        MaskEffect::TiltShift => Icon::TiltShift,
+        MaskEffect::StyledGlow | MaskEffect::LegacyHighlightGlow => Icon::Sun,
+        MaskEffect::Glow => Icon::Glow,
+        MaskEffect::LightShafts | MaskEffect::LightRays => Icon::Beams,
+        MaskEffect::Neon => Icon::Neon,
+        MaskEffect::Relight => Icon::Bulb,
+        MaskEffect::EdgeGlow => Icon::EdgeGlow,
+        MaskEffect::Pixelate => Icon::Pixelate,
+        MaskEffect::ColorFringe => Icon::Fringe,
+        MaskEffect::Fog => Icon::Fog,
+        MaskEffect::Smoke => Icon::Smoke,
+        MaskEffect::Grain => Icon::Grain,
+        MaskEffect::Halation => Icon::Radial,
+        MaskEffect::Vignette => Icon::Vignette,
     }
 }

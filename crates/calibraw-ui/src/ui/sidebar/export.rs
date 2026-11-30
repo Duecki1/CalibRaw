@@ -6,13 +6,23 @@ pub(super) fn show_export_action_panel<R>(
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> egui::InnerResponse<R> {
     let padding = crate::ui::layout::panel_padding(ui.ctx());
+    // The panel frame already keeps its contents clear of the rounded
+    // corners; the button sits the panel padding above the panel's edge.
+    let corner_inset = f32::from(crate::ui::layout::DockedSurfaces::of(ui.ctx()).radius()) * 0.4;
+    let bottom = (padding - corner_inset.round()).max(0.0);
     egui::Panel::bottom("develop-export-action")
         .resizable(false)
-        .exact_size(moduwu_design::Metrics::of(ui.ctx()).control_height + 2.0 * padding)
+        .show_separator_line(false)
+        .exact_size(moduwu_design::Metrics::of(ui.ctx()).control_height + padding + bottom)
         .frame(
             egui::Frame::new()
                 .fill(ui.visuals().panel_fill)
-                .inner_margin(egui::Margin::same(padding.round() as i8)),
+                .inner_margin(egui::Margin {
+                    left: padding.round() as i8,
+                    right: padding.round() as i8,
+                    top: padding.round() as i8,
+                    bottom: bottom as i8,
+                }),
         )
         .show(ui, |ui| {
             crate::ui::layout::docked_panel_contents(ui, contents)
@@ -68,9 +78,10 @@ pub(crate) struct ExportControlsChange {
     pub(crate) watermark: Option<WatermarkAction>,
 }
 
-/// The Format, Watermark, Resize and Metadata cards, shared by the Export
-/// panel and the library's export dialog. `carousel` adds its card after
-/// Format; the dialog has none, as each photo places its own stencil.
+/// The File, Size, Color space, Watermark and Metadata groups, shared by the
+/// Export panel and the library's export dialog. `carousel` adds its group
+/// after Watermark; the dialog has none, as each photo places its own
+/// stencil.
 pub(crate) fn export_settings_controls(
     ui: &mut Ui,
     format: &mut ExportFormat,
@@ -80,12 +91,14 @@ pub(crate) fn export_settings_controls(
 ) -> ExportControlsChange {
     let previous_color_space = settings.color_space;
     let format_changed = export_format_card(ui, format, settings);
+    export_size_card(ui, settings);
+    export_color_space_card(ui, *format, settings);
     let color_space =
         (settings.color_space != previous_color_space).then_some(settings.color_space);
-    let carousel = carousel.and_then(|view| super::carousel::carousel_card(ui, view));
     let watermark = super::watermark::watermark_card(ui, watermark);
+    let carousel = carousel.and_then(|view| super::carousel::carousel_card(ui, view));
     let previous_include_rating = settings.include_rating;
-    export_size_and_metadata_cards(ui, settings);
+    export_metadata_card(ui, settings);
     let include_rating =
         (settings.include_rating != previous_include_rating).then_some(settings.include_rating);
     ExportControlsChange {
@@ -97,6 +110,46 @@ pub(crate) fn export_settings_controls(
     }
 }
 
+/// Closes a group of export controls: the panel padding, then a divider.
+pub(super) fn end_group(ui: &mut Ui) {
+    ui.add_space(crate::ui::layout::panel_padding(ui.ctx()));
+    moduwu_design::section_divider(ui);
+}
+
+/// A caption over a control of a group, such as Quality: weak body text
+/// with a small gap below.
+fn caption(ui: &mut Ui, text: &str) {
+    ui.label(egui::RichText::new(text).weak());
+    ui.add_space(4.0);
+}
+
+/// A group's title with a switch at the end of its row, which turns what
+/// the group adds on or off. Returns the switch's response.
+pub(super) fn switch_heading(
+    ui: &mut Ui,
+    title: &str,
+    on: &mut bool,
+    help: Option<&str>,
+) -> egui::Response {
+    let metrics = moduwu_design::Metrics::of(ui.ctx());
+    let height = moduwu_design::section_heading_height(metrics);
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), height),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            let switch = moduwu_design::toggle_switch(ui, on, title);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let title = moduwu_design::section_title(ui, title);
+                if let Some(help) = help {
+                    title.on_hover_text(help);
+                }
+            });
+            switch
+        },
+    )
+    .inner
+}
+
 /// The format, its quality and precision. Returns whether the format changed.
 fn export_format_card(
     ui: &mut Ui,
@@ -104,54 +157,50 @@ fn export_format_card(
     settings: &mut crate::pipeline::ExportSettings,
 ) -> bool {
     let previous_format = *format;
-    moduwu_design::section_card(ui, tr("File"), |ui| {
-        let width = ui.available_width().max(1.0);
-        moduwu_design::segmented_control(
-            ui,
-            format,
-            &[
-                (ExportFormat::Jpeg, "JPEG"),
-                (ExportFormat::Png, "PNG"),
-                (ExportFormat::Tiff, "TIFF"),
-                (ExportFormat::JpegXl, "JXL"),
-            ],
-            width,
-        );
-        enforce_export_bit_depth(*format, settings);
-        ui.add_space(moduwu_design::SPACE_XS);
+    let padding = crate::ui::layout::panel_padding(ui.ctx());
+    moduwu_design::section_heading(ui, tr("File"));
+    let width = ui.available_width().max(1.0);
+    moduwu_design::segmented_control(
+        ui,
+        format,
+        &[
+            (ExportFormat::Jpeg, "JPEG"),
+            (ExportFormat::Png, "PNG"),
+            (ExportFormat::Tiff, "TIFF"),
+            (ExportFormat::JpegXl, "JXL"),
+        ],
+        width,
+    );
+    enforce_export_bit_depth(*format, settings);
+    ui.add_space(padding);
 
-        if *format == ExportFormat::Jpeg {
-            ui.label(egui::RichText::new(tr("JPEG quality")).weak());
-            jpeg_quality(ui, &mut settings.jpeg_quality);
-        } else {
-            moduwu_design::form_combo_with_help(
-                ui,
-                tr("Precision"),
-                "export-bit-depth",
-                tr(settings.bit_depth.label()),
-                EXPORT_FIELD_WIDTH,
-                tr("8-bit offers broad compatibility. 16-bit preserves finer tonal steps. 32-bit float stores the developed image in linear Rec.2020."),
-                |ui| {
-                    for depth in [
-                        ExportBitDepth::Eight,
-                        ExportBitDepth::Sixteen,
-                        ExportBitDepth::Float32Linear,
-                    ] {
-                        let supported = match *format {
-                            ExportFormat::Jpeg => depth == ExportBitDepth::Eight,
-                            ExportFormat::Png => !depth.is_float(),
-                            ExportFormat::Tiff => true,
-                            ExportFormat::JpegXl => !depth.is_float(),
-                        };
-                        if supported {
-                            ui.selectable_value(&mut settings.bit_depth, depth, tr(depth.label()));
-                        }
+    if *format == ExportFormat::Jpeg {
+        caption(ui, tr("Quality"));
+        jpeg_quality(ui, &mut settings.jpeg_quality);
+    } else {
+        caption(ui, tr("Precision"));
+        moduwu_design::combo_box("export-bit-depth", tr(settings.bit_depth.label()), width)
+            .show_ui(ui, |ui| {
+                for depth in [
+                    ExportBitDepth::Eight,
+                    ExportBitDepth::Sixteen,
+                    ExportBitDepth::Float32Linear,
+                ] {
+                    let supported = match *format {
+                        ExportFormat::Jpeg => depth == ExportBitDepth::Eight,
+                        ExportFormat::Png => !depth.is_float(),
+                        ExportFormat::Tiff => true,
+                        ExportFormat::JpegXl => !depth.is_float(),
+                    };
+                    if supported {
+                        ui.selectable_value(&mut settings.bit_depth, depth, tr(depth.label()));
                     }
-                },
-            );
-        }
-        export_color_space_row(ui, *format, settings);
-    });
+                }
+            })
+            .response
+            .on_hover_text(tr("8-bit offers broad compatibility. 16-bit preserves finer tonal steps. 32-bit float stores the developed image in linear Rec.2020."));
+    }
+    end_group(ui);
     *format != previous_format
 }
 
@@ -212,38 +261,18 @@ fn jpeg_quality(ui: &mut Ui, quality: &mut u8) {
         }
     }
     if selected.is_none() {
+        ui.add_space(4.0);
         AdjustmentSlider::new(tr("JPEG quality"), quality, 1..=100)
             .reset_to(default)
             .show(ui);
     }
 }
 
-/// An export section starts folded so file format, quality and the pinned
-/// output action fit together on small screens.
-pub(super) fn export_section(
-    ui: &mut Ui,
-    id: &'static str,
-    title: &str,
-    help: Option<&str>,
-    contents: impl FnOnce(&mut Ui),
-) {
-    moduwu_design::flat_section(ui, |ui| {
-        ui.spacing_mut().interact_size.y =
-            moduwu_design::section_header_height(moduwu_design::Metrics::of(ui.ctx()));
-        let response = egui::CollapsingHeader::new(title)
-            .id_salt(id)
-            .show(ui, contents);
-        if let Some(help) = help {
-            response.header_response.on_hover_text(help);
-        }
-    });
-}
-
 /// The colour space of 8- and 16-bit output, where the format can write
 /// another than sRGB. A float master is always linear Rec.2020, and JPEG XL
-/// always sRGB, so neither shows the row; the choice stays saved for the
+/// always sRGB, so neither shows the group; the choice stays saved for the
 /// formats that use it.
-fn export_color_space_row(
+fn export_color_space_card(
     ui: &mut Ui,
     format: ExportFormat,
     settings: &mut crate::pipeline::ExportSettings,
@@ -259,99 +288,97 @@ fn export_color_space_row(
     if !writes_choice || bit_depth.is_float() {
         return;
     }
-    moduwu_design::form_combo_with_help(
-        ui,
-        tr("Color space"),
-        "export-color-space",
-        settings.color_space.label(),
-        EXPORT_FIELD_WIDTH,
-        tr("sRGB displays correctly everywhere. Wider spaces keep more saturated colors but need color-managed viewers; use 16-bit with ProPhoto RGB and Rec. 2020."),
-        |ui| {
+    moduwu_design::section_heading(ui, tr("Color space"));
+    let width = ui.available_width().max(1.0);
+    moduwu_design::combo_box("export-color-space", settings.color_space.label(), width)
+        .show_ui(ui, |ui| {
             for space in OutputColorSpace::ALL {
                 ui.selectable_value(&mut settings.color_space, space, space.label());
             }
-        },
-    );
+        })
+        .response
+        .on_hover_text(tr("sRGB displays correctly everywhere. Wider spaces keep more saturated colors but need color-managed viewers; use 16-bit with ProPhoto RGB and Rec. 2020."));
+    end_group(ui);
 }
 
-fn export_size_and_metadata_cards(ui: &mut Ui, settings: &mut crate::pipeline::ExportSettings) {
-    export_section(
-        ui,
-        "export-resize",
-        tr("Resize"),
-        Some(tr("Choose how the exported image is sized. Original uses the full dimensions after cropping and transforms; edge and dimension modes preserve the aspect ratio.")),
-        |ui| {
-            moduwu_design::form_combo(
+/// How the export is sized: the resize mode, its value and upscaling.
+fn export_size_card(ui: &mut Ui, settings: &mut crate::pipeline::ExportSettings) {
+    moduwu_design::section_heading(ui, tr("Size"))
+        .on_hover_text(tr("Choose how the exported image is sized. Original uses the full dimensions after cropping and transforms; edge and dimension modes preserve the aspect ratio."));
+    let width = ui.available_width().max(1.0);
+    moduwu_design::combo_box(
+        "export-resize-mode",
+        tr(settings.resize_mode.label()),
+        width,
+    )
+    .show_ui(ui, |ui| {
+        for mode in [
+            ExportResizeMode::Original,
+            ExportResizeMode::LongEdge,
+            ExportResizeMode::ShortEdge,
+            ExportResizeMode::Width,
+            ExportResizeMode::Height,
+            ExportResizeMode::Percentage,
+        ] {
+            ui.selectable_value(&mut settings.resize_mode, mode, tr(mode.label()));
+        }
+    });
+
+    match settings.resize_mode {
+        ExportResizeMode::Original => {}
+        ExportResizeMode::Percentage => {
+            ui.add_space(4.0);
+            AdjustmentSlider::new(tr("Scale (%)"), &mut settings.percentage, 1.0..=400.0)
+                .decimals(1)
+                .step(0.1)
+                .reset_to(crate::pipeline::ExportSettings::default().percentage)
+                .show(ui);
+        }
+        ExportResizeMode::LongEdge
+        | ExportResizeMode::ShortEdge
+        | ExportResizeMode::Width
+        | ExportResizeMode::Height => {
+            ui.add_space(6.0);
+            export_number_row(
                 ui,
-                tr("Size"),
-                "export-resize-mode",
                 tr(settings.resize_mode.label()),
-                EXPORT_FIELD_WIDTH,
-                |ui| {
-                    for mode in [
-                        ExportResizeMode::Original,
-                        ExportResizeMode::LongEdge,
-                        ExportResizeMode::ShortEdge,
-                        ExportResizeMode::Width,
-                        ExportResizeMode::Height,
-                        ExportResizeMode::Percentage,
-                    ] {
-                        ui.selectable_value(&mut settings.resize_mode, mode, tr(mode.label()));
-                    }
-                },
+                &mut settings.edge_or_dimension,
+                1..=crate::pipeline::MAX_EXPORT_EDGE,
+                " px",
+                tr("Target size in pixels; the aspect ratio is preserved."),
             );
+        }
+    }
 
-            match settings.resize_mode {
-                ExportResizeMode::Original => {}
-                ExportResizeMode::Percentage => {
-                    AdjustmentSlider::new(tr("Scale (%)"), &mut settings.percentage, 1.0..=400.0)
-                        .decimals(1)
-                        .step(0.1)
-                        .reset_to(crate::pipeline::ExportSettings::default().percentage)
-                        .show(ui);
-                }
-                ExportResizeMode::LongEdge
-                | ExportResizeMode::ShortEdge
-                | ExportResizeMode::Width
-                | ExportResizeMode::Height => {
-                    export_number_row(
-                        ui,
-                        tr(settings.resize_mode.label()),
-                        &mut settings.edge_or_dimension,
-                        1..=crate::pipeline::MAX_EXPORT_EDGE,
-                        " px",
-                        tr("Target size in pixels; the aspect ratio is preserved."),
-                    );
-                }
-            }
-
-            if settings.resize_mode != ExportResizeMode::Original {
-                moduwu_design::toggle_with_help(
-                    ui,
-                    &mut settings.allow_upscale,
-                    tr("Allow upscaling"),
-                    tr("Allow exports to exceed the original image dimensions when the requested size is larger."),
-                );
-            }
-        },
-    );
-
-    export_section(ui, "export-metadata", tr("Metadata"), None, |ui| {
+    if settings.resize_mode != ExportResizeMode::Original {
+        ui.add_space(4.0);
         moduwu_design::toggle_with_help(
             ui,
-            &mut settings.keep_metadata,
-            tr("Keep metadata"),
-            tr("Embeds available source, camera, lens, exposure, creator, original-size, software, and normalized-orientation metadata in the exported image."),
+            &mut settings.allow_upscale,
+            tr("Allow upscaling"),
+            tr("Allow exports to exceed the original image dimensions when the requested size is larger."),
         );
-        ui.add_enabled_ui(settings.keep_metadata, |ui| {
-            moduwu_design::toggle_with_help(
-                ui,
-                &mut settings.include_rating,
-                tr("Include rating"),
-                tr("Embeds the star rating and the pick or reject flag as XMP, which Lightroom, Windows and other apps read."),
-            );
-        });
-    });
+    }
+    end_group(ui);
+}
+
+/// Whether the export keeps the photo's metadata, and its rating with it.
+fn export_metadata_card(ui: &mut Ui, settings: &mut crate::pipeline::ExportSettings) {
+    switch_heading(
+        ui,
+        tr("Metadata"),
+        &mut settings.keep_metadata,
+        Some(tr("Embeds available source, camera, lens, exposure, creator, original-size, software, and normalized-orientation metadata in the exported image.")),
+    );
+    if settings.keep_metadata {
+        moduwu_design::toggle_with_help(
+            ui,
+            &mut settings.include_rating,
+            tr("Include rating"),
+            tr("Embeds the star rating and the pick or reject flag as XMP, which Lightroom, Windows and other apps read."),
+        );
+    }
+    ui.add_space(crate::ui::layout::panel_padding(ui.ctx()));
 }
 
 /// A square, glyph-only touch action filling `rect` exactly.
@@ -359,9 +386,10 @@ fn square_icon_action(
     ui: &mut Ui,
     rect: egui::Rect,
     enabled: bool,
-    glyph: &str,
+    glyph: impl Into<moduwu_design::Glyph<'static>>,
     label: &str,
 ) -> egui::Response {
+    let glyph = glyph.into();
     let response = ui
         .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             ui.add_enabled_ui(enabled, |ui| {
@@ -372,11 +400,10 @@ fn square_icon_action(
                 // centre a lone glyph in a fixed-size button. The disabled
                 // painter fades it with the frame.
                 let color = ui.style().interact(&response).text_color();
-                ui.painter().text(
+                glyph.paint(
+                    ui.painter(),
                     response.rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    glyph,
-                    egui::FontId::proportional(rect.height() * 0.55),
+                    rect.height() * 0.5,
                     color,
                 );
                 response
@@ -444,7 +471,7 @@ impl Sidebar {
                 ui,
                 replay_rect,
                 app.can_export(),
-                egui_phosphor::bold::FILM_STRIP,
+                moduwu_design::Icon::Film,
                 tr("Create and share edit replay"),
             )
             .clicked()

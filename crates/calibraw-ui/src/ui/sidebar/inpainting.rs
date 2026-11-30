@@ -42,9 +42,10 @@ impl Sidebar {
         }
     }
 
-    /// A Clone or Heal source's section: its alignment and placement.
+    /// A Clone or Heal source's group: its alignment and placement.
     fn show_inpaint_source_card(ui: &mut Ui, app: &mut CalibRawApp) {
-        moduwu_design::section_card(ui, tr("Source alignment"), |ui| {
+        let padding = crate::ui::layout::panel_padding(ui.ctx());
+        moduwu_design::section_card(ui, tr("Source"), |ui| {
             let previous_alignment = app.inpaint.alignment;
             let alignment_help = retouch_alignment_help(app.inpaint.alignment);
             let width = ui.available_width().max(1.0);
@@ -68,6 +69,7 @@ impl Sidebar {
             if previous_alignment != app.inpaint.alignment {
                 app.inpaint.aligned_offset = None;
             }
+            ui.add_space(6.0);
             if ui
                     .add_enabled_ui(!app.inpaint_processing(), |ui| {
                         moduwu_design::toggle_button(
@@ -86,6 +88,7 @@ impl Sidebar {
                 {
                     app.inpaint.source_pick_active = !app.inpaint.source_pick_active;
                 }
+            ui.add_space(padding * 0.5);
         });
     }
 
@@ -97,15 +100,16 @@ impl Sidebar {
         layout: ScreenLayout,
         _frame: &eframe::Frame,
     ) {
+        let padding = crate::ui::layout::panel_padding(ui.ctx());
         if app.exports_marked_ai_edited() {
             crate::ui::components::ai_edit_notice::ai_edit_notice(ui);
             moduwu_design::card_gap(ui);
         }
         // The portrait layout picks the tool in the context bar.
         if layout == ScreenLayout::Horizontal {
-            ui.add_space(moduwu_design::SPACE_XS);
+            ui.add_space(4.0);
             Self::show_inpaint_tool_row(ui, app);
-            ui.add_space(moduwu_design::SPACE_XS);
+            ui.add_space(padding * 0.5);
         }
         moduwu_design::section_card(ui, tr("Brush"), |ui| {
             ui.add_enabled_ui(!app.inpaint_processing(), |ui| {
@@ -157,6 +161,7 @@ impl Sidebar {
                     ui.label(egui::RichText::new(&status.phase).small());
                 });
             }
+            ui.add_space(padding * 0.5);
         });
 
         if app.inpaint.tool.retouch().is_some() {
@@ -197,7 +202,7 @@ impl Sidebar {
                     moduwu_design::toolbar_row(ui, |ui| {
                         let selected = app.inpaint.selected_stroke == Some(index);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add_enabled_ui(!app.inpaint_processing(), |ui| moduwu_design::ghost_icon_button(ui, egui_phosphor::bold::TRASH, moduwu_design::toolbar_icon_size(), tr("Delete this stroke"))).inner
+                            if ui.add_enabled_ui(!app.inpaint_processing(), |ui| moduwu_design::ghost_icon_button(ui, moduwu_design::Icon::Trash, moduwu_design::toolbar_icon_size(), tr("Delete this stroke"))).inner
                             .clicked()
                             {
                                 delete_stroke = Some(index);
@@ -295,6 +300,7 @@ impl Sidebar {
                     tr("Open a photo to use Remove, Clone or Heal."),
                 );
             }
+            ui.add_space(padding * 0.5);
         });
     }
 }

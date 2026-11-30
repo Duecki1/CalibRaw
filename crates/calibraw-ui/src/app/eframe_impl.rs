@@ -364,10 +364,14 @@ impl eframe::App for CalibRawApp {
         }
         // On mobile the library and settings draw their own headers.
         if !overlay_develop && (caps.is_desktop() || self.ui.active_tab == AppTab::Develop) {
-            egui::Panel::top("top_bar")
+            let mut top_bar = egui::Panel::top("top_bar")
                 .show_separator_line(!(docked_develop && surfaces.inset()))
-                .frame(moduwu_design::toolbar_frame(ui))
-                .show(ui, |ui| TopBar::show(ui, self, frame));
+                .frame(moduwu_design::toolbar_frame(ui));
+            let metrics = moduwu_design::Metrics::of(ui.ctx());
+            if !metrics.touch_layout {
+                top_bar = top_bar.exact_size(moduwu_design::toolbar_frame_height(metrics));
+            }
+            top_bar.show(ui, |ui| TopBar::show(ui, self, frame));
         }
 
         // Docked Develop: the tool rail, adjustment panel and optional mask column.

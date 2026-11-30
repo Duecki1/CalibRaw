@@ -92,7 +92,7 @@ impl SidebarTab {
             Self::Masks => tr("Masks"),
             Self::Inpainting => tr("Retouch"),
             Self::Export => tr("Export"),
-            Self::Info => tr("Image Info"),
+            Self::Info => tr("Photo info"),
         }
     }
 
@@ -121,16 +121,16 @@ impl SidebarTab {
         }
     }
 
-    pub(crate) const fn glyph(self) -> &'static str {
-        use egui_phosphor::bold;
+    pub(crate) const fn glyph(self) -> moduwu_design::Icon {
+        use moduwu_design::Icon;
         match self {
-            Self::Adjustments => bold::SLIDERS_HORIZONTAL,
-            Self::Presets => bold::PALETTE,
-            Self::Crop => bold::CROP,
-            Self::Masks => bold::SELECTION,
-            Self::Inpainting => bold::PLUS_CIRCLE,
-            Self::Export => bold::EXPORT,
-            Self::Info => bold::INFO,
+            Self::Adjustments => Icon::Sliders,
+            Self::Presets => Icon::Palette,
+            Self::Crop => Icon::Crop,
+            Self::Masks => Icon::Mask,
+            Self::Inpainting => Icon::Retouch,
+            Self::Export => Icon::Export,
+            Self::Info => Icon::Info,
         }
     }
 }

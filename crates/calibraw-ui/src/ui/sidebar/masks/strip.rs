@@ -57,6 +57,7 @@ impl Sidebar {
                 || app.develop_ui.mask_section == MaskSection::Properties)
         {
             Self::show_sheet_mask_components(ui, app, frame);
+            ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.75);
         }
 
         match layout {
@@ -65,7 +66,7 @@ impl Sidebar {
                 // The Mask tab ends with the overlay colour and switch.
                 if sheet && app.develop_ui.mask_section == MaskSection::Properties {
                     moduwu_design::section_divider(ui);
-                    ui.add_space(moduwu_design::SPACE_XS);
+                    ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.5);
                     Self::show_mask_overlay_controls(ui, app);
                 }
             }
@@ -73,7 +74,7 @@ impl Sidebar {
                 Self::show_masks_horizontal_details(ui, app, frame);
                 if sheet {
                     moduwu_design::section_divider(ui);
-                    ui.add_space(moduwu_design::SPACE_XS);
+                    ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.5);
                     Self::show_mask_overlay_controls(ui, app);
                 }
             }

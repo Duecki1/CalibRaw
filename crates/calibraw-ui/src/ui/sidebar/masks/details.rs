@@ -142,7 +142,7 @@ impl Sidebar {
                 .inner;
             actions.extend(group_actions);
             actions.extend(submask_actions);
-            ui.add_space(moduwu_design::SECTION_BOTTOM_SPACE);
+            ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.5);
         });
         apply_mask_property_actions(mask, component_index, controls, actions)
     }

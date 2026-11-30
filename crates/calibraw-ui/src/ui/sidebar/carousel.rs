@@ -19,19 +19,20 @@ const PRESET_RATIOS: [(CarouselRatio, &str); 3] = [
 
 pub(super) fn carousel_card(ui: &mut Ui, view: CarouselView) -> Option<CarouselAction> {
     let mut action = None;
-    super::export::export_section(
+    let mut enabled = view.enabled;
+    if super::export::switch_heading(
         ui,
-        "export-carousel",
         tr("Carousel"),
+        &mut enabled,
         Some(tr("Drag the frame on the photo to place it.")),
-        |ui| {
-            let mut enabled = view.enabled;
-            if moduwu_design::toggle_row(ui, &mut enabled, tr("Split into slides")).changed() {
-                action = Some(CarouselAction::SetEnabled(enabled));
-            }
-            if !view.enabled {
-                return;
-            }
+    )
+    .changed()
+    {
+        action = Some(CarouselAction::SetEnabled(enabled));
+    }
+    if view.enabled {
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = moduwu_design::SPACE_SM;
 
             let mut slides = view.carousel.slides();
             moduwu_design::form_row(ui, tr("Slides"), SLIDE_COUNT_WIDTH, |ui, width| {
@@ -68,8 +69,9 @@ pub(super) fn carousel_card(ui: &mut Ui, view: CarouselView) -> Option<CarouselA
                     .small()
                     .color(ui.visuals().weak_text_color()),
             );
-        },
-    );
+        });
+    }
+    super::export::end_group(ui);
     action
 }
 
