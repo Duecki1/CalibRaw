@@ -123,7 +123,11 @@ impl Library {
         let mut library_action = None;
 
         let in_linked_folder = app.library.linked_folder_label().is_some();
-        show_grid_header(ui, app);
+        let narrow = narrow_library(ui.available_width());
+        // A phone's narrow library moves search and Sort & filter from the
+        // header into a bar at the bottom, beside Add photos.
+        let bottom_bar = caps.has_media_library() && narrow;
+        show_grid_header(ui, app, narrow, bottom_bar);
         app.library
             .follow_document(super::review::current_document_id(app));
         let visible = app.library.visible_entry_indices();
@@ -198,7 +202,19 @@ impl Library {
                 app.library.photo_filter = LibraryPhotoFilter::default();
             }
         } else {
-            show_thumbnail_grid(ui, app, visible, &mut open_asset, &mut library_action);
+            let clearance = if caps.has_media_library() && !app.library.is_selecting() {
+                bottom_actions_clearance(ui, bottom_bar)
+            } else {
+                0.0
+            };
+            show_thumbnail_grid(
+                ui,
+                app,
+                visible,
+                clearance,
+                &mut open_asset,
+                &mut library_action,
+            );
         }
 
         show_library_selection_action_bar(ui, app, &mut library_action);
@@ -210,8 +226,16 @@ impl Library {
         sources::show_page_dialogs(ui, app);
         show_library_action_overlays(ui, app, frame);
 
-        if caps.has_media_library() && !app.library.is_selecting() && !empty_adds_photos {
-            show_add_photos_action(ui, app, frame, in_linked_folder);
+        if caps.has_media_library() && !app.library.is_selecting() {
+            let add_photos = !empty_adds_photos;
+            if bottom_bar {
+                // Hidden while there is nothing to search; kept when a search
+                // or filter hides every photo.
+                let search = app.library.location.is_some() && !app.library.entries.is_empty();
+                show_bottom_bar(ui, app, frame, search, add_photos, in_linked_folder);
+            } else if add_photos {
+                show_add_photos_action(ui, app, frame, in_linked_folder);
+            }
         }
         if let Some(asset) = open_asset {
             match &asset.locator {
@@ -241,21 +265,134 @@ fn show_add_photos_action(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fr
     } else {
         ButtonKind::Primary
     };
-    let response = moduwu_design::labelled_icon_button(
-        &mut action,
-        kind,
-        Some(Icon::Plus),
-        tr("Add photos"),
-        None,
-    );
+    let response = add_photos_button(&mut action, kind, true);
     add_photos_menu(&response, app, frame);
 }
 
-/// Height the floating Add photos action covers at the bottom of the
-/// library, which the grid leaves free at the end of its scrolling content.
-fn add_photos_clearance(ui: &Ui) -> f32 {
+/// The Add photos button, as large as a field: the library's main action
+/// on media-library platforms.
+fn add_photos_button(ui: &mut Ui, kind: ButtonKind, labelled: bool) -> egui::Response {
+    if labelled {
+        moduwu_design::large_labelled_icon_button(
+            ui,
+            kind,
+            Some(Icon::Plus),
+            tr("Add photos"),
+            None,
+        )
+    } else {
+        moduwu_design::large_icon_button(ui, kind, Icon::Plus, tr("Add photos"))
+    }
+}
+
+/// Narrowest the bottom bar's search gets before Add photos gives up its
+/// label for it.
+const MIN_BOTTOM_BAR_SEARCH_WIDTH: f32 = 100.0;
+
+/// Width below which the library header has no room for search and the
+/// View and Sort & filter menus beside the title.
+const NARROW_LIBRARY_WIDTH: f32 = 660.0;
+
+fn narrow_library(width: f32) -> bool {
+    width < NARROW_LIBRARY_WIDTH
+}
+
+/// Vertical space between the bottom bar's frame and its controls.
+const BOTTOM_BAR_INNER_MARGIN_Y: i8 = 4;
+
+/// Height the bottom bar, or the floating Add photos action without one,
+/// covers at the bottom of the library, which the grid leaves free at the
+/// end of its scrolling content.
+fn bottom_actions_clearance(ui: &Ui, bottom_bar: bool) -> f32 {
+    let frame = if bottom_bar {
+        2.0 * f32::from(BOTTOM_BAR_INNER_MARGIN_Y)
+    } else {
+        0.0
+    };
     moduwu_design::labelled_icon_button_height(ui.ctx())
+        + frame
         + 2.0 * Metrics::of(ui.ctx()).floating_action_margin
+}
+
+/// The bar at the bottom of a phone's narrow library, within reach of the
+/// thumb: the filename `search` with Sort & filter, and `add_photos`. It
+/// stays above the on-screen keyboard while the search is typed into, and
+/// gives way to the selection bar while selecting.
+fn show_bottom_bar(
+    ui: &Ui,
+    app: &mut CalibRawApp,
+    frame: &eframe::Frame,
+    search: bool,
+    add_photos: bool,
+    linked: bool,
+) {
+    if !search && !add_photos {
+        return;
+    }
+    let margin = Metrics::of(ui.ctx()).floating_action_margin;
+    let bounds = ui.max_rect();
+    let bottom = bounds
+        .bottom()
+        .min(moduwu_design::unobscured_content_rect(ui.ctx()).bottom());
+    let inner_margin =
+        egui::Margin::symmetric(moduwu_design::SPACE_SM as i8, BOTTOM_BAR_INNER_MARGIN_Y);
+    let inner_width = (bounds.width() - 2.0 * margin - inner_margin.sum().x + 2.0).max(1.0);
+    egui::Area::new(egui::Id::new("library-bottom-bar"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .fixed_pos(egui::pos2(bounds.center().x, bottom - margin))
+        .movable(false)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style())
+                .inner_margin(inner_margin)
+                .show(ui, |ui| {
+                    ui.set_width(inner_width);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = moduwu_design::SPACE_SM;
+                        if add_photos {
+                            let kind = if linked {
+                                ButtonKind::Secondary
+                            } else {
+                                ButtonKind::Primary
+                            };
+                            let gap = ui.spacing().item_spacing.x;
+                            let button = moduwu_design::labelled_icon_button_height(ui.ctx());
+                            let label_room = ui.available_width()
+                                - moduwu_design::labelled_icon_button_width(ui, tr("Add photos"))
+                                - 2.0 * gap
+                                - button;
+                            let labelled = !search || label_room >= MIN_BOTTOM_BAR_SEARCH_WIDTH;
+                            let response = add_photos_button(ui, kind, labelled);
+                            add_photos_menu(&response, app, frame);
+                        }
+                        if search {
+                            show_sort_filter_button(ui, app);
+                            let width = ui.available_width().max(1.0);
+                            show_filename_search(ui, app, width);
+                        }
+                    });
+                });
+        });
+}
+
+/// The Sort & filter button of a narrow library, whose menu also holds the
+/// View options.
+fn show_sort_filter_button(ui: &mut Ui, app: &mut CalibRawApp) {
+    let mut sort = app.library.sort_order();
+    let mut view = app.library.view();
+    let mut filter = app.library.photo_filter;
+    let mut stack = app.library.stacks_raw_companions();
+    sort_filter_popup(
+        ui,
+        &mut sort,
+        &mut filter,
+        &mut stack,
+        SortFilterButton::Icon(&mut view),
+    );
+    app.set_library_sort_order(sort);
+    app.set_library_view(view);
+    app.library.photo_filter = filter;
+    app.set_library_stack_raw_companions(stack);
 }
 
 /// What Add photos, `response`, does: import (copy) photos, or link a
@@ -295,13 +432,12 @@ fn add_photos_menu(response: &egui::Response, app: &mut CalibRawApp, frame: &efr
     });
 }
 
-fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp) {
-    let compact = ui.available_width() < 660.0;
+/// The library's header: the folder sidebar toggle, the title, Select and
+/// More, then search and the View and Sort & filter menus where the library
+/// is wide enough. A `narrow` library puts search and Sort & filter in a
+/// second row, or leaves them to the `bottom_bar`.
+fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool, bottom_bar: bool) {
     let has_location = app.library.location.is_some();
-    let mut sort = app.library.sort_order();
-    let mut view = app.library.view();
-    let mut filter = app.library.photo_filter;
-    let mut stack = app.library.stacks_raw_companions();
     let mobile = app.caps().is_mobile();
     let title = library_header_title(app);
     let toolbar_size = egui::Vec2::splat(if mobile {
@@ -388,9 +524,23 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp) {
                 }
             }
 
-            if has_location && !compact {
-                sort_filter_popup(ui, &mut sort, &mut filter, &mut stack, None, 154.0);
+            if has_location && !narrow {
+                let mut sort = app.library.sort_order();
+                let mut view = app.library.view();
+                let mut filter = app.library.photo_filter;
+                let mut stack = app.library.stacks_raw_companions();
+                sort_filter_popup(
+                    ui,
+                    &mut sort,
+                    &mut filter,
+                    &mut stack,
+                    SortFilterButton::Dropdown(154.0),
+                );
                 view_popup(ui, &mut view, 94.0);
+                app.set_library_sort_order(sort);
+                app.set_library_view(view);
+                app.library.photo_filter = filter;
+                app.set_library_stack_raw_companions(stack);
                 let width = (ui.available_width() * 0.52).clamp(128.0, 230.0);
                 show_filename_search(ui, app, width);
             }
@@ -407,20 +557,13 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp) {
             });
         });
     });
-    if has_location && compact {
+    if has_location && narrow && !bottom_bar {
         moduwu_design::toolbar_row(ui, |ui| {
-            let gap = ui.spacing().item_spacing.x;
-            let menu_width = 52.0;
-            let search_width = (ui.available_width() - gap - menu_width).max(1.0);
-            show_filename_search(ui, app, search_width);
-            sort_filter_popup(
-                ui,
-                &mut sort,
-                &mut filter,
-                &mut stack,
-                Some(&mut view),
-                menu_width,
-            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                show_sort_filter_button(ui, app);
+                let width = ui.available_width().max(1.0);
+                show_filename_search(ui, app, width);
+            });
         });
     }
     if let Some(progress) = app.library.thumbnail_background_progress() {
@@ -439,10 +582,6 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp) {
         );
     }
     moduwu_design::section_divider(ui);
-    app.set_library_sort_order(sort);
-    app.set_library_view(view);
-    app.library.photo_filter = filter;
-    app.set_library_stack_raw_companions(stack);
 }
 
 fn show_filename_search(ui: &mut Ui, app: &mut CalibRawApp, width: f32) {
@@ -608,17 +747,14 @@ fn show_thumbnail_grid(
     ui: &mut Ui,
     app: &mut CalibRawApp,
     mut visible: Vec<usize>,
+    // Space the last row scrolls clear of, for the bottom bar or the
+    // floating Add photos action.
+    bottom_clearance: f32,
     open_asset: &mut Option<LibraryAsset>,
     // Set from thumbnail context menus, which exist on desktop only.
     library_action: &mut Option<LibraryAction>,
 ) {
     let caps = app.caps();
-    // The last row scrolls clear of the floating Add photos action.
-    let add_photos_clearance = if caps.has_media_library() && !app.library.is_selecting() {
-        add_photos_clearance(ui)
-    } else {
-        0.0
-    };
     let available_height = ui.available_height().max(1.0);
     let gap = moduwu_design::SPACE_SM;
     // Touch layouts scroll under an overlay bar, as their platforms do, and
@@ -713,7 +849,7 @@ fn show_thumbnail_grid(
                 .and_then(|position| placements.get(position).copied());
             let (content_rect, _) =
                 ui.allocate_exact_size(egui::vec2(available, grid_height.max(1.0)), Sense::hover());
-            ui.add_space(add_photos_clearance);
+            ui.add_space(bottom_clearance);
             if let Some(rect) = reveal {
                 ui.scroll_to_rect(rect.translate(content_rect.min.to_vec2()), None);
             }

@@ -774,11 +774,13 @@ Medium.
 
 As built: the Folders sidebar has Add folder and retains folder creation and
 refresh in its menu. The grid header holds the selected folder, photo count,
-filename search, view and sort/filter choices. The narrow header puts search
-and its combined filter menu in a second row. The desktop folder tree and
-grid use the same inset surfaces as Develop. On Android, Folders opens a
-full-width list, Import stays below the grid, and selection checks show while
-selection mode is active.
+filename search, view and sort/filter choices. The narrow desktop header puts
+search and its combined filter menu in a second row. The desktop folder tree
+and grid use the same inset surfaces as Develop. On Android, Folders opens a
+full-width list and selection checks show while selection mode is active. A
+narrow Android library keeps a one-row header; search and Sort & filter sit
+in a bottom bar beside a field-height Add photos, which rises above the
+keyboard and gives way to the selection bar.
 
 ### Part 9: Settings
 

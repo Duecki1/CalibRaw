@@ -332,37 +332,48 @@ fn edit_filter_menu(ui: &mut Ui, filter: &mut LibraryPhotoFilter) {
     }
 }
 
+/// How Sort & filter shows in the header.
+pub(super) enum SortFilterButton<'a> {
+    /// A dropdown this wide.
+    Dropdown(f32),
+    /// An icon button as tall as the filename search beside it, selected
+    /// while a filter is active, for a narrow library whose menu also holds
+    /// the View options.
+    Icon(&'a mut LibraryView),
+}
+
 pub(super) fn sort_filter_popup(
     ui: &mut Ui,
     sort: &mut LibrarySortOrder,
     filter: &mut LibraryPhotoFilter,
     stack_raw_companions: &mut bool,
-    compact_view: Option<&mut LibraryView>,
-    width: f32,
+    button: SortFilterButton<'_>,
 ) {
-    let response = if compact_view.is_some() {
-        let metrics = moduwu_design::Metrics::of(ui.ctx());
-        let height = if metrics.touch_layout {
-            48.0
-        } else {
-            metrics.control_height
-        };
-        moduwu_design::icon_toggle_button(
-            ui,
-            moduwu_design::Icon::Sliders,
-            filter.active(),
-            egui::vec2(width, height),
-            tr("Sort & filter"),
-        )
-    } else {
-        let label = if filter.active() {
-            format!("{} •", tr("Sort & filter"))
-        } else {
-            tr("Sort & filter").to_owned()
-        };
-        moduwu_design::dropdown_button(ui, label, width)
-    }
-    .on_hover_text(format!(
+    let (response, compact_view) = match button {
+        SortFilterButton::Icon(view) => {
+            let kind = if filter.active() {
+                moduwu_design::ButtonKind::Selected
+            } else {
+                moduwu_design::ButtonKind::Secondary
+            };
+            let response = moduwu_design::large_icon_button(
+                ui,
+                kind,
+                moduwu_design::Icon::Sliders,
+                tr("Sort & filter"),
+            );
+            (response, Some(view))
+        }
+        SortFilterButton::Dropdown(width) => {
+            let label = if filter.active() {
+                format!("{} •", tr("Sort & filter"))
+            } else {
+                tr("Sort & filter").to_owned()
+            };
+            (moduwu_design::dropdown_button(ui, label, width), None)
+        }
+    };
+    let response = response.on_hover_text(format!(
         "{}{}",
         sort.label(),
         if filter.active() {
