@@ -95,6 +95,8 @@ pub(crate) struct PerformanceSettings {
     /// Follow control drags with a half-size preview where the GPU cannot keep
     /// up with the sharp one. Defaults on where memory is constrained.
     pub interactive_preview_fallback: bool,
+    /// Show the frame rate and frame time in a strip along the bottom edge.
+    pub show_performance_stats: bool,
     pub image_relative_brush_size: bool,
     pub show_develop_navigation_labels: bool,
     /// The stop the Portrait tool sheet opens at. Missing in files written
@@ -462,6 +464,7 @@ impl PerformanceSettings {
             preview_quality: crate::app::PreviewQuality::default(),
             preview_full_resolution: false,
             interactive_preview_fallback: caps.constrained_memory(),
+            show_performance_stats: false,
             image_relative_brush_size: false,
             show_develop_navigation_labels: true,
             develop_sheet_stop: crate::ui::develop_viewport::SheetStop::Half,

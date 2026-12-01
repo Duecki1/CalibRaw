@@ -2248,5 +2248,7 @@
   "Copy some edits…": "Kopiuj wybrane korekty…",
   "Margin": "Margines",
   "Scale": "Skala",
-  "Replay": "Powtórka"
+  "Replay": "Powtórka",
+  "Performance statistics": "Statystyki wydajności",
+  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "Pokazuje liczbę klatek na sekundę i czas każdej klatki w wąskim pasku wzdłuż dolnej krawędzi okna."
 }

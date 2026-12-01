@@ -354,6 +354,7 @@ impl CalibRawApp {
             ),
             preferences: PreferencesState {
                 interactive_preview_fallback: performance.interactive_preview_fallback,
+                show_performance_stats: performance.show_performance_stats,
                 image_relative_brush_size: performance.image_relative_brush_size,
                 show_develop_navigation_labels: performance.show_develop_navigation_labels,
                 mask_list_placement: performance.mask_list_placement,
@@ -437,6 +438,7 @@ impl CalibRawApp {
                 settings_dialog: None,
                 numeric_keyboard: false,
                 review_feedback: None,
+                performance_stats: Default::default(),
             },
             library: if caps.has_media_library() {
                 LibraryState::new_android(

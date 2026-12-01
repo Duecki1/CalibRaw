@@ -337,6 +337,12 @@ const PERFORMANCE: &[Setting] = &[
             app.preferences.interactive_preview_fallback = enabled;
             app.persist_performance_settings();
         }),
+    Setting::switch("performance-stats", "Performance statistics",
+        "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.",
+        |app| app.preferences.show_performance_stats, |app, enabled| {
+            app.preferences.show_performance_stats = enabled;
+            app.persist_performance_settings();
+        }),
     Setting::view("backend", "Graphics backend", "", |ui, app| {
         if let Some(support) = crate::graphics_backend::support() {
             Settings::show_graphics_backend(ui, app, &support);

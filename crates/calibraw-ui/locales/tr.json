@@ -2250,5 +2250,7 @@
   "Copy some edits…": "Bazı düzenlemeleri kopyala…",
   "Margin": "Kenar boşluğu",
   "Scale": "Ölçek",
-  "Replay": "Tekrar"
+  "Replay": "Tekrar",
+  "Performance statistics": "Performans istatistikleri",
+  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "Kare hızını ve her karenin süresini pencerenin alt kenarı boyunca ince bir şeritte gösterir."
 }

@@ -605,6 +605,7 @@ impl CalibRawApp {
             preview_quality: self.preview.quality,
             preview_full_resolution: self.preview.full_resolution.enabled(),
             interactive_preview_fallback: self.preferences.interactive_preview_fallback,
+            show_performance_stats: self.preferences.show_performance_stats,
             image_relative_brush_size: self.preferences.image_relative_brush_size,
             show_develop_navigation_labels: self.preferences.show_develop_navigation_labels,
             close_other_cards: self.preferences.close_other_cards,

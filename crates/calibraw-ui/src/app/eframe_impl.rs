@@ -363,6 +363,12 @@ impl eframe::App for CalibRawApp {
             ui.painter()
                 .rect_filled(ui.max_rect(), 0.0, ui.visuals().window_fill);
         }
+        // After that fill, which covers the whole window, and before every
+        // other panel but Android's system-bar insets, so the strip spans the
+        // window and nothing is drawn over or under it.
+        if self.preferences.show_performance_stats {
+            self.ui.performance_stats.show(ui, frame.info().cpu_usage);
+        }
         // On a phone the library and settings draw their own headers; the
         // desktop shell keeps the Library/Develop switch and Settings in its
         // bar on every destination.

@@ -2250,5 +2250,7 @@
   "Copy some edits…": "Copier certains réglages…",
   "Margin": "Marge",
   "Scale": "Échelle",
-  "Replay": "Rejouer"
+  "Replay": "Rejouer",
+  "Performance statistics": "Statistiques de performance",
+  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "Affiche la fréquence d’images et la durée de chaque image dans une fine bande le long du bord inférieur de la fenêtre."
 }

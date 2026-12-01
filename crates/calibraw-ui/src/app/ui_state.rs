@@ -25,6 +25,7 @@ pub(crate) enum AppTab {
 
 pub(crate) struct PreferencesState {
     pub(crate) interactive_preview_fallback: bool,
+    pub(crate) show_performance_stats: bool,
     pub(crate) image_relative_brush_size: bool,
     pub(crate) show_develop_navigation_labels: bool,
     pub(crate) mask_list_placement: crate::performance_settings::MaskListPlacement,
@@ -185,6 +186,8 @@ pub(crate) struct UiState {
     pub(in crate::app) numeric_keyboard: bool,
     /// The confirmation of the last rating or flag key, while it shows.
     pub(crate) review_feedback: Option<crate::ui::library::ReviewFeedback>,
+    /// The recent frames the performance statistics strip averages.
+    pub(crate) performance_stats: crate::ui::performance_stats::PerformanceStats,
 }
 
 /// Media-library workflows the platform finishes asynchronously: its picker,

@@ -2250,5 +2250,7 @@
   "Copy some edits…": "複製部分調整項…",
   "Margin": "邊距",
   "Scale": "縮放",
-  "Replay": "回放"
+  "Replay": "回放",
+  "Performance statistics": "效能統計",
+  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "在視窗底邊的細條中顯示影格率與每個影格的耗時。"
 }

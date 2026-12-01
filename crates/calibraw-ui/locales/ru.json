@@ -2250,5 +2250,7 @@
   "Copy some edits…": "Копировать некоторые коррекции…",
   "Margin": "Отступ",
   "Scale": "Масштаб",
-  "Replay": "Повтор"
+  "Replay": "Повтор",
+  "Performance statistics": "Статистика производительности",
+  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "Показывает частоту кадров и время каждого кадра в узкой полосе вдоль нижнего края окна."
 }
