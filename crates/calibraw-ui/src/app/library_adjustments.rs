@@ -1,7 +1,7 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{FilmSettlement, FilmSource, WhiteBalance};
-use crate::ui::library::LibraryLocator;
+use crate::ui::library::{LibraryAsset, LibraryAssetId, LibraryLocator};
 
 /// Settings to apply to one or more photos.
 #[derive(Clone, Copy)]
@@ -133,6 +133,7 @@ pub(crate) enum EditTransferOrigin {
 #[derive(Debug, Default)]
 pub(crate) struct LibraryEditTransferOutcome {
     pub(crate) completed: usize,
+    pub(crate) saved: Vec<(LibraryAssetId, bool)>,
     /// Photos whose new edit has AI masks that must be regenerated, or AI
     /// denoise without a result.
     pub(crate) ai_refresh: Vec<crate::ui::library::LibraryAsset>,
@@ -333,7 +334,7 @@ impl CalibRawApp {
         }
     }
 
-    pub(in crate::app) fn library_asset_is_current(
+    pub(crate) fn library_asset_is_current(
         &self,
         asset: &crate::ui::library::LibraryAsset,
     ) -> bool {
@@ -354,10 +355,43 @@ impl CalibRawApp {
         }
     }
 
-    fn library_asset_edit_state(
-        &mut self,
-        asset: &crate::ui::library::LibraryAsset,
-    ) -> Result<SidecarEditState, String> {
+    /// Snapshot the open editor on its owning thread. The worker reads whether
+    /// a sidecar exists, including edits that arrived from a linked folder.
+    pub(crate) fn library_edit_reader(&mut self, assets: &[LibraryAsset]) -> LibraryEditReader {
+        let open = assets
+            .iter()
+            .find(|asset| self.library_asset_is_current(asset))
+            .map(|asset| {
+                self.finish_mask_geometry_interaction();
+                self.commit_edit_history_now();
+                OpenEdit {
+                    id: asset.id.clone(),
+                    edits: self.capture_sidecar_edit_state(),
+                    has_history: self.can_undo_edit(),
+                }
+            });
+        LibraryEditReader {
+            platform: Arc::clone(&self.platform),
+            camera_match: self.camera_match_enabled(),
+            open,
+        }
+    }
+}
+
+struct OpenEdit {
+    id: LibraryAssetId,
+    edits: SidecarEditState,
+    has_history: bool,
+}
+
+pub(crate) struct LibraryEditReader {
+    platform: Arc<dyn Platform>,
+    camera_match: bool,
+    open: Option<OpenEdit>,
+}
+
+impl LibraryEditReader {
+    pub(crate) fn read(&mut self, asset: &LibraryAsset) -> Result<SidecarEditState, String> {
         let persisted = match &asset.locator {
             LibraryLocator::Desktop(path) => desktop_library_sidecar_edits(path)?,
             LibraryLocator::Android { uri } => self
@@ -366,158 +400,60 @@ impl CalibRawApp {
                 .map_err(|error| error.to_string())?
                 .map(|loaded| loaded.edits),
         };
-
-        if self.library_asset_is_current(asset) {
-            self.finish_mask_geometry_interaction();
-            self.commit_edit_history_now();
-            if persisted.is_none() && !self.can_undo_edit() {
-                // Untouched, with the Camera match it opened with.
+        if let Some(open) = self.open.take_if(|open| open.id == asset.id) {
+            if persisted.is_none() && !open.has_history {
                 return Ok(SidecarEditState {
-                    camera_match: self.develop.camera_match.clone(),
+                    camera_match: open.edits.camera_match,
                     ..crate::sidecar::default_edit_state()
                 });
             }
-            return Ok(self.capture_sidecar_edit_state());
+            return Ok(open.edits);
         }
-        Ok(persisted.unwrap_or_else(|| self.first_open_edit_state(asset)))
-    }
-
-    /// The edits of a photo without a sidecar, as its first open would give
-    /// them: the defaults, with Camera match pending at the default amount
-    /// while the setting is on and the photo is not a rendered one, so a copy
-    /// carries it and a paste or preset keeps it.
-    fn first_open_edit_state(&self, asset: &crate::ui::library::LibraryAsset) -> SidecarEditState {
-        let mut edits = crate::sidecar::default_edit_state();
-        if self.camera_match_enabled() && !library_asset_is_raster(asset) {
-            edits.camera_match = crate::pipeline::camera_look::CameraMatch::PENDING_DEFAULT;
-        }
-        edits
-    }
-
-    fn save_library_asset_edit_state(
-        &mut self,
-        asset: &crate::ui::library::LibraryAsset,
-        edits: SidecarEditState,
-    ) -> Result<(), String> {
-        // The open photo records the start Develop holds; others keep theirs.
-        let current_start = self
-            .library_asset_is_current(asset)
-            .then(|| self.document_sidecar_start(&edits))
-            .transpose()
-            .map_err(|error| error.to_string())?;
-        let saved = match &asset.locator {
-            LibraryLocator::Desktop(path) => {
-                let saved = match current_start {
-                    Some(start) => crate::sidecar::save_desktop_with_editing_time(
-                        path,
-                        edits,
-                        self.raw_editing_time_ms(),
-                        start,
-                    ),
-                    None => crate::sidecar::save_desktop(path, edits),
-                }
-                .map_err(|error| error.to_string())?;
-                crate::sidecar::invalidate_developed_thumbnail_cache(path)?;
-                saved
+        Ok(persisted.unwrap_or_else(|| {
+            let mut edits = crate::sidecar::default_edit_state();
+            if self.camera_match && !library_asset_is_raster(asset) {
+                edits.camera_match = crate::pipeline::camera_look::CameraMatch::PENDING_DEFAULT;
             }
-            LibraryLocator::Android { uri } => match current_start {
-                Some(start) => self.platform.save_sidecar_with_review_and_editing_time(
-                    uri,
-                    &asset.display_name,
-                    edits,
-                    self.develop.review,
-                    self.raw_editing_time_ms(),
-                    start,
-                ),
-                None => self.platform.save_sidecar(uri, &asset.display_name, edits),
-            }
-            .map_err(|error| error.to_string())?,
-        };
-        self.library.show_saved_edit_state(&asset.id, saved.edited);
-        Ok(())
+            edits
+        }))
     }
 
-    pub(crate) fn library_adjustment_edit_count(
+    /// The caller applies the open photo on the UI thread after these saves.
+    pub(crate) fn transfer(
         &mut self,
-        assets: &[crate::ui::library::LibraryAsset],
-    ) -> (usize, Vec<String>) {
-        let mut edited = 0usize;
-        let mut failures = Vec::new();
-        for asset in assets {
-            match self.library_asset_edit_state(asset) {
-                Ok(state) => {
-                    if crate::sidecar::edit_state_has_adjustments(&state) {
-                        edited += 1;
-                    }
-                }
-                Err(error) => failures.push(format!("{}: {error}", asset.display_name)),
-            }
-        }
-        (edited, failures)
-    }
-
-    pub(crate) fn copy_library_adjustments(
-        &mut self,
-        asset: &crate::ui::library::LibraryAsset,
-    ) -> Result<(), String> {
-        let edits = self.library_asset_edit_state(asset)?;
-        self.library
-            .install_adjustment_clipboard(edits, self.preferences.adjustment_copy_settings.into());
-        Ok(())
-    }
-
-    /// Opens the dialog that chooses which settings of `asset` to copy.
-    pub(crate) fn open_library_adjustment_copy_dialog(
-        &mut self,
-        asset: &crate::ui::library::LibraryAsset,
-    ) -> Result<(), String> {
-        let edits = self.library_asset_edit_state(asset)?;
-        self.library.open_adjustment_copy_dialog(
-            asset.clone(),
-            edits,
-            self.preferences.adjustment_copy_settings.into(),
-        );
-        Ok(())
-    }
-
-    /// Applies `transfer` to every photo in `assets`, saving each sidecar.
-    pub(crate) fn apply_edit_transfer_to_library_assets(
-        &mut self,
-        assets: &[crate::ui::library::LibraryAsset],
+        assets: Vec<LibraryAsset>,
         transfer: EditTransfer<'_>,
-        frame: &eframe::Frame,
     ) -> LibraryEditTransferOutcome {
         let mut outcome = LibraryEditTransferOutcome::default();
-
-        // The open photo reloads when its camera profile changes, so it goes last.
-        let mut ordered_assets = assets.to_vec();
-        ordered_assets.sort_by_key(|asset| self.library_asset_is_current(asset));
-
-        for asset in &ordered_assets {
-            let result = if self.library_asset_is_current(asset) {
-                self.apply_edit_transfer_to_current(transfer, EditTransferOrigin::Library, frame)
-                    .map(|needs_ai_refresh| {
-                        needs_ai_refresh || self.open_photo_ai_denoise_missing()
-                    })
-            } else {
-                (|| {
-                    let mut destination = self.library_asset_edit_state(asset)?;
-                    let raster = library_asset_is_raster(asset);
-                    transfer.apply(&mut destination, TransferDestination::Closed { raster });
-                    let needs_ai_refresh = destination.ai_masks_need_update
-                        || (destination.exposure.ai_denoise_enabled
-                            && !raster
-                            && self.library_asset_ai_denoise_missing(asset));
-                    self.save_library_asset_edit_state(asset, destination)?;
-                    Ok(needs_ai_refresh)
-                })()
-            };
-
-            match result {
-                Ok(needs_ai_refresh) => {
+        for asset in assets {
+            let saved = (|| {
+                let mut edits = self.read(&asset)?;
+                let raster = library_asset_is_raster(&asset);
+                transfer.apply(&mut edits, TransferDestination::Closed { raster });
+                let refresh = edits.ai_masks_need_update
+                    || (edits.exposure.ai_denoise_enabled
+                        && !raster
+                        && library_asset_ai_denoise_missing(&*self.platform, &asset));
+                let saved = match &asset.locator {
+                    LibraryLocator::Desktop(path) => {
+                        let saved = crate::sidecar::save_desktop(path, edits)
+                            .map_err(|error| error.to_string())?;
+                        crate::sidecar::invalidate_developed_thumbnail_cache(path)?;
+                        saved
+                    }
+                    LibraryLocator::Android { uri } => self
+                        .platform
+                        .save_sidecar(uri, &asset.display_name, edits)
+                        .map_err(|error| error.to_string())?,
+                };
+                Ok::<_, String>((refresh, saved.edited))
+            })();
+            match saved {
+                Ok((refresh, edited)) => {
                     outcome.completed += 1;
-                    if needs_ai_refresh {
-                        outcome.ai_refresh.push(asset.clone());
+                    outcome.saved.push((asset.id.clone(), edited));
+                    if refresh {
+                        outcome.ai_refresh.push(asset);
                     }
                 }
                 Err(error) => outcome
@@ -527,27 +463,25 @@ impl CalibRawApp {
         }
         outcome
     }
+}
 
-    pub(crate) fn paste_library_adjustments(
-        &mut self,
-        assets: &[crate::ui::library::LibraryAsset],
-        mode: AdjustmentPasteMode,
-        frame: &eframe::Frame,
-    ) -> LibraryEditTransferOutcome {
-        let Some(clipboard) = self.library.adjustment_clipboard.clone() else {
-            return LibraryEditTransferOutcome {
-                failures: vec![tr("Copy adjustments from an image first.").to_owned()],
-                ..LibraryEditTransferOutcome::default()
-            };
-        };
-        self.apply_edit_transfer_to_library_assets(
-            assets,
-            EditTransfer::Paste {
-                clipboard: &clipboard,
-                mode,
-            },
-            frame,
-        )
+fn library_asset_ai_denoise_missing(platform: &dyn Platform, asset: &LibraryAsset) -> bool {
+    match &asset.locator {
+        LibraryLocator::Desktop(path) => {
+            platform.caps().has_folders()
+                && !crate::sidecar::ai_denoise_path_for_raw(path).is_file()
+        }
+        LibraryLocator::Android { uri } => platform
+            .photo_companion_exists(
+                uri,
+                &asset.display_name,
+                crate::sidecar::PhotoCompanion::AiDenoise,
+            )
+            .map(|exists| !exists)
+            .unwrap_or_else(|error| {
+                log::warn!("{error}");
+                false
+            }),
     }
 }
 
@@ -1040,5 +974,127 @@ impl CalibRawApp {
             self.report_error(ErrorKind::AiMaskRefresh, summary);
         }
         self.egui_ctx.request_repaint();
+    }
+}
+
+type FinishAdjustment = Box<dyn FnOnce(&mut CalibRawApp, &eframe::Frame, &egui::Context) + Send>;
+type ReadAdjustments = Box<dyn FnOnce() -> FinishAdjustment + Send>;
+
+pub(super) enum AdjustmentJob {
+    AfterSaves(ReadAdjustments),
+    Running(mpsc::Receiver<FinishAdjustment>),
+}
+
+impl CalibRawApp {
+    pub(crate) fn adjusting_photos(&self) -> bool {
+        self.adjustment_job.is_some()
+    }
+
+    /// Older saves must reach the provider before a read/modify/write. Poll them
+    /// between frames so Pause can still be acknowledged while the provider runs.
+    pub(crate) fn queue_adjustment_job<T: Send + 'static>(
+        &mut self,
+        frame: &eframe::Frame,
+        read: impl FnOnce() -> T + Send + 'static,
+        finish: impl FnOnce(&mut CalibRawApp, &eframe::Frame, &egui::Context, T) + Send + 'static,
+    ) {
+        if self.caps().has_folders() {
+            finish(self, frame, &self.egui_ctx.clone(), read());
+            return;
+        }
+        self.adjustment_job = Some(AdjustmentJob::AfterSaves(Box::new(move || {
+            let result = read();
+            Box::new(move |app, frame, ctx| finish(app, frame, ctx, result))
+        })));
+        self.egui_ctx.request_repaint();
+    }
+
+    pub(super) fn poll_adjustment_job(&mut self, frame: &eframe::Frame) {
+        match self.adjustment_job.as_ref() {
+            Some(AdjustmentJob::AfterSaves(_))
+                if !self.library.review_saves_pending()
+                    && self.persistence.sidecar_in_flight.is_none()
+                    && self.persistence.sidecar_pending.is_empty() =>
+            {
+                let Some(AdjustmentJob::AfterSaves(work)) = self.adjustment_job.take() else {
+                    return;
+                };
+                self.adjustment_job = Some(AdjustmentJob::Running(spawn_ui_worker(
+                    &self.egui_ctx,
+                    work,
+                )));
+            }
+            Some(AdjustmentJob::Running(receiver)) => {
+                let result = receiver.try_recv();
+                if matches!(result, Err(mpsc::TryRecvError::Empty)) {
+                    return;
+                }
+                self.adjustment_job = None;
+                match result {
+                    Ok(finish) => finish(self, frame, &self.egui_ctx.clone()),
+                    Err(_) => self.report_error(
+                        ErrorKind::LibraryAdjustments,
+                        tr_fmt(
+                            "The {action} worker stopped unexpectedly.",
+                            &[("action", &tr("Adjustments"))],
+                        ),
+                    ),
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slow_media_adjustments_leave_frames_free_until_the_worker_finishes() {
+        let ctx = egui::Context::default();
+        let caps = PlatformCaps::ANDROID;
+        let mut app = CalibRawApp::from_performance_settings(
+            &ctx,
+            None,
+            crate::performance_settings::PerformanceSettings::default_for(caps),
+            crate::platform::fake::FakePlatform::new(caps),
+        );
+        let frame = eframe::Frame::_new_kittest();
+        let (entered, running) = mpsc::channel();
+        let (release, provider) = mpsc::channel();
+        let (applied, completion) = mpsc::channel();
+        let ui_thread = std::thread::current().id();
+        app.queue_adjustment_job(
+            &frame,
+            move || {
+                entered.send(std::thread::current().id()).unwrap();
+                provider.recv_timeout(Duration::from_secs(5))
+            },
+            move |_, _, _, result| {
+                applied
+                    .send((std::thread::current().id(), result.unwrap()))
+                    .unwrap();
+            },
+        );
+        app.poll_adjustment_job(&frame);
+        assert_ne!(
+            running.recv_timeout(Duration::from_secs(5)).unwrap(),
+            ui_thread
+        );
+        app.poll_adjustment_job(&frame);
+        assert!(app.adjusting_photos());
+        assert!(matches!(
+            completion.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        release.send(42).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.adjusting_photos() && Instant::now() < deadline {
+            app.poll_adjustment_job(&frame);
+            std::thread::yield_now();
+        }
+        assert_eq!(completion.try_recv().unwrap(), (ui_thread, 42));
+        assert!(!app.adjusting_photos());
     }
 }

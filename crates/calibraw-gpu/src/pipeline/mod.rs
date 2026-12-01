@@ -27,9 +27,9 @@ pub(crate) use gpu::{
 };
 pub use gpu::{
     preview_mask_layer_capacity, GpuOutputSnapshot, GpuParams, GpuProgramPrewarm, GpuWait,
-    MobilePreviewRole, PipelineOptions, PipelineSetupTimes, PreviewClippingGpu, PreviewHistogram,
-    PreviewHistogramGpu, PreviewResourceShape, ProcessingQuality, RawGpuPipeline,
-    RawGpuProgramTemplate, RemoveSceneContext, RenderTier, UnrenderedEffect,
-    PREVIEWED_PROFILE_BYTES,
+    MobilePreviewRole, PipelineOptions, PipelineSetupTimes, PreviewClippingGpu,
+    PreviewClippingProgram, PreviewHistogram, PreviewHistogramGpu, PreviewResourceShape,
+    ProcessingQuality, RawGpuPipeline, RawGpuProgramTemplate, RemoveSceneContext, RenderTier,
+    UnrenderedEffect, PREVIEWED_PROFILE_BYTES,
 };
 pub use gpu_cache::PersistentGpuPipelineCache;

@@ -42,37 +42,8 @@ impl CalibRawApp {
         }
     }
 
-    /// Whether the photo of `asset` has no AI-denoise result saved where its
-    /// result belongs, so turning AI denoise on for it has to run RawNIND.
-    /// False where no result can be saved, since running it there would not
-    /// last.
-    pub(in crate::app) fn library_asset_ai_denoise_missing(
-        &self,
-        asset: &crate::ui::library::LibraryAsset,
-    ) -> bool {
-        match &asset.locator {
-            crate::ui::library::LibraryLocator::Desktop(path) => self
-                .ai_denoise_result_path_for_target(&crate::sidecar::SidecarTarget::Desktop {
-                    raw_path: path.clone(),
-                })
-                .is_some_and(|path| !path.is_file()),
-            crate::ui::library::LibraryLocator::Android { uri } => self
-                .platform
-                .photo_companion_exists(
-                    uri,
-                    &asset.display_name,
-                    crate::sidecar::PhotoCompanion::AiDenoise,
-                )
-                .map(|exists| !exists)
-                .unwrap_or_else(|error| {
-                    log::warn!("{error}");
-                    false
-                }),
-        }
-    }
-
     /// AI denoise is on for the open photo but its result is not installed.
-    pub(in crate::app) fn open_photo_ai_denoise_missing(&self) -> bool {
+    pub(crate) fn open_photo_ai_denoise_missing(&self) -> bool {
         self.develop.exposure.ai_denoise_enabled
             && self.develop.loaded_raw.as_ref().is_some_and(|raw| {
                 !raw.is_pre_demosaiced_raster() && raw.ai_denoised_image().is_none()

@@ -112,6 +112,7 @@ pub struct CalibRawApp {
     pub(crate) ui: UiState,
     discord_presence: DiscordPresence,
     egui_ctx: egui::Context,
+    adjustment_job: Option<library_adjustments::AdjustmentJob>,
     foreground_operation: Option<ForegroundOperation>,
     pub(crate) android: AndroidState,
     pub(crate) platform: Arc<dyn Platform>,
@@ -253,6 +254,7 @@ impl CalibRawApp {
             || self.library.is_selecting()
             || self.folders_page_open()
             || self.library.transient_dialog_open()
+            || self.adjusting_photos()
     }
 
     /// Whether a phone's Folders page covers the library, which Back

@@ -220,6 +220,7 @@ impl CalibRawApp {
         self.poll_library_ai_mask_refresh(frame);
         self.poll_merge(frame);
         self.poll_library_review_saves();
+        self.poll_adjustment_job(frame);
         self.resume_pending_ai_denoise(frame);
         if caps.tasks_need_foreground {
             self.sync_android_export_notification();
@@ -297,6 +298,14 @@ impl CalibRawApp {
         self.show_background_task_dialog(ctx);
         self.show_remove_progress_dialog(ctx);
         self.show_tip_dialog(ctx);
+        if self.adjusting_photos() {
+            moduwu_design::Dialog::new("library-adjustment-progress", tr("Adjustments")).show(
+                ctx,
+                |ui| {
+                    ui.spinner();
+                },
+            );
+        }
     }
 
     /// Records edit history and saves sidecars and developed thumbnails.
@@ -343,7 +352,7 @@ impl eframe::App for CalibRawApp {
         self.poll_workers(frame);
         self.handle_keyboard_shortcuts(ui.ctx(), frame);
 
-        if self.android_foreground_task_active() {
+        if self.android_foreground_task_active() && !self.adjusting_photos() {
             show_android_foreground_task_blocker(ui.ctx());
         }
 

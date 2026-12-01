@@ -457,6 +457,7 @@ impl CalibRawApp {
             },
             discord_presence,
             egui_ctx: ctx.clone(),
+            adjustment_job: None,
             foreground_operation: None,
             android: AndroidState {
                 picker_pending: false,

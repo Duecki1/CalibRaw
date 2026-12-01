@@ -259,7 +259,8 @@ impl CalibRawApp {
             && (self.foreground_operation_active()
                 || self.ai.library_mask_refresh.is_some()
                 || self.export_task_active()
-                || self.library.merge_running())
+                || self.library.merge_running()
+                || self.adjusting_photos())
     }
 }
 

@@ -28,7 +28,7 @@ pub(crate) struct HistogramState {
     pub(crate) visible_this_frame: bool,
     pub(crate) data: Option<PreviewHistogram>,
     pub(crate) error: bool,
-    gpu: Option<PreviewHistogramGpu>,
+    gpu: super::worker::PreviewToolGpu<PreviewHistogramGpu>,
     requested: Option<HistogramKey>,
     displayed: Option<HistogramKey>,
     pending: bool,
@@ -68,7 +68,7 @@ impl CalibRawApp {
         // Drain an already-submitted readback even if the panel has just closed.
         if let Some(result) = state
             .gpu
-            .as_mut()
+            .ready()
             .and_then(|gpu| gpu.poll(&render_state.device))
         {
             state.pending = false;
@@ -113,9 +113,13 @@ impl CalibRawApp {
                 return;
             }
         }
-        let gpu = state
-            .gpu
-            .get_or_insert_with(|| PreviewHistogramGpu::new(&render_state.device));
+        let Some(gpu) = state.gpu.prepare(
+            &self.egui_ctx,
+            &render_state.device,
+            PreviewHistogramGpu::new,
+        ) else {
+            return;
+        };
         let source = shown_pipeline(
             self.preview.gpu_pipeline.as_ref(),
             &self.preview.interactive,

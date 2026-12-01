@@ -347,8 +347,25 @@ pub(crate) fn apply_library_action(
     frame: &eframe::Frame,
     action: LibraryAction,
 ) {
-    // Every other action reads, writes, moves or deletes the photos' files.
-    if !matches!(action, LibraryAction::Review(..)) {
+    if app.adjusting_photos() {
+        return;
+    }
+    let adjustment = matches!(
+        action,
+        LibraryAction::CopyAdjustments(..)
+            | LibraryAction::ChooseAdjustmentsToCopy(..)
+            | LibraryAction::PasteAdjustments(..)
+            | LibraryAction::ApplyPreset(..)
+            | LibraryAction::ResetAdjustments(..)
+            | LibraryAction::SetFilm(..)
+    );
+    if adjustment && app.caps().has_media_library() {
+        // The worker needs to know which selected photo belongs to the editor.
+        if app.android.picker_pending || app.develop.load_receiver.is_some() {
+            app.library.status = tr("Wait for the current photo to finish opening.").to_owned();
+            return;
+        }
+    } else if !matches!(action, LibraryAction::Review(..)) {
         app.settle_library_review_saves();
     }
     match action {
@@ -371,52 +388,14 @@ pub(crate) fn apply_library_action(
                 app.edit_library_photo_in(frame, path.to_path_buf(), target);
             }
         }
-        LibraryAction::CopyAdjustments(asset) => {
-            let status = match app.copy_library_adjustments(&asset) {
-                Ok(()) => tr_fmt(
-                    "Copied adjustments from {display_name}",
-                    &[("display_name", &asset.display_name)],
-                ),
-                Err(error) => tr_fmt("Could not copy adjustments: {error}", &[("error", &error)]),
-            };
-            report_adjustment_status(app, ui.ctx(), status);
-        }
-        LibraryAction::ChooseAdjustmentsToCopy(asset) => {
-            if let Err(error) = app.open_library_adjustment_copy_dialog(&asset) {
-                app.report_error(
-                    crate::app::ErrorKind::LibraryAdjustments,
-                    tr_fmt("Could not copy adjustments: {error}", &[("error", &error)]),
-                );
-            }
-        }
-        LibraryAction::PasteAdjustments(assets) => {
-            let (edited_count, failures) = app.library_adjustment_edit_count(&assets);
-            if !failures.is_empty() {
-                let status = tr_fmt(
-                    "Could not inspect selected adjustments. {details}",
-                    &[("details", &failures.join(" · "))],
-                );
-                report_adjustment_status(app, ui.ctx(), status);
-            } else if edited_count > 0 {
-                app.library.adjustment_paste_dialog = Some(LibraryAdjustmentPasteDialog {
-                    assets,
-                    edited_count,
-                });
-            } else {
-                apply_library_adjustment_paste(
-                    app,
-                    assets,
-                    crate::sidecar::AdjustmentPasteMode::Merge,
-                    ui.ctx(),
-                    frame,
-                );
-            }
-        }
+        LibraryAction::CopyAdjustments(asset) => copy_adjustments(app, asset, false, frame),
+        LibraryAction::ChooseAdjustmentsToCopy(asset) => copy_adjustments(app, asset, true, frame),
+        LibraryAction::PasteAdjustments(assets) => inspect_adjustment_paste(app, assets, frame),
         LibraryAction::ApplyPreset(assets, preset) => {
-            apply_library_preset(app, assets, &preset, ui.ctx(), frame);
+            apply_library_preset(app, assets, &preset, frame);
         }
         LibraryAction::SetFilm(assets, film) => {
-            apply_library_film(app, assets, film, ui.ctx(), frame);
+            start_transfer(app, assets, LibraryTransfer::Film(film), frame);
         }
         LibraryAction::Copy(assets) => {
             set_library_clipboard(app, ImageClipboardMode::Copy, assets);
@@ -452,53 +431,7 @@ pub(crate) fn apply_library_action(
                 }
             }
         }
-        LibraryAction::ResetAdjustments(assets) => {
-            let current_to_reopen = app.develop.current_path.as_ref().and_then(|current| {
-                assets
-                    .iter()
-                    .find(|asset| asset.desktop_path() == Some(current.as_path()))
-                    .and_then(|asset| asset.desktop_path().map(Path::to_path_buf))
-            });
-            if let Some(path) = current_to_reopen.as_deref() {
-                app.detach_current_file_for_library_action(path);
-            }
-
-            let total = assets.len();
-            let mut changed = 0usize;
-            let mut failures = Vec::new();
-            for asset in &assets {
-                match reset_asset_adjustments(app, asset) {
-                    Ok(reset) => {
-                        changed += usize::from(reset);
-                        app.library.invalidate_adjustment_thumbnail_for_asset(asset);
-                    }
-                    Err(error) => failures.push(format!("{}: {error}", asset.display_name)),
-                }
-            }
-            app.library.clear_selection();
-            app.library.refresh(ui.ctx());
-            app.library.status = match (failures.is_empty(), total == 1) {
-                (true, true) => tr_fmt(
-                    "Cleared all adjustments for {total} selected image ({changed} changed)",
-                    &[("total", &total), ("changed", &changed)],
-                ),
-                (true, false) => tr_fmt(
-                    "Cleared all adjustments for {total} selected images ({changed} changed)",
-                    &[("total", &total), ("changed", &changed)],
-                ),
-                (false, _) => tr_fmt(
-                    "Cleared all adjustments for {cleared} of {total} selected images. {details}",
-                    &[
-                        ("cleared", &total.saturating_sub(failures.len())),
-                        ("total", &total),
-                        ("details", &failures.join(" · ")),
-                    ],
-                ),
-            };
-            if let Some(path) = current_to_reopen {
-                app.reload_desktop_library_document_after_reset(path, frame);
-            }
-        }
+        LibraryAction::ResetAdjustments(assets) => reset_adjustments(app, assets, frame),
         LibraryAction::Delete(assets) => {
             if !assets.is_empty() {
                 app.library.delete_originals_confirmation = Some(assets);
@@ -1081,7 +1014,7 @@ pub(crate) fn show_library_action_overlays(
                 AdjustmentPasteChoice::Cancel => None,
             };
             if let Some(mode) = mode {
-                apply_library_adjustment_paste(app, dialog.assets, mode, ui.ctx(), frame);
+                apply_library_adjustment_paste(app, dialog.assets, mode, frame);
             }
         }
     }

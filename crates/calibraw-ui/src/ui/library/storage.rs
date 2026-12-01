@@ -19,27 +19,6 @@ pub(super) fn android_targets(assets: &[LibraryAsset]) -> Vec<(String, String)> 
         .collect()
 }
 
-pub(super) fn reset_asset_adjustments(
-    app: &mut CalibRawApp,
-    asset: &LibraryAsset,
-) -> Result<bool, String> {
-    match &asset.locator {
-        LibraryLocator::Desktop(path) => {
-            let editing_time_ms = (app.develop.current_path.as_deref() == Some(path.as_path()))
-                .then(|| app.raw_editing_time_ms());
-            crate::sidecar::reset_desktop_adjustments(
-                path,
-                editing_time_ms,
-                app.camera_match_enabled(),
-            )
-        }
-        LibraryLocator::Android { uri } => {
-            app.reset_android_library_adjustments(uri, &asset.display_name)?;
-            Ok(true)
-        }
-    }
-}
-
 pub(super) fn rename_asset(
     app: &mut CalibRawApp,
     asset: &LibraryAsset,

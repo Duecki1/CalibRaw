@@ -58,7 +58,7 @@ pub(crate) use work::in_flight_summary;
 use work::{dispatch_band_entry, DispatchBands, PassDispatch, PassWork, WorkEncoder};
 
 use builder::*;
-pub use clipping::PreviewClippingGpu;
+pub use clipping::{PreviewClippingGpu, PreviewClippingProgram};
 use effect_inputs::{
     EffectInputs, FullImageMap, InputBindingSources, InputBoundPass, HAZE_PASSES,
     SCENE_EMISSION_PASSES,
