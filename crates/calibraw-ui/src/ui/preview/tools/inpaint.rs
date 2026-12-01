@@ -183,6 +183,26 @@ impl Preview {
         if app.ui.sidebar_tab != SidebarTab::Inpainting {
             return;
         }
+        if app.inpaint.tool.retouch().is_some() {
+            let status = if app.inpaint.source_pick_active {
+                Some(tr("Click or tap the image to place the source"))
+            } else if app.inpaint.source_point.is_none() {
+                // With a pointer, the gesture that sets a source; on touch,
+                // where a hold shows the original, the button that does.
+                Some(if !app.caps().is_desktop() {
+                    tr("Choose a source with Set source on canvas")
+                } else if ui.ctx().os() == egui::os::OperatingSystem::Mac {
+                    tr("Command-click the photo to set a source")
+                } else {
+                    tr("Ctrl-click the photo to set a source")
+                })
+            } else {
+                None
+            };
+            if let Some(label) = status {
+                layout.paint_status_chip(ui, label);
+            }
+        }
         let projection = layout.projection(
             app.develop.geometry,
             loaded_lens_geometry(app).map(AsRef::as_ref),

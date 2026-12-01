@@ -72,15 +72,15 @@ pub(crate) enum SidebarTab {
 }
 
 impl SidebarTab {
-    /// Tabs in navigation order.
-    pub(crate) const ALL: [Self; 7] = [
+    /// The editing tools of the tool rail and Portrait's navigation. Export
+    /// opens from the top bar, and Info from the docked top bar's capture
+    /// summary or Portrait's ⋯ menu.
+    pub(crate) const EDITING_TOOLS: [Self; 5] = [
         Self::Adjustments,
         Self::Presets,
         Self::Crop,
         Self::Masks,
         Self::Inpainting,
-        Self::Export,
-        Self::Info,
     ];
 
     /// The sidebar header title.
@@ -89,10 +89,10 @@ impl SidebarTab {
             Self::Adjustments => tr("Edit"),
             Self::Presets => tr("Presets"),
             Self::Crop => tr("Crop"),
-            Self::Masks => tr("Masking"),
-            Self::Inpainting => tr("Inpaint"),
+            Self::Masks => tr("Masks"),
+            Self::Inpainting => tr("Retouch"),
             Self::Export => tr("Export"),
-            Self::Info => tr("Image Info"),
+            Self::Info => tr("Photo info"),
         }
     }
 
@@ -102,8 +102,8 @@ impl SidebarTab {
             Self::Adjustments => tr("Edit"),
             Self::Presets => tr("Presets"),
             Self::Crop => tr("Crop"),
-            Self::Masks => tr("Mask"),
-            Self::Inpainting => tr("Remove"),
+            Self::Masks => tr("Masks"),
+            Self::Inpainting => tr("Retouch"),
             Self::Export => tr("Export"),
             Self::Info => tr("Info"),
         }
@@ -114,23 +114,23 @@ impl SidebarTab {
             Self::Adjustments => tr("Edit adjustments"),
             Self::Presets => tr("Presets"),
             Self::Crop => tr("Crop"),
-            Self::Masks => tr("Masking"),
+            Self::Masks => tr("Masks"),
             Self::Inpainting => tr("Remove unwanted objects"),
             Self::Export => tr("Export"),
             Self::Info => tr("Image information"),
         }
     }
 
-    pub(crate) const fn glyph(self) -> &'static str {
-        use egui_phosphor::regular;
+    pub(crate) const fn glyph(self) -> moduwu_design::Icon {
+        use moduwu_design::Icon;
         match self {
-            Self::Adjustments => regular::SLIDERS_HORIZONTAL,
-            Self::Presets => regular::PALETTE,
-            Self::Crop => regular::CROP,
-            Self::Masks => regular::SELECTION,
-            Self::Inpainting => regular::BANDAIDS,
-            Self::Export => regular::EXPORT,
-            Self::Info => regular::INFO,
+            Self::Adjustments => Icon::Sliders,
+            Self::Presets => Icon::Palette,
+            Self::Crop => Icon::Crop,
+            Self::Masks => Icon::Mask,
+            Self::Inpainting => Icon::Retouch,
+            Self::Export => Icon::Export,
+            Self::Info => Icon::Info,
         }
     }
 }
@@ -360,6 +360,21 @@ impl LensCorrectionState {
         }
     }
 
+    /// Whether the profile, its corrections or the manual correction differ
+    /// from what [`Self::automatic`] would set, which the Lens Corrections
+    /// card's reset restores. The switch is not compared.
+    pub(crate) fn differs_from_automatic(&self, automatic: AutomaticLensCorrection) -> bool {
+        let (maker, model) = self
+            .catalog
+            .auto_match
+            .as_ref()
+            .map_or(("", ""), |lens| (lens.maker.as_str(), lens.model.as_str()));
+        self.manual.is_some()
+            || self.corrections != automatic.corrections
+            || self.selected_maker != maker
+            || self.selected_model != model
+    }
+
     /// Switches to hand-set corrections, starting neutral, or back to the
     /// selected profile. `enabled` is the card's switch, which also gates its
     /// chromatic aberration removal, so neither mode changes it.
@@ -543,6 +558,8 @@ pub(crate) struct DevelopUiState {
     /// Whether the Develop tool surface is shown. Selecting the active sidebar
     /// tab again toggles it; selecting another tab opens it.
     pub(crate) sidebar_open: bool,
+    /// Whether the Info popover of the docked top bar is open.
+    pub(crate) info_open: bool,
     pub(crate) crop_constraint_reference: Option<[f32; 4]>,
     pub(crate) crop_drag: Option<CropDragState>,
     pub(crate) crop_tool: CropTool,

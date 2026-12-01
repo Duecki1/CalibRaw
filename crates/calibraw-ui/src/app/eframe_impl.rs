@@ -136,12 +136,16 @@ impl CalibRawApp {
                 self.ui.error_dialogs.dismiss_current();
             } else if moduwu_design::dismiss_menu_sheet(ui.ctx()) {
                 // Back left a menu's submenu page, or closed the menu.
-            } else if self.android_foreground_task_active() {
+            } else if self.library.dismiss_adjustment_dialog()
+                || self.android_foreground_task_active()
+            {
                 ui.ctx().request_repaint();
-            } else if self.ui.active_tab == AppTab::Library && self.library.folder_sidebar_open() {
+            } else if self.ui.active_tab == AppTab::Library && self.folders_page_open() {
                 self.set_library_folder_sidebar_open(false);
             } else if self.ui.active_tab == AppTab::Library && self.library.is_selecting() {
                 self.library.clear_selection();
+            } else if self.ui.active_tab == AppTab::Settings {
+                self.back_from_settings(true);
             } else {
                 self.activate_tab(AppTab::Library);
             }
@@ -216,6 +220,7 @@ impl CalibRawApp {
         self.poll_library_ai_mask_refresh(frame);
         self.poll_merge(frame);
         self.poll_library_review_saves();
+        self.poll_adjustment_job(frame);
         self.resume_pending_ai_denoise(frame);
         if caps.tasks_need_foreground {
             self.sync_android_export_notification();
@@ -293,6 +298,14 @@ impl CalibRawApp {
         self.show_background_task_dialog(ctx);
         self.show_remove_progress_dialog(ctx);
         self.show_tip_dialog(ctx);
+        if self.adjusting_photos() {
+            moduwu_design::Dialog::new("library-adjustment-progress", tr("Adjustments")).show(
+                ctx,
+                |ui| {
+                    ui.spinner();
+                },
+            );
+        }
     }
 
     /// Records edit history and saves sidecars and developed thumbnails.
@@ -314,6 +327,7 @@ impl eframe::App for CalibRawApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let caps = self.caps();
+        self.sync_shell();
         if caps.can_restart {
             self.handle_gpu_device_loss(ui.ctx());
         }
@@ -338,7 +352,7 @@ impl eframe::App for CalibRawApp {
         self.poll_workers(frame);
         self.handle_keyboard_shortcuts(ui.ctx(), frame);
 
-        if self.android_foreground_task_active() {
+        if self.android_foreground_task_active() && !self.adjusting_photos() {
             show_android_foreground_task_blocker(ui.ctx());
         }
 
@@ -347,22 +361,48 @@ impl eframe::App for CalibRawApp {
         let sidebar_size = layout.sidebar_default_size(viewport_size);
 
         let overlay_develop = self.ui.active_tab == AppTab::Develop
-            && crate::ui::layout::DevelopArrangement::of(caps, ui.ctx().content_rect().size())
+            && crate::ui::layout::DevelopArrangement::current(caps, ui.ctx())
                 == crate::ui::layout::DevelopArrangement::Overlay;
         self.refresh_status();
-        // On mobile the library and settings draw their own headers.
-        if !overlay_develop && (caps.is_desktop() || self.ui.active_tab == AppTab::Develop) {
+        let surfaces = crate::ui::layout::DockedSurfaces::of(ui.ctx());
+        let docked_develop = self.ui.active_tab == AppTab::Develop && !overlay_develop;
+        if !overlay_develop && surfaces.inset() {
+            // The window colour around the inset surfaces and behind the
+            // top bar and tool rail.
+            ui.painter()
+                .rect_filled(ui.max_rect(), 0.0, ui.visuals().window_fill);
+        }
+        // After that fill, which covers the whole window, and before every
+        // other panel but Android's system-bar insets, so the strip spans the
+        // window and nothing is drawn over or under it.
+        if self.preferences.show_performance_stats {
+            self.ui.performance_stats.show(ui, frame.info().cpu_usage);
+        }
+        // On a phone the library and settings draw their own headers; the
+        // desktop shell keeps the Library/Develop switch and Settings in its
+        // bar on every destination.
+        let desktop_shell = self.shell() == crate::ui::layout::Shell::Desktop;
+        if !overlay_develop
+            && (self.ui.active_tab == AppTab::Develop
+                || (desktop_shell
+                    && matches!(self.ui.active_tab, AppTab::Library | AppTab::Settings)))
+        {
+            // The desktop shell's bar, on desktops and tablets alike.
+            let metrics = moduwu_design::Metrics::of(ui.ctx());
             egui::Panel::top("top_bar")
+                .show_separator_line(!surfaces.inset())
                 .frame(moduwu_design::toolbar_frame(ui))
+                .exact_size(moduwu_design::toolbar_frame_height(metrics))
                 .show(ui, |ui| TopBar::show(ui, self, frame));
         }
 
-        // Docked Develop: the tool rail, sidebar and mask strip sit right of the photo.
+        // Docked Develop: the tool rail, adjustment panel and optional mask column.
         if self.ui.active_tab == AppTab::Develop && !overlay_develop {
             egui::Panel::right(crate::ui::layout::DEVELOP_TOOL_RAIL_ID)
                 .resizable(false)
+                .show_separator_line(!surfaces.inset())
                 .exact_size(Sidebar::docked_tool_rail_width(ui.ctx()))
-                .frame(moduwu_design::panel_frame(ui))
+                .frame(surfaces.rail_frame(ui))
                 .show(ui, |ui| {
                     crate::ui::layout::docked_panel_contents(ui, |ui| {
                         Sidebar::show_docked_tool_rail(ui, self)
@@ -372,48 +412,48 @@ impl eframe::App for CalibRawApp {
             if self.develop_ui.sidebar_open {
                 let panel_id = egui::Id::new(crate::ui::layout::DEVELOP_SIDEBAR_ID);
                 let panel_max = crate::ui::layout::develop_sidebar_max_width(viewport_size);
+                let panel_min = crate::ui::layout::develop_sidebar_min_width(ui.ctx());
+                let panel_default =
+                    crate::ui::layout::develop_sidebar_default_width(ui.ctx(), sidebar_size);
                 let panel_width = crate::ui::layout::develop_sidebar_user_width(
                     ui.ctx(),
                     panel_id,
-                    sidebar_size.min(panel_max),
-                    ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH,
+                    panel_default.min(panel_max),
+                    panel_min,
                     panel_max,
                 );
-                let panel_width = dragged_develop_sidebar_width(
-                    ui.ctx(),
-                    panel_id,
-                    ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH,
-                    panel_max,
-                )
-                .unwrap_or(panel_width);
+                let panel_width =
+                    dragged_develop_sidebar_width(ui.ctx(), panel_id, panel_min, panel_max)
+                        .unwrap_or(panel_width);
                 set_develop_sidebar_panel_width(ui.ctx(), panel_id, panel_width);
                 egui::Panel::right(panel_id)
                     .resizable(true)
-                    .min_size(ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH)
+                    .show_separator_line(!surfaces.inset())
+                    .min_size(panel_min)
                     // Keep the sidebar at the user's chosen width
                     // even while it is being resized. This prevents
                     // newly shown mask controls from widening the
                     // panel through their layout.
                     .max_size(panel_width)
                     .default_size(panel_width)
-                    .frame(moduwu_design::panel_frame(ui))
+                    .frame(surfaces.panel_frame(ui))
                     .show(ui, |ui| {
                         crate::ui::layout::docked_panel_contents(ui, |ui| {
                             Sidebar::show(ui, self, layout, frame)
                         })
                     });
-
-                if Sidebar::shows_mask_strip(self) {
-                    egui::Panel::right(crate::ui::layout::DEVELOP_MASK_STRIP_ID)
-                        .resizable(false)
-                        .exact_size(Sidebar::HORIZONTAL_MASK_STRIP_WIDTH)
-                        .frame(Sidebar::horizontal_mask_strip_frame(ui))
-                        .show(ui, |ui| {
-                            crate::ui::layout::docked_panel_contents(ui, |ui| {
-                                Sidebar::show_horizontal_mask_strip(ui, self, frame)
-                            })
+            }
+            if let Some(width) = Sidebar::mask_list_docked_width(self, ui) {
+                egui::Panel::right(crate::ui::layout::DEVELOP_MASK_STRIP_ID)
+                    .resizable(false)
+                    .show_separator_line(!surfaces.inset())
+                    .exact_size(width)
+                    .frame(Sidebar::mask_list_frame(ui, surfaces))
+                    .show(ui, |ui| {
+                        crate::ui::layout::docked_panel_contents(ui, |ui| {
+                            Sidebar::show_desktop_mask_list(ui, self, frame, true);
                         });
-                }
+                    });
             }
         }
 
@@ -421,9 +461,12 @@ impl eframe::App for CalibRawApp {
             && !overlay_develop
             && self.develop_ui.filmstrip_open
         {
+            let backdrop = self.preview_backdrop_color();
             egui::Panel::bottom("filmstrip")
                 .resizable(false)
-                .exact_size(crate::ui::develop::FILMSTRIP_HEIGHT)
+                .show_separator_line(false)
+                .exact_size(crate::ui::develop::filmstrip_height(ui.ctx()) + surfaces.gap())
+                .frame(surfaces.filmstrip_frame(backdrop))
                 .show(ui, |ui| {
                     crate::ui::layout::docked_panel_contents(ui, |ui| {
                         Develop::show_filmstrip(ui, self, frame)
@@ -431,78 +474,88 @@ impl eframe::App for CalibRawApp {
                 });
         }
 
-        if self.ui.active_tab == AppTab::Library && self.library.folder_sidebar_open() {
-            if caps.is_desktop() {
-                const LIBRARY_MIN_SIDEBAR_WIDTH: f32 = 300.0;
-                let aligned_width =
-                    TopBar::library_sidebar_default_width(ui.ctx(), ui.max_rect().left())
-                        .unwrap_or(sidebar_size);
-                let panel_max = (viewport_size.x * 0.48).max(aligned_width).clamp(
-                    ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH,
-                    ScreenLayout::MAX_HORIZONTAL_SIDEBAR_WIDTH,
-                );
-                let default_width = aligned_width.clamp(LIBRARY_MIN_SIDEBAR_WIDTH, panel_max);
-                egui::Panel::left("library_folder_sidebar")
-                    .resizable(true)
-                    .min_size(LIBRARY_MIN_SIDEBAR_WIDTH)
-                    .max_size(panel_max)
-                    .default_size(default_width)
-                    .frame(moduwu_design::panel_frame(ui))
-                    .show(ui, |ui| Library::show_folder_sidebar(ui, self));
+        let folder_column = self.ui.active_tab == AppTab::Library
+            && self.library.folder_sidebar_open()
+            && desktop_shell;
+        let gap = surfaces.gap() as i8;
+        if folder_column {
+            let panel_max = (viewport_size.x * 0.42).clamp(244.0, 380.0);
+            let default_width: f32 = if moduwu_design::Metrics::of(ui.ctx()).density.is_compact() {
+                244.0
             } else {
-                egui::Panel::left("library_folder_sidebar")
-                    .resizable(false)
-                    .exact_size(
-                        (viewport_size.x * 0.84)
-                            .clamp(220.0, 380.0)
-                            .min(viewport_size.x.max(1.0)),
-                    )
-                    .frame(moduwu_design::panel_frame(ui))
-                    .show(ui, |ui| Library::show_folder_sidebar(ui, self));
-            }
+                280.0
+            };
+            egui::Panel::left("library_folder_sidebar")
+                .resizable(true)
+                .show_separator_line(!surfaces.inset())
+                .min_size(244.0)
+                .max_size(panel_max)
+                .default_size(default_width.min(panel_max))
+                .frame(surfaces.destination_frame(ui).outer_margin(egui::Margin {
+                    left: gap,
+                    right: gap,
+                    bottom: gap,
+                    top: 0,
+                }))
+                .show(ui, |ui| {
+                    crate::ui::layout::docked_panel_contents(ui, |ui| {
+                        Library::show_folder_sidebar(ui, self)
+                    })
+                });
         }
 
         self.flush_mask_geometry_interaction();
-        let central_panel = if self.ui.active_tab == AppTab::Develop {
+        let central_panel = if docked_develop {
+            egui::CentralPanel::default().frame(surfaces.canvas_frame(
+                self.preview_backdrop_color(),
+                self.develop_ui.filmstrip_open,
+            ))
+        } else if self.ui.active_tab == AppTab::Develop {
             egui::CentralPanel::default().frame(
                 egui::Frame::new()
                     .fill(self.preview_backdrop_color())
                     .inner_margin(egui::Margin::same(0)),
             )
+        } else if self.ui.active_tab == AppTab::Library {
+            egui::CentralPanel::default().frame(surfaces.destination_frame(ui).outer_margin(
+                egui::Margin {
+                    left: if folder_column { 0 } else { gap },
+                    right: gap,
+                    bottom: gap,
+                    top: 0,
+                },
+            ))
         } else {
-            egui::CentralPanel::default().frame(moduwu_design::workspace_frame(ui))
+            egui::CentralPanel::default().frame(moduwu_design::window_frame(ui))
         };
-        let _central = central_panel.show(ui, |ui| match self.ui.active_tab {
+        let central = central_panel.show(ui, |ui| match self.ui.active_tab {
             AppTab::Library => Library::show(ui, self, frame),
             AppTab::Develop if overlay_develop => {
                 crate::ui::develop_viewport::show(ui, self, frame)
             }
             AppTab::Develop => {
-                if caps.is_desktop() {
-                    Develop::show_preview(ui, self, frame);
-                } else {
-                    self.show_preview(ui, frame, None);
+                let canvas = ui.available_rect_before_wrap();
+                let list = Sidebar::floating_mask_list_rect(self, ui.ctx(), canvas);
+                crate::ui::preview::remember_mask_list(ui.ctx(), list);
+                // Compare sits in the top bar here, not over the photo.
+                crate::ui::preview::remember_photo_control(ui.ctx(), None);
+                if let Some(rect) = list {
+                    Sidebar::show_mask_list_on_photo(ui.ctx(), self, frame, rect, false);
                 }
+                Develop::show_preview(ui, self, frame);
             }
-            AppTab::Settings => {
-                let settings_scroll_source = if slider_scroll_locked(ui.ctx()) {
-                    egui::scroll_area::ScrollSource::NONE
-                } else {
-                    egui::scroll_area::ScrollSource::default()
-                };
-                egui::ScrollArea::vertical()
-                    .scroll_source(settings_scroll_source)
-                    .animated(!Settings::section_settling(ui.ctx()))
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| Settings::show(ui, self, layout));
-            }
+            AppTab::Settings => Settings::show(ui, self),
         });
+        if self.ui.active_tab == AppTab::Develop && !overlay_develop {
+            Develop::show_filmstrip_toggle(ui.ctx(), self, central.response.rect);
+        }
         self.sync_ai_runtime();
         self.sync_discord_presence();
 
-        // The filmstrip's photo actions confirm and name through these dialogs.
-        if self.ui.active_tab == AppTab::Develop && !overlay_develop {
+        // The panel menu and filmstrip share the Library's photo dialogs.
+        if self.ui.active_tab == AppTab::Develop {
             crate::ui::library::show_library_action_overlays(ui, self, frame);
+            crate::ui::library::show_develop_adjustment_feedback(ui, self);
         }
 
         self.advance_background_work(ui.ctx(), frame);

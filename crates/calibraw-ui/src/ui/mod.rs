@@ -9,6 +9,7 @@ pub(crate) mod layout;
 pub(crate) mod library;
 pub(crate) mod manual_lens_dialog;
 pub(crate) mod onboarding;
+pub(crate) mod performance_stats;
 pub(crate) mod presets;
 pub(crate) mod preview;
 pub(crate) mod settings;
@@ -105,24 +106,6 @@ pub(crate) fn choose_edit_replay_file_path(
 
 /// Extension list for [`choose_edit_replay_file_path`]; also the container FFmpeg is asked for.
 const MP4_EXTENSIONS: &[&str] = &["mp4"];
-
-pub(crate) fn android_overflow_menu<R>(
-    ui: &mut eframe::egui::Ui,
-    anchor_rect: eframe::egui::Rect,
-    id: eframe::egui::Id,
-    edge: f32,
-    add_contents: impl FnOnce(&mut eframe::egui::Ui) -> R,
-) -> eframe::egui::Response {
-    moduwu_design::overflow_menu(
-        ui,
-        anchor_rect,
-        id,
-        edge,
-        egui_phosphor::regular::DOTS_THREE_VERTICAL,
-        tr("More actions"),
-        add_contents,
-    )
-}
 
 pub(crate) fn mask_component_color(index: usize) -> eframe::egui::Color32 {
     use crate::ui::theme::MASK_COMPONENT_COLORS;

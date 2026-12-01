@@ -78,7 +78,8 @@ cargo deny check
   declaration, and every Rust-to-Java call, against each other.
 - `cargo xtask ui-lint` reports UI code that bypasses an established shared
   control (`DragValue` instead of `NumberField`, raw `ComboBox`, `egui::Slider`,
-  singleline `TextEdit`, `Window` or egui menus) or re-exports Moduwu items.
+  singleline `TextEdit`, `Window`, egui menus or `CollapsingHeader` instead of
+  `moduwu_design::disclosure`) or re-exports Moduwu items.
   Findings are keyed by rule, enclosing function and source line, so moving
   code keeps its approval but replacing one bypass with another does not.
   Approved findings live in `xtask/ui-lint-baseline.json`, each with a reason;
@@ -123,16 +124,18 @@ targets are host-only and do not build for Android.
 a worktree. `cargo xtask baseline-run LABEL [--filter FILTER]` creates a new
 `<UTC date>-<revision>-LABEL` folder (it refuses to reuse one), records the
 CalibRaw and Moduwu revisions, the `Cargo.lock` hash, command and environment in
-`run-manifest.json`, and captures the GPU UI review (4 themes × 3 viewports ×
-11 states) into it. `--filter` takes comma-separated substrings of
-`theme/size/state.png`.
+`run-manifest.json`, and captures the GPU UI review into it: every theme, a
+compact-density and a German variant, three desktop window sizes and three
+phone sizes that run with Android's capabilities, and states including a
+vertical photo, populated masks and a populated library and filmstrip
+(`app/ui_review_tests.rs` lists them). `--filter` takes comma-separated
+substrings of `theme/size/state.png`.
 
 `cargo xtask baseline-compare BEFORE AFTER [--tolerance N] [--diff-dir DIR]`
 compares two runs pixel by pixel, reports missing, resized and changed
 captures, and optionally writes diff images (changed pixels in red). The
 review harness is deterministic, so structural changes are accepted at
-tolerance 0. The recorded baselines are listed in
-[rework/BASELINE.md](rework/BASELINE.md).
+tolerance 0. Each run directory contains its capture list in `run-manifest.json`.
 
 GPU-backed tests that need extra tools are ignored by default and run
 explicitly, for example the end-to-end edit replay (needs a wgpu adapter and
@@ -341,27 +344,71 @@ controls, `NumberField`, `Slider`, buttons, menus, dialogs and responsive
 helpers. Import them from `moduwu_design` directly; CalibRaw does not re-export
 them (`ui-lint` enforces this). `crates/calibraw-ui/src/ui/theme.rs` holds theme
 installation and photo/editor-specific colours, and `appearance.rs` the
-persisted `UiDesign` and `PreviewBackdrop` settings. Keep specialized image
+persisted `UiDesign`, `UiScale` (Interface size) and `PreviewBackdrop`
+settings. Interface size is egui's zoom factor: layout code that picks a
+device class (phone or tablet) reads the unscaled size
+(`DevelopArrangement::of`, `Shell::of`), and code that sizes renders or
+decodes reads physical pixels, never points. Keep specialized image
 canvases, mask cards, and colour controls in their existing components.
 
+- Tablets get the desktop shell (`ui::layout::Shell`): the same top bar,
+  Folders column, Settings categories, Presets list and inset surfaces as a
+  desktop, with touch metrics (`Metrics::tablet`). Branch on
+  `CalibRawApp::shell()` for what is laid out differently on a phone, on
+  `Metrics::touch_layout` for finger sizes, long presses and the missing
+  hover, and on `PlatformCaps` for what the platform offers.
+
 - Use secondary/primary action buttons for forms, settings and dialog footers.
+  A row of buttons has one height: icon buttons beside labelled ones take
+  `labelled_icon_button_height`. A primary button fills with the palette's
+  `primary` role, which the neutral themes keep apart from their grey accent.
+- A group that folds inside a section, dialog or settings page is a
+  `moduwu_design::disclosure`; a section folds with `section_header_row` and
+  the section chevron. A header ends with its switch, so reset (shown only
+  with edits) and the menu sit left of it; a folded section without edits
+  shows no switch.
+- A reset beside what it resets (section header or control row) is
+  `moduwu_design::reset_button` (`section_reset_button` in headers), never a
+  labelled button or an icon of another size, and its icon means nothing else.
+  A whole-panel reset is a ⋯ menu item; a reset of a settings page or dialog
+  is a secondary text button.
+- Show every 0–1 amount (opacity, feather, flow) in whole percent with
+  `fraction_percent_slider`, and put units after values (`suffix`: " %",
+  "°", " K"), never in the label.
+- Every instruction over the photo is the preview's status chip
+  (`PreviewLayout::paint_status_chip`; a panel control asks for one with
+  `preview::request_status_chip`), centred at the top of the visible photo.
 - Open menus with `moduwu_design::context_menu`, `dropdown_menu` or
-  `overflow_menu`: popups on desktop, bottom sheets on Android, where a context
-  menu opens on a long press. Add actions as `MenuItem`s with the icon the
+  `overflow_menu`: popups on desktop, bottom sheets on touch layouts, where a
+  context menu opens on a long press. Pickers (`moduwu_design::Picker::show_menu`)
+  and the `combo_box` dropdowns open the same way, so nothing opens as a popup
+  on Android. Add actions as `MenuItem`s with the icon the
   sheet shows, `MenuItem::destructive` for actions such as Delete,
   `menu_checkbox_item` for on/off options and `submenu` for nested menus,
-  which become pages in the sheet. A menu opened on something the finger
-  covers, such as a photo, starts with a `menu_title`; one whose options leave
-  it open, such as Sort & filter, starts with `menu_title_with_close`. A
+  which become pages in the sheet. Name a sheet with `menu_title` (or
+  `menu_title_with_close` where no option closes the menu): it shows in a fixed
+  header with a close button while the rows scroll, and a popup leaves it out.
+  A menu opened on something the finger covers, such as a photo, needs one. A
   setting with several values is a `submenu` row showing its
-  `MenuItem::value`, listing the values as `MenuItem::selected` rows. Preserve
-  each menu's explicit `ui.close()` behavior. The grid, the filmstrip and the selection
-  bar share one photo menu, `photo_actions_menu`.
+  `MenuItem::value`, listing the values as `MenuItem::selected` rows. A row
+  that acts calls `ui.close()`, which closes a sheet as it does a popup. The
+  grid, the filmstrip and the selection bar share one photo menu,
+  `photo_actions_menu`.
+- Use Phosphor icons. Moduwu's `Icon` maps common roles to Phosphor Bold.
+  Icon controls, `MenuItem::icon`, rail items, tiles and dashed add rows
+  accept those roles and Phosphor glyphs through `moduwu_design::Glyph`.
+  Labelled buttons with an icon, such as Crop's Auto and Draw line, use
+  `labelled_icon_button` (`ButtonKind::Selected` while a toggle is on).
 - Icon actions in toolbars, panel and card headers and tool rows use
-  `ghost_icon_button` and `ghost_icon_toggle_button`, which show a frame only on
+  `ghost_icon_button` and `ghost_icon_toggle_button`, which show a fill only on
   hover, focus or selection; wrap them in `add_enabled_ui` to disable them.
   `icons` holds the folder tree row (`moduwu_design::TreeRow` with folder
-  glyphs) and the desktop tool rail glyphs.
+  glyphs) and the panel and filmstrip toggles' icons.
+- The Develop panel, sheet and mask list lay out with no vertical item
+  spacing, like the mock: headings (`section_heading`), slider rows and
+  section headers have their mock heights, and each group leaves its own
+  space (half the panel padding after sliders, the full padding after a row
+  of buttons) before its divider.
 - Use the shared form rows, text edits, `NumberField` and combo builders.
   `moduwu_design::Slider` owns value editing, reset, focus, keyboard and
   accessibility actions, and pointer/scroll handling on desktop and touch
@@ -408,23 +455,33 @@ canvases, mask cards, and colour controls in their existing components.
 - Route user tab navigation through `activate_tab`, and sidebar/tool changes
   through `AppAction`. Background document loading and batch operations contain
   documented exceptions: interactive tab activation can cancel their AI work.
-- The portrait Develop layout keeps the tool sheet for controls. A tab's
-  selector (mask strip, crop ratios, retouch tools) goes in the context bar
-  at the top of the tool sheet (`sidebar::ContextBar`), and settings used while
-  drawing on the photo float over it (the mask quick controls, the tone curve
-  overlay) inside `Sidebar::photo_overlay_region`; the sheet leaves out what
-  the photo shows.
+- In Portrait Develop, keep Edit and Masks context tabs directly above the tool
+  navigation as sideways chips (`moduwu_design::rail_chip`), with Add pinned
+  beside the scrolling tabs. Float the mask strip at the bottom of the exposed
+  photo; the photo is fitted above it. The sheet pins its section's header
+  below the handle (`ui/sidebar/sheet_header.rs`): a section draws its header
+  with `Sidebar::section_header`, and it leaves out the title while the
+  selected tab's label names it. Other tools keep their selectors at the
+  top of the sheet. Sideways phones keep context choices at the top of the
+  side sheet. Keep drawing controls inside `Sidebar::photo_overlay_region`,
+  which leaves out the floating histogram and Compare. The top bar holds Back,
+  Undo, Redo, Export and ⋯; actions without a place of their own (Info, rating,
+  zoom, the tool's resets, save status, Settings) go in the ⋯ menu, not in
+  the sheet or a bar.
 - Keep serialized preference names stable when changing UI labels or helpers.
-- Do not add descriptive text to editing panels, cards, tool rows or the
-  toolbar: no explanatory paragraphs under headings and no hint lines below
-  controls. When a control needs explaining, use a tooltip
-  (`on_hover_text`, `*_with_help`), and only if its label, icon and behavior do
-  not already make it clear. Controls that are dragged (sliders, range and
-  depth controls, dials, colour fields, curve editors, on-image handles) never
-  get a tooltip, because it would cover them while they are adjusted; put that
-  help on a static label or card heading instead. Settings and the
-  first-run setup may keep descriptions. Status lines (progress, empty states,
-  "source set") and dialog text that explains a choice are not descriptions.
+  Use the same tool name in the rail, panel title, menus and tips. Apply the
+  names in section 8 of the UI rework plan as they are approved.
+- Give Modern and Portrait icon tools one- or two-word labels. Portrait navigation
+  honors `show_develop_navigation_labels`. Tooltips may add
+  detail or shortcuts. Put help for dragged controls on a static label or
+  heading so the tooltip cannot cover a slider, dial or handle during use.
+  Keep explanatory paragraphs and hint lines out of panels and tool rows.
+  Settings and first-run setup may keep descriptions. Keep progress, empty
+  states and dialog text that explains a choice.
+- Reserve the accent for selection, the primary action and slider fill. Each
+  screen has at most one primary button. Use flat sections in panels and
+  reserve cards for selectable items and dialogs.
+- Review each view in Modern, Compact and Portrait phone captures.
 - Pass text the user reads through `i18n::tr("English text")`, or
   `i18n::tr_fmt("{count} photos", &[("count", &n)])` when it embeds values.
   The English text is the key: each other language maps it to a translation in

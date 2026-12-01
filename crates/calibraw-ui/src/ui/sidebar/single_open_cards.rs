@@ -124,7 +124,7 @@ pub(super) fn keep_in_view(ui: &egui::Ui, card: egui::Id, rect: egui::Rect) {
     if top < ui.clip_rect().top() {
         let header = egui::Rect::from_x_y_ranges(
             rect.x_range(),
-            top..=rect.top() + moduwu_design::TOOLBAR_HEIGHT,
+            top..=rect.top() + moduwu_design::Metrics::of(ui.ctx()).toolbar_height,
         );
         ui.scroll_to_rect(header, None);
     }

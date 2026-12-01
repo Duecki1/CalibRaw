@@ -415,7 +415,7 @@
               },
               "invert": false,
               "kind": "Background",
-              "name": "Select Background"
+              "name": "Select background"
             }
           ],
           "effect": "Adjustment",

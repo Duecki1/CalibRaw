@@ -3,6 +3,7 @@ use super::*;
 use crate::app::{MaskPropertiesControls, MaskPropertyAction, PeopleChoices, PersonThumbnail};
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::PersonPart;
+use crate::ui::components::adjustment_slider::fraction_percent_slider;
 use crate::ui::components::luminance_range_slider::{luminance_range_slider, LuminanceRange};
 use std::collections::BTreeSet;
 
@@ -12,7 +13,7 @@ const PERSON_CHIP_SIZE: f32 = 44.0;
 impl Sidebar {
     /// Reset the group's switches and opacity; its card's switch is a
     /// property action (`SetGroupEnabled`). Returns whether anything reset.
-    pub(super) fn reset_mask_group(
+    pub(in crate::ui::sidebar) fn reset_mask_group(
         mask: &mut LocalMask,
         action: super::super::adjustment_cards::CardAction,
     ) -> bool {
@@ -30,7 +31,7 @@ impl Sidebar {
 
     /// Reset a sub-mask's switches, opacity and property controls, keeping
     /// its selection itself. Returns whether anything reset.
-    pub(super) fn reset_submask(
+    pub(in crate::ui::sidebar) fn reset_submask(
         mask: &mut LocalMask,
         component_index: usize,
         action: super::super::adjustment_cards::CardAction,
@@ -199,7 +200,7 @@ impl Sidebar {
             .map(|component| mask_effects::StyleChoice::of(component, components))
             .collect();
         for ((index, component), style) in components.iter_mut().enumerate().zip(&mut styles) {
-            ui.push_id(index, |ui| {
+            ui.push_id((list, component.effect), |ui| {
                 let mut remove_component = false;
                 changed |= Self::show_effect_component_settings(
                     ui,
@@ -222,13 +223,17 @@ impl Sidebar {
             components.remove(index);
             changed = true;
         }
+        // Below the last section's divider by three quarters of the panel
+        // padding, and the panel padding above the end of the panel.
+        let padding = crate::ui::layout::panel_padding(ui.ctx());
+        ui.add_space(padding * 0.75);
         let picked = mask_effects::add_effect_button(ui, components, photo_tiles);
         if let Some(effect) = picked.and_then(mask_effects::EffectPick::effect) {
             components.push(crate::pipeline::EffectComponent::new(effect));
             mask_effects::reveal_effect_card(ui.ctx(), effect);
             changed = true;
         }
-        moduwu_design::card_gap(ui);
+        ui.add_space((padding - ui.spacing().item_spacing.y).max(0.0));
         (changed, picked.filter(|pick| pick.effect().is_none()))
     }
 
@@ -256,7 +261,7 @@ impl Sidebar {
         let room = Self::effect_list_has_room(components);
         let mut style = mask_effects::StyleChoice::of(&components[index], components);
         let changed = ui
-            .push_id(index, |ui| {
+            .push_id((list, effect), |ui| {
                 Self::show_effect_component_settings(
                     ui,
                     &mut components[index],
@@ -404,7 +409,7 @@ impl Sidebar {
             )
     }
 
-    pub(super) fn apply_mask_geometry_change(
+    pub(in crate::ui::sidebar) fn apply_mask_geometry_change(
         ui: &Ui,
         app: &mut CalibRawApp,
         mask_index: usize,
@@ -421,10 +426,7 @@ impl Sidebar {
     }
 
     fn mask_grow_slider(ui: &mut Ui, grow: &mut f32) -> bool {
-        AdjustmentSlider::new(tr("Grow"), grow, -1.0..=1.0)
-            .decimals(2)
-            .step(0.01)
-            .show(ui)
+        fraction_percent_slider(ui, tr("Grow"), "Grow", grow, -1.0..=1.0, 0.0)
     }
 
     fn mask_feather_slider(
@@ -434,31 +436,26 @@ impl Sidebar {
         range: std::ops::RangeInclusive<f32>,
         reset: f32,
     ) -> bool {
-        AdjustmentSlider::new(label, feather, range)
-            .decimals(2)
-            .step(0.01)
-            .reset_to(reset)
-            .show(ui)
+        fraction_percent_slider(ui, label, label, feather, range, reset)
     }
 
-    /// The group card's body: the group's name and switches, and its
-    /// opacity. Returns the edits in the order they apply.
+    /// The mask's own control below its component's: its opacity. Invert
+    /// is in the mask's menu and whether it applies is its eye. Returns the
+    /// edits in the order they apply.
     pub(super) fn show_mask_group_properties(
         ui: &mut Ui,
         mask: &LocalMask,
     ) -> Vec<MaskPropertyAction> {
         let mut actions = Vec::new();
-        let switches = switches_row(ui, mask.name.as_str(), mask.invert);
-        if switches.invert {
-            actions.push(MaskPropertyAction::ToggleGroupInvert);
-        }
         let mut opacity = mask.opacity;
-        if AdjustmentSlider::new(tr("Mask opacity"), &mut opacity, 0.0..=1.0)
-            .decimals(2)
-            .step(0.01)
-            .reset_to(1.0)
-            .show(ui)
-        {
+        if fraction_percent_slider(
+            ui,
+            tr("Mask opacity"),
+            "Mask opacity",
+            &mut opacity,
+            0.0..=1.0,
+            1.0,
+        ) {
             actions.push(MaskPropertyAction::SetOpacity(opacity));
         }
         actions
@@ -578,51 +575,100 @@ impl Sidebar {
         edits.actions
     }
 
-    /// The component's name and switches, after the base its combine mode,
-    /// and its opacity.
+    /// The component's header row, then its opacity. The row shows how it
+    /// combines with the components above it (a menu for all but the
+    /// first), its name, and Invert with its switch at the row's end.
     fn component_header(
         ui: &mut Ui,
         component: &MaskComponent,
         component_index: usize,
         edits: &mut PropertyEdits,
     ) {
-        let switches = switches_row(ui, component.name.as_str(), component.invert);
-        if matches!(&component.geometry, MaskGeometry::Fullscreen) {
-            switches
-                .name
-                .on_hover_text(tr("Covers the complete image with uniform mask strength."));
-        }
-        if switches.invert {
-            edits.push(MaskPropertyAction::ToggleComponentInvert);
-        }
-        if component_index > 0 {
-            let mut combine = component.combine;
-            egui::ComboBox::from_id_salt("vertical-mask-combine")
-                .selected_text(tr(combine.label()))
-                // Flat rows, so their labels do not shift on hover.
-                .popup_style(egui::style::StyleModifier::new(
-                    egui::containers::menu::menu_style,
-                ))
-                .show_ui(ui, |ui| {
-                    for mode in [
-                        MaskCombineMode::Add,
-                        MaskCombineMode::Subtract,
-                        MaskCombineMode::Intersect,
-                    ] {
-                        ui.selectable_value(&mut combine, mode, tr(mode.label()));
-                    }
-                });
-            if combine != component.combine {
-                edits.push(MaskPropertyAction::SetCombine(combine));
-            }
-        }
+        let metrics = moduwu_design::Metrics::of(ui.ctx());
+        let height = moduwu_design::section_header_height(metrics);
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width().max(1.0), height),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().interact_size.y = height;
+                let combine = if component_index == 0 {
+                    MaskCombineMode::Add
+                } else {
+                    component.combine
+                };
+                let (icon, _) =
+                    ui.allocate_exact_size(egui::Vec2::splat(14.0), egui::Sense::hover());
+                moduwu_design::paint_icon(
+                    ui.painter(),
+                    icon,
+                    combine_icon(combine),
+                    ui.visuals().text_color(),
+                );
+                let mut invert = component.invert;
+                let invert_changed = ui
+                    .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let changed =
+                            moduwu_design::toggle_switch(ui, &mut invert, tr("Invert")).changed();
+                        ui.label(tr("Invert"));
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            // The name truncates in what the combine label
+                            // after it leaves.
+                            let combine_width = egui::WidgetText::from(combine_past(combine))
+                                .into_galley(
+                                    ui,
+                                    Some(egui::TextWrapMode::Extend),
+                                    f32::INFINITY,
+                                    egui::TextStyle::Body,
+                                )
+                                .size()
+                                .x;
+                            let name_width = (ui.available_width()
+                                - combine_width
+                                - ui.spacing().item_spacing.x)
+                                .max(0.0);
+                            let name = ui
+                                .scope(|ui| {
+                                    ui.set_max_width(name_width);
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(component.name.as_str())
+                                                .size(moduwu_design::section_title_size(metrics))
+                                                .strong(),
+                                        )
+                                        .truncate(),
+                                    )
+                                })
+                                .inner;
+                            if matches!(&component.geometry, MaskGeometry::Fullscreen) {
+                                name.on_hover_text(tr(
+                                    "Covers the complete image with uniform mask strength.",
+                                ));
+                            }
+                            if component_index > 0 {
+                                if let Some(combine) = combine_menu(ui, component.combine) {
+                                    edits.push(MaskPropertyAction::SetCombine(combine));
+                                }
+                            } else {
+                                ui.label(egui::RichText::new(combine_past(combine)).weak());
+                            }
+                        });
+                        changed
+                    })
+                    .inner;
+                if invert_changed {
+                    edits.push(MaskPropertyAction::ToggleComponentInvert);
+                }
+            },
+        );
         let mut opacity = component.opacity;
-        if AdjustmentSlider::new(tr("Sub-mask opacity"), &mut opacity, 0.0..=1.0)
-            .decimals(2)
-            .step(0.01)
-            .reset_to(1.0)
-            .show(ui)
-        {
+        if fraction_percent_slider(
+            ui,
+            tr("Component opacity"),
+            "Sub-mask opacity",
+            &mut opacity,
+            0.0..=1.0,
+            1.0,
+        ) {
             edits.push(MaskPropertyAction::SetComponentOpacity(opacity));
         }
     }
@@ -669,18 +715,20 @@ impl Sidebar {
         }
         ui.add_enabled_ui(opacity_enabled, |ui| {
             let mut opacity = *opacity;
-            if AdjustmentSlider::new(tr("Stroke opacity"), &mut opacity, 0.0..=1.0)
-                .decimals(2)
-                .step(0.01)
-                .reset_to(1.0)
-                .show(ui)
-            {
+            if fraction_percent_slider(
+                ui,
+                tr("Stroke opacity"),
+                "Stroke opacity",
+                &mut opacity,
+                0.0..=1.0,
+                1.0,
+            ) {
                 edits.push(MaskPropertyAction::SetBrushStrokeOpacity(opacity));
             }
         });
         if moduwu_design::ghost_icon_button(
             ui,
-            egui_phosphor::regular::ERASER,
+            egui_phosphor::bold::ERASER,
             moduwu_design::toolbar_icon_size(),
             tr("Clear brush strokes"),
         )
@@ -769,12 +817,14 @@ impl Sidebar {
             0.0,
         ));
         let mut edge_refine = *edge_refine;
-        if AdjustmentSlider::new(tr("Edge refine"), &mut edge_refine, 0.0..=1.0)
-            .decimals(2)
-            .step(0.01)
-            .reset_to(0.55)
-            .show(ui)
-        {
+        if fraction_percent_slider(
+            ui,
+            tr("Edge refine"),
+            "Edge refine",
+            &mut edge_refine,
+            0.0..=1.0,
+            0.55,
+        ) {
             edits.push(MaskPropertyAction::SetEdgeRefine(edge_refine));
             if !strokes.is_empty() {
                 edits.push(MaskPropertyAction::RequestObject);
@@ -785,7 +835,7 @@ impl Sidebar {
         ui.horizontal_wrapped(|ui| {
             if moduwu_design::ghost_icon_button(
                 ui,
-                egui_phosphor::regular::ARROW_CLOCKWISE,
+                egui_phosphor::bold::ARROWS_CLOCKWISE,
                 moduwu_design::toolbar_icon_size(),
                 tr("Recalculate object selection"),
             )
@@ -795,7 +845,7 @@ impl Sidebar {
             }
             if moduwu_design::ghost_icon_button(
                 ui,
-                egui_phosphor::regular::X,
+                moduwu_design::Icon::Close,
                 moduwu_design::toolbar_icon_size(),
                 tr("Clear object selection"),
             )
@@ -1019,8 +1069,10 @@ impl Sidebar {
         if !edits.controls.refinement_active {
             return;
         }
-        let on = edits.controls.refinement_enabled;
-        let action = Self::adjustment_card(ui, "Subject refinement", true, false, on, |ui| {
+        // Reset also clears the refinement strokes, which are not tracked here.
+        let state =
+            super::super::adjustment_cards::CardState::untracked(edits.controls.refinement_enabled);
+        let action = Self::adjustment_card(ui, "Subject refinement", true, false, state, |ui| {
             if edits.in_panel(QuickControl::RefinementMode) {
                 Self::brush_mode_selector(ui, edits, tr("Add subject"), tr("Subtract subject"));
             }
@@ -1029,17 +1081,19 @@ impl Sidebar {
             let feather = edits.controls.refinement_feather;
             edits.value_slider(ui, QuickValue::RefinementFeather, feather);
             let mut flow = edits.controls.refinement_flow;
-            if AdjustmentSlider::new(tr("Flow / opacity"), &mut flow, 0.01..=1.0)
-                .decimals(2)
-                .step(0.01)
-                .reset_to(1.0)
-                .show(ui)
-            {
+            if fraction_percent_slider(
+                ui,
+                tr("Flow / opacity"),
+                "Flow / opacity",
+                &mut flow,
+                0.01..=1.0,
+                1.0,
+            ) {
                 edits.set_refinement_flow(flow);
             }
             if moduwu_design::ghost_icon_button(
                 ui,
-                egui_phosphor::regular::ERASER,
+                egui_phosphor::bold::ERASER,
                 moduwu_design::toolbar_icon_size(),
                 tr("Clear subject refinement"),
             )
@@ -1051,7 +1105,7 @@ impl Sidebar {
         match action {
             super::super::adjustment_cards::CardAction::None => {}
             super::super::adjustment_cards::CardAction::Toggle => {
-                edits.push(MaskPropertyAction::SetRefinementEnabled(!on));
+                edits.push(MaskPropertyAction::SetRefinementEnabled(!state.on));
             }
             super::super::adjustment_cards::CardAction::Reset => {
                 let defaults = crate::pipeline::SubjectRefinement::default();
@@ -1106,8 +1160,7 @@ impl PropertyEdits<'_> {
         if !self.in_panel(QuickControl::Value(value)) {
             return;
         }
-        let mut edited = current;
-        if value.slider(&mut edited).show(ui) {
+        if let Some(edited) = value.slider(ui, current) {
             match value {
                 QuickValue::RefinementSize => self.set_refinement_size(edited),
                 QuickValue::RefinementFeather => self.set_refinement_feather(edited),
@@ -1189,35 +1242,57 @@ fn person_chip(
     response
 }
 
-/// Which of a [`switches_row`]'s switches were clicked, and its name label.
-struct Switches {
-    name: egui::Response,
-    invert: bool,
+/// How a component combines with the ones above it, as quiet text that
+/// opens a menu of the three operations. Returns the operation chosen.
+fn combine_menu(ui: &mut Ui, current: MaskCombineMode) -> Option<MaskCombineMode> {
+    let response = ui
+        .add(
+            egui::Label::new(egui::RichText::new(combine_past(current)).weak())
+                .sense(egui::Sense::click()),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            response.enabled(),
+            combine_past(current),
+        )
+    });
+    let mut chosen = None;
+    moduwu_design::dropdown_menu(&response, |ui| {
+        for mode in [
+            MaskCombineMode::Add,
+            MaskCombineMode::Subtract,
+            MaskCombineMode::Intersect,
+        ] {
+            let item = moduwu_design::MenuItem::new(tr(mode.label()))
+                .icon(combine_icon(mode))
+                .selected(mode == current);
+            if ui.add(item).clicked() {
+                if mode != current {
+                    chosen = Some(mode);
+                }
+                ui.close();
+            }
+        }
+    });
+    chosen
 }
 
-/// A group's or sub-mask's name with its Invert switch at the row's end, as
-/// a chip that fills while on. Whether it applies is its card's switch.
-fn switches_row(ui: &mut Ui, name: &str, invert: bool) -> Switches {
-    use egui_phosphor::regular;
+/// The sign of a combine operation.
+fn combine_icon(mode: MaskCombineMode) -> moduwu_design::Icon {
+    match mode {
+        MaskCombineMode::Add => moduwu_design::Icon::Plus,
+        MaskCombineMode::Subtract => moduwu_design::Icon::Minus,
+        MaskCombineMode::Intersect => moduwu_design::Icon::Intersect,
+    }
+}
 
-    let height = ui.spacing().interact_size.y;
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width().max(1.0), height),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            let invert = moduwu_design::chip(
-                ui,
-                format!("{}  {}", regular::SELECTION_INVERSE, tr("Invert")),
-                invert,
-            )
-            .clicked();
-            let name = ui
-                .with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate())
-                })
-                .inner;
-            Switches { name, invert }
-        },
-    )
-    .inner
+/// What a component's operation did to the mask, as its header says it.
+fn combine_past(mode: MaskCombineMode) -> &'static str {
+    match mode {
+        MaskCombineMode::Add => tr("Added"),
+        MaskCombineMode::Subtract => tr("Subtracted"),
+        MaskCombineMode::Intersect => tr("Intersected"),
+    }
 }

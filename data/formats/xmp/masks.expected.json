@@ -488,7 +488,7 @@
                 },
                 "invert": false,
                 "kind": "Linear",
-                "name": "Linear Gradient"
+                "name": "Linear gradient"
               }
             ],
             "effect": "Adjustment",

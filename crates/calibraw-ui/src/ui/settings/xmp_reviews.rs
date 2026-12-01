@@ -30,7 +30,7 @@ impl Settings {
                     XmpReviewSync::Read,
                     XmpReviewSync::ReadWrite,
                 ] {
-                    ui.selectable_value(&mut settings.sync, option, sync_label(option))
+                    moduwu_design::combo_value(ui, &mut settings.sync, option, sync_label(option))
                         .on_hover_text(sync_description(option));
                 }
             },
@@ -45,7 +45,8 @@ impl Settings {
                 tr("The name looked for first and given to new XMP files. darktable and digiKam keep the photo's extension; Lightroom and Capture One drop it, so a RAW and a JPEG of the same name share one file."),
                 |ui| {
                     for option in [XmpSidecarName::WithExtension, XmpSidecarName::Basename] {
-                        ui.selectable_value(
+                        moduwu_design::combo_value(
+                            ui,
                             &mut settings.sidecar_name,
                             option,
                             name_example(option),

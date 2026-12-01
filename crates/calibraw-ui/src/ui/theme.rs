@@ -1,11 +1,14 @@
 use crate::appearance::{UiDensity, UiDesign};
 use crate::pipeline::MaskCombineMode;
 use crate::platform::{self, PlatformCaps, SystemFont};
+use crate::ui::layout::Shell;
 use eframe::egui::{self, Color32};
 use std::borrow::Cow;
 use std::sync::Arc;
 
-pub(crate) const CANVAS_BACKDROP: Color32 = Color32::from_rgb(13, 15, 18);
+/// The Dark grey preview background: a little lighter than the window
+/// colour of the dark themes, so the inset canvas reads as a surface.
+pub(crate) const CANVAS_BACKDROP: Color32 = Color32::from_rgb(22, 23, 26);
 pub(crate) const MASK_ADD: Color32 = Color32::from_rgb(78, 163, 255);
 pub(crate) const MASK_SUBTRACT: Color32 = Color32::from_rgb(255, 105, 105);
 pub(crate) const DROP_TARGET: Color32 = Color32::from_rgb(225, 62, 62);
@@ -65,16 +68,12 @@ pub(crate) const HSL_CHANNELS: [(&str, Color32); 8] = [
     ("Magenta", Color32::from_rgb(219, 79, 163)),
 ];
 
-pub(crate) const BRIGHTNESS_SHADOW: Color32 = Color32::from_gray(18);
-pub(crate) const BRIGHTNESS_MID: Color32 = Color32::from_gray(118);
-pub(crate) const BRIGHTNESS_HIGHLIGHT: Color32 = Color32::from_gray(245);
 pub(crate) const TEMPERATURE_COOL: Color32 = Color32::from_rgb(72, 128, 235);
 pub(crate) const TEMPERATURE_NEUTRAL: Color32 = Color32::from_gray(208);
 pub(crate) const TEMPERATURE_WARM: Color32 = Color32::from_rgb(244, 157, 62);
 pub(crate) const TINT_GREEN: Color32 = Color32::from_rgb(76, 181, 112);
 pub(crate) const TINT_NEUTRAL: Color32 = Color32::from_gray(202);
 pub(crate) const TINT_MAGENTA: Color32 = Color32::from_rgb(222, 84, 174);
-pub(crate) const COLORFULNESS_BLUE: Color32 = Color32::from_rgb(73, 130, 232);
 pub(crate) const LUMINANCE_BLACK: Color32 = Color32::from_rgb(10, 10, 10);
 pub(crate) const LUMINANCE_WHITE: Color32 = Color32::from_rgb(246, 246, 246);
 
@@ -128,9 +127,20 @@ pub(crate) fn text_on_backdrop(color: Color32) -> Color32 {
     }
 }
 
+const FILLED_ICON_FONT: &str = "phosphor-fill";
+
+pub(crate) fn filled_icon_font(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name(FILLED_ICON_FONT.into()))
+}
+
 pub(crate) fn install(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Bold);
+    egui_phosphor::add_font_bytes_as_family(
+        &mut fonts,
+        FILLED_ICON_FONT,
+        egui_phosphor::Variant::Fill.font_bytes(),
+    );
     if let Some(font) = platform::chinese_font(crate::i18n::active_uses_traditional_chinese()) {
         add_fallback_font(&mut fonts, font, "system-chinese");
     }
@@ -146,7 +156,14 @@ pub(crate) fn install(ctx: &egui::Context) {
         // app's (egui 0.36 syncs them by default).
         options.sync_window_theme = false;
     });
-    apply(ctx, UiDesign::default(), UiDensity::default());
+    // A placeholder until the app applies its saved design for its platform.
+    apply(
+        ctx,
+        UiDesign::default(),
+        UiDensity::default(),
+        PlatformCaps::CURRENT,
+        Shell::current(PlatformCaps::CURRENT, ctx),
+    );
 }
 
 /// Adds `font` after every other font of both families, so it only draws
@@ -169,10 +186,42 @@ fn add_fallback_font(fonts: &mut egui::FontDefinitions, font: SystemFont, name: 
     }
 }
 
-/// Installs `design`'s colours with `density`'s metrics for this device.
-pub(crate) fn apply(ctx: &egui::Context, design: UiDesign, density: UiDensity) {
+/// Installs `design`'s colours with `density`'s metrics for a device with
+/// `caps` in `shell`. Views read the touch layout and control sizes from
+/// these metrics (`moduwu_design::Metrics::of`), so they follow the app's
+/// platform rather than the build target.
+pub(crate) fn apply(
+    ctx: &egui::Context,
+    design: UiDesign,
+    density: UiDensity,
+    caps: PlatformCaps,
+    shell: Shell,
+) {
     design
         .design()
         .theme()
-        .apply_with_metrics(ctx, density.metrics(PlatformCaps::CURRENT));
+        .apply_with_metrics(ctx, density.metrics(caps, shell));
+}
+
+/// Scales the interface by `scale` on top of the system's display scale.
+/// egui multiplies its native pixels per point by the zoom factor, so text
+/// and icons stay sharp; the change takes effect, and repaints, on the next
+/// frame. Keyboard zoom stays off ([`install`]): Ctrl/Cmd +/- zoom the photo.
+pub(crate) fn apply_scale(ctx: &egui::Context, scale: crate::appearance::UiScale) {
+    ctx.set_zoom_factor(scale.zoom_factor());
+}
+
+impl crate::performance_settings::MaskOverlayTint {
+    pub(crate) fn color(self) -> Option<egui::Color32> {
+        use egui::Color32;
+
+        Some(match self {
+            Self::Auto => return None,
+            Self::Red => Color32::from_rgb(248, 65, 73),
+            Self::Green => Color32::from_rgb(66, 228, 112),
+            Self::Blue => Color32::from_rgb(62, 142, 255),
+            Self::Yellow => Color32::from_rgb(255, 225, 54),
+            Self::White => Color32::WHITE,
+        })
+    }
 }

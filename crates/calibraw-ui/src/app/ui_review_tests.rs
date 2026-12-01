@@ -1,4 +1,4 @@
-//! Opt-in visual review of the real app, with a generated scene and no downloads.
+//! Opt-in visual review of the real app, with generated scenes and no downloads.
 //!
 //! From the workspace root:
 //! ```text
@@ -8,15 +8,29 @@
 //! (a software Vulkan adapter also works); no window/display server is needed.
 //! CALIBRAW_UI_REVIEW_FILTER optionally selects comma-separated substrings of
 //! `theme/size/state.png`, e.g. `obsidian-blue/desktop-1280x800/presets-populated`.
-//! The `-compact` theme is Plain Grey Dark at compact density.
-//! With no filter, all 231 PNGs are captured. Reuse a directory to replace the
-//! same captures, or separate baseline/after directories for manual comparison.
+//! The `-compact` theme is Plain Grey Dark at compact density, captured in the
+//! desktop sizes only; `-de` shows German and `-ja` shows the Library and
+//! Settings in Japanese. Two sizes, `desktop-1280x800-largest` and
+//! `phone-360x800-largest`, run at the platform's largest interface size
+//! (150 % and 120 %) in Plain Grey Dark and German only. Desktop sizes
+//! run with desktop capabilities (`portrait-480x800` is a narrow desktop
+//! window); `phone-*` and `tablet-*` sizes run with Android's, at the
+//! density the app starts with (the tablets show the desktop shell with touch
+//! controls). With no filter, every combination of [`THEMES`], [`SIZES`] and
+//! [`CASES`] that applies is captured. Reuse a directory to replace the same
+//! captures, or separate baseline/after directories for manual comparison.
 //! A child test process isolates config/cache without mutating this process's
 //! environment. The parent bounds the entire capture, including GPU startup.
 
 use super::*;
-use crate::appearance::UiDensity;
-use crate::performance_settings::PerformanceSettings;
+use crate::appearance::{UiDensity, UiScale};
+use crate::i18n::LanguageChoice;
+use crate::performance_settings::{MaskListPlacement, MaskOverlayTint, PerformanceSettings};
+use crate::pipeline::{
+    CameraColorModel, CameraWhiteBalanceModel, EffectComponent, EffectStyle, LightShaftsMode,
+    MaskCombineMode, MaskEffect,
+};
+use crate::platform::PlatformCaps;
 use eframe::egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
 use std::process::Command;
 
@@ -24,59 +38,395 @@ const CHILD_ROOT: &str = "CALIBRAW_UI_REVIEW_CHILD_ROOT";
 const TEST_NAME: &str = "app::ui_review_tests::gpu_ui_review";
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(600);
 const GPU_TIMEOUT: Duration = Duration::from_secs(30);
+const LIBRARY_TIMEOUT: Duration = Duration::from_secs(60);
 const SETTLE_FRAMES: usize = 4;
 
-const THEMES: [(UiDesign, UiDensity, &str); 7] = [
+/// A design, the density it is captured at (`None`: the density the
+/// platform starts with), its language and its folder name.
+struct Theme {
+    design: UiDesign,
+    density: Option<UiDensity>,
+    language: LanguageChoice,
+    name: &'static str,
+}
+
+const fn theme(design: UiDesign, name: &'static str) -> Theme {
+    Theme {
+        design,
+        density: None,
+        language: LanguageChoice::English,
+        name,
+    }
+}
+
+const THEMES: [Theme; 9] = [
+    theme(UiDesign::ObsidianBlue, "obsidian-blue"),
+    theme(UiDesign::ObsidianRed, "obsidian-red"),
+    theme(UiDesign::PlainGreyDark, "plain-grey-dark"),
+    Theme {
+        density: Some(UiDensity::Compact),
+        ..theme(UiDesign::PlainGreyDark, "plain-grey-dark-compact")
+    },
+    theme(UiDesign::Porcelain, "porcelain"),
+    theme(UiDesign::DaylightBlue, "daylight-blue"),
+    theme(UiDesign::PlainGreyLight, "plain-grey-light"),
+    Theme {
+        language: LanguageChoice::German,
+        ..theme(UiDesign::ObsidianBlue, "obsidian-blue-de")
+    },
+    Theme {
+        language: LanguageChoice::Japanese,
+        ..theme(UiDesign::ObsidianBlue, "obsidian-blue-ja")
+    },
+];
+
+/// A window size in pixels at the system's scale, the platform it stands
+/// for, and whether it runs at the platform's largest interface size
+/// instead of 100 %.
+const SIZES: [(&str, [u32; 2], PlatformCaps, bool); 10] = [
     (
-        UiDesign::ObsidianBlue,
-        UiDensity::Comfortable,
-        "obsidian-blue",
+        "desktop-1280x800",
+        [1280, 800],
+        PlatformCaps::DESKTOP,
+        false,
+    ),
+    ("compact-900x680", [900, 680], PlatformCaps::DESKTOP, false),
+    ("portrait-480x800", [480, 800], PlatformCaps::DESKTOP, false),
+    ("phone-412x915", [412, 915], PlatformCaps::ANDROID, false),
+    ("phone-360x800", [360, 800], PlatformCaps::ANDROID, false),
+    (
+        "phone-sideways-915x412",
+        [915, 412],
+        PlatformCaps::ANDROID,
+        false,
+    ),
+    ("tablet-1280x800", [1280, 800], PlatformCaps::ANDROID, false),
+    (
+        "tablet-portrait-800x1280",
+        [800, 1280],
+        PlatformCaps::ANDROID,
+        false,
     ),
     (
-        UiDesign::ObsidianRed,
-        UiDensity::Comfortable,
-        "obsidian-red",
+        "desktop-1280x800-largest",
+        [1280, 800],
+        PlatformCaps::DESKTOP,
+        true,
     ),
     (
-        UiDesign::PlainGreyDark,
-        UiDensity::Comfortable,
-        "plain-grey-dark",
-    ),
-    (
-        UiDesign::PlainGreyDark,
-        UiDensity::Compact,
-        "plain-grey-dark-compact",
-    ),
-    (UiDesign::Porcelain, UiDensity::Comfortable, "porcelain"),
-    (
-        UiDesign::DaylightBlue,
-        UiDensity::Comfortable,
-        "daylight-blue",
-    ),
-    (
-        UiDesign::PlainGreyLight,
-        UiDensity::Comfortable,
-        "plain-grey-light",
+        "phone-360x800-largest",
+        [360, 800],
+        PlatformCaps::ANDROID,
+        true,
     ),
 ];
-const SIZES: [(&str, [u32; 2]); 3] = [
-    ("desktop-1280x800", [1280, 800]),
-    ("compact-900x680", [900, 680]),
-    ("portrait-480x800", [480, 800]),
+
+/// Whether `theme` is captured at a size with `caps`: a phone has no density
+/// setting in the reworked layouts, so touch sizes are captured at the
+/// default only.
+/// The largest interface size is checked in the default theme and in German,
+/// the longest translation.
+fn captured(theme: &Theme, caps: PlatformCaps, largest: bool) -> bool {
+    let density = caps.is_desktop() || theme.density.is_none();
+    let scale = !largest
+        || (theme.density.is_none()
+            && (theme.design == UiDesign::PlainGreyDark
+                || theme.language == LanguageChoice::German));
+    density && scale
+}
+
+/// The interface size a size runs at.
+fn interface_size(caps: PlatformCaps, largest: bool) -> UiScale {
+    let steps = UiScale::steps(caps);
+    match steps.last() {
+        Some(&step) if largest => step,
+        _ => UiScale::DEFAULT,
+    }
+}
+
+/// The photo and edits a case opens.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Document {
+    /// The landscape with one radial mask.
+    Landscape,
+    /// The landscape with several masks, components and effects, and photo
+    /// effects.
+    LandscapeEdited,
+    /// A vertical photo with the same edits as [`Self::LandscapeEdited`].
+    VerticalEdited,
+}
+
+const DOCUMENTS: [Document; 3] = [
+    Document::Landscape,
+    Document::LandscapeEdited,
+    Document::VerticalEdited,
 ];
-const CASES: [(&str, AppTab, SidebarTab); 11] = [
-    ("presets-populated", AppTab::Develop, SidebarTab::Presets),
-    ("presets-empty", AppTab::Develop, SidebarTab::Presets),
-    ("adjustments", AppTab::Develop, SidebarTab::Adjustments),
-    ("crop", AppTab::Develop, SidebarTab::Crop),
-    ("export", AppTab::Develop, SidebarTab::Export),
-    ("masks", AppTab::Develop, SidebarTab::Masks),
-    ("inpainting", AppTab::Develop, SidebarTab::Inpainting),
-    ("info", AppTab::Develop, SidebarTab::Info),
-    ("settings", AppTab::Settings, SidebarTab::Adjustments),
-    ("library", AppTab::Library, SidebarTab::Adjustments),
-    ("preset-create", AppTab::Develop, SidebarTab::Presets),
+
+/// What a case prepares beyond its tab and document.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Setup {
+    None,
+    PresetsEmpty,
+    PresetCreate,
+    /// A folder of generated photos open in the library, with the filmstrip
+    /// open on one of them. Folders are a desktop library feature.
+    PopulatedLibrary,
+    /// A populated phone grid in selection mode.
+    LibrarySelecting,
+    SettingsPage(SettingsPage),
+    SettingsSearch,
+    Adjustment(AdjustmentSection),
+    /// Phones: the top bar's ⋯ menu tapped open.
+    PortraitMenu,
+    /// Phones: Compare tapped on, showing the original.
+    CompareOn,
+    /// The mask column is docked beside the adjustment panel.
+    MasksDocked,
+    /// The selected mask shows the 2D Light Rays controls.
+    LightRays,
+    /// New mask is open over the populated Portrait strip or desktop list.
+    MaskPicker,
+    /// A local curve takes the sheet when there is too little canvas.
+    MaskCurve,
+    /// Paint a stroke on the populated stack and verify thumbnail reuse.
+    MaskBrush,
+}
+
+struct Case {
+    name: &'static str,
+    tab: AppTab,
+    sidebar: SidebarTab,
+    document: Document,
+    setup: Setup,
+}
+
+const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
+    Case {
+        name,
+        tab,
+        sidebar,
+        document: Document::Landscape,
+        setup: Setup::None,
+    }
+}
+
+/// Cases run in this order for each theme and size, so the cases that
+/// populate the library come last and the earlier ones see an empty one.
+const CASES: [Case; 38] = [
+    case("presets-populated", AppTab::Develop, SidebarTab::Presets),
+    Case {
+        setup: Setup::PresetsEmpty,
+        ..case("presets-empty", AppTab::Develop, SidebarTab::Presets)
+    },
+    case("adjustments", AppTab::Develop, SidebarTab::Adjustments),
+    case("crop", AppTab::Develop, SidebarTab::Crop),
+    case("export", AppTab::Develop, SidebarTab::Export),
+    case("masks", AppTab::Develop, SidebarTab::Masks),
+    case("inpainting", AppTab::Develop, SidebarTab::Inpainting),
+    case("info", AppTab::Develop, SidebarTab::Info),
+    case("settings", AppTab::Settings, SidebarTab::Adjustments),
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::General),
+        ..case(
+            "settings-general",
+            AppTab::Settings,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::Appearance),
+        ..case(
+            "settings-appearance",
+            AppTab::Settings,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::Library),
+        ..case(
+            "settings-library",
+            AppTab::Settings,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::Editing),
+        ..case(
+            "settings-editing",
+            AppTab::Settings,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::ColorLens),
+        ..case(
+            "settings-color-lens",
+            AppTab::Settings,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::Export),
+        ..case("settings-export", AppTab::Settings, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::Performance),
+        ..case(
+            "settings-performance",
+            AppTab::Settings,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::Ai),
+        ..case("settings-ai", AppTab::Settings, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::Keyboard),
+        ..case(
+            "settings-keyboard",
+            AppTab::Settings,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::SettingsPage(SettingsPage::About),
+        ..case("settings-about", AppTab::Settings, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::SettingsSearch,
+        ..case("settings-search", AppTab::Settings, SidebarTab::Adjustments)
+    },
+    case("library", AppTab::Library, SidebarTab::Adjustments),
+    Case {
+        setup: Setup::PresetCreate,
+        ..case("preset-create", AppTab::Develop, SidebarTab::Presets)
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        ..case("masks-populated", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::MasksDocked,
+        ..case("masks-docked", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::VerticalEdited,
+        setup: Setup::MaskPicker,
+        ..case("mask-picker", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::VerticalEdited,
+        ..case(
+            "adjustments-vertical",
+            AppTab::Develop,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        document: Document::VerticalEdited,
+        ..case("masks-vertical", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::PortraitMenu,
+        ..case("portrait-menu", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        document: Document::VerticalEdited,
+        setup: Setup::CompareOn,
+        ..case("compare", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::PopulatedLibrary,
+        ..case(
+            "library-populated",
+            AppTab::Library,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::LibrarySelecting,
+        ..case(
+            "library-selecting",
+            AppTab::Library,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::PopulatedLibrary,
+        ..case("filmstrip", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::MaskBrush,
+        ..case("mask-brush", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::VerticalEdited,
+        setup: Setup::MaskCurve,
+        ..case("mask-curve", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::LightRays,
+        ..case("light-rays", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        setup: Setup::Adjustment(AdjustmentSection::ColorGrading),
+        ..case("color-grading", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::Adjustment(AdjustmentSection::Color),
+        ..case("color-controls", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::Adjustment(AdjustmentSection::ToneCurve),
+        ..case("tone-curve", AppTab::Develop, SidebarTab::Adjustments)
+    },
 ];
+
+impl Case {
+    fn applies(&self, theme: &Theme, caps: PlatformCaps) -> bool {
+        if theme.language == LanguageChoice::Japanese && self.tab == AppTab::Develop {
+            return false;
+        }
+        match self.setup {
+            Setup::PopulatedLibrary => self.tab == AppTab::Library || caps.has_folders(),
+            Setup::LibrarySelecting => caps.has_media_library(),
+            Setup::SettingsPage(SettingsPage::Keyboard) => caps.is_desktop(),
+            Setup::SettingsPage(_) | Setup::SettingsSearch => true,
+            Setup::PortraitMenu | Setup::CompareOn | Setup::MaskCurve | Setup::MaskBrush => {
+                caps.is_mobile()
+            }
+            Setup::MaskPicker | Setup::LightRays => true,
+            Setup::Adjustment(_) => caps.is_mobile(),
+            Setup::MasksDocked => caps.is_desktop(),
+            Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
+        }
+    }
+}
+
+/// Generated photos for the populated library: name, size and scene phase.
+/// Their modification times follow this order, newest last.
+const LIBRARY_PHOTOS: [(&str, [u32; 2], f32); 8] = [
+    ("DSC08055.JPG", [384, 256], 0.0),
+    ("DSC08056.JPG", [256, 384], 0.7),
+    ("DSC08058.JPG", [384, 256], 1.3),
+    ("DSC08061.JPG", [384, 256], 2.1),
+    ("DSC08062.JPG", [256, 384], 2.9),
+    (
+        "2026-11-02 Morioka castle ruins at dusk, handheld bracket 3.jpg",
+        [384, 256],
+        3.6,
+    ),
+    ("DSC08070.JPG", [320, 320], 4.4),
+    ("DSC08071.JPG", [384, 256], 5.0),
+];
+/// The library photo the filmstrip case has open.
+const OPEN_LIBRARY_PHOTO: usize = 4;
 
 #[test]
 #[ignore = "GPU screenshot review; set CALIBRAW_UI_REVIEW_DIR (optional CALIBRAW_UI_REVIEW_FILTER)"]
@@ -135,6 +485,15 @@ fn gpu_ui_review() {
     }
 }
 
+/// A review document: its photo and edits, and the scene pipeline rendering
+/// them while no app holds it.
+struct ReviewDocument {
+    raw: Arc<LoadedRaw>,
+    masks: MaskStack,
+    label: &'static str,
+    pipeline: Option<RawGpuPipeline>,
+}
+
 fn capture_review(root: &Path, output_dir: &Path) {
     let filters: Vec<String> = std::env::var("CALIBRAW_UI_REVIEW_FILTER")
         .unwrap_or_default()
@@ -146,10 +505,13 @@ fn capture_review(root: &Path, output_dir: &Path) {
     let selected =
         |name: &str| filters.is_empty() || filters.iter().any(|part| name.contains(part));
     let mut filenames = Vec::new();
-    for (_, _, theme) in THEMES {
-        for (size, _) in SIZES {
-            for (case, _, _) in CASES {
-                let name = format!("{theme}/{size}/{case}.png");
+    for theme in &THEMES {
+        for (size, _, caps, largest) in SIZES {
+            if !captured(theme, caps, largest) {
+                continue;
+            }
+            for case in CASES.iter().filter(|case| case.applies(theme, caps)) {
+                let name = format!("{}/{size}/{}.png", theme.name, case.name);
                 if selected(&name) {
                     filenames.push(name);
                 }
@@ -166,6 +528,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
     seed_presets(&presets);
     let empty_presets = root.join("empty-presets");
     std::fs::create_dir_all(&empty_presets).unwrap();
+    let library_folder = root.join("library-photos");
+    let library_photos = seed_library_photos(&library_folder);
 
     eprintln!(
         "Capturing {} GPU UI screenshots in {}",
@@ -187,7 +551,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
         serde_json::to_vec_pretty(&serde_json::json!({
             "source_revision": crate::SOURCE_REVISION,
             "adapter": format!("{:?}", adapter.get_info()),
-            "scene": "deterministic generated scene, 768x512, linear Rec.2020",
+            "scene": "deterministic generated scenes, 768x512 and 512x768, linear Rec.2020",
             "pixels_per_point": 1,
             "settle_frames": SETTLE_FRAMES,
             "screenshots": filenames,
@@ -196,36 +560,70 @@ fn capture_review(root: &Path, output_dir: &Path) {
     )
     .unwrap();
 
-    let raw = Arc::new(review_scene());
-    let mut masks = MaskStack::default();
-    let (mask, _) = masks.add_mask(MaskKind::Radial).unwrap();
-    masks.masks[mask].name = "Foreground light".to_owned();
-    let params = GpuParams::new(&ExposureParams::scene_referred_default(), &masks, &raw);
-    let mut pipeline = RawGpuPipeline::new(
-        &device,
-        &queue,
-        &raw,
-        &params,
-        PipelineOptions::new(ProcessingQuality::Preview).mask_atlas_edge(256),
-    )
-    .expect("create review scene GPU pipeline");
-    pipeline.recompute(&queue, &device, &params);
+    let mut documents = DOCUMENTS.map(|document| {
+        let (raw, masks, label) = match document {
+            Document::Landscape => {
+                let mut masks = MaskStack::default();
+                let (mask, _) = masks.add_mask(MaskKind::Radial).unwrap();
+                masks.masks[mask].name = "Foreground light".to_owned();
+                (review_scene(768, 512), masks, "Generated landscape")
+            }
+            Document::LandscapeEdited => (
+                review_scene(768, 512),
+                edited_masks(),
+                "Generated landscape",
+            ),
+            Document::VerticalEdited => {
+                (review_scene(512, 768), edited_masks(), "Generated portrait")
+            }
+        };
+        let raw = Arc::new(raw);
+        let params = GpuParams::new(&ExposureParams::scene_referred_default(), &masks, &raw);
+        let pipeline = RawGpuPipeline::new(
+            &device,
+            &queue,
+            &raw,
+            &params,
+            PipelineOptions::new(ProcessingQuality::Preview).mask_atlas_edge(256),
+        )
+        .expect("create review scene GPU pipeline");
+        CalibRawApp::upload_preview_masks(&pipeline, &queue, &masks, &raw)
+            .expect("upload review scene mask coverage");
+        pipeline.recompute(&queue, &device, &params);
+        ReviewDocument {
+            raw,
+            masks,
+            label,
+            pipeline: Some(pipeline),
+        }
+    });
 
     let mut count = 0;
-    for (design, density, theme_name) in THEMES {
-        for (size_name, size) in SIZES {
-            let prefix = format!("{theme_name}/{size_name}/");
+    for theme in &THEMES {
+        for (size_name, size, caps, largest) in SIZES {
+            let prefix = format!("{}/{size_name}/", theme.name);
             if !filenames.iter().any(|name| name.starts_with(&prefix)) {
                 continue;
             }
+            let density = theme.density.unwrap_or_default();
+            // The app's startup activates the saved language; this constructor does not.
+            crate::i18n::set_active(theme.language.resolve()).expect("activate review language");
             let context = egui::Context::default();
             crate::ui::theme::install(&context);
-            crate::ui::theme::apply(&context, design, density);
+            let shell =
+                crate::ui::layout::Shell::of(caps, egui::vec2(size[0] as f32, size[1] as f32), 1.0);
+            crate::ui::theme::apply(&context, theme.design, density, caps, shell);
             context.set_pixels_per_point(1.0);
+            let ui_scale = interface_size(caps, largest);
+            crate::ui::theme::apply_scale(&context, ui_scale);
+            // The window in points: the capture's pixels at the interface size.
+            let screen = egui::vec2(size[0] as f32, size[1] as f32) / ui_scale.zoom_factor();
             context.all_styles_mut(|style| style.animation_time = 0.0);
             let settings = PerformanceSettings {
-                ui_design: design,
+                ui_design: theme.design,
                 ui_density: density,
+                ui_scale,
+                language: theme.language,
                 onboarding_completed: true,
                 subject_mask_quality_chosen: true,
                 people_mask_quality_chosen: true,
@@ -238,47 +636,74 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 thumbnail_workers: 1,
                 thumbnail_workers_automatic: false,
                 develop_filmstrip_open: false,
-                ..PerformanceSettings::default()
+                ..PerformanceSettings::default_for(caps)
             };
             crate::performance_settings::save(Some(&settings_path), settings.clone()).unwrap();
+            let platform = crate::platform::fake::FakePlatform::new(caps);
             // Same constructor as empty(), with an explicit isolated settings path.
             let mut app = CalibRawApp::from_performance_settings(
                 &context,
                 Some(settings_path.clone()),
                 settings,
-                crate::platform::fake::FakePlatform::new(crate::platform::PlatformCaps::DESKTOP),
+                Arc::clone(&platform) as Arc<dyn crate::platform::Platform>,
             );
-            app.develop.loaded_raw = Some(Arc::clone(&raw));
-            app.develop.preview_raw = Some(Arc::clone(&raw));
-            app.develop.original_raw = Some(Arc::clone(&raw));
-            app.develop.current_label = Some("Generated landscape".to_owned());
-            app.develop.image_status = "Generated landscape · 768 × 512".to_owned();
-            app.masks.stack = masks.clone();
             app.inpaint.tool = InpaintTool::Clone;
-            app.reset_edit_history();
+            // Preset thumbnails render on the editor's device, as in the app.
+            app.library
+                .set_saved_edits_gpu(crate::app::SavedEditsGpu::new(
+                    device.clone(),
+                    queue.clone(),
+                    Arc::new(crate::pipeline::GpuProgramPrewarm::on_demand(None)),
+                ));
             let mut renderer = Renderer::new(
                 &device,
                 wgpu::TextureFormat::Rgba8Unorm,
                 RendererOptions::default(),
             );
-            let presented = PreviewPipeline::register(
-                pipeline,
-                &device,
-                &mut renderer,
-                &app.preview.retired_textures,
-            );
-            let image_id = presented.texture();
-            app.preview.gpu_pipeline = Some(presented);
+            let mut open: Option<(Document, egui::TextureId)> = None;
             let mut frame = eframe::Frame::_new_kittest();
             let mut frame_number = 0;
-            for (case, tab, sidebar) in CASES {
-                let name = format!("{prefix}{case}.png");
+            for case in CASES.iter().filter(|case| case.applies(theme, caps)) {
+                let name = format!("{prefix}{}.png", case.name);
                 if !selected(&name) {
                     continue;
                 }
-                app.ui.active_tab = tab;
-                app.ui.sidebar_tab = sidebar;
-                app.presets = PresetState::load(Some(if case == "presets-empty" {
+                if open.is_none_or(|(document, _)| document != case.document) {
+                    if let Some((document, _)) = open.take() {
+                        documents[document as usize].pipeline =
+                            Some(take_document_pipeline(&mut app));
+                    }
+                    let image_id = open_document(
+                        &mut app,
+                        &mut documents[case.document as usize],
+                        &device,
+                        &mut renderer,
+                    );
+                    open = Some((case.document, image_id));
+                }
+                let image_id = open.map(|(_, image_id)| image_id).unwrap();
+                app.ui.active_tab = case.tab;
+                app.ui.settings_page = match case.setup {
+                    Setup::SettingsPage(page) => Some(page),
+                    _ => None,
+                };
+                app.ui.settings_search.clear();
+                if case.setup == Setup::SettingsSearch {
+                    app.ui.settings_search.push_str("thumbnail");
+                }
+
+                // Docked Develop shows Info in a popover from the top bar.
+                let docked =
+                    crate::ui::layout::DevelopArrangement::of(caps, screen, ui_scale.zoom_factor())
+                        == crate::ui::layout::DevelopArrangement::Docked;
+                let info_popover = docked && case.sidebar == SidebarTab::Info;
+                app.ui.sidebar_tab = if info_popover {
+                    SidebarTab::Adjustments
+                } else {
+                    case.sidebar
+                };
+                app.develop_ui.info_open = info_popover;
+                app.presets = PresetState::load(Some(if case.setup == Setup::PresetsEmpty {
                     empty_presets.clone()
                 } else {
                     presets.clone()
@@ -286,27 +711,314 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 assert!(app.presets.load_failures.is_empty());
                 assert_eq!(
                     app.presets.all().len(),
-                    if case == "presets-empty" { 0 } else { 6 }
+                    if case.setup == Setup::PresetsEmpty {
+                        0
+                    } else {
+                        6
+                    }
                 );
-                if case == "preset-create" {
-                    app.open_new_preset_editor("Landscape".to_owned());
-                    let editor = app.presets.editor.as_mut().expect("create preset dialog");
-                    editor.name = "Evening light".to_owned();
-                    editor.group = "Landscape".to_owned();
+                app.preferences.mask_list_placement = if case.setup == Setup::MasksDocked {
+                    MaskListPlacement::Docked
+                } else {
+                    MaskListPlacement::Floating
+                };
+                if case.setup == Setup::MasksDocked {
+                    crate::app::preview_visibility::PreviewVisibility::toggle_mask_overlay(
+                        &context,
+                    );
+                }
+                app.preferences.mask_overlay_tint = if case.setup == Setup::MasksDocked {
+                    MaskOverlayTint::Yellow
+                } else {
+                    MaskOverlayTint::Auto
+                };
+                app.develop_ui.mask_section = match case.setup {
+                    Setup::MaskCurve => MaskSection::ToneCurve,
+                    Setup::LightRays => MaskSection::Effects,
+                    _ => MaskSection::Properties,
+                };
+                app.develop_ui.mask_effect_component =
+                    (case.setup == Setup::LightRays).then_some(MaskEffect::LightShafts);
+                app.develop_ui.adjustment_section = match case.setup {
+                    Setup::Adjustment(section) => section,
+                    _ => AdjustmentSection::Light,
+                };
+                let mut original_color_raw = None;
+                match case.setup {
+                    Setup::Adjustment(AdjustmentSection::Color) => {
+                        let mut raw = app.develop.loaded_raw.take().unwrap();
+                        original_color_raw = Some(Arc::clone(&raw));
+                        let raw_mut = Arc::make_mut(&mut raw);
+                        Arc::make_mut(&mut raw_mut.profile_color).white_balance_model =
+                            Some(CameraWhiteBalanceModel {
+                                base_wb: [2.0, 1.0, 1.5, 1.0],
+                                cdesc: *b"RGBG",
+                                base_cct: 5000.0,
+                                color: CameraColorModel::Matrix {
+                                    xyz_to_camera: [
+                                        [1.0, 0.0, 0.0],
+                                        [0.0, 1.0, 0.0],
+                                        [0.0, 0.0, 1.0],
+                                        [0.0; 3],
+                                    ],
+                                },
+                            });
+                        app.develop.loaded_raw = Some(raw);
+                    }
+                    Setup::LightRays => {
+                        app.masks.stack.select_mask(1);
+                        app.develop_ui.mask_effect_mask = app.masks.stack.selected_mask;
+                        let mut rays = EffectComponent::new(MaskEffect::LightShafts);
+                        rays.set_style(EffectStyle::light_shafts(LightShaftsMode::Flat));
+                        app.masks.stack.masks[1].effect_components.push(rays);
+                    }
+                    Setup::PresetCreate => {
+                        app.open_new_preset_editor("Landscape".to_owned());
+                        let editor = app.presets.editor.as_mut().expect("create preset dialog");
+                        editor.name = "Evening light".to_owned();
+                        editor.group = "Landscape".to_owned();
+                    }
+                    Setup::PopulatedLibrary | Setup::LibrarySelecting => {
+                        app.develop.current_path = Some(library_photos[OPEN_LIBRARY_PHOTO].clone());
+                        app.develop_ui.filmstrip_open = case.tab == AppTab::Develop;
+                        let mut run_frame = |app: &mut CalibRawApp| {
+                            let mut output = context.run_ui(
+                                egui::RawInput {
+                                    screen_rect: Some(egui::Rect::from_min_size(
+                                        egui::Pos2::ZERO,
+                                        screen,
+                                    )),
+                                    ..Default::default()
+                                },
+                                |ui| eframe::App::ui(app, ui, &mut frame),
+                            );
+                            for (id, deltas) in output.textures_delta.set.drain() {
+                                for delta in &deltas {
+                                    renderer.update_texture(&device, &queue, id, delta);
+                                }
+                            }
+                            for id in output.textures_delta.free.drain() {
+                                renderer.free_texture(&id);
+                            }
+                        };
+                        if caps.has_media_library() {
+                            use crate::platform::{LibraryDocument, ListedSidecar};
+                            *platform.library_documents.lock().unwrap() = library_photos
+                                .iter()
+                                .enumerate()
+                                .map(|(index, path)| {
+                                    let name = path.file_name().unwrap().to_string_lossy();
+                                    LibraryDocument {
+                                        uri: format!("file://{}", path.display()),
+                                        display_name: name.to_string(),
+                                        display_path: name.to_string(),
+                                        bytes: path.metadata().unwrap().len(),
+                                        modified_seconds: 1_000_000 + index as u64,
+                                        sidecar: ListedSidecar::Absent,
+                                        xmp_sidecars: None,
+                                        subfolder: String::new(),
+                                    }
+                                })
+                                .collect();
+                            if app.library.filmstrip_entry_indices().len() != library_photos.len() {
+                                app.library.refresh(&context);
+                            }
+                        } else if app.library.folder() != Some(library_folder.as_path()) {
+                            app.library.open_folder(library_folder.clone(), &context);
+                        }
+                        wait_for_library(&mut app, library_photos.len(), &mut run_frame);
+                        // A tablet shows Folders beside the grid, as a desktop
+                        // does; a phone's would cover it.
+                        if caps.has_media_library()
+                            && app.shell() == crate::ui::layout::Shell::Desktop
+                        {
+                            app.set_library_folder_sidebar_open(true);
+                        }
+                        if case.setup == Setup::LibrarySelecting {
+                            app.library.begin_selection();
+                        }
+                    }
+                    Setup::MaskBrush => {
+                        let (mask, component) = app
+                            .masks
+                            .stack
+                            .masks
+                            .iter()
+                            .enumerate()
+                            .find_map(|(mask, group)| {
+                                group
+                                    .components
+                                    .iter()
+                                    .position(|component| component.kind == MaskKind::Brush)
+                                    .map(|component| (mask, component))
+                            })
+                            .expect("populated review document has a brush");
+                        app.masks.stack.select_component(mask, component);
+                    }
+                    Setup::CompareOn => app.toggle_original_preview(),
+                    Setup::None
+                    | Setup::SettingsPage(_)
+                    | Setup::SettingsSearch
+                    | Setup::Adjustment(_)
+                    | Setup::PresetsEmpty
+                    | Setup::PortraitMenu
+                    | Setup::MasksDocked
+                    | Setup::MaskPicker
+                    | Setup::MaskCurve => {}
+                }
+                // A sheet opened by the tap styles its buttons from their
+                // state the frame before, its sizing pass: it settles in two
+                // more frames.
+                let settle_frames = match case.setup {
+                    Setup::PortraitMenu | Setup::MaskPicker => SETTLE_FRAMES + 2,
+                    Setup::MaskCurve | Setup::LightRays => SETTLE_FRAMES + 5,
+                    Setup::MaskBrush => SETTLE_FRAMES + 3,
+                    _ => SETTLE_FRAMES,
+                };
+                // Preset thumbnails render on a worker: wait until the panel
+                // has asked for them and they have arrived, so the capture
+                // shows them however long rendering takes.
+                if case.tab == AppTab::Develop && case.sidebar == SidebarTab::Presets {
+                    let started = Instant::now();
+                    for warm_frame in 0.. {
+                        let mut output = context.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    screen,
+                                )),
+                                time: Some(frame_number as f64 / 10.0),
+                                ..Default::default()
+                            },
+                            |ui| eframe::App::ui(&mut app, ui, &mut frame),
+                        );
+                        frame_number += 1;
+                        for (id, deltas) in output.textures_delta.set.drain() {
+                            for delta in &deltas {
+                                renderer.update_texture(&device, &queue, id, delta);
+                            }
+                        }
+                        for id in output.textures_delta.free.drain() {
+                            renderer.free_texture(&id);
+                        }
+                        if warm_frame > 0 && !app.presets.thumbnails_rendering() {
+                            break;
+                        }
+                        assert!(
+                            started.elapsed() < LIBRARY_TIMEOUT,
+                            "{name}: preset thumbnails did not render within {LIBRARY_TIMEOUT:?}"
+                        );
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
                 }
                 let mut final_output = None;
-                for _ in 0..SETTLE_FRAMES {
+                let mut drag_start = None;
+                let mut thumbnail_before_drag = None;
+                for settle_frame in 0..settle_frames {
+                    // The ⋯ button ends the Portrait top bar, inside its
+                    // margin; it has settled after two frames. The pointer
+                    // then leaves, so nothing shows as hovered.
+                    let events = match (case.setup, settle_frame) {
+                        (Setup::PortraitMenu, 2) => {
+                            let top_bar =
+                                crate::ui::develop_viewport::portrait_top_bar_height(&context);
+                            tap(egui::pos2(screen.x - 24.0, top_bar * 0.5))
+                        }
+                        (Setup::MaskPicker, 2) => {
+                            let list = crate::ui::preview::mask_list_rect(&context)
+                                .expect("visible mask list");
+                            // New starts the Portrait strip and the desktop
+                            // list's last row, before its placement and
+                            // collapse buttons.
+                            tap(if caps.is_mobile() {
+                                egui::pos2(list.left() + 30.0, list.center().y)
+                            } else {
+                                egui::pos2(list.left() + 50.0, list.bottom() - 21.0)
+                            })
+                        }
+                        (Setup::MaskBrush, 2) => {
+                            let exposed = crate::ui::preview::exposed_canvas(&context)
+                                .expect("visible canvas");
+                            let start = exposed.center();
+                            drag_start = Some(start);
+                            thumbnail_before_drag = Some(app.masks.thumbnail_revision);
+                            vec![
+                                egui::Event::PointerMoved(start),
+                                pointer_button(start, true),
+                            ]
+                        }
+                        (Setup::MaskBrush, 3) => {
+                            let end = drag_start.expect("brush press") + egui::vec2(24.0, 12.0);
+                            vec![egui::Event::PointerMoved(end)]
+                        }
+                        (Setup::MaskBrush, 4) => {
+                            let end = drag_start.expect("brush press") + egui::vec2(24.0, 12.0);
+                            vec![pointer_button(end, false), egui::Event::PointerGone]
+                        }
+                        (Setup::LightRays, 2) if docked => {
+                            vec![
+                                egui::Event::PointerMoved(egui::pos2(screen.x - 140.0, 280.0)),
+                                egui::Event::MouseWheel {
+                                    unit: egui::MouseWheelUnit::Point,
+                                    delta: egui::vec2(0.0, -2400.0),
+                                    phase: egui::TouchPhase::Move,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ]
+                        }
+                        (Setup::MaskCurve | Setup::LightRays, 2) if screen.x < screen.y => {
+                            let exposed = crate::ui::preview::exposed_canvas(&context)
+                                .expect("visible canvas");
+                            let start = egui::pos2(exposed.center().x, exposed.bottom() + 12.0);
+                            drag_start = Some(start);
+                            vec![
+                                egui::Event::PointerMoved(start),
+                                pointer_button(start, true),
+                            ]
+                        }
+                        (Setup::MaskCurve | Setup::LightRays, 3 | 4) if drag_start.is_some() => {
+                            let end = egui::pos2(screen.x * 0.5, 220.0);
+                            if settle_frame == 3 {
+                                vec![egui::Event::PointerMoved(end)]
+                            } else {
+                                vec![pointer_button(end, false), egui::Event::PointerGone]
+                            }
+                        }
+                        (Setup::PortraitMenu | Setup::MaskPicker, 3) => {
+                            vec![egui::Event::PointerGone]
+                        }
+                        _ => Vec::new(),
+                    };
                     let mut output = context.run_ui(
                         egui::RawInput {
-                            screen_rect: Some(egui::Rect::from_min_size(
-                                egui::Pos2::ZERO,
-                                egui::vec2(size[0] as f32, size[1] as f32),
-                            )),
+                            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
                             time: Some(frame_number as f64 / 10.0),
+                            events,
                             ..Default::default()
                         },
                         |ui| eframe::App::ui(&mut app, ui, &mut frame),
                     );
+                    if case.setup == Setup::MaskBrush && settle_frame == 3 {
+                        assert!(
+                            app.masks.interaction_dirty_layer.is_some(),
+                            "{name}: brush is drawing"
+                        );
+                        assert_eq!(
+                            Some(app.masks.thumbnail_revision),
+                            thumbnail_before_drag,
+                            "{name}: reuse thumbnails during the stroke"
+                        );
+                        assert_ne!(
+                            app.masks.overlay_revision, app.masks.thumbnail_revision,
+                            "{name}: coverage follows the stroke"
+                        );
+                    }
+                    if case.setup == Setup::MaskBrush && settle_frame == settle_frames - 1 {
+                        assert_eq!(
+                            app.masks.thumbnail_revision, app.masks.overlay_revision,
+                            "{name}: refresh thumbnails after release"
+                        );
+                    }
                     frame_number += 1;
                     for (id, deltas) in output.textures_delta.set.drain() {
                         for delta in &deltas {
@@ -321,8 +1033,22 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     }
                 }
                 let mut output = final_output.unwrap();
+                // The next case starts without the menu or the original.
+                moduwu_design::dismiss_menu_sheet(&context);
+                app.hide_original_preview();
+                if case.setup == Setup::MasksDocked {
+                    crate::app::preview_visibility::PreviewVisibility::toggle_mask_overlay(
+                        &context,
+                    );
+                }
+                if case.setup == Setup::LightRays {
+                    app.masks.stack.masks[1].effect_components.pop();
+                }
+                if original_color_raw.is_some() {
+                    app.develop.loaded_raw = original_color_raw;
+                }
                 let jobs = context.tessellate(output.shapes, context.pixels_per_point());
-                if tab == AppTab::Develop {
+                if case.tab == AppTab::Develop {
                     assert!(
                         jobs.iter().any(|job| matches!(
                             &job.primitive, egui::epaint::Primitive::Mesh(mesh)
@@ -333,22 +1059,227 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 let path = output_dir.join(&name);
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                save_snapshot(&device, &queue, &mut renderer, &jobs, size, &path);
+                save_snapshot(
+                    &device,
+                    &queue,
+                    &mut renderer,
+                    &jobs,
+                    size,
+                    ui_scale.zoom_factor(),
+                    &path,
+                );
                 for id in output.textures_delta.free.drain() {
                     renderer.free_texture(&id);
                 }
                 count += 1;
                 eprintln!("[{count}/{}] {}", filenames.len(), path.display());
             }
-            pipeline = app
-                .preview
-                .gpu_pipeline
-                .take()
-                .expect("retain reusable scene pipeline")
-                .into_gpu();
+            if let Some((document, _)) = open {
+                documents[document as usize].pipeline = Some(take_document_pipeline(&mut app));
+            }
         }
     }
     assert_eq!(count, filenames.len());
+}
+
+/// The events of a tap at `position`.
+fn tap(position: egui::Pos2) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(position),
+        pointer_button(position, true),
+        pointer_button(position, false),
+    ]
+}
+
+fn pointer_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// Opens `document` in `app` with its edits and a fresh history, and returns
+/// the texture its preview is painted with.
+fn open_document(
+    app: &mut CalibRawApp,
+    document: &mut ReviewDocument,
+    device: &wgpu::Device,
+    renderer: &mut Renderer,
+) -> egui::TextureId {
+    app.develop.loaded_raw = Some(Arc::clone(&document.raw));
+    app.develop.preview_raw = Some(Arc::clone(&document.raw));
+    app.develop.original_raw = Some(Arc::clone(&document.raw));
+    app.develop.current_label = Some(document.label.to_owned());
+    app.develop.image_status = format!(
+        "{} · {} × {}",
+        document.label, document.raw.width, document.raw.height
+    );
+    app.masks.stack = document.masks.clone();
+    app.reset_edit_history();
+    let presented = PreviewPipeline::register(
+        document.pipeline.take().expect("document pipeline is free"),
+        device,
+        renderer,
+        &app.preview.retired_textures,
+    );
+    let image_id = presented.texture();
+    app.preview.gpu_pipeline = Some(presented);
+    image_id
+}
+
+fn take_document_pipeline(app: &mut CalibRawApp) -> RawGpuPipeline {
+    app.preview
+        .gpu_pipeline
+        .take()
+        .expect("retain reusable scene pipeline")
+        .into_gpu()
+}
+
+/// Runs frames until the listed photos have their previews, so a capture
+/// does not depend on how long scans and preview extraction take.
+fn wait_for_library(
+    app: &mut CalibRawApp,
+    count: usize,
+    run_frame: &mut impl FnMut(&mut CalibRawApp),
+) {
+    let started = Instant::now();
+    let loaded = |app: &CalibRawApp| {
+        let entries = app.library.filmstrip_entry_indices();
+        entries.len() == count
+            && entries.iter().all(|index| {
+                app.library
+                    .filmstrip_item(*index)
+                    .is_some_and(|item| item.texture.is_some())
+            })
+    };
+    while !loaded(app) {
+        assert!(
+            started.elapsed() < LIBRARY_TIMEOUT,
+            "the review library did not load within {LIBRARY_TIMEOUT:?}"
+        );
+        run_frame(app);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Several masks with components of each combine mode and effects of their
+/// own, and photo effects: the populated Masks and Edit states.
+fn edited_masks() -> MaskStack {
+    let mut masks = MaskStack::default();
+    let mut add = |kind: MaskKind,
+                   name: &str,
+                   exposure: f32,
+                   components: &[(MaskKind, MaskCombineMode)],
+                   effects: &[MaskEffect]| {
+        let (mask, _) = masks.add_mask(kind).expect("add review mask");
+        for (kind, combine) in components {
+            masks
+                .add_component(*kind, *combine)
+                .expect("add review mask component");
+        }
+        let mask = &mut masks.masks[mask];
+        for component in &mut mask.components {
+            match &mut component.geometry {
+                MaskGeometry::Linear {
+                    initialized,
+                    start,
+                    end,
+                    ..
+                } => {
+                    *initialized = true;
+                    *start = [0.5, 0.62];
+                    *end = [0.5, 0.34];
+                }
+                MaskGeometry::Radial {
+                    initialized,
+                    center,
+                    ..
+                } => {
+                    *initialized = true;
+                    *center = [0.82, 0.74];
+                }
+                MaskGeometry::Brush {
+                    size,
+                    feather,
+                    dabs,
+                    ..
+                } => {
+                    dabs.push(crate::pipeline::BrushDab {
+                        center: [0.68, 0.78],
+                        opacity: 1.0,
+                        size: *size,
+                        feather: *feather,
+                    });
+                }
+                MaskGeometry::Fullscreen => {}
+                _ => unreachable!("review mask geometry needs a placed shape"),
+            }
+        }
+        mask.name = name.to_owned();
+        mask.adjustments.exposure = exposure;
+        mask.effect_components = effects.iter().copied().map(EffectComponent::new).collect();
+    };
+    add(
+        MaskKind::Linear,
+        "Sky",
+        -0.4,
+        &[(MaskKind::Radial, MaskCombineMode::Subtract)],
+        &[MaskEffect::Glow],
+    );
+    add(
+        MaskKind::Radial,
+        "Foreground light on the meadow by the river",
+        0.35,
+        &[
+            (MaskKind::Brush, MaskCombineMode::Add),
+            (MaskKind::Linear, MaskCombineMode::Subtract),
+        ],
+        &[MaskEffect::Grain, MaskEffect::Sharpen],
+    );
+    add(
+        MaskKind::Fullscreen,
+        "Distant ridges",
+        0.2,
+        &[(MaskKind::Linear, MaskCombineMode::Intersect)],
+        &[],
+    );
+    masks.global_effects = [MaskEffect::Vignette, MaskEffect::Grain]
+        .into_iter()
+        .map(EffectComponent::new)
+        .collect();
+    masks.select_mask(1);
+    masks
+}
+
+/// Writes [`LIBRARY_PHOTOS`] as JPEGs with fixed modification times, and
+/// returns their paths in that order.
+fn seed_library_photos(folder: &Path) -> Vec<PathBuf> {
+    std::fs::create_dir_all(folder).unwrap();
+    LIBRARY_PHOTOS
+        .iter()
+        .enumerate()
+        .map(|(index, (name, [width, height], phase))| {
+            let pixels = scene_rgb(*width as usize, *height as usize, *phase)
+                .into_iter()
+                .map(|linear| (linear.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8)
+                .collect();
+            let path = folder.join(name);
+            image::RgbImage::from_raw(*width, *height, pixels)
+                .unwrap()
+                .save(&path)
+                .expect("write review library photo");
+            let modified =
+                std::time::UNIX_EPOCH + Duration::from_secs(1_762_000_000 + 60 * index as u64);
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|file| file.set_modified(modified))
+                .expect("set review library photo time");
+            path
+        })
+        .collect()
 }
 
 fn seed_presets(folder: &Path) {
@@ -374,16 +1305,18 @@ fn seed_presets(folder: &Path) {
     }
 }
 
-fn review_scene() -> LoadedRaw {
-    let (width, height) = (768, 512);
+/// The generated landscape at `width` × `height`, as linear Rec.2020 RGB.
+/// `phase` shifts the ridge line and the sun, so library photos differ.
+fn scene_rgb(width: usize, height: usize, phase: f32) -> Vec<f32> {
     let mut rgb = Vec::with_capacity(width * height * 3);
+    let sun = (0.76 - 0.08 * phase.sin(), 0.23 + 0.05 * (phase * 0.5).sin());
     for y in 0..height {
         for x in 0..width {
             let u = x as f32 / width as f32;
             let v = y as f32 / height as f32;
-            let ridge = 0.46 + 0.13 * (u * 13.0).sin() + 0.05 * (u * 31.0).cos();
+            let ridge = 0.46 + 0.13 * (u * 13.0 + phase).sin() + 0.05 * (u * 31.0).cos();
             let foreground = 0.76 + 0.07 * (u * 9.0).sin();
-            let color = if (u - 0.76).powi(2) + (v - 0.23).powi(2) < 0.003 {
+            let color = if (u - sun.0).powi(2) + (v - sun.1).powi(2) < 0.003 {
                 [1.4, 1.0, 0.52]
             } else if v < ridge {
                 [0.13 + 0.32 * v, 0.26 + 0.28 * v, 0.57 + 0.18 * v]
@@ -396,7 +1329,12 @@ fn review_scene() -> LoadedRaw {
             rgb.extend_from_slice(&color);
         }
     }
-    let mut raw = LoadedRaw::from_scene_linear_rec2020(width as u32, height as u32, rgb).unwrap();
+    rgb
+}
+
+fn review_scene(width: u32, height: u32) -> LoadedRaw {
+    let rgb = scene_rgb(width as usize, height as usize, 0.0);
+    let mut raw = LoadedRaw::from_scene_linear_rec2020(width, height, rgb).unwrap();
     raw.camera_make = "CalibRaw".to_owned();
     raw.camera_model = "Generated review scene".to_owned();
     raw.lens_model = "Synthetic landscape".to_owned();
@@ -415,11 +1353,12 @@ fn save_snapshot(
     renderer: &mut Renderer,
     jobs: &[egui::ClippedPrimitive],
     size: [u32; 2],
+    pixels_per_point: f32,
     path: &Path,
 ) {
     let descriptor = ScreenDescriptor {
         size_in_pixels: size,
-        pixels_per_point: 1.0,
+        pixels_per_point,
     };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("UI review screenshot"),

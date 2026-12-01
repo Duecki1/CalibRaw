@@ -1,67 +1,294 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 
+use crate::app::{EditTransfer, EditTransferOrigin, ErrorKind};
+use crate::sidecar::AdjustmentPasteMode;
+
+pub(super) fn copy_adjustments(
+    app: &mut CalibRawApp,
+    asset: LibraryAsset,
+    choose: bool,
+    frame: &eframe::Frame,
+) {
+    let mut reader = app.library_edit_reader(std::slice::from_ref(&asset));
+    app.queue_adjustment_job(
+        frame,
+        move || {
+            let edits = reader.read(&asset);
+            (asset, edits)
+        },
+        move |app, _, ctx, (asset, edits)| {
+            let selection = app.preferences.adjustment_copy_settings.into();
+            let status = match edits {
+                Ok(edits) if choose => {
+                    app.library
+                        .open_adjustment_copy_dialog(asset, edits, selection);
+                    return;
+                }
+                Ok(edits) => {
+                    app.library.install_adjustment_clipboard(edits, selection);
+                    tr_fmt(
+                        "Copied adjustments from {display_name}",
+                        &[("display_name", &asset.display_name)],
+                    )
+                }
+                Err(error) => {
+                    let status =
+                        tr_fmt("Could not copy adjustments: {error}", &[("error", &error)]);
+                    if choose {
+                        app.report_error(ErrorKind::LibraryAdjustments, status);
+                        return;
+                    }
+                    status
+                }
+            };
+            report_adjustment_status(app, ctx, status);
+        },
+    );
+}
+
+pub(super) fn inspect_adjustment_paste(
+    app: &mut CalibRawApp,
+    assets: Vec<LibraryAsset>,
+    frame: &eframe::Frame,
+) {
+    let mut reader = app.library_edit_reader(&assets);
+    app.queue_adjustment_job(
+        frame,
+        move || {
+            let mut edited_count = 0;
+            let mut failures = Vec::new();
+            for asset in &assets {
+                match reader.read(asset) {
+                    Ok(edits) => {
+                        edited_count +=
+                            usize::from(crate::sidecar::edit_state_has_adjustments(&edits))
+                    }
+                    Err(error) => failures.push(format!("{}: {error}", asset.display_name)),
+                }
+            }
+            (assets, edited_count, failures)
+        },
+        |app, frame, ctx, (assets, edited_count, failures)| {
+            if !failures.is_empty() {
+                let status = tr_fmt(
+                    "Could not inspect selected adjustments. {details}",
+                    &[("details", &failures.join(" · "))],
+                );
+                report_adjustment_status(app, ctx, status);
+            } else if edited_count > 0 {
+                app.library.adjustment_paste_dialog = Some(LibraryAdjustmentPasteDialog {
+                    assets,
+                    edited_count,
+                });
+            } else {
+                apply_library_adjustment_paste(app, assets, AdjustmentPasteMode::Merge, frame);
+            }
+        },
+    );
+}
+
+pub(super) enum LibraryTransfer {
+    Paste(Box<AdjustmentClipboard>, AdjustmentPasteMode),
+    Preset(Box<crate::presets::Preset>),
+    Film(crate::pipeline::FilmSource),
+}
+
+impl LibraryTransfer {
+    fn transfer(&self) -> EditTransfer<'_> {
+        match self {
+            Self::Paste(clipboard, mode) => EditTransfer::Paste {
+                clipboard,
+                mode: *mode,
+            },
+            Self::Preset(preset) => EditTransfer::Preset(preset),
+            Self::Film(film) => EditTransfer::Film(*film),
+        }
+    }
+
+    fn verb(&self) -> LibraryEditVerb {
+        match self {
+            Self::Paste(..) => LibraryEditVerb::PastedAdjustments,
+            Self::Preset(preset) => LibraryEditVerb::AppliedPreset(preset.name().to_owned()),
+            Self::Film(film) if film.is_positive() => LibraryEditVerb::RemovedFilmNegative,
+            Self::Film(_) => LibraryEditVerb::AppliedFilmNegative,
+        }
+    }
+}
+
 pub(super) fn apply_library_adjustment_paste(
     app: &mut CalibRawApp,
     assets: Vec<LibraryAsset>,
-    mode: crate::sidecar::AdjustmentPasteMode,
-    context: &egui::Context,
+    mode: AdjustmentPasteMode,
     frame: &eframe::Frame,
 ) {
-    let total = assets.len();
-    let outcome = app.paste_library_adjustments(&assets, mode, frame);
-    finish_library_edit_transfer(
-        app,
-        LibraryEditVerb::PastedAdjustments,
-        total,
-        outcome,
-        context,
-    );
+    if let Some(clipboard) = app.library.adjustment_clipboard.clone() {
+        start_transfer(
+            app,
+            assets,
+            LibraryTransfer::Paste(Box::new(clipboard), mode),
+            frame,
+        );
+    } else {
+        app.library.status = tr("Copy adjustments from an image first.").to_owned();
+    }
 }
 
-/// Applies `preset_path` to `assets` and reports the result in the Library.
 pub(super) fn apply_library_preset(
     app: &mut CalibRawApp,
     assets: Vec<LibraryAsset>,
-    preset_path: &Path,
-    context: &egui::Context,
+    path: &Path,
     frame: &eframe::Frame,
 ) {
-    let Some(preset) = app.preset_at(preset_path).cloned() else {
+    if let Some(preset) = app.preset_at(path).cloned() {
+        start_transfer(
+            app,
+            assets,
+            LibraryTransfer::Preset(Box::new(preset)),
+            frame,
+        );
+    } else {
         app.library.status = tr("That preset no longer exists.").to_owned();
-        return;
-    };
-    let total = assets.len();
-    let outcome = app.apply_edit_transfer_to_library_assets(
-        &assets,
-        crate::app::EditTransfer::Preset(&preset),
-        frame,
-    );
-    let verb = LibraryEditVerb::AppliedPreset(preset.name().to_string());
-    finish_library_edit_transfer(app, verb, total, outcome, context);
+    }
 }
 
-/// Develops `assets` as film negatives, estimated when each is next decoded,
-/// or as they are when `film` is positive.
-pub(super) fn apply_library_film(
+pub(super) fn start_transfer(
     app: &mut CalibRawApp,
-    assets: Vec<LibraryAsset>,
-    film: crate::pipeline::FilmSource,
-    context: &egui::Context,
+    mut assets: Vec<LibraryAsset>,
+    transfer: LibraryTransfer,
     frame: &eframe::Frame,
 ) {
     let total = assets.len();
-    let outcome = app.apply_edit_transfer_to_library_assets(
-        &assets,
-        crate::app::EditTransfer::Film(film),
+    let current = assets
+        .iter()
+        .position(|asset| app.library_asset_is_current(asset))
+        .map(|index| assets.remove(index));
+    let mut files = app.library_edit_reader(&[]);
+    app.queue_adjustment_job(
         frame,
+        move || {
+            let outcome = files.transfer(assets, transfer.transfer());
+            (transfer, outcome)
+        },
+        move |app, frame, ctx, (transfer, mut outcome)| {
+            if let Some(asset) = current {
+                let result = if app.library_asset_is_current(&asset) {
+                    app.apply_edit_transfer_to_current(
+                        transfer.transfer(),
+                        EditTransferOrigin::Library,
+                        frame,
+                    )
+                } else {
+                    Err(tr("The destination image is not loaded.").to_owned())
+                };
+                match result {
+                    Ok(refresh) => {
+                        outcome.completed += 1;
+                        if refresh || app.open_photo_ai_denoise_missing() {
+                            outcome.ai_refresh.push(asset);
+                        }
+                    }
+                    Err(error) => outcome
+                        .failures
+                        .push(format!("{}: {error}", asset.display_name)),
+                }
+            }
+            finish_library_edit_transfer(app, transfer.verb(), total, outcome, ctx);
+        },
     );
-    let verb = if film.is_positive() {
-        LibraryEditVerb::RemovedFilmNegative
-    } else {
-        LibraryEditVerb::AppliedFilmNegative
-    };
-    finish_library_edit_transfer(app, verb, total, outcome, context);
+}
+
+pub(super) fn reset_adjustments(
+    app: &mut CalibRawApp,
+    assets: Vec<LibraryAsset>,
+    frame: &eframe::Frame,
+) {
+    let current = assets
+        .iter()
+        .find(|asset| app.library_asset_is_current(asset))
+        .cloned();
+    let editing_time = current.as_ref().map(|_| app.raw_editing_time_ms());
+    if current.is_some() {
+        // Queue the last edit before clearing its save target. The reset job
+        // starts once the writer has finished, even on a slow provider.
+        app.detach_for_adjustment_reset();
+    }
+    let camera_match = app.camera_match_enabled();
+    let platform = Arc::clone(&app.platform);
+    let total = assets.len();
+    app.queue_adjustment_job(
+        frame,
+        move || {
+            let mut changed = 0;
+            let mut failures = Vec::new();
+            let mut cleared = Vec::new();
+            let mut reopen = None;
+            for asset in assets {
+                let is_current = current.as_ref().is_some_and(|open| open.id == asset.id);
+                let time = editing_time.filter(|_| is_current);
+                let reset = match &asset.locator {
+                    LibraryLocator::Desktop(path) => {
+                        crate::sidecar::reset_desktop_adjustments(path, time, camera_match)
+                    }
+                    LibraryLocator::Android { uri } => platform
+                        .reset_adjustments(uri, &asset.display_name, time, camera_match)
+                        .map(|()| true),
+                };
+                // Restore the editor's save target, including after a failed provider write.
+                if is_current {
+                    reopen = Some(asset.clone());
+                }
+                match reset {
+                    Ok(reset) => {
+                        changed += usize::from(reset);
+                        cleared.push(asset);
+                    }
+                    Err(error) => failures.push(format!("{}: {error}", asset.display_name)),
+                }
+            }
+            (changed, failures, cleared, reopen)
+        },
+        move |app, frame, ctx, (changed, failures, cleared, reopen)| {
+            for asset in cleared {
+                app.library
+                    .invalidate_adjustment_thumbnail_for_asset(&asset);
+            }
+            app.library.clear_selection();
+            app.library.refresh(ctx);
+            app.library.status = reset_status(total, changed, &failures);
+            if let Some(asset) = reopen {
+                match &asset.locator {
+                    LibraryLocator::Desktop(path) => {
+                        app.reload_desktop_library_document_after_reset(path.clone(), frame)
+                    }
+                    LibraryLocator::Android { uri } => {
+                        app.reload_android_library_document_after_reset(uri, &asset.display_name)
+                    }
+                }
+            }
+        },
+    );
+}
+
+fn reset_status(total: usize, changed: usize, failures: &[String]) -> String {
+    match (failures.is_empty(), total == 1) {
+        (true, true) => tr_fmt(
+            "Cleared all adjustments for {total} selected image ({changed} changed)",
+            &[("total", &total), ("changed", &changed)],
+        ),
+        (true, false) => tr_fmt(
+            "Cleared all adjustments for {total} selected images ({changed} changed)",
+            &[("total", &total), ("changed", &changed)],
+        ),
+        (false, _) => tr_fmt(
+            "Cleared all adjustments for {cleared} of {total} selected images. {details}",
+            &[
+                ("cleared", &total.saturating_sub(failures.len())),
+                ("total", &total),
+                ("details", &failures.join(" · ")),
+            ],
+        ),
+    }
 }
 
 /// The action a Library edit transfer reports, kept whole so every status
@@ -167,12 +394,54 @@ fn finish_library_edit_transfer(
         completed,
         ai_refresh,
         failures,
+        saved,
     } = outcome;
+    for (id, edited) in saved {
+        app.library.show_saved_edit_state(&id, edited);
+    }
     app.library.clear_selection();
     app.library.refresh(context);
-    app.library.status = edit_transfer_status(&verb, completed, total, &failures);
+    let status = edit_transfer_status(&verb, completed, total, &failures);
+    if matches!(verb, LibraryEditVerb::PastedAdjustments) {
+        report_adjustment_status(app, context, status);
+    } else {
+        app.library.status = status;
+    }
     app.library.ai_mask_refresh_prompt =
         (!ai_refresh.is_empty()).then_some(LibraryAiMaskRefreshPrompt { assets: ai_refresh });
+}
+
+pub(super) fn report_adjustment_status(app: &mut CalibRawApp, ctx: &egui::Context, status: String) {
+    if app.ui.active_tab == crate::app::AppTab::Develop {
+        let until = ctx.input(|input| input.time) + 3.5;
+        app.library.develop_adjustment_feedback = Some((status.clone(), until));
+    }
+    app.library.status = status;
+}
+
+pub(crate) fn show_develop_adjustment_feedback(ui: &mut Ui, app: &mut CalibRawApp) {
+    let Some((message, until)) = &app.library.develop_adjustment_feedback else {
+        return;
+    };
+    let remaining = until - ui.input(|input| input.time);
+    if remaining <= 0.0 {
+        app.library.develop_adjustment_feedback = None;
+        return;
+    }
+    let top = moduwu_design::Metrics::of(ui.ctx()).toolbar_height + 20.0;
+    let width = (ui.ctx().content_rect().width() - 48.0).clamp(1.0, 440.0);
+    egui::Area::new(egui::Id::new("develop-adjustment-feedback"))
+        .order(egui::Order::Foreground)
+        .interactable(false)
+        .anchor(Align2::CENTER_TOP, egui::vec2(0.0, top))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_max_width(width);
+                ui.label(message);
+            });
+        });
+    ui.ctx()
+        .request_repaint_after(Duration::from_secs_f64(remaining));
 }
 
 pub(super) fn start_library_ai_mask_refresh_for_assets(

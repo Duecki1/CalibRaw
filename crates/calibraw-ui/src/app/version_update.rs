@@ -429,9 +429,12 @@ impl CalibRawApp {
                     ui.horizontal_wrapped(|ui| {
                         ui.hyperlink_to(tr("GitHub privacy policy"), GITHUB_PRIVACY_URL);
                     });
-                    egui::CollapsingHeader::new("More about this permission")
-                        .id_salt("github-update-consent-details")
-                        .show(ui, |ui| {
+                    moduwu_design::disclosure(
+                        ui,
+                        "github-update-consent-details",
+                        "More about this permission",
+                        false,
+                        |ui| {
                             ui.label(tr_fmt(
                                 "CalibRaw requests release metadata with User-Agent CalibRaw/{version}; it never downloads or installs updates automatically.",
                                 &[("version", &env!("CARGO_PKG_VERSION"))],

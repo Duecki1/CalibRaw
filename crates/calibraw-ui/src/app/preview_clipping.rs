@@ -1,5 +1,5 @@
 use super::*;
-use crate::pipeline::PreviewClippingGpu;
+use crate::pipeline::{PreviewClippingGpu, PreviewClippingProgram};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ClippingKey {
@@ -19,12 +19,14 @@ struct ClippingComposite {
 pub(crate) struct ClippingState {
     pub(crate) shadows: bool,
     pub(crate) highlights: bool,
+    program: super::worker::PreviewToolGpu<PreviewClippingProgram>,
     base: Option<ClippingComposite>,
     detail: Option<ClippingComposite>,
 }
 
 fn composite_texture(
     slot: &mut Option<ClippingComposite>,
+    program: Option<&PreviewClippingProgram>,
     render: &eframe::egui_wgpu::RenderState,
     source: Option<&PreviewPipeline>,
     shadows: bool,
@@ -51,8 +53,9 @@ fn composite_texture(
         let old = slot.take().expect("cached composite exists");
         render.renderer.write().free_texture(&old.texture);
     }
+    let program = program?;
     let cached = slot.get_or_insert_with(|| {
-        let gpu = PreviewClippingGpu::new(&render.device, source.width, source.height);
+        let gpu = program.composite(&render.device, source.width, source.height);
         let texture = render.renderer.write().register_native_texture(
             &render.device,
             gpu.view(),
@@ -127,8 +130,18 @@ impl CalibRawApp {
             return [None, None];
         };
         let state = &mut self.preview.clipping;
+        let program = if (state.shadows || state.highlights) && self.preview.gpu_pipeline.is_some()
+        {
+            state
+                .program
+                .prepare(&self.egui_ctx, &render.device, PreviewClippingProgram::new)
+                .map(|program| &*program)
+        } else {
+            None
+        };
         let base = composite_texture(
             &mut state.base,
+            program,
             render,
             self.preview.gpu_pipeline.as_ref(),
             state.shadows,
@@ -136,6 +149,7 @@ impl CalibRawApp {
         );
         let detail = composite_texture(
             &mut state.detail,
+            program,
             render,
             self.preview
                 .detail

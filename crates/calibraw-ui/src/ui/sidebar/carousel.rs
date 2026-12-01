@@ -19,56 +19,59 @@ const PRESET_RATIOS: [(CarouselRatio, &str); 3] = [
 
 pub(super) fn carousel_card(ui: &mut Ui, view: CarouselView) -> Option<CarouselAction> {
     let mut action = None;
-    moduwu_design::section_card_with_help(
+    let mut enabled = view.enabled;
+    super::export::export_group(
         ui,
         tr("Carousel"),
-        tr("Drag the frame on the photo to place it."),
+        Some(tr("Drag the frame on the photo to place it.")),
+        Some(super::export::GroupSwitch::new(&mut enabled)),
         |ui| {
-            let mut enabled = view.enabled;
-            if moduwu_design::toggle_row(ui, &mut enabled, tr("Split into slides")).changed() {
-                action = Some(CarouselAction::SetEnabled(enabled));
-            }
-            if !view.enabled {
-                return;
-            }
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = moduwu_design::SPACE_SM;
 
-            let mut slides = view.carousel.slides();
-            moduwu_design::form_row(ui, tr("Slides"), SLIDE_COUNT_WIDTH, |ui, width| {
-                moduwu_design::segmented_control(ui, &mut slides, &SLIDE_COUNTS, width);
-            });
-            let ratio = ratio_picker(ui, view.carousel.ratio());
-            let mut size = view.carousel.size();
-            // A slider's id comes from its label, which the watermark's size slider shares.
-            ui.push_id("carousel-size", |ui| {
-                AdjustmentSlider::new(tr("Size (%)"), &mut size, Carousel::SIZE_RANGE)
-                    .decimals(0)
-                    .step(1.0)
-                    .reset_to(Carousel::LARGEST_SIZE)
-                    .show(ui);
-            });
-            let edited = view
-                .carousel
-                .with_slides(slides)
-                .with_ratio(ratio)
-                .with_size(size);
-            if edited != view.carousel {
-                action = Some(CarouselAction::Configure(edited));
-            }
-
-            let status = match view.layout {
-                Some(layout) => {
-                    let (width, height) = layout.slide_size();
-                    format!("{} × {width} × {height} px", layout.slides())
+                let mut slides = view.carousel.slides();
+                moduwu_design::form_row(ui, tr("Slides"), SLIDE_COUNT_WIDTH, |ui, width| {
+                    moduwu_design::segmented_control(ui, &mut slides, &SLIDE_COUNTS, width);
+                });
+                let ratio = ratio_picker(ui, view.carousel.ratio());
+                let mut size = view.carousel.size();
+                // A slider's id comes from its label, which the watermark's size slider shares.
+                ui.push_id("carousel-size", |ui| {
+                    AdjustmentSlider::new(tr("Size"), &mut size, Carousel::SIZE_RANGE)
+                        .id_salt("Size (%)")
+                        .suffix(" %")
+                        .decimals(0)
+                        .step(1.0)
+                        .reset_to(Carousel::LARGEST_SIZE)
+                        .show(ui);
+                });
+                let edited = view
+                    .carousel
+                    .with_slides(slides)
+                    .with_ratio(ratio)
+                    .with_size(size);
+                if edited != view.carousel {
+                    action = Some(CarouselAction::Configure(edited));
                 }
-                None => tr("These slides cannot be exported at this size.").to_owned(),
-            };
-            ui.label(
-                egui::RichText::new(status)
-                    .small()
-                    .color(ui.visuals().weak_text_color()),
-            );
+
+                let status = match view.layout {
+                    Some(layout) => {
+                        let (width, height) = layout.slide_size();
+                        format!("{} × {width} × {height} px", layout.slides())
+                    }
+                    None => tr("These slides cannot be exported at this size.").to_owned(),
+                };
+                ui.label(
+                    egui::RichText::new(status)
+                        .small()
+                        .color(ui.visuals().weak_text_color()),
+                );
+            });
         },
     );
+    if enabled != view.enabled {
+        action = Some(CarouselAction::SetEnabled(enabled));
+    }
     action
 }
 

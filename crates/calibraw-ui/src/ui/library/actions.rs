@@ -1,7 +1,7 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{FilmSource, FilmStock};
-use egui_phosphor::regular;
+use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 
 const SELECTION_BAR_COUNT_LABEL_BREAKPOINT: f32 = 360.0;
@@ -91,7 +91,7 @@ pub(crate) fn photo_actions_menu(
                     }
                     crate::edit_in::EditInTarget::SystemChooser => tr("Edit in…").to_owned(),
                 };
-                let item = MenuItem::new(label).icon(regular::ARROW_SQUARE_OUT);
+                let item = MenuItem::new(label).icon(bold::ARROW_SQUARE_OUT);
                 if menu_row(ui, enabled, item).clicked() {
                     action = Some(LibraryAction::EditIn(asset.clone(), target));
                 }
@@ -100,11 +100,7 @@ pub(crate) fn photo_actions_menu(
     }
     if assets.len() >= 2 {
         let merge = ui.add_enabled_ui(enabled, |ui| {
-            moduwu_design::submenu(
-                ui,
-                MenuItem::new(tr("Merge")).icon(regular::STACK),
-                merge_menu,
-            )
+            moduwu_design::submenu(ui, MenuItem::new(tr("Merge")).icon(bold::STACK), merge_menu)
         });
         if let Some(Some(kind)) = merge.inner.inner {
             action = Some(LibraryAction::Merge(kind, assets.to_vec()));
@@ -112,33 +108,8 @@ pub(crate) fn photo_actions_menu(
     }
 
     ui.separator();
-    if menu_row(
-        ui,
-        enabled && single.is_some(),
-        MenuItem::new(tr("Copy adjustments")).icon(BarAction::CopyAdjustments.glyph()),
-    )
-    .clicked()
-    {
-        action = single.cloned().map(LibraryAction::CopyAdjustments);
-    }
-    if menu_row(
-        ui,
-        enabled && single.is_some(),
-        MenuItem::new(tr("Choose adjustments to copy…")).icon(regular::LIST_CHECKS),
-    )
-    .clicked()
-    {
-        action = single.cloned().map(LibraryAction::ChooseAdjustmentsToCopy);
-    }
-    if menu_row(
-        ui,
-        enabled && app.library.has_copied_adjustments(),
-        MenuItem::new(tr("Paste adjustments")).icon(BarAction::PasteAdjustments.glyph()),
-    )
-    .on_disabled_hover_text(tr("Copy adjustments from an image first"))
-    .clicked()
-    {
-        action = Some(LibraryAction::PasteAdjustments(assets.to_vec()));
+    if let Some(adjustment_action) = adjustment_actions_menu(ui, app, assets, enabled) {
+        action = Some(adjustment_action);
     }
     if let Some(preset) = apply_preset_menu(ui, app, enabled) {
         action = Some(LibraryAction::ApplyPreset(assets.to_vec(), preset));
@@ -146,7 +117,7 @@ pub(crate) fn photo_actions_menu(
     let film = ui.add_enabled_ui(enabled, |ui| {
         moduwu_design::submenu(
             ui,
-            MenuItem::new(tr("Film negative")).icon(regular::FILM_STRIP),
+            MenuItem::new(tr("Film negative")).icon(bold::FILM_STRIP),
             film_menu,
         )
     });
@@ -156,7 +127,7 @@ pub(crate) fn photo_actions_menu(
     if menu_row(
         ui,
         enabled,
-        MenuItem::new(tr("Reset adjustments")).icon(regular::ARROW_COUNTER_CLOCKWISE),
+        MenuItem::new(tr("Reset adjustments")).icon(bold::ARROW_COUNTER_CLOCKWISE),
     )
     .clicked()
     {
@@ -169,7 +140,7 @@ pub(crate) fn photo_actions_menu(
         let file = ui.add_enabled_ui(enabled, |ui| {
             moduwu_design::submenu(
                 ui,
-                MenuItem::new(tr("File")).icon(regular::FOLDER_SIMPLE),
+                MenuItem::new(tr("File")).icon(bold::FOLDER_SIMPLE),
                 |ui| file_menu(ui, app, assets, anchor, enabled),
             )
         });
@@ -182,7 +153,7 @@ pub(crate) fn photo_actions_menu(
     if menu_row(
         ui,
         enabled && single.is_some(),
-        MenuItem::new(tr("Rename…")).icon(regular::PENCIL_SIMPLE),
+        MenuItem::new(tr("Rename…")).icon(bold::PENCIL_SIMPLE),
     )
     .clicked()
     {
@@ -193,15 +164,67 @@ pub(crate) fn photo_actions_menu(
     if menu_row(
         ui,
         enabled,
-        MenuItem::new(tr("Delete…"))
-            .icon(regular::TRASH)
-            .destructive(),
+        MenuItem::new(tr("Delete…")).icon(bold::TRASH).destructive(),
     )
     .clicked()
     {
         action = Some(LibraryAction::Delete(assets.to_vec()));
     }
     action
+}
+
+fn adjustment_actions_menu(
+    ui: &mut Ui,
+    app: &CalibRawApp,
+    assets: &[LibraryAsset],
+    enabled: bool,
+) -> Option<LibraryAction> {
+    let single = match assets {
+        [asset] => Some(asset),
+        _ => None,
+    };
+    if menu_row(
+        ui,
+        enabled && single.is_some(),
+        MenuItem::new(tr("Copy edits")).icon(BarAction::CopyAdjustments.glyph()),
+    )
+    .clicked()
+    {
+        return single.cloned().map(LibraryAction::CopyAdjustments);
+    }
+    if menu_row(
+        ui,
+        enabled && single.is_some(),
+        MenuItem::new(tr("Copy some edits…")).icon(bold::LIST_CHECKS),
+    )
+    .clicked()
+    {
+        return single.cloned().map(LibraryAction::ChooseAdjustmentsToCopy);
+    }
+    if menu_row(
+        ui,
+        enabled && app.library.has_copied_adjustments(),
+        MenuItem::new(tr("Paste edits")).icon(BarAction::PasteAdjustments.glyph()),
+    )
+    .on_disabled_hover_text(tr("Copy adjustments from an image first"))
+    .clicked()
+    {
+        return Some(LibraryAction::PasteAdjustments(assets.to_vec()));
+    }
+    None
+}
+
+pub(crate) fn show_current_photo_adjustment_actions(
+    ui: &mut Ui,
+    app: &mut CalibRawApp,
+    frame: &eframe::Frame,
+) {
+    let asset = current_photo_asset(app);
+    let enabled =
+        asset.is_some() && library_actions_enabled(app) && !app.foreground_operation_active();
+    if let Some(action) = adjustment_actions_menu(ui, app, asset.as_slice(), enabled) {
+        apply_library_action(ui, app, frame, action);
+    }
 }
 
 /// Adds a menu row, closing the menu when it is chosen.
@@ -214,7 +237,7 @@ fn menu_row(ui: &mut Ui, enabled: bool, item: MenuItem<'_>) -> egui::Response {
 }
 
 fn duplicate_item() -> MenuItem<'static> {
-    MenuItem::new(tr("Duplicate")).icon(regular::COPY_SIMPLE)
+    MenuItem::new(tr("Duplicate")).icon(bold::COPY_SIMPLE)
 }
 
 /// How the photos are read: as colour or black-and-white negatives, each
@@ -225,14 +248,14 @@ fn film_menu(ui: &mut Ui) -> Option<FilmSource> {
         (
             FilmSource::NegativeToEstimate(FilmStock::Color),
             tr("Color negative"),
-            regular::DROP_HALF_BOTTOM,
+            bold::DROP_HALF_BOTTOM,
         ),
         (
             FilmSource::NegativeToEstimate(FilmStock::BlackAndWhite),
             tr("Black & white negative"),
-            regular::CIRCLE_HALF,
+            bold::CIRCLE_HALF,
         ),
-        (FilmSource::Positive, tr("Not a negative"), regular::IMAGE),
+        (FilmSource::Positive, tr("Not a negative"), bold::IMAGE),
     ] {
         if menu_row(ui, true, MenuItem::new(label).icon(icon)).clicked() {
             chosen = Some(film);
@@ -284,20 +307,14 @@ fn file_menu(
     {
         action = Some(LibraryAction::Copy(assets.to_vec()));
     }
-    if menu_row(
-        ui,
-        enabled,
-        MenuItem::new(tr("Cut")).icon(regular::SCISSORS),
-    )
-    .clicked()
-    {
+    if menu_row(ui, enabled, MenuItem::new(tr("Cut")).icon(bold::SCISSORS)).clicked() {
         action = Some(LibraryAction::Cut(assets.to_vec()));
     }
     if let Some(anchor) = anchor {
         let clipboard = app.library.image_clipboard.as_ref();
         let label =
             clipboard.map_or_else(|| tr("Paste here").to_owned(), ImageClipboard::paste_label);
-        let item = MenuItem::new(label).icon(regular::CLIPBOARD);
+        let item = MenuItem::new(label).icon(bold::CLIPBOARD);
         if menu_row(ui, enabled && clipboard.is_some(), item)
             .on_disabled_hover_text(tr("Copy or cut photos first"))
             .clicked()
@@ -316,7 +333,7 @@ fn file_menu(
             [asset] => asset.desktop_path().is_some().then_some(asset),
             _ => None,
         };
-        let item = MenuItem::new(tr("Show in File Manager")).icon(regular::FOLDER_OPEN);
+        let item = MenuItem::new(tr("Show in File Manager")).icon(bold::FOLDER_OPEN);
         if menu_row(ui, enabled && revealable.is_some(), item).clicked() {
             action = revealable.cloned().map(LibraryAction::RevealFile);
         }
@@ -330,8 +347,25 @@ pub(crate) fn apply_library_action(
     frame: &eframe::Frame,
     action: LibraryAction,
 ) {
-    // Every other action reads, writes, moves or deletes the photos' files.
-    if !matches!(action, LibraryAction::Review(..)) {
+    if app.adjusting_photos() {
+        return;
+    }
+    let adjustment = matches!(
+        action,
+        LibraryAction::CopyAdjustments(..)
+            | LibraryAction::ChooseAdjustmentsToCopy(..)
+            | LibraryAction::PasteAdjustments(..)
+            | LibraryAction::ApplyPreset(..)
+            | LibraryAction::ResetAdjustments(..)
+            | LibraryAction::SetFilm(..)
+    );
+    if adjustment && app.caps().has_media_library() {
+        // The worker needs to know which selected photo belongs to the editor.
+        if app.android.picker_pending || app.develop.load_receiver.is_some() {
+            app.library.status = tr("Wait for the current photo to finish opening.").to_owned();
+            return;
+        }
+    } else if !matches!(action, LibraryAction::Review(..)) {
         app.settle_library_review_saves();
     }
     match action {
@@ -354,50 +388,14 @@ pub(crate) fn apply_library_action(
                 app.edit_library_photo_in(frame, path.to_path_buf(), target);
             }
         }
-        LibraryAction::CopyAdjustments(asset) => {
-            app.library.status = match app.copy_library_adjustments(&asset) {
-                Ok(()) => tr_fmt(
-                    "Copied adjustments from {display_name}",
-                    &[("display_name", &asset.display_name)],
-                ),
-                Err(error) => tr_fmt("Could not copy adjustments: {error}", &[("error", &error)]),
-            };
-        }
-        LibraryAction::ChooseAdjustmentsToCopy(asset) => {
-            if let Err(error) = app.open_library_adjustment_copy_dialog(&asset) {
-                app.report_error(
-                    crate::app::ErrorKind::LibraryAdjustments,
-                    tr_fmt("Could not copy adjustments: {error}", &[("error", &error)]),
-                );
-            }
-        }
-        LibraryAction::PasteAdjustments(assets) => {
-            let (edited_count, failures) = app.library_adjustment_edit_count(&assets);
-            if !failures.is_empty() {
-                app.library.status = tr_fmt(
-                    "Could not inspect selected adjustments. {details}",
-                    &[("details", &failures.join(" · "))],
-                );
-            } else if edited_count > 0 {
-                app.library.adjustment_paste_dialog = Some(LibraryAdjustmentPasteDialog {
-                    assets,
-                    edited_count,
-                });
-            } else {
-                apply_library_adjustment_paste(
-                    app,
-                    assets,
-                    crate::sidecar::AdjustmentPasteMode::Merge,
-                    ui.ctx(),
-                    frame,
-                );
-            }
-        }
+        LibraryAction::CopyAdjustments(asset) => copy_adjustments(app, asset, false, frame),
+        LibraryAction::ChooseAdjustmentsToCopy(asset) => copy_adjustments(app, asset, true, frame),
+        LibraryAction::PasteAdjustments(assets) => inspect_adjustment_paste(app, assets, frame),
         LibraryAction::ApplyPreset(assets, preset) => {
-            apply_library_preset(app, assets, &preset, ui.ctx(), frame);
+            apply_library_preset(app, assets, &preset, frame);
         }
         LibraryAction::SetFilm(assets, film) => {
-            apply_library_film(app, assets, film, ui.ctx(), frame);
+            start_transfer(app, assets, LibraryTransfer::Film(film), frame);
         }
         LibraryAction::Copy(assets) => {
             set_library_clipboard(app, ImageClipboardMode::Copy, assets);
@@ -433,53 +431,7 @@ pub(crate) fn apply_library_action(
                 }
             }
         }
-        LibraryAction::ResetAdjustments(assets) => {
-            let current_to_reopen = app.develop.current_path.as_ref().and_then(|current| {
-                assets
-                    .iter()
-                    .find(|asset| asset.desktop_path() == Some(current.as_path()))
-                    .and_then(|asset| asset.desktop_path().map(Path::to_path_buf))
-            });
-            if let Some(path) = current_to_reopen.as_deref() {
-                app.detach_current_file_for_library_action(path);
-            }
-
-            let total = assets.len();
-            let mut changed = 0usize;
-            let mut failures = Vec::new();
-            for asset in &assets {
-                match reset_asset_adjustments(app, asset) {
-                    Ok(reset) => {
-                        changed += usize::from(reset);
-                        app.library.invalidate_adjustment_thumbnail_for_asset(asset);
-                    }
-                    Err(error) => failures.push(format!("{}: {error}", asset.display_name)),
-                }
-            }
-            app.library.clear_selection();
-            app.library.refresh(ui.ctx());
-            app.library.status = match (failures.is_empty(), total == 1) {
-                (true, true) => tr_fmt(
-                    "Cleared all adjustments for {total} selected image ({changed} changed)",
-                    &[("total", &total), ("changed", &changed)],
-                ),
-                (true, false) => tr_fmt(
-                    "Cleared all adjustments for {total} selected images ({changed} changed)",
-                    &[("total", &total), ("changed", &changed)],
-                ),
-                (false, _) => tr_fmt(
-                    "Cleared all adjustments for {cleared} of {total} selected images. {details}",
-                    &[
-                        ("cleared", &total.saturating_sub(failures.len())),
-                        ("total", &total),
-                        ("details", &failures.join(" · ")),
-                    ],
-                ),
-            };
-            if let Some(path) = current_to_reopen {
-                app.reload_desktop_library_document_after_reset(path, frame);
-            }
-        }
+        LibraryAction::ResetAdjustments(assets) => reset_adjustments(app, assets, frame),
         LibraryAction::Delete(assets) => {
             if !assets.is_empty() {
                 app.library.delete_originals_confirmation = Some(assets);
@@ -494,7 +446,7 @@ fn apply_preset_menu(ui: &mut Ui, app: &CalibRawApp, enabled: bool) -> Option<Pa
     ui.add_enabled_ui(enabled && !presets.is_empty(), |ui| {
         let menu = moduwu_design::submenu(
             ui,
-            MenuItem::new(tr("Apply preset")).icon(regular::PALETTE),
+            MenuItem::new(tr("Apply preset")).icon(bold::PALETTE),
             |ui| presets.show_menu(ui),
         );
         menu.response
@@ -684,13 +636,13 @@ impl BarAction {
 
     fn glyph(self) -> &'static str {
         match self {
-            Self::Export => egui_phosphor::regular::EXPORT,
-            Self::Merge(super::MergeKind::Hdr) => egui_phosphor::regular::STACK,
-            Self::Merge(super::MergeKind::FocusStack) => egui_phosphor::regular::CROSSHAIR_SIMPLE,
-            Self::Merge(super::MergeKind::Panorama) => egui_phosphor::regular::PANORAMA,
-            Self::CopyAdjustments => egui_phosphor::regular::SLIDERS_HORIZONTAL,
-            Self::PasteAdjustments => egui_phosphor::regular::CLIPBOARD_TEXT,
-            Self::Copy => egui_phosphor::regular::COPY,
+            Self::Export => egui_phosphor::bold::EXPORT,
+            Self::Merge(super::MergeKind::Hdr) => egui_phosphor::bold::STACK,
+            Self::Merge(super::MergeKind::FocusStack) => egui_phosphor::bold::CROSSHAIR_SIMPLE,
+            Self::Merge(super::MergeKind::Panorama) => egui_phosphor::bold::PANORAMA,
+            Self::CopyAdjustments => egui_phosphor::bold::SLIDERS_HORIZONTAL,
+            Self::PasteAdjustments => egui_phosphor::bold::CLIPBOARD_TEXT,
+            Self::Copy => egui_phosphor::bold::COPY,
         }
     }
 
@@ -698,8 +650,8 @@ impl BarAction {
         match self {
             Self::Export => tr("Export"),
             Self::Merge(kind) => kind.title(),
-            Self::CopyAdjustments => tr("Copy adjustments"),
-            Self::PasteAdjustments => tr("Paste adjustments"),
+            Self::CopyAdjustments => tr("Copy edits"),
+            Self::PasteAdjustments => tr("Paste edits"),
             Self::Copy => tr("Copy"),
         }
     }
@@ -736,7 +688,7 @@ enum BarLayout {
 fn bar_more_text() -> String {
     tr_fmt(
         "{dots_three}  More",
-        &[("dots_three", &egui_phosphor::regular::DOTS_THREE)],
+        &[("dots_three", &egui_phosphor::bold::DOTS_THREE)],
     )
 }
 /// egui's default separator width, fixed here so the bar can measure itself.
@@ -840,6 +792,9 @@ pub(super) fn show_library_selection_action_bar(
     let compact = !moduwu_design::ResponsiveWidth::from_width(bounds.width()).is_wide();
     let count = selected.len();
     let caps = app.caps();
+    // A phone keeps the count, Select all, Share, ⋯ and ✕; rating, flag and
+    // the other actions wait in ⋯, which holds them all.
+    let phone = caps.is_mobile() && compact;
     let actions = BarAction::available(count, caps);
     let action_enabled = library_actions_enabled(app) && count > 0;
     let can_paste_adjustments = app.library.has_copied_adjustments();
@@ -864,7 +819,8 @@ pub(super) fn show_library_selection_action_bar(
                     } else {
                         6.0
                     };
-                    ui.spacing_mut().interact_size.y = moduwu_design::CONTROL_HEIGHT;
+                    ui.spacing_mut().interact_size.y =
+                        moduwu_design::Metrics::of(ui.ctx()).control_height;
                     let spacing = ui.spacing().item_spacing.x;
                     let icon = moduwu_design::toolbar_icon_size().x + spacing;
                     let separator = BAR_SEPARATOR_SPACING + spacing;
@@ -873,21 +829,31 @@ pub(super) fn show_library_selection_action_bar(
                     } else {
                         tr_fmt("{count} selected", &[("count", &count)])
                     };
-                    // The count, Select all, rating, ✕ and the separators
-                    // always show; the actions share what is left.
+                    // The count, Select all, rating (not on a phone), ✕ and
+                    // the separators always show; the actions share what is
+                    // left.
+                    let review = if phone {
+                        0.0
+                    } else {
+                        super::review::COMPACT_REVIEW_EDITOR_WIDTH + spacing + separator
+                    };
                     let fixed = text_width(ui, count_label.clone(), egui::TextStyle::Body, 0.0)
                         + spacing
                         + icon
-                        + super::review::COMPACT_REVIEW_EDITOR_WIDTH
-                        + spacing
-                        + 2.0 * separator
+                        + review
+                        + separator
                         + icon;
+                    let shown = if phone {
+                        &actions[..actions.len().min(1)]
+                    } else {
+                        &actions[..]
+                    };
                     let room =
                         bounds.width() - 2.0 * (BAR_OUTER_MARGIN + inner_margin + 1.0) - fixed;
-                    let layout = selection_bar_layout(ui, &actions, room);
+                    let layout = selection_bar_layout(ui, shown, room);
                     let inline = match layout {
-                        BarLayout::Labeled => &actions[..],
-                        BarLayout::Icons { inline } => &actions[..inline],
+                        BarLayout::Labeled => shown,
+                        BarLayout::Icons { inline } => &shown[..inline],
                     };
                     let labeled = layout == BarLayout::Labeled;
 
@@ -899,23 +865,26 @@ pub(super) fn show_library_selection_action_bar(
                         });
                         select_all = moduwu_design::ghost_icon_button(
                             ui,
-                            egui_phosphor::regular::SELECTION_ALL,
+                            egui_phosphor::bold::SELECTION_ALL,
                             moduwu_design::toolbar_icon_size(),
                             tr("Select all"),
                         )
                         .clicked();
-                        ui.add(egui::Separator::default().spacing(BAR_SEPARATOR_SPACING));
-                        let review = ui
-                            .add_enabled_ui(action_enabled, |ui| {
-                                super::review::compact_review_editor(
-                                    ui,
-                                    "library-selection-review",
-                                    shared_review(&selected),
-                                )
-                            })
-                            .inner;
-                        if let Some(change) = review {
-                            *library_action = Some(LibraryAction::Review(selected.clone(), change));
+                        if !phone {
+                            ui.add(egui::Separator::default().spacing(BAR_SEPARATOR_SPACING));
+                            let review = ui
+                                .add_enabled_ui(action_enabled, |ui| {
+                                    super::review::compact_review_editor(
+                                        ui,
+                                        "library-selection-review",
+                                        shared_review(&selected),
+                                    )
+                                })
+                                .inner;
+                            if let Some(change) = review {
+                                *library_action =
+                                    Some(LibraryAction::Review(selected.clone(), change));
+                            }
                         }
                         for bar_action in inline {
                             let enabled =
@@ -929,8 +898,8 @@ pub(super) fn show_library_selection_action_bar(
                         let more_label = if labeled {
                             egui::RichText::new(bar_more_text())
                         } else {
-                            egui::RichText::new(egui_phosphor::regular::DOTS_THREE)
-                                .size(moduwu_design::CONTROL_HEIGHT * 0.55)
+                            egui::RichText::new(egui_phosphor::bold::DOTS_THREE)
+                                .size(moduwu_design::Metrics::of(ui.ctx()).control_height * 0.55)
                         };
                         let more = ui
                             .add_enabled(action_enabled, egui::Button::new(more_label))
@@ -944,7 +913,7 @@ pub(super) fn show_library_selection_action_bar(
                         ui.add(egui::Separator::default().spacing(BAR_SEPARATOR_SPACING));
                         clear_selection = moduwu_design::ghost_icon_button(
                             ui,
-                            egui_phosphor::regular::X,
+                            egui_phosphor::bold::X,
                             moduwu_design::toolbar_icon_size(),
                             tr("Clear selection"),
                         )
@@ -1012,10 +981,11 @@ pub(crate) fn show_library_action_overlays(
                 app.library.chosen_copy_selection = Some(dialog.selection);
                 app.library
                     .install_adjustment_clipboard(*dialog.edits, dialog.selection);
-                app.library.status = tr_fmt(
+                let status = tr_fmt(
                     "Copied adjustments from {display_name}",
                     &[("display_name", &dialog.asset.display_name)],
                 );
+                report_adjustment_status(app, ui.ctx(), status);
             }
         }
         Some(moduwu_design::DialogAction::Cancel) => app.library.adjustment_copy_dialog = None,
@@ -1044,7 +1014,7 @@ pub(crate) fn show_library_action_overlays(
                 AdjustmentPasteChoice::Cancel => None,
             };
             if let Some(mode) = mode {
-                apply_library_adjustment_paste(app, dialog.assets, mode, ui.ctx(), frame);
+                apply_library_adjustment_paste(app, dialog.assets, mode, frame);
             }
         }
     }

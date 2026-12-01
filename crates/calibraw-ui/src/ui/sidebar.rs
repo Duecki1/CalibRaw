@@ -76,33 +76,23 @@ impl MaskCardSize {
             Self::Submask => (9.0, 16.0, 8.0),
         }
     }
-
-    /// A creation tile beside cards of this size: a narrow tile as tall as
-    /// the card in a strip along the top, a row as wide as the card in a
-    /// strip along the right edge. The row keeps the desktop control height
-    /// on touch tablets too, so the open group's three rows stay compact.
-    fn create_button_size(self, orientation: MaskStripOrientation) -> egui::Vec2 {
-        const TILE_WIDTH: f32 = 36.0;
-        const ROW_HEIGHT: f32 = moduwu_design::DESKTOP_CONTROL_HEIGHT;
-        let card = self.card_size();
-        match orientation {
-            MaskStripOrientation::Horizontal => egui::vec2(TILE_WIDTH, card.y),
-            MaskStripOrientation::Vertical => egui::vec2(card.x, ROW_HEIGHT),
-        }
-    }
 }
 
 impl Sidebar {
-    /// Width of the docked Develop tool rail: its buttons and 10 points
-    /// either side (60 at comfortable density, 52 at compact on desktop).
+    /// Width of the docked Develop tool rail ([`moduwu_design::tool_rail_width`]).
     pub(crate) fn docked_tool_rail_width(ctx: &egui::Context) -> f32 {
-        moduwu_design::Metrics::of(ctx).tool_rail_icon_edge + 20.0
+        moduwu_design::tool_rail_width(moduwu_design::Metrics::of(ctx))
     }
     pub(crate) const ANDROID_LANDSCAPE_TOOL_RAIL_WIDTH: f32 = 72.0;
-    const MASK_THUMBNAIL_EDGE: u32 = 64;
-    pub(crate) const VERTICAL_MASK_STRIP_HEIGHT: f32 = 92.0;
-    pub(crate) const HORIZONTAL_MASK_STRIP_WIDTH: f32 = 92.0;
-    const CONTEXT_TAB_WIDTH: f32 = 64.0;
+    /// Long edge, in pixels, of a mask's or component's coverage thumbnail
+    /// on a mask card or in the Portrait strip, about 60 points wide.
+    const MASK_THUMBNAIL_EDGE: u32 = 128;
+    /// Long edge of the selected mask's coverage thumbnail, which its card
+    /// shows as a preview across the mask list's width (about 250 points).
+    const SELECTED_MASK_THUMBNAIL_EDGE: u32 = 512;
+    /// The Portrait strip: its cards ([`Self::STRIP_CARD_HEIGHT`]), the open
+    /// mask's surface around them, and the strip's own margin.
+    pub(crate) const PORTRAIT_MASK_STRIP_HEIGHT: f32 = 64.0;
 }
 
 mod ai_update;
@@ -119,6 +109,7 @@ mod look_lut;
 mod masks;
 mod navigation;
 mod portrait_fill;
+mod sheet_header;
 mod single_open_cards;
 mod watermark;
 

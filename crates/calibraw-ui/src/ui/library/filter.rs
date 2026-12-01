@@ -1,7 +1,7 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::sidecar::{PhotoFlag, PhotoReview};
-use egui_phosphor::regular;
+use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 
 /// An empty selection means all values; choices within a group are combined with OR.
@@ -107,12 +107,12 @@ fn any_selected(choices: &[bool]) -> bool {
 /// The icon of what a sort key sorts by.
 fn sort_key_icon(key: LibrarySortKey) -> &'static str {
     match key {
-        LibrarySortKey::Date => regular::CALENDAR_BLANK,
-        LibrarySortKey::Name => regular::TEXT_AA,
-        LibrarySortKey::Size => regular::FILE,
-        LibrarySortKey::Rating => regular::STAR,
-        LibrarySortKey::Flag => regular::FLAG,
-        LibrarySortKey::Edits => regular::SLIDERS_HORIZONTAL,
+        LibrarySortKey::Date => bold::CALENDAR_BLANK,
+        LibrarySortKey::Name => bold::TEXT_AA,
+        LibrarySortKey::Size => bold::FILE,
+        LibrarySortKey::Rating => bold::STAR,
+        LibrarySortKey::Flag => bold::FLAG,
+        LibrarySortKey::Edits => bold::SLIDERS_HORIZONTAL,
     }
 }
 
@@ -131,8 +131,8 @@ fn sort_filter_menu(
 ) {
     moduwu_design::menu_title_with_close(ui, tr("Sort & filter"));
     let sort_icon = match sort.direction {
-        LibrarySortDirection::Ascending => regular::SORT_ASCENDING,
-        LibrarySortDirection::Descending => regular::SORT_DESCENDING,
+        LibrarySortDirection::Ascending => bold::SORT_ASCENDING,
+        LibrarySortDirection::Descending => bold::SORT_DESCENDING,
     };
     let sort_item = MenuItem::new(tr("Sort by"))
         .icon(sort_icon)
@@ -174,27 +174,27 @@ fn sort_filter_menu(
         ));
 
     ui.separator();
-    let rating_item = MenuItem::new(tr("Rating")).icon(regular::STAR).value(
+    let rating_item = MenuItem::new(tr("Rating")).icon(bold::STAR).value(
         filter
             .rating_summary()
             .unwrap_or_else(|| tr("All").to_owned()),
     );
     moduwu_design::submenu(ui, rating_item, |ui| rating_filter_menu(ui, sort, filter));
-    let flag_item = MenuItem::new(tr("Flag")).icon(regular::FLAG).value(
+    let flag_item = MenuItem::new(tr("Flag")).icon(bold::FLAG).value(
         filter
             .flag_summary()
             .unwrap_or_else(|| tr("All").to_owned()),
     );
     moduwu_design::submenu(ui, flag_item, |ui| flag_filter_menu(ui, sort, filter));
     let edit_item = MenuItem::new(tr("Edits"))
-        .icon(regular::SLIDERS_HORIZONTAL)
+        .icon(bold::SLIDERS_HORIZONTAL)
         .value(
             filter
                 .edit_summary()
                 .unwrap_or_else(|| tr("All").to_owned()),
         );
     moduwu_design::submenu(ui, edit_item, |ui| edit_filter_menu(ui, filter));
-    let clear_item = MenuItem::new(tr("Clear filters")).icon(regular::ARROW_COUNTER_CLOCKWISE);
+    let clear_item = MenuItem::new(tr("Clear filters")).icon(bold::ARROW_COUNTER_CLOCKWISE);
     if ui.add_enabled(filter.active(), clear_item).clicked() {
         *filter = LibraryPhotoFilter::default();
     }
@@ -259,10 +259,9 @@ fn view_choice<T: PartialEq + Copy>(
 
 /// The header's View menu, where it has room for one.
 pub(super) fn view_popup(ui: &mut Ui, view: &mut LibraryView, width: f32) {
-    let label = format!("{} {}", tr("View"), regular::CARET_DOWN);
-    let response = moduwu_design::toolbar_button(ui, label, width);
+    let response = moduwu_design::dropdown_button(ui, tr("Size"), width);
     moduwu_design::dropdown_menu(&response, |ui| {
-        moduwu_design::menu_title_with_close(ui, tr("View"));
+        moduwu_design::menu_title_with_close(ui, tr("Size"));
         view_menu_items(ui, view);
     });
 }
@@ -333,33 +332,48 @@ fn edit_filter_menu(ui: &mut Ui, filter: &mut LibraryPhotoFilter) {
     }
 }
 
+/// How Sort & filter shows in the header.
+pub(super) enum SortFilterButton<'a> {
+    /// A dropdown this wide.
+    Dropdown(f32),
+    /// An icon button as tall as the filename search beside it, selected
+    /// while a filter is active, for a narrow library whose menu also holds
+    /// the View options.
+    Icon(&'a mut LibraryView),
+}
+
 pub(super) fn sort_filter_popup(
     ui: &mut Ui,
     sort: &mut LibrarySortOrder,
     filter: &mut LibraryPhotoFilter,
     stack_raw_companions: &mut bool,
-    compact_view: Option<&mut LibraryView>,
-    width: f32,
+    button: SortFilterButton<'_>,
 ) {
-    let compact = compact_view.is_some();
-    let label: egui::WidgetText = if compact {
-        egui::RichText::new(format!(
-            "{}{}",
-            regular::SLIDERS_HORIZONTAL,
-            if filter.active() { " •" } else { "" }
-        ))
-        .size(moduwu_design::CONTROL_HEIGHT * 0.55)
-        .into()
-    } else {
-        format!(
-            "{}{} {}",
-            tr("Sort & filter"),
-            if filter.active() { " •" } else { "" },
-            regular::CARET_DOWN
-        )
-        .into()
+    let (response, compact_view) = match button {
+        SortFilterButton::Icon(view) => {
+            let kind = if filter.active() {
+                moduwu_design::ButtonKind::Selected
+            } else {
+                moduwu_design::ButtonKind::Secondary
+            };
+            let response = moduwu_design::large_icon_button(
+                ui,
+                kind,
+                moduwu_design::Icon::Sliders,
+                tr("Sort & filter"),
+            );
+            (response, Some(view))
+        }
+        SortFilterButton::Dropdown(width) => {
+            let label = if filter.active() {
+                format!("{} •", tr("Sort & filter"))
+            } else {
+                tr("Sort & filter").to_owned()
+            };
+            (moduwu_design::dropdown_button(ui, label, width), None)
+        }
     };
-    let response = moduwu_design::toolbar_button(ui, label, width).on_hover_text(format!(
+    let response = response.on_hover_text(format!(
         "{}{}",
         sort.label(),
         if filter.active() {

@@ -17,7 +17,6 @@ struct SwitchState {
 
 #[derive(Clone, Default)]
 pub(crate) struct PreviewVisibility {
-    scope: Option<usize>,
     force_mask_overlay: bool,
     pending: bool,
     rebuild_required: bool,
@@ -45,16 +44,6 @@ impl PreviewVisibility {
         let mut state = Self::read(ctx);
         state.masks = None;
         state.write(ctx);
-    }
-    /// The mask whose cards the sidebar draws, which their footer actions
-    /// on portrait screens belong to; `None` for the photo-wide cards.
-    pub(crate) fn set_mask_scope(ctx: &egui::Context, scope: Option<usize>) {
-        let mut state = Self::read(ctx);
-        state.scope = scope;
-        state.write(ctx);
-    }
-    pub(crate) fn current_scope(ctx: &egui::Context) -> Option<usize> {
-        Self::read(ctx).scope
     }
     pub(crate) fn mask_overlay_forced(ctx: &egui::Context) -> bool {
         Self::read(ctx).force_mask_overlay

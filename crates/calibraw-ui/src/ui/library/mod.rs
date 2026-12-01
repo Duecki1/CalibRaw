@@ -44,7 +44,8 @@ mod view;
 use hover::thumbnail_hover_overlay;
 pub(crate) use review::{
     current_document_id, current_photo_asset, paint_review_badge, show_current_photo_review,
-    show_review_feedback, take_review_key, ReviewChange, ReviewFeedback,
+    show_current_photo_review_row, show_review_feedback, take_review_key, ReviewChange,
+    ReviewFeedback,
 };
 pub(crate) use state::ReviewSave;
 
@@ -69,7 +70,10 @@ use storage::*;
 use thumbnails::*;
 
 pub(crate) use actions::photo_actions_menu;
-pub(crate) use actions::{apply_library_action, show_library_action_overlays};
+pub(crate) use actions::{
+    apply_library_action, show_current_photo_adjustment_actions, show_library_action_overlays,
+};
+pub(crate) use adjustments::show_develop_adjustment_feedback;
 pub(crate) use companions::{
     corner_inset_beside, paint_edit_badge, paint_format_badge, rendered_format_label, EditBadge,
 };
@@ -1021,6 +1025,7 @@ pub(crate) struct LibraryState {
     scanning: bool,
     catalog_ready: bool,
     status: String,
+    develop_adjustment_feedback: Option<(String, f64)>,
     usage_clock: u64,
     /// The manual worker limit; see `automatic_thumbnail_workers`.
     thumbnail_workers: usize,

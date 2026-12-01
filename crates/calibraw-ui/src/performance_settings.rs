@@ -41,10 +41,32 @@ const DEVELOP_CARD_ORDER_BEFORE_V7: [crate::app::DevelopCard; 11] = [
 ];
 const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MaskListPlacement {
+    #[default]
+    Floating,
+    Docked,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MaskOverlayTint {
+    #[default]
+    Auto,
+    Red,
+    Green,
+    Blue,
+    Yellow,
+    White,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct PerformanceSettings {
     pub develop_histogram_open: bool,
+    pub mask_list_placement: MaskListPlacement,
+    pub mask_overlay_tint: MaskOverlayTint,
     /// Draw the histogram over the preview.
     pub develop_histogram_overlay: bool,
     /// Draw the tone curve over the preview in the portrait layout.
@@ -73,8 +95,14 @@ pub(crate) struct PerformanceSettings {
     /// Follow control drags with a half-size preview where the GPU cannot keep
     /// up with the sharp one. Defaults on where memory is constrained.
     pub interactive_preview_fallback: bool,
+    /// Show the frame rate and frame time in a strip along the bottom edge.
+    pub show_performance_stats: bool,
     pub image_relative_brush_size: bool,
     pub show_develop_navigation_labels: bool,
+    /// The stop the Portrait tool sheet opens at. Missing in files written
+    /// before it existed, which therefore open at the half stop as they did.
+    #[serde(deserialize_with = "lenient")]
+    pub develop_sheet_stop: crate::ui::develop_viewport::SheetStop,
     /// Opening a sidebar card closes the other open ones, except Mask Properties.
     /// Missing in files written before it existed, which therefore turn it on.
     pub close_other_cards: bool,
@@ -119,6 +147,10 @@ pub(crate) struct PerformanceSettings {
     #[serde(deserialize_with = "lenient")]
     pub ui_density: crate::appearance::UiDensity,
     pub preview_backdrop: crate::appearance::PreviewBackdrop,
+    /// Missing in files written before it existed, which therefore keep
+    /// 100 %; a value the platform does not offer moves to its nearest step.
+    #[serde(deserialize_with = "lenient")]
+    pub ui_scale: crate::appearance::UiScale,
     /// Missing in files written before it existed, which therefore follow the
     /// system; a first open starts in English and asks for another language in
     /// setup.
@@ -405,9 +437,18 @@ mod export_color_space_serde {
 
 impl Default for PerformanceSettings {
     fn default() -> Self {
+        Self::default_for(PlatformCaps::CURRENT)
+    }
+}
+
+impl PerformanceSettings {
+    /// The settings a first launch starts with on a device with `caps`.
+    pub(crate) fn default_for(caps: PlatformCaps) -> Self {
         Self {
-            develop_histogram_open: PlatformCaps::CURRENT.is_desktop(),
-            develop_histogram_overlay: PlatformCaps::CURRENT.is_mobile(),
+            develop_histogram_open: caps.is_desktop(),
+            mask_list_placement: MaskListPlacement::default(),
+            mask_overlay_tint: MaskOverlayTint::default(),
+            develop_histogram_overlay: caps.is_mobile(),
             tone_curve_overlay_vertical: true,
             tone_curve_overlay_sidebar: false,
             app_usage_ms: 0,
@@ -422,9 +463,11 @@ impl Default for PerformanceSettings {
             library_stack_raw_companions: true,
             preview_quality: crate::app::PreviewQuality::default(),
             preview_full_resolution: false,
-            interactive_preview_fallback: PlatformCaps::CURRENT.constrained_memory(),
+            interactive_preview_fallback: caps.constrained_memory(),
+            show_performance_stats: false,
             image_relative_brush_size: false,
             show_develop_navigation_labels: true,
+            develop_sheet_stop: crate::ui::develop_viewport::SheetStop::Half,
             close_other_cards: true,
             develop_card_order: crate::app::DevelopCardOrder::default(),
             keyboard_shortcuts: crate::app::Shortcuts::default(),
@@ -446,6 +489,7 @@ impl Default for PerformanceSettings {
             ui_design: crate::appearance::UiDesign::default(),
             ui_density: crate::appearance::UiDensity::default(),
             preview_backdrop: crate::appearance::PreviewBackdrop::default(),
+            ui_scale: crate::appearance::UiScale::DEFAULT,
             // A first open shows English; `System` is only the decode default for
             // files written before the language setting existed, whose users had
             // no choice to make.
@@ -475,7 +519,7 @@ impl Default for PerformanceSettings {
             camera_profile_folder_label: None,
             // Folder storage finds profiles in the standard folders;
             // a media library imports them instead.
-            camera_profile_auto_detect: PlatformCaps::CURRENT.has_folders(),
+            camera_profile_auto_detect: caps.has_folders(),
             last_camera_profile: None,
             automatic_lens_correction: true,
             automatic_lens_geometry: true,
@@ -577,6 +621,7 @@ impl PerformanceSettings {
             self.scene_depth_quality =
                 calibraw_ai::models::scene_geometry::SceneDepthQuality::default();
         }
+        self.ui_scale = self.ui_scale.nearest(PlatformCaps::CURRENT);
         self.raw_cache_files = self
             .raw_cache_files
             .min(crate::app::maximum_raw_cache_limit());

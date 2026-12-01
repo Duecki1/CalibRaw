@@ -59,24 +59,12 @@ impl CalibRawApp {
         }
     }
 
-    pub(crate) fn reset_android_library_adjustments(
-        &mut self,
-        raw_uri: &str,
-        display_name: &str,
-    ) -> Result<(), String> {
-        let was_current =
-            self.detach_current_android_document_for_library_action(raw_uri, display_name);
-        let editing_time_ms = was_current.then(|| self.raw_editing_time_ms());
-        let result = self.platform.reset_adjustments(
-            raw_uri,
-            display_name,
-            editing_time_ms,
-            self.camera_match_enabled(),
-        );
-        if was_current && result.is_ok() {
-            self.reload_android_library_document_after_reset(raw_uri, display_name);
+    pub(crate) fn detach_for_adjustment_reset(&mut self) {
+        if self.caps().has_folders() {
+            self.detach_current_sidecar_target_for_library_action();
+        } else {
+            self.begin_sidecar_open();
         }
-        result
     }
 
     pub(crate) fn rename_android_library_item(

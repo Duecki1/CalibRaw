@@ -1,6 +1,6 @@
 //! The Develop card that chooses the photo's LUT and its amount.
 
-use super::adjustment_cards::CardAction;
+use super::adjustment_cards::{CardAction, CardState};
 use super::*;
 use crate::app::LOOK_LUT_CARD_TITLE;
 use crate::i18n::{tr, tr_fmt};
@@ -58,8 +58,9 @@ impl Sidebar {
             hovered: None,
         };
         let foldable = view.layout == ScreenLayout::Horizontal;
-        let on = view.on;
-        let card = Self::adjustment_card(ui, LOOK_LUT_CARD_TITLE, false, foldable, on, |ui| {
+        // Reset chooses no LUT.
+        let state = CardState::new(view.on, view.look.is_some());
+        let card = Self::adjustment_card(ui, LOOK_LUT_CARD_TITLE, false, foldable, state, |ui| {
             let query = Self::show_look_lut_search(ui, view.entries.len());
             let items = look_lut_items(view, &query);
             let list_id = "develop-look-lut-list";
@@ -115,10 +116,13 @@ impl Sidebar {
         let id = ui.id().with("develop-look-lut-search");
         let mut query = ui.data_mut(|data| data.get_temp::<String>(id).unwrap_or_default());
         ui.add_sized(
-            [ui.available_width(), moduwu_design::CONTROL_HEIGHT],
+            [
+                ui.available_width(),
+                moduwu_design::Metrics::of(ui.ctx()).control_height,
+            ],
             moduwu_design::singleline_text_edit(&mut query).hint_text(tr_fmt(
                 "{icon} Search LUTs…",
-                &[("icon", &egui_phosphor::regular::MAGNIFYING_GLASS)],
+                &[("icon", &egui_phosphor::bold::MAGNIFYING_GLASS)],
             )),
         );
         let lowercase = query.trim().to_lowercase();

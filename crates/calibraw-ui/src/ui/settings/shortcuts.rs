@@ -192,24 +192,27 @@ impl Settings {
         });
 
         moduwu_design::section_separator(ui);
-        egui::CollapsingHeader::new(tr("Mouse and other controls"))
-            .id_salt("settings-fixed-controls")
-            .default_open(false)
-            .show(ui, |ui| {
+        moduwu_design::disclosure(
+            ui,
+            "settings-fixed-controls",
+            tr("Mouse and other controls"),
+            false,
+            |ui| {
                 for group in fixed_groups() {
                     Self::fixed_group(ui, &group);
                 }
-            });
+            },
+        );
     }
 
     /// Takes the key press the recording shortcut waits for. Call it before
     /// any control of the page is drawn, so none sees the press. Escape
-    /// cancels, and so does folding the Keyboard shortcuts section.
-    pub(super) fn take_recorded_key(ui: &mut Ui, app: &mut CalibRawApp) {
+    /// cancels, as does leaving the shortcut editor.
+    pub(super) fn take_recorded_key(ui: &mut Ui, app: &mut CalibRawApp, keyboard_visible: bool) {
         let Some(recording) = app.ui.shortcut_recording else {
             return;
         };
-        if app.ui.settings_section != Some(crate::app::SettingsSection::KeyboardShortcuts) {
+        if !keyboard_visible {
             app.cancel_shortcut_recording();
             return;
         }
@@ -236,10 +239,8 @@ impl Settings {
         // Right to left: reset sits at the row's end, the keys before it.
         moduwu_design::property_row(ui, action.label(), |ui| {
             ui.add_enabled_ui(changed, |ui| {
-                if moduwu_design::ghost_icon_button(
+                if moduwu_design::reset_button(
                     ui,
-                    egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
-                    size,
                     &tr_fmt("Reset {name} to its default", &[("name", &action.label())]),
                 )
                 .clicked()
@@ -256,7 +257,7 @@ impl Settings {
             } else if bindings.len() < MAX_BINDINGS
                 && moduwu_design::ghost_icon_button(
                     ui,
-                    egui_phosphor::regular::PLUS,
+                    egui_phosphor::bold::PLUS,
                     size,
                     &tr_fmt("Add a shortcut for {name}", &[("name", &action.label())]),
                 )
@@ -276,7 +277,7 @@ impl Settings {
                 if replacing {
                     if moduwu_design::ghost_icon_button(
                         ui,
-                        egui_phosphor::regular::TRASH,
+                        egui_phosphor::bold::TRASH,
                         size,
                         &tr_fmt("Remove {shortcut}", &[("shortcut", &binding.label())]),
                     )

@@ -37,9 +37,10 @@ pub(super) fn show_export_override_controls(
                 FIELD_WIDTH,
                 tr("Applied on top of each photo's edit without changing it. Camera profile, lens correction and AI masks are left out."),
                 |ui| {
-                    ui.selectable_value(&mut choice.preset, None, tr("None"));
+                    moduwu_design::combo_value(ui, &mut choice.preset, None, tr("None"));
                     for stored in presets {
-                        ui.selectable_value(
+                        moduwu_design::combo_value(
+                            ui,
                             &mut choice.preset,
                             Some(stored.path.clone()),
                             preset_label(stored),
@@ -61,9 +62,14 @@ pub(super) fn show_export_override_controls(
                 FIELD_WIDTH,
                 tr("Replaces each photo's LUT without changing its edit."),
                 |ui| {
-                    ui.selectable_value(&mut choice.look_lut, None, tr("None"));
+                    moduwu_design::combo_value(ui, &mut choice.look_lut, None, tr("None"));
                     for entry in luts {
-                        ui.selectable_value(&mut choice.look_lut, Some(entry.id), &entry.name);
+                        moduwu_design::combo_value(
+                            ui,
+                            &mut choice.look_lut,
+                            Some(entry.id),
+                            &entry.name,
+                        );
                     }
                 },
             );

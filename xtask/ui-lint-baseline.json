@@ -1,10 +1,16 @@
 {
   "approved": [
     {
-      "rule": "combo-box",
-      "function": "component_header",
-      "code": "egui::ComboBox::from_id_salt(\"vertical-mask-combine\")",
-      "reason": "Inline selector in a wrapping header row that sizes to egui's default combo width; moduwu_design::combo_box requires an explicit width and truncates, which would change the compact mask strip layout."
+      "rule": "panel-section",
+      "function": "show_adjustment_selection",
+      "code": "moduwu_design::content_card(ui, |ui| {",
+      "reason": "Inside the Copy adjustments and Create preset dialogs: the card groups the dialog's adjustment checkboxes, and dialogs keep cards."
+    },
+    {
+      "rule": "panel-section",
+      "function": "show_additional_selection",
+      "code": "moduwu_design::content_card(ui, |ui| {",
+      "reason": "Inside the Copy adjustments and Create preset dialogs: the card groups the dialog's other checkboxes, and dialogs keep cards."
     }
   ]
 }

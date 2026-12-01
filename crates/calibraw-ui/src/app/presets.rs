@@ -5,8 +5,10 @@ use crate::presets::{Preset, PresetError, StoredPreset};
 
 mod amount;
 mod preview;
+mod thumbnails;
 use amount::AppliedPreset;
 use preview::PresetHoverPreview;
+use thumbnails::PresetThumbnails;
 
 /// The folder that stores presets, next to the app settings file.
 pub(crate) fn preset_folder_for_settings(settings_path: &Path) -> Option<PathBuf> {
@@ -27,8 +29,14 @@ pub(crate) struct PresetState {
     pub(crate) group_dialog: Option<GroupDialog>,
     pub(crate) pending_group_delete: Option<String>,
     pub(crate) hover: PresetHoverPreview,
+    /// The group's name and its position, for selection after a removal.
+    pub(crate) panel_group: Option<(String, usize)>,
+    /// The last preset successfully applied to this open document.
+    panel_preset: Option<(PathBuf, u64)>,
     /// The preset applied last, whose amount may still change.
     applied: Option<AppliedPreset>,
+    /// Thumbnails of the open photo in each preset's look.
+    thumbnails: PresetThumbnails,
 }
 
 impl PresetState {
@@ -105,6 +113,24 @@ impl PresetState {
                 && Some(stored.path.as_path()) != except
                 && stored.preset.is_named(name, group)
         })
+    }
+
+    /// The thumbnail of the preset at `path` and its size in pixels, once
+    /// it has rendered.
+    pub(crate) fn thumbnail(&self, path: &Path) -> Option<(egui::TextureId, egui::Vec2)> {
+        self.thumbnails
+            .texture(path)
+            .map(|texture| (texture.id(), texture.size_vec2()))
+    }
+
+    /// Whether preset thumbnails are rendering.
+    pub(crate) fn thumbnails_rendering(&self) -> bool {
+        self.thumbnails.rendering()
+    }
+
+    /// Asks for the thumbnails of the presets the panel shows.
+    pub(crate) fn request_thumbnails(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.thumbnails.request(paths);
     }
 
     pub(crate) fn dialog_open(&self) -> bool {
@@ -337,6 +363,16 @@ impl CalibRawApp {
                 return;
             }
         };
+        match &dialog.mode {
+            GroupDialogMode::Create => self.presets.panel_group = Some((name.clone(), 0)),
+            GroupDialogMode::Rename { group } => {
+                if let Some((selected, _)) = &mut self.presets.panel_group {
+                    if group.to_lowercase() == selected.to_lowercase() {
+                        selected.clone_from(&name);
+                    }
+                }
+            }
+        }
         if let Some(editor) = self.presets.editor.as_mut() {
             let follows = match &dialog.mode {
                 GroupDialogMode::Create => true,
@@ -439,6 +475,18 @@ impl CalibRawApp {
         }
     }
 
+    pub(super) fn clear_preset_row_selection(&mut self) {
+        self.presets.panel_preset = None;
+    }
+
+    pub(crate) fn selected_preset_path(&self) -> Option<&Path> {
+        self.presets
+            .panel_preset
+            .as_ref()
+            .filter(|(_, generation)| *generation == self.persistence.document_generation)
+            .map(|(path, _)| path.as_path())
+    }
+
     /// Applies a preset to the open photo as one undoable edit.
     pub(crate) fn apply_preset_to_current(&mut self, path: &Path, frame: &eframe::Frame) {
         let Some(preset) = self.presets.get(path).cloned() else {
@@ -457,6 +505,10 @@ impl CalibRawApp {
                 frame,
             )
         });
+        if result.is_ok() {
+            self.presets.panel_preset =
+                Some((path.to_owned(), self.persistence.document_generation));
+        }
         self.ui.notice = Some(match result {
             Ok(_) => tr_fmt("Applied preset “{name}”.", &[("name", &preset.name())]),
             Err(error) => error,

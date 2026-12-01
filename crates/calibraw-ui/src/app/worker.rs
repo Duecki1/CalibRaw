@@ -20,6 +20,51 @@ where
     receiver
 }
 
+/// A preview tool's device resources. First use may spend seconds inside
+/// the driver compiler, during which Android still needs to deliver Pause.
+#[derive(Default)]
+pub(super) enum PreviewToolGpu<T> {
+    #[default]
+    Unused,
+    Compiling(mpsc::Receiver<T>),
+    Ready(T),
+    Failed,
+}
+
+impl<T: Send + 'static> PreviewToolGpu<T> {
+    pub(super) fn ready(&mut self) -> Option<&mut T> {
+        if let Self::Ready(tool) = self {
+            Some(tool)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        ctx: &egui::Context,
+        device: &eframe::wgpu::Device,
+        build: fn(&eframe::wgpu::Device) -> T,
+    ) -> Option<&mut T> {
+        match self {
+            Self::Unused => {
+                let device = device.clone();
+                *self = Self::Compiling(spawn_ui_worker(ctx, move || build(&device)));
+            }
+            Self::Compiling(receiver) => match receiver.try_recv() {
+                Ok(tool) => *self = Self::Ready(tool),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    log::error!("Preview tool GPU setup stopped unexpectedly");
+                    *self = Self::Failed;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            },
+            Self::Ready(_) | Self::Failed => {}
+        }
+        self.ready()
+    }
+}
+
 pub(crate) fn drain_worker_events<T>(
     receiver: Option<&mpsc::Receiver<T>>,
     is_terminal: impl Fn(&T) -> bool,

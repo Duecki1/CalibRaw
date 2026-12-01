@@ -7,7 +7,7 @@ impl CalibRawApp {
             return;
         }
         self.preferences.ui_design = design;
-        crate::ui::theme::apply(&self.egui_ctx, design, self.preferences.ui_density);
+        self.apply_theme();
         if let Err(error) = self.platform.set_light_system_bars(!design.is_dark()) {
             log::warn!("{error}");
         }
@@ -19,8 +19,58 @@ impl CalibRawApp {
             return;
         }
         self.preferences.ui_density = density;
-        crate::ui::theme::apply(&self.egui_ctx, self.preferences.ui_design, density);
+        self.apply_theme();
         self.persist_performance_settings();
+    }
+
+    /// Installs the theme for the design and density with the metrics of
+    /// the current shell.
+    pub(crate) fn apply_theme(&mut self) {
+        self.ui.shell = crate::ui::layout::Shell::current(self.caps(), &self.egui_ctx);
+        crate::ui::theme::apply(
+            &self.egui_ctx,
+            self.preferences.ui_design,
+            self.preferences.ui_density,
+            self.caps(),
+            self.ui.shell,
+        );
+    }
+
+    /// Follows a change of shell, as when a tablet enters split screen or a
+    /// foldable opens, before the frame lays anything out.
+    pub(crate) fn sync_shell(&mut self) {
+        if crate::ui::layout::Shell::current(self.caps(), &self.egui_ctx) != self.ui.shell {
+            self.apply_theme();
+        }
+    }
+
+    /// The shell of the frame being drawn.
+    pub(crate) fn shell(&self) -> crate::ui::layout::Shell {
+        self.ui.shell
+    }
+
+    pub(crate) fn set_ui_scale(&mut self, scale: crate::appearance::UiScale) {
+        if self.preferences.ui_scale == scale {
+            return;
+        }
+        self.preferences.ui_scale = scale;
+        crate::ui::theme::apply_scale(&self.egui_ctx, scale);
+        self.persist_performance_settings();
+    }
+
+    /// Remembers the stop the Portrait tool sheet opens at.
+    pub(crate) fn set_develop_sheet_stop(&mut self, stop: crate::ui::develop_viewport::SheetStop) {
+        if self.preferences.develop_sheet_stop == stop {
+            return;
+        }
+        self.preferences.develop_sheet_stop = stop;
+        self.persist_performance_settings();
+    }
+
+    /// Whether this device can show the docked Develop arrangement in some
+    /// orientation: desktops and tablets, not phones.
+    pub(crate) fn can_dock(&self) -> bool {
+        crate::ui::layout::DevelopArrangement::can_dock(self.caps(), &self.egui_ctx)
     }
 
     pub(crate) fn set_preview_backdrop(&mut self, backdrop: crate::appearance::PreviewBackdrop) {
@@ -53,7 +103,9 @@ impl CalibRawApp {
         if let Err(error) = crate::i18n::set_active(language.resolve()) {
             self.report_error(ErrorKind::Settings, error.to_string());
         }
+        // Installing the fonts also installs a placeholder theme.
         crate::ui::theme::install(&self.egui_ctx);
+        self.apply_theme();
         self.persist_performance_settings();
         self.egui_ctx.request_repaint();
     }
@@ -513,9 +565,31 @@ impl CalibRawApp {
         }
     }
 
+    pub(crate) fn set_mask_list_placement(
+        &mut self,
+        placement: crate::performance_settings::MaskListPlacement,
+    ) {
+        if self.preferences.mask_list_placement != placement {
+            self.preferences.mask_list_placement = placement;
+            self.persist_performance_settings();
+        }
+    }
+
+    pub(crate) fn set_mask_overlay_tint(
+        &mut self,
+        tint: crate::performance_settings::MaskOverlayTint,
+    ) {
+        if self.preferences.mask_overlay_tint != tint {
+            self.preferences.mask_overlay_tint = tint;
+            self.persist_performance_settings();
+        }
+    }
+
     pub(crate) fn persist_performance_settings(&self) -> bool {
         let settings = crate::performance_settings::PerformanceSettings {
             develop_histogram_open: self.develop_ui.histogram_open,
+            mask_list_placement: self.preferences.mask_list_placement,
+            mask_overlay_tint: self.preferences.mask_overlay_tint,
             develop_histogram_overlay: self.develop_ui.histogram_overlay,
             tone_curve_overlay_vertical: self.develop_ui.tone_curve_overlay.vertical,
             tone_curve_overlay_sidebar: self.develop_ui.tone_curve_overlay.sidebar,
@@ -531,6 +605,7 @@ impl CalibRawApp {
             preview_quality: self.preview.quality,
             preview_full_resolution: self.preview.full_resolution.enabled(),
             interactive_preview_fallback: self.preferences.interactive_preview_fallback,
+            show_performance_stats: self.preferences.show_performance_stats,
             image_relative_brush_size: self.preferences.image_relative_brush_size,
             show_develop_navigation_labels: self.preferences.show_develop_navigation_labels,
             close_other_cards: self.preferences.close_other_cards,
@@ -551,6 +626,8 @@ impl CalibRawApp {
             ui_design: self.preferences.ui_design,
             ui_density: self.preferences.ui_density,
             preview_backdrop: self.preferences.preview_backdrop,
+            ui_scale: self.preferences.ui_scale,
+            develop_sheet_stop: self.preferences.develop_sheet_stop,
             language: self.preferences.language,
             onboarding_completed: self.preferences.onboarding_completed,
             subject_mask_quality_chosen: self.preferences.subject_mask_quality_chosen,

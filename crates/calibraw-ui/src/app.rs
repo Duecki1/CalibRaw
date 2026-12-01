@@ -32,7 +32,6 @@ use calibraw_ai::models::remove::{
     spawn_remove, spawn_retouch, RemoveEvent, RemoveRequest, RetouchRequest,
 };
 use eframe::{egui, wgpu};
-use moduwu_design::slider_scroll_locked;
 use moduwu_design::ScreenLayout;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -112,9 +111,8 @@ pub struct CalibRawApp {
     pub(crate) luts: LutState,
     pub(crate) ui: UiState,
     discord_presence: DiscordPresence,
-    /// The desktop toolbar's brand mark; `None` where there is no toolbar brand.
-    pub(crate) toolbar_brand_texture: Option<egui::TextureHandle>,
     egui_ctx: egui::Context,
+    adjustment_job: Option<library_adjustments::AdjustmentJob>,
     foreground_operation: Option<ForegroundOperation>,
     pub(crate) android: AndroidState,
     pub(crate) platform: Arc<dyn Platform>,
@@ -183,14 +181,41 @@ impl CalibRawApp {
         self.develop.loaded_raw.is_some() && self.ui.active_tab == AppTab::Develop
     }
 
+    /// Opens Settings, or returns from it to the tab it was opened from.
+    pub(crate) fn toggle_settings(&mut self) {
+        if self.ui.active_tab == AppTab::Settings {
+            self.activate_tab(self.ui.tab_before_settings);
+        } else {
+            self.activate_tab(AppTab::Settings);
+        }
+    }
+
+    /// A category list is a separate screen on phones and narrow windows.
+    pub(crate) fn back_from_settings(&mut self, separate_categories: bool) {
+        if self.luts.pending_remove.take().is_some()
+            || self.luts.rename.take().is_some()
+            || self.ui.settings_dialog.take().is_some()
+        {
+            return;
+        }
+        if !self.ui.settings_search.trim().is_empty() {
+            self.ui.settings_search.clear();
+            return;
+        }
+        if separate_categories && self.ui.settings_page.take().is_some() {
+            self.ui.shortcut_recording = None;
+            return;
+        }
+        self.toggle_settings();
+    }
+
     pub(crate) fn activate_tab(&mut self, tab: AppTab) {
         if self.ui.active_tab == tab {
             return;
         }
         if self.ui.active_tab == AppTab::Develop && tab != AppTab::Develop {
             self.pause_raw_edit_timer();
-            self.set_original_preview_requested(false);
-            self.clear_android_original_hold();
+            self.hide_original_preview();
             self.platform.release_free_memory();
         }
         if self.ui.active_tab == AppTab::Settings {
@@ -199,11 +224,19 @@ impl CalibRawApp {
         }
         if self.ui.active_tab == AppTab::Library && tab != AppTab::Library {
             self.library.prepare_for_develop();
-            if self.caps().is_mobile() {
+            // A phone's Folders page closes with the Library; the desktop
+            // shell's column stays.
+            if self.shell() == crate::ui::layout::Shell::Phone {
                 self.library.set_folder_sidebar_open(false);
             }
         }
         if tab == AppTab::Settings {
+            self.ui.tab_before_settings = self.ui.active_tab;
+            self.ui.settings_search.clear();
+            // A phone's Settings opens on its list of pages.
+            if self.shell() == crate::ui::layout::Shell::Phone {
+                self.ui.settings_page = None;
+            }
             self.ui.thumbnail_cache_size = None;
             self.ui.thumbnail_cache_size_receiver = None;
         }
@@ -219,7 +252,15 @@ impl CalibRawApp {
     pub(crate) fn handles_back_navigation(&self) -> bool {
         self.ui.active_tab != AppTab::Library
             || self.library.is_selecting()
-            || self.library.folder_sidebar_open()
+            || self.folders_page_open()
+            || self.library.transient_dialog_open()
+            || self.adjusting_photos()
+    }
+
+    /// Whether a phone's Folders page covers the library, which Back
+    /// closes. The desktop shell's Folders column is no page to go back from.
+    pub(crate) fn folders_page_open(&self) -> bool {
+        self.shell() == crate::ui::layout::Shell::Phone && self.library.folder_sidebar_open()
     }
 
     fn clear_android_original_hold(&mut self) {
@@ -366,5 +407,6 @@ use lifecycle::{
 };
 pub(crate) use lifecycle::{CameraProfileChoice, ProfileReload};
 use sidecar_persistence::sidecar_interaction_active;
+pub(crate) use sidecar_persistence::SaveStatus;
 
 pub(crate) mod preview_visibility;

@@ -26,88 +26,108 @@ impl CardActionLayout {
 }
 
 #[derive(Clone, Copy)]
-struct VerticalCardActions {
-    /// The card's key ([`card_title_text`]).
-    title: &'static str,
-    /// The translated name its actions are labelled with.
-    name: &'static str,
-    kind: VerticalCardKind,
-    scope: Option<usize>,
-}
-
-#[derive(Clone, Copy)]
-enum VerticalCardKind {
-    Adjustment {
-        on: bool,
-        /// Has its own reset; a sub-mask's is its group's.
-        reset: bool,
-        show_mask_overlay_toggle: bool,
-    },
-    Effect {
-        enabled: bool,
-        /// Has a reset; a legacy effect's card has none.
-        reset: bool,
-    },
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum EffectCardAction {
-    #[default]
-    None,
-    Reset,
-    Toggle,
-    Remove,
-}
-
-#[derive(Clone, Copy)]
 struct CardHeaderControls {
-    /// The card's switch.
-    on: bool,
-    show_mask_overlay_toggle: bool,
+    /// The card's switch and edits.
+    state: CardState,
     /// Takes part in closing other cards when one opens ([`single_open_cards`]).
     single_open: bool,
-    /// Puts its reset in the shared footer on portrait screens, where cards
-    /// have no header; its switch goes there in any case. A card without it
-    /// relies on another card's reset.
-    footer_reset: bool,
 }
 
-impl CardAction {
-    /// Applies the action to the photo-wide card `card`; `reset` resets its
-    /// settings. Returns whether the edit changed.
-    pub(super) fn apply_to_card(
-        self,
-        exposure: &mut ExposureParams,
-        card: CardSwitch,
-        reset: impl FnOnce(&mut ExposureParams),
-    ) -> bool {
-        match self {
-            Self::None => false,
-            Self::Toggle => exposure.set_card_on(card, !exposure.card_on(card)),
-            Self::Reset => {
-                reset(exposure);
-                exposure.set_card_on(card, true);
-                true
-            }
+/// A section's switch and whether it has edits, which its header shows.
+#[derive(Clone, Copy)]
+pub(super) struct CardState {
+    pub(super) on: bool,
+    /// Whether the section's reset would change anything: its header shows a
+    /// dot and offers reset only then. `None` where the edits are not tracked,
+    /// so reset is always offered and no dot shows.
+    pub(super) edited: Option<bool>,
+}
+
+impl CardState {
+    pub(super) const fn new(on: bool, edited: bool) -> Self {
+        Self {
+            on,
+            edited: Some(edited),
         }
     }
 
-    pub(super) fn apply(self, exposure: &mut ExposureParams, group: AdjustmentGroup) -> bool {
-        self.apply_to_card(exposure, CardSwitch::of_group(group), |exposure| {
-            exposure.reset_group(group)
-        })
+    /// A section whose edits are not tracked.
+    pub(super) const fn untracked(on: bool) -> Self {
+        Self { on, edited: None }
     }
 
-    /// Resets `group` to the photo-specific starting values in `defaults`.
-    pub(super) fn apply_from(
-        self,
-        exposure: &mut ExposureParams,
-        defaults: &ExposureParams,
+    fn edited(self) -> bool {
+        self.edited.unwrap_or(false)
+    }
+
+    fn offers_reset(self) -> bool {
+        self.edited.unwrap_or(true)
+    }
+
+    /// Whether the header shows the switch: while the section is `open`,
+    /// and on a folded section only when switching it would change the
+    /// photo (it has edits, or is off), so untouched folded sections show
+    /// just their title.
+    fn shows_switch(self, open: bool) -> bool {
+        open || self.offers_reset() || !self.on
+    }
+}
+
+/// A photo-wide card: its switch and what its reset sets. One description
+/// gives both the header's state ([`Self::state`]) and the effect of its
+/// actions ([`Self::apply`]), so the two cannot disagree.
+pub(super) struct PhotoCard<Reset: Fn(&mut ExposureParams)> {
+    switch: CardSwitch,
+    reset: Reset,
+}
+
+impl PhotoCard<fn(&mut ExposureParams)> {
+    /// The card of `group`, reset to the defaults.
+    pub(super) fn group(group: AdjustmentGroup) -> PhotoCard<impl Fn(&mut ExposureParams)> {
+        PhotoCard::new(
+            CardSwitch::of_group(group),
+            move |exposure: &mut ExposureParams| exposure.reset_group(group),
+        )
+    }
+
+    /// The card of `group`, reset to the photo-specific starting values in
+    /// `defaults`.
+    pub(super) fn group_from(
         group: AdjustmentGroup,
-    ) -> bool {
-        self.apply_to_card(exposure, CardSwitch::of_group(group), |exposure| {
-            exposure.copy_group_from(defaults, group)
-        })
+        defaults: &ExposureParams,
+    ) -> PhotoCard<impl Fn(&mut ExposureParams) + '_> {
+        PhotoCard::new(
+            CardSwitch::of_group(group),
+            move |exposure: &mut ExposureParams| exposure.copy_group_from(defaults, group),
+        )
+    }
+}
+
+impl<Reset: Fn(&mut ExposureParams)> PhotoCard<Reset> {
+    /// The card switched by `switch` whose reset runs `reset`.
+    pub(super) fn new(switch: CardSwitch, reset: Reset) -> Self {
+        Self { switch, reset }
+    }
+
+    /// The card's switch, and whether its reset would change `exposure`.
+    pub(super) fn state(&self, exposure: &ExposureParams) -> CardState {
+        // `ExposureParams` is `Copy`; one probe per card and frame.
+        let mut probe = *exposure;
+        (self.reset)(&mut probe);
+        CardState::new(exposure.card_on(self.switch), probe != *exposure)
+    }
+
+    /// Applies `action` from the card's header. Returns whether the edit changed.
+    pub(super) fn apply(&self, action: CardAction, exposure: &mut ExposureParams) -> bool {
+        match action {
+            CardAction::None => false,
+            CardAction::Toggle => exposure.set_card_on(self.switch, !exposure.card_on(self.switch)),
+            CardAction::Reset => {
+                (self.reset)(exposure);
+                exposure.set_card_on(self.switch, true);
+                true
+            }
+        }
     }
 }
 
@@ -132,17 +152,17 @@ pub(super) fn reveal_adjustment_card(ctx: &egui::Context, title: &'static str) {
 pub(super) fn card_title_text(title: &'static str) -> &'static str {
     match title {
         "Light" => tr("Light"),
-        "Tone Curve" => tr("Tone Curve"),
+        "Tone Curve" => tr("Tone curve"),
         "Color" => tr("Color"),
-        "Color Grading" => tr("Color Grading"),
+        "Color Grading" => tr("Color grading"),
         "Detail" => tr("Detail"),
         "Effects" => tr("Effects"),
-        "Color Mixer" => tr("Color Mixer"),
+        "Color Mixer" => tr("Color mixer"),
         "Calibration" => tr("Calibration"),
         "Mask" => tr("Mask"),
-        "Sub-mask" => tr("Sub-mask"),
+        "Sub-mask" => tr("Component"),
         "Subject refinement" => tr("Subject refinement"),
-        "Lens Corrections" => tr("Lens Corrections"),
+        "Lens Corrections" => tr("Lens corrections"),
         "Film negative" => tr("Film negative"),
         "Camera match" => tr("Camera match"),
         "LUT" => tr("LUT"),
@@ -153,350 +173,139 @@ pub(super) fn card_title_text(title: &'static str) -> &'static str {
 /// A card's switch, showing `on`. Its title names it for assistive
 /// technology; on a header the title shows beside it. A click on the returned
 /// response asks to flip it.
+/// The header and body of a foldable sidebar section, shared by adjustment
+/// and effect cards: the disclosure chevron, then the row `header` draws given
+/// whether the section is open, returning whether that row was clicked
+/// outside its controls, which folds the section like the chevron. `reveal`
+/// opens it; with `single_open` it takes part, under that key, in closing the
+/// other sections when one opens ([`single_open_cards`]). Returns whether the
+/// section is open.
+pub(super) fn foldable_section(
+    ui: &mut Ui,
+    default_open: bool,
+    reveal: bool,
+    single_open: Option<egui::Id>,
+    header: impl FnOnce(&mut Ui, bool) -> bool,
+    body: impl FnOnce(&mut Ui),
+) -> bool {
+    let ctx = ui.ctx().clone();
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+        &ctx,
+        ui.make_persistent_id("expanded"),
+        default_open,
+    );
+    let was_open = state.is_open();
+    if reveal {
+        state.set_open(true);
+    }
+    let header_clicked = ui
+        .horizontal(|ui| {
+            // The chevron's place, which toggles by itself.
+            let spacing = ui.spacing().item_spacing.x;
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.spacing_mut().indent = moduwu_design::SECTION_DISCLOSURE_WIDTH;
+            state.show_toggle_button(ui, moduwu_design::section_disclosure_icon);
+            ui.spacing_mut().item_spacing.x = spacing;
+            header(ui, state.is_open())
+        })
+        .inner;
+    if header_clicked {
+        state.toggle(ui);
+    }
+    if let Some(card) = single_open {
+        let open = single_open_cards::stays_open(&ctx, card, was_open, reveal, state.is_open());
+        state.set_open(open);
+    }
+    let open = state.is_open();
+    state.show_body_unindented(ui, body);
+    open
+}
+
 pub(super) fn card_switch(ui: &mut Ui, on: bool, title: &str) -> egui::Response {
     let mut on = on;
     moduwu_design::toggle_switch(ui, &mut on, title)
 }
 
-/// The forced mask overlay's eye, which the mask cards keep.
-fn mask_overlay_toggle(ui: &mut Ui, size: egui::Vec2) -> egui::Response {
-    let forced = crate::app::preview_visibility::PreviewVisibility::mask_overlay_forced(ui.ctx());
-    let response = moduwu_design::ghost_icon_toggle_button(
-        ui,
-        egui_phosphor::regular::EYE,
-        forced,
-        size,
-        if forced {
-            tr("Use automatic mask overlay visibility")
-        } else {
-            tr("Always show the selected mask overlay")
-        },
-    );
-    if response.clicked() {
-        crate::app::preview_visibility::PreviewVisibility::toggle_mask_overlay(ui.ctx());
-    }
-    response
-}
-
 impl Sidebar {
-    /// The header title `name` of the card keyed `title`.
-    fn adjustment_card_title(ui: &mut Ui, title: &'static str, name: &'static str) {
-        let response = ui.strong(name);
+    /// The header row of the card keyed `title`, showing `name`: while
+    /// `titled` its title and the edit dot, then its controls, given whether
+    /// the card is `open`. Returns the action asked for and whether the row
+    /// was clicked outside its controls.
+    fn card_header_row(
+        ui: &mut Ui,
+        title: &'static str,
+        name: &'static str,
+        titled: bool,
+        open: bool,
+        state: CardState,
+    ) -> (CardAction, bool) {
+        let mut action = CardAction::None;
+        let shown = if titled { name } else { "" };
+        let row = moduwu_design::section_header_row(ui, shown, titled && state.edited(), |ui| {
+            let card_actions = Self::card_actions(ui, name, open, state);
+            action = card_actions.action;
+            card_actions.button_rects().to_vec()
+        });
         if let Some(help) = MaskEffect::ALL
             .iter()
             .find(|effect| effect.label() == title)
             .and_then(|effect| mask_effects::effect_description(*effect))
         {
-            response.on_hover_text(help);
+            row.title.on_hover_text(help);
         }
+        (action, row.background_clicked)
     }
 
-    /// Whether the header row `available` was clicked outside its `buttons`,
-    /// which may come in any order. The click areas are added after the
-    /// buttons, so egui would give them a click on a button they overlap;
-    /// they only span the gaps between buttons.
-    pub(super) fn card_header_background_clicked(
-        ui: &mut Ui,
-        available: egui::Rect,
-        buttons: &[egui::Rect],
-    ) -> bool {
-        let button_top = buttons[0].top();
-        let button_bottom = buttons[0].bottom();
-        // Right-to-left headers add their buttons rightmost first.
-        let mut buttons = buttons.to_vec();
-        buttons.sort_by(|a, b| a.left().total_cmp(&b.left()));
-        let mut left = available.left();
-        let mut clicked = false;
-        for (index, right) in buttons
-            .iter()
-            .map(egui::Rect::left)
-            .chain(std::iter::once(available.right()))
-            .enumerate()
-        {
-            if right > left {
-                let rect = egui::Rect::from_min_max(
-                    egui::pos2(left, button_top),
-                    egui::pos2(right, button_bottom),
-                );
-                clicked |= ui
-                    .interact(rect, ui.id().with(("header", index)), egui::Sense::click())
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked();
-            }
-            if let Some(button) = buttons.get(index) {
-                left = button.right();
-            }
-        }
-        clicked
-    }
-
-    /// The header buttons of the card named `name`.
+    /// The header buttons of the card named `name`, right to left: the
+    /// switch ([`CardState::shows_switch`] given whether it is `open`), then
+    /// reset while there is something to reset.
     fn card_actions(
         ui: &mut Ui,
         name: &'static str,
-        on: bool,
-        show_mask_overlay_toggle: bool,
+        open: bool,
+        state: CardState,
     ) -> CardActionLayout {
         let mut action = CardAction::None;
-        let buttons = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let size = egui::vec2(26.0, 26.0);
-            let reset = moduwu_design::ghost_icon_button(
-                ui,
-                egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
-                size,
-                &tr_fmt("Reset {title}", &[("title", &name)]),
-            );
-            if reset.clicked() {
-                action = CardAction::Reset;
-            }
-            let overlay = show_mask_overlay_toggle.then(|| mask_overlay_toggle(ui, size));
-            let switch = card_switch(ui, on, name);
-            if switch.clicked() {
-                action = CardAction::Toggle;
-            }
-            match overlay {
-                Some(overlay) => ([switch.rect, overlay.rect, reset.rect], 3),
-                None => ([switch.rect, reset.rect, egui::Rect::NOTHING], 2),
-            }
-        });
+        let switch = state
+            .shows_switch(open)
+            .then(|| card_switch(ui, state.on, name));
+        if switch.as_ref().is_some_and(egui::Response::clicked) {
+            action = CardAction::Toggle;
+        }
+        let reset = moduwu_design::section_reset_button(
+            ui,
+            state.offers_reset(),
+            &tr_fmt("Reset {title}", &[("title", &name)]),
+        );
+        if reset.as_ref().is_some_and(egui::Response::clicked) {
+            action = CardAction::Reset;
+        }
+        let mut buttons = [egui::Rect::NOTHING; 3];
+        let mut button_count = 0;
+        for rect in [switch, reset]
+            .into_iter()
+            .flatten()
+            .map(|response| response.rect)
+        {
+            buttons[button_count] = rect;
+            button_count += 1;
+        }
         CardActionLayout {
             action,
-            buttons: buttons.inner.0,
-            button_count: buttons.inner.1,
+            buttons,
+            button_count,
         }
     }
 
-    fn vertical_card_actions_id() -> egui::Id {
-        egui::Id::new("develop-vertical-card-actions")
-    }
-
-    fn pending_vertical_card_action_id(scope: Option<usize>, title: &'static str) -> egui::Id {
-        egui::Id::new(("develop-vertical-card-action", scope, title))
-    }
-
-    fn pending_vertical_effect_action_id(scope: Option<usize>, title: &'static str) -> egui::Id {
-        egui::Id::new(("develop-vertical-effect-action", scope, title))
-    }
-
-    pub(super) fn begin_vertical_card_actions(ctx: &egui::Context) {
-        ctx.data_mut(|data| {
-            data.remove::<Vec<VerticalCardActions>>(Self::vertical_card_actions_id())
-        });
-    }
-
-    fn register_vertical_card_actions(
-        ui: &Ui,
-        title: &'static str,
-        name: &'static str,
-        on: bool,
-        reset: bool,
-        show_mask_overlay_toggle: bool,
-    ) {
-        Self::register_vertical_actions(
-            ui,
-            title,
-            name,
-            VerticalCardKind::Adjustment {
-                on,
-                reset,
-                show_mask_overlay_toggle,
-            },
-        );
-    }
-
-    pub(super) fn register_vertical_effect_actions(
-        ui: &Ui,
-        title: &'static str,
-        enabled: bool,
-        reset: bool,
-    ) {
-        Self::register_vertical_actions(
-            ui,
-            title,
-            card_title_text(title),
-            VerticalCardKind::Effect { enabled, reset },
-        );
-    }
-
-    fn register_vertical_actions(
-        ui: &Ui,
-        title: &'static str,
-        name: &'static str,
-        kind: VerticalCardKind,
-    ) {
-        let scope = crate::app::preview_visibility::PreviewVisibility::current_scope(ui.ctx());
-        let id = Self::vertical_card_actions_id();
-        ui.ctx().data_mut(|data| {
-            let mut actions = data
-                .get_temp::<Vec<VerticalCardActions>>(id)
-                .unwrap_or_default();
-            if !actions
-                .iter()
-                .any(|entry| entry.title == title && entry.scope == scope)
-            {
-                actions.push(VerticalCardActions {
-                    title,
-                    name,
-                    kind,
-                    scope,
-                });
-            }
-            data.insert_temp(id, actions);
-        });
-    }
-
-    fn take_pending_vertical_card_action(ctx: &egui::Context, title: &'static str) -> CardAction {
-        let scope = crate::app::preview_visibility::PreviewVisibility::current_scope(ctx);
-        let id = Self::pending_vertical_card_action_id(scope, title);
-        ctx.data_mut(|data| {
-            let action = data.get_temp::<CardAction>(id).unwrap_or_default();
-            data.remove::<CardAction>(id);
-            action
-        })
-    }
-
-    fn queue_vertical_card_action(
-        ctx: &egui::Context,
-        scope: Option<usize>,
-        title: &'static str,
-        action: CardAction,
-    ) {
-        ctx.data_mut(|data| {
-            data.insert_temp(Self::pending_vertical_card_action_id(scope, title), action)
-        });
-        ctx.request_repaint();
-    }
-
-    pub(super) fn take_pending_vertical_effect_action(
-        ctx: &egui::Context,
-        title: &'static str,
-    ) -> EffectCardAction {
-        let scope = crate::app::preview_visibility::PreviewVisibility::current_scope(ctx);
-        let id = Self::pending_vertical_effect_action_id(scope, title);
-        ctx.data_mut(|data| {
-            let action = data.get_temp::<EffectCardAction>(id).unwrap_or_default();
-            data.remove::<EffectCardAction>(id);
-            action
-        })
-    }
-
-    fn queue_vertical_effect_action(
-        ctx: &egui::Context,
-        scope: Option<usize>,
-        title: &'static str,
-        action: EffectCardAction,
-    ) {
-        ctx.data_mut(|data| {
-            data.insert_temp(
-                Self::pending_vertical_effect_action_id(scope, title),
-                action,
-            )
-        });
-        ctx.request_repaint();
-    }
-
-    pub(super) fn show_vertical_card_footer_actions(ui: &mut Ui) {
-        let actions = ui
-            .ctx()
-            .data(|data| {
-                data.get_temp::<Vec<VerticalCardActions>>(Self::vertical_card_actions_id())
-            })
-            .unwrap_or_default();
-        let size = moduwu_design::toolbar_icon_size();
-
-        for entry in actions {
-            crate::app::preview_visibility::PreviewVisibility::set_mask_scope(
-                ui.ctx(),
-                entry.scope,
-            );
-            let title = entry.name;
-            let reset = match entry.kind {
-                VerticalCardKind::Adjustment { reset, .. } => reset,
-                VerticalCardKind::Effect { reset, .. } => reset,
-            };
-            if reset
-                && moduwu_design::ghost_icon_button(
-                    ui,
-                    egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
-                    size,
-                    &tr_fmt("Reset {title}", &[("title", &title)]),
-                )
-                .clicked()
-            {
-                match entry.kind {
-                    VerticalCardKind::Adjustment { .. } => Self::queue_vertical_card_action(
-                        ui.ctx(),
-                        entry.scope,
-                        entry.title,
-                        CardAction::Reset,
-                    ),
-                    VerticalCardKind::Effect { .. } => Self::queue_vertical_effect_action(
-                        ui.ctx(),
-                        entry.scope,
-                        entry.title,
-                        EffectCardAction::Reset,
-                    ),
-                }
-            }
-
-            match entry.kind {
-                VerticalCardKind::Effect { enabled, .. } => {
-                    if moduwu_design::ghost_icon_button(
-                        ui,
-                        egui_phosphor::regular::TRASH,
-                        size,
-                        &tr_fmt("Remove {title}", &[("title", &title)]),
-                    )
-                    .clicked()
-                    {
-                        Self::queue_vertical_effect_action(
-                            ui.ctx(),
-                            entry.scope,
-                            entry.title,
-                            EffectCardAction::Remove,
-                        );
-                    }
-                    if card_switch(ui, enabled, title).clicked() {
-                        Self::queue_vertical_effect_action(
-                            ui.ctx(),
-                            entry.scope,
-                            entry.title,
-                            EffectCardAction::Toggle,
-                        );
-                    }
-                }
-                VerticalCardKind::Adjustment {
-                    on,
-                    show_mask_overlay_toggle,
-                    ..
-                } => {
-                    if show_mask_overlay_toggle {
-                        mask_overlay_toggle(ui, size);
-                    }
-                    if card_switch(ui, on, title).clicked() {
-                        Self::queue_vertical_card_action(
-                            ui.ctx(),
-                            entry.scope,
-                            entry.title,
-                            CardAction::Toggle,
-                        );
-                    }
-                }
-            }
-        }
-
-        crate::app::preview_visibility::PreviewVisibility::set_mask_scope(ui.ctx(), None);
-    }
-
-    /// A card with a switch, `on`, in its header; off greys out its body.
-    /// Its handler applies the returned action, flipping the switch and
-    /// resetting.
+    /// A card with a switch in its header, set from `state`; off greys out
+    /// its body. Its handler applies the returned action, flipping the switch
+    /// and resetting.
     pub(super) fn adjustment_card(
         ui: &mut Ui,
         title: &'static str,
         default_open: bool,
         foldable: bool,
-        on: bool,
+        state: CardState,
         contents: impl FnOnce(&mut Ui),
     ) -> CardAction {
         Self::adjustment_card_named(
@@ -505,7 +314,7 @@ impl Sidebar {
             card_title_text(title),
             default_open,
             foldable,
-            on,
+            state,
             contents,
         )
     }
@@ -519,7 +328,7 @@ impl Sidebar {
         name: &'static str,
         default_open: bool,
         foldable: bool,
-        on: bool,
+        state: CardState,
         contents: impl FnOnce(&mut Ui),
     ) -> CardAction {
         Self::adjustment_card_controls(
@@ -529,59 +338,8 @@ impl Sidebar {
             default_open,
             foldable,
             CardHeaderControls {
-                on,
-                show_mask_overlay_toggle: false,
+                state,
                 single_open: true,
-                footer_reset: true,
-            },
-            contents,
-        )
-    }
-
-    /// The selected mask group's card, switched by whether the mask applies.
-    /// On portrait screens, where cards have no header, its footer reset
-    /// also stands for the sub-mask card.
-    pub(super) fn mask_group_card(
-        ui: &mut Ui,
-        on: bool,
-        foldable: bool,
-        contents: impl FnOnce(&mut Ui),
-    ) -> CardAction {
-        Self::adjustment_card_controls(
-            ui,
-            "Mask",
-            card_title_text("Mask"),
-            true,
-            foldable,
-            CardHeaderControls {
-                on,
-                show_mask_overlay_toggle: true,
-                single_open: false,
-                footer_reset: true,
-            },
-            contents,
-        )
-    }
-
-    /// The selected sub-mask's card, below its group's, switched by whether
-    /// the sub-mask takes part in the mask.
-    pub(super) fn submask_card(
-        ui: &mut Ui,
-        on: bool,
-        foldable: bool,
-        contents: impl FnOnce(&mut Ui),
-    ) -> CardAction {
-        Self::adjustment_card_controls(
-            ui,
-            "Sub-mask",
-            card_title_text("Sub-mask"),
-            true,
-            foldable,
-            CardHeaderControls {
-                on,
-                show_mask_overlay_toggle: false,
-                single_open: false,
-                footer_reset: false,
             },
             contents,
         )
@@ -594,8 +352,9 @@ impl Sidebar {
         viewport.height() > viewport.width()
     }
 
-    /// The switch only greys out the card body; the header (fold, reset, switch) stays
-    /// interactive so a card that is off can be switched on again.
+    /// A flat section ([`moduwu_design::flat_section`]). The switch only greys
+    /// out its body; the header (fold, reset, switch) stays interactive so a
+    /// section that is off can be switched on again.
     fn adjustment_card_controls(
         ui: &mut Ui,
         title: &'static str,
@@ -605,80 +364,37 @@ impl Sidebar {
         header_controls: CardHeaderControls,
         contents: impl FnOnce(&mut Ui),
     ) -> CardAction {
-        let CardHeaderControls {
-            on,
-            show_mask_overlay_toggle,
-            single_open,
-            footer_reset,
-        } = header_controls;
+        let CardHeaderControls { state, single_open } = header_controls;
         let reveal = ui
             .ctx()
             .data_mut(|data| data.remove_temp::<bool>(card_reveal_id(title)))
             .unwrap_or(false);
         let mut action = CardAction::None;
-        let card = moduwu_design::content_card(ui, |ui| {
+        let card = moduwu_design::flat_section(ui, |ui| {
             ui.push_id(title, |ui| {
-                // Reserve the button height before laying out the title.
-                ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.max(26.0);
+                ui.spacing_mut().interact_size.y =
+                    moduwu_design::section_header_height(moduwu_design::Metrics::of(ui.ctx()));
                 let body = |ui: &mut Ui| {
-                    ui.add_enabled_ui(on, contents);
+                    ui.add_enabled_ui(state.on, contents);
+                    ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.5);
                 };
-                if Self::cards_use_footer(ui.ctx()) {
-                    // Vertical-screen cards deliberately have no header. Their switch and reset
-                    // are registered here and rendered outside the cards in the shared sidebar
-                    // footer alongside the other mobile actions.
-                    body(ui);
-                    Self::register_vertical_card_actions(
+                if foldable && !Self::cards_use_footer(ui.ctx()) {
+                    foldable_section(
                         ui,
-                        title,
-                        name,
-                        on,
-                        footer_reset,
-                        show_mask_overlay_toggle,
+                        default_open,
+                        reveal,
+                        single_open.then(|| card_reveal_id(title)),
+                        |ui, open| {
+                            let clicked;
+                            (action, clicked) =
+                                Self::card_header_row(ui, title, name, true, open, state);
+                            clicked
+                        },
+                        body,
                     );
-                    action = Self::take_pending_vertical_card_action(ui.ctx(), title);
-                } else if foldable {
-                    let mut header_clicked = false;
-                    let ctx = ui.ctx().clone();
-                    let mut header =
-                        egui::collapsing_header::CollapsingState::load_with_default_open(
-                            ui.ctx(),
-                            ui.make_persistent_id("expanded"),
-                            default_open,
-                        );
-                    let was_open = header.is_open();
-                    if reveal {
-                        header.set_open(true);
-                    }
-                    let mut header = header.show_header(ui, |ui| {
-                        let available = ui.available_rect_before_wrap();
-                        Self::adjustment_card_title(ui, title, name);
-                        let card_actions =
-                            Self::card_actions(ui, name, on, show_mask_overlay_toggle);
-                        action = card_actions.action;
-                        let buttons = card_actions.button_rects();
-                        // The built-in arrow already toggles.
-                        header_clicked =
-                            Self::card_header_background_clicked(ui, available, buttons);
-                    });
-                    if header_clicked {
-                        header.toggle();
-                    }
-                    if single_open {
-                        let open = single_open_cards::stays_open(
-                            &ctx,
-                            card_reveal_id(title),
-                            was_open,
-                            reveal,
-                            header.is_open(),
-                        );
-                        header.set_open(open);
-                    }
-                    header.body_unindented(body);
                 } else {
-                    ui.horizontal(|ui| {
-                        Self::adjustment_card_title(ui, title, name);
-                        action = Self::card_actions(ui, name, on, show_mask_overlay_toggle).action;
+                    action = Self::section_header(ui, |ui, titled| {
+                        Self::card_header_row(ui, title, name, titled, true, state)
                     });
                     body(ui);
                 }
@@ -686,7 +402,6 @@ impl Sidebar {
         });
         single_open_cards::keep_in_view(ui, card_reveal_id(title), card.response.rect);
         moduwu_design::scroll_into_view_on_draw(ui, card_reveal_id(title), card.response.rect);
-        moduwu_design::card_gap(ui);
         action
     }
 }

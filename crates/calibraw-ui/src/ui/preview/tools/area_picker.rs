@@ -74,13 +74,7 @@ impl Preview {
             Some(AreaPicker::FilmBase) => tr("Drag over unexposed film, such as the frame border"),
             None => return,
         };
-        painter.text(
-            crate::ui::sidebar::Sidebar::canvas_label_origin(ui.ctx(), visible_rect),
-            egui::Align2::LEFT_TOP,
-            hint,
-            egui::FontId::proportional(13.0),
-            Color32::WHITE,
-        );
+        layout.paint_status_chip(ui, hint);
         let Some(area) = app.develop_ui.area_picker_drag else {
             return;
         };

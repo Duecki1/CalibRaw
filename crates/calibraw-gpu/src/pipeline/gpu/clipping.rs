@@ -1,5 +1,11 @@
 use super::*;
 
+/// The clipping shader shared by the fitted preview and zoomed crops of any size.
+pub struct PreviewClippingProgram {
+    pipeline: wgpu::ComputePipeline,
+    layout: wgpu::BindGroupLayout,
+}
+
 /// A display-only composite; the processed source remains untouched for export and analysis.
 pub struct PreviewClippingGpu {
     pipeline: wgpu::ComputePipeline,
@@ -9,8 +15,8 @@ pub struct PreviewClippingGpu {
     view: wgpu::TextureView,
 }
 
-impl PreviewClippingGpu {
-    pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+impl PreviewClippingProgram {
+    pub fn new(device: &wgpu::Device) -> Self {
         let layout = create_bind_group_layout(
             device,
             "preview clipping layout",
@@ -42,6 +48,20 @@ impl PreviewClippingGpu {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
+        Self {
+            pipeline: create_compute_pipeline(
+                device,
+                "preview clipping",
+                &pipeline_layout,
+                &module,
+                "preview_clipping",
+                None,
+            ),
+            layout,
+        }
+    }
+
+    pub fn composite(&self, device: &wgpu::Device, width: u32, height: u32) -> PreviewClippingGpu {
         let texture = create_processing_texture(
             device,
             wgpu::Extent3d {
@@ -56,16 +76,9 @@ impl PreviewClippingGpu {
             "preview clipping composite",
         );
         let view = default_texture_view(&texture);
-        Self {
-            pipeline: create_compute_pipeline(
-                device,
-                "preview clipping",
-                &pipeline_layout,
-                &module,
-                "preview_clipping",
-                None,
-            ),
-            layout,
+        PreviewClippingGpu {
+            pipeline: self.pipeline.clone(),
+            layout: self.layout.clone(),
             enabled: create_gpu_buffer(
                 device,
                 "preview clipping toggles",
@@ -75,6 +88,12 @@ impl PreviewClippingGpu {
             texture,
             view,
         }
+    }
+}
+
+impl PreviewClippingGpu {
+    pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+        PreviewClippingProgram::new(device).composite(device, width, height)
     }
 
     pub fn view(&self) -> &wgpu::TextureView {

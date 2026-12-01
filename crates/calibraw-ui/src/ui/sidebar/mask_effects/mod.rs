@@ -6,7 +6,7 @@ mod instances;
 pub(super) mod legacy;
 pub(super) mod lens_blur;
 pub(super) mod light_shafts;
-mod picker;
+pub(in crate::ui::sidebar) mod picker;
 pub(super) mod radial_blur;
 pub(super) mod relight;
 pub(super) mod tilt_shift;
@@ -21,10 +21,10 @@ pub(super) use generated::generated_card;
 pub(crate) use instances::InstanceSelection;
 pub(crate) use lens_blur::focus_range_adjusting;
 pub(super) use picker::{
-    add_effect_button, add_effect_controls, effect_picker_popup, EffectPick, PhotoTiles,
+    add_effect_button, add_effect_controls, effect_picker_menu, EffectPick, PhotoTiles,
 };
 
-use super::{egui, MaskEffect, Ui};
+use super::{egui, MaskEffect, Sidebar, Ui};
 use crate::pipeline::effect_params::{ColorParamSpec, ToggleSpec};
 use crate::pipeline::{
     effect_places, EffectComponent, EffectSettings, EffectStyle, LightColorMode,
@@ -72,37 +72,42 @@ impl StyleChoice {
 /// The Style control, disabled while the card's style is the only one left.
 fn style_control(ui: &mut Ui, effect: MaskEffect, choice: &mut StyleChoice) {
     ui.add_enabled_ui(choice.offered.len() > 1, |ui| {
-        moduwu_design::form_combo(
-            ui,
-            tr("Style"),
-            ("effect-style", effect.shader_id()),
-            tr(choice.current.label()),
-            240.0,
-            |ui| {
-                for style in &choice.offered {
-                    if ui
-                        .selectable_label(*style == choice.current, tr(style.label()))
-                        .clicked()
-                        && *style != choice.current
-                    {
-                        choice.picked = Some(*style);
+        let mut selected = choice.current;
+        if choice.offered.len() <= 3 {
+            let options: Vec<_> = choice
+                .offered
+                .iter()
+                .map(|style| (*style, tr(style.label())))
+                .collect();
+            moduwu_design::form_row(ui, tr("Style"), 240.0, |ui, width| {
+                moduwu_design::segmented_control(ui, &mut selected, &options, width);
+            });
+        } else {
+            moduwu_design::form_combo(
+                ui,
+                tr("Style"),
+                ("effect-style", effect.shader_id()),
+                tr(choice.current.label()),
+                240.0,
+                |ui| {
+                    for style in &choice.offered {
+                        moduwu_design::combo_value(ui, &mut selected, *style, tr(style.label()));
                     }
-                }
-            },
-        );
+                },
+            );
+        }
+        if selected != choice.current {
+            choice.picked = Some(selected);
+        }
     });
+    ui.add_space(moduwu_design::SPACE_SM);
 }
 
-/// An effect card's title: its family's name, with what its effect does as
-/// the tooltip.
-fn effect_card_title(ui: &mut Ui, effect: MaskEffect) {
-    let label = effect
+/// An effect card's title: its family's name.
+fn effect_card_name(effect: MaskEffect) -> &'static str {
+    tr(effect
         .family()
-        .map_or(effect.label(), |family| family.label());
-    let response = ui.strong(tr(label));
-    if let Some(help) = effect_description(effect) {
-        response.on_hover_text(help);
-    }
+        .map_or(effect.label(), |family| family.label()))
 }
 
 pub(super) use crate::ui::components::adjustment_slider::{float_param_angle, float_param_slider};
@@ -135,7 +140,11 @@ where
     Settings: EffectSettings,
 {
     let mut reset = false;
-    let changed = effect_card_frame(ui, effect, enabled, remove, Some(&mut reset), |ui| {
+    let reset_request = EffectReset {
+        requested: &mut reset,
+        edited: *settings != Settings::initial(),
+    };
+    let changed = effect_card_frame(ui, effect, enabled, remove, Some(reset_request), |ui| {
         if let Some(style) = style {
             style_control(ui, effect, style);
         }
@@ -155,16 +164,22 @@ where
         )
 }
 
-/// An effect card: its title, then Remove, its switch and, given `reset`,
-/// a Reset that sets it, in the header (in the shared footer on portrait
-/// screens), and `body`, collapsible. Returns whether the switch or `body`
-/// changed anything.
+/// The reset of an effect card: whether its settings differ from those it
+/// starts with, and where a click on Reset is reported.
+struct EffectReset<'a> {
+    requested: &'a mut bool,
+    edited: bool,
+}
+
+/// An effect card, a flat section: its title, the edit dot, then its switch,
+/// given `reset` a Reset shown while it has edits, and a menu holding Remove,
+/// in the header, and `body`, collapsible except in the Portrait sheet. Returns whether the switch or `body` changed anything.
 fn effect_card_frame(
     ui: &mut Ui,
     effect: MaskEffect,
     enabled: &mut bool,
     remove: &mut bool,
-    mut reset: Option<&mut bool>,
+    mut reset: Option<EffectReset<'_>>,
     body: impl FnOnce(&mut Ui) -> bool,
 ) -> bool {
     let mut changed = false;
@@ -172,97 +187,85 @@ fn effect_card_frame(
         .ctx()
         .data_mut(|data| data.remove_temp::<bool>(effect_card_reveal_id(effect)))
         .unwrap_or(false);
-    let card = moduwu_design::content_card(ui, |ui| {
+    let card = moduwu_design::flat_section(ui, |ui| {
         ui.push_id(effect.label(), |ui| {
-            ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.max(26.0);
-            if ui.ctx().content_rect().height() > ui.ctx().content_rect().width() {
-                match super::Sidebar::take_pending_vertical_effect_action(ui.ctx(), effect.label())
-                {
-                    super::adjustment_cards::EffectCardAction::None => {}
-                    super::adjustment_cards::EffectCardAction::Reset => {
-                        if let Some(reset) = &mut reset {
-                            **reset = true;
+            ui.spacing_mut().interact_size.y =
+                moduwu_design::section_header_height(moduwu_design::Metrics::of(ui.ctx()));
+            // The switch, which the header sets and the body reads.
+            let on = std::cell::Cell::new(*enabled);
+            let mut header_row = |ui: &mut Ui, titled: bool| {
+                let name = effect_card_name(effect);
+                let edited = reset.as_ref().is_some_and(|reset| reset.edited);
+                let shown = if titled { name } else { "" };
+                let row = moduwu_design::section_header_row(ui, shown, titled && edited, |ui| {
+                    // Right to left: the switch in line with the adjustment
+                    // cards', the menu, then reset while there are edits.
+                    let mut value = on.get();
+                    let switch = moduwu_design::toggle_switch(ui, &mut value, name);
+                    on.set(value);
+                    changed |= switch.changed();
+                    let menu = moduwu_design::section_menu_button(
+                        ui,
+                        moduwu_design::Icon::More,
+                        tr("More actions"),
+                        |ui| {
+                            let label = tr_fmt("Remove {title}", &[("title", &name)]);
+                            if ui
+                                .add(moduwu_design::MenuItem::new(label).destructive())
+                                .clicked()
+                            {
+                                *remove = true;
+                            }
+                        },
+                    );
+                    let mut rects = vec![switch.rect, menu.rect];
+                    if let Some(reset) = &mut reset {
+                        if let Some(button) = moduwu_design::section_reset_button(
+                            ui,
+                            reset.edited,
+                            &tr_fmt("Reset {title}", &[("title", &name)]),
+                        ) {
+                            *reset.requested = button.clicked();
+                            rects.push(button.rect);
                         }
                     }
-                    super::adjustment_cards::EffectCardAction::Toggle => {
-                        *enabled = !*enabled;
-                        changed = true;
-                    }
-                    super::adjustment_cards::EffectCardAction::Remove => *remove = true,
+                    rects
+                });
+                if let Some(help) = effect_description(effect) {
+                    row.title.on_hover_text(help);
                 }
+                row.background_clicked
+            };
+            // Off greys out the body, and it ends with the same space as an
+            // adjustment card's.
+            let controls = |ui: &mut Ui| {
+                let changed = ui.add_enabled_ui(on.get(), body).inner;
+                ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.5);
+                changed
+            };
+            // The Portrait sheet shows one section at a time: its header
+            // does not fold.
+            if Sidebar::cards_use_footer(ui.ctx()) {
+                Sidebar::section_header(ui, |ui, titled| ((), header_row(ui, titled)));
                 if !*remove {
-                    ui.add_enabled_ui(*enabled, |ui| changed |= body(ui));
-                    super::Sidebar::register_vertical_effect_actions(
-                        ui,
-                        effect.label(),
-                        *enabled,
-                        reset.is_some(),
-                    );
+                    changed |= controls(ui);
                 }
             } else {
-                let mut header_clicked = false;
-                let ctx = ui.ctx().clone();
-                let header = egui::collapsing_header::CollapsingState::load_with_default_open(
-                    ui.ctx(),
-                    ui.make_persistent_id("expanded"),
+                let mut body_changed = false;
+                let open = super::adjustment_cards::foldable_section(
+                    ui,
                     true,
-                );
-                let was_open = header.is_open();
-                let mut header = header.show_header(ui, |ui| {
-                    let available = ui.available_rect_before_wrap();
-                    effect_card_title(ui, effect);
-                    let buttons = ui
-                        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let size = egui::vec2(26.0, 26.0);
-                            let mut rects = Vec::with_capacity(3);
-                            if let Some(reset) = &mut reset {
-                                let reset_button = moduwu_design::ghost_icon_button(
-                                    ui,
-                                    egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
-                                    size,
-                                    &tr_fmt("Reset {title}", &[("title", &tr(effect.label()))]),
-                                );
-                                **reset = reset_button.clicked();
-                                rects.push(reset_button.rect);
-                            }
-                            // Switch and reset line up with the adjustment cards'; the
-                            // effect's own remove button sits before them.
-                            let switch =
-                                moduwu_design::toggle_switch(ui, enabled, tr(effect.label()));
-                            changed |= switch.changed();
-                            let remove_button = moduwu_design::ghost_icon_button(
-                                ui,
-                                egui_phosphor::regular::TRASH,
-                                size,
-                                &tr_fmt("Remove {title}", &[("title", &tr(effect.label()))]),
-                            );
-                            *remove = remove_button.clicked();
-                            rects.push(switch.rect);
-                            rects.push(remove_button.rect);
-                            rects
-                        })
-                        .inner;
-                    header_clicked =
-                        super::Sidebar::card_header_background_clicked(ui, available, &buttons);
-                });
-                if header_clicked {
-                    header.toggle();
-                }
-                let open = super::single_open_cards::stays_open(
-                    &ctx,
-                    effect_card_scroll_target(effect),
-                    was_open,
                     revealed,
-                    header.is_open(),
+                    Some(effect_card_scroll_target(effect)),
+                    |ui, _open| header_row(ui, true),
+                    |ui| body_changed = controls(ui),
                 );
-                header.set_open(open);
+                changed |= body_changed;
                 if open {
-                    note_open_effect_card(&ctx, effect);
+                    note_open_effect_card(ui.ctx(), effect);
                 }
-                header.body_unindented(|ui| {
-                    ui.add_enabled_ui(*enabled, |ui| changed |= body(ui));
-                });
             }
+            *enabled = on.get();
         });
     });
     super::single_open_cards::keep_in_view(
@@ -275,7 +278,6 @@ fn effect_card_frame(
         effect_card_scroll_target(effect),
         card.response.rect,
     );
-    moduwu_design::card_gap(ui);
     changed
 }
 
@@ -362,7 +364,7 @@ fn add_effect_buttons(
             let present = components
                 .iter()
                 .any(|component| component.effect == effect);
-            let label = format!("{}  {}", egui_phosphor::regular::PLUS, tr(effect.label()));
+            let label = format!("{}  {}", egui_phosphor::bold::PLUS, tr(effect.label()));
             let response = ui
                 .add_enabled_ui(!present && !full, |ui| {
                     moduwu_design::full_width_button(ui, label)

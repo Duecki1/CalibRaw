@@ -40,13 +40,14 @@ impl Preview {
             && any_touches;
         if !allowed {
             app.preview.original_hold = None;
-            app.set_original_preview_requested(false);
+            app.refresh_original_preview();
             return AndroidOriginalHoldUpdate::default();
         }
 
         if pressed {
             if let Some(position) = pointer.filter(|position| {
                 preview_rect.contains(*position)
+                    && !photo_control_contains(ui.ctx(), *position)
                     && ui.ctx().layer_id_at(*position) == Some(ui.layer_id())
             }) {
                 app.preview.original_hold = Some(crate::app::AndroidOriginalHold {
@@ -62,7 +63,7 @@ impl Preview {
         };
         if released || !down {
             app.preview.original_hold = None;
-            app.set_original_preview_requested(false);
+            app.refresh_original_preview();
             return AndroidOriginalHoldUpdate::default();
         }
         if hold.phase == AndroidOriginalHoldPhase::Moved {
@@ -80,7 +81,7 @@ impl Preview {
                     phase: AndroidOriginalHoldPhase::Moved,
                     ..hold
                 });
-            app.set_original_preview_requested(false);
+            app.refresh_original_preview();
             return AndroidOriginalHoldUpdate::default();
         }
 
@@ -90,7 +91,7 @@ impl Preview {
             if elapsed >= HOLD_TIME {
                 hold.phase = AndroidOriginalHoldPhase::ShowingOriginal;
                 app.preview.original_hold = Some(hold);
-                app.set_original_preview_requested(true);
+                app.refresh_original_preview();
                 original_started = true;
             } else {
                 ui.ctx().request_repaint_after(HOLD_TIME - elapsed);

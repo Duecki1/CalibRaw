@@ -161,6 +161,7 @@ impl CalibRawApp {
                 navigation_pending_stage: None,
                 detail_urgent: false,
                 detail_block: None,
+                detail_failed: None,
                 quality_dirty: false,
                 full_resolution: FullResolutionState::new(
                     performance.preview_full_resolution
@@ -172,6 +173,7 @@ impl CalibRawApp {
                 detail_rebuild: None,
                 original_exposure: exposure,
                 original_requested: false,
+                original_toggled: false,
                 original_rendered_state: None,
                 original_hold: None,
                 pending_stage: None,
@@ -193,6 +195,7 @@ impl CalibRawApp {
                 filmstrip_open: performance.develop_filmstrip_open,
                 filmstrip_centered: None,
                 sidebar_open: true,
+                info_open: false,
                 crop_constraint_reference: None,
                 crop_drag: None,
                 crop_tool: CropTool::Crop,
@@ -325,7 +328,6 @@ impl CalibRawApp {
                 sidecar_pending: VecDeque::new(),
                 sidecar_in_flight: None,
                 sidecar_receiver: None,
-                sidecar_save_feedback_until: None,
                 sidecar_save_error_dialog: None,
                 sidecar_recovery: None,
                 review_xmp_unsaved: None,
@@ -353,8 +355,11 @@ impl CalibRawApp {
             ),
             preferences: PreferencesState {
                 interactive_preview_fallback: performance.interactive_preview_fallback,
+                show_performance_stats: performance.show_performance_stats,
                 image_relative_brush_size: performance.image_relative_brush_size,
                 show_develop_navigation_labels: performance.show_develop_navigation_labels,
+                mask_list_placement: performance.mask_list_placement,
+                mask_overlay_tint: performance.mask_overlay_tint,
                 close_other_cards: performance.close_other_cards,
                 develop_card_order: performance.develop_card_order.clone(),
                 shortcuts: performance.keyboard_shortcuts.clone(),
@@ -384,6 +389,8 @@ impl CalibRawApp {
                 ui_design: performance.ui_design,
                 ui_density: performance.ui_density,
                 preview_backdrop: performance.preview_backdrop,
+                ui_scale: performance.ui_scale,
+                develop_sheet_stop: performance.develop_sheet_stop,
                 language: performance.language,
                 onboarding_completed: performance.onboarding_completed,
                 subject_mask_quality_chosen: performance.subject_mask_quality_chosen,
@@ -410,6 +417,7 @@ impl CalibRawApp {
                 installed_editors: None,
                 installed_editors_receiver: None,
                 active_tab: AppTab::default(),
+                tab_before_settings: AppTab::default(),
                 sidebar_tab: SidebarTab::default(),
                 desktop_picker_receiver: None,
                 status: tr("Open a RAW, TIFF, JPEG, PNG or HEIC photo to get started.").to_owned(),
@@ -423,12 +431,15 @@ impl CalibRawApp {
                 onboarding_step: None,
                 tip: None,
                 version_check: Default::default(),
-                settings_section: Some(SettingsSection::General),
+                settings_page: caps.is_desktop().then_some(SettingsPage::General),
+                settings_search: String::new(),
+                shell: crate::ui::layout::Shell::current(caps, ctx),
                 shortcut_recording: None,
                 shortcut_feedback: None,
                 settings_dialog: None,
                 numeric_keyboard: false,
                 review_feedback: None,
+                performance_stats: Default::default(),
             },
             library: if caps.has_media_library() {
                 LibraryState::new_android(
@@ -446,10 +457,8 @@ impl CalibRawApp {
                 )
             },
             discord_presence,
-            toolbar_brand_texture: caps
-                .is_desktop()
-                .then(|| crate::ui::top_bar::load_toolbar_brand_texture(ctx)),
             egui_ctx: ctx.clone(),
+            adjustment_job: None,
             foreground_operation: None,
             android: AndroidState {
                 picker_pending: false,
@@ -600,11 +609,8 @@ impl CalibRawApp {
             app.report_error(ErrorKind::Settings, error.to_string());
         }
         crate::ui::theme::install(&cc.egui_ctx);
-        crate::ui::theme::apply(
-            &cc.egui_ctx,
-            app.preferences.ui_design,
-            app.preferences.ui_density,
-        );
+        app.apply_theme();
+        crate::ui::theme::apply_scale(&cc.egui_ctx, app.preferences.ui_scale);
         if let Err(error) = app
             .platform
             .set_light_system_bars(!app.preferences.ui_design.is_dark())

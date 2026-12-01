@@ -1,9 +1,7 @@
 use crate::app::ToneCurveTab;
 use crate::i18n::tr;
 use crate::pipeline::{PointCurve, MAX_POINT_CURVE_POINTS};
-use crate::ui::icons::{icon_toggle_button, UiIcon};
 use crate::ui::theme::{CHANNEL_BLUE, CHANNEL_GREEN, CHANNEL_RED};
-use eframe::egui::Align;
 use eframe::egui::{self, Color32, Pos2, Sense, Stroke, StrokeKind, Ui};
 
 const CURVE_HEIGHT: f32 = 210.0;
@@ -371,16 +369,6 @@ pub(crate) struct ToneCurveChannels<'a> {
     pub blue: &'a mut PointCurve,
 }
 
-/// The channel tabs with their labels and colours.
-fn tone_curve_tabs() -> [(ToneCurveTab, &'static str, Color32); 4] {
-    [
-        (ToneCurveTab::Rgb, tr("RGB"), Color32::WHITE),
-        (ToneCurveTab::Red, "R", CHANNEL_RED),
-        (ToneCurveTab::Green, "G", CHANNEL_GREEN),
-        (ToneCurveTab::Blue, "B", CHANNEL_BLUE),
-    ]
-}
-
 pub(crate) fn tone_curve_channel_editor(
     ui: &mut Ui,
     mut curves: ToneCurveChannels<'_>,
@@ -390,7 +378,21 @@ pub(crate) fn tone_curve_channel_editor(
 ) -> bool {
     let mut changed = false;
     // Touch puts the channel tabs in a rail beside the curve.
-    let touch = crate::platform::PlatformCaps::CURRENT.is_mobile();
+    let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
+    // Touch has no hover: until the shown curve has a point of its own, the
+    // preview states the gestures in its status chip.
+    let shown_points = match *selected_tab {
+        ToneCurveTab::Rgb => curves.rgb.len,
+        ToneCurveTab::Red => curves.red.len,
+        ToneCurveTab::Green => curves.green.len,
+        ToneCurveTab::Blue => curves.blue.len,
+    };
+    if touch && shown_points <= 2 {
+        crate::ui::preview::request_status_chip(
+            ui.ctx(),
+            tr("Double-tap to add a point. Long-press a point to remove it."),
+        );
+    }
 
     if let Some(square) = overlay.square() {
         // Only the controls stay in the panel; the curve is over the photo.
@@ -401,7 +403,7 @@ pub(crate) fn tone_curve_channel_editor(
             min_segment_width,
             overlay.enabled,
         );
-        let (curve, color) = selected_tone_curve(curves, *selected_tab);
+        let (curve, color) = selected_tone_curve(curves, *selected_tab, Color32::WHITE);
         egui::Area::new(ui.id().with("tone-curve-overlay"))
             .order(egui::Order::Middle)
             .fixed_pos(square.min)
@@ -413,7 +415,7 @@ pub(crate) fn tone_curve_channel_editor(
                 changed |=
                     tone_curve_editor(ui, curve, color, touch, Surface::Overlay(square.width()));
             });
-    } else if !touch {
+    } else {
         changed |= channel_row(
             ui,
             &mut curves,
@@ -421,57 +423,16 @@ pub(crate) fn tone_curve_channel_editor(
             min_segment_width,
             overlay.enabled,
         );
-        let (curve, color) = selected_tone_curve(curves, *selected_tab);
+        let (curve, color) =
+            selected_tone_curve(curves, *selected_tab, ui.visuals().strong_text_color());
         changed |= tone_curve_editor(ui, curve, color, touch, Surface::Panel);
-    } else {
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                let control_height = moduwu_design::CONTROL_HEIGHT;
-                ui.spacing_mut().item_spacing.y =
-                    ((CURVE_HEIGHT - control_height * 6.0) / 5.0).max(0.0);
-
-                for (tab, label, color) in tone_curve_tabs() {
-                    let text = egui::RichText::new(label).color(color);
-                    if moduwu_design::segmented_button(
-                        ui,
-                        text,
-                        *selected_tab == tab,
-                        moduwu_design::TOOLBAR_ICON_EDGE,
-                    )
-                    .on_hover_text(tone_curve_description(tab))
-                    .clicked()
-                    {
-                        *selected_tab = tab;
-                    }
-                }
-
-                changed |= reset_button(ui, &mut curves, *selected_tab);
-                overlay_toggle(ui, overlay.enabled);
-            });
-
-            let (curve, color) = selected_tone_curve(curves, *selected_tab);
-            changed |= tone_curve_editor(ui, curve, color, touch, Surface::Panel);
-        });
-    }
-
-    // Touch has no hover, so the gestures are stated as visible text.
-    if touch {
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(tr(
-                    "Double-tap to add a point. Long-press a point to remove it.",
-                ))
-                .small()
-                .color(ui.visuals().weak_text_color()),
-            )
-            .wrap(),
-        );
     }
 
     changed
 }
 
-/// The channel tabs in a row, then the reset and placement buttons.
+/// The channel as one segmented choice, then the reset and placement
+/// buttons, and a small gap before the curve.
 fn channel_row(
     ui: &mut Ui,
     curves: &mut ToneCurveChannels<'_>,
@@ -482,25 +443,26 @@ fn channel_row(
     let mut changed = false;
     ui.horizontal(|ui| {
         let spacing = ui.spacing().item_spacing.x;
-        let segment_width =
-            ((ui.available_width() - moduwu_design::TOOLBAR_ICON_EDGE * 2.0 - spacing * 5.0)
-                .max(min_segment_width))
-                / 4.0;
-        for (tab, label, color) in tone_curve_tabs() {
-            let text = egui::RichText::new(label).color(color);
-            if moduwu_design::segmented_button(ui, text, *selected_tab == tab, segment_width)
-                .on_hover_text(tone_curve_description(tab))
-                .clicked()
-            {
-                *selected_tab = tab;
-            }
-        }
-        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-            overlay_toggle(ui, overlay);
-            changed |= reset_button(ui, curves, *selected_tab);
-        });
+        let width = (ui.available_width() - 2.0 * (channel_button_edge(ui) + spacing))
+            .max(min_segment_width * 4.0);
+        let options = [
+            (ToneCurveTab::Rgb, tr("RGB")),
+            (ToneCurveTab::Red, tr("Red")),
+            (ToneCurveTab::Green, tr("Green")),
+            (ToneCurveTab::Blue, tr("Blue")),
+        ];
+        moduwu_design::segmented_control(ui, selected_tab, &options, width)
+            .on_hover_text(tone_curve_description(*selected_tab));
+        changed |= reset_button(ui, curves, *selected_tab);
+        overlay_toggle(ui, overlay);
     });
+    ui.add_space(6.0);
     changed
+}
+
+/// Edge of the reset and placement buttons beside the channel choice.
+fn channel_button_edge(ui: &Ui) -> f32 {
+    moduwu_design::reset_button_edge(moduwu_design::Metrics::of(ui.ctx()))
 }
 
 fn reset_button(
@@ -508,13 +470,7 @@ fn reset_button(
     curves: &mut ToneCurveChannels<'_>,
     selected_tab: ToneCurveTab,
 ) -> bool {
-    let clicked = moduwu_design::ghost_icon_button(
-        ui,
-        egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE,
-        moduwu_design::toolbar_icon_size(),
-        tr("Reset the selected tone curve"),
-    )
-    .clicked();
+    let clicked = moduwu_design::reset_button(ui, tr("Reset the selected tone curve")).clicked();
     if clicked {
         reset_selected_tone_curve(curves, selected_tab);
     }
@@ -523,11 +479,16 @@ fn reset_button(
 
 /// Switches the curve between the panel and the preview.
 fn overlay_toggle(ui: &mut Ui, overlay: &mut bool) {
-    if icon_toggle_button(
+    let icon = if *overlay {
+        moduwu_design::Icon::Dock
+    } else {
+        moduwu_design::Icon::PopOut
+    };
+    if moduwu_design::ghost_icon_toggle_button(
         ui,
-        UiIcon::PhotoOverlay,
+        icon,
         *overlay,
-        moduwu_design::toolbar_icon_size(),
+        egui::Vec2::splat(channel_button_edge(ui)),
         tr("Curve over the photo"),
     )
     .clicked()
@@ -539,9 +500,10 @@ fn overlay_toggle(ui: &mut Ui, overlay: &mut bool) {
 fn selected_tone_curve(
     curves: ToneCurveChannels<'_>,
     selected_tab: ToneCurveTab,
+    rgb_color: Color32,
 ) -> (&mut PointCurve, Color32) {
     match selected_tab {
-        ToneCurveTab::Rgb => (curves.rgb, Color32::WHITE),
+        ToneCurveTab::Rgb => (curves.rgb, rgb_color),
         ToneCurveTab::Red => (curves.red, CHANNEL_RED),
         ToneCurveTab::Green => (curves.green, CHANNEL_GREEN),
         ToneCurveTab::Blue => (curves.blue, CHANNEL_BLUE),

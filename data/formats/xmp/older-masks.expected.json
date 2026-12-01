@@ -200,7 +200,7 @@
                 },
                 "invert": false,
                 "kind": "Linear",
-                "name": "Linear Gradient"
+                "name": "Linear gradient"
               }
             ],
             "effect": "Adjustment",
@@ -288,7 +288,7 @@
                 },
                 "invert": false,
                 "kind": "Radial",
-                "name": "Radial Gradient"
+                "name": "Radial gradient"
               },
               {
                 "combine": "Intersect",
@@ -304,7 +304,7 @@
                 },
                 "invert": false,
                 "kind": "LuminanceRange",
-                "name": "Luminance Range"
+                "name": "Luminance range"
               }
             ],
             "effect": "Adjustment",
@@ -392,7 +392,7 @@
                 },
                 "invert": true,
                 "kind": "Radial",
-                "name": "Radial Gradient"
+                "name": "Radial gradient"
               }
             ],
             "effect": "Adjustment",

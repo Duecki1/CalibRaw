@@ -8,6 +8,21 @@ mod library_actions;
 const SIDECAR_AUTOSAVE_INTERVAL: Duration = Duration::from_millis(900);
 const SIDECAR_AUTOSAVE_ACTIVE_POLL: Duration = Duration::from_millis(100);
 
+/// Where the open photo's current edit stands with its sidecar
+/// ([`CalibRawApp::save_status`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SaveStatus {
+    /// The photo has no writable sidecar target, or no photo is open.
+    Unavailable,
+    /// The edit waits for autosave.
+    Pending,
+    /// Its write is queued or running.
+    Saving,
+    Saved,
+    /// Its write failed; the failure dialog offers retry and recovery.
+    Failed,
+}
+
 pub(super) fn autosave_deadline(
     existing: Option<SidecarAutosaveDeadline>,
     generation: u64,
@@ -304,6 +319,32 @@ impl CalibRawApp {
         self.start_next_sidecar_save();
     }
 
+    /// The save state of the open photo's current edit revision. A write of
+    /// an older revision or of another photo never makes it saved or saving.
+    pub(crate) fn save_status(&self) -> SaveStatus {
+        if !self.can_save_edits() {
+            return SaveStatus::Unavailable;
+        }
+        let generation = self.persistence.document_generation;
+        let revision = self.edit_commit_revision();
+        let writing =
+            self.persistence
+                .sidecar_in_flight
+                .is_some_and(|job| job.generation == generation && job.revision == revision)
+                || self.persistence.sidecar_pending.iter().any(|request| {
+                    request.generation == generation && request.revision == revision
+                });
+        if writing {
+            SaveStatus::Saving
+        } else if self.persistence.sidecar_failed_revision == Some(revision) {
+            SaveStatus::Failed
+        } else if self.persistence.sidecar_saved_revision == Some(revision) {
+            SaveStatus::Saved
+        } else {
+            SaveStatus::Pending
+        }
+    }
+
     pub(crate) fn can_save_edits(&self) -> bool {
         self.develop.loaded_raw.is_some() && self.persistence.sidecar_target.is_some()
     }
@@ -319,18 +360,11 @@ impl CalibRawApp {
                 .any(|request| request.generation == self.persistence.document_generation)
     }
 
-    pub(crate) fn sidecar_save_succeeded_recently(&self) -> bool {
-        self.persistence
-            .sidecar_save_feedback_until
-            .is_some_and(|until| Instant::now() < until)
-    }
-
     pub(crate) fn save_edits_now(&mut self) {
         if !self.can_save_edits() {
             return;
         }
         self.commit_edit_history_now();
-        self.persistence.sidecar_save_feedback_until = None;
         self.persistence.sidecar_failed_revision = None;
         self.queue_current_sidecar_save(true);
         self.start_next_sidecar_save();
@@ -512,12 +546,6 @@ impl CalibRawApp {
                             "Edits saved to {location}.",
                             &[("location", &location)],
                         ));
-                    }
-                    if event.job.explicit {
-                        self.persistence.sidecar_save_feedback_until =
-                            Some(Instant::now() + Duration::from_millis(1_200));
-                        self.egui_ctx
-                            .request_repaint_after(Duration::from_millis(1_200));
                     }
                 }
                 Err(error) => {

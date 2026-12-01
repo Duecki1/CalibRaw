@@ -492,25 +492,14 @@ fn paint_star(
     color: Color32,
     filled: bool,
 ) {
-    let points = (0..10)
-        .map(|index| {
-            let angle = std::f32::consts::TAU * index as f32 / 10.0 - std::f32::consts::FRAC_PI_2;
-            let radius = size * if index % 2 == 0 { 0.5 } else { 0.23 };
-            center + egui::vec2(angle.cos(), angle.sin()) * radius
-        })
-        .collect::<Vec<_>>();
-    if filled {
-        let mut mesh = egui::Mesh::default();
-        mesh.colored_vertex(center, color);
-        for point in &points {
-            mesh.colored_vertex(*point, color);
-        }
-        for index in 0..10 {
-            mesh.add_triangle(0, index + 1, (index + 1) % 10 + 1);
-        }
-        painter.add(egui::Shape::mesh(mesh));
-    }
-    painter.add(egui::Shape::closed_line(points, Stroke::new(1.0, color)));
+    paint_review_glyph(
+        painter,
+        center,
+        size,
+        color,
+        filled,
+        egui_phosphor::bold::STAR,
+    );
 }
 
 fn paint_flag(
@@ -520,22 +509,30 @@ fn paint_flag(
     color: Color32,
     filled: bool,
 ) {
-    let origin = center - egui::vec2(size * 0.35, size * 0.45);
-    painter.line_segment(
-        [origin, origin + egui::vec2(0.0, size)],
-        Stroke::new(1.4, color),
+    paint_review_glyph(
+        painter,
+        center,
+        size,
+        color,
+        filled,
+        egui_phosphor::bold::FLAG,
     );
-    let points = vec![
-        origin,
-        origin + egui::vec2(size * 0.75, size * 0.13),
-        origin + egui::vec2(size * 0.75, size * 0.63),
-        origin + egui::vec2(0.0, size * 0.5),
-    ];
-    painter.add(egui::Shape::convex_polygon(
-        points,
-        if filled { color } else { Color32::TRANSPARENT },
-        Stroke::new(1.2, color),
-    ));
+}
+
+fn paint_review_glyph(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    size: f32,
+    color: Color32,
+    filled: bool,
+    glyph: &str,
+) {
+    let font = if filled {
+        crate::ui::theme::filled_icon_font(size)
+    } else {
+        egui::FontId::proportional(size)
+    };
+    painter.text(center, egui::Align2::CENTER_CENTER, glyph, font, color);
 }
 
 pub(super) const COMPACT_REVIEW_EDITOR_WIDTH: f32 = 92.0;
@@ -547,7 +544,10 @@ pub(super) fn compact_review_editor(
     review: PhotoReview,
 ) -> Option<ReviewChange> {
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(COMPACT_REVIEW_EDITOR_WIDTH, moduwu_design::CONTROL_HEIGHT),
+        egui::vec2(
+            COMPACT_REVIEW_EDITOR_WIDTH,
+            moduwu_design::Metrics::of(ui.ctx()).control_height,
+        ),
         Sense::click(),
     );
     let painter = ui.painter_at(rect);
@@ -584,7 +584,7 @@ pub(super) fn compact_review_editor(
     painter.text(
         rect.right_center() - egui::vec2(13.0, 0.0),
         Align2::CENTER_CENTER,
-        egui_phosphor::regular::CARET_DOWN,
+        egui_phosphor::bold::CARET_DOWN,
         FontId::proportional(12.0),
         ui.visuals().weak_text_color(),
     );
@@ -608,13 +608,13 @@ pub(super) fn menu_review_row(
     id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
     review: PhotoReview,
 ) -> Option<ReviewChange> {
-    let width = if PlatformCaps::CURRENT.is_mobile() {
+    let width = if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
         TOUCH_MENU_EDITOR_WIDTH.min(ui.available_width())
     } else {
         EDITOR_WIDTH
     };
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(width, moduwu_design::CONTROL_HEIGHT),
+        egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).control_height),
         Sense::hover(),
     );
     review_editor(ui, rect, id_salt, review)
@@ -629,7 +629,10 @@ pub(crate) fn show_current_photo_review(ui: &mut Ui, app: &mut CalibRawApp, comp
     let review = app.develop.review;
     let change = if !compact && app.caps().has_folders() && ui.available_width() >= EDITOR_WIDTH {
         let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(EDITOR_WIDTH, moduwu_design::CONTROL_HEIGHT),
+            egui::vec2(
+                EDITOR_WIDTH,
+                moduwu_design::Metrics::of(ui.ctx()).control_height,
+            ),
             Sense::hover(),
         );
         review_editor(ui, rect, ID, review)
@@ -642,6 +645,19 @@ pub(crate) fn show_current_photo_review(ui: &mut Ui, app: &mut CalibRawApp, comp
         }
     }
     true
+}
+
+/// The open photo's rating and flag editor as a menu row; nothing while no
+/// photo is open.
+pub(crate) fn show_current_photo_review_row(ui: &mut Ui, app: &mut CalibRawApp) {
+    if current_document_id(app).is_none() {
+        return;
+    }
+    if let Some(change) = menu_review_row(ui, "develop-photo-review-menu", app.develop.review) {
+        if let Some(asset) = current_photo_asset(app) {
+            app.review_photos(vec![asset], change);
+        }
+    }
 }
 
 /// The library identity of the photo open in Develop.

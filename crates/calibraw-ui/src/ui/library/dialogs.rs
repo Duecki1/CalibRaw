@@ -170,7 +170,7 @@ pub(super) fn show_adjustment_copy_dialog(
     // The body updates eligibility before the fixed footer is drawn.
     let can_copy = std::cell::Cell::new(false);
     let mut action = moduwu_design::DialogAction::None;
-    moduwu_design::Dialog::new("library-adjustment-copy-dialog", tr("Copy adjustments"))
+    moduwu_design::Dialog::new("library-adjustment-copy-dialog", tr("Copy edits"))
         .size(moduwu_design::DialogSize::Wide)
         .show_with_footer(
             ui.ctx(),
@@ -211,7 +211,7 @@ pub(super) fn show_adjustment_paste_choice(
     target_count: usize,
 ) -> Option<AdjustmentPasteChoice> {
     let mut choice = None;
-    moduwu_design::Dialog::new(id, tr("Paste adjustments")).show_with_footer(
+    moduwu_design::Dialog::new(id, tr("Paste edits")).show_with_footer(
         ui.ctx(),
         |ui| {
             ui.label(if target_count == 1 {

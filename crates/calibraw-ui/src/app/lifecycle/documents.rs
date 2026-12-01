@@ -197,8 +197,10 @@ impl CalibRawApp {
         .then(|| self.raw_editing_time_ms());
         let document_generation = self.begin_sidecar_open();
         crate::app::preview_visibility::PreviewVisibility::clear(&self.egui_ctx);
+        // The previous graph goes now, keeping its programs
+        // (`program_template`), so the new graph is never allocated beside it.
+        drop(self.take_preview_pipeline_and_release_textures());
         let programs = PreviewProgramSources {
-            previous_pipeline: self.take_preview_pipeline_and_release_textures(),
             retained_template: self.preview.program_template.clone(),
             shared_programs: self.export.gpu_prewarm.clone(),
         };
@@ -224,8 +226,6 @@ impl CalibRawApp {
             queue: render_state.queue.clone(),
             programs,
             platform: Arc::clone(&self.platform),
-            release_previous_preview: self.caps().constrained_memory()
-                && self.export.task.is_some(),
             source,
             profile_reload,
             editing_time_override_ms,
@@ -314,6 +314,7 @@ impl CalibRawApp {
         self.develop.image_status = tr_fmt("Loading {label}…", &[("label", &label)]);
         self.preview.original_exposure = initial_exposure;
         self.preview.original_requested = false;
+        self.preview.original_toggled = false;
         self.preview.original_rendered_state = None;
         self.clear_android_original_hold();
         self.develop.exposure = initial_exposure;
@@ -546,15 +547,14 @@ impl CalibRawApp {
                         "CalibRaw could not decode this file with the available RAW decoders. \
                          The camera or RAW variant may not be supported yet.",
                     );
-                    egui::CollapsingHeader::new(tr("Technical details"))
-                        .default_open(false)
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::Label::new(egui::RichText::new(&dialog.detail).monospace())
-                                    .wrap()
-                                    .selectable(true),
-                            );
-                        });
+                    let details = tr("Technical details");
+                    moduwu_design::disclosure(ui, details, details, false, |ui| {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&dialog.detail).monospace())
+                                .wrap()
+                                .selectable(true),
+                        );
+                    });
                 },
                 |ui| {
                     close |= moduwu_design::secondary_button(ui, tr("Close")).clicked();

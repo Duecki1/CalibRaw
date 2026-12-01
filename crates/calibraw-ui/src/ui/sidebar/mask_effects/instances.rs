@@ -58,7 +58,7 @@ pub(super) fn instance_row<T: Copy + Default>(
             let name = tr_fmt(names.item, &[("number", &number)]);
             let response = moduwu_design::chip(
                 ui,
-                chip_label(ui, color(instance), index),
+                chip_label(ui, color(instance), &name),
                 index == *selected,
             );
             response.widget_info(|| {
@@ -73,16 +73,19 @@ pub(super) fn instance_row<T: Copy + Default>(
                 *selected = index;
             }
         }
-        let size = egui::vec2(26.0, 26.0);
         let can_add = selection.room && !instances.is_full();
-        let add = moduwu_design::icon_button_enabled(
-            ui,
-            can_add,
-            egui_phosphor::regular::PLUS,
-            size,
-            tr(names.add),
-        )
-        .on_disabled_hover_text(tr(names.no_room));
+        let add = ui
+            .add_enabled_ui(can_add, |ui| {
+                moduwu_design::labelled_icon_button(
+                    ui,
+                    moduwu_design::ButtonKind::Secondary,
+                    Some(moduwu_design::Icon::Plus),
+                    tr(names.add),
+                    None,
+                )
+            })
+            .inner
+            .on_disabled_hover_text(tr(names.no_room));
         if add.clicked() {
             if let Some(copy) = instances.get(*selected).map(&added) {
                 if instances.insert(*selected + 1, copy) {
@@ -91,33 +94,36 @@ pub(super) fn instance_row<T: Copy + Default>(
                 }
             }
         }
-        let remove = moduwu_design::icon_button_enabled(
-            ui,
-            instances.count() > 1,
-            egui_phosphor::regular::MINUS,
-            size,
-            tr(names.remove),
-        );
-        if remove.clicked() && instances.remove(*selected) {
+        let remove = instances.count() > 1
+            && moduwu_design::ghost_icon_button(
+                ui,
+                moduwu_design::Icon::Minus,
+                egui::Vec2::splat(moduwu_design::Metrics::of(ui.ctx()).control_height),
+                tr(names.remove),
+            )
+            .clicked();
+        if remove && instances.remove(*selected) {
             *selected = (*selected).min(instances.count() - 1);
             changed = true;
         }
     });
+    ui.add_space(moduwu_design::SPACE_XS);
+    moduwu_design::section_divider(ui);
     changed
 }
 
-/// A dot in the instance's colour, then its number.
-fn chip_label(ui: &Ui, color: [f32; 3], index: usize) -> egui::text::LayoutJob {
+/// A dot in the instance's colour, then its name.
+fn chip_label(ui: &Ui, color: [f32; 3], label: &str) -> egui::text::LayoutJob {
     let [r, g, b] = color.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
     let font = egui::TextStyle::Button.resolve(ui.style());
     let mut job = egui::text::LayoutJob::default();
     job.append(
-        egui_phosphor::regular::CIRCLE,
+        "●",
         0.0,
         egui::TextFormat::simple(font.clone(), egui::Color32::from_rgb(r, g, b)),
     );
     job.append(
-        &(index + 1).to_string(),
+        label,
         4.0,
         egui::TextFormat::simple(font, ui.visuals().text_color()),
     );

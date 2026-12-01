@@ -59,7 +59,7 @@ repository = "https://github.com/Duecki1/CalibRaw"
 readme = "README.md"
 
 [workspace.dependencies]
-moduwu-design = { version = "5.0.0", git = "https://github.com/Duecki1/Moduwu", rev = "1bb8d71f5e8351d0f712c8c8f20691c4cd9bc8ef" }
+moduwu-design = { version = "7.0.0", git = "https://github.com/Duecki1/Moduwu", rev = "521a711f1f7aada2f572916c5d0aaec2eea55e07" }
 calibraw-core = { version = "1.5.1", path = "crates/calibraw-core" }
 calibraw-gpu = { version = "1.5.1", path = "crates/calibraw-gpu" }
 calibraw-ai = { version = "1.5.1", path = "crates/calibraw-ai" }
@@ -107,7 +107,7 @@ zune-jpegxl = "0.5.2"
 
 eframe = { version = "0.36", default-features = false }
 egui = "0.36"
-egui-phosphor = "0.14"
+egui-phosphor = { version = "0.14", default-features = false, features = ["bold", "fill"] }
 egui-wgpu = "0.36"
 wgpu = "30"
 # The versions wgpu-hal 30 uses, for its Vulkan and Metal handles.

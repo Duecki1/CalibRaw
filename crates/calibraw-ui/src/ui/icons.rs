@@ -1,5 +1,5 @@
-use eframe::egui::{self, Response, Sense, Ui, Vec2};
-use egui_phosphor::regular;
+use eframe::egui::{self, Sense, Ui};
+use egui_phosphor::bold;
 
 use crate::i18n::tr;
 
@@ -7,27 +7,15 @@ use crate::i18n::tr;
 pub(crate) enum UiIcon {
     Sidebar,
     Filmstrip,
-    PhotoOverlay,
 }
 
 impl UiIcon {
-    fn glyph(self) -> &'static str {
+    pub(crate) fn glyph(self) -> moduwu_design::Glyph<'static> {
         match self {
-            Self::Sidebar => regular::SIDEBAR_SIMPLE,
-            Self::Filmstrip => regular::IMAGE,
-            Self::PhotoOverlay => regular::PICTURE_IN_PICTURE,
+            Self::Sidebar => moduwu_design::Icon::Panel.into(),
+            Self::Filmstrip => moduwu_design::Icon::Film.into(),
         }
     }
-}
-
-pub(crate) fn icon_toggle_button(
-    ui: &mut Ui,
-    icon: UiIcon,
-    selected: bool,
-    size: Vec2,
-    tooltip: &str,
-) -> Response {
-    moduwu_design::ghost_icon_toggle_button(ui, icon.glyph(), selected, size, tooltip)
 }
 
 /// One folder of a folder tree, `depth` levels below its top folder.
@@ -42,9 +30,9 @@ pub(crate) fn folder_tree_row(
     sense: Sense,
 ) -> moduwu_design::TreeRowResponse {
     let icon = if expanded == Some(true) {
-        regular::FOLDER_OPEN
+        bold::FOLDER_OPEN
     } else {
-        regular::FOLDER
+        bold::FOLDER
     };
     folder_tree_row_with_icon(ui, id_salt, name, depth, expanded, selected, sense, icon)
 }

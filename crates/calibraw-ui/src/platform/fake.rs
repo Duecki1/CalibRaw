@@ -61,6 +61,35 @@ impl Platform for FakePlatform {
         Ok(self.library_folders.lock().unwrap().clone())
     }
 
+    fn extract_library_preview(
+        &self,
+        uri: &str,
+        _display_name: &str,
+        _bytes: u64,
+        _modified_seconds: u64,
+        maximum_edge: u32,
+        read_display_metadata: bool,
+    ) -> Result<
+        (
+            crate::pipeline::RawThumbnail,
+            Option<crate::pipeline::RawDisplayMetadata>,
+        ),
+        String,
+    > {
+        let path = uri
+            .strip_prefix("file://")
+            .map(Path::new)
+            .ok_or_else(|| "No local preview for this document".to_owned())?;
+        if read_display_metadata {
+            crate::pipeline::load_raw_thumbnail_with_display_metadata(path, maximum_edge)
+                .map_err(|error| error.to_string())
+        } else {
+            crate::pipeline::load_raw_thumbnail(path, maximum_edge)
+                .map(|thumbnail| (thumbnail, None))
+                .map_err(|error| error.to_string())
+        }
+    }
+
     fn select_library_folder(&self, relative_path: &str) -> Result<(), String> {
         self.record(format!("select_library_folder {relative_path}"));
         Ok(())

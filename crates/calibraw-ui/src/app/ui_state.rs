@@ -25,8 +25,11 @@ pub(crate) enum AppTab {
 
 pub(crate) struct PreferencesState {
     pub(crate) interactive_preview_fallback: bool,
+    pub(crate) show_performance_stats: bool,
     pub(crate) image_relative_brush_size: bool,
     pub(crate) show_develop_navigation_labels: bool,
+    pub(crate) mask_list_placement: crate::performance_settings::MaskListPlacement,
+    pub(crate) mask_overlay_tint: crate::performance_settings::MaskOverlayTint,
     pub(crate) close_other_cards: bool,
     pub(crate) develop_card_order: DevelopCardOrder,
     pub(crate) shortcuts: Shortcuts,
@@ -51,6 +54,9 @@ pub(crate) struct PreferencesState {
     pub(crate) ui_design: UiDesign,
     pub(crate) ui_density: crate::appearance::UiDensity,
     pub(crate) preview_backdrop: PreviewBackdrop,
+    pub(crate) ui_scale: crate::appearance::UiScale,
+    /// The stop the Portrait tool sheet opens at.
+    pub(crate) develop_sheet_stop: crate::ui::develop_viewport::SheetStop,
     pub(crate) language: crate::i18n::LanguageChoice,
     pub(crate) onboarding_completed: bool,
     pub(crate) subject_mask_quality_chosen: bool,
@@ -93,21 +99,36 @@ pub(crate) enum SettingsDialog {
     Editors,
 }
 
-/// A foldable section of Settings, in the order they are shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SettingsSection {
+/// Standalone Settings destinations. The phone category list has no page
+/// selected until the user opens one.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+pub(crate) enum SettingsPage {
+    #[default]
     General,
+    Appearance,
+    Library,
     Editing,
-    KeyboardShortcuts,
-    NewPhotos,
-    CopyPaste,
+    ColorLens,
     Export,
-    ColorProfiles,
     Performance,
     Ai,
-    Updates,
+    Keyboard,
     About,
-    Diagnostics,
+}
+
+impl SettingsPage {
+    pub(crate) const ALL: [Self; 10] = [
+        Self::General,
+        Self::Appearance,
+        Self::Library,
+        Self::Editing,
+        Self::ColorLens,
+        Self::Export,
+        Self::Performance,
+        Self::Ai,
+        Self::Keyboard,
+        Self::About,
+    ];
 }
 
 /// Settings waits for the next key press to bind it to `action`, replacing
@@ -126,6 +147,8 @@ pub(crate) struct UnsupportedFileDialog {
 
 pub(crate) struct UiState {
     pub(crate) active_tab: AppTab,
+    /// The tab Settings returns to when its button is pressed again.
+    pub(crate) tab_before_settings: AppTab,
     pub(crate) sidebar_tab: SidebarTab,
     pub(crate) status: String,
     pub(crate) adaptive_preview_backdrop: egui::Color32,
@@ -141,8 +164,11 @@ pub(crate) struct UiState {
     /// The feature tip offered and not yet answered.
     pub(in crate::app) tip: Option<ShownTip>,
     pub(in crate::app) version_check: version_update::VersionCheckState,
-    /// The Settings section that is open; opening one closes the others.
-    pub(crate) settings_section: Option<SettingsSection>,
+    pub(crate) settings_page: Option<SettingsPage>,
+    pub(crate) settings_search: String,
+    /// The shell the installed theme's metrics are for; the frame starts by
+    /// following the screen ([`CalibRawApp::sync_shell`]).
+    pub(crate) shell: crate::ui::layout::Shell,
     /// The shortcut whose keys Settings is waiting for.
     pub(crate) shortcut_recording: Option<ShortcutRecording>,
     /// What the last recorded key did, shown under that shortcut's row.
@@ -160,6 +186,8 @@ pub(crate) struct UiState {
     pub(in crate::app) numeric_keyboard: bool,
     /// The confirmation of the last rating or flag key, while it shows.
     pub(crate) review_feedback: Option<crate::ui::library::ReviewFeedback>,
+    /// The recent frames the performance statistics strip averages.
+    pub(crate) performance_stats: crate::ui::performance_stats::PerformanceStats,
 }
 
 /// Media-library workflows the platform finishes asynchronously: its picker,

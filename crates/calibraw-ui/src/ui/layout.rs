@@ -9,6 +9,38 @@ pub(crate) const DEVELOP_TOOL_RAIL_ID: &str = "develop_tool_rail";
 pub(crate) const DEVELOP_SIDEBAR_ID: &str = "develop_sidebar_right";
 pub(crate) const DEVELOP_MASK_STRIP_ID: &str = "develop_horizontal_mask_strip";
 
+/// The frame the app puts around its destinations. It follows the device
+/// class, not the orientation, so turning a tablet keeps its shell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shell {
+    /// Library | Develop and Settings in a top bar on every destination,
+    /// Folders in a column beside the library, Settings categories beside
+    /// their page, and inset surfaces: desktops, and tablets with touch
+    /// controls.
+    Desktop,
+    /// Each destination draws its own header, Folders and Settings open as
+    /// pages, and Develop is Portrait: phones.
+    Phone,
+}
+
+impl Shell {
+    /// The shell for the app's `screen` area in points at the interface
+    /// `zoom` factor: Desktop wherever the docked Develop arrangement fits in
+    /// some orientation ([`DevelopArrangement::can_dock`]).
+    pub(crate) fn of(caps: PlatformCaps, screen: Vec2, zoom: f32) -> Self {
+        if DevelopArrangement::roomy(caps, screen, zoom) {
+            Self::Desktop
+        } else {
+            Self::Phone
+        }
+    }
+
+    /// The shell for the frame `ctx` is drawing.
+    pub(crate) fn current(caps: PlatformCaps, ctx: &egui::Context) -> Self {
+        Self::of(caps, ctx.content_rect().size(), ctx.zoom_factor())
+    }
+}
+
 /// How the Develop tab places the photo and its tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DevelopArrangement {
@@ -29,16 +61,203 @@ impl DevelopArrangement {
     pub(crate) const TABLET_MIN_SHORT_SIDE: f32 = 600.0;
 
     /// The arrangement for the app's `screen` area in points
-    /// (`Context::content_rect`). It includes the system bars, which
-    /// Android's smallest width does not subtract either.
-    pub(crate) fn of(caps: PlatformCaps, screen: Vec2) -> Self {
+    /// (`Context::content_rect`) at the interface `zoom` factor. It includes
+    /// the system bars, which Android's smallest width does not subtract
+    /// either. The device class comes from the unscaled size
+    /// ([`Self::roomy`]), so a tablet with a larger interface stays a tablet;
+    /// the fit comes from the scaled one.
+    pub(crate) fn of(caps: PlatformCaps, screen: Vec2, zoom: f32) -> Self {
         let landscape = ScreenLayout::from_size(screen) == ScreenLayout::Horizontal;
-        let roomy = caps.is_desktop() || screen.min_elem() >= Self::TABLET_MIN_SHORT_SIDE;
-        if landscape && roomy {
+        if landscape && Self::roomy(caps, screen, zoom) {
             Self::Docked
         } else {
             Self::Overlay
         }
+    }
+
+    /// The arrangement for the frame `ctx` is drawing.
+    pub(crate) fn current(caps: PlatformCaps, ctx: &egui::Context) -> Self {
+        Self::of(caps, ctx.content_rect().size(), ctx.zoom_factor())
+    }
+
+    /// Whether the device can show the docked arrangement in some
+    /// orientation: desktops and tablets, not phones.
+    pub(crate) fn can_dock(caps: PlatformCaps, ctx: &egui::Context) -> bool {
+        Self::roomy(caps, ctx.content_rect().size(), ctx.zoom_factor())
+    }
+
+    /// A desktop, or a touch screen whose unscaled shortest side reaches
+    /// [`Self::TABLET_MIN_SHORT_SIDE`].
+    fn roomy(caps: PlatformCaps, screen: Vec2, zoom: f32) -> bool {
+        caps.is_desktop() || screen.min_elem() * zoom >= Self::TABLET_MIN_SHORT_SIDE
+    }
+}
+
+/// The docked Develop shell's surfaces. With a pointer the top bar and tool
+/// rail sit on the window colour, and the photo canvas (with the filmstrip
+/// below it), the mask column and the adjustment panel are rounded surfaces
+/// inset by the surface gap: 8 points at comfortable density and 6 at
+/// compact (Moduwu's `card_gap`), with the matching surface radius. A
+/// tablet's metrics (`Metrics::tablet`) keep the same gaps; a phone's have
+/// none, so its panels are flat and edge to edge.
+#[derive(Clone, Copy)]
+pub(crate) struct DockedSurfaces {
+    /// Space between surfaces and from the window edges, in points.
+    gap: i8,
+    /// Corner radius of each surface, in points.
+    radius: u8,
+}
+
+impl DockedSurfaces {
+    pub(crate) fn of(ctx: &egui::Context) -> Self {
+        let metrics = moduwu_design::Metrics::of(ctx);
+        let gap = metrics.card_gap.round() as i8;
+        Self {
+            gap,
+            radius: if gap > 0 {
+                metrics.card_radius.round() as u8
+            } else {
+                0
+            },
+        }
+    }
+
+    /// The gap between surfaces, in points.
+    pub(crate) fn gap(self) -> f32 {
+        f32::from(self.gap)
+    }
+
+    /// The corner radius of the surfaces, in points; 0 when flat.
+    pub(crate) fn radius(self) -> u8 {
+        self.radius
+    }
+
+    /// Whether the surfaces are inset, rather than flat panels.
+    pub(crate) const fn inset(self) -> bool {
+        self.gap > 0
+    }
+
+    /// An inset Library or Settings surface with the same padding and radius
+    /// as the editor. The caller places it beside any neighbouring column.
+    pub(crate) fn destination_frame(self, ui: &egui::Ui) -> egui::Frame {
+        let frame = moduwu_design::panel_frame(ui)
+            .inner_margin(egui::Margin::same(panel_padding(ui.ctx()) as i8));
+        if self.inset() {
+            frame.corner_radius(self.radius)
+        } else {
+            frame
+        }
+    }
+
+    /// The tool rail: on the window colour beside the inset panel.
+    pub(crate) fn rail_frame(self, ui: &egui::Ui) -> egui::Frame {
+        if self.inset() {
+            moduwu_design::window_frame(ui)
+        } else {
+            moduwu_design::panel_frame(ui)
+        }
+    }
+
+    /// The adjustment panel, next to the rail with the gap below it. Its
+    /// contents pad themselves ([`panel_padding`]), so the scroll bar runs
+    /// along the panel's edge; the bottom keeps clear of the rounded corners.
+    pub(crate) fn panel_frame(self, ui: &egui::Ui) -> egui::Frame {
+        let inner = egui::Margin {
+            bottom: (f32::from(self.radius) * 0.4).round() as i8,
+            ..egui::Margin::ZERO
+        };
+        if !self.inset() {
+            return moduwu_design::panel_frame(ui).inner_margin(inner);
+        }
+        moduwu_design::surface_frame(ui, ui.visuals().panel_fill)
+            .inner_margin(inner)
+            .outer_margin(egui::Margin {
+                bottom: self.gap,
+                ..egui::Margin::ZERO
+            })
+    }
+
+    /// The docked mask column, between the canvas and the panel, with
+    /// `inner` around its contents.
+    pub(crate) fn column_frame(self, ui: &egui::Ui, inner: egui::Margin) -> egui::Frame {
+        if !self.inset() {
+            return moduwu_design::panel_frame(ui).inner_margin(inner);
+        }
+        moduwu_design::surface_frame(ui, ui.visuals().panel_fill)
+            .inner_margin(inner)
+            .outer_margin(egui::Margin {
+                right: self.gap,
+                bottom: self.gap,
+                ..egui::Margin::ZERO
+            })
+    }
+
+    /// The photo canvas in `backdrop`. While the filmstrip shows it shares
+    /// the canvas surface, so the canvas keeps square lower corners.
+    pub(crate) fn canvas_frame(self, backdrop: egui::Color32, filmstrip: bool) -> egui::Frame {
+        let radius = self.radius;
+        let lower = if filmstrip { 0 } else { radius };
+        egui::Frame::new()
+            .fill(backdrop)
+            .inner_margin(egui::Margin::ZERO)
+            .corner_radius(egui::CornerRadius {
+                nw: radius,
+                ne: radius,
+                sw: lower,
+                se: lower,
+            })
+            .outer_margin(egui::Margin {
+                left: self.gap,
+                right: self.gap,
+                top: 0,
+                bottom: if filmstrip { 0 } else { self.gap },
+            })
+    }
+
+    /// The filmstrip: the lower end of the canvas surface, in `backdrop`.
+    pub(crate) fn filmstrip_frame(self, backdrop: egui::Color32) -> egui::Frame {
+        let radius = self.radius;
+        egui::Frame::new()
+            .fill(backdrop)
+            .inner_margin(egui::Margin::ZERO)
+            .corner_radius(egui::CornerRadius {
+                nw: 0,
+                ne: 0,
+                sw: radius,
+                se: radius,
+            })
+            .outer_margin(egui::Margin {
+                left: self.gap,
+                right: self.gap,
+                top: 0,
+                bottom: self.gap,
+            })
+    }
+}
+
+/// Space between the adjustment panel's edges and its contents, in points:
+/// 14 at comfortable density, 10 at compact and 16 on touch layouts.
+pub(crate) fn panel_padding(ctx: &egui::Context) -> f32 {
+    let metrics = moduwu_design::Metrics::of(ctx);
+    if metrics.touch_layout {
+        16.0
+    } else if metrics.density.is_compact() {
+        10.0
+    } else {
+        14.0
+    }
+}
+
+/// Height of a dashed add row in a panel (New preset, Add effect): 36 pt,
+/// 32 at compact density and 48 on touch layouts.
+pub(crate) fn add_row_height(ctx: &egui::Context) -> f32 {
+    let metrics = moduwu_design::Metrics::of(ctx);
+    if metrics.touch_layout {
+        48.0
+    } else if metrics.density.is_compact() {
+        32.0
+    } else {
+        36.0
     }
 }
 
@@ -79,6 +298,34 @@ pub(crate) fn docked_panel_contents<R>(
     ui.expand_to_include_rect(rect);
     inner
 }
+
+/// The docked Develop panel's width before the user resizes it: 320 points
+/// in Modern and 284 in Compact with a pointer; touch tablets keep
+/// `screen_default`, a share of the screen.
+pub(crate) fn develop_sidebar_default_width(ctx: &egui::Context, screen_default: f32) -> f32 {
+    let metrics = moduwu_design::Metrics::of(ctx);
+    if metrics.touch_layout {
+        screen_default
+    } else if metrics.density.is_compact() {
+        COMPACT_SIDEBAR_WIDTH
+    } else {
+        ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH
+    }
+}
+
+/// The narrowest the docked Develop panel gets: Compact's default width at
+/// compact pointer density, otherwise Moduwu's minimum.
+pub(crate) fn develop_sidebar_min_width(ctx: &egui::Context) -> f32 {
+    let metrics = moduwu_design::Metrics::of(ctx);
+    if metrics.density.is_compact() && !metrics.touch_layout {
+        COMPACT_SIDEBAR_WIDTH
+    } else {
+        ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH
+    }
+}
+
+/// Default and minimum width of the docked Develop panel in Compact.
+const COMPACT_SIDEBAR_WIDTH: f32 = 284.0;
 
 pub(crate) fn develop_sidebar_max_width(viewport: Vec2) -> f32 {
     (viewport.x * 0.48).clamp(

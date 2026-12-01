@@ -126,7 +126,7 @@ impl StagePlan {
                 exposure.copy_group_from(final_exposure, group);
             });
         }
-        self.exposure_step("Lens Corrections", |exposure| {
+        self.exposure_step("Lens corrections", |exposure| {
             exposure.copy_lens_correction_from(final_exposure);
         });
         if let Some(look) = look {

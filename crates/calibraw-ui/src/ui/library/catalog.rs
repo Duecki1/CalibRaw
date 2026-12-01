@@ -8,7 +8,18 @@ use crate::ui::capture_format::{
 /// selected thumbnail height rather than enlarging their images to fill space.
 const THUMBNAIL_IMAGE_HORIZONTAL_INSET: f32 = 0.0;
 const THUMBNAIL_IMAGE_VERTICAL_CHROME: f32 = 0.0;
-pub(super) const THUMBNAIL_CARD_RADIUS: f32 = moduwu_design::CARD_RADIUS;
+/// Corner radius of a library thumbnail. Touch layouts use the control
+/// radius rather than their larger surface radius, which leaves more of the
+/// photo at thumbnail size; with a pointer it matches the hover card nested
+/// in the tile.
+pub(super) fn thumbnail_radius(ctx: &egui::Context) -> f32 {
+    let metrics = moduwu_design::Metrics::of(ctx);
+    if metrics.touch_layout {
+        metrics.control_radius()
+    } else {
+        moduwu_design::CARD_RADIUS
+    }
+}
 
 pub(super) fn send_scan_failure(
     sender: &mpsc::SyncSender<ScanEvent>,
@@ -385,32 +396,21 @@ pub(super) fn thumbnail_tile(
     });
     let tile_rect = rect;
     let image_rect = tile_rect;
+    let radius = thumbnail_radius(ui.ctx());
     let painter = ui.painter_at(tile_rect);
     if let Some(texture) = &entry.texture {
         let uv = thumbnail_cover_uv(entry.thumbnail_size, image_rect.size());
         painter.add(
-            egui::epaint::RectShape::filled(image_rect, THUMBNAIL_CARD_RADIUS, Color32::WHITE)
+            egui::epaint::RectShape::filled(image_rect, radius, Color32::WHITE)
                 .with_texture(texture.id(), uv),
         );
         // The thumbnail stays until the saved edits it lacks have rendered.
         if entry.edits == ThumbnailEdits::Rendering {
-            crate::ui::components::loading_wave::paint_loading_wave(
-                ui,
-                image_rect,
-                THUMBNAIL_CARD_RADIUS,
-            );
+            crate::ui::components::loading_wave::paint_loading_wave(ui, image_rect, radius);
         }
     } else {
-        painter.rect_filled(
-            image_rect,
-            THUMBNAIL_CARD_RADIUS,
-            ui.visuals().extreme_bg_color,
-        );
-        crate::ui::components::loading_wave::paint_loading_wave(
-            ui,
-            image_rect,
-            THUMBNAIL_CARD_RADIUS,
-        );
+        painter.rect_filled(image_rect, radius, ui.visuals().extreme_bg_color);
+        crate::ui::components::loading_wave::paint_loading_wave(ui, image_rect, radius);
         painter.text(
             image_rect.center(),
             Align2::CENTER_CENTER,
@@ -456,20 +456,16 @@ pub(super) fn thumbnail_tile(
 pub(super) fn paint_thumbnail_selection(ui: &Ui, rect: egui::Rect, selected: bool, active: bool) {
     let painter = ui.painter_at(rect);
     let accent = ui.visuals().selection.bg_fill;
+    let radius = thumbnail_radius(ui.ctx());
     if selected {
-        painter.rect_filled(rect, THUMBNAIL_CARD_RADIUS, accent.gamma_multiply(0.28));
-        painter.rect_stroke(
-            rect,
-            THUMBNAIL_CARD_RADIUS,
-            Stroke::new(3.0, accent),
-            StrokeKind::Inside,
-        );
+        painter.rect_filled(rect, radius, accent.gamma_multiply(0.28));
+        painter.rect_stroke(rect, radius, Stroke::new(3.0, accent), StrokeKind::Inside);
     }
     if active {
         let inset = if selected { 3.0 } else { 0.0 };
         painter.rect_stroke(
             rect.shrink(inset),
-            THUMBNAIL_CARD_RADIUS,
+            radius,
             Stroke::new(2.0, ui.visuals().strong_text_color()),
             StrokeKind::Inside,
         );
@@ -530,11 +526,16 @@ pub(super) fn thumbnail_check_circle(
     thumbnail_rect: egui::Rect,
     selected: bool,
 ) -> egui::Response {
+    let edge = if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
+        48.0
+    } else {
+        CHECK_HIT_EDGE
+    };
     let hit_rect = egui::Rect::from_min_size(
         thumbnail_rect.min,
         egui::vec2(
-            CHECK_HIT_EDGE.min(thumbnail_rect.width()),
-            CHECK_HIT_EDGE.min(thumbnail_rect.height()),
+            edge.min(thumbnail_rect.width()),
+            edge.min(thumbnail_rect.height()),
         ),
     );
     let response = ui
@@ -570,17 +571,13 @@ pub(super) fn thumbnail_check_circle(
     };
     painter.circle(center, radius, fill, Stroke::new(1.5, Color32::WHITE));
     if selected || response.hovered() {
-        let tick = [
-            center + egui::vec2(-5.0, 0.5),
-            center + egui::vec2(-1.5, 4.0),
-            center + egui::vec2(5.0, -3.5),
-        ];
         let color = if selected {
             Color32::WHITE
         } else {
             Color32::from_white_alpha(170)
         };
-        painter.add(egui::Shape::line(tick.to_vec(), Stroke::new(2.2, color)));
+        let icon = moduwu_design::Glyph::from(moduwu_design::Icon::Check);
+        icon.paint(&painter, center, 14.0, color);
     }
 
     response.on_hover_text(if selected {

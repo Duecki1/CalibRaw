@@ -581,6 +581,7 @@ impl CalibRawApp {
         );
         if let Some((snapshot, masks_changed, remove_changed)) = snapshot {
             self.apply_edit_snapshot(snapshot, masks_changed, remove_changed);
+            self.clear_preset_row_selection();
             self.ui.notice = Some(tr("Undid edit.").to_owned());
         }
     }
@@ -596,6 +597,7 @@ impl CalibRawApp {
         );
         if let Some((snapshot, masks_changed, remove_changed)) = snapshot {
             self.apply_edit_snapshot(snapshot, masks_changed, remove_changed);
+            self.clear_preset_row_selection();
             self.ui.notice = Some(tr("Redid edit.").to_owned());
         }
     }

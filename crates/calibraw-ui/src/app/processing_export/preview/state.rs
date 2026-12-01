@@ -199,6 +199,8 @@ impl CalibRawApp {
     /// last notice is dismissed.
     pub(in crate::app) fn note_preview_edit(&mut self) {
         self.preview.full_resolution.cancel_running();
+        // The edit may need a different graph: a failed crop is tried again.
+        self.preview.detail_failed = None;
         self.ui.notice = None;
     }
 
@@ -229,7 +231,14 @@ impl CalibRawApp {
         self.egui_ctx.request_repaint();
     }
 
-    pub(crate) fn set_original_preview_requested(&mut self, requested: bool) {
+    /// Shows the original while Compare is on or a touch hold shows it
+    /// ([`crate::app::AndroidOriginalHoldPhase::ShowingOriginal`]), after
+    /// either changed.
+    pub(crate) fn refresh_original_preview(&mut self) {
+        let held = self.preview.original_hold.is_some_and(|hold| {
+            hold.phase == crate::app::AndroidOriginalHoldPhase::ShowingOriginal
+        });
+        let requested = self.preview.original_toggled || held;
         if self.preview.original_requested == requested {
             return;
         }
@@ -238,8 +247,18 @@ impl CalibRawApp {
         self.egui_ctx.request_repaint();
     }
 
+    /// Compare: shows the original until switched off again. A hold that
+    /// ends while it is on leaves the original showing.
     pub(crate) fn toggle_original_preview(&mut self) {
-        self.set_original_preview_requested(!self.preview.original_requested);
+        self.preview.original_toggled = !self.preview.original_toggled;
+        self.refresh_original_preview();
+    }
+
+    /// Switches Compare off and ends a touch hold, showing the edit.
+    pub(crate) fn hide_original_preview(&mut self) {
+        self.preview.original_toggled = false;
+        self.preview.original_hold = None;
+        self.refresh_original_preview();
     }
 
     pub(crate) fn sync_original_preview(&mut self, frame: &eframe::Frame) {

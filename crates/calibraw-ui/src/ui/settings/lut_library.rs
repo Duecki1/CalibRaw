@@ -56,7 +56,7 @@ impl Settings {
                             let size = moduwu_design::toolbar_icon_size();
                             if moduwu_design::ghost_icon_button(
                                 ui,
-                                egui_phosphor::regular::TRASH,
+                                egui_phosphor::bold::TRASH,
                                 size,
                                 &tr_fmt("Remove {name}", &[("name", &entry.name)]),
                             )
@@ -66,7 +66,7 @@ impl Settings {
                             }
                             if moduwu_design::ghost_icon_button(
                                 ui,
-                                egui_phosphor::regular::PENCIL_SIMPLE,
+                                egui_phosphor::bold::PENCIL_SIMPLE,
                                 size,
                                 &tr_fmt("Rename {name}", &[("name", &entry.name)]),
                             )
@@ -90,7 +90,7 @@ impl Settings {
                         app.luts.is_available(),
                         format!(
                             "{}  {}",
-                            egui_phosphor::regular::DOWNLOAD_SIMPLE,
+                            egui_phosphor::bold::DOWNLOAD_SIMPLE,
                             tr("Import…")
                         ),
                     )

@@ -70,11 +70,6 @@ pub(crate) enum PeopleEdit {
 pub(crate) enum MaskPropertyAction {
     /// Whole-mask opacity.
     SetOpacity(f32),
-    /// Whether the whole mask applies.
-    SetGroupEnabled(bool),
-    ToggleGroupInvert,
-    /// Whether the selected component takes part in the mask.
-    SetComponentEnabled(bool),
     ToggleComponentInvert,
     /// Strength of the selected component's combine step.
     SetComponentOpacity(f32),
@@ -140,11 +135,7 @@ pub(crate) fn apply_mask_property_actions(
 ) -> MaskPropertyChanges {
     let mut changes = MaskPropertyChanges::default();
     for action in actions {
-        if let MaskPropertyAction::SetGroupEnabled(enabled) = action {
-            changes.adjustments |= mask.common.set_enabled(enabled);
-        } else {
-            changes.geometry |= apply_mask_property_action(mask, component_index, controls, action);
-        }
+        changes.geometry |= apply_mask_property_action(mask, component_index, controls, action);
     }
     changes
 }
@@ -159,10 +150,6 @@ fn apply_mask_property_action(
     match action {
         MaskPropertyAction::SetOpacity(opacity) => {
             mask.set_opacity(opacity);
-            true
-        }
-        MaskPropertyAction::ToggleGroupInvert => {
-            mask.common.toggle_invert();
             true
         }
         MaskPropertyAction::SetBrushMode(mode) => {
@@ -235,7 +222,6 @@ fn apply_component_action(component: &mut MaskComponent, action: MaskPropertyAct
             component.common.toggle_invert();
             true
         }
-        MaskPropertyAction::SetComponentEnabled(enabled) => component.common.set_enabled(enabled),
         MaskPropertyAction::SetComponentOpacity(opacity) => component.set_opacity(opacity),
         MaskPropertyAction::SetCombine(combine) => component.set_combine(combine),
         MaskPropertyAction::SetFeather(value) => {

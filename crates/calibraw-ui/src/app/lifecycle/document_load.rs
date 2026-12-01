@@ -68,8 +68,9 @@ pub(super) struct CameraProfileSettings {
 }
 
 /// GPU programs that can be reused instead of compiling the preview anew.
+/// Only the programs are carried: the previous document's graph is released
+/// before this one's is allocated.
 pub(super) struct PreviewProgramSources {
-    pub(super) previous_pipeline: Option<RawGpuPipeline>,
     pub(super) retained_template: Option<RawGpuProgramTemplate>,
     pub(super) shared_programs: Option<Arc<crate::pipeline::GpuProgramPrewarm>>,
 }
@@ -99,9 +100,6 @@ pub(super) struct DocumentLoadJob {
     pub(super) queue: wgpu::Queue,
     pub(super) programs: PreviewProgramSources,
     pub(super) platform: Arc<dyn Platform>,
-    /// Release the previous preview pipeline before decoding: set where
-    /// memory is constrained and an export is running.
-    pub(super) release_previous_preview: bool,
 }
 
 type SidecarLookup = Result<Option<crate::sidecar::LoadedSidecar>, crate::sidecar::SidecarError>;
@@ -128,20 +126,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         queue,
         programs,
         platform,
-        release_previous_preview,
     } = job;
-    // Constrained memory cannot afford two preview pipelines alongside a running export.
-    let programs = if release_previous_preview {
-        calibraw_core::diagnostics::record(
-            "Released the previous Android preview before concurrent RAW open",
-        );
-        PreviewProgramSources {
-            previous_pipeline: None,
-            ..programs
-        }
-    } else {
-        programs
-    };
 
     let sidecar_started = Instant::now();
     let loaded_sidecar = load_sidecar_for_target(&source.sidecar_target, &*platform);
@@ -1186,55 +1171,42 @@ fn create_preview_pipeline(
     mask_count: usize,
 ) -> Result<RawGpuPipeline, String> {
     let PreviewProgramSources {
-        previous_pipeline,
         retained_template,
         shared_programs,
     } = programs;
-    let template = previous_pipeline
-        .as_ref()
-        .map(RawGpuPipeline::program_template)
-        .or(retained_template);
-
     let options =
         fitted_pipeline_options(mask_count).profile_preview(reserves_profile_preview(preview_raw));
-    let compile = || {
-        RawGpuPipeline::new_reusing(
+    // Programs that fit are not compiled again when the build fails with
+    // them: admission, allocation and device errors stay, and another
+    // attempt would only allocate again.
+    let template = retained_template.filter(|template| template.fits(preview_raw, options.quality));
+    let pipeline_started = Instant::now();
+    let pipeline = match &template {
+        Some(template) => RawGpuPipeline::new(
+            device,
+            queue,
+            preview_raw,
+            params,
+            options.programs(template),
+        ),
+        None => RawGpuPipeline::new_reusing(
             device,
             queue,
             preview_raw,
             params,
             options,
             shared_programs.as_deref(),
+        ),
+    }
+    .map_err(|error| {
+        tr_fmt(
+            "GPU preview setup failed: {error}",
+            &[("error", &format!("{error:#}"))],
         )
-        .map_err(|error| {
-            tr_fmt(
-                "GPU preview setup failed: {error}",
-                &[("error", &format!("{error:#}"))],
-            )
-        })
-    };
-    let pipeline_started = Instant::now();
-    let pipeline = match template {
-        Some(template) => match RawGpuPipeline::new(
-            device,
-            queue,
-            preview_raw,
-            params,
-            options.programs(&template),
-        ) {
-            Ok(pipeline) => {
-                calibraw_core::diagnostics::record("GPU preview reused precompiled programs");
-                pipeline
-            }
-            Err(reuse_error) => {
-                calibraw_core::diagnostics::record(format!(
-                    "GPU preview program reuse unavailable ({reuse_error:#}); compiling programs"
-                ));
-                compile()?
-            }
-        },
-        None => compile()?,
-    };
+    })?;
+    if template.is_some() {
+        calibraw_core::diagnostics::record("GPU preview reused precompiled programs");
+    }
     calibraw_core::diagnostics::record(format!(
         "GPU preview pipeline created in {:.3}s",
         pipeline_started.elapsed().as_secs_f64()

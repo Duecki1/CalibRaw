@@ -1,7 +1,7 @@
-use crate::app::{AppAction, AppTab, CalibRawApp};
+use crate::app::{AppAction, AppTab, CalibRawApp, SaveStatus};
 use crate::i18n::{tr, tr_fmt};
 use crate::ui::capture_format::{
-    format_aperture, format_focal_length, format_iso, format_shutter_speed, FIELD_SEPARATOR,
+    format_aperture, format_iso, format_shutter_speed, FIELD_SEPARATOR,
 };
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
 use eframe::egui::text::{LayoutJob, TextFormat};
@@ -9,14 +9,19 @@ use eframe::egui::{self, Color32, Ui};
 
 pub(crate) struct TopBar;
 
-const LIBRARY_SIDEBAR_ALIGNMENT_ID: &str = "library-sidebar-toolbar-alignment-x";
-const DEVELOP_DOCK_MIN_WIDTH: f32 = 220.0;
-/// Widest the review and zoom group grows when no sidebar dock bounds it,
-/// the narrowest open dock (320 px sidebar plus the 60 px tool rail).
-const DEVELOP_UNDOCKED_CONTROLS_MAX_WIDTH: f32 = 380.0;
 const TOOLBAR_COMPACT_WIDTH: f32 = 620.0;
-const TOOLBAR_COMPACT_REVIEW_WIDTH: f32 = 760.0;
-const TOOLBAR_COMPACT_ZOOM_WIDTH: f32 = 176.0;
+/// Width of the Library and Develop switch: 190 points, 160 when compact.
+const TABS_WIDTH: f32 = 190.0;
+const TABS_COMPACT_WIDTH: f32 = 160.0;
+/// Width of the zoom slider in the zoom menu.
+const DEVELOP_ZOOM_SLIDER_WIDTH: f32 = 180.0;
+/// Below this toolbar width the Develop rating shows its compact editor, so
+/// the photo's name and capture summary keep their room.
+const TOOLBAR_COMPACT_DEVELOP_REVIEW_WIDTH: f32 = 1440.0;
+/// Below this toolbar width Compare shows its icon alone.
+const TOOLBAR_COMPACT_COMPARE_WIDTH: f32 = 1000.0;
+/// Narrowest the open photo's name gets before capture fields drop.
+const PHOTO_NAME_MIN_WIDTH: f32 = 120.0;
 
 const DEVELOP_ZOOM_FIT_POSITION: f32 = 0.18;
 
@@ -41,6 +46,73 @@ const DEVELOP_ZOOM_PRESETS: [(&str, Option<f32>); 4] = [
     ("100% (1:1)", Some(1.0)),
     ("200%", Some(2.0)),
 ];
+
+/// A zoom the user picked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ZoomRequest {
+    /// Fits the photo to the window, centred.
+    Fit,
+    /// A fit-relative zoom.
+    To(f32),
+}
+
+/// The rows of [`DEVELOP_ZOOM_PRESETS`] in a menu, for the fit-relative
+/// `zoom` and the zoom that shows photo pixels 1:1 (`native_zoom`). Where
+/// `checked`, the current choice shows as selected. Returns the zoom picked,
+/// which closes the menu.
+fn zoom_preset_rows(
+    ui: &mut Ui,
+    zoom: f32,
+    native_zoom: Option<f32>,
+    checked: bool,
+) -> Option<ZoomRequest> {
+    let mut picked = None;
+    for (label, scale) in DEVELOP_ZOOM_PRESETS {
+        let request = match (scale, native_zoom) {
+            (None, _) => Some(ZoomRequest::Fit),
+            (Some(scale), Some(native)) => Some(ZoomRequest::To(scale * native)),
+            (Some(_), None) => None,
+        };
+        let mut item = moduwu_design::MenuItem::new(tr(label));
+        if checked {
+            let current = match request {
+                Some(ZoomRequest::Fit) => crate::ui::preview::zoom_is_fit(zoom),
+                Some(ZoomRequest::To(target)) => (zoom - target).abs() <= target * 1.0e-3,
+                None => false,
+            };
+            item = item.selected(current);
+        }
+        if ui.add_enabled(request.is_some(), item).clicked() {
+            picked = request;
+            ui.close();
+        }
+    }
+    picked
+}
+
+/// Zooms the Develop preview as `request` asks, clamped to the preview's
+/// zoom range.
+fn apply_zoom_request(app: &mut CalibRawApp, request: ZoomRequest) {
+    match request {
+        ZoomRequest::Fit => {
+            if (app.preview.zoom - 1.0).abs() > f32::EPSILON || app.preview.center != [0.5, 0.5] {
+                app.preview.zoom = 1.0;
+                app.preview.center = [0.5, 0.5];
+                app.note_preview_motion();
+            }
+        }
+        ZoomRequest::To(zoom) => {
+            let zoom = zoom.clamp(
+                crate::ui::preview::MIN_PREVIEW_ZOOM,
+                crate::ui::preview::MAX_PREVIEW_ZOOM,
+            );
+            if (app.preview.zoom - zoom).abs() > f32::EPSILON {
+                app.preview.zoom = zoom;
+                app.note_preview_motion();
+            }
+        }
+    }
+}
 
 /// The readout for a fit-relative `zoom`: "Fit", or the photo-pixel scale,
 /// where 100% shows one photo pixel per screen pixel.
@@ -67,121 +139,53 @@ fn develop_slider_to_zoom(position: f32) -> f32 {
     }
 }
 
-fn develop_toolbar_dock_geometry(
-    ctx: &egui::Context,
-    app: &CalibRawApp,
-    toolbar_right: f32,
-) -> Option<(f32, f32)> {
-    if app.ui.active_tab != AppTab::Develop {
-        return None;
-    }
-
-    let sidebar_id = egui::Id::new(crate::ui::layout::DEVELOP_SIDEBAR_ID);
-    let separator_x = if app.develop_ui.sidebar_open {
-        // The strip's panel state outlives the strip, so ask whether it shows.
-        if crate::ui::sidebar::Sidebar::shows_mask_strip(app) {
-            egui::PanelState::load(ctx, egui::Id::new(crate::ui::layout::DEVELOP_MASK_STRIP_ID))
-                .map(|state| state.outer_rect.left())
-                .or_else(|| {
-                    egui::PanelState::load(ctx, sidebar_id).map(|state| {
-                        state.outer_rect.left()
-                            - crate::ui::sidebar::Sidebar::HORIZONTAL_MASK_STRIP_WIDTH
-                    })
-                })
-        } else {
-            egui::PanelState::load(ctx, sidebar_id).map(|state| state.outer_rect.left())
-        }
-    } else {
-        egui::PanelState::load(ctx, egui::Id::new(crate::ui::layout::DEVELOP_TOOL_RAIL_ID))
-            .map(|state| state.outer_rect.left())
-    };
-
-    let separator_x = separator_x.unwrap_or_else(|| {
-        // Panel state is available after the first layout pass. Until then use
-        // the same sizing rules as the Develop dock as a one-frame fallback.
-        let viewport_size = ctx.content_rect().size();
-        let mut dock_width = crate::ui::sidebar::Sidebar::docked_tool_rail_width(ctx);
-        if app.develop_ui.sidebar_open {
-            let panel_max = crate::ui::layout::develop_sidebar_max_width(viewport_size);
-            let default_width = moduwu_design::ScreenLayout::Horizontal
-                .sidebar_default_size(viewport_size)
-                .min(panel_max);
-            let sidebar_width = crate::ui::layout::develop_sidebar_user_width(
-                ctx,
-                sidebar_id,
-                default_width,
-                moduwu_design::ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH,
-                panel_max,
-            );
-            dock_width += sidebar_width;
-            if crate::ui::sidebar::Sidebar::shows_mask_strip(app) {
-                dock_width += crate::ui::sidebar::Sidebar::HORIZONTAL_MASK_STRIP_WIDTH;
-            }
-        }
-        ctx.content_rect().right() - dock_width
-    });
-
-    let width = toolbar_right - separator_x;
-    (separator_x.is_finite() && width.is_finite())
-        .then_some((separator_x, width.max(moduwu_design::SPACE_SM)))
-}
-
-pub(crate) fn load_toolbar_brand_texture(ctx: &egui::Context) -> egui::TextureHandle {
-    let image = image::load_from_memory(include_bytes!(
-        "../../../../packaging/icons/CalibRawIconTransHoriz.png"
-    ))
-    .expect("embedded toolbar brand must be a valid PNG")
-    .into_rgba8();
-    let size = [image.width() as usize, image.height() as usize];
-    let pixels = image.into_raw();
-    ctx.load_texture(
-        "calibraw-toolbar-brand",
-        egui::ColorImage::from_rgba_unmultiplied(size, &pixels),
-        egui::TextureOptions::LINEAR,
-    )
-}
-
 impl TopBar {
-    pub(crate) fn library_sidebar_default_width(
-        ctx: &egui::Context,
-        viewport_left: f32,
-    ) -> Option<f32> {
-        // A left Panel paints its separator half a stroke-width inside its outer
-        // edge. Include that inset so its painted line, rather than its layout
-        // rect, aligns with the toolbar separator's painted centerline.
-        let panel_separator_inset = ctx
-            .style_of(ctx.theme())
-            .visuals
-            .widgets
-            .noninteractive
-            .bg_stroke
-            .width
-            * 0.5;
-        ctx.data(|data| {
-            data.get_temp::<f32>(egui::Id::new(LIBRARY_SIDEBAR_ALIGNMENT_ID))
-                .map(|separator_x| separator_x - viewport_left + panel_separator_inset)
-                .filter(|width| width.is_finite() && *width > 0.0)
-        })
-    }
-
-    /// The toolbar panel above docked Develop and, on desktop, the other tabs.
-    /// Touch screens show it only for docked Develop; elsewhere the overlay
-    /// controls ([`Self::show_portrait`]) and the tabs' own headers stand in.
-    pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
-        if app.caps().is_mobile() {
-            Self::show_tablet(ui, app);
+    /// The toolbar panel of the desktop shell, on desktops and tablets:
+    /// above docked Develop and the other destinations. Portrait Develop has
+    /// its overlay controls ([`Self::show_portrait`]) instead, and a phone's
+    /// destinations draw their own headers.
+    pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, _frame: &eframe::Frame) {
+        moduwu_design::prepare_toolbar(ui);
+        let toolbar_width = ui.available_width();
+        let metrics = moduwu_design::Metrics::of(ui.ctx());
+        let tabs_width = if toolbar_width < TOOLBAR_COMPACT_WIDTH || metrics.density.is_compact() {
+            TABS_COMPACT_WIDTH
         } else {
-            Self::show_desktop(ui, app, frame);
-        }
+            TABS_WIDTH
+        };
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if app.ui.active_tab == AppTab::Develop {
+                Self::show_develop_controls(ui, app, toolbar_width);
+            } else {
+                Self::show_settings_button(ui, app);
+            }
+
+            app.show_background_tasks(ui);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let mut tab = app.ui.active_tab;
+                if moduwu_design::segmented_control(
+                    ui,
+                    &mut tab,
+                    &[
+                        (AppTab::Library, tr("Library")),
+                        (AppTab::Develop, tr("Develop")),
+                    ],
+                    tabs_width,
+                )
+                .changed()
+                {
+                    app.activate_tab(tab);
+                }
+                if app.ui.active_tab == AppTab::Develop {
+                    ui.add_space(Self::group_gap(ui));
+                    Self::show_photo_title(ui, app);
+                }
+            });
+        });
     }
 
     pub(crate) fn back_icon_button(ui: &mut Ui, size: egui::Vec2) -> egui::Response {
-        moduwu_design::ghost_icon_button(
-            ui,
-            egui_phosphor::regular::ARROW_LEFT,
-            size,
-            tr("Back to Library"),
-        )
+        moduwu_design::ghost_icon_button(ui, moduwu_design::Icon::Back, size, tr("Back to Library"))
     }
 
     fn history_icon_button(
@@ -192,9 +196,9 @@ impl TopBar {
         hover_text: &str,
     ) -> egui::Response {
         let icon = if redo {
-            egui_phosphor::regular::ARROW_U_UP_RIGHT
+            moduwu_design::Icon::Redo
         } else {
-            egui_phosphor::regular::ARROW_U_UP_LEFT
+            moduwu_design::Icon::Undo
         };
         ui.add_enabled_ui(enabled, |ui| {
             moduwu_design::ghost_icon_button(ui, icon, size, hover_text)
@@ -213,7 +217,12 @@ impl TopBar {
         } else {
             tr("Redo the last edit")
         };
-        for (redo, tooltip) in [(false, undo_tip), (true, redo_tip)] {
+        let mut buttons = [(false, undo_tip), (true, redo_tip)];
+        // Undo stays left of Redo in a right-to-left row too.
+        if ui.layout().prefer_right_to_left() {
+            buttons.reverse();
+        }
+        for (redo, tooltip) in buttons {
             if Self::history_icon_button(
                 ui,
                 app.action_enabled(if redo {
@@ -222,7 +231,7 @@ impl TopBar {
                     AppAction::UndoEdit
                 }),
                 redo,
-                moduwu_design::toolbar_icon_size(),
+                Self::icon_edge(ui),
                 tooltip,
             )
             .clicked()
@@ -236,137 +245,217 @@ impl TopBar {
         }
     }
 
-    fn show_save_control(ui: &mut Ui, app: &mut CalibRawApp, shortcut: bool) {
-        let tooltip = if app.sidecar_save_in_progress() {
-            tr("Saving non-destructive edits…")
-        } else if app.sidecar_save_succeeded_recently() {
-            tr("Edits saved")
-        } else if shortcut {
-            tr("Save non-destructive edits beside the photo (Ctrl/Cmd+S)")
-        } else {
-            tr("Save non-destructive edits")
+    /// The open photo's save state ([`CalibRawApp::save_status`]) as a quiet
+    /// button that saves now; a failed save shows in the warning colour and
+    /// retries. Nothing shows while the photo cannot be saved.
+    fn show_save_status(ui: &mut Ui, app: &mut CalibRawApp) {
+        use egui_phosphor::bold as icons;
+        use moduwu_design::{Glyph, Icon};
+        let status = app.save_status();
+        let (icon, label, color): (Glyph<'_>, _, _) = match status {
+            SaveStatus::Unavailable => return,
+            SaveStatus::Pending => (
+                icons::DOT_OUTLINE.into(),
+                tr("Edited"),
+                ui.visuals().weak_text_color(),
+            ),
+            SaveStatus::Saving => (
+                icons::CLOUD_ARROW_UP.into(),
+                tr("Saving…"),
+                ui.visuals().weak_text_color(),
+            ),
+            SaveStatus::Saved => (
+                Icon::Check.into(),
+                tr("Saved"),
+                ui.visuals().weak_text_color(),
+            ),
+            SaveStatus::Failed => (
+                icons::WARNING.into(),
+                tr("Not saved"),
+                ui.visuals().warn_fg_color,
+            ),
         };
-        let icon = if app.sidecar_save_succeeded_recently() {
-            egui_phosphor::regular::CHECK
+        let tooltip = if status == SaveStatus::Failed {
+            tr("Saving failed. Click to try again.").to_owned()
         } else {
-            egui_phosphor::regular::FLOPPY_DISK
+            match app
+                .preferences
+                .shortcuts
+                .label(crate::app::ShortcutAction::SaveEdits)
+            {
+                Some(shortcut) => format!("{} ({shortcut})", tr("Save edits now")),
+                None => tr("Save edits now").to_owned(),
+            }
         };
-        if ui
-            .add_enabled_ui(app.action_enabled(AppAction::SaveEdits), |ui| {
-                moduwu_design::ghost_icon_button(
-                    ui,
-                    icon,
-                    moduwu_design::toolbar_icon_size(),
-                    tooltip,
-                )
-            })
-            .inner
-            .clicked()
-        {
+        // A quiet button: a 14 pt icon, then the status in caption text.
+        let font = egui::FontId::proportional(11.0);
+        let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
+        const ICON: f32 = 14.0;
+        let gap = ui.spacing().item_spacing.x;
+        let size = egui::vec2(ICON + gap + galley.size().x, ui.spacing().interact_size.y);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+        if ui.is_rect_visible(rect) {
+            let painter = ui.painter();
+            icon.paint(
+                painter,
+                egui::pos2(rect.left() + ICON * 0.5, rect.center().y),
+                ICON,
+                color,
+            );
+            painter.galley(
+                egui::pos2(
+                    rect.right() - galley.size().x,
+                    rect.center().y - galley.size().y * 0.5,
+                ),
+                galley,
+                color,
+            );
+        }
+        if response.on_hover_text(tooltip).clicked() {
             app.dispatch_action(AppAction::SaveEdits);
         }
     }
 
-    pub(crate) fn show_portrait(ui: &mut Ui, app: &mut CalibRawApp, _frame: &eframe::Frame) {
+    /// The Portrait top bar: Back, Undo and Redo, then at the right end ⋯
+    /// and Export. Running tasks and a failed save show between them.
+    pub(crate) fn show_portrait(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         moduwu_design::prepare_toolbar(ui);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            Self::show_portrait_menu(ui, app, frame);
+            Self::show_export_button(ui, app);
             app.show_background_tasks(ui);
-
-            Self::show_save_control(ui, app, false);
-            crate::ui::library::show_current_photo_review(ui, app, true);
-
+            if app.save_status() == SaveStatus::Failed {
+                Self::show_save_status(ui, app);
+            }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                if Self::back_icon_button(ui, moduwu_design::toolbar_icon_size()).clicked() {
+                if Self::back_icon_button(ui, Self::icon_edge(ui)).clicked() {
                     app.activate_tab(AppTab::Library);
                 }
                 Self::show_history_controls(ui, app, false);
-                Self::show_capture_summary(ui, app, None);
             });
         });
     }
 
-    fn toolbar_brand_size() -> egui::Vec2 {
-        let height = 24.0_f32.min(moduwu_design::TOOLBAR_HEIGHT);
-        // CalibRawIconTransHoriz.png is 440x160, so preserve its 2.75:1 aspect.
-        egui::vec2(height * 2.75, height)
-    }
+    /// The Portrait top bar's ⋯ menu, a sheet named after the open photo:
+    /// its save status with Save now, its rating and flag, Info, zoom, the
+    /// current tool's actions and Settings. The button shows as selected
+    /// while Info shows in the tool sheet.
+    fn show_portrait_menu(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
+        use crate::app::SidebarTab;
+        use crate::ui::sidebar::Sidebar;
+        use egui_phosphor::bold as icons;
 
-    fn show_toolbar_brand(ui: &mut Ui, app: &CalibRawApp) {
-        let Some(texture) = &app.toolbar_brand_texture else {
-            return;
-        };
-        ui.add(
-            egui::Image::new((texture.id(), Self::toolbar_brand_size()))
-                .sense(egui::Sense::hover()),
-        )
-        .on_hover_text("CalibRaw");
-    }
-
-    fn toolbar_brand_can_be_centered(tab: AppTab, width: f32) -> bool {
-        // Centering is purely decorative, so only do it when both sides have a
-        // generous amount of guaranteed room. At smaller/windowed widths the
-        // brand becomes a normal right-side layout item instead, which means it
-        // can never cover search/Open Folder, edit actions, task indicators, or
-        // the Develop review controls.
-        let minimum_width = match tab {
-            AppTab::Library => 1500.0,
-            AppTab::Develop => 1100.0,
-            AppTab::Settings => 900.0,
-        };
-        width >= minimum_width
-    }
-
-    fn paint_centered_toolbar_brand(ui: &Ui, app: &CalibRawApp) {
-        let Some(texture) = &app.toolbar_brand_texture else {
-            return;
-        };
-        let brand_size = Self::toolbar_brand_size();
-        let brand_center = egui::pos2(ui.max_rect().center().x, ui.min_rect().center().y);
-        let brand_rect = egui::Rect::from_center_size(brand_center, brand_size);
-        ui.painter().image(
-            texture.id(),
-            brand_rect,
-            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-            egui::Color32::WHITE,
+        let info_shown = app.develop_ui.sidebar_open && app.ui.sidebar_tab == SidebarTab::Info;
+        let response = moduwu_design::ghost_icon_toggle_button(
+            ui,
+            moduwu_design::Icon::More,
+            info_shown,
+            Self::icon_edge(ui),
+            tr("More actions"),
         );
+        moduwu_design::dropdown_menu(&response, |ui| {
+            if app.develop.loaded_raw.is_some() || app.develop.original_raw.is_some() {
+                moduwu_design::menu_title(ui, &Sidebar::open_photo_name(app));
+            }
+            Self::save_menu_item(ui, app);
+            crate::ui::library::show_current_photo_review_row(ui, app);
+            ui.separator();
+            if ui
+                .add(moduwu_design::MenuItem::new(tr("Photo info")).icon(moduwu_design::Icon::Info))
+                .clicked()
+            {
+                // Selecting the open tab again would fold the sheet.
+                if app.ui.sidebar_tab == SidebarTab::Info {
+                    app.develop_ui.sidebar_open = true;
+                } else {
+                    app.dispatch_action(AppAction::SelectSidebarTab(SidebarTab::Info));
+                }
+                ui.close();
+            }
+            if app.develop.loaded_raw.is_some() {
+                let (zoom, native_zoom) = (app.preview.zoom, app.preview.native_zoom);
+                let picked = ui
+                    .add_enabled_ui(app.preview.gpu_pipeline.is_some(), |ui| {
+                        moduwu_design::submenu(
+                            ui,
+                            moduwu_design::MenuItem::new(tr("Zoom"))
+                                .icon(icons::MAGNIFYING_GLASS)
+                                .value(develop_zoom_readout(zoom, native_zoom)),
+                            |ui| zoom_preset_rows(ui, zoom, native_zoom, true),
+                        )
+                        .inner
+                        .flatten()
+                    })
+                    .inner;
+                if let Some(request) = picked {
+                    apply_zoom_request(app, request);
+                }
+            }
+            if Sidebar::panel_has_actions(app) {
+                ui.separator();
+                Sidebar::show_panel_actions(ui, app, frame);
+            }
+            ui.separator();
+            if ui
+                .add(moduwu_design::MenuItem::new(tr("Settings")).icon(moduwu_design::Icon::Gear))
+                .clicked()
+            {
+                app.activate_tab(AppTab::Settings);
+                ui.close();
+            }
+        });
     }
 
-    /// How the open photo was taken, at the right end of what is left of a
-    /// left-to-right toolbar row: the exposure settings, then the lens and
-    /// camera dimmed. A narrow row drops fields from the end, down to the focal
-    /// length alone where only one field fits, and a photo that records none
-    /// shows nothing. The text stays right of `left_limit`, which keeps it
-    /// clear of a brand painted over the row.
-    fn show_capture_summary(ui: &mut Ui, app: &CalibRawApp, left_limit: Option<f32>) {
-        let Some(raw) = app
+    /// Save now, as a menu row reading the open photo's save state
+    /// ([`CalibRawApp::save_status`]); nothing while it cannot be saved.
+    fn save_menu_item(ui: &mut Ui, app: &mut CalibRawApp) {
+        let status = match app.save_status() {
+            SaveStatus::Unavailable => return,
+            SaveStatus::Pending => tr("Edited"),
+            SaveStatus::Saving => tr("Saving…"),
+            SaveStatus::Saved => tr("Saved"),
+            SaveStatus::Failed => tr("Not saved"),
+        };
+        let item = moduwu_design::MenuItem::new(tr("Save edits now"))
+            .icon(egui_phosphor::bold::FLOPPY_DISK)
+            .value(status);
+        if ui
+            .add_enabled(app.action_enabled(AppAction::SaveEdits), item)
+            .clicked()
+        {
+            app.dispatch_action(AppAction::SaveEdits);
+            ui.close();
+        }
+    }
+
+    /// How the open photo was taken, within `room` points: the exposure
+    /// settings, then the lens and camera dimmed. A narrow room drops fields
+    /// from the end, down to the focal length alone where only one field
+    /// fits; a photo that records none, or a room too narrow, has none.
+    fn capture_summary_galley(
+        ui: &Ui,
+        app: &CalibRawApp,
+        room: f32,
+    ) -> Option<std::sync::Arc<egui::Galley>> {
+        let raw = app
             .develop
             .original_raw
             .as_deref()
-            .or(app.develop.loaded_raw.as_deref())
-        else {
-            return;
-        };
-        let text_color = ui.visuals().text_color();
+            .or(app.develop.loaded_raw.as_deref())?;
+        // The exposure in weak text; Info holds the focal length and the
+        // lens and camera.
         let dimmed_color = ui.visuals().weak_text_color();
-        let focal_length = format_focal_length(raw.focal_length);
-        let exposure = [
+        let fields: Vec<(String, Color32)> = [
             format_aperture(raw.aperture),
             format_shutter_speed(raw.capture_metadata.shutter_seconds),
             format_iso(raw.capture_metadata.iso_speed),
-            focal_length.clone(),
         ]
         .into_iter()
         .flatten()
-        .map(|field| (field, text_color));
-        let equipment = [&raw.lens_model, &raw.camera_model]
-            .into_iter()
-            .map(|name| name.trim())
-            .filter(|name| !name.is_empty())
-            .map(|name| (name.to_owned(), dimmed_color));
-        let fields: Vec<(String, Color32)> = exposure.chain(equipment).collect();
-        let single_field = focal_length
-            .map(|field| (field, text_color))
-            .or_else(|| fields.first().cloned());
+        .map(|field| (field, dimmed_color))
+        .collect();
+        let single_field = fields.first().cloned();
 
         let font = egui::TextStyle::Body.resolve(ui.style());
         let summary = |fields: &[(String, Color32)]| {
@@ -380,10 +469,7 @@ impl TopBar {
             }
             job
         };
-        let available = ui.available_rect_before_wrap();
-        let left = left_limit.map_or(available.left(), |limit| limit.max(available.left()));
-        let room = available.right() - left;
-        let fitting = (2..=fields.len())
+        (2..=fields.len())
             .rev()
             .map(|count| summary(&fields[..count]))
             .chain(
@@ -392,372 +478,286 @@ impl TopBar {
                     .map(|field| summary(std::slice::from_ref(field))),
             )
             .map(|job| ui.painter().layout_job(job))
-            .find(|galley| galley.size().x <= room);
-        if let Some(galley) = fitting {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(galley).selectable(false));
-            });
-        }
+            .find(|galley| galley.size().x <= room)
     }
 
-    fn show_develop_zoom_control(ui: &mut Ui, app: &mut CalibRawApp) {
-        let enabled = app.preview.gpu_pipeline.is_some();
-        let available_width = ui.available_width().max(1.0);
-        let compact = available_width < TOOLBAR_COMPACT_ZOOM_WIDTH;
-        let readout_width = if compact { 43.0 } else { 49.0 };
-        let icon_width = 16.0;
-        let item_spacing = 4.0;
-        // Everything except the track has a fixed width. Give the shared slider
-        // exactly the rest so it cannot push the toolbar break away from the dock.
-        let slider_width =
-            (available_width - readout_width - icon_width - item_spacing * 2.0).max(1.0);
-        let reset_position = develop_zoom_to_slider(1.0);
-        let mut slider_position = develop_zoom_to_slider(app.preview.zoom);
-        let native_zoom = app.preview.native_zoom;
-        let mut requested_zoom = None;
-        let mut reset_requested = false;
-        let touch = app.caps().is_mobile();
-
-        ui.add_enabled_ui(enabled, |ui| {
-            ui.spacing_mut().item_spacing.x = item_spacing;
-
-            // The icon is the zoom slider's title, so it carries the tooltip.
-            let icon_response = moduwu_design::still_hover_text(
-                ui.add_sized(
-                    [icon_width, moduwu_design::CONTROL_HEIGHT],
-                    egui::Label::new(
-                        egui::RichText::new(egui_phosphor::regular::MAGNIFYING_GLASS).size(15.0),
+    /// The open photo's name and how it was taken, at the start of what is
+    /// left of a left-to-right toolbar row. As room runs out the name
+    /// ellipsizes down to [`PHOTO_NAME_MIN_WIDTH`], then capture fields drop
+    /// from the end. A click opens Info in a popover below them.
+    fn show_photo_title(ui: &mut Ui, app: &mut CalibRawApp) {
+        if app.develop.loaded_raw.is_none() && app.develop.original_raw.is_none() {
+            return;
+        }
+        let name = crate::ui::sidebar::Sidebar::open_photo_name(app);
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let strong = ui.visuals().strong_text_color();
+        let name_width = ui
+            .painter()
+            .layout_no_wrap(name.clone(), font, strong)
+            .size()
+            .x
+            .ceil();
+        let room = ui.available_width();
+        let summary_width = Self::capture_summary_galley(ui, app, f32::INFINITY)
+            .map_or(0.0, |galley| galley.size().x + ui.spacing().item_spacing.x);
+        let name_room = name_width
+            .min((room - summary_width).max(PHOTO_NAME_MIN_WIDTH))
+            .min(room);
+        let height = ui.available_height();
+        let name_response = ui
+            .allocate_ui_with_layout(
+                egui::vec2(name_room, height),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(name).strong())
+                            .truncate()
+                            .sense(egui::Sense::click()),
                     )
-                    .sense(egui::Sense::click()),
-                ),
-                if touch {
-                    tr("Preview zoom\nDouble-tap to reset.")
-                } else {
-                    tr("Preview zoom\nDouble-click to reset.")
                 },
-            );
-            if moduwu_design::double_tapped(&icon_response) {
-                reset_requested = true;
-            }
-
-            let slider_interaction =
-                AdjustmentSlider::new("develop-preview-zoom", &mut slider_position, 0.0..=1.0)
-                    .decimals(5)
-                    .step(0.01)
-                    .reset_to(reset_position)
-                    .show_inline(ui, slider_width);
-            if slider_interaction.changed {
-                requested_zoom = Some(develop_slider_to_zoom(slider_position));
-            }
-            reset_requested |= slider_interaction.reset_requested;
-
-            let displayed_zoom = if reset_requested {
-                1.0
-            } else {
-                requested_zoom.unwrap_or(app.preview.zoom)
-            };
-            let zoom_text = develop_zoom_readout(displayed_zoom, native_zoom);
-            let readout_response = ui.add_sized(
-                [readout_width, moduwu_design::CONTROL_HEIGHT],
-                egui::Label::new(egui::RichText::new(zoom_text).monospace())
+            )
+            .inner;
+        let mut response = name_response;
+        if let Some(galley) = Self::capture_summary_galley(ui, app, ui.available_width()) {
+            let summary = ui.add(
+                egui::Label::new(galley)
+                    .selectable(false)
                     .sense(egui::Sense::click()),
             );
-            moduwu_design::dropdown_menu(&readout_response, |ui| {
-                for (label, scale) in DEVELOP_ZOOM_PRESETS {
-                    let available = scale.is_none() || native_zoom.is_some();
-                    if ui
-                        .add_enabled(available, moduwu_design::MenuItem::new(tr(label)))
-                        .clicked()
-                    {
-                        match scale.zip(native_zoom) {
-                            Some((scale, native)) => requested_zoom = Some(scale * native),
-                            None => reset_requested = true,
-                        }
-                        ui.close();
-                    }
+            response = response.union(summary);
+        }
+        // The name and summary act as one button that opens Info.
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("Image information"))
+        });
+        let response = response.on_hover_text(tr("Image information"));
+        if response.clicked() {
+            app.develop_ui.info_open = !app.develop_ui.info_open;
+        }
+        let mut open = app.develop_ui.info_open;
+        egui::Popup::from_response(&response)
+            .open_bool(&mut open)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .width(320.0)
+            .show(|ui| {
+                // The rating and flag, which leave a narrow top bar.
+                crate::ui::library::show_current_photo_review_row(ui, app);
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .max_height(ui.ctx().content_rect().height() * 0.7)
+                    .show(ui, |ui| crate::ui::sidebar::Sidebar::show_info(ui, app));
+            });
+        app.develop_ui.info_open = open;
+    }
+
+    /// The zoom readout ("Fit" or the photo-pixel scale) as a quiet button
+    /// whose menu holds the zoom presets and a zoom slider.
+    fn show_develop_zoom_menu(ui: &mut Ui, app: &mut CalibRawApp) {
+        let enabled = app.preview.gpu_pipeline.is_some();
+        let native_zoom = app.preview.native_zoom;
+        let current_zoom = app.preview.zoom;
+        let mut requested = None;
+        ui.add_enabled_ui(enabled, |ui| {
+            let readout = develop_zoom_readout(current_zoom, native_zoom);
+            let response = moduwu_design::labelled_icon_button(
+                ui,
+                moduwu_design::ButtonKind::Ghost,
+                None,
+                &readout,
+                None,
+            )
+            .on_hover_text(Self::zoom_help(app));
+            moduwu_design::dropdown_menu(&response, |ui| {
+                requested = zoom_preset_rows(ui, current_zoom, native_zoom, true);
+                ui.separator();
+                let reset_position = develop_zoom_to_slider(1.0);
+                let mut position = develop_zoom_to_slider(current_zoom);
+                let slider =
+                    AdjustmentSlider::new("develop-preview-zoom", &mut position, 0.0..=1.0)
+                        .decimals(5)
+                        .step(0.01)
+                        .reset_to(reset_position)
+                        .show_inline(ui, DEVELOP_ZOOM_SLIDER_WIDTH);
+                if slider.reset_requested {
+                    requested = Some(ZoomRequest::Fit);
+                } else if slider.changed {
+                    requested = Some(ZoomRequest::To(develop_slider_to_zoom(position)));
                 }
             });
-
-            let help = if touch {
-                tr("Preview zoom. 100% shows one photo pixel per screen pixel. Tap the value for \
-                 Fit and 100%, or double-tap the photo to switch between them.")
-                    .to_owned()
-            } else {
-                let shortcuts = &app.preferences.shortcuts;
-                match (
-                    shortcuts.label(crate::app::ShortcutAction::ZoomFit),
-                    shortcuts.label(crate::app::ShortcutAction::ZoomNative),
-                ) {
-                    (Some(fit), Some(native)) => tr_fmt(
-                        "Preview zoom. 100% shows one photo pixel per screen pixel. Click the value \
-                         for Fit and 100%, or press {fit} and {native}. Double-click the photo to switch \
-                         between them.",
-                        &[("fit", &fit), ("native", &native)],
-                    ),
-                    _ => tr(
-                        "Preview zoom. 100% shows one photo pixel per screen pixel. Click the value \
-                         for Fit and 100%. Double-click the photo to switch between them.",
-                    )
-                    .to_owned(),
-                }
-            };
-            icon_response.union(readout_response).on_hover_text(help);
         });
-
-        if reset_requested {
-            if (app.preview.zoom - 1.0).abs() > f32::EPSILON || app.preview.center != [0.5, 0.5] {
-                app.preview.zoom = 1.0;
-                app.preview.center = [0.5, 0.5];
-                app.note_preview_motion();
-            }
-        } else if let Some(zoom) = requested_zoom {
-            let zoom = zoom.clamp(
-                crate::ui::preview::MIN_PREVIEW_ZOOM,
-                crate::ui::preview::MAX_PREVIEW_ZOOM,
-            );
-            if (app.preview.zoom - zoom).abs() > f32::EPSILON {
-                app.preview.zoom = zoom;
-                app.note_preview_motion();
-            }
+        if let Some(request) = requested {
+            apply_zoom_request(app, request);
         }
     }
 
-    fn show_develop_review_and_zoom(
-        ui: &mut Ui,
-        app: &mut CalibRawApp,
-        compact_review: bool,
-        separator_after_zoom: bool,
-    ) {
-        if crate::ui::library::show_current_photo_review(ui, app, compact_review) {
-            ui.separator();
+    /// The zoom button's tooltip, with the zoom shortcuts where set.
+    fn zoom_help(app: &CalibRawApp) -> String {
+        if app.caps().is_mobile() {
+            return tr(
+                "Preview zoom. 100% shows one photo pixel per screen pixel. Tap the value for \
+                 Fit and 100%, or double-tap the photo to switch between them.",
+            )
+            .to_owned();
         }
+        let shortcuts = &app.preferences.shortcuts;
+        match (
+            shortcuts.label(crate::app::ShortcutAction::ZoomFit),
+            shortcuts.label(crate::app::ShortcutAction::ZoomNative),
+        ) {
+            (Some(fit), Some(native)) => tr_fmt(
+                "Preview zoom. 100% shows one photo pixel per screen pixel. Click the value \
+                 for Fit and 100%, or press {fit} and {native}. Double-click the photo to switch \
+                 between them.",
+                &[("fit", &fit), ("native", &native)],
+            ),
+            _ => tr(
+                "Preview zoom. 100% shows one photo pixel per screen pixel. Click the value \
+                 for Fit and 100%. Double-click the photo to switch between them.",
+            )
+            .to_owned(),
+        }
+    }
+
+    /// The Develop controls at the right of a right-to-left toolbar row,
+    /// rightmost first: the panel toggle, Settings, Export, zoom, the rating
+    /// where the row is wide, Compare, Redo, Undo and the save status.
+    /// `toolbar_width` chooses how much of each fits; a narrower row keeps
+    /// the rating in the photo's Info popover.
+    fn show_develop_controls(ui: &mut Ui, app: &mut CalibRawApp, toolbar_width: f32) {
+        let group_gap = Self::group_gap(ui);
+        Self::show_sidebar_toggle(ui, app);
+        Self::show_settings_button(ui, app);
+        ui.add_space(4.0);
+        Self::show_export_button(ui, app);
+        ui.add_space(group_gap);
         // A media-library photo opens without a path, so ask for the document.
         if app.develop.loaded_raw.is_some() {
-            Self::show_develop_zoom_control(ui, app);
-            if separator_after_zoom {
-                ui.separator();
-            }
+            Self::show_develop_zoom_menu(ui, app);
         }
+        if toolbar_width >= TOOLBAR_COMPACT_DEVELOP_REVIEW_WIDTH {
+            crate::ui::library::show_current_photo_review(ui, app, false);
+        }
+        Self::show_compare_toggle(ui, app, toolbar_width >= TOOLBAR_COMPACT_COMPARE_WIDTH);
+        ui.add_space(group_gap);
+        Self::show_history_controls(ui, app, app.caps().is_desktop());
+        ui.add_space(group_gap);
+        Self::show_save_status(ui, app);
     }
 
-    /// The review and zoom group at the right end of a right-to-left toolbar.
-    fn show_develop_dock_controls(ui: &mut Ui, app: &mut CalibRawApp, compact_review: bool) {
-        // Keep the toolbar break aligned with the visible Develop dock on
-        // the right so the top separator stays in the same vertical line as
-        // the sidebar/tool-rail edge below it.
-        let dock_geometry = develop_toolbar_dock_geometry(ui.ctx(), app, ui.max_rect().right())
-            .filter(|(_, width)| *width >= DEVELOP_DOCK_MIN_WIDTH);
-        if let Some((dock_separator_x, reserved_width)) = dock_geometry {
-            let dock_response = ui.allocate_ui_with_layout(
-                egui::vec2(reserved_width, moduwu_design::TOOLBAR_HEIGHT),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    Self::show_develop_review_and_zoom(ui, app, compact_review, false);
-                },
-            );
-            let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
-            // Do not infer this line from the toolbar child's rect: the
-            // toolbar frame has its own inset. Paint at the actual Panel
-            // edge loaded above so the line is pixel-identical below.
-            ui.painter().vline(
-                dock_separator_x,
-                dock_response.response.rect.y_range(),
-                stroke,
-            );
+    /// The edge of the top bar's icon buttons: 34 pt, 30 at compact density.
+    fn icon_edge(ui: &Ui) -> egui::Vec2 {
+        let metrics = moduwu_design::Metrics::of(ui.ctx());
+        if metrics.touch_layout {
+            egui::Vec2::splat(metrics.toolbar_icon_edge)
+        } else if metrics.density.is_compact() {
+            egui::Vec2::splat(30.0)
         } else {
-            // Without a dock (closed sidebar or a narrow window) nothing
-            // bounds the zoom track, so give the group a capped width.
-            let width = ui
-                .available_width()
-                .min(DEVELOP_UNDOCKED_CONTROLS_MAX_WIDTH);
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, moduwu_design::TOOLBAR_HEIGHT),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    Self::show_develop_review_and_zoom(ui, app, compact_review, true);
-                },
-            );
+            egui::Vec2::splat(34.0)
         }
     }
 
-    /// The docked Develop toolbar of a tablet: the desktop one with Back in
-    /// place of the tab switcher. It has no original toggle, since a finger
-    /// resting on the photo shows the original, and no keyboard shortcuts.
-    fn show_tablet(ui: &mut Ui, app: &mut CalibRawApp) {
-        moduwu_design::prepare_toolbar(ui);
-        let compact_review = ui.available_width() < TOOLBAR_COMPACT_REVIEW_WIDTH;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            Self::show_develop_dock_controls(ui, app, compact_review);
-            app.show_background_tasks(ui);
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                if Self::back_icon_button(ui, moduwu_design::toolbar_icon_size()).clicked() {
-                    app.activate_tab(AppTab::Library);
-                }
-                ui.separator();
-                Self::show_history_controls(ui, app, false);
-                Self::show_save_control(ui, app, false);
-                Self::show_capture_summary(ui, app, None);
-            });
-        });
+    /// Space between groups of top bar controls: the panel padding.
+    fn group_gap(ui: &Ui) -> f32 {
+        if moduwu_design::Metrics::of(ui.ctx()).density.is_compact() {
+            10.0
+        } else {
+            14.0
+        }
     }
 
-    fn show_desktop(ui: &mut Ui, app: &mut CalibRawApp, _frame: &eframe::Frame) {
-        moduwu_design::prepare_toolbar(ui);
-        let toolbar_width = ui.available_width();
-        let compact = toolbar_width < TOOLBAR_COMPACT_WIDTH;
-        let compact_review = toolbar_width < TOOLBAR_COMPACT_REVIEW_WIDTH;
-        let center_brand = Self::toolbar_brand_can_be_centered(app.ui.active_tab, toolbar_width);
-        let centered_brand_clearance = center_brand.then(|| {
-            ui.max_rect().center().x + Self::toolbar_brand_size().x * 0.5 + moduwu_design::SPACE_LG
-        });
-        // Tab widths keep the Library sidebar edge aligned with the toolbar while
-        // giving each tab a wide hit target.
-        let tab_width = if compact { 88.0 } else { 98.0 };
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if app.ui.active_tab == AppTab::Develop {
-                Self::show_develop_dock_controls(ui, app, compact_review);
-                if !center_brand {
-                    Self::show_toolbar_brand(ui, app);
-                    ui.separator();
-                }
-            } else if !center_brand {
-                // When there is not enough room to center safely, park the brand on
-                // the right and reserve its width in layout. This prevents overlap
-                // with Open Folder, search, task indicators, or the navigation tabs.
-                Self::show_toolbar_brand(ui, app);
-                ui.separator();
-            }
+    /// Shows or hides the editing panel. A quiet icon: the panel itself
+    /// shows whether it is open, and the accent marks selections only.
+    fn show_sidebar_toggle(ui: &mut Ui, app: &mut CalibRawApp) {
+        let open = app.develop_ui.sidebar_open;
+        if moduwu_design::ghost_icon_button(
+            ui,
+            crate::ui::icons::UiIcon::Sidebar.glyph(),
+            Self::icon_edge(ui),
+            if open {
+                tr("Hide editing sidebar")
+            } else {
+                tr("Show editing sidebar")
+            },
+        )
+        .clicked()
+        {
+            app.develop_ui.sidebar_open = !open;
+        }
+    }
 
-            app.show_background_tasks(ui);
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                // As wide as three tab buttons and their gaps, which the Library
-                // sidebar edge aligns with.
-                let tabs_width = tab_width * 3.0 + ui.spacing().item_spacing.x * 2.0;
-                let mut tab = app.ui.active_tab;
-                if moduwu_design::segmented_control(
-                    ui,
-                    &mut tab,
-                    &[
-                        (AppTab::Library, tr("Library")),
-                        (AppTab::Develop, tr("Develop")),
-                        (AppTab::Settings, tr("Settings")),
-                    ],
-                    tabs_width,
-                )
-                .changed()
-                {
-                    app.activate_tab(tab);
-                }
+    /// Opens the Export panel. It is the screen's primary button until the
+    /// panel shows, whose own Export… then is, so it shows as selected.
+    fn show_export_button(ui: &mut Ui, app: &mut CalibRawApp) {
+        use moduwu_design::ButtonKind;
+        let panel_open =
+            app.develop_ui.sidebar_open && app.ui.sidebar_tab == crate::app::SidebarTab::Export;
+        let kind = if panel_open {
+            ButtonKind::Selected
+        } else {
+            ButtonKind::Primary
+        };
+        let response = moduwu_design::labelled_icon_button(
+            ui,
+            kind,
+            Some(moduwu_design::Icon::Export),
+            tr("Export"),
+            None,
+        );
+        if response.clicked() {
+            app.dispatch_action(AppAction::SelectSidebarTab(crate::app::SidebarTab::Export));
+        }
+    }
 
-                let library_search_separator = ui.separator();
-                ui.ctx().data_mut(|data| {
-                    data.insert_temp(
-                        egui::Id::new(LIBRARY_SIDEBAR_ALIGNMENT_ID),
-                        library_search_separator.rect.center().x,
-                    );
-                });
-                if app.ui.active_tab == AppTab::Library {
-                    let search_width = if compact { 142.0 } else { 210.0 };
-                    let focus_search = app.app_shortcuts_allowed(ui.ctx())
-                        && ui.input(|input| {
-                            app.preferences
-                                .shortcuts
-                                .pressed(input, crate::app::ShortcutAction::SearchFilenames)
-                        });
-                    let search_help = match app
-                        .preferences
-                        .shortcuts
-                        .label(crate::app::ShortcutAction::SearchFilenames)
-                    {
-                        Some(shortcut) => tr_fmt(
-                            "Filter by filename. Separate names with commas and press Enter to select every match ({shortcut}).",
-                            &[("shortcut", &shortcut)],
-                        ),
-                        None => tr("Filter by filename. Separate names with commas and press Enter to select every match.").to_owned(),
-                    };
-                    let search_response = ui
-                        .add_sized(
-                            [search_width, moduwu_design::CONTROL_HEIGHT],
-                            moduwu_design::singleline_text_edit(app.library.search_query_mut()).hint_text(
-                                format!(
-                                    "{} {}",
-                                    egui_phosphor::regular::MAGNIFYING_GLASS,
-                                    tr("Search filenames…"),
-                                ),
-                            ),
-                        )
-                        .on_hover_text(search_help);
-                    if focus_search {
-                        search_response.request_focus();
-                    }
-                    let select_matches = search_response.has_focus()
-                        && ui.input_mut(|input| {
-                            input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
-                        });
-                    let clear_search = search_response.has_focus()
-                        && ui.input_mut(|input| {
-                            input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-                        });
-                    if select_matches {
-                        app.library.select_search_matches();
-                    }
-                    if clear_search {
-                        app.library.clear_search();
-                        search_response.surrender_focus();
-                    }
-
-                    let open = if compact {
-                        moduwu_design::ghost_icon_button(
-                            ui,
-                            egui_phosphor::regular::FOLDER_OPEN,
-                            moduwu_design::toolbar_icon_size(),
-                            tr("Open photo folder"),
-                        )
+    /// Shows the original while on; labelled where the row has room.
+    fn show_compare_toggle(ui: &mut Ui, app: &mut CalibRawApp, labelled: bool) {
+        let original_visible = app.preview.original_visible();
+        let tooltip = if original_visible {
+            tr("Show edited preview")
+        } else {
+            tr("Show original preview")
+        };
+        let icon = moduwu_design::Icon::Compare;
+        let clicked = ui
+            .add_enabled_ui(app.preview.gpu_pipeline.is_some(), |ui| {
+                if labelled {
+                    let kind = if original_visible {
+                        moduwu_design::ButtonKind::Selected
                     } else {
-                        moduwu_design::toolbar_button(ui, tr("Open Folder…"), 108.0)
-                            .on_hover_text(tr("Open photo folder"))
+                        moduwu_design::ButtonKind::Secondary
                     };
-                    if open.clicked() {
-                        app.open_library_folder_dialog();
-                    }
+                    moduwu_design::labelled_icon_button(ui, kind, Some(icon), tr("Compare"), None)
+                        .on_hover_text(tooltip)
+                } else {
+                    moduwu_design::ghost_icon_toggle_button(
+                        ui,
+                        icon,
+                        original_visible,
+                        Self::icon_edge(ui),
+                        tooltip,
+                    )
                 }
+            })
+            .inner
+            .clicked();
+        if clicked {
+            app.toggle_original_preview();
+        }
+    }
 
-                if app.ui.active_tab == AppTab::Develop {
-                    Self::show_history_controls(ui, app, true);
-                    Self::show_save_control(ui, app, true);
-                    let original_visible = app.preview.original_visible();
-                    let preview_icon = if original_visible {
-                        egui_phosphor::regular::EYE
-                    } else {
-                        egui_phosphor::regular::EYE_SLASH
-                    };
-                    let preview_tooltip = if original_visible {
-                        tr("Show edited preview")
-                    } else {
-                        tr("Show original preview")
-                    };
-                    if ui
-                        .add_enabled_ui(app.preview.gpu_pipeline.is_some(), |ui| {
-                            moduwu_design::ghost_icon_toggle_button(
-                                ui,
-                                preview_icon,
-                                original_visible,
-                                moduwu_design::toolbar_icon_size(),
-                                preview_tooltip,
-                            )
-                        })
-                        .inner
-                        .clicked()
-                    {
-                        app.toggle_original_preview();
-                    }
-                    Self::show_capture_summary(ui, app, centered_brand_clearance);
-                }
-            });
-        });
-
-        if center_brand {
-            Self::paint_centered_toolbar_brand(ui, app);
+    /// Settings, at the right end of the desktop toolbar; on while Settings
+    /// shows, when it returns to the tab Settings opened from.
+    fn show_settings_button(ui: &mut Ui, app: &mut CalibRawApp) {
+        if moduwu_design::neutral_icon_toggle_button(
+            ui,
+            moduwu_design::Icon::Gear,
+            app.ui.active_tab == AppTab::Settings,
+            Self::icon_edge(ui),
+            tr("Settings"),
+        )
+        .clicked()
+        {
+            app.toggle_settings();
         }
     }
 }

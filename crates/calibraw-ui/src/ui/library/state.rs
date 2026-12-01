@@ -177,6 +177,7 @@ impl LibraryState {
             scanning: false,
             catalog_ready: false,
             status,
+            develop_adjustment_feedback: None,
             usage_clock: 0,
             thumbnail_workers,
             automatic_thumbnail_workers,
@@ -244,6 +245,11 @@ impl LibraryState {
 
     pub(crate) fn asset_transfer_in_progress(&self) -> bool {
         self.asset_transfer_receiver.is_some()
+    }
+
+    pub(crate) fn dismiss_adjustment_dialog(&mut self) -> bool {
+        self.adjustment_copy_dialog.take().is_some()
+            || self.adjustment_paste_dialog.take().is_some()
     }
 
     pub(crate) fn transient_dialog_open(&self) -> bool {

@@ -8,9 +8,8 @@ use crate::pipeline::{
     effect_places, EffectComponent, FilmSource, MaskEffectCategory, MAX_EFFECT_COMPONENTS,
 };
 
-const TILES_PER_ROW: usize = 3;
 /// The picker's width when its button is narrower, as the touch Add tab is.
-const PICKER_MIN_WIDTH: f32 = 264.0;
+const PICKER_MIN_WIDTH: f32 = 360.0;
 
 /// What an effect picker adds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +97,7 @@ pub(in crate::ui::sidebar) fn add_effect_controls(
     featured_added.or(picked)
 }
 
-/// A full-width Add effect button that opens [`effect_picker_popup`].
+/// A full-width Add effect button that opens [`effect_picker_menu`].
 /// Disabled once `components` is full. Returns what was picked.
 pub(in crate::ui::sidebar) fn add_effect_button(
     ui: &mut Ui,
@@ -108,9 +107,11 @@ pub(in crate::ui::sidebar) fn add_effect_button(
     let full = effect_places(components) >= MAX_EFFECT_COMPONENTS;
     let response = ui
         .add_enabled_ui(!full, |ui| {
-            moduwu_design::full_width_button(
+            moduwu_design::dashed_button_with_height(
                 ui,
-                format!("{}  {}", egui_phosphor::regular::PLUS, tr("Add effect")),
+                moduwu_design::Icon::Plus,
+                tr("Add effect"),
+                crate::ui::layout::add_row_height(ui.ctx()),
             )
         })
         .inner
@@ -118,30 +119,32 @@ pub(in crate::ui::sidebar) fn add_effect_button(
             "At most {max} effects can be added",
             &[("max", &MAX_EFFECT_COMPONENTS)],
         ));
-    effect_picker_popup(&response, components, photo_tiles)
+    effect_picker_menu(&response, components, photo_tiles, tr("Add effect"))
 }
 
-/// Opens [`effect_picker`] when `button` is clicked, as wide as the button
-/// and at least [`PICKER_MIN_WIDTH`], on the side of the button with more
-/// room. Returns what was picked.
-pub(in crate::ui::sidebar) fn effect_picker_popup(
+/// Opens [`effect_picker`] when `button` is clicked: a popup as wide as the
+/// button and at least [`PICKER_MIN_WIDTH`], on the side of the button with
+/// more room, or on touch layouts a sheet titled `title`. Returns what was
+/// picked.
+pub(in crate::ui::sidebar) fn effect_picker_menu(
     button: &egui::Response,
     components: &[EffectComponent],
     photo_tiles: PhotoTiles,
+    title: &str,
 ) -> Option<EffectPick> {
-    moduwu_design::picker_popup(
-        button,
+    moduwu_design::Picker::new(
         PICKER_MIN_WIDTH,
         moduwu_design::PickerPlacement::BelowOrAbove,
-        |ui| effect_picker(ui, components, photo_tiles),
     )
+    .title(title)
+    .show_menu(button, |ui| effect_picker(ui, components, photo_tiles))
 }
 
 /// One tile of the picker.
 struct Tile {
     pick: EffectPick,
     label: &'static str,
-    icon: &'static str,
+    icon: moduwu_design::Icon,
     help: Option<&'static str>,
     added: bool,
     enabled: bool,
@@ -159,16 +162,14 @@ fn effect_picker(
     photo_tiles: PhotoTiles,
 ) -> Option<EffectPick> {
     let full = effect_places(components) >= MAX_EFFECT_COMPONENTS;
-    let gap = moduwu_design::SPACE_XS;
+    let gap = moduwu_design::SPACE_SM;
     let mut picked = None;
     ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
     // Narrower than the popup while the scrollbar shows.
-    let tile_width = moduwu_design::tile_width(ui, TILES_PER_ROW);
-    for (index, category) in MaskEffectCategory::ALL.into_iter().enumerate() {
-        if index > 0 {
-            ui.add_space(moduwu_design::SPACE_SM);
-        }
-        category_heading(ui, tr(category.label()));
+    let columns = crate::ui::sidebar::masks::picker_columns(ui.available_width());
+    let tile_width = moduwu_design::tile_width(ui, columns);
+    for category in MaskEffectCategory::ALL {
+        moduwu_design::picker_heading(ui, tr(category.label()));
         let mut tiles = Vec::new();
         if category == MaskEffectCategory::FilmAndFinish {
             let photo_wide = [
@@ -176,14 +177,14 @@ fn effect_picker(
                     photo_tiles.film_negative,
                     EffectPick::FilmNegative,
                     FILM_NEGATIVE_CARD_TITLE,
-                    egui_phosphor::regular::FILM_STRIP,
+                    moduwu_design::Icon::Film,
                     tr("Develop a scanned film negative as its positive."),
                 ),
                 (
                     photo_tiles.camera_match,
                     EffectPick::CameraMatch,
                     CAMERA_MATCH_CARD_TITLE,
-                    egui_phosphor::regular::CAMERA,
+                    moduwu_design::Icon::Camera,
                     tr("Match the colors and tones of the camera's own JPEG."),
                 ),
             ];
@@ -228,7 +229,7 @@ fn effect_picker(
                     })
                 }),
         );
-        for row in tiles.chunks(TILES_PER_ROW) {
+        for row in tiles.chunks(columns) {
             ui.horizontal(|ui| {
                 for tile in row {
                     let mut response =
@@ -253,68 +254,51 @@ fn effect_picker(
     picked
 }
 
-/// A category's name followed by a hairline to the right edge. Painted into
-/// one rect of the text's height: a row of widgets lays out at another height
-/// in the popup's sizing pass, which would misplace a popup opening upwards.
-fn category_heading(ui: &mut Ui, label: &str) {
-    let galley = egui::WidgetText::from(egui::RichText::new(label).small()).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Extend),
-        f32::INFINITY,
-        egui::TextStyle::Small,
-    );
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), galley.size().y),
-        egui::Sense::hover(),
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
-    let line_start = rect.left() + galley.size().x + ui.spacing().item_spacing.x;
-    let painter = ui.painter();
-    painter.hline(
-        line_start..=rect.right(),
-        rect.center().y,
-        ui.visuals().widgets.noninteractive.bg_stroke,
-    );
-    painter.galley(rect.left_top(), galley, ui.visuals().weak_text_color());
-}
-
 /// `tile` as an icon tile `width` wide. An added tile shows a check mark and
 /// reports itself selected to assistive technology.
 fn effect_tile(ui: &mut Ui, tile: &Tile, width: f32) -> egui::Response {
     let mut icon_tile = moduwu_design::IconTile::new(tile.icon, tile.label)
-        .size(moduwu_design::TileSize::MEDIUM)
+        .size(moduwu_design::TileSize {
+            height: if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
+                64.0
+            } else {
+                62.0
+            },
+            icon: 20.0,
+            label: 11.0,
+        })
+        .wrap()
         .width(width)
         .selected(tile.added);
     if tile.added {
-        icon_tile = icon_tile.badge(egui_phosphor::regular::CHECK);
+        icon_tile = icon_tile.badge(egui_phosphor::bold::CHECK);
     }
     ui.add_enabled(tile.enabled, icon_tile)
 }
 
-fn effect_icon(effect: MaskEffect) -> &'static str {
-    use egui_phosphor::regular;
+pub(in crate::ui::sidebar) fn effect_icon(effect: MaskEffect) -> moduwu_design::Icon {
+    use moduwu_design::Icon;
 
     match effect {
-        MaskEffect::Adjustment => regular::SLIDERS_HORIZONTAL,
-        MaskEffect::Blur => regular::DROP_HALF,
-        MaskEffect::Defocus | MaskEffect::LensBlur => regular::APERTURE,
-        MaskEffect::MotionBlur => regular::ARROW_FAT_LINES_RIGHT,
-        MaskEffect::RadialBlur => regular::SPIRAL,
-        MaskEffect::Sharpen => regular::TRIANGLE,
-        MaskEffect::TiltShift => regular::ARROWS_IN_LINE_VERTICAL,
-        MaskEffect::StyledGlow => regular::SUN,
-        MaskEffect::Glow => regular::SPARKLE,
-        MaskEffect::LightShafts | MaskEffect::LightRays => regular::SUN_HORIZON,
-        MaskEffect::Neon => regular::LIGHTNING,
-        MaskEffect::Relight => regular::LIGHTBULB,
-        MaskEffect::EdgeGlow => regular::SCRIBBLE,
-        MaskEffect::Pixelate => regular::CHECKERBOARD,
-        MaskEffect::ColorFringe => regular::INTERSECT_THREE,
-        MaskEffect::Fog => regular::CLOUD_FOG,
-        MaskEffect::Smoke => regular::WIND,
-        MaskEffect::Grain => regular::DOTS_NINE,
-        MaskEffect::Halation => regular::CIRCLE_DASHED,
-        MaskEffect::LegacyHighlightGlow => regular::SUN_DIM,
-        MaskEffect::Vignette => regular::VIGNETTE,
+        MaskEffect::Adjustment => Icon::Sliders,
+        MaskEffect::Blur => Icon::Blur,
+        MaskEffect::Defocus | MaskEffect::LensBlur => Icon::Hexagon,
+        MaskEffect::MotionBlur => Icon::Motion,
+        MaskEffect::RadialBlur => Icon::Rays,
+        MaskEffect::Sharpen => Icon::Sharpen,
+        MaskEffect::TiltShift => Icon::TiltShift,
+        MaskEffect::StyledGlow | MaskEffect::LegacyHighlightGlow => Icon::Sun,
+        MaskEffect::Glow => Icon::Glow,
+        MaskEffect::LightShafts | MaskEffect::LightRays => Icon::Beams,
+        MaskEffect::Neon => Icon::Neon,
+        MaskEffect::Relight => Icon::Bulb,
+        MaskEffect::EdgeGlow => Icon::EdgeGlow,
+        MaskEffect::Pixelate => Icon::Pixelate,
+        MaskEffect::ColorFringe => Icon::Fringe,
+        MaskEffect::Fog => Icon::Fog,
+        MaskEffect::Smoke => Icon::Smoke,
+        MaskEffect::Grain => Icon::Grain,
+        MaskEffect::Halation => Icon::Radial,
+        MaskEffect::Vignette => Icon::Vignette,
     }
 }
