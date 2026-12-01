@@ -2205,6 +2205,8 @@
   "New": "新增",
   "New mask": "新增遮色片",
   "Add component": "新增元件",
+  "Subtract component": "減去元件",
+  "Intersect component": "與元件相交",
   "Keep overlay visible": "保持覆疊顯示",
   "Overlay": "覆疊",
   "Overlay color": "覆疊顏色",

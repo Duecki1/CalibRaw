@@ -2205,6 +2205,8 @@
   "New": "Новая",
   "New mask": "Новая маска",
   "Add component": "Добавить компонент",
+  "Subtract component": "Вычесть компонент",
+  "Intersect component": "Пересечь с компонентом",
   "Keep overlay visible": "Всегда показывать наложение",
   "Overlay": "Наложение",
   "Overlay color": "Цвет наложения",

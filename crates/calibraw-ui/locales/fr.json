@@ -2205,6 +2205,8 @@
   "New": "Nouveau",
   "New mask": "Nouveau masque",
   "Add component": "Ajouter un composant",
+  "Subtract component": "Soustraire un composant",
+  "Intersect component": "Intersecter un composant",
   "Keep overlay visible": "Garder la superposition visible",
   "Overlay": "Superposition",
   "Overlay color": "Couleur de superposition",

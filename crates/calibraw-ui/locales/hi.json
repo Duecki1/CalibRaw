@@ -2205,6 +2205,8 @@
   "New": "नया",
   "New mask": "नया मास्क",
   "Add component": "घटक जोड़ें",
+  "Subtract component": "घटक घटाएँ",
+  "Intersect component": "घटक से प्रतिच्छेद करें",
   "Keep overlay visible": "ओवरले दिखाते रहें",
   "Overlay": "ओवरले",
   "Overlay color": "ओवरले रंग",

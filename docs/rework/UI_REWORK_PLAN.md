@@ -437,8 +437,8 @@ selected mask opens in place into a coverage preview across the list, with
 its name, eye and ⋯ on a scrim along the preview's lower edge and the
 overlay switch and colour dot at its top right. Below the preview its
 components follow as indented rows with their combine operation, kind icon,
-name, AI badge when applicable and enable eye, then a plain Add component
-row. The last row holds New mask, Dock / Float and Collapse. The adjustment panel is titled with the selected
+name, AI badge when applicable and enable eye, then one row of Add,
+Subtract and Intersect buttons. The last row holds New mask, Dock / Float and Collapse. The adjustment panel is titled with the selected
 mask's name and starts with the selected component's operation, Invert and
 kind-specific controls. Follow with mask adjustments, removable effect
 sections and Add effect. Preserve mask opacity, reorder, duplicate and invert,
@@ -448,7 +448,7 @@ rename/delete dialogs, both clipboards, undo and existing availability limits.
 photo, with New first. Strip cards are thumbnails only; a card's name is
 its tooltip and accessible label. The selected mask opens in place in the
 strip: its card, a smaller card per component (coverage thumbnail and combine
-badge) and an Add tile share one surface tinted like a selected row, so the
+badge) and Add, Subtract and Intersect tiles share one surface tinted like a selected row, so the
 components stay in reach on every tab. A tap on a component selects it and
 keeps the tab; a tap on the selected one opens the Mask tab. The selected
 component's card carries a ⋯ badge for its menu. In the Mask tab start
@@ -462,8 +462,9 @@ action. Keep brush quick controls available while drawing.
 Linear, Radial, Path and Fullscreen under Draw, and Color, Luminance and Depth
 under Range. Keep
 platform availability and experimental badges from the production picker.
-Add component begins with Add / Subtract / Intersect and applies that
-operation to the picked kind. Reuse the effect picker for local effects with
+Components are added from three buttons, Add, Subtract and Intersect, as on
+main: each shows its mode's Phosphor glyph in the mode's colour and opens the
+kind picker for a component combined that way. Reuse the effect picker for local effects with
 photo-only tiles hidden. Exercise the limits of 32 masks, 64 components per
 mask and 12 effect places per list, including disabled Add and selection
 after a removal.

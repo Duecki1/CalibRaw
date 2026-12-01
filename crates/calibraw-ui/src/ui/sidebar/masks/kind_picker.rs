@@ -40,38 +40,6 @@ const GROUPS: [(&str, &[MaskKind]); 3] = [
     ),
 ];
 
-pub(super) fn combine_choices(ui: &mut Ui, selected: &mut MaskCombineMode) {
-    let modes = [
-        MaskCombineMode::Add,
-        MaskCombineMode::Subtract,
-        MaskCombineMode::Intersect,
-    ];
-    ui.horizontal(|ui| {
-        let width = moduwu_design::tile_width(ui, modes.len());
-        for (mode, icon) in modes
-            .into_iter()
-            .zip([Icon::Plus, Icon::Minus, Icon::Intersect])
-        {
-            let kind = if *selected == mode {
-                moduwu_design::ButtonKind::Selected
-            } else {
-                moduwu_design::ButtonKind::Secondary
-            };
-            if moduwu_design::labelled_icon_button(
-                ui,
-                kind,
-                Some(icon),
-                tr(mode.label()),
-                Some(width),
-            )
-            .clicked()
-            {
-                *selected = mode;
-            }
-        }
-    });
-}
-
 pub(super) fn new_mask(ui: &mut Ui, compact: bool, enabled: bool) -> Option<MaskKind> {
     let title = tr("New mask");
     let response = ui
@@ -174,76 +142,177 @@ fn show_new_mask_picker(
     picker.title(title).show_menu(response, mask_kind_tiles)
 }
 
-/// Add component as a dashed row `height` points tall, opening the kind
-/// picker with the combine choices. Returns the picked kind and mode.
-pub(super) fn add_component(
-    ui: &mut Ui,
-    enabled: bool,
-    height: f32,
-) -> Option<(MaskKind, MaskCombineMode)> {
-    let title = tr("Add component");
-    let response = ui
-        .add_enabled_ui(enabled, |ui| {
-            moduwu_design::dashed_button_with_height(ui, Icon::Plus, title, height)
-        })
-        .inner;
-    add_component_picker(ui, &response, title)
+/// The modes a new component combines by, in the order their buttons show.
+const COMBINE_MODES: [MaskCombineMode; 3] = [
+    MaskCombineMode::Add,
+    MaskCombineMode::Subtract,
+    MaskCombineMode::Intersect,
+];
+
+/// How the buttons that add a component draw.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum AddComponentStyle {
+    /// One row `height` points tall of three frameless buttons, labelled
+    /// where every label fits: the mask list and the Portrait Mask tab.
+    Row(f32),
+    /// Three framed tiles as tall as the strip's thumbnails, with glyphs
+    /// only: the open mask in the Portrait strip.
+    Tiles,
 }
 
-/// Add component as a plain row of the mask list
-/// ([`super::list::action_row`]), opening the same picker as
-/// [`add_component`].
-pub(super) fn add_component_row(
+/// Add, Subtract and Intersect, one button each, as main had them: each
+/// opens the kind picker for a component combined that way. Returns the
+/// picked kind and mode.
+pub(super) fn add_component_buttons(
     ui: &mut Ui,
     enabled: bool,
-    height: f32,
+    style: AddComponentStyle,
 ) -> Option<(MaskKind, MaskCombineMode)> {
-    let title = tr("Add component");
-    let response = ui
-        .add_enabled_ui(enabled, |ui| super::list::action_row(ui, title, height))
-        .inner;
-    add_component_picker(ui, &response, title)
-}
-
-/// Add component as the tile that ends the open mask in the Portrait strip,
-/// opening the same picker as [`add_component`].
-pub(super) fn add_component_tile(
-    ui: &mut Ui,
-    enabled: bool,
-) -> Option<(MaskKind, MaskCombineMode)> {
-    let title = tr("Add component");
-    let response = ui
-        .add_enabled_ui(enabled, |ui| strip_tile(ui, title, egui::vec2(34.0, 30.0)))
-        .inner;
-    add_component_picker(ui, &response, title)
-}
-
-/// The kind picker `response`'s button opens, with the combine choices
-/// first; a new click starts them at Add. Returns the picked kind and mode.
-fn add_component_picker(
-    ui: &Ui,
-    response: &egui::Response,
-    title: &str,
-) -> Option<(MaskKind, MaskCombineMode)> {
-    let mode_id = response.id.with("combine");
-    if response.clicked() {
-        ui.ctx()
-            .data_mut(|data| data.remove::<MaskCombineMode>(mode_id));
-    }
-    moduwu_design::Picker::new(
-        KIND_PICKER_MIN_WIDTH,
-        moduwu_design::PickerPlacement::BelowOrAbove,
+    /// A strip tile's size and the space between the buttons.
+    const TILE: egui::Vec2 = egui::vec2(34.0, 40.0);
+    const GAP: f32 = 2.0;
+    let (size, labelled, height) = match style {
+        AddComponentStyle::Row(height) => {
+            let width = ((ui.available_width() - 2.0 * GAP) / 3.0).max(1.0);
+            let labelled = COMBINE_MODES
+                .iter()
+                .all(|&combine| combine_button_width(ui, combine) <= width);
+            (egui::vec2(width, height), labelled, height)
+        }
+        AddComponentStyle::Tiles => (TILE, false, Sidebar::STRIP_CARD_HEIGHT),
+    };
+    let framed = style == AddComponentStyle::Tiles;
+    ui.allocate_ui_with_layout(
+        egui::vec2(3.0 * size.x + 2.0 * GAP, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            let mut picked = None;
+            for combine in COMBINE_MODES {
+                let response = ui
+                    .add_enabled_ui(enabled, |ui| {
+                        combine_button(ui, combine, size, labelled, framed)
+                    })
+                    .inner;
+                if let Some(kind) = moduwu_design::Picker::new(
+                    KIND_PICKER_MIN_WIDTH,
+                    moduwu_design::PickerPlacement::BelowOrAbove,
+                )
+                .title(add_component_title(combine))
+                .show_menu(&response, mask_kind_tiles)
+                {
+                    picked = Some((kind, combine));
+                }
+            }
+            picked
+        },
     )
-    .title(title)
-    .show_menu(response, |ui| {
-        let mut mode = ui
-            .ctx()
-            .data(|data| data.get_temp(mode_id))
-            .unwrap_or(MaskCombineMode::Add);
-        combine_choices(ui, &mut mode);
-        ui.ctx().data_mut(|data| data.insert_temp(mode_id, mode));
-        mask_kind_tiles(ui).map(|kind| (kind, mode))
-    })
+    .inner
+}
+
+/// The name of the button, and title of the picker, that adds a component
+/// combined by `combine`.
+fn add_component_title(combine: MaskCombineMode) -> &'static str {
+    match combine {
+        MaskCombineMode::Add => tr("Add component"),
+        MaskCombineMode::Subtract => tr("Subtract component"),
+        MaskCombineMode::Intersect => tr("Intersect component"),
+    }
+}
+
+/// Size of a combine button's glyph, the gap after it and the padding
+/// around a labelled button's contents, in points.
+const COMBINE_GLYPH: f32 = 16.0;
+const COMBINE_GLYPH_GAP: f32 = 6.0;
+const COMBINE_PADDING: f32 = 6.0;
+
+/// The width a labelled button for `combine` needs.
+fn combine_button_width(ui: &Ui, combine: MaskCombineMode) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let text = ui.painter().layout_no_wrap(
+        tr(combine.label()).to_owned(),
+        font,
+        egui::Color32::PLACEHOLDER,
+    );
+    COMBINE_GLYPH + COMBINE_GLYPH_GAP + text.size().x + 2.0 * COMBINE_PADDING
+}
+
+/// A button `size` points large that adds a component combined by
+/// `combine`: the mode's glyph in its colour, as the cards' combine badges
+/// show it, then the mode's name where `labelled`. `framed` buttons have
+/// the strip tiles' surface; the others fill on hover like the rows
+/// around them.
+fn combine_button(
+    ui: &mut Ui,
+    combine: MaskCombineMode,
+    size: egui::Vec2,
+    labelled: bool,
+    framed: bool,
+) -> egui::Response {
+    let title = add_component_title(combine);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), title)
+    });
+    if ui.is_rect_visible(rect) {
+        let enabled = ui.is_enabled();
+        let style = ui.style().interact(&response);
+        let visuals = ui.visuals();
+        let painter = ui.painter();
+        let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
+        let active = enabled && (response.hovered() || response.has_focus());
+        if framed {
+            painter.rect(
+                rect,
+                radius,
+                style.weak_bg_fill,
+                style.bg_stroke,
+                egui::StrokeKind::Inside,
+            );
+        } else if active {
+            painter.rect_filled(rect, radius, visuals.widgets.hovered.weak_bg_fill);
+        }
+        if response.has_focus() {
+            painter.rect_stroke(
+                rect,
+                radius,
+                visuals.selection.stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        let glyph_color = crate::ui::theme::mask_combine_color(combine, visuals.dark_mode);
+        let (glyph_color, text_color) = if !enabled {
+            (glyph_color.gamma_multiply(0.4), visuals.weak_text_color())
+        } else if active {
+            (glyph_color, visuals.text_color())
+        } else {
+            (glyph_color, visuals.weak_text_color())
+        };
+        let glyph = moduwu_design::Glyph::from(combine_glyph(combine));
+        if labelled {
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let text = painter.layout_no_wrap(tr(combine.label()).to_owned(), font, text_color);
+            let content = COMBINE_GLYPH + COMBINE_GLYPH_GAP + text.size().x;
+            let left = rect.center().x - content * 0.5;
+            glyph.paint(
+                painter,
+                egui::pos2(left + COMBINE_GLYPH * 0.5, rect.center().y),
+                COMBINE_GLYPH,
+                glyph_color,
+            );
+            painter.galley(
+                egui::pos2(
+                    left + COMBINE_GLYPH + COMBINE_GLYPH_GAP,
+                    rect.center().y - text.size().y * 0.5,
+                ),
+                text,
+                text_color,
+            );
+        } else {
+            glyph.paint(painter, rect.center(), COMBINE_GLYPH, glyph_color);
+        }
+    }
+    response.on_hover_text(title)
 }
 
 fn add_row(ui: &mut Ui, label: &str) -> egui::Response {

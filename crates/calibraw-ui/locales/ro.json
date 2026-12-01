@@ -2205,6 +2205,8 @@
   "New": "Nouă",
   "New mask": "Mască nouă",
   "Add component": "Adaugă o componentă",
+  "Subtract component": "Scade o componentă",
+  "Intersect component": "Intersectează cu o componentă",
   "Keep overlay visible": "Menține suprapunerea vizibilă",
   "Overlay": "Suprapunere",
   "Overlay color": "Culoarea suprapunerii",

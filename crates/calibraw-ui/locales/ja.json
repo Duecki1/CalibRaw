@@ -2205,6 +2205,8 @@
   "New": "新規",
   "New mask": "新規マスク",
   "Add component": "コンポーネントを追加",
+  "Subtract component": "コンポーネントを減算",
+  "Intersect component": "コンポーネントと交差",
   "Keep overlay visible": "オーバーレイを常に表示",
   "Overlay": "オーバーレイ",
   "Overlay color": "オーバーレイの色",

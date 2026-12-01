@@ -2205,6 +2205,8 @@
   "New": "Ny",
   "New mask": "Ny maske",
   "Add component": "Tilføj komponent",
+  "Subtract component": "Træk komponent fra",
+  "Intersect component": "Skær med komponent",
   "Keep overlay visible": "Hold overlejringen synlig",
   "Overlay": "Overlejring",
   "Overlay color": "Overlejringsfarve",

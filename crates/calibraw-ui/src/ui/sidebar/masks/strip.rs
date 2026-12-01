@@ -212,10 +212,10 @@ impl Sidebar {
                 &mut requests,
             );
             ui.add_space(4.0);
-            requests.add_component = kind_picker::add_component(
+            requests.add_component = kind_picker::add_component_buttons(
                 ui,
                 mask.components.len() < MAX_MASK_COMPONENTS,
-                row_height + 2.0,
+                kind_picker::AddComponentStyle::Row(row_height),
             );
         }
         if let (Some(_), Some(position)) = (&drag.state, pointer.position) {
@@ -350,9 +350,10 @@ impl Sidebar {
                             drag,
                             requests,
                         );
-                        requests.add_component = kind_picker::add_component_tile(
+                        requests.add_component = kind_picker::add_component_buttons(
                             ui,
                             input.masks[index].components.len() < MAX_MASK_COMPONENTS,
+                            kind_picker::AddComponentStyle::Tiles,
                         );
                     });
                     return;
@@ -376,10 +377,10 @@ impl Sidebar {
                             drag,
                             requests,
                         );
-                        requests.add_component = kind_picker::add_component_row(
+                        requests.add_component = kind_picker::add_component_buttons(
                             ui,
                             input.masks[index].components.len() < MAX_MASK_COMPONENTS,
-                            row,
+                            kind_picker::AddComponentStyle::Row(row),
                         );
                     });
                     ui.add_space(moduwu_design::SPACE_XS);

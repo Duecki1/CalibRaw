@@ -2205,6 +2205,8 @@
   "New": "Yeni",
   "New mask": "Yeni maske",
   "Add component": "Bileşen ekle",
+  "Subtract component": "Bileşen çıkar",
+  "Intersect component": "Bileşenle kesiştir",
   "Keep overlay visible": "Kaplamayı görünür tut",
   "Overlay": "Kaplama",
   "Overlay color": "Kaplama rengi",

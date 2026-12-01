@@ -2205,6 +2205,8 @@
   "New": "新建",
   "New mask": "新建蒙版",
   "Add component": "添加组件",
+  "Subtract component": "减去组件",
+  "Intersect component": "与组件相交",
   "Keep overlay visible": "保持叠加层可见",
   "Overlay": "叠加层",
   "Overlay color": "叠加层颜色",

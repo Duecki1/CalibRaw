@@ -2198,6 +2198,8 @@
   "New": "New",
   "New mask": "New mask",
   "Add component": "Add component",
+  "Subtract component": "Subtract component",
+  "Intersect component": "Intersect component",
   "Keep overlay visible": "Keep overlay visible",
   "Overlay": "Overlay",
   "Overlay color": "Overlay colour",

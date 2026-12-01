@@ -23,6 +23,17 @@ impl CardBadge {
     }
 }
 
+/// The Phosphor glyph for how a component combines: the selection-mode
+/// shapes image editors use.
+fn combine_glyph(combine: MaskCombineMode) -> &'static str {
+    use egui_phosphor::bold;
+    match combine {
+        MaskCombineMode::Add => bold::UNION,
+        MaskCombineMode::Subtract => bold::SUBTRACT,
+        MaskCombineMode::Intersect => bold::INTERSECT,
+    }
+}
+
 /// Paint a badge at the bottom-right corner of a card's thumbnail. A
 /// combine badge is a white Venn glyph on the mode's colour, matching the
 /// buttons that create sub-masks.
@@ -42,13 +53,7 @@ fn paint_card_badge(
             let rect = egui::Rect::from_min_size(image_rect.right_bottom() - size, size);
             let fill = crate::ui::theme::mask_combine_color(combine, visuals.dark_mode);
             painter.rect_filled(rect, 4.0, fill);
-            use egui_phosphor::bold;
-            let glyph = match combine {
-                MaskCombineMode::Add => bold::UNION,
-                MaskCombineMode::Subtract => bold::SUBTRACT,
-                MaskCombineMode::Intersect => bold::INTERSECT,
-            };
-            moduwu_design::Glyph::from(glyph).paint(
+            moduwu_design::Glyph::from(combine_glyph(combine)).paint(
                 painter,
                 rect.center(),
                 badge_height - 4.0,

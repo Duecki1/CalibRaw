@@ -2199,6 +2199,8 @@
   "New": "새로 만들기",
   "New mask": "새 마스크",
   "Add component": "구성 요소 추가",
+  "Subtract component": "구성 요소 빼기",
+  "Intersect component": "구성 요소와 교차",
   "Keep overlay visible": "오버레이 계속 표시",
   "Overlay": "오버레이",
   "Overlay color": "오버레이 색상",
