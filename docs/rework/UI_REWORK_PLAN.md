@@ -445,9 +445,10 @@ sections and Add effect. Preserve mask opacity, reorder, duplicate and invert,
 rename/delete dialogs, both clipboards, undo and existing availability limits.
 
 **Portrait.** Float the horizontal mask strip at the bottom of the exposed
-photo, with New first. The selected mask opens in place in the strip: its
-card, a smaller card per component (coverage thumbnail, combine badge, name)
-and an Add tile share one surface tinted like a selected row, so the
+photo, with New first. Strip cards are thumbnails only; a card's name is
+its tooltip and accessible label. The selected mask opens in place in the
+strip: its card, a smaller card per component (coverage thumbnail and combine
+badge) and an Add tile share one surface tinted like a selected row, so the
 components stay in reach on every tab. A tap on a component selects it and
 keeps the tab; a tap on the selected one opens the Mask tab. The selected
 component's card carries a ⋯ badge for its menu. In the Mask tab start

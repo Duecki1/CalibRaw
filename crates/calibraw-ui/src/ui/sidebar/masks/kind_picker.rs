@@ -115,37 +115,25 @@ pub(super) fn new_mask_icon(ui: &mut Ui, enabled: bool, list_edge: f32) -> Optio
 }
 
 /// New mask at the start of the Portrait strip: a rounded tile with a plus,
-/// over "New".
+/// as tall as the strip's thumbnails.
 fn new_tile(ui: &mut Ui, title: &str) -> egui::Response {
-    strip_tile(ui, title, tr("New"), 52.0, egui::vec2(46.0, 40.0))
+    strip_tile(ui, title, egui::vec2(44.0, 40.0))
 }
 
 /// A Portrait strip tile named `title`: a rounded square `tile` points
-/// large with a plus, centred on the strip's thumbnails, over `label` on
-/// the line of their names, in a column `width` points wide.
-fn strip_tile(
-    ui: &mut Ui,
-    title: &str,
-    label: &str,
-    width: f32,
-    tile: egui::Vec2,
-) -> egui::Response {
-    /// Where the strip's thumbnails centre and its names start, from the
-    /// card's top ([`Sidebar::mask_thumbnail_card`]).
-    const THUMBNAIL_CENTER: f32 = 26.0;
-    const LABEL_TOP: f32 = 51.0;
+/// large with a plus, centred on the strip's cards and no wider than
+/// itself. Like the cards it shows no caption; `title` is its tooltip and
+/// accessible label.
+fn strip_tile(ui: &mut Ui, title: &str, tile: egui::Vec2) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(width, ui.available_height().clamp(40.0, 66.0)),
+        egui::vec2(tile.x, Sidebar::STRIP_CARD_HEIGHT),
         egui::Sense::click(),
     );
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), title)
     });
     let visuals = ui.style().interact(&response);
-    let tile = egui::Rect::from_center_size(
-        egui::pos2(rect.center().x, rect.top() + THUMBNAIL_CENTER),
-        tile,
-    );
+    let tile = egui::Rect::from_center_size(rect.center(), tile);
     let painter = ui.painter();
     painter.rect(
         tile,
@@ -161,13 +149,6 @@ fn strip_tile(
             egui::Vec2::splat((tile.height() * 0.45).min(18.0)),
         ),
         Icon::Plus,
-        visuals.text_color(),
-    );
-    painter.text(
-        egui::pos2(rect.center().x, rect.top() + LABEL_TOP),
-        egui::Align2::CENTER_TOP,
-        label,
-        egui::FontId::proportional(11.0),
         visuals.text_color(),
     );
     response.on_hover_text(title)
@@ -232,9 +213,7 @@ pub(super) fn add_component_tile(
 ) -> Option<(MaskKind, MaskCombineMode)> {
     let title = tr("Add component");
     let response = ui
-        .add_enabled_ui(enabled, |ui| {
-            strip_tile(ui, title, tr("Add"), 44.0, egui::vec2(34.0, 30.0))
-        })
+        .add_enabled_ui(enabled, |ui| strip_tile(ui, title, egui::vec2(34.0, 30.0)))
         .inner;
     add_component_picker(ui, &response, title)
 }

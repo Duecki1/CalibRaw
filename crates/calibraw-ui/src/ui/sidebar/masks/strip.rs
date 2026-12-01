@@ -1,6 +1,6 @@
 use super::list::{
     component_group, component_row, mask_preview, mask_row, sheet_component_row, ComponentGlyphs,
-    MaskListMetrics, MaskListStyle, SELECTED_ROW_TINT, THUMBNAIL_TARGET,
+    MaskListMetrics, MaskListStyle, SELECTED_ROW_TINT,
 };
 use super::*;
 use crate::app::{MaskStripActions, MaskStripCommand};
@@ -314,12 +314,7 @@ impl Sidebar {
     ) -> Option<egui::Rect> {
         let mut preview = None;
         if style == MaskListStyle::Strip {
-            requests.new_mask = ui
-                .allocate_ui(egui::vec2(THUMBNAIL_TARGET, THUMBNAIL_TARGET), |ui| {
-                    ui.set_width(THUMBNAIL_TARGET);
-                    kind_picker::new_mask(ui, true, input.can_add_group())
-                })
-                .inner;
+            requests.new_mask = kind_picker::new_mask(ui, true, input.can_add_group());
         }
         let dragged_group = drag.dragged_group();
         for index in (0..input.masks.len()).rev() {
@@ -689,7 +684,6 @@ impl Sidebar {
                         component.combine
                     },
                     selected,
-                    component.enabled,
                     |painter, rect| {
                         Self::paint_mask_cover_thumbnail(
                             painter,

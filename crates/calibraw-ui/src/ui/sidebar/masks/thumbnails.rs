@@ -6,10 +6,6 @@ const STRIP_THUMBNAIL: egui::Vec2 = egui::vec2(60.0, 40.0);
 /// smaller than its mask's so they read as its parts.
 const COMPONENT_CARD_WIDTH: f32 = 56.0;
 const COMPONENT_THUMBNAIL: egui::Vec2 = egui::vec2(44.0, 30.0);
-/// Where a strip card's thumbnail starts and its name below it, from the
-/// card's top.
-const STRIP_THUMBNAIL_TOP: f32 = 6.0;
-const STRIP_NAME_GAP: f32 = 5.0;
 /// A 2 point gap, then a 3 point ring, around a selected strip thumbnail.
 const SELECTION_RING_OFFSET: f32 = 5.0;
 const SELECTION_RING_WIDTH: f32 = 3.0;
@@ -17,8 +13,10 @@ const SELECTION_RING_WIDTH: f32 = 3.0;
 impl Sidebar {
     /// Corner radius of a coverage thumbnail ([`Self::paint_mask_cover_thumbnail`]).
     pub(super) const COVER_RADIUS: f32 = 6.0;
-    /// Height of a Portrait strip card: its thumbnail over its name.
-    pub(super) const STRIP_CARD_HEIGHT: f32 = 66.0;
+    /// Height of a Portrait strip card: its thumbnail with room for the
+    /// selection ring around it. Cards show no name; it is their tooltip
+    /// and accessible label.
+    pub(super) const STRIP_CARD_HEIGHT: f32 = STRIP_THUMBNAIL.y + 2.0 * SELECTION_RING_OFFSET;
 
     pub(super) fn refresh_mask_thumbnails(ui: &mut Ui, app: &mut CalibRawApp) {
         let selected_mask = app.masks.stack.selected_mask;
@@ -197,8 +195,8 @@ impl Sidebar {
         textures.truncate(desired_len);
     }
 
-    /// A mask in the Portrait strip: its coverage thumbnail over its name,
-    /// ringed in the selection colour while `selected`.
+    /// A mask in the Portrait strip: its coverage thumbnail, ringed in the
+    /// selection colour while `selected`. Its name is the tooltip.
     pub(super) fn mask_thumbnail_card(
         ui: &mut Ui,
         photo: Option<(egui::TextureId, [u32; 2])>,
@@ -219,15 +217,8 @@ impl Sidebar {
             )
         });
         if ui.is_rect_visible(rect) {
-            let image = egui::Rect::from_min_size(
-                egui::pos2(
-                    rect.center().x - STRIP_THUMBNAIL.x * 0.5,
-                    rect.top() + STRIP_THUMBNAIL_TOP,
-                ),
-                STRIP_THUMBNAIL,
-            );
+            let image = egui::Rect::from_center_size(rect.center(), STRIP_THUMBNAIL);
             Self::paint_mask_cover_thumbnail(ui.painter(), image, photo, texture, enabled, tint);
-            paint_strip_card_name(ui, rect, label, enabled);
             if selected || response.has_focus() {
                 paint_selection_ring(ui, image);
             }
@@ -237,15 +228,14 @@ impl Sidebar {
 
     /// A component of the open mask in the Portrait strip: its coverage
     /// thumbnail, which `thumbnail` paints, with the badge of how it
-    /// `combine`s, over its name, ringed in the selection colour while
-    /// `selected`. The thumbnail centres on its mask's, and the names share
-    /// a line. The selected card carries a ⋯ badge that opens `menu`.
+    /// `combine`s, ringed in the selection colour while `selected`. Its name
+    /// is the tooltip; `thumbnail` dims it while the component is off. The
+    /// selected card carries a ⋯ badge that opens `menu`.
     pub(super) fn component_thumbnail_card(
         ui: &mut Ui,
         label: &str,
         combine: MaskCombineMode,
         selected: bool,
-        enabled: bool,
         thumbnail: impl FnOnce(&egui::Painter, egui::Rect),
         menu: impl FnOnce(&mut Ui),
     ) -> egui::Response {
@@ -259,13 +249,7 @@ impl Sidebar {
                 label,
             )
         });
-        let image = egui::Rect::from_center_size(
-            egui::pos2(
-                rect.center().x,
-                rect.top() + STRIP_THUMBNAIL_TOP + STRIP_THUMBNAIL.y * 0.5,
-            ),
-            COMPONENT_THUMBNAIL,
-        );
+        let image = egui::Rect::from_center_size(rect.center(), COMPONENT_THUMBNAIL);
         if ui.is_rect_visible(rect) {
             thumbnail(ui.painter(), image);
             paint_card_badge(
@@ -275,13 +259,15 @@ impl Sidebar {
                 CardBadge::Combine(combine),
                 MaskCardSize::Submask,
             );
-            paint_strip_card_name(ui, rect, label, enabled);
             if selected || response.has_focus() {
                 paint_selection_ring(ui, image);
             }
         }
         if selected {
-            more_badge(ui, response.id.with("more"), image.right_top(), label, menu);
+            // On the ring's corner, inside the card, so the strip's edge
+            // does not cut it.
+            let corner = image.right_top() + egui::vec2(1.0, 1.0);
+            more_badge(ui, response.id.with("more"), corner, label, menu);
         }
         response.on_hover_text(label)
     }
@@ -396,28 +382,6 @@ impl Sidebar {
         }
         response.on_hover_text(name)
     }
-}
-
-/// A strip card's `label`, centred under its thumbnail across the card
-/// `rect`, weak while the mask or component is off.
-fn paint_strip_card_name(ui: &Ui, rect: egui::Rect, label: &str, enabled: bool) {
-    let text = egui::WidgetText::from(egui::RichText::new(label).size(11.0)).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Truncate),
-        rect.width() - 2.0,
-        egui::TextStyle::Small,
-    );
-    let color = if enabled {
-        ui.visuals().text_color()
-    } else {
-        ui.visuals().weak_text_color()
-    };
-    let top = rect.top() + STRIP_THUMBNAIL_TOP + STRIP_THUMBNAIL.y + STRIP_NAME_GAP;
-    ui.painter().galley(
-        egui::pos2(rect.center().x - text.size().x * 0.5, top),
-        text,
-        color,
-    );
 }
 
 /// The selection ring around a strip card's thumbnail `image`, whose
