@@ -247,8 +247,8 @@ fn apply_component_action(component: &mut MaskComponent, action: MaskPropertyAct
     }
 }
 
-/// The edge feather of every geometry except brushes, whose feather also
-/// applies to existing dabs.
+/// The edge feather of every geometry except brushes, whose feather only
+/// applies to strokes painted afterwards.
 fn shape_feather(geometry: &mut MaskGeometry) -> Option<&mut f32> {
     match geometry {
         MaskGeometry::Radial { feather, .. }
@@ -281,11 +281,10 @@ fn apply_geometry_action(geometry: &mut MaskGeometry, action: MaskPropertyAction
             *size = value;
             true
         }
-        (MaskGeometry::Brush { feather, dabs, .. }, MaskPropertyAction::SetBrushFeather(value)) => {
+        // Like size and opacity, feather is captured by each dab when it is
+        // painted, so only strokes painted afterwards take the new value.
+        (MaskGeometry::Brush { feather, .. }, MaskPropertyAction::SetBrushFeather(value)) => {
             *feather = value;
-            for dab in dabs.iter_mut() {
-                dab.feather = *feather;
-            }
             true
         }
         (

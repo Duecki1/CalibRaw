@@ -249,10 +249,6 @@ impl MaskComponent {
     pub fn set_combine(&mut self, combine: MaskCombineMode) -> bool {
         set_if_changed(&mut self.combine, combine)
     }
-
-    pub fn set_feather(&mut self, feather: f32) -> bool {
-        self.geometry.set_feather(feather)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
