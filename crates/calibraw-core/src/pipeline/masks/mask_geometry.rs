@@ -281,31 +281,4 @@ impl MaskGeometry {
             Self::Placeholder => false,
         }
     }
-
-    pub fn set_feather(&mut self, value: f32) -> bool {
-        if let Self::Brush { feather, dabs, .. } = self {
-            if !set_if_changed(feather, value) {
-                return false;
-            }
-            for dab in dabs {
-                dab.feather = value;
-            }
-            return true;
-        }
-        let feather = match self {
-            Self::Radial { feather, .. }
-            | Self::Linear { feather, .. }
-            | Self::Path { feather, .. }
-            | Self::Ai { feather, .. }
-            | Self::Object { feather, .. }
-            | Self::Person { feather, .. }
-            | Self::LuminanceRange { feather, .. } => feather,
-            Self::Fullscreen
-            | Self::Brush { .. }
-            | Self::ColorRange { .. }
-            | Self::DepthRange { .. }
-            | Self::Placeholder => return false,
-        };
-        set_if_changed(feather, value)
-    }
 }

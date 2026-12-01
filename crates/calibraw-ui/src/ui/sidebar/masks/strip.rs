@@ -185,9 +185,15 @@ impl Sidebar {
                 });
         // The strip on the photo shows the mask and its components, so the
         // sheet starts with the header row: the mask's menu and eye, and its
-        // name only where the tabs show no labels.
+        // name only where the tabs show no labels. A side sheet draws no
+        // pinned row: its own header already names the mask.
+        let pinned = Self::sheet_header_offered(ui.ctx());
         let eye_clicked = Self::section_header(ui, |ui, titled| {
-            let title = if titled { mask.name.as_str() } else { "" };
+            let title = if titled && pinned {
+                mask.name.as_str()
+            } else {
+                ""
+            };
             let mut eye_clicked = false;
             let row = moduwu_design::section_header_row(ui, title, false, |ui| {
                 let edge = moduwu_design::Metrics::of(ui.ctx()).toolbar_icon_edge;

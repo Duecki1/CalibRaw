@@ -257,13 +257,8 @@ fn combine_button(
         let visuals = ui.visuals();
         let painter = ui.painter();
         let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
-        painter.rect(
-            rect,
-            radius,
-            style.weak_bg_fill,
-            style.bg_stroke,
-            egui::StrokeKind::Inside,
-        );
+        // Filled without an outline, like Moduwu's secondary buttons.
+        painter.rect_filled(rect, radius, style.weak_bg_fill);
         if response.has_focus() {
             painter.rect_stroke(
                 rect,

@@ -220,7 +220,12 @@ impl PreviewLayout {
         );
         let size = text.size() + 2.0 * padding;
         let top = photo.top().max(viewport.top()) + 14.0;
-        let rect = Rect::from_min_size(egui::pos2(photo.center().x - size.x * 0.5, top), size);
+        let mut rect = Rect::from_min_size(egui::pos2(photo.center().x - size.x * 0.5, top), size);
+        // A long instruction would run under Compare, which sits at the top
+        // in Masks: it moves below the control instead.
+        if let Some(control) = photo_control(ui.ctx()).filter(|control| control.intersects(rect)) {
+            rect = rect.translate(egui::vec2(0.0, control.bottom() + 6.0 - rect.top()));
+        }
         ui.interact(
             rect,
             ui.id().with("preview-status-chip"),
