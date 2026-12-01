@@ -161,6 +161,7 @@ impl CalibRawApp {
                 navigation_pending_stage: None,
                 detail_urgent: false,
                 detail_block: None,
+                detail_failed: None,
                 quality_dirty: false,
                 full_resolution: FullResolutionState::new(
                     performance.preview_full_resolution

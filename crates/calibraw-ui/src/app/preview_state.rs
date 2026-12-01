@@ -458,10 +458,22 @@ pub(crate) enum PreviewDetailRebuildEvent {
     Rendered(Result<Box<super::processing_export::DetailRender>, String>),
 }
 
+/// What a zoomed crop is requested for: the source revision, the part of the
+/// photo in view and the preview quality. A crop that failed is not requested
+/// again for the same view (`PreviewState::detail_failed`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DetailRequestView {
+    revision: u64,
+    visible: PreviewUvRect,
+    quality: PreviewQuality,
+}
+
 /// A zoomed crop being prepared, then rendered, on a worker.
 pub(crate) struct DetailRebuild {
     pub(crate) receiver: mpsc::Receiver<PreviewDetailRebuildEvent>,
     cancel: Arc<AtomicBool>,
+    /// The view the crop was requested for.
+    view: DetailRequestView,
     /// Set when the crop is forgotten unfinished (`drop_detail_rebuild`):
     /// nothing receives its render any more, so its render worker skips the
     /// steps it has not started (`detail_render`).
@@ -476,10 +488,12 @@ impl DetailRebuild {
     pub(crate) fn new(
         receiver: mpsc::Receiver<PreviewDetailRebuildEvent>,
         cancel: Arc<AtomicBool>,
+        view: DetailRequestView,
     ) -> Self {
         Self {
             receiver,
             cancel,
+            view,
             dropped: Arc::new(AtomicBool::new(false)),
             rendering: false,
         }
@@ -511,6 +525,11 @@ impl DetailRebuild {
     /// The flag a render worker reads to learn that its crop was dropped.
     pub(crate) fn dropped_flag(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.dropped)
+    }
+
+    /// The view the crop was requested for.
+    pub(crate) const fn view(&self) -> DetailRequestView {
+        self.view
     }
 }
 
@@ -554,6 +573,10 @@ pub(crate) struct PreviewState {
     /// Why the zoomed crop is not being prepared, as last reported to the
     /// diagnostics, so each reason is reported once.
     pub(crate) detail_block: Option<&'static str>,
+    /// The view a zoomed crop last failed for. Another attempt would allocate
+    /// the same graph again, so none is made until the view, the source, the
+    /// quality or the edit changes, or the user zooms out.
+    pub(crate) detail_failed: Option<DetailRequestView>,
     pub(crate) quality_dirty: bool,
     /// The idle-time render from the native RAW; see `full_resolution`.
     pub(crate) full_resolution: FullResolutionState,
@@ -620,6 +643,15 @@ impl KeptView {
 }
 
 impl PreviewState {
+    /// The view a zoomed crop requested now would be for.
+    pub(crate) fn detail_request_view(&self) -> DetailRequestView {
+        DetailRequestView {
+            revision: self.revision,
+            visible: self.visible_uv,
+            quality: self.quality,
+        }
+    }
+
     /// Stops the crop being prepared, if one is, because the view moved on. The
     /// worker is kept until it ends, so that the next crop is not prepared
     /// beside it.

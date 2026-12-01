@@ -14,6 +14,7 @@ impl CalibRawApp {
             self.preview.detail_pending_stage = None;
             self.preview.detail_urgent = false;
             self.preview.detail_block = None;
+            self.preview.detail_failed = None;
             return;
         }
         // While a control is dragged the reduced crop follows it
@@ -54,6 +55,11 @@ impl CalibRawApp {
         if self.preview_detail_is_current() {
             return;
         }
+        // The crop for this view failed: the fitted preview stays until
+        // something changes what the crop would need.
+        if self.preview.detail_failed == Some(self.preview.detail_request_view()) {
+            return;
+        }
 
         let delay = detail_refresh_delay(
             self.preview.motion_at,
@@ -76,6 +82,7 @@ impl CalibRawApp {
             self.preview.zoom, self.preview.visible_uv, view.canvas_pixels, view.visible_pixels
         ));
         let cancel = Arc::new(AtomicBool::new(false));
+        let requested_view = self.preview.detail_request_view();
         let request = PreviewDetailRequest {
             cancel: Arc::clone(&cancel),
             source_raw,
@@ -122,7 +129,8 @@ impl CalibRawApp {
                 context.request_repaint();
             }) {
             Ok(_) => {
-                self.preview.detail_rebuild = Some(DetailRebuild::new(receiver, cancel));
+                self.preview.detail_rebuild =
+                    Some(DetailRebuild::new(receiver, cancel, requested_view));
                 self.egui_ctx
                     .request_repaint_after(Duration::from_millis(50));
             }
@@ -187,14 +195,14 @@ impl CalibRawApp {
                 return;
             }
             PreviewDetailRebuildEvent::Rendered(result) => {
-                self.install_rendered_detail(frame, result);
+                self.install_rendered_detail(frame, rebuild.view(), result);
                 return;
             }
         };
         let prepared = match result {
             Ok(prepared) => prepared,
             Err(error) => {
-                self.retry_preview_detail_later();
+                self.preview.detail_failed = Some(rebuild.view());
                 self.report_error(
                     ErrorKind::Preview,
                     tr_fmt(
@@ -341,10 +349,10 @@ impl CalibRawApp {
                 })
             })
             .and_then(|detail| detail.pipeline.lend());
-        // On mobile the fitted graph and one detail graph share the budget:
-        // release an incompatible graph before its replacement is built. Its
-        // last render stays on the canvas until the new crop is installed.
-        if reused.is_none() && self.caps().constrained_memory() {
+        // Release an incompatible graph before its replacement is built, so
+        // the two are never allocated together. Its last render stays on the
+        // canvas until the new crop is installed.
+        if reused.is_none() {
             if let Some(old) = self.preview.detail.as_mut() {
                 old.pipeline
                     .free_graph_now(&mut render_state.renderer.write());
@@ -417,7 +425,7 @@ impl CalibRawApp {
         let mut render = match result {
             Ok(render) => render,
             Err(error) => {
-                self.detail_render_failed(error);
+                self.detail_render_failed(rebuild.view(), error);
                 return;
             }
         };
@@ -444,7 +452,7 @@ impl CalibRawApp {
         }
         match detail_render::spawn_remaining_stages(*render, self.egui_ctx.clone()) {
             Ok(receiver) => self.preview.detail_rebuild = Some(rebuild.continued(receiver)),
-            Err(error) => self.detail_render_failed(error),
+            Err(error) => self.detail_render_failed(rebuild.view(), error),
         }
     }
 
@@ -454,12 +462,13 @@ impl CalibRawApp {
     fn install_rendered_detail(
         &mut self,
         frame: &eframe::Frame,
+        view: DetailRequestView,
         result: Result<Box<DetailRender>, String>,
     ) {
         let render = match result {
             Ok(render) => render,
             Err(error) => {
-                self.detail_render_failed(error);
+                self.detail_render_failed(view, error);
                 return;
             }
         };
@@ -529,9 +538,13 @@ impl CalibRawApp {
         wanted
     }
 
-    fn detail_render_failed(&mut self, error: String) {
+    /// The crop for `view` could not be rendered. It is not requested again
+    /// until that view changes (`PreviewState::detail_failed`): the failure
+    /// is admission, allocation or the device, and another attempt would
+    /// allocate the same graph again.
+    fn detail_render_failed(&mut self, view: DetailRequestView, error: String) {
         self.drop_lent_detail_graph();
-        self.retry_preview_detail_later();
+        self.preview.detail_failed = Some(view);
         self.report_error(ErrorKind::Preview, error);
     }
 

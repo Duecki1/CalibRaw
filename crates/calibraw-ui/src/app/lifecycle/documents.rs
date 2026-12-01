@@ -197,8 +197,10 @@ impl CalibRawApp {
         .then(|| self.raw_editing_time_ms());
         let document_generation = self.begin_sidecar_open();
         crate::app::preview_visibility::PreviewVisibility::clear(&self.egui_ctx);
+        // The previous graph goes now, keeping its programs
+        // (`program_template`), so the new graph is never allocated beside it.
+        drop(self.take_preview_pipeline_and_release_textures());
         let programs = PreviewProgramSources {
-            previous_pipeline: self.take_preview_pipeline_and_release_textures(),
             retained_template: self.preview.program_template.clone(),
             shared_programs: self.export.gpu_prewarm.clone(),
         };
@@ -224,8 +226,6 @@ impl CalibRawApp {
             queue: render_state.queue.clone(),
             programs,
             platform: Arc::clone(&self.platform),
-            release_previous_preview: self.caps().constrained_memory()
-                && self.export.task.is_some(),
             source,
             profile_reload,
             editing_time_override_ms,

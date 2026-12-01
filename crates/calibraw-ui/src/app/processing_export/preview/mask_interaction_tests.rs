@@ -5,7 +5,11 @@ fn a_moved_view_cancels_the_crop_being_prepared_and_waits_for_its_worker() {
     let mut app = CalibRawApp::empty(&egui::Context::default());
     let (_sender, receiver) = std::sync::mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
-    app.preview.detail_rebuild = Some(DetailRebuild::new(receiver, Arc::clone(&cancel)));
+    app.preview.detail_rebuild = Some(DetailRebuild::new(
+        receiver,
+        Arc::clone(&cancel),
+        app.preview.detail_request_view(),
+    ));
 
     app.note_preview_motion();
     assert!(cancel.load(std::sync::atomic::Ordering::Acquire));

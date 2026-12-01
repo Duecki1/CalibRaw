@@ -184,6 +184,10 @@ impl RawGpuPipeline {
     /// for the app's startup programs. Without ones that fit, the pipeline
     /// compiles its own with the prewarm's persistent cache, and the prewarm
     /// keeps them for the next pipeline of this sensor layout and quality.
+    ///
+    /// Programs that fit are not compiled again when the build fails with
+    /// them: what fails then is admission, allocation or the device, which
+    /// compiling cannot fix, and another attempt would only allocate again.
     pub fn new_reusing(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -195,28 +199,13 @@ impl RawGpuPipeline {
         let Some(prewarm) = prewarm else {
             return Self::new(device, queue, raw, params, options);
         };
-        let reuse = |template: &RawGpuProgramTemplate| {
-            Self::new(device, queue, raw, params, options.programs(template))
-                .inspect_err(|error| {
-                    calibraw_core::diagnostics::record(format!(
-                        "Compiled GPU programs could not be reused ({error:#}); compiling programs"
-                    ));
-                })
-                .ok()
-        };
-        if let Some(pipeline) = prewarm
-            .template_for(raw, options.quality)
-            .and_then(|template| reuse(&template))
-        {
-            return Ok(pipeline);
+        if let Some(template) = prewarm.template_for(raw, options.quality) {
+            return Self::new(device, queue, raw, params, options.programs(&template));
         }
         // A poisoned lock only means another build panicked; this one still runs.
         let _building = prewarm.building.lock();
-        if let Some(pipeline) = prewarm
-            .template_for(raw, options.quality)
-            .and_then(|template| reuse(&template))
-        {
-            return Ok(pipeline);
+        if let Some(template) = prewarm.template_for(raw, options.quality) {
+            return Self::new(device, queue, raw, params, options.programs(&template));
         }
         let cache = prewarm.load_pipeline_cache(device);
         let options = match &cache {

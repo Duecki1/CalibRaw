@@ -199,6 +199,8 @@ impl CalibRawApp {
     /// last notice is dismissed.
     pub(in crate::app) fn note_preview_edit(&mut self) {
         self.preview.full_resolution.cancel_running();
+        // The edit may need a different graph: a failed crop is tried again.
+        self.preview.detail_failed = None;
         self.ui.notice = None;
     }
 
