@@ -169,7 +169,7 @@ impl Library {
                     ui,
                     tr("Build your photo library"),
                     tr("Choose a folder to browse its photos."),
-                    Some(tr("Open Folder…")),
+                    Some(tr("Add folder")),
                 )
                 .is_some_and(|response| response.clicked())
                 {

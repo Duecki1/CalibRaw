@@ -323,7 +323,15 @@ impl TopBar {
         moduwu_design::prepare_toolbar(ui);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             Self::show_portrait_menu(ui, app, frame);
-            Self::show_export_button(ui, app);
+            // Back, Undo and Redo keep the left end; Export gives up its
+            // label when a long translation or a large interface size
+            // leaves it no room beside them.
+            let edge = Self::icon_edge(ui).x;
+            let history = 3.0 * (edge + ui.spacing().item_spacing.x);
+            let label_width = moduwu_design::labelled_icon_button_width(ui, tr("Export"));
+            let labelled =
+                ui.available_width() - history >= label_width + ui.spacing().item_spacing.x;
+            Self::show_export_button(ui, app, labelled);
             app.show_background_tasks(ui);
             if app.save_status() == SaveStatus::Failed {
                 Self::show_save_status(ui, app);
@@ -629,7 +637,7 @@ impl TopBar {
         Self::show_sidebar_toggle(ui, app);
         Self::show_settings_button(ui, app);
         ui.add_space(4.0);
-        Self::show_export_button(ui, app);
+        Self::show_export_button(ui, app, true);
         ui.add_space(group_gap);
         // A media-library photo opens without a path, so ask for the document.
         if app.develop.loaded_raw.is_some() {
@@ -688,7 +696,7 @@ impl TopBar {
 
     /// Opens the Export panel. It is the screen's primary button until the
     /// panel shows, whose own Export… then is, so it shows as selected.
-    fn show_export_button(ui: &mut Ui, app: &mut CalibRawApp) {
+    fn show_export_button(ui: &mut Ui, app: &mut CalibRawApp, labelled: bool) {
         use moduwu_design::ButtonKind;
         let panel_open =
             app.develop_ui.sidebar_open && app.ui.sidebar_tab == crate::app::SidebarTab::Export;
@@ -697,13 +705,30 @@ impl TopBar {
         } else {
             ButtonKind::Primary
         };
-        let response = moduwu_design::labelled_icon_button(
-            ui,
-            kind,
-            Some(moduwu_design::Icon::Export),
-            tr("Export"),
-            None,
-        );
+        let response = if labelled {
+            moduwu_design::labelled_icon_button(
+                ui,
+                kind,
+                Some(moduwu_design::Icon::Export),
+                tr("Export"),
+                None,
+            )
+        } else {
+            // The labelled button's height, without its label: named for
+            // assistive technology and in a tooltip instead.
+            let width = moduwu_design::labelled_icon_button_width(ui, "");
+            let response = moduwu_design::labelled_icon_button(
+                ui,
+                kind,
+                Some(moduwu_design::Icon::Export),
+                "",
+                Some(width),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("Export"))
+            });
+            response.on_hover_text(tr("Export"))
+        };
         if response.clicked() {
             app.dispatch_action(AppAction::SelectSidebarTab(crate::app::SidebarTab::Export));
         }
