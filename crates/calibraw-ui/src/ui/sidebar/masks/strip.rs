@@ -470,7 +470,7 @@ impl Sidebar {
         let thumbnail = input.group_textures.get(index);
         let can_add_group = input.can_add_group();
         let response = if style == MaskListStyle::Rows {
-            let paint_thumbnail = |painter: &egui::Painter, rect: egui::Rect| {
+            let paint_thumbnail = |painter: &egui::Painter, rect: egui::Rect, radius: f32| {
                 Self::paint_mask_cover_thumbnail(
                     painter,
                     rect,
@@ -478,6 +478,7 @@ impl Sidebar {
                     thumbnail,
                     mask.enabled,
                     input.tint,
+                    radius,
                 );
             };
             let menu = |ui: &mut Ui| {
@@ -718,6 +719,7 @@ impl Sidebar {
                             input.component_textures.get(component_index),
                             component.enabled,
                             input.tint,
+                            Self::COVER_RADIUS,
                         );
                     },
                 ),

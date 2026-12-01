@@ -218,7 +218,15 @@ impl Sidebar {
         });
         if ui.is_rect_visible(rect) {
             let image = egui::Rect::from_center_size(rect.center(), STRIP_THUMBNAIL);
-            Self::paint_mask_cover_thumbnail(ui.painter(), image, photo, texture, enabled, tint);
+            Self::paint_mask_cover_thumbnail(
+                ui.painter(),
+                image,
+                photo,
+                texture,
+                enabled,
+                tint,
+                Self::COVER_RADIUS,
+            );
             if selected || response.has_focus() {
                 paint_selection_ring(ui, image);
             }
@@ -277,11 +285,11 @@ impl Sidebar {
         coverage: Option<&egui::TextureHandle>,
         enabled: bool,
         tint: egui::Color32,
+        radius: f32,
     ) {
         use eframe::egui::epaint::RectShape;
         use eframe::egui::{pos2, vec2, Color32, Rect};
-        const RADIUS: f32 = Sidebar::COVER_RADIUS;
-        painter.rect_filled(rect, RADIUS, Color32::from_gray(24));
+        painter.rect_filled(rect, radius, Color32::from_gray(24));
         let [width, height] = photo.map_or([1, 1], |(_, size)| size);
         let photo_aspect = width.max(1) as f32 / height.max(1) as f32;
         let rect_aspect = rect.width() / rect.height().max(1.0);
@@ -300,7 +308,7 @@ impl Sidebar {
         };
         if let Some((texture, _)) = photo {
             let shade = Color32::from_gray(if enabled { 210 } else { 90 });
-            painter.add(RectShape::filled(rect, RADIUS, shade).with_texture(texture, crop));
+            painter.add(RectShape::filled(rect, radius, shade).with_texture(texture, crop));
         }
         if let Some(coverage) = coverage {
             // Thumbnails differ in size; each is a square.
@@ -321,7 +329,7 @@ impl Sidebar {
             );
             let strength = if enabled { 0.6 } else { 0.25 };
             painter.add(
-                RectShape::filled(rect, RADIUS, tint.gamma_multiply(strength))
+                RectShape::filled(rect, radius, tint.gamma_multiply(strength))
                     .with_texture(coverage.id(), uv),
             );
         }
@@ -355,7 +363,15 @@ impl Sidebar {
         });
         let rect = egui::Rect::from_center_size(slot.center(), THUMBNAIL);
         if ui.is_rect_visible(slot) {
-            Self::paint_mask_cover_thumbnail(ui.painter(), rect, photo, coverage, enabled, tint);
+            Self::paint_mask_cover_thumbnail(
+                ui.painter(),
+                rect,
+                photo,
+                coverage,
+                enabled,
+                tint,
+                Self::COVER_RADIUS,
+            );
             let painter = ui.painter();
             if selected || response.has_focus() {
                 painter.rect_stroke(

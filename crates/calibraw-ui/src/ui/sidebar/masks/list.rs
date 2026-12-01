@@ -9,6 +9,11 @@ use egui_phosphor::bold;
 const LIST_WIDTH: f32 = 176.0;
 /// The narrowest the floating list gets before it collapses, in points.
 const MIN_LIST_WIDTH: f32 = 160.0;
+/// The floating list's width and its narrowest on touch layouts, where its
+/// rows and buttons are finger-sized: half as much again as with a pointer,
+/// as their rows are.
+const TOUCH_LIST_WIDTH: f32 = 264.0;
+const TOUCH_MIN_LIST_WIDTH: f32 = 240.0;
 const COLLAPSED_WIDTH: f32 = 64.0;
 /// Space between the floating list and the canvas edges, in points.
 const LIST_INSET: f32 = 12.0;
@@ -81,15 +86,29 @@ impl Sidebar {
     }
 
     /// The docked column's width, the gap beside it included: 244 points
-    /// wide in Modern and 212 in Compact.
+    /// wide in Modern, 212 in Compact and 300 on touch layouts, whose rows
+    /// and buttons are finger-sized.
     fn docked_mask_list_width(ctx: &egui::Context) -> f32 {
         let surfaces = crate::ui::layout::DockedSurfaces::of(ctx);
-        let column = if moduwu_design::Metrics::of(ctx).density.is_compact() {
+        let metrics = moduwu_design::Metrics::of(ctx);
+        let column = if metrics.touch_layout {
+            300.0
+        } else if metrics.density.is_compact() {
             212.0
         } else {
             244.0
         };
         column + surfaces.gap()
+    }
+
+    /// The floating list's width and the narrowest it gets before it
+    /// collapses.
+    fn floating_mask_list_widths(ctx: &egui::Context) -> (f32, f32) {
+        if moduwu_design::Metrics::of(ctx).touch_layout {
+            (TOUCH_LIST_WIDTH, TOUCH_MIN_LIST_WIDTH)
+        } else {
+            (LIST_WIDTH, MIN_LIST_WIDTH)
+        }
     }
 
     fn mask_list_collapsed(ctx: &egui::Context) -> bool {
@@ -127,11 +146,12 @@ impl Sidebar {
             return None;
         }
         let available = canvas.width() - 2.0 * LIST_INSET;
-        let collapsed = Self::mask_list_collapsed(ctx) || available < MIN_LIST_WIDTH;
+        let (list_width, min_width) = Self::floating_mask_list_widths(ctx);
+        let collapsed = Self::mask_list_collapsed(ctx) || available < min_width;
         let width = if collapsed {
             COLLAPSED_WIDTH
         } else {
-            LIST_WIDTH.min(available)
+            list_width.min(available)
         };
         if available < width {
             return None;
@@ -264,14 +284,15 @@ impl Sidebar {
         frame: &eframe::Frame,
         docked: bool,
     ) -> f32 {
+        let (_, min_width) = Self::floating_mask_list_widths(ui.ctx());
         let can_expand = if docked {
             ui.ctx().content_rect().width() >= 640.0
         } else {
             crate::ui::preview::exposed_canvas(ui.ctx())
-                .is_none_or(|canvas| canvas.width() >= MIN_LIST_WIDTH + 2.0 * LIST_INSET)
+                .is_none_or(|canvas| canvas.width() >= min_width + 2.0 * LIST_INSET)
         };
         let collapsed = Self::mask_list_collapsed(ui.ctx())
-            || ui.available_width() < MIN_LIST_WIDTH - 2.0 * f32::from(LIST_MARGIN);
+            || ui.available_width() < min_width - 2.0 * f32::from(LIST_MARGIN);
         let can_add_group = app.masks.stack.masks.len() < MAX_LOCAL_MASKS;
         // Like the panel, the list leaves its own space between its parts.
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -754,7 +775,7 @@ pub(super) fn mask_row(
     selected: bool,
     enabled: bool,
     height: f32,
-    thumbnail: impl FnOnce(&egui::Painter, Rect),
+    thumbnail: impl FnOnce(&egui::Painter, Rect, f32),
     menu: impl FnOnce(&mut Ui),
 ) -> (Response, bool) {
     let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
@@ -806,7 +827,7 @@ pub(super) fn mask_row(
                 egui::pos2(rect.left() + 4.0, rect.center().y - thumb_height * 0.5),
                 egui::vec2(thumb_height * 1.5, thumb_height),
             );
-            thumbnail(&painter, thumb);
+            thumbnail(&painter, thumb, Sidebar::COVER_RADIUS);
             let color = if enabled {
                 visuals.text_color()
             } else {
@@ -844,7 +865,7 @@ pub(super) fn mask_preview(
     name: &str,
     enabled: bool,
     height: f32,
-    thumbnail: impl FnOnce(&egui::Painter, Rect),
+    thumbnail: impl FnOnce(&egui::Painter, Rect, f32),
     menu: impl FnOnce(&mut Ui),
 ) -> (Response, bool) {
     let (id, rect) = ui.allocate_space(egui::vec2(ui.available_width(), height));
@@ -857,8 +878,9 @@ pub(super) fn mask_preview(
             name,
         )
     });
-    let radius = Sidebar::COVER_RADIUS;
-    thumbnail(ui.painter(), rect);
+    // Rounded as the list's surface, whose corners it sits in.
+    let radius = moduwu_design::Metrics::of(ui.ctx()).card_radius;
+    thumbnail(ui.painter(), rect, radius);
     let bar_height = MaskListMetrics::of(ui.ctx()).mask_row;
     let bar = Rect::from_min_max(
         egui::pos2(rect.left(), rect.bottom() - bar_height),

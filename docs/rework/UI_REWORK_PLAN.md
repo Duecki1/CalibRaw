@@ -423,8 +423,9 @@ Retouch moves here.
 
 ### Masks
 
-**Desktop.** Float a translucent mask list 176 pt wide at the top right
-of the canvas by default, as tall as its rows. Put Dock / Float on the list
+**Desktop.** Float a translucent mask list 176 pt wide (264 pt on touch
+layouts, whose rows are finger-sized) at the top right of the canvas by
+default, as tall as its rows. Put Dock / Float on the list
 itself and remember the choice in application settings. Docking places it
 between canvas and adjustment panel. Collapse is a separate action in either
 placement and reduces the list to thumbnails. Keep New mask reachable when
@@ -433,7 +434,8 @@ collapsed or when the stack is empty.
 The list has no header. Masks keep their stack order as flat rows: a small
 photo-backed coverage thumbnail, ellipsized name and enable eye; the menu
 opens with a secondary click, and on touch layouts from a ⋯ on the row. The
-selected mask opens in place into a coverage preview across the list, with
+selected mask opens in place into a coverage preview across the list,
+rounded like the list's surface, with
 its name, eye and ⋯ on a scrim along the preview's lower edge and the
 overlay switch and colour dot at its top right. Below the preview its
 components follow as indented rows with their combine operation, kind icon,
@@ -926,7 +928,7 @@ Decided on 2026-11-30:
      the histogram scrolling with the controls, slider values
      right-aligned, picker titles beside a close button, the photo 18 pt
      clear of the canvas edge, and the docked mask column 244 pt wide (212
-     in Compact).
+     in Compact, 300 on touch layouts).
    - As built after the Develop comparison in all three layouts: Phosphor
      supplies the icons in CalibRaw and the mock. Moduwu `Icon` maps shared
      roles to Phosphor glyphs. Panels follow the mock's heights
