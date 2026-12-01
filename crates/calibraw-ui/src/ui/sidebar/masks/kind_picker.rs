@@ -117,17 +117,34 @@ pub(super) fn new_mask_icon(ui: &mut Ui, enabled: bool, list_edge: f32) -> Optio
 /// New mask at the start of the Portrait strip: a rounded tile with a plus,
 /// over "New".
 fn new_tile(ui: &mut Ui, title: &str) -> egui::Response {
+    strip_tile(ui, title, tr("New"), 52.0, egui::vec2(46.0, 40.0))
+}
+
+/// A Portrait strip tile named `title`: a rounded square `tile` points
+/// large with a plus, centred on the strip's thumbnails, over `label` on
+/// the line of their names, in a column `width` points wide.
+fn strip_tile(
+    ui: &mut Ui,
+    title: &str,
+    label: &str,
+    width: f32,
+    tile: egui::Vec2,
+) -> egui::Response {
+    /// Where the strip's thumbnails centre and its names start, from the
+    /// card's top ([`Sidebar::mask_thumbnail_card`]).
+    const THUMBNAIL_CENTER: f32 = 26.0;
+    const LABEL_TOP: f32 = 51.0;
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(52.0, ui.available_height().clamp(40.0, 66.0)),
+        egui::vec2(width, ui.available_height().clamp(40.0, 66.0)),
         egui::Sense::click(),
     );
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), title)
     });
     let visuals = ui.style().interact(&response);
-    let tile = egui::Rect::from_min_size(
-        egui::pos2(rect.center().x - 23.0, rect.top() + 6.0),
-        egui::vec2(46.0, 40.0),
+    let tile = egui::Rect::from_center_size(
+        egui::pos2(rect.center().x, rect.top() + THUMBNAIL_CENTER),
+        tile,
     );
     let painter = ui.painter();
     painter.rect(
@@ -139,14 +156,17 @@ fn new_tile(ui: &mut Ui, title: &str) -> egui::Response {
     );
     moduwu_design::paint_icon(
         painter,
-        egui::Rect::from_center_size(tile.center(), egui::Vec2::splat(18.0)),
+        egui::Rect::from_center_size(
+            tile.center(),
+            egui::Vec2::splat((tile.height() * 0.45).min(18.0)),
+        ),
         Icon::Plus,
         visuals.text_color(),
     );
     painter.text(
-        egui::pos2(rect.center().x, tile.bottom() + 5.0),
+        egui::pos2(rect.center().x, rect.top() + LABEL_TOP),
         egui::Align2::CENTER_TOP,
-        tr("New"),
+        label,
         egui::FontId::proportional(11.0),
         visuals.text_color(),
     );
@@ -200,6 +220,21 @@ pub(super) fn add_component_row(
     let title = tr("Add component");
     let response = ui
         .add_enabled_ui(enabled, |ui| super::list::action_row(ui, title, height))
+        .inner;
+    add_component_picker(ui, &response, title)
+}
+
+/// Add component as the tile that ends the open mask in the Portrait strip,
+/// opening the same picker as [`add_component`].
+pub(super) fn add_component_tile(
+    ui: &mut Ui,
+    enabled: bool,
+) -> Option<(MaskKind, MaskCombineMode)> {
+    let title = tr("Add component");
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            strip_tile(ui, title, tr("Add"), 44.0, egui::vec2(34.0, 30.0))
+        })
         .inner;
     add_component_picker(ui, &response, title)
 }

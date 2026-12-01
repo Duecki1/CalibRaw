@@ -16,8 +16,9 @@ const LIST_INSET: f32 = 12.0;
 const LIST_MARGIN: i8 = 6;
 const PORTRAIT_INSET: f32 = 8.0;
 pub(super) const THUMBNAIL_TARGET: f32 = 70.0;
-/// Accent opacity of the selected rows.
-const SELECTED_ROW_TINT: f32 = 0.28;
+/// Accent opacity of the selected rows, and of the open mask in the
+/// Portrait strip.
+pub(super) const SELECTED_ROW_TINT: f32 = 0.28;
 /// Opacity of the surfaces that float over the photo.
 const SURFACE_OPACITY: f32 = 0.84;
 /// Diameter of an overlay swatch's colour dot, in points.

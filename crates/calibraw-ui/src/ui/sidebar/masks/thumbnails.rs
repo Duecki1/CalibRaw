@@ -1,12 +1,24 @@
 use super::*;
 
-/// A Portrait strip card's thumbnail size and the card's height.
+/// A Portrait strip card's thumbnail size.
 const STRIP_THUMBNAIL: egui::Vec2 = egui::vec2(60.0, 40.0);
-const STRIP_CARD_HEIGHT: f32 = 66.0;
+/// A component card's width and thumbnail size in the Portrait strip,
+/// smaller than its mask's so they read as its parts.
+const COMPONENT_CARD_WIDTH: f32 = 56.0;
+const COMPONENT_THUMBNAIL: egui::Vec2 = egui::vec2(44.0, 30.0);
+/// Where a strip card's thumbnail starts and its name below it, from the
+/// card's top.
+const STRIP_THUMBNAIL_TOP: f32 = 6.0;
+const STRIP_NAME_GAP: f32 = 5.0;
+/// A 2 point gap, then a 3 point ring, around a selected strip thumbnail.
+const SELECTION_RING_OFFSET: f32 = 5.0;
+const SELECTION_RING_WIDTH: f32 = 3.0;
 
 impl Sidebar {
     /// Corner radius of a coverage thumbnail ([`Self::paint_mask_cover_thumbnail`]).
     pub(super) const COVER_RADIUS: f32 = 6.0;
+    /// Height of a Portrait strip card: its thumbnail over its name.
+    pub(super) const STRIP_CARD_HEIGHT: f32 = 66.0;
 
     pub(super) fn refresh_mask_thumbnails(ui: &mut Ui, app: &mut CalibRawApp) {
         let selected_mask = app.masks.stack.selected_mask;
@@ -196,8 +208,7 @@ impl Sidebar {
         enabled: bool,
         tint: egui::Color32,
     ) -> egui::Response {
-        use eframe::egui::{Stroke, StrokeKind};
-        let size = egui::vec2(super::list::THUMBNAIL_TARGET, STRIP_CARD_HEIGHT);
+        let size = egui::vec2(super::list::THUMBNAIL_TARGET, Self::STRIP_CARD_HEIGHT);
         let (rect, response) = ui.allocate_exact_size(size, super::list::mask_selection_sense(ui));
         response.widget_info(|| {
             egui::WidgetInfo::selected(
@@ -209,36 +220,68 @@ impl Sidebar {
         });
         if ui.is_rect_visible(rect) {
             let image = egui::Rect::from_min_size(
-                egui::pos2(rect.center().x - STRIP_THUMBNAIL.x * 0.5, rect.top() + 6.0),
+                egui::pos2(
+                    rect.center().x - STRIP_THUMBNAIL.x * 0.5,
+                    rect.top() + STRIP_THUMBNAIL_TOP,
+                ),
                 STRIP_THUMBNAIL,
             );
             Self::paint_mask_cover_thumbnail(ui.painter(), image, photo, texture, enabled, tint);
-            let text = egui::WidgetText::from(egui::RichText::new(label).size(11.0)).into_galley(
-                ui,
-                Some(egui::TextWrapMode::Truncate),
-                rect.width() - 2.0,
-                egui::TextStyle::Small,
-            );
-            let color = if enabled {
-                ui.visuals().text_color()
-            } else {
-                ui.visuals().weak_text_color()
-            };
-            let painter = ui.painter();
-            painter.galley(
-                egui::pos2(rect.center().x - text.size().x * 0.5, image.bottom() + 5.0),
-                text,
-                color,
-            );
+            paint_strip_card_name(ui, rect, label, enabled);
             if selected || response.has_focus() {
-                // A 2 point gap, then a 3 point ring.
-                painter.rect_stroke(
-                    image.expand(5.0),
-                    11.0,
-                    Stroke::new(3.0, moduwu_design::selection_outline(ui.visuals())),
-                    StrokeKind::Inside,
-                );
+                paint_selection_ring(ui, image);
             }
+        }
+        response.on_hover_text(label)
+    }
+
+    /// A component of the open mask in the Portrait strip: its coverage
+    /// thumbnail, which `thumbnail` paints, with the badge of how it
+    /// `combine`s, over its name, ringed in the selection colour while
+    /// `selected`. The thumbnail centres on its mask's, and the names share
+    /// a line. The selected card carries a ⋯ badge that opens `menu`.
+    pub(super) fn component_thumbnail_card(
+        ui: &mut Ui,
+        label: &str,
+        combine: MaskCombineMode,
+        selected: bool,
+        enabled: bool,
+        thumbnail: impl FnOnce(&egui::Painter, egui::Rect),
+        menu: impl FnOnce(&mut Ui),
+    ) -> egui::Response {
+        let size = egui::vec2(COMPONENT_CARD_WIDTH, Self::STRIP_CARD_HEIGHT);
+        let (rect, response) = ui.allocate_exact_size(size, super::list::mask_selection_sense(ui));
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                ui.is_enabled(),
+                selected,
+                label,
+            )
+        });
+        let image = egui::Rect::from_center_size(
+            egui::pos2(
+                rect.center().x,
+                rect.top() + STRIP_THUMBNAIL_TOP + STRIP_THUMBNAIL.y * 0.5,
+            ),
+            COMPONENT_THUMBNAIL,
+        );
+        if ui.is_rect_visible(rect) {
+            thumbnail(ui.painter(), image);
+            paint_card_badge(
+                ui.painter(),
+                ui.visuals(),
+                image,
+                CardBadge::Combine(combine),
+                MaskCardSize::Submask,
+            );
+            paint_strip_card_name(ui, rect, label, enabled);
+            if selected || response.has_focus() {
+                paint_selection_ring(ui, image);
+            }
+        }
+        if selected {
+            more_badge(ui, response.id.with("more"), image.right_top(), label, menu);
         }
         response.on_hover_text(label)
     }
@@ -353,4 +396,95 @@ impl Sidebar {
         }
         response.on_hover_text(name)
     }
+}
+
+/// A strip card's `label`, centred under its thumbnail across the card
+/// `rect`, weak while the mask or component is off.
+fn paint_strip_card_name(ui: &Ui, rect: egui::Rect, label: &str, enabled: bool) {
+    let text = egui::WidgetText::from(egui::RichText::new(label).size(11.0)).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        rect.width() - 2.0,
+        egui::TextStyle::Small,
+    );
+    let color = if enabled {
+        ui.visuals().text_color()
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    let top = rect.top() + STRIP_THUMBNAIL_TOP + STRIP_THUMBNAIL.y + STRIP_NAME_GAP;
+    ui.painter().galley(
+        egui::pos2(rect.center().x - text.size().x * 0.5, top),
+        text,
+        color,
+    );
+}
+
+/// The selection ring around a strip card's thumbnail `image`, whose
+/// corners are rounded like every coverage thumbnail's.
+fn paint_selection_ring(ui: &Ui, image: egui::Rect) {
+    ui.painter().rect_stroke(
+        image.expand(SELECTION_RING_OFFSET),
+        Sidebar::COVER_RADIUS + SELECTION_RING_OFFSET,
+        egui::Stroke::new(
+            SELECTION_RING_WIDTH,
+            moduwu_design::selection_outline(ui.visuals()),
+        ),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// A ⋯ badge centred on `corner`, a thumbnail's corner, that opens `menu`
+/// under the title `name`. It draws as a small dark disc over the photo;
+/// its hit area is finger-sized on touch layouts.
+fn more_badge(
+    ui: &mut Ui,
+    id: egui::Id,
+    corner: egui::Pos2,
+    name: &str,
+    menu: impl FnOnce(&mut Ui),
+) {
+    const RADIUS: f32 = 10.0;
+    let hit = if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
+        36.0
+    } else {
+        2.0 * RADIUS
+    };
+    let label = tr("More actions");
+    let response = ui.interact(
+        egui::Rect::from_center_size(corner, egui::Vec2::splat(hit)),
+        id,
+        egui::Sense::click(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
+    if ui.is_rect_visible(response.rect) {
+        let painter = ui.painter();
+        let fill = if response.hovered() || response.is_pointer_button_down_on() {
+            egui::Color32::from_black_alpha(235)
+        } else {
+            egui::Color32::from_black_alpha(190)
+        };
+        painter.circle_filled(corner, RADIUS, fill);
+        painter.circle_stroke(
+            corner,
+            RADIUS,
+            egui::Stroke::new(1.0, egui::Color32::from_white_alpha(70)),
+        );
+        if response.has_focus() {
+            painter.circle_stroke(corner, RADIUS + 2.0, ui.visuals().selection.stroke);
+        }
+        moduwu_design::paint_icon(
+            painter,
+            egui::Rect::from_center_size(corner, egui::Vec2::splat(14.0)),
+            moduwu_design::Icon::More,
+            egui::Color32::WHITE,
+        );
+    }
+    let response = response.on_hover_text(label);
+    moduwu_design::dropdown_menu(&response, |ui| {
+        moduwu_design::menu_title(ui, name);
+        menu(ui);
+    });
 }

@@ -183,6 +183,9 @@ struct MaskStripRequests {
     paste_mask: Option<usize>,
     duplicate_component: Option<(usize, usize, bool)>,
     paste_component: Option<(usize, usize)>,
+    /// The selected component was tapped again in the Portrait strip: show
+    /// its settings in the Mask tab.
+    open_component_settings: bool,
 }
 
 /// The sub-mask a context menu acts on and what it allows.

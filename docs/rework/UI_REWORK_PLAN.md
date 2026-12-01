@@ -445,9 +445,15 @@ sections and Add effect. Preserve mask opacity, reorder, duplicate and invert,
 rename/delete dialogs, both clipboards, undo and existing availability limits.
 
 **Portrait.** Float the horizontal mask strip at the bottom of the exposed
-photo, with New first. In the Mask tab start directly with the selected name,
-components and controls. The strip already shows its thumbnail. Keep overlay
-controls reachable in the Mask tab. The context bar holds Mask, the actual
+photo, with New first. The selected mask opens in place in the strip: its
+card, a smaller card per component (coverage thumbnail, combine badge, name)
+and an Add tile share one surface tinted like a selected row, so the
+components stay in reach on every tab. A tap on a component selects it and
+keeps the tab; a tap on the selected one opens the Mask tab. The selected
+component's card carries a ⋯ badge for its menu. In the Mask tab start
+directly with the mask's eye and menu, then the selected component's
+controls; it lists the components as rows only while the strip is hidden.
+Keep overlay controls reachable in the Mask tab. The context bar holds Mask, the actual
 adjustment sections, each added effect and the pinned “Add mask effect”
 action. Keep brush quick controls available while drawing.
 
@@ -747,10 +753,11 @@ menu dismissal and tips. Verify swatch changes while coverage is in flight
 and thumbnails during a brush drag in a populated document.
 
 As built: the desktop list floats by default and can dock or collapse.
-The Portrait strip keeps mask selection and reordering on the photo. The
-Mask tab contains the selected mask's component rows and overlay controls.
-Dragging a component from the sheet onto a mask thumbnail moves it to that
-mask. Swatches recolour the most recent whole-mask coverage with its existing
+The Portrait strip keeps mask selection and reordering on the photo, and
+since 2026-12-01 opens the selected mask's components in place there (option
+A of the Portrait comparison). A held component card drags to reorder or onto
+another mask's card, and the strip scrolls at its ends, as on main. The Mask
+tab contains the component settings and overlay controls. Swatches recolour the most recent whole-mask coverage with its existing
 alpha, including while a raster is in flight. Component inspection and
 handles keep their original colours. The two preferences default to Floating
 and Auto when absent from settings.
