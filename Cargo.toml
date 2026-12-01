@@ -122,7 +122,7 @@ raw-window-handle = "=0.6.2"
 naga = { version = "30", features = ["wgsl-in"] }
 naga_oil = { version = "=0.23.0", default-features = false }
 
-env_logger = { version = "=0.11.11", default-features = false, features = ["humantime", "regex"] }
+env_logger = { version = "=0.11.12", default-features = false, features = ["humantime", "regex"] }
 rfd = "=0.17.2"
 # API 22 (ONNX Runtime 1.22) registers plugin execution providers, which the
 # desktop WebGPU provider is.
