@@ -23,14 +23,15 @@ impl CardBadge {
     }
 }
 
-/// The Phosphor glyph for how a component combines: the selection-mode
-/// shapes image editors use.
+/// The Phosphor glyph for how a component combines: two overlapping
+/// squares, united, cut or intersected, as image editors draw selection
+/// modes and main drew them.
 fn combine_glyph(combine: MaskCombineMode) -> &'static str {
     use egui_phosphor::bold;
     match combine {
-        MaskCombineMode::Add => bold::UNION,
-        MaskCombineMode::Subtract => bold::SUBTRACT,
-        MaskCombineMode::Intersect => bold::INTERSECT,
+        MaskCombineMode::Add => bold::UNITE_SQUARE,
+        MaskCombineMode::Subtract => bold::SUBTRACT_SQUARE,
+        MaskCombineMode::Intersect => bold::INTERSECT_SQUARE,
     }
 }
 

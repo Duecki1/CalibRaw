@@ -450,8 +450,8 @@ its tooltip and accessible label. The selected mask opens in place in the
 strip: its card, a smaller card per component (coverage thumbnail and combine
 badge) and Add, Subtract and Intersect tiles share one surface tinted like a selected row, so the
 components stay in reach on every tab. A tap on a component selects it and
-keeps the tab; a tap on the selected one opens the Mask tab. The selected
-component's card carries a ⋯ badge for its menu. In the Mask tab start
+keeps the tab; a tap on the selected one opens the Mask tab. The Mask tab's ⋯
+menu starts with the selected component's actions, above the mask's. In the Mask tab start
 directly with the mask's eye and menu, then the selected component's
 controls; it lists the components as rows only while the strip is hidden.
 Keep overlay controls reachable in the Mask tab. The context bar holds Mask, the actual

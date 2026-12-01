@@ -229,15 +229,14 @@ impl Sidebar {
     /// A component of the open mask in the Portrait strip: its coverage
     /// thumbnail, which `thumbnail` paints, with the badge of how it
     /// `combine`s, ringed in the selection colour while `selected`. Its name
-    /// is the tooltip; `thumbnail` dims it while the component is off. The
-    /// selected card carries a ⋯ badge that opens `menu`.
+    /// is the tooltip; `thumbnail` dims it while the component is off. Its
+    /// menu is in the Mask tab's ⋯.
     pub(super) fn component_thumbnail_card(
         ui: &mut Ui,
         label: &str,
         combine: MaskCombineMode,
         selected: bool,
         thumbnail: impl FnOnce(&egui::Painter, egui::Rect),
-        menu: impl FnOnce(&mut Ui),
     ) -> egui::Response {
         let size = egui::vec2(COMPONENT_CARD_WIDTH, Self::STRIP_CARD_HEIGHT);
         let (rect, response) = ui.allocate_exact_size(size, super::list::mask_selection_sense(ui));
@@ -262,12 +261,6 @@ impl Sidebar {
             if selected || response.has_focus() {
                 paint_selection_ring(ui, image);
             }
-        }
-        if selected {
-            // On the ring's corner, inside the card, so the strip's edge
-            // does not cut it.
-            let corner = image.right_top() + egui::vec2(1.0, 1.0);
-            more_badge(ui, response.id.with("more"), corner, label, menu);
         }
         response.on_hover_text(label)
     }
@@ -396,59 +389,4 @@ fn paint_selection_ring(ui: &Ui, image: egui::Rect) {
         ),
         egui::StrokeKind::Inside,
     );
-}
-
-/// A ⋯ badge centred on `corner`, a thumbnail's corner, that opens `menu`
-/// under the title `name`. It draws as a small dark disc over the photo;
-/// its hit area is finger-sized on touch layouts.
-fn more_badge(
-    ui: &mut Ui,
-    id: egui::Id,
-    corner: egui::Pos2,
-    name: &str,
-    menu: impl FnOnce(&mut Ui),
-) {
-    const RADIUS: f32 = 10.0;
-    let hit = if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
-        36.0
-    } else {
-        2.0 * RADIUS
-    };
-    let label = tr("More actions");
-    let response = ui.interact(
-        egui::Rect::from_center_size(corner, egui::Vec2::splat(hit)),
-        id,
-        egui::Sense::click(),
-    );
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
-    });
-    if ui.is_rect_visible(response.rect) {
-        let painter = ui.painter();
-        let fill = if response.hovered() || response.is_pointer_button_down_on() {
-            egui::Color32::from_black_alpha(235)
-        } else {
-            egui::Color32::from_black_alpha(190)
-        };
-        painter.circle_filled(corner, RADIUS, fill);
-        painter.circle_stroke(
-            corner,
-            RADIUS,
-            egui::Stroke::new(1.0, egui::Color32::from_white_alpha(70)),
-        );
-        if response.has_focus() {
-            painter.circle_stroke(corner, RADIUS + 2.0, ui.visuals().selection.stroke);
-        }
-        moduwu_design::paint_icon(
-            painter,
-            egui::Rect::from_center_size(corner, egui::Vec2::splat(14.0)),
-            moduwu_design::Icon::More,
-            egui::Color32::WHITE,
-        );
-    }
-    let response = response.on_hover_text(label);
-    moduwu_design::dropdown_menu(&response, |ui| {
-        moduwu_design::menu_title(ui, name);
-        menu(ui);
-    });
 }

@@ -152,11 +152,12 @@ const COMBINE_MODES: [MaskCombineMode; 3] = [
 /// How the buttons that add a component draw.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum AddComponentStyle {
-    /// One row `height` points tall of three frameless buttons, labelled
-    /// where every label fits: the mask list and the Portrait Mask tab.
+    /// One row of three buttons `height` points tall, a little apart from
+    /// the component rows above and labelled where every label fits: the
+    /// mask list and the Portrait Mask tab.
     Row(f32),
-    /// Three framed tiles as tall as the strip's thumbnails, with glyphs
-    /// only: the open mask in the Portrait strip.
+    /// Three tiles as tall as the strip's thumbnails, with glyphs only: the
+    /// open mask in the Portrait strip.
     Tiles,
 }
 
@@ -173,6 +174,7 @@ pub(super) fn add_component_buttons(
     const GAP: f32 = 2.0;
     let (size, labelled, height) = match style {
         AddComponentStyle::Row(height) => {
+            ui.add_space(moduwu_design::SPACE_XS);
             let width = ((ui.available_width() - 2.0 * GAP) / 3.0).max(1.0);
             let labelled = COMBINE_MODES
                 .iter()
@@ -181,7 +183,6 @@ pub(super) fn add_component_buttons(
         }
         AddComponentStyle::Tiles => (TILE, false, Sidebar::STRIP_CARD_HEIGHT),
     };
-    let framed = style == AddComponentStyle::Tiles;
     ui.allocate_ui_with_layout(
         egui::vec2(3.0 * size.x + 2.0 * GAP, height),
         egui::Layout::left_to_right(egui::Align::Center),
@@ -190,9 +191,7 @@ pub(super) fn add_component_buttons(
             let mut picked = None;
             for combine in COMBINE_MODES {
                 let response = ui
-                    .add_enabled_ui(enabled, |ui| {
-                        combine_button(ui, combine, size, labelled, framed)
-                    })
+                    .add_enabled_ui(enabled, |ui| combine_button(ui, combine, size, labelled))
                     .inner;
                 if let Some(kind) = moduwu_design::Picker::new(
                     KIND_PICKER_MIN_WIDTH,
@@ -239,15 +238,13 @@ fn combine_button_width(ui: &Ui, combine: MaskCombineMode) -> f32 {
 
 /// A button `size` points large that adds a component combined by
 /// `combine`: the mode's glyph in its colour, as the cards' combine badges
-/// show it, then the mode's name where `labelled`. `framed` buttons have
-/// the strip tiles' surface; the others fill on hover like the rows
-/// around them.
+/// show it, then the mode's name where `labelled`, on the secondary
+/// buttons' surface.
 fn combine_button(
     ui: &mut Ui,
     combine: MaskCombineMode,
     size: egui::Vec2,
     labelled: bool,
-    framed: bool,
 ) -> egui::Response {
     let title = add_component_title(combine);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -260,18 +257,13 @@ fn combine_button(
         let visuals = ui.visuals();
         let painter = ui.painter();
         let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
-        let active = enabled && (response.hovered() || response.has_focus());
-        if framed {
-            painter.rect(
-                rect,
-                radius,
-                style.weak_bg_fill,
-                style.bg_stroke,
-                egui::StrokeKind::Inside,
-            );
-        } else if active {
-            painter.rect_filled(rect, radius, visuals.widgets.hovered.weak_bg_fill);
-        }
+        painter.rect(
+            rect,
+            radius,
+            style.weak_bg_fill,
+            style.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
         if response.has_focus() {
             painter.rect_stroke(
                 rect,
@@ -281,12 +273,10 @@ fn combine_button(
             );
         }
         let glyph_color = crate::ui::theme::mask_combine_color(combine, visuals.dark_mode);
-        let (glyph_color, text_color) = if !enabled {
-            (glyph_color.gamma_multiply(0.4), visuals.weak_text_color())
-        } else if active {
-            (glyph_color, visuals.text_color())
+        let (glyph_color, text_color) = if enabled {
+            (glyph_color, style.text_color())
         } else {
-            (glyph_color, visuals.weak_text_color())
+            (glyph_color.gamma_multiply(0.4), visuals.weak_text_color())
         };
         let glyph = moduwu_design::Glyph::from(combine_glyph(combine));
         if labelled {

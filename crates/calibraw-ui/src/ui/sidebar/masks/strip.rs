@@ -164,6 +164,25 @@ impl Sidebar {
         let pointer = StripPointer::of(ui);
         let mut drag = StripDrag::load(ui.ctx(), Self::portrait_component_drag_id());
         let mut requests = MaskStripRequests::default();
+        let strip_shown = crate::ui::preview::mask_list_rect(ui.ctx()).is_some();
+        // The strip's component cards have no menu of their own, so while it
+        // shows, the selected component's actions head this one.
+        let component_menu =
+            input
+                .selected_component
+                .filter(|_| strip_shown)
+                .and_then(|component_index| {
+                    let count = mask.components.len();
+                    mask.components.get(component_index).map(|component| {
+                        let menu = SubmaskMenu {
+                            mask_index: index,
+                            component_index,
+                            can_delete: count > 1,
+                            can_add_component: count < MAX_MASK_COMPONENTS,
+                        };
+                        (component, menu)
+                    })
+                });
         // The strip on the photo shows the mask and its components, so the
         // sheet starts with the header row: the mask's menu and eye, and its
         // name only where the tabs show no labels.
@@ -179,6 +198,12 @@ impl Sidebar {
                     moduwu_design::Icon::More,
                     tr("More actions"),
                     |ui| {
+                        if let Some((component, menu)) = component_menu {
+                            menu_section_label(ui, &component.name);
+                            Self::submask_context_menu(ui, component, menu, &mut requests);
+                            ui.separator();
+                            menu_section_label(ui, &mask.name);
+                        }
                         Self::mask_group_context_menu(
                             ui,
                             mask,
@@ -200,7 +225,7 @@ impl Sidebar {
         }
         // Where the keyboard or a short window hides the strip, the
         // components follow as rows, so they stay in reach.
-        if crate::ui::preview::mask_list_rect(ui.ctx()).is_none() {
+        if !strip_shown {
             let row_height = sheet_component_row(ui.ctx());
             Self::show_submask_cards(
                 ui,
@@ -695,7 +720,6 @@ impl Sidebar {
                             input.tint,
                         );
                     },
-                    |ui| Self::submask_context_menu(ui, component, menu, requests),
                 ),
                 false,
             ),
@@ -1064,5 +1088,15 @@ fn open_mask_frame(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
                     });
                 });
         },
+    );
+}
+
+/// The name of the component or mask the following menu rows act on, in a
+/// menu that holds both.
+fn menu_section_label(ui: &mut Ui, name: &str) {
+    ui.add(
+        egui::Label::new(egui::RichText::new(name).small().weak())
+            .truncate()
+            .selectable(false),
     );
 }
