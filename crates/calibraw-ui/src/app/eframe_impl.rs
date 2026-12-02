@@ -174,27 +174,33 @@ impl CalibRawApp {
                 .keyboard_inset_points(pixels_per_point)
                 .max(bottom),
         );
+        // The safe areas are blank system-bar space: a separator would draw a line
+        // along the status and navigation bars that no other layout shows.
         if top > 0.0 {
             egui::Panel::top("android_status_bar_safe_area")
                 .resizable(false)
+                .show_separator_line(false)
                 .exact_size(top)
                 .show(ui, |_| {});
         }
         if bottom > 0.0 {
             egui::Panel::bottom("android_navigation_bar_safe_area")
                 .resizable(false)
+                .show_separator_line(false)
                 .exact_size(bottom)
                 .show(ui, |_| {});
         }
         if left > 0.0 {
             egui::Panel::left("android_left_system_safe_area")
                 .resizable(false)
+                .show_separator_line(false)
                 .exact_size(left)
                 .show(ui, |_| {});
         }
         if right > 0.0 {
             egui::Panel::right("android_right_system_safe_area")
                 .resizable(false)
+                .show_separator_line(false)
                 .exact_size(right)
                 .show(ui, |_| {});
         }

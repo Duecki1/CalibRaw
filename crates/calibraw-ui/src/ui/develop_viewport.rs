@@ -29,12 +29,10 @@ const STOP_ANIMATION: f32 = 0.15;
 /// How far ahead, in seconds, a released drag's speed carries the sheet when
 /// choosing the stop it settles at.
 const FLING_LOOKAHEAD: f32 = 0.15;
-/// The Portrait top bar's shade, in the panel colour: its opacity at the top
-/// edge and behind the middle of the buttons, and how far below the bar it
-/// takes to fade out.
-const SHADE_TOP_OPACITY: f32 = 0.92;
-const SHADE_MIDDLE_OPACITY: f32 = 0.82;
-const SHADE_TAIL: f32 = 12.0;
+/// The Portrait top bar's shade, in the panel colour: how far below the bar
+/// it reaches, and how many bands approximate its curve.
+const SHADE_TAIL: f32 = 32.0;
+const SHADE_BANDS: usize = 32;
 /// Compare's size over the photo, and its inset from the photo's corner.
 const COMPARE_SIZE: egui::Vec2 = egui::vec2(104.0, 34.0);
 const COMPARE_INSET: f32 = 12.0;
@@ -700,23 +698,32 @@ fn show_top_controls(
 
 /// Shades the photo behind the top controls in `bar` so they stay readable
 /// on any photo. Paints only; the controls' area still takes the bar's input.
+///
+/// The shade starts opaque at the top edge, meeting the status bar's panel
+/// without a seam, and eases out with smoothstep to clear at `SHADE_TAIL`
+/// below the bar. Smoothstep's slope is zero at both ends, so neither end
+/// shows an edge; a piecewise-linear ramp shows one at every kink. The
+/// curve is drawn as `SHADE_BANDS` horizontal bands that the triangles
+/// interpolate linearly.
 fn paint_top_shade(ui: &mut Ui, bar: Rect) {
     let shaded = bar.with_max_y(bar.bottom() + SHADE_TAIL);
     ui.set_clip_rect(shaded);
     let panel = ui.visuals().panel_fill;
-    let top = panel.gamma_multiply(SHADE_TOP_OPACITY);
-    let middle = panel.gamma_multiply(SHADE_MIDDLE_OPACITY);
-    let clear = egui::Color32::TRANSPARENT;
-    for (rect, colors) in [
-        (bar.with_max_y(bar.center().y), [top, middle]),
-        (shaded.with_min_y(bar.center().y), [middle, clear]),
-    ] {
-        ui.painter().add(egui::Shape::gradient_rect(
-            rect,
-            egui::Direction::TopDown,
-            colors,
-        ));
+    let mut mesh = egui::Mesh::default();
+    for band in 0..=SHADE_BANDS {
+        let t = band as f32 / SHADE_BANDS as f32;
+        let opacity = 1.0 - t * t * (3.0 - 2.0 * t);
+        let color = panel.gamma_multiply(opacity);
+        let y = egui::lerp(shaded.y_range(), t);
+        mesh.colored_vertex(egui::pos2(shaded.left(), y), color);
+        mesh.colored_vertex(egui::pos2(shaded.right(), y), color);
+        if band > 0 {
+            let top_left = (2 * band - 2) as u32;
+            mesh.add_triangle(top_left, top_left + 1, top_left + 2);
+            mesh.add_triangle(top_left + 1, top_left + 3, top_left + 2);
+        }
     }
+    ui.painter().add(egui::Shape::mesh(mesh));
 }
 
 fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
