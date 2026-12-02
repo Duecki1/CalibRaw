@@ -70,6 +70,8 @@ pub(crate) enum PeopleEdit {
 pub(crate) enum MaskPropertyAction {
     /// Whole-mask opacity.
     SetOpacity(f32),
+    /// Inverts the whole mask, as its menu's Invert did.
+    ToggleMaskInvert,
     ToggleComponentInvert,
     /// Strength of the selected component's combine step.
     SetComponentOpacity(f32),
@@ -150,6 +152,10 @@ fn apply_mask_property_action(
     match action {
         MaskPropertyAction::SetOpacity(opacity) => {
             mask.set_opacity(opacity);
+            true
+        }
+        MaskPropertyAction::ToggleMaskInvert => {
+            mask.common.toggle_invert();
             true
         }
         MaskPropertyAction::SetBrushMode(mode) => {

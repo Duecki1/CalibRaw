@@ -439,23 +439,26 @@ rounded like the list's surface, with
 its name, eye and ⋯ on a scrim along the preview's lower edge and the
 overlay switch and colour dot at its top right. Below the preview its
 components follow as indented rows with their combine operation, kind icon,
-name, AI badge when applicable and enable eye, then one row of Add,
-Subtract and Intersect buttons. The last row holds New mask, Dock / Float and Collapse. The adjustment panel is titled with the selected
-mask's name and starts with the selected component's operation, Invert and
-kind-specific controls. Follow with mask adjustments, removable effect
-sections and Add effect. Preserve mask opacity, reorder, duplicate and invert,
+name and enable eye, then Add, Subtract and Intersect buttons that always
+show their names. The last row holds New mask, Dock / Float and Collapse.
+The adjustment panel is titled Masks and starts with two flat sections, each
+headed by its name, ⋯ menu and eye: the selected component (operation,
+Invert, opacity, kind-specific controls), then the mask (Invert, opacity).
+Follow with mask adjustments, removable effect sections and Add effect
+([MASK_UI_PLAN.md](MASK_UI_PLAN.md)). Preserve mask opacity, reorder, duplicate and invert,
 rename/delete dialogs, both clipboards, undo and existing availability limits.
 
 **Portrait.** Float the horizontal mask strip at the bottom of the exposed
 photo, with New first. Strip cards are thumbnails only; a card's name is
 its tooltip and accessible label. The selected mask opens in place in the
-strip: its card, a smaller card per component (coverage thumbnail and combine
-badge) and Add, Subtract and Intersect tiles share one surface tinted like a selected row, so the
-components stay in reach on every tab. A tap on a component selects it and
-keeps the tab; a tap on the selected one opens the Mask tab. The Mask tab's ⋯
-menu starts with the selected component's actions, above the mask's. In the Mask tab start
-directly with the mask's eye and menu, then the selected component's
-controls; it lists the components as rows only while the strip is hidden.
+strip: its card, a smaller card per component (coverage thumbnail, led by its
+combine glyph from the second on) and labelled Add, Subtract and Intersect
+tiles share one surface tinted like a selected row, so the components stay
+in reach on every tab. A tap on a component selects it and
+keeps the tab; a tap on the selected one opens the Mask tab. The Mask tab
+starts with the selected component's heading (name, ⋯, eye) and controls,
+then the mask's; it lists the components as rows only while the strip is
+hidden.
 Keep overlay controls reachable in the Mask tab. The context bar holds Mask, the actual
 adjustment sections, each added effect and the pinned “Add mask effect”
 action. Keep brush quick controls available while drawing.
@@ -600,6 +603,7 @@ Part 9 uses a standalone Settings destination with categories and pages.
 | Mask (rail), Masking (panel) | Masks | Rail, panel title, Portrait navigation |
 | Remove (rail), Inpaint (panel) | Retouch; its tools stay Remove, Clone, Heal | Rail, panel title, tips |
 | Sub-mask, Component | Component | Masks panel, menus, dialogs |
+| Mask group; Copy Mask Group, Duplicate & Invert | Mask; Copy mask, Duplicate inverted (2026-12-02) | Mask and component menus, dialogs |
 | Comfortable | Modern (serialized `comfortable` stays) | Settings |
 | Brush Size 0.055 | 5.5 % | Retouch, mask brushes |
 | Small / Default / Max | Small / Default / Max / Custom | Export |
@@ -903,7 +907,10 @@ Decided on 2026-11-30:
      rating and flag move into the Info popover.
    - The Component, Mask and Edit headers of the Masks panel become one flat
      block (operation menu, Invert switch, opacities). Their resets move to
-     the panel's ⋯ menu; mask Invert stays in the mask's menu.
+     the panel's ⋯ menu; mask Invert stays in the mask's menu. Superseded
+     on 2026-12-02: a Component and a Mask section, each with its heading,
+     and mask Invert as a switch in its section
+     ([MASK_UI_PLAN.md](MASK_UI_PLAN.md)).
    - The overlay switch shows "Overlay" (accessible name "Keep overlay
      visible"). Auto stays as the first swatch, drawn in the add and
      subtract colours. The floating desktop list gives the surface a clear

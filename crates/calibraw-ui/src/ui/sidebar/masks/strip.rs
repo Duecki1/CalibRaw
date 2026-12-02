@@ -77,7 +77,6 @@ impl Sidebar {
                 || app.develop_ui.mask_section == MaskSection::Properties)
         {
             Self::show_sheet_mask_components(ui, app, frame);
-            ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.75);
         }
 
         match layout {
@@ -115,9 +114,13 @@ impl Sidebar {
             // The preview takes its height from the list's width before a
             // scroll bar narrows it, so the list's height does not depend on
             // whether it scrolls.
+            let input = MaskStripInput::of(app);
+            let aspect = input.photo.map_or(1.5, |(_, [width, height])| {
+                width.max(1) as f32 / height.max(1) as f32
+            });
             let input = MaskStripInput {
-                preview_height: super::list::preview_height(ui.available_width()),
-                ..MaskStripInput::of(app)
+                preview_height: super::list::preview_height(ui.available_width(), aspect),
+                ..input
             };
             let (actions, shown, open_settings) = Self::show_mask_strip_contents(ui, &input, style);
             Self::apply_mask_list_actions(ui, app, frame, actions);
@@ -154,101 +157,40 @@ impl Sidebar {
         }
     }
 
+    /// The selected mask's components as rows, and the buttons that add
+    /// one, at the head of the sheet while the keyboard or a short window
+    /// hides the strip on the photo that otherwise shows them, so they stay
+    /// in reach. The component's and the mask's headings follow in the
+    /// panel ([`Self::show_mask_property_cards`]).
     fn show_sheet_mask_components(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         let Some(index) = app.masks.stack.selected_mask else {
             return;
         };
+        if crate::ui::preview::mask_list_rect(ui.ctx()).is_some() {
+            return;
+        }
         Self::refresh_mask_thumbnails(ui, app);
         let input = MaskStripInput::of(app);
         let mask = &input.masks[index];
         let pointer = StripPointer::of(ui);
         let mut drag = StripDrag::load(ui.ctx(), Self::portrait_component_drag_id());
         let mut requests = MaskStripRequests::default();
-        let strip_shown = crate::ui::preview::mask_list_rect(ui.ctx()).is_some();
-        // The strip's component cards have no menu of their own, so while it
-        // shows, the selected component's actions head this one.
-        let component_menu =
-            input
-                .selected_component
-                .filter(|_| strip_shown)
-                .and_then(|component_index| {
-                    let count = mask.components.len();
-                    mask.components.get(component_index).map(|component| {
-                        let menu = SubmaskMenu {
-                            mask_index: index,
-                            component_index,
-                            can_delete: count > 1,
-                            can_add_component: count < MAX_MASK_COMPONENTS,
-                        };
-                        (component, menu)
-                    })
-                });
-        // The strip on the photo shows the mask and its components, so the
-        // sheet starts with the header row: the mask's menu and eye, and its
-        // name only where the tabs show no labels. A side sheet draws no
-        // pinned row: its own header already names the mask.
-        let pinned = Self::sheet_header_offered(ui.ctx());
-        let eye_clicked = Self::section_header(ui, |ui, titled| {
-            let title = if titled && pinned {
-                mask.name.as_str()
-            } else {
-                ""
-            };
-            let mut eye_clicked = false;
-            let row = moduwu_design::section_header_row(ui, title, false, |ui| {
-                let edge = moduwu_design::Metrics::of(ui.ctx()).toolbar_icon_edge;
-                let eye = super::list::eye_button(ui, &mask.name, mask.enabled, edge);
-                eye_clicked = eye.clicked();
-                let menu = moduwu_design::section_menu_button(
-                    ui,
-                    moduwu_design::Icon::More,
-                    tr("More actions"),
-                    |ui| {
-                        if let Some((component, menu)) = component_menu {
-                            menu_section_label(ui, &component.name);
-                            Self::submask_context_menu(ui, component, menu, &mut requests);
-                            ui.separator();
-                            menu_section_label(ui, &mask.name);
-                        }
-                        Self::mask_group_context_menu(
-                            ui,
-                            mask,
-                            input.can_add_group(),
-                            index,
-                            &mut requests,
-                        );
-                    },
-                );
-                vec![eye.rect, menu.rect]
-            });
-            (eye_clicked, row.background_clicked)
-        });
-        if eye_clicked {
-            requests.edits.push(MaskStripEdit::SetGroupEnabled {
-                mask_index: index,
-                enabled: !mask.enabled,
-            });
-        }
-        // Where the keyboard or a short window hides the strip, the
-        // components follow as rows, so they stay in reach.
-        if !strip_shown {
-            let row_height = sheet_component_row(ui.ctx());
-            Self::show_submask_cards(
-                ui,
-                &input,
-                index,
-                ComponentLayout::Rows(row_height),
-                pointer,
-                &mut drag,
-                &mut requests,
-            );
-            ui.add_space(4.0);
-            requests.add_component = kind_picker::add_component_buttons(
-                ui,
-                mask.components.len() < MAX_MASK_COMPONENTS,
-                kind_picker::AddComponentStyle::Row(row_height),
-            );
-        }
+        let row_height = sheet_component_row(ui.ctx());
+        Self::show_submask_cards(
+            ui,
+            &input,
+            index,
+            ComponentLayout::Rows(row_height),
+            pointer,
+            &mut drag,
+            &mut requests,
+        );
+        ui.add_space(4.0);
+        requests.add_component = kind_picker::add_component_buttons(
+            ui,
+            mask.components.len() < MAX_MASK_COMPONENTS,
+            kind_picker::AddComponentStyle::Row(row_height),
+        );
         if let (Some(_), Some(position)) = (&drag.state, pointer.position) {
             Self::scroll_strip_near_edge(ui, MaskStripOrientation::Vertical, position);
         }
@@ -259,6 +201,7 @@ impl Sidebar {
             open_group: None,
         };
         Self::apply_mask_list_actions(ui, app, frame, actions);
+        ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.75);
     }
 
     /// Draw the group and sub-mask cards and return what the user changed,
@@ -682,15 +625,6 @@ impl Sidebar {
             can_delete: component_count > 1,
             can_add_component: component_count < MAX_MASK_COMPONENTS,
         };
-        let ai = matches!(
-            component.kind,
-            MaskKind::Subject
-                | MaskKind::Background
-                | MaskKind::Sky
-                | MaskKind::Person
-                | MaskKind::Object
-                | MaskKind::DepthRange
-        );
         let selected = input.selected_component == Some(component_index);
         let (response, eye_clicked) = match layout {
             ComponentLayout::Rows(height) => component_row(
@@ -702,21 +636,15 @@ impl Sidebar {
                 ComponentGlyphs {
                     combine: (component_index > 0).then_some(component.combine),
                     kind_icon: kind_picker::mask_kind_icon(component.kind),
-                    ai,
                 },
-                |ui| Self::submask_context_menu(ui, component, menu, requests),
             ),
-            // The first component's badge shows Add, as its row's sign does.
             ComponentLayout::Cards => (
                 Self::component_thumbnail_card(
                     ui,
                     &component.name,
-                    if component_index == 0 {
-                        MaskCombineMode::Add
-                    } else {
-                        component.combine
-                    },
+                    (component_index > 0).then_some(component.combine),
                     selected,
+                    component.enabled,
                     |painter, rect| {
                         Self::paint_mask_cover_thumbnail(
                             painter,
@@ -726,7 +654,7 @@ impl Sidebar {
                             component.enabled,
                             input.tint,
                             Self::COVER_RADIUS,
-                        );
+                        )
                     },
                 ),
                 false,
@@ -944,7 +872,7 @@ impl StripDrag {
 impl MaskStripRequests {
     /// The one structural change of the frame, by priority: a drop, then
     /// copies, then creation, then selection.
-    fn command(
+    pub(super) fn command(
         &self,
         ctx: &egui::Context,
         drop: Option<(StripDragSource, StripDropTarget)>,
@@ -1096,15 +1024,5 @@ fn open_mask_frame(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
                     });
                 });
         },
-    );
-}
-
-/// The name of the component or mask the following menu rows act on, in a
-/// menu that holds both.
-fn menu_section_label(ui: &mut Ui, name: &str) {
-    ui.add(
-        egui::Label::new(egui::RichText::new(name).small().weak())
-            .truncate()
-            .selectable(false),
     );
 }

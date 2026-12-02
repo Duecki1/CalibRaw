@@ -149,16 +149,26 @@ const COMBINE_MODES: [MaskCombineMode; 3] = [
     MaskCombineMode::Intersect,
 ];
 
-/// How the buttons that add a component draw.
+/// How the buttons that add a component draw. Each always shows its
+/// mode's name, so what Add, Subtract and Intersect do reads without a
+/// tooltip.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum AddComponentStyle {
-    /// One row of three buttons `height` points tall, a little apart from
-    /// the component rows above and labelled where every label fits: the
-    /// mask list and the Portrait Mask tab.
+    /// Buttons at least `height` points tall, a little apart from the
+    /// component rows above: one row of three with each name beside its
+    /// glyph or, where that does not fit, under it, and a row each where
+    /// neither fits. The mask list and the Portrait Mask tab.
     Row(f32),
-    /// Three tiles as tall as the strip's thumbnails, with glyphs only: the
-    /// open mask in the Portrait strip.
+    /// Three tiles as tall as the strip's thumbnails, each name under its
+    /// glyph: the open mask in the Portrait strip.
     Tiles,
+}
+
+/// How a combine button places its name.
+#[derive(Clone, Copy, PartialEq)]
+enum CombineLabel {
+    Beside,
+    Under,
 }
 
 /// Add, Subtract and Intersect, one button each, as main had them: each
@@ -169,43 +179,84 @@ pub(super) fn add_component_buttons(
     enabled: bool,
     style: AddComponentStyle,
 ) -> Option<(MaskKind, MaskCombineMode)> {
-    /// A strip tile's size and the space between the buttons.
-    const TILE: egui::Vec2 = egui::vec2(34.0, 40.0);
+    /// A strip tile's height, its narrowest and the space between the
+    /// buttons.
+    const TILE_HEIGHT: f32 = 40.0;
+    const TILE_MIN_WIDTH: f32 = 40.0;
     const GAP: f32 = 2.0;
-    let (size, labelled, height) = match style {
+    let (size, label, height, stacked_rows) = match style {
         AddComponentStyle::Row(height) => {
             ui.add_space(moduwu_design::SPACE_XS);
-            let width = ((ui.available_width() - 2.0 * GAP) / 3.0).max(1.0);
-            let labelled = COMBINE_MODES
-                .iter()
-                .all(|&combine| combine_button_width(ui, combine) <= width);
-            (egui::vec2(width, height), labelled, height)
-        }
-        AddComponentStyle::Tiles => (TILE, false, Sidebar::STRIP_CARD_HEIGHT),
-    };
-    ui.allocate_ui_with_layout(
-        egui::vec2(3.0 * size.x + 2.0 * GAP, height),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = GAP;
-            let mut picked = None;
-            for combine in COMBINE_MODES {
-                let response = ui
-                    .add_enabled_ui(enabled, |ui| combine_button(ui, combine, size, labelled))
-                    .inner;
-                if let Some(kind) = moduwu_design::Picker::new(
-                    KIND_PICKER_MIN_WIDTH,
-                    moduwu_design::PickerPlacement::BelowOrAbove,
+            let full = ui.available_width();
+            let width = ((full - 2.0 * GAP) / 3.0).max(1.0);
+            let fits = |label| {
+                COMBINE_MODES
+                    .iter()
+                    .all(|&combine| combine_button_width(ui, combine, label) <= width)
+            };
+            if fits(CombineLabel::Beside) {
+                (
+                    egui::vec2(width, height),
+                    CombineLabel::Beside,
+                    height,
+                    false,
                 )
-                .title(add_component_title(combine))
-                .show_menu(&response, mask_kind_tiles)
-                {
-                    picked = Some((kind, combine));
-                }
+            } else if fits(CombineLabel::Under) {
+                let height = height.max(stacked_height(ui));
+                (
+                    egui::vec2(width, height),
+                    CombineLabel::Under,
+                    height,
+                    false,
+                )
+            } else {
+                let size = egui::vec2(full, height);
+                (size, CombineLabel::Beside, 3.0 * height + 2.0 * GAP, true)
             }
-            picked
-        },
-    )
+        }
+        AddComponentStyle::Tiles => {
+            let width = COMBINE_MODES
+                .iter()
+                .map(|&combine| combine_button_width(ui, combine, CombineLabel::Under))
+                .fold(TILE_MIN_WIDTH, f32::max);
+            (
+                egui::vec2(width, TILE_HEIGHT),
+                CombineLabel::Under,
+                Sidebar::STRIP_CARD_HEIGHT,
+                false,
+            )
+        }
+    };
+    let (extent, layout) = if stacked_rows {
+        (
+            egui::vec2(size.x, height),
+            egui::Layout::top_down(egui::Align::Min),
+        )
+    } else {
+        (
+            egui::vec2(3.0 * size.x + 2.0 * GAP, height),
+            egui::Layout::left_to_right(egui::Align::Center),
+        )
+    };
+    ui.allocate_ui_with_layout(extent, layout, |ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+        let mut picked = None;
+        for combine in COMBINE_MODES {
+            let response = ui
+                .add_enabled_ui(enabled, |ui| combine_button(ui, combine, size, label))
+                .inner;
+            if let Some(kind) = moduwu_design::Picker::new(
+                KIND_PICKER_MIN_WIDTH,
+                moduwu_design::PickerPlacement::BelowOrAbove,
+            )
+            .title(add_component_title(combine))
+            .show_menu(&response, mask_kind_tiles)
+            {
+                picked = Some((kind, combine));
+            }
+        }
+        picked
+    })
     .inner
 }
 
@@ -219,32 +270,74 @@ fn add_component_title(combine: MaskCombineMode) -> &'static str {
     }
 }
 
-/// Size of a combine button's glyph, the gap after it and the padding
-/// around a labelled button's contents, in points.
+/// Size of a combine button's glyph, the gap between it and the name and
+/// the padding around a button's contents, in points: around a name beside
+/// the glyph, and beside and above and below one under it.
 const COMBINE_GLYPH: f32 = 16.0;
 const COMBINE_GLYPH_GAP: f32 = 6.0;
+const COMBINE_STACK_GAP: f32 = 2.0;
 const COMBINE_PADDING: f32 = 6.0;
+const COMBINE_STACK_SIDE_PADDING: f32 = 2.0;
+const COMBINE_STACK_PADDING: f32 = 5.0;
 
-/// The width a labelled button for `combine` needs.
-fn combine_button_width(ui: &Ui, combine: MaskCombineMode) -> f32 {
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let text = ui.painter().layout_no_wrap(
+/// The font of a combine button's name: the body's beside the glyph, a
+/// smaller one under it.
+fn combine_label_font(ui: &Ui, label: CombineLabel) -> egui::FontId {
+    match label {
+        CombineLabel::Beside => egui::TextStyle::Body.resolve(ui.style()),
+        CombineLabel::Under => {
+            egui::FontId::proportional(if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
+                12.0
+            } else {
+                11.0
+            })
+        }
+    }
+}
+
+fn combine_label_galley(
+    ui: &Ui,
+    combine: MaskCombineMode,
+    label: CombineLabel,
+    color: egui::Color32,
+) -> std::sync::Arc<egui::Galley> {
+    ui.painter().layout_no_wrap(
         tr(combine.label()).to_owned(),
-        font,
+        combine_label_font(ui, label),
+        color,
+    )
+}
+
+/// The width a button for `combine` needs with its name placed by `label`.
+fn combine_button_width(ui: &Ui, combine: MaskCombineMode, label: CombineLabel) -> f32 {
+    let text = combine_label_galley(ui, combine, label, egui::Color32::PLACEHOLDER).size();
+    match label {
+        CombineLabel::Beside => COMBINE_GLYPH + COMBINE_GLYPH_GAP + text.x + 2.0 * COMBINE_PADDING,
+        CombineLabel::Under => COMBINE_GLYPH.max(text.x) + 2.0 * COMBINE_STACK_SIDE_PADDING,
+    }
+}
+
+/// The height a button needs with its name under its glyph.
+fn stacked_height(ui: &Ui) -> f32 {
+    let text = combine_label_galley(
+        ui,
+        MaskCombineMode::Add,
+        CombineLabel::Under,
         egui::Color32::PLACEHOLDER,
-    );
-    COMBINE_GLYPH + COMBINE_GLYPH_GAP + text.size().x + 2.0 * COMBINE_PADDING
+    )
+    .size();
+    COMBINE_GLYPH + COMBINE_STACK_GAP + text.y + 2.0 * COMBINE_STACK_PADDING
 }
 
 /// A button `size` points large that adds a component combined by
-/// `combine`: the mode's glyph in its colour, as the cards' combine badges
-/// show it, then the mode's name where `labelled`, on the secondary
+/// `combine`: the mode's glyph in its colour, as component rows and strip
+/// cards show it, and the mode's name beside or under it, on the secondary
 /// buttons' surface.
 fn combine_button(
     ui: &mut Ui,
     combine: MaskCombineMode,
     size: egui::Vec2,
-    labelled: bool,
+    label: CombineLabel,
 ) -> egui::Response {
     let title = add_component_title(combine);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -267,35 +360,45 @@ fn combine_button(
                 egui::StrokeKind::Inside,
             );
         }
-        let glyph_color = crate::ui::theme::mask_combine_color(combine, visuals.dark_mode);
-        let (glyph_color, text_color) = if enabled {
-            (glyph_color, style.text_color())
+        let text_color = if enabled {
+            style.text_color()
         } else {
-            (glyph_color.gamma_multiply(0.4), visuals.weak_text_color())
+            visuals.weak_text_color()
         };
-        let glyph = moduwu_design::Glyph::from(combine_glyph(combine));
-        if labelled {
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            let text = painter.layout_no_wrap(tr(combine.label()).to_owned(), font, text_color);
-            let content = COMBINE_GLYPH + COMBINE_GLYPH_GAP + text.size().x;
-            let left = rect.center().x - content * 0.5;
-            glyph.paint(
-                painter,
-                egui::pos2(left + COMBINE_GLYPH * 0.5, rect.center().y),
-                COMBINE_GLYPH,
-                glyph_color,
-            );
-            painter.galley(
-                egui::pos2(
-                    left + COMBINE_GLYPH + COMBINE_GLYPH_GAP,
-                    rect.center().y - text.size().y * 0.5,
-                ),
-                text,
-                text_color,
-            );
-        } else {
-            glyph.paint(painter, rect.center(), COMBINE_GLYPH, glyph_color);
-        }
+        let text = combine_label_galley(ui, combine, label, text_color);
+        let (glyph_center, text_pos) = match label {
+            CombineLabel::Beside => {
+                let content = COMBINE_GLYPH + COMBINE_GLYPH_GAP + text.size().x;
+                let left = rect.center().x - content * 0.5;
+                (
+                    egui::pos2(left + COMBINE_GLYPH * 0.5, rect.center().y),
+                    egui::pos2(
+                        left + COMBINE_GLYPH + COMBINE_GLYPH_GAP,
+                        rect.center().y - text.size().y * 0.5,
+                    ),
+                )
+            }
+            CombineLabel::Under => {
+                let content = COMBINE_GLYPH + COMBINE_STACK_GAP + text.size().y;
+                let top = rect.center().y - content * 0.5;
+                (
+                    egui::pos2(rect.center().x, top + COMBINE_GLYPH * 0.5),
+                    egui::pos2(
+                        rect.center().x - text.size().x * 0.5,
+                        top + COMBINE_GLYPH + COMBINE_STACK_GAP,
+                    ),
+                )
+            }
+        };
+        super::paint_combine_glyph(
+            painter,
+            visuals,
+            glyph_center,
+            COMBINE_GLYPH,
+            combine,
+            enabled,
+        );
+        painter.galley(text_pos, text, text_color);
     }
     response.on_hover_text(title)
 }

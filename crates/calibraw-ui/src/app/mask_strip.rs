@@ -23,15 +23,10 @@ pub(crate) enum MaskStripEdit {
         mask_index: usize,
         enabled: bool,
     },
-    ToggleGroupInvert(usize),
     SetComponentEnabled {
         mask_index: usize,
         component_index: usize,
         enabled: bool,
-    },
-    ToggleComponentInvert {
-        mask_index: usize,
-        component_index: usize,
     },
 }
 
@@ -126,12 +121,6 @@ impl CalibRawApp {
                     dirty.adjustments |= mask.common.set_enabled(enabled);
                 }
             }
-            MaskStripEdit::ToggleGroupInvert(mask_index) => {
-                if let Some(mask) = self.masks.stack.masks.get_mut(mask_index) {
-                    mask.common.toggle_invert();
-                    dirty.group_geometry = Some(mask_index);
-                }
-            }
             MaskStripEdit::SetComponentEnabled {
                 mask_index,
                 component_index,
@@ -141,15 +130,6 @@ impl CalibRawApp {
                     if component.common.set_enabled(enabled) {
                         dirty.component_geometry = Some(mask_index);
                     }
-                }
-            }
-            MaskStripEdit::ToggleComponentInvert {
-                mask_index,
-                component_index,
-            } => {
-                if let Some(component) = self.mask_component_mut(mask_index, component_index) {
-                    component.common.toggle_invert();
-                    dirty.component_geometry = Some(mask_index);
                 }
             }
         }

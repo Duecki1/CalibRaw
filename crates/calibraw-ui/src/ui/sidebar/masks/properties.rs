@@ -439,18 +439,81 @@ impl Sidebar {
         fraction_percent_slider(ui, label, label, feather, range, reset)
     }
 
-    /// The mask's own control below its component's: its opacity. Invert
-    /// is in the mask's menu and whether it applies is its eye. Returns the
-    /// edits in the order they apply.
+    /// The heading of the panel's component or mask section, scoped by
+    /// `id_salt`: its `name`, truncated before the controls, with `hint` as
+    /// its tooltip, then its ⋯ `menu` and enable eye at the row's end. In
+    /// the Portrait sheet the first heading drawn is pinned below the
+    /// handle. Returns whether the eye was clicked.
+    pub(super) fn mask_section_heading(
+        ui: &mut Ui,
+        id_salt: &str,
+        name: &str,
+        hint: Option<&str>,
+        enabled: bool,
+        menu: impl FnOnce(&mut Ui),
+    ) -> bool {
+        ui.push_id(id_salt, |ui| {
+            Self::section_header(ui, |ui, _| {
+                let metrics = moduwu_design::Metrics::of(ui.ctx());
+                let height = moduwu_design::section_header_height(metrics);
+                let row = egui::Rect::from_min_size(
+                    ui.cursor().min,
+                    egui::vec2(ui.available_width().max(1.0), height),
+                );
+                // A tap beside the controls; they are added later and win
+                // their own.
+                let background = ui.interact(row, ui.id().with("background"), egui::Sense::click());
+                let mut eye_clicked = false;
+                ui.allocate_ui_with_layout(
+                    row.size(),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        let edge = metrics.toolbar_icon_edge;
+                        let eye = super::list::eye_button(
+                            ui,
+                            name,
+                            enabled,
+                            egui::Vec2::splat(edge),
+                            edge,
+                        );
+                        eye_clicked = eye.clicked();
+                        moduwu_design::section_menu_button(
+                            ui,
+                            moduwu_design::Icon::More,
+                            tr("More actions"),
+                            menu,
+                        );
+                        // The name goes after the controls, so it truncates
+                        // in the room they leave.
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            let title = moduwu_design::section_title(ui, name);
+                            if let Some(hint) = hint {
+                                title.on_hover_text(hint);
+                            }
+                        });
+                    },
+                );
+                (eye_clicked, background.clicked())
+            })
+        })
+        .inner
+    }
+
+    /// The mask's own controls under its heading: Invert and its opacity.
+    /// Returns the edits in the order they apply.
     pub(super) fn show_mask_group_properties(
         ui: &mut Ui,
         mask: &LocalMask,
     ) -> Vec<MaskPropertyAction> {
         let mut actions = Vec::new();
+        let mut invert = mask.invert;
+        if moduwu_design::toggle_row(ui, &mut invert, tr("Invert")).changed() {
+            actions.push(MaskPropertyAction::ToggleMaskInvert);
+        }
         let mut opacity = mask.opacity;
         if fraction_percent_slider(
             ui,
-            tr("Mask opacity"),
+            tr("Opacity"),
             "Mask opacity",
             &mut opacity,
             0.0..=1.0,
@@ -461,9 +524,9 @@ impl Sidebar {
         actions
     }
 
-    /// The sub-mask card's body: the selected sub-mask's name, switches,
-    /// combine mode and opacity, then its kind's properties except those
-    /// `on_photo` shows. Returns the edits, in the order they apply;
+    /// The selected component's controls under its heading: how it
+    /// combines, Invert and opacity, then its kind's properties except
+    /// those `on_photo` shows. Returns the edits, in the order they apply;
     /// `controls` is the tool state at the start of the frame.
     pub(super) fn show_submask_properties(
         ui: &mut Ui,
@@ -483,7 +546,7 @@ impl Sidebar {
         };
 
         ui.scope(|ui| {
-            Self::component_header(ui, component, component_index, &mut edits);
+            Self::component_controls(ui, component, component_index, &mut edits);
             let is_sky = component.kind == MaskKind::Sky;
             match &component.geometry {
                 MaskGeometry::Fullscreen => {}
@@ -575,95 +638,36 @@ impl Sidebar {
         edits.actions
     }
 
-    /// The component's header row, then its opacity. The row shows how it
-    /// combines with the components above it (a menu for all but the
-    /// first), its name, and Invert with its switch at the row's end.
-    fn component_header(
+    /// The component's own controls: how it combines with the components
+    /// above it (all but the first, which they combine with), Invert, then
+    /// its opacity.
+    fn component_controls(
         ui: &mut Ui,
         component: &MaskComponent,
         component_index: usize,
         edits: &mut PropertyEdits,
     ) {
-        let metrics = moduwu_design::Metrics::of(ui.ctx());
-        let height = moduwu_design::section_header_height(metrics);
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width().max(1.0), height),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.spacing_mut().interact_size.y = height;
-                let combine = if component_index == 0 {
-                    MaskCombineMode::Add
-                } else {
-                    component.combine
-                };
-                let (icon, _) =
-                    ui.allocate_exact_size(egui::Vec2::splat(14.0), egui::Sense::hover());
-                moduwu_design::paint_icon(
-                    ui.painter(),
-                    icon,
-                    combine_icon(combine),
-                    ui.visuals().text_color(),
-                );
-                let mut invert = component.invert;
-                let invert_changed = ui
-                    .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let changed =
-                            moduwu_design::toggle_switch(ui, &mut invert, tr("Invert")).changed();
-                        ui.label(tr("Invert"));
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            // The name truncates in what the combine label
-                            // after it leaves.
-                            let combine_width = egui::WidgetText::from(combine_past(combine))
-                                .into_galley(
-                                    ui,
-                                    Some(egui::TextWrapMode::Extend),
-                                    f32::INFINITY,
-                                    egui::TextStyle::Body,
-                                )
-                                .size()
-                                .x;
-                            let name_width = (ui.available_width()
-                                - combine_width
-                                - ui.spacing().item_spacing.x)
-                                .max(0.0);
-                            let name = ui
-                                .scope(|ui| {
-                                    ui.set_max_width(name_width);
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(component.name.as_str())
-                                                .size(moduwu_design::section_title_size(metrics))
-                                                .strong(),
-                                        )
-                                        .truncate(),
-                                    )
-                                })
-                                .inner;
-                            if matches!(&component.geometry, MaskGeometry::Fullscreen) {
-                                name.on_hover_text(tr(
-                                    "Covers the complete image with uniform mask strength.",
-                                ));
-                            }
-                            if component_index > 0 {
-                                if let Some(combine) = combine_menu(ui, component.combine) {
-                                    edits.push(MaskPropertyAction::SetCombine(combine));
-                                }
-                            } else {
-                                ui.label(egui::RichText::new(combine_past(combine)).weak());
-                            }
-                        });
-                        changed
-                    })
-                    .inner;
-                if invert_changed {
-                    edits.push(MaskPropertyAction::ToggleComponentInvert);
-                }
-            },
-        );
+        if component_index > 0 {
+            let mut combine = component.combine;
+            let options = [
+                MaskCombineMode::Add,
+                MaskCombineMode::Subtract,
+                MaskCombineMode::Intersect,
+            ]
+            .map(|mode| (mode, tr(mode.label())));
+            let width = ui.available_width();
+            if moduwu_design::segmented_control(ui, &mut combine, &options, width).changed() {
+                edits.push(MaskPropertyAction::SetCombine(combine));
+            }
+        }
+        let mut invert = component.invert;
+        if moduwu_design::toggle_row(ui, &mut invert, tr("Invert")).changed() {
+            edits.push(MaskPropertyAction::ToggleComponentInvert);
+        }
         let mut opacity = component.opacity;
         if fraction_percent_slider(
             ui,
-            tr("Component opacity"),
+            tr("Opacity"),
             "Sub-mask opacity",
             &mut opacity,
             0.0..=1.0,
@@ -1240,59 +1244,4 @@ fn person_chip(
         )
     });
     response
-}
-
-/// How a component combines with the ones above it, as quiet text that
-/// opens a menu of the three operations. Returns the operation chosen.
-fn combine_menu(ui: &mut Ui, current: MaskCombineMode) -> Option<MaskCombineMode> {
-    let response = ui
-        .add(
-            egui::Label::new(egui::RichText::new(combine_past(current)).weak())
-                .sense(egui::Sense::click()),
-        )
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
-            response.enabled(),
-            combine_past(current),
-        )
-    });
-    let mut chosen = None;
-    moduwu_design::dropdown_menu(&response, |ui| {
-        for mode in [
-            MaskCombineMode::Add,
-            MaskCombineMode::Subtract,
-            MaskCombineMode::Intersect,
-        ] {
-            let item = moduwu_design::MenuItem::new(tr(mode.label()))
-                .icon(combine_icon(mode))
-                .selected(mode == current);
-            if ui.add(item).clicked() {
-                if mode != current {
-                    chosen = Some(mode);
-                }
-                ui.close();
-            }
-        }
-    });
-    chosen
-}
-
-/// The sign of a combine operation.
-fn combine_icon(mode: MaskCombineMode) -> moduwu_design::Icon {
-    match mode {
-        MaskCombineMode::Add => moduwu_design::Icon::Plus,
-        MaskCombineMode::Subtract => moduwu_design::Icon::Minus,
-        MaskCombineMode::Intersect => moduwu_design::Icon::Intersect,
-    }
-}
-
-/// What a component's operation did to the mask, as its header says it.
-fn combine_past(mode: MaskCombineMode) -> &'static str {
-    match mode {
-        MaskCombineMode::Add => tr("Added"),
-        MaskCombineMode::Subtract => tr("Subtracted"),
-        MaskCombineMode::Intersect => tr("Intersected"),
-    }
 }

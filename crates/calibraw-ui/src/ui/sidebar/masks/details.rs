@@ -99,10 +99,12 @@ impl Sidebar {
         Self::show_mask_details(ui, app, frame, MaskStripOrientation::Vertical);
     }
 
-    /// The selected component's header and controls, then, after a thin
-    /// divider, the mask's own controls led by its opacity, as one flat
-    /// block at the head of the panel. A component or mask that is off
-    /// greys out its controls; its eye switches it on.
+    /// The panel's two flat sections at its head: the selected component,
+    /// then the mask that holds it. Each has a heading with its name, its
+    /// eye and its menu, so what the controls below act on is named. A
+    /// component or mask that is off greys out its controls; its eye
+    /// switches it on. The headings' requests go to `requests`.
+    #[allow(clippy::too_many_arguments)]
     fn show_mask_property_cards(
         ui: &mut Ui,
         mask: &mut LocalMask,
@@ -110,14 +112,41 @@ impl Sidebar {
         controls: &mut MaskPropertiesControls,
         people: &crate::app::PeopleChoices,
         on_photo: &[QuickControl],
+        can_add_group: bool,
+        requests: &mut MaskStripRequests,
     ) -> MaskPropertyChanges {
         let (mask_index, component_index) = selection;
+        let component_count = mask.components.len();
         let component_on = mask
             .components
             .get(component_index)
             .is_some_and(|component| component.enabled);
         let mut actions = Vec::new();
         moduwu_design::flat_section(ui, |ui| {
+            if let Some(component) = mask.components.get(component_index) {
+                let menu = SubmaskMenu {
+                    mask_index,
+                    component_index,
+                    can_delete: component_count > 1,
+                    can_add_component: component_count < MAX_MASK_COMPONENTS,
+                };
+                let hint = matches!(&component.geometry, MaskGeometry::Fullscreen)
+                    .then(|| tr("Covers the complete image with uniform mask strength."));
+                if Self::mask_section_heading(
+                    ui,
+                    "component-heading",
+                    &component.name,
+                    hint,
+                    component.enabled,
+                    |ui| Self::submask_context_menu(ui, component, menu, requests),
+                ) {
+                    requests.edits.push(MaskStripEdit::SetComponentEnabled {
+                        mask_index,
+                        component_index,
+                        enabled: !component.enabled,
+                    });
+                }
+            }
             let submask_actions = ui
                 .push_id(selection, |ui| {
                     ui.add_enabled_ui(component_on, |ui| {
@@ -133,9 +162,24 @@ impl Sidebar {
                     .inner
                 })
                 .inner;
-            // Component controls end; the mask's begin.
+            // The component's section ends; the mask's begins.
             ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.5);
             moduwu_design::section_divider(ui);
+            if Self::mask_section_heading(
+                ui,
+                "mask-heading",
+                &mask.name,
+                None,
+                mask.enabled,
+                |ui| {
+                    Self::mask_group_context_menu(ui, mask, can_add_group, mask_index, requests);
+                },
+            ) {
+                requests.edits.push(MaskStripEdit::SetGroupEnabled {
+                    mask_index,
+                    enabled: !mask.enabled,
+                });
+            }
             let group_actions = ui
                 .push_id(mask_index, |ui| {
                     ui.add_enabled_ui(mask.enabled, |ui| {
@@ -199,6 +243,8 @@ impl Sidebar {
             hovered_person: None,
         };
         let people = app.people_choices(mask_index, component_index, frame);
+        let can_add_group = app.masks.stack.masks.len() < MAX_LOCAL_MASKS;
+        let mut requests = MaskStripRequests::default();
         let point_color_preview = |develop_ui: &crate::app::DevelopUiState| {
             (
                 develop_ui.mask_point_color.visualize_range,
@@ -250,6 +296,8 @@ impl Sidebar {
                         &mut controls,
                         &people,
                         &[],
+                        can_add_group,
+                        &mut requests,
                     );
                     geometry_changed |= changes.geometry;
                     adjustments_changed |= changes.adjustments;
@@ -306,6 +354,8 @@ impl Sidebar {
                                 &mut controls,
                                 &people,
                                 on_photo,
+                                can_add_group,
+                                &mut requests,
                             );
                             geometry_changed |= changes.geometry;
                             adjustments_changed |= changes.adjustments;
@@ -400,5 +450,13 @@ impl Sidebar {
         } else if adjustments_changed {
             app.mark_mask_adjustments_dirty();
         }
+        // The section headings' eyes and menus act through the mask list's
+        // commands, after the controls' edits.
+        let actions = crate::app::MaskStripActions {
+            command: requests.command(ui.ctx(), None),
+            edits: requests.edits,
+            open_group: None,
+        };
+        Self::apply_mask_list_actions(ui, app, frame, actions);
     }
 }

@@ -89,14 +89,9 @@ impl Sidebar {
                 );
                 moduwu_design::dropdown_menu(&menu, |ui| Self::show_panel_actions(ui, app, frame));
             }
-            let title = match app.ui.sidebar_tab {
-                SidebarTab::Masks => app
-                    .masks
-                    .stack
-                    .selected_mask()
-                    .map_or(tr("Masks"), |mask| mask.name.as_str()),
-                tab => tab.title(),
-            };
+            // The tool's name, as in the rail; in Masks the selected mask's
+            // name heads its own section in the panel.
+            let title = app.ui.sidebar_tab.title();
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.add(
                     egui::Label::new(egui::RichText::new(title).strong().size(title_size))

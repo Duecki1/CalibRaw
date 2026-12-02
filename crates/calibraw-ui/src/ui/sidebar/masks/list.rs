@@ -28,21 +28,25 @@ pub(super) const SELECTED_ROW_TINT: f32 = 0.28;
 const SURFACE_OPACITY: f32 = 0.84;
 /// Diameter of an overlay swatch's colour dot, in points.
 const SWATCH_DOT_EDGE: f32 = 12.0;
-/// Width over height of the selected mask's preview, and the bounds of its
-/// height in points.
-const PREVIEW_ASPECT: f32 = 1.75;
+/// The bounds of the selected mask's preview height, in points. Between
+/// them it takes the photo's shape; beyond them the photo is fitted inside.
+/// The maximum lets a vertical photo show whole without the list growing
+/// past a few rows' worth.
 const PREVIEW_MIN_HEIGHT: f32 = 80.0;
-const PREVIEW_MAX_HEIGHT: f32 = 140.0;
+const PREVIEW_MAX_HEIGHT: f32 = 200.0;
 /// Space left of the selected mask's component rows; a guide line runs down
 /// its middle.
 const COMPONENT_INDENT: f32 = 10.0;
-/// Horizontal centres of a component row's combine sign and kind icon, and
+/// Horizontal centres of a component row's combine glyph and kind icon, and
 /// where its name starts, from the row's left edge. Action rows put their
-/// plus on the sign's centre and their label where the kind icon starts.
-const SIGN_CENTER: f32 = 12.0;
-const KIND_CENTER: f32 = 30.0;
+/// plus on the glyph's centre and their label where the kind icon starts.
+const SIGN_CENTER: f32 = 10.0;
+const KIND_CENTER: f32 = 27.0;
 const KIND_ICON_EDGE: f32 = 15.0;
-const NAME_LEFT: f32 = 44.0;
+const COMBINE_GLYPH_EDGE: f32 = 13.0;
+const NAME_LEFT: f32 = 39.0;
+/// Width of an eye's target in a desktop row; it spans the row's height.
+const EYE_TARGET_WIDTH: f32 = 28.0;
 /// Space above and below the divider over the expanded list's last row.
 const FOOTER_GAP: f32 = 4.0;
 /// The overlay colours in the order the swatches show them.
@@ -703,9 +707,10 @@ fn list_footer_height(ctx: &egui::Context) -> f32 {
     2.0 * FOOTER_GAP + 1.0 + MaskListMetrics::of(ctx).mask_row
 }
 
-/// Height of the selected mask's preview in a list `width` points wide.
-pub(super) fn preview_height(width: f32) -> f32 {
-    (width / PREVIEW_ASPECT).clamp(PREVIEW_MIN_HEIGHT, PREVIEW_MAX_HEIGHT)
+/// Height of the selected mask's preview in a list `width` points wide, for
+/// a photo of `aspect` (width over height).
+pub(super) fn preview_height(width: f32, aspect: f32) -> f32 {
+    (width / aspect.max(f32::EPSILON)).clamp(PREVIEW_MIN_HEIGHT, PREVIEW_MAX_HEIGHT)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -793,9 +798,9 @@ pub(super) fn mask_row(
             ui.spacing_mut().interact_size.y = edge;
             let full = ui.available_rect_before_wrap();
             let full = Rect::from_min_size(full.min, egui::vec2(full.width(), height));
-            let buttons = if touch { 2.0 } else { 1.0 };
-            let end_gap = (height - edge) * 0.5;
-            let width = (ui.available_width() - buttons * (edge + 2.0) - end_gap).max(1.0);
+            let eye = eye_target(touch, edge, height);
+            let more = if touch { edge + 2.0 } else { 0.0 };
+            let width = (ui.available_width() - more - eye.x - 2.0).max(1.0);
             let (rect, response) =
                 ui.allocate_exact_size(egui::vec2(width, height), mask_selection_sense(ui));
             response.widget_info(|| {
@@ -846,9 +851,9 @@ pub(super) fn mask_row(
                 color,
             );
             if touch {
-                more_button(ui, name, edge, menu);
+                more_button(ui, edge, menu);
             }
-            let eye = eye_button(ui, name, enabled, edge);
+            let eye = eye_button(ui, name, enabled, eye, edge);
             (response.on_hover_text(name), eye.clicked())
         },
     )
@@ -878,8 +883,11 @@ pub(super) fn mask_preview(
             name,
         )
     });
-    // Rounded as the list's surface, whose corners it sits in.
+    // Rounded as the list's surface, whose corners it sits in. A photo of
+    // another shape than the preview is fitted on a dark backdrop.
     let radius = moduwu_design::Metrics::of(ui.ctx()).card_radius;
+    ui.painter()
+        .rect_filled(rect, radius, Color32::from_gray(16));
     thumbnail(ui.painter(), rect, radius);
     let bar_height = MaskListMetrics::of(ui.ctx()).mask_row;
     let bar = Rect::from_min_max(
@@ -922,8 +930,8 @@ pub(super) fn mask_preview(
     };
     bar_ui.spacing_mut().item_spacing.x = 2.0;
     bar_ui.spacing_mut().interact_size.y = edge;
-    more_button(&mut bar_ui, name, edge, menu);
-    let eye = eye_button(&mut bar_ui, name, enabled, edge);
+    more_button(&mut bar_ui, edge, menu);
+    let eye = eye_button(&mut bar_ui, name, enabled, egui::Vec2::splat(edge), edge);
     let name_rect = bar_ui.available_rect_before_wrap();
     let color = if enabled {
         Color32::WHITE
@@ -944,19 +952,16 @@ pub(super) fn mask_preview(
     (selection.on_hover_text(name), eye.clicked())
 }
 
-/// A mask's or component's ⋯ button `edge` points square, opening `menu`
-/// under the title `name`.
-fn more_button(ui: &mut Ui, name: &str, edge: f32, menu: impl FnOnce(&mut Ui)) {
+/// A mask's ⋯ button `edge` points square, opening `menu`, which titles
+/// itself.
+fn more_button(ui: &mut Ui, edge: f32, menu: impl FnOnce(&mut Ui)) {
     let more = moduwu_design::ghost_icon_button(
         ui,
         moduwu_design::Icon::More,
         egui::Vec2::splat(edge),
         tr("More actions"),
     );
-    moduwu_design::dropdown_menu(&more, |ui| {
-        moduwu_design::menu_title(ui, name);
-        menu(ui);
-    });
+    moduwu_design::dropdown_menu(&more, menu);
 }
 
 /// Darkens the lower part of `rect`, whose corners are rounded by `radius`,
@@ -1083,14 +1088,14 @@ pub(super) struct ComponentGlyphs {
     /// How it combines with the components above it; `None` for the first.
     pub(super) combine: Option<MaskCombineMode>,
     pub(super) kind_icon: moduwu_design::Icon,
-    /// Made by an AI model, which a small badge says.
-    pub(super) ai: bool,
 }
 
-/// A component row: the combine sign, the kind's icon, the name, an AI
-/// badge where it applies and the enable eye. The selected row is tinted
-/// and also offers its menu. Returns the selection response (which also
-/// drags the row) and whether the eye was clicked.
+/// A component row: how it combines with the components above it (nothing
+/// for the first), the kind's icon, the name and the enable eye, whose
+/// target spans the row's height. The selected row is tinted. Its menu
+/// opens with a secondary click and from the panel's component heading.
+/// Returns the selection response (which also drags the row) and whether
+/// the eye was clicked.
 pub(super) fn component_row(
     ui: &mut Ui,
     name: &str,
@@ -1098,7 +1103,6 @@ pub(super) fn component_row(
     enabled: bool,
     height: f32,
     glyphs: ComponentGlyphs,
-    menu: impl FnOnce(&mut Ui),
 ) -> (Response, bool) {
     let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
     let edge = if touch {
@@ -1115,11 +1119,8 @@ pub(super) fn component_row(
             ui.spacing_mut().interact_size.y = edge;
             let full = ui.available_rect_before_wrap();
             let full = Rect::from_min_size(full.min, egui::vec2(full.width(), height));
-            // The eye ends the row, where every row has it; the
-            // selected row's menu sits before it.
-            let buttons = if selected { 2.0 } else { 1.0 };
-            let end_gap = (height - edge) * 0.5;
-            let width = (ui.available_width() - buttons * (edge + 2.0) - end_gap).max(1.0);
+            let eye = eye_target(touch, edge, height);
+            let width = (ui.available_width() - eye.x - 2.0).max(1.0);
             let (rect, response) =
                 ui.allocate_exact_size(egui::vec2(width, height), mask_selection_sense(ui));
             response.widget_info(|| {
@@ -1149,21 +1150,17 @@ pub(super) fn component_row(
             } else {
                 visuals.weak_text_color()
             };
-            let sign = match glyphs.combine {
-                None | Some(MaskCombineMode::Add) => moduwu_design::Icon::Plus,
-                Some(MaskCombineMode::Subtract) => moduwu_design::Icon::Minus,
-                Some(MaskCombineMode::Intersect) => moduwu_design::Icon::Intersect,
-            };
             let y = rect.center().y;
-            moduwu_design::paint_icon(
-                &painter,
-                Rect::from_center_size(
+            if let Some(combine) = glyphs.combine {
+                super::paint_combine_glyph(
+                    &painter,
+                    &visuals,
                     egui::pos2(rect.left() + SIGN_CENTER, y),
-                    egui::Vec2::splat(12.0),
-                ),
-                sign,
-                color,
-            );
+                    COMBINE_GLYPH_EDGE,
+                    combine,
+                    enabled,
+                );
+            }
             moduwu_design::paint_icon(
                 &painter,
                 Rect::from_center_size(
@@ -1173,18 +1170,10 @@ pub(super) fn component_row(
                 glyphs.kind_icon,
                 color,
             );
-            let badge = glyphs.ai.then(|| {
-                painter.layout_no_wrap(
-                    "AI".to_owned(),
-                    egui::FontId::proportional(10.0),
-                    visuals.weak_text_color(),
-                )
-            });
-            let badge_width = badge.as_ref().map_or(0.0, |badge| badge.size().x + 6.0);
             let text = egui::WidgetText::from(egui::RichText::new(name).color(color)).into_galley(
                 ui,
                 Some(egui::TextWrapMode::Truncate),
-                (rect.width() - NAME_LEFT - badge_width).max(1.0),
+                (rect.width() - NAME_LEFT - 2.0).max(1.0),
                 egui::TextStyle::Body,
             );
             painter.galley(
@@ -1192,35 +1181,43 @@ pub(super) fn component_row(
                 text,
                 color,
             );
-            if let Some(badge) = badge {
-                painter.galley(
-                    egui::pos2(rect.right() - badge.size().x, y - badge.size().y * 0.5),
-                    badge,
-                    visuals.weak_text_color(),
-                );
-            }
-            if selected {
-                more_button(ui, name, edge, menu);
-            }
-            let eye = eye_button(ui, name, enabled, edge);
+            let eye = eye_button(ui, name, enabled, eye, edge);
             (response.on_hover_text(name), eye.clicked())
         },
     )
     .inner
 }
 
-/// The enable eye of the mask or component `name`, an `edge`-point button
-/// named for what it does, such as "Disable Sky".
-pub(super) fn eye_button(ui: &mut Ui, name: &str, enabled: bool, edge: f32) -> Response {
+/// The size of a row's eye target: finger-sized on touch layouts, and with
+/// a pointer as tall as the row `height`, so it is easy to hit although its
+/// glyph is small.
+fn eye_target(touch: bool, edge: f32, height: f32) -> egui::Vec2 {
+    if touch {
+        egui::Vec2::splat(edge)
+    } else {
+        egui::vec2(EYE_TARGET_WIDTH, height)
+    }
+}
+
+/// The enable eye of the mask or component `name`, a button `size` points
+/// large named for what it does, such as "Disable Sky". Its glyph fills
+/// 58 % of `edge`.
+pub(super) fn eye_button(
+    ui: &mut Ui,
+    name: &str,
+    enabled: bool,
+    size: egui::Vec2,
+    edge: f32,
+) -> Response {
     let action = if enabled {
         "Disable {name}"
     } else {
         "Enable {name}"
     };
     let label = tr_fmt(action, &[("name", &name)]);
-    // An eye, struck through and weak while disabled, filling 58 % of the
-    // button; hovering fills a circle behind it.
-    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(edge), Sense::click());
+    // An eye, struck through and weak while disabled; hovering fills a
+    // rounded shape behind it.
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label)
     });
@@ -1228,7 +1225,15 @@ pub(super) fn eye_button(ui: &mut Ui, name: &str, enabled: bool, edge: f32) -> R
         let visuals = ui.visuals();
         let painter = ui.painter();
         if response.hovered() || response.has_focus() {
-            painter.rect_filled(rect, edge * 0.5, visuals.widgets.hovered.weak_bg_fill);
+            let hover = Rect::from_center_size(
+                rect.center(),
+                egui::vec2(size.x, size.y.min(edge.max(size.x))),
+            );
+            painter.rect_filled(
+                hover,
+                hover.height() * 0.5,
+                visuals.widgets.hovered.weak_bg_fill,
+            );
         }
         let color = if enabled {
             visuals.text_color()

@@ -4,6 +4,9 @@ use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 
 impl Sidebar {
+    /// The mask's menu: its name, then Rename, the duplicates, the
+    /// clipboard and Delete. Whether it applies is its eye and whether it
+    /// is inverted is the panel's Invert, so neither repeats here.
     pub(super) fn mask_group_context_menu(
         ui: &mut Ui,
         mask: &LocalMask,
@@ -11,6 +14,7 @@ impl Sidebar {
         mask_index: usize,
         requests: &mut MaskStripRequests,
     ) {
+        moduwu_design::menu_title(ui, &mask.name);
         if ui
             .add(MenuItem::new(tr("Rename…")).icon(bold::PENCIL_SIMPLE))
             .clicked()
@@ -22,35 +26,20 @@ impl Sidebar {
             );
             ui.close();
         }
-        ui.separator();
-        let mut enabled = mask.enabled;
-        if moduwu_design::menu_checkbox_item(ui, &mut enabled, tr("Enabled")).changed() {
-            requests.edits.push(MaskStripEdit::SetGroupEnabled {
-                mask_index,
-                enabled,
-            });
-        }
         if ui
             .add_enabled(
                 can_add_group,
-                MenuItem::new(tr("Duplicate")).icon(moduwu_design::Icon::Copy),
+                MenuItem::new(tr("Duplicate")).icon(bold::STACK_PLUS),
             )
             .clicked()
         {
             requests.duplicate_mask = Some((mask_index, false));
             ui.close();
         }
-        let mut invert = mask.invert;
-        if moduwu_design::menu_checkbox_item(ui, &mut invert, tr("Invert")).clicked() {
-            requests
-                .edits
-                .push(MaskStripEdit::ToggleGroupInvert(mask_index));
-            ui.close();
-        }
         if ui
             .add_enabled(
                 can_add_group,
-                MenuItem::new(tr("Duplicate & Invert")).icon(bold::SELECTION_INVERSE),
+                MenuItem::new(tr("Duplicate inverted")).icon(bold::SELECTION_INVERSE),
             )
             .clicked()
         {
@@ -59,7 +48,7 @@ impl Sidebar {
         }
         ui.separator();
         if ui
-            .add(MenuItem::new(tr("Copy Mask Group")).icon(moduwu_design::Icon::Copy))
+            .add(MenuItem::new(tr("Copy mask")).icon(moduwu_design::Icon::Copy))
             .clicked()
         {
             ui.ctx().data_mut(|data| {
@@ -71,16 +60,16 @@ impl Sidebar {
         if ui
             .add_enabled(
                 can_paste,
-                MenuItem::new(tr("Paste Mask Group")).icon(moduwu_design::Icon::Paste),
+                MenuItem::new(tr("Paste mask")).icon(moduwu_design::Icon::Paste),
             )
-            .on_disabled_hover_text(tr("Copy a mask group first"))
+            .on_disabled_hover_text(tr("Copy a mask first"))
             .clicked()
         {
             requests.paste_mask = Some(mask_index);
             ui.close();
         }
         ui.separator();
-        let delete_item = MenuItem::new(tr("Delete mask group"))
+        let delete_item = MenuItem::new(tr("Delete mask"))
             .icon(moduwu_design::Icon::Trash)
             .destructive();
         if ui.add(delete_item).clicked() {
@@ -93,6 +82,9 @@ impl Sidebar {
         }
     }
 
+    /// The component's menu, as the mask's: its name, then Rename, the
+    /// duplicates, the clipboard and Delete. Its eye and the panel's Invert
+    /// switch it on and invert it.
     pub(super) fn submask_context_menu(
         ui: &mut Ui,
         component: &MaskComponent,
@@ -105,6 +97,7 @@ impl Sidebar {
             can_delete,
             can_add_component,
         } = menu;
+        moduwu_design::menu_title(ui, &component.name);
         if ui
             .add(MenuItem::new(tr("Rename…")).icon(bold::PENCIL_SIMPLE))
             .clicked()
@@ -119,37 +112,20 @@ impl Sidebar {
             );
             ui.close();
         }
-        ui.separator();
-        let mut enabled = component.enabled;
-        if moduwu_design::menu_checkbox_item(ui, &mut enabled, tr("Enabled")).changed() {
-            requests.edits.push(MaskStripEdit::SetComponentEnabled {
-                mask_index,
-                component_index,
-                enabled,
-            });
-        }
         if ui
             .add_enabled(
                 can_add_component,
-                MenuItem::new(tr("Duplicate")).icon(moduwu_design::Icon::Copy),
+                MenuItem::new(tr("Duplicate")).icon(bold::STACK_PLUS),
             )
             .clicked()
         {
             requests.duplicate_component = Some((mask_index, component_index, false));
             ui.close();
         }
-        let mut invert = component.invert;
-        if moduwu_design::menu_checkbox_item(ui, &mut invert, tr("Invert")).clicked() {
-            requests.edits.push(MaskStripEdit::ToggleComponentInvert {
-                mask_index,
-                component_index,
-            });
-            ui.close();
-        }
         if ui
             .add_enabled(
                 can_add_component,
-                MenuItem::new(tr("Duplicate & Invert")).icon(bold::SELECTION_INVERSE),
+                MenuItem::new(tr("Duplicate inverted")).icon(bold::SELECTION_INVERSE),
             )
             .clicked()
         {
@@ -158,7 +134,7 @@ impl Sidebar {
         }
         ui.separator();
         if ui
-            .add(MenuItem::new(tr("Copy Component")).icon(moduwu_design::Icon::Copy))
+            .add(MenuItem::new(tr("Copy component")).icon(moduwu_design::Icon::Copy))
             .clicked()
         {
             ui.ctx().data_mut(|data| {
@@ -170,7 +146,7 @@ impl Sidebar {
         if ui
             .add_enabled(
                 can_paste,
-                MenuItem::new(tr("Paste Component")).icon(moduwu_design::Icon::Paste),
+                MenuItem::new(tr("Paste component")).icon(moduwu_design::Icon::Paste),
             )
             .on_disabled_hover_text(tr("Copy a component first"))
             .clicked()
@@ -265,7 +241,7 @@ impl Sidebar {
         };
 
         let title = match &dialog.target {
-            MaskRenameTarget::Group(_) => tr("Rename mask group"),
+            MaskRenameTarget::Group(_) => tr("Rename mask"),
             MaskRenameTarget::Component { .. } => tr("Rename component"),
         };
         let mut save = false;
@@ -335,9 +311,9 @@ impl Sidebar {
 
         let (title, message, confirm_label) = match &dialog.target {
             MaskDeleteTarget::Group(_) => (
-                tr("Delete mask group?"),
-                tr_fmt("Delete the mask group “{name}”?", &[("name", &dialog.name)]),
-                tr("Delete Group"),
+                tr("Delete mask?"),
+                tr_fmt("Delete the mask “{name}”?", &[("name", &dialog.name)]),
+                tr("Delete mask"),
             ),
             MaskDeleteTarget::Component { .. } => (
                 tr("Delete component?"),

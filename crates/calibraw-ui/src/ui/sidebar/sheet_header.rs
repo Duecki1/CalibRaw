@@ -79,14 +79,6 @@ impl Sidebar {
         .map_or((false, false), |slot| (slot.taken, slot.tapped))
     }
 
-    /// Whether the sheet offers its pinned header row to a section header
-    /// still to be drawn this frame. A tool panel that draws its own title,
-    /// such as a side sheet, offers none.
-    pub(super) fn sheet_header_offered(ctx: &egui::Context) -> bool {
-        ctx.data(|data| data.get_temp::<Slot>(slot_id()))
-            .is_some_and(|slot| !slot.taken)
-    }
-
     /// A section's header row, drawn by `add` given whether to show the
     /// title; `add` returns its result and whether the row was clicked
     /// outside its controls. Drawn in the sheet's pinned row while one is

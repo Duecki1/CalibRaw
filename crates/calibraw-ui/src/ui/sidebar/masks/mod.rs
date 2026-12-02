@@ -2,7 +2,7 @@ use super::*;
 use crate::app::MaskStripEdit;
 use crate::i18n::tr;
 
-/// What a strip card's thumbnail badge shows.
+/// What the badge on the card a drag carries shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CardBadge {
     /// A group card: how many sub-masks the group has.
@@ -35,9 +35,30 @@ fn combine_glyph(combine: MaskCombineMode) -> &'static str {
     }
 }
 
-/// Paint a badge at the bottom-right corner of a card's thumbnail. A
-/// combine badge is a white Venn glyph on the mode's colour, matching the
-/// buttons that create sub-masks.
+/// How a component `combine`s, as its glyph `size` points large at `center`
+/// in the mode's colour, the way every mask control shows it: component
+/// rows, strip cards and the buttons that add a component. Weaker while
+/// the component is not `enabled`.
+fn paint_combine_glyph(
+    painter: &egui::Painter,
+    visuals: &egui::Visuals,
+    center: egui::Pos2,
+    size: f32,
+    combine: MaskCombineMode,
+    enabled: bool,
+) {
+    let color = crate::ui::theme::mask_combine_color(combine, visuals.dark_mode);
+    let color = if enabled {
+        color
+    } else {
+        color.gamma_multiply(0.4)
+    };
+    moduwu_design::Glyph::from(combine_glyph(combine)).paint(painter, center, size, color);
+}
+
+/// Paint a badge at the bottom-right corner of the dragged card's
+/// thumbnail. A combine badge is a white Venn glyph on the mode's colour,
+/// matching the glyphs on the rows and strip cards.
 fn paint_card_badge(
     painter: &egui::Painter,
     visuals: &egui::Visuals,
