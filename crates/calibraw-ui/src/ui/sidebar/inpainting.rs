@@ -189,10 +189,7 @@ impl Sidebar {
             .collect::<Vec<_>>();
         if app.preview.gpu_pipeline.is_none() {
             ui.add_space(moduwu_design::SPACE_SM);
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
-                tr("Open a photo to use Remove, Clone or Heal."),
-            );
+            ui.weak(tr("Open a photo to use Remove, Clone or Heal."));
         }
         // The history shows once the tool has strokes; an empty one would
         // only explain itself.

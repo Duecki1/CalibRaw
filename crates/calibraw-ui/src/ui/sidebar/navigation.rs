@@ -812,8 +812,7 @@ impl Sidebar {
         // dropdown at the right edge.
         moduwu_design::flat_section(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(tr("Profile")).weak())
-                    .on_hover_text(tr("Camera profile"));
+                ui.label(tr("Profile")).on_hover_text(tr("Camera profile"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let width = (ui.available_width() * 0.62).clamp(1.0, PROFILE_COMBO_WIDTH);
                     ui.allocate_ui(

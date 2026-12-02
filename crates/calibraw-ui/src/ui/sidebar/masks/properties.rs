@@ -721,7 +721,7 @@ impl Sidebar {
         feather: f32,
         edits: &mut PropertyEdits,
     ) {
-        ui.label(tr("Click to add polygon points. Click-drag while adding a point to create a smooth Bézier point. Drag anchors or handles to edit the path; Alt/Option-drag an anchor to create symmetric handles."));
+        // How to draw the path is the photo's status chip.
         edits.grow(Self::mask_grow_edit(ui, grow));
         edits.feather(Self::mask_feather_edit(
             ui,
@@ -732,26 +732,37 @@ impl Sidebar {
         ));
         // The count below reflects this frame's edits.
         let mut point_count = point_count;
+        // Icon buttons named by their tooltips, as the object component's.
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .small_button(tr("Straighten"))
-                .on_hover_text(tr("Convert all path points to straight corners"))
-                .clicked()
+            let size = moduwu_design::toolbar_icon_size();
+            if moduwu_design::ghost_icon_button(
+                ui,
+                egui_phosphor::bold::LINE_SEGMENTS,
+                size,
+                tr("Convert all path points to straight corners"),
+            )
+            .clicked()
             {
                 edits.push(MaskPropertyAction::StraightenPath);
             }
-            if ui
-                .small_button(tr("Undo point"))
-                .on_hover_text(tr("Remove the last path point"))
-                .clicked()
+            if moduwu_design::ghost_icon_button(
+                ui,
+                moduwu_design::Icon::Undo,
+                size,
+                tr("Remove the last path point"),
+            )
+            .clicked()
             {
                 edits.push(MaskPropertyAction::RemoveLastPathPoint);
                 point_count = point_count.saturating_sub(1);
             }
-            if ui
-                .small_button(tr("Clear"))
-                .on_hover_text(tr("Clear path"))
-                .clicked()
+            if moduwu_design::ghost_icon_button(
+                ui,
+                moduwu_design::Icon::Close,
+                size,
+                tr("Clear path"),
+            )
+            .clicked()
                 && point_count > 0
             {
                 edits.push(MaskPropertyAction::ClearPath);

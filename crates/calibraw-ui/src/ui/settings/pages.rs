@@ -269,13 +269,20 @@ impl Settings {
             .fill(ui.visuals().panel_fill)
             .show(ui, |ui| {
                 ui.spacing_mut().scroll = moduwu_design::solid_scroll_style(ui);
+                // Centred in the page's width before the scrollbar gutter,
+                // which only a page taller than the view has: the column
+                // stays put when switching between short and long pages.
+                let page_width = ui.available_width();
                 egui::ScrollArea::vertical()
                     .scroll_source(scroll_source)
                     .id_salt(page_scroll_id(page, searching))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let width = ui.available_width().clamp(1.0, 640.0);
-                        ui.vertical_centered(|ui| {
+                        let room = ui.available_width();
+                        let width = room.clamp(1.0, 640.0);
+                        let left = ((page_width - width) * 0.5).min(room - width).max(0.0);
+                        ui.horizontal_top(|ui| {
+                            ui.add_space(left);
                             ui.allocate_ui_with_layout(
                                 egui::vec2(width, 0.0),
                                 egui::Layout::top_down(egui::Align::Min),

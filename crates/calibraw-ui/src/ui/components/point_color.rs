@@ -149,9 +149,6 @@ pub(crate) fn point_color(
         }
     }
     ui.add_space(moduwu_design::SPACE_XS);
-    if state.picker_active {
-        ui.weak(tr("Click a color in the image. Esc to cancel."));
-    }
     let Some(point) = colors.get_mut(state.selected) else {
         state.visualize_range = false;
         if !state.picker_active {
@@ -205,7 +202,6 @@ pub(crate) fn point_color(
             set_point_color_feather(point, feather);
         }
         moduwu_design::disclosure(ui, tr("Refine range"), tr("Refine range"), false, |ui| {
-            ui.weak(tr("Solid handles move where the selection reaches full strength; hollow handles move where it starts to fade."));
             let sample = point.sample_hsl;
             range_editor(ui, tr("Hue range"), &mut point.hue_range, sample, 0);
             range_editor(ui, tr("Saturation range"), &mut point.saturation_range, sample, 1);
@@ -422,7 +418,10 @@ fn range_editor(
     axis: usize,
 ) {
     ui.push_id(label, |ui| {
-        ui.label(label);
+        // The handles' help, on the static label so it cannot cover them.
+        ui.label(label).on_hover_text(tr(
+            "Solid handles move where the selection reaches full strength; hollow handles move where it starts to fade.",
+        ));
         let limit = if axis == 0 { 0.5 } else { 1.0 };
         let defaults = PointColor::default();
         let default = [

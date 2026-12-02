@@ -171,7 +171,7 @@ impl CalibRawApp {
     pub(in crate::app) fn show_manual_runtime_warning(&self, ui: &mut egui::Ui) {
         if self.manual_onnx_runtime() && self.ai.manual_runtime.is_none() {
             ui.colored_label(
-                egui::Color32::YELLOW,
+                ui.visuals().warn_fg_color,
                 tr("Manual runtime mode needs a trusted local ONNX Runtime library. Select one in Settings or switch to Automatic."),
             );
         }

@@ -18,7 +18,7 @@ impl Sidebar {
         painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
-            tr("DROP"),
+            tr("Drop"),
             FontId::proportional(9.0),
             red,
         );

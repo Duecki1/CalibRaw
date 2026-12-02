@@ -549,13 +549,6 @@ impl Sidebar {
                             }
                         });
                     });
-                    if *white_balance_picker_active {
-                        ui.label(
-                            egui::RichText::new(tr("Drag over a neutral area in the image"))
-                                .size(11.5)
-                                .color(ui.visuals().selection.bg_fill),
-                        );
-                    }
 
                     let (mut kelvin, mut tint) = (shown_kelvin, shown_tint);
                     let ranges = raw
@@ -630,7 +623,7 @@ impl Sidebar {
                             egui::RichText::new(tr(
                                 "Unavailable: this image has no usable white-balance metadata",
                             ))
-                            .size(11.5)
+                            .small()
                             .color(ui.visuals().weak_text_color()),
                         );
                     }
