@@ -195,6 +195,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     if let Some(rect) = list {
         Sidebar::show_mask_list_on_photo(&context, app, frame, rect, MaskListOnPhoto::BottomStrip);
     }
+    Sidebar::show_ai_update_on_photo(&context, app, frame, exposed);
 
     show_top_controls(&context, top, app, frame);
     show_sheet(
@@ -582,6 +583,7 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     if let Some(rect) = list {
         Sidebar::show_mask_list_on_photo(&context, app, frame, rect, MaskListOnPhoto::BottomStrip);
     }
+    Sidebar::show_ai_update_on_photo(&context, app, frame, exposed);
     if app.develop_ui.sidebar_open {
         egui::Area::new(egui::Id::new("landscape-overlay-tools"))
             .order(egui::Order::Middle)

@@ -230,6 +230,7 @@ mod kind_picker;
 pub(in crate::ui::sidebar) use kind_picker::picker_columns;
 mod list;
 pub(crate) use list::MaskListOnPhoto;
+pub(in crate::ui::sidebar) use list::{PhotoSurface, LIST_INSET};
 mod menus;
 mod properties;
 mod quick_controls;

@@ -546,6 +546,7 @@ impl eframe::App for CalibRawApp {
                 if let Some((rect, shown)) = list {
                     Sidebar::show_mask_list_on_photo(ui.ctx(), self, frame, rect, shown);
                 }
+                Sidebar::show_ai_update_on_photo(ui.ctx(), self, frame, canvas);
                 self.show_preview(ui, frame, None);
             }
             AppTab::Settings => Settings::show(ui, self),

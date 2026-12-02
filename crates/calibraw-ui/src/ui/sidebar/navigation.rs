@@ -466,7 +466,7 @@ impl Sidebar {
                         added = presence_added;
                     }
                     let added = Self::take_photo_pick(ui, app, layout, added);
-                    Self::show_global_effects(ui, app, frame, layout, added);
+                    Self::show_global_effects(ui, app, layout, added);
                 }
                 AdjustmentSection::ColorMixer => {
                     changed |= Self::show_color_mixer_card(ui, app, false);
@@ -561,7 +561,7 @@ impl Sidebar {
             }
             // The effect cards follow every adjustment card, whatever their order.
             let added = Self::take_photo_pick(ui, app, layout, added);
-            Self::show_global_effects(ui, app, frame, layout, added);
+            Self::show_global_effects(ui, app, layout, added);
         }
 
         // One picker at a time: one started this pass ends the other.
@@ -584,15 +584,14 @@ impl Sidebar {
         }
     }
 
-    /// The global effects: adds `added`, then shows the scene depth update card
-    /// while an effect needs depth, and the effect cards. A vertical layout
+    /// The global effects: adds `added`, then shows the effect cards. A
+    /// vertical layout
     /// shows only the selected effect's card, in the Effects section; a wide
     /// one draws them all below every other card, ending with an Add effect
     /// button ([`Self::show_effect_components`]).
     fn show_global_effects(
         ui: &mut Ui,
         app: &mut CalibRawApp,
-        frame: &eframe::Frame,
         layout: ScreenLayout,
         added: Option<MaskEffect>,
     ) {
@@ -600,9 +599,6 @@ impl Sidebar {
             if app.add_global_effect(effect, layout) {
                 mask_effects::reveal_effect_card(ui.ctx(), effect);
             }
-        }
-        if app.masks.stack.has_scene_depth_effect() {
-            Self::show_ai_update_card(ui, app, frame);
         }
         let changed = if layout == ScreenLayout::Vertical {
             Self::show_selected_effect_component(

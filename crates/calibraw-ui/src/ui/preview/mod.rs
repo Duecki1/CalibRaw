@@ -185,8 +185,29 @@ pub(crate) fn mask_list_rect(ctx: &egui::Context) -> Option<Rect> {
     ctx.data(|data| data.get_temp(mask_list_rect_id()))
 }
 
+fn ai_update_card_id() -> egui::Id {
+    egui::Id::new("develop-ai-update-card-rect")
+}
+
+/// Remembers where the AI update card shows over the photo, or that it
+/// does not; call it each frame the preview is laid out.
+pub(crate) fn remember_ai_update_card(ctx: &egui::Context, rect: Option<Rect>) {
+    ctx.data_mut(|data| {
+        if let Some(rect) = rect {
+            data.insert_temp(ai_update_card_id(), rect);
+        } else {
+            data.remove::<Rect>(ai_update_card_id());
+        }
+    });
+}
+
+/// The AI update card over the photo, as last placed.
+pub(crate) fn ai_update_card(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data(|data| data.get_temp(ai_update_card_id()))
+}
+
 pub(super) fn photo_control_contains(ctx: &egui::Context, point: Pos2) -> bool {
-    [photo_control(ctx), mask_list_rect(ctx)]
+    [photo_control(ctx), mask_list_rect(ctx), ai_update_card(ctx)]
         .into_iter()
         .flatten()
         .any(|rect| rect.contains(point))

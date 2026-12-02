@@ -227,6 +227,15 @@ impl Sidebar {
                 region.max.x = list.left().min(region.max.x).max(region.min.x);
             }
         }
+        // The AI update card takes the top of a narrow canvas, and the
+        // right of a wide one.
+        if let Some(card) = crate::ui::preview::ai_update_card(ctx) {
+            if card.width() > region.width() * 0.5 {
+                region.min.y = region.min.y.max(card.bottom()).min(region.max.y);
+            } else {
+                region.max.x = card.left().min(region.max.x).max(region.min.x);
+            }
+        }
         if let Some(control) = crate::ui::preview::photo_control(ctx) {
             if control.center().y < region.center().y {
                 region.min.y = region.min.y.max(control.bottom()).min(region.max.y);

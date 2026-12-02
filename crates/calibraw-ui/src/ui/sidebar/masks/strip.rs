@@ -42,8 +42,6 @@ impl Sidebar {
         layout: ScreenLayout,
         frame: &eframe::Frame,
     ) {
-        Self::show_ai_update_card(ui, app, frame);
-
         let sheet = crate::ui::layout::DevelopArrangement::current(app.caps(), ui.ctx())
             == crate::ui::layout::DevelopArrangement::Overlay;
         if app.masks.stack.masks.is_empty() {

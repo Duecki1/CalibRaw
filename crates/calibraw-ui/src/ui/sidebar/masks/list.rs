@@ -16,7 +16,7 @@ const TOUCH_LIST_WIDTH: f32 = 264.0;
 const TOUCH_MIN_LIST_WIDTH: f32 = 240.0;
 /// Space between the floating list or the side strip and the canvas edges,
 /// in points.
-const LIST_INSET: f32 = 12.0;
+pub(in crate::ui::sidebar) const LIST_INSET: f32 = 12.0;
 /// Space between the floating list's edge and its rows, in points.
 const LIST_MARGIN: i8 = 6;
 const PORTRAIT_INSET: f32 = 8.0;
@@ -62,6 +62,39 @@ const OVERLAY_TINTS: [(MaskOverlayTint, &str); 6] = [
     (MaskOverlayTint::White, "White"),
 ];
 
+/// The translucent surface the mask list and the AI update card float over
+/// the photo on, with a hairline edge and, where it floats free of the
+/// canvas edges, [`Self::SHADOW`].
+pub(in crate::ui::sidebar) struct PhotoSurface {
+    pub(in crate::ui::sidebar) fill: Color32,
+    pub(in crate::ui::sidebar) edge: Stroke,
+}
+
+impl PhotoSurface {
+    pub(in crate::ui::sidebar) const SHADOW: egui::epaint::Shadow = egui::epaint::Shadow {
+        offset: [0, 6],
+        blur: 20,
+        spread: 0,
+        color: Color32::from_black_alpha(70),
+    };
+
+    /// A `floating` surface, such as the expanded list, takes a stronger
+    /// edge than a strip.
+    pub(in crate::ui::sidebar) fn of(ui: &Ui, floating: bool) -> Self {
+        let visuals = ui.visuals();
+        Self {
+            fill: visuals.panel_fill.gamma_multiply(SURFACE_OPACITY),
+            edge: Stroke::new(
+                1.0,
+                visuals.panel_fill.lerp_to_gamma(
+                    visuals.strong_text_color(),
+                    if floating { 0.42 } else { 0.22 },
+                ),
+            ),
+        }
+    }
+}
+
 impl Sidebar {
     pub(crate) fn shows_mask_list(app: &CalibRawApp) -> bool {
         app.ui.sidebar_tab == SidebarTab::Masks
@@ -100,7 +133,7 @@ impl Sidebar {
 
     /// The floating list's width and the narrowest it gets before it
     /// collapses.
-    fn floating_mask_list_widths(ctx: &egui::Context) -> (f32, f32) {
+    pub(in crate::ui::sidebar) fn floating_mask_list_widths(ctx: &egui::Context) -> (f32, f32) {
         if moduwu_design::Metrics::of(ctx).touch_layout {
             (TOUCH_LIST_WIDTH, TOUCH_MIN_LIST_WIDTH)
         } else {
@@ -234,36 +267,17 @@ impl Sidebar {
             .show(ctx, |ui| {
                 ui.set_min_size(rect.size());
                 ui.set_max_size(rect.size());
-                // A translucent surface over the photo, with a hairline edge
-                // and, on desktop, a soft shadow. A painter fill keeps the
-                // scroll fade off it, as content cannot fade into a
-                // translucent colour.
-                let metrics = moduwu_design::Metrics::of(ui.ctx());
-                let radius = metrics.card_radius;
+                // A painter fill keeps the scroll fade off the surface, as
+                // content cannot fade into a translucent colour.
+                let surface = PhotoSurface::of(ui, !strip);
+                let radius = moduwu_design::Metrics::of(ui.ctx()).card_radius;
                 if shown != MaskListOnPhoto::BottomStrip {
-                    let shadow = egui::epaint::Shadow {
-                        offset: [0, 6],
-                        blur: 20,
-                        spread: 0,
-                        color: egui::Color32::from_black_alpha(70),
-                    };
-                    ui.painter().add(shadow.as_shape(rect, radius));
+                    ui.painter()
+                        .add(PhotoSurface::SHADOW.as_shape(rect, radius));
                 }
                 ui.set_clip_rect(rect);
-                let visuals = ui.visuals();
-                ui.painter().rect(
-                    rect,
-                    radius,
-                    visuals.panel_fill.gamma_multiply(SURFACE_OPACITY),
-                    Stroke::new(
-                        1.0,
-                        visuals.panel_fill.lerp_to_gamma(
-                            visuals.strong_text_color(),
-                            if strip { 0.22 } else { 0.42 },
-                        ),
-                    ),
-                    StrokeKind::Inside,
-                );
+                ui.painter()
+                    .rect(rect, radius, surface.fill, surface.edge, StrokeKind::Inside);
                 let margin = if strip {
                     STRIP_MARGIN
                 } else {
