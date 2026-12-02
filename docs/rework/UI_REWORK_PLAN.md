@@ -262,7 +262,12 @@ and the histogram as a short strip.
   scaling and the user's zoom when the sheet moves. Calculate the area that
   can receive photo gestures after system/keyboard insets, bars, sheet and
   overlays. Keep the existing 160 pt minimum photo height where space allows.
-  Use the curve fallback in section 6 when its free square cannot fit.
+  Use the curve fallback in section 6 when its free square cannot fit. Later change:
+  every tool's half stop reaches as high as Edit's three slider rows, and the photo reaches under a shaded
+  top bar, to leave tall photos more room. Each tab and section then rises
+  above that stop until its leading block shows whole (Grading's wheel), with
+  the photo staying where Edit's stop places it; Crop fits the whole photo
+  above the sheet instead of the width.
 - **Menus and choices.** Every menu Portrait opens is a full-width sheet over
   a scrim: the top bar's ⋯, a mask's or an effect's ⋯, New mask, Add component
   and Add effect. The sheet's title and close button stay fixed while its

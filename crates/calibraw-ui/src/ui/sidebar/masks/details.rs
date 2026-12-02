@@ -341,6 +341,7 @@ impl Sidebar {
                     };
                     match mask_section {
                         MaskSection::Properties => {
+                            crate::ui::sheet_reveal::count_sliders(ui);
                             let changes = Self::show_mask_property_cards(
                                 ui,
                                 mask,
@@ -351,6 +352,7 @@ impl Sidebar {
                                 can_add_group,
                                 &mut requests,
                             );
+                            crate::ui::sheet_reveal::end_count(ui, ui.min_rect().bottom());
                             geometry_changed |= changes.geometry;
                             adjustments_changed |= changes.adjustments;
                         }

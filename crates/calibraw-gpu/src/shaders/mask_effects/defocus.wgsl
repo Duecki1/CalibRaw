@@ -910,6 +910,17 @@ fn gather_defocus(
 
     let index = defocus_slot(gid.z);
     let params = mask_effect_params(index);
+    // A whole-image bin beyond the largest possible disc has zero scatter
+    // everywhere. Its fill is read only where the front slab has coverage.
+    // Clear old slabs after a radius edit; leave a full extra fade width at
+    // the boundary to allow for rounding in the depth-derived radius.
+    if !local && defocus_octave(defocus_largest_radius(params)) + 2.0 * DEFOCUS_BIN_SOFTNESS < f32(bin) {
+        let out_layer = gid.z * DEFOCUS_SLAB_LAYERS + DEFOCUS_BIN_SLAB_LAYERS * source_bin;
+        for (var k = 0u; k < DEFOCUS_BIN_SLAB_LAYERS; k = k + 1u) {
+            textureStore(defocus_slabs_out, vec2<i32>(gid.xy), out_layer + k, vec4<f32>(0.0));
+        }
+        return;
+    }
     let aperture = defocus_aperture(params);
     // Local bins share their slot's source layers (`build_defocus_sources`);
     // the map keeps a group per bin.

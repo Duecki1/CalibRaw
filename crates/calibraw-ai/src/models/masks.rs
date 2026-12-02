@@ -118,11 +118,14 @@ pub fn spawn_ai_mask(
         }
         job.ensure_not_cancelled()?;
         job.progress(AiMaskProgress::Inferencing);
-        infer_ai_mask(request)
+        infer_ai_mask(request, || job.ensure_not_cancelled())
     })
 }
 
-fn infer_ai_mask(request: AiMaskWorkerRequest) -> Result<AiMaskResult> {
+fn infer_ai_mask(
+    request: AiMaskWorkerRequest,
+    check_cancelled: impl Fn() -> Result<()>,
+) -> Result<AiMaskResult> {
     let AiMaskWorkerRequest {
         model,
         subject_quality,
@@ -166,6 +169,7 @@ fn infer_ai_mask(request: AiMaskWorkerRequest) -> Result<AiMaskResult> {
                 &geometry,
                 &image,
                 focal_length_35mm,
+                check_cancelled,
             )?)
         }
         AiMaskModel::Sky => {

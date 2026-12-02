@@ -33,10 +33,10 @@ use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::RenderTier;
 
-/// The smallest source edge (the fitted proxy, or the zoomed crop's raw) that
-/// gets a reduced graph; half of it must still reach the smallest proxy
-/// (`MIN_PROXY_EDGE`).
-const MIN_SOURCE_EDGE: u32 = 1280;
+/// Minimum long edge of a temporary drag image. The M11's fitted proxy can
+/// itself be only 640 pixels long and still take seconds with Lens Blur.
+const MIN_DRAG_EDGE_MOBILE: u32 = 320;
+const MIN_DRAG_EDGE_DESKTOP: u32 = 640;
 
 /// A median fitted batch time above this makes the reduced preview follow
 /// drags. At about 22 frames a second a drag starts to feel behind.
@@ -91,8 +91,14 @@ fn interactive_mode(fallback_enabled: bool) -> InteractiveMode {
 
 /// The edge of the reduced graph for a source of `source_edge`, or `None`
 /// where the source is small enough already.
-fn interactive_edge(source_edge: u32) -> Option<u32> {
-    (source_edge >= MIN_SOURCE_EDGE).then_some(source_edge / 2)
+fn interactive_edge(source_edge: u32, constrained_memory: bool) -> Option<u32> {
+    let edge = source_edge / 2;
+    let minimum = if constrained_memory {
+        MIN_DRAG_EDGE_MOBILE
+    } else {
+        MIN_DRAG_EDGE_DESKTOP
+    };
+    (edge >= minimum).then_some(edge)
 }
 
 /// The reduced whole-photo graph renders half the fitted edge, so its mask
@@ -617,7 +623,10 @@ impl CalibRawApp {
             self.develop.preview_raw.as_ref()?
         };
         Some(Reduction {
-            edge: interactive_edge(source.width.max(source.height))?,
+            edge: interactive_edge(
+                source.width.max(source.height),
+                self.caps().constrained_memory(),
+            )?,
             source: Arc::clone(source),
         })
     }

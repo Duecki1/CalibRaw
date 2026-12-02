@@ -125,5 +125,6 @@ pub(crate) fn depth_range_slider(ui: &mut Ui, range: &mut DepthRangeSettings) ->
     let before = *range;
     ui.label(tr("Depth range"));
     range_track(ui, range);
+    crate::ui::sheet_reveal::slider_shown(ui, ui.min_rect().bottom());
     *range != before
 }

@@ -157,6 +157,9 @@ fn hsl_mixer(
             .gradient(SliderGradient::Luminance(accent))
             .show(ui);
     });
+    // The colours and the chosen one's sliders show whole at the Portrait
+    // sheet's half stop.
+    crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
 
     changed
 }

@@ -85,47 +85,13 @@ pub(super) fn scene_depth(
     geometry_model: &SceneGeometryModel,
     image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
     focal_length_35mm: Option<f32>,
+    check_cancelled: impl Fn() -> Result<()>,
 ) -> Result<SceneDepth> {
     let (width, height) = image.dimensions();
-    anyhow::ensure!(width > 0 && height > 0, "empty depth-mask input");
-    let (input_width, input_height) = input_size(width, height);
-    let resized = image::imageops::resize(image, input_width, input_height, FilterType::Lanczos3);
-
-    let pixels = normalized_rgb_input(&resized)?;
-    let input = Tensor::from_array((
-        [1usize, 3, input_height as usize, input_width as usize],
-        pixels,
-    ))
-    .context("create depth input tensor")?;
-    let started = std::time::Instant::now();
-    let (shape, raw) = with_model_session(
-        AiModel::Depth,
-        model_path,
-        session_options(),
-        mask_model_retention(true),
-        |session| {
-            session.run_with_fallback("depth ONNX inference", |ort_session, _| {
-                let outputs = ort_session
-                    .run(ort::inputs!["pixel_values" => &input])
-                    .context("run depth inference")?;
-                let output = outputs
-                    .get("predicted_depth")
-                    .context("depth model returned no depth output")?;
-                let (shape, values) = output
-                    .try_extract_tensor::<f32>()
-                    .context("read depth tensor")?;
-                Ok((shape.as_ref().to_vec(), values.to_vec()))
-            })
-        },
-    )?;
-    let (output_width, output_height) = validate_output(&shape, &raw, input_width, input_height)?;
-    calibraw_core::diagnostics::record(format!(
-        "AI {}: {width}x{height} source, {output_width}x{output_height} depth in {:.3}s",
-        MODEL.name,
-        started.elapsed().as_secs_f64()
-    ));
-    let disparity = normalized_disparity(&raw, output_width, output_height)?;
+    let disparity = infer_disparity(model_path, image)?;
+    check_cancelled()?;
     let geometry = scene_geometry::scene_geometry(geometry_model, image)?;
+    check_cancelled()?;
     let focal_tan = match focal_length_35mm.filter(|focal| focal.is_finite() && *focal > 0.0) {
         Some(focal) => {
             FULL_FRAME_HALF_DIAGONAL * width.min(height) as f32
@@ -142,6 +108,56 @@ pub(super) fn scene_depth(
         camera,
     )
     .context("the depth result has no valid camera")
+}
+
+/// Owns Distill's resized image, tensor and session until its encoded
+/// disparity is ready. MoGe starts after these allocations are released.
+fn infer_disparity(
+    model_path: &Path,
+    image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
+) -> Result<DisparityMap> {
+    let (width, height) = image.dimensions();
+    anyhow::ensure!(width > 0 && height > 0, "empty depth-mask input");
+    let (input_width, input_height) = input_size(width, height);
+    let resized = image::imageops::resize(image, input_width, input_height, FilterType::Lanczos3);
+
+    let pixels = normalized_rgb_input(&resized)?;
+    drop(resized);
+    let input = Tensor::from_array((
+        [1usize, 3, input_height as usize, input_width as usize],
+        pixels,
+    ))
+    .context("create depth input tensor")?;
+    let started = std::time::Instant::now();
+    let disparity = with_model_session(
+        AiModel::Depth,
+        model_path,
+        session_options(),
+        mask_model_retention(true),
+        |session| {
+            session.run_with_fallback("depth ONNX inference", |ort_session, _| {
+                let outputs = ort_session
+                    .run(ort::inputs!["pixel_values" => &input])
+                    .context("run depth inference")?;
+                let output = outputs
+                    .get("predicted_depth")
+                    .context("depth model returned no depth output")?;
+                let (shape, values) = output
+                    .try_extract_tensor::<f32>()
+                    .context("read depth tensor")?;
+                // Invalid predictions are model errors; only an inference or
+                // tensor access failure should retry on another provider.
+                Ok(validate_output(shape, values, input_width, input_height)
+                    .and_then(|(width, height)| normalized_disparity(values, width, height)))
+            })
+        },
+    )??;
+    calibraw_core::diagnostics::record(format!(
+        "AI {}: {width}x{height} source, {input_width}x{input_height} depth in {:.3}s",
+        MODEL.name,
+        started.elapsed().as_secs_f64()
+    ));
+    Ok(disparity)
 }
 
 /// The output's width and height, which are the input's.

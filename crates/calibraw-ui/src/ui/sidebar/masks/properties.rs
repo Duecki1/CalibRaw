@@ -240,6 +240,7 @@ impl Sidebar {
         let mut remove = false;
         let room = Self::effect_list_has_room(components);
         let mut style = mask_effects::StyleChoice::of(&components[index], components);
+        crate::ui::sheet_reveal::count_sliders(ui);
         let changed = ui
             .push_id((list, effect), |ui| {
                 Self::show_effect_component_settings(
@@ -254,6 +255,7 @@ impl Sidebar {
                 )
             })
             .inner;
+        crate::ui::sheet_reveal::end_count(ui, ui.min_rect().bottom());
         if remove {
             components.remove(index);
             *selection = None;

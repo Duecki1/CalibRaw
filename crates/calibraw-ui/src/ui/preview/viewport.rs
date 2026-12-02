@@ -388,7 +388,15 @@ impl Preview {
         } else {
             canvas_rect
         };
-        let base_size = if unobscured.is_some() && canvas_rect.height() > canvas_rect.width() {
+        let portrait = unobscured.is_some() && canvas_rect.height() > canvas_rect.width();
+        let base_size = if portrait && input.sidebar_tab == SidebarTab::Crop {
+            // Portrait's Crop fits the whole photo above the tool sheet, its
+            // handles clear of the edges, so every edge can be dragged.
+            fitted_image_size(
+                outer_rect.shrink(CROP_HANDLE_CLEARANCE).size(),
+                image_aspect,
+            )
+        } else if portrait {
             // Portrait has a width-fitted image, independent of the tool sheet.
             egui::vec2(
                 fit_rect.width(),
@@ -896,9 +904,13 @@ impl Preview {
             Self::paint_crop_overlay(ui, app, layout);
         }
 
+        // Labels stay out from under a see-through bar the photo reaches.
+        let labelled = super::exposed_canvas(ui.ctx()).map_or(viewport.outer_rect, |clear| {
+            viewport.outer_rect.intersect(clear)
+        });
         paint_preview_labels(
             &ui.painter_at(viewport.canvas_rect),
-            viewport.outer_rect,
+            labelled,
             app.preview.original_visible(),
             app.current_rendered_format(),
         );

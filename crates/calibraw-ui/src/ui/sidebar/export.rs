@@ -63,6 +63,9 @@ pub(crate) fn export_settings_controls(
 ) -> ExportControlsChange {
     let previous_color_space = settings.color_space;
     let format_changed = export_format_card(ui, format, settings);
+    // The file's format and quality show whole at the Portrait sheet's half
+    // stop.
+    crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
     export_size_card(ui, settings);
     export_color_space_card(ui, *format, settings);
     let color_space =

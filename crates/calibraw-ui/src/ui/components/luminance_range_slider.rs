@@ -139,5 +139,6 @@ pub(crate) fn luminance_range_slider(ui: &mut Ui, range: &mut LuminanceRange) ->
         }
         painter.add(egui::Shape::mesh(mesh));
     });
+    crate::ui::sheet_reveal::slider_shown(ui, ui.min_rect().bottom());
     *range != before
 }

@@ -108,7 +108,9 @@ where
 
     /// Renders the full labelled row and returns whether the value changed.
     pub(crate) fn show(self, ui: &mut Ui) -> bool {
-        self.slider.show(ui)
+        let changed = self.slider.show(ui);
+        crate::ui::sheet_reveal::slider_shown(ui, ui.min_rect().bottom());
+        changed
     }
 
     /// Renders only the track at `width`.

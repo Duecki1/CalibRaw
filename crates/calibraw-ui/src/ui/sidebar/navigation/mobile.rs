@@ -23,6 +23,16 @@ impl Sidebar {
         }
     }
 
+    /// The height of the context tabs the open tool's bars lack beside
+    /// Edit's.
+    pub(crate) fn portrait_missing_tabs_height(app: &CalibRawApp) -> f32 {
+        if Self::shows_context_tabs(app) {
+            0.0
+        } else {
+            moduwu_design::RAIL_CHIP_ROW_HEIGHT
+        }
+    }
+
     /// Height of the tool bar: a labelled tool, unless the saved preference
     /// hides labels, and its padding. The context tabs above it are a row of
     /// sideways chips ([`moduwu_design::RAIL_CHIP_ROW_HEIGHT`]).

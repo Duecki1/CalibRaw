@@ -35,7 +35,10 @@ pub(crate) enum PreviewViewportAction {
 
 impl CalibRawApp {
     /// Show the preview and run the tool that owns the canvas. `unobscured`
-    /// is the part of the canvas not covered by overlay panels. While Compare
+    /// is the part of the canvas not covered by overlay panels. The photo is
+    /// placed in `photo`, `unobscured` where it is `None`, which may reach
+    /// under a see-through bar or an overlay panel, while labels and the
+    /// histogram stay inside `unobscured`. While Compare
     /// shows Side by side, the canvas holds two views and the edit's is the
     /// preview.
     pub(crate) fn show_preview(
@@ -43,19 +46,21 @@ impl CalibRawApp {
         ui: &mut egui::Ui,
         frame: &eframe::Frame,
         unobscured: Option<egui::Rect>,
+        photo: Option<egui::Rect>,
     ) {
         let exposed = unobscured.unwrap_or_else(|| ui.available_rect_before_wrap());
         crate::ui::preview::remember_exposed_canvas(ui.ctx(), exposed);
         crate::ui::sidebar::Sidebar::show_histogram_overlay(ui.ctx(), self, exposed);
+        let photo = photo.or(unobscured);
         let compare = self
             .compare_canvas()
             .filter(|_| self.preview_base_pipeline().is_some());
         let Some(compare) = compare else {
-            self.show_preview_canvas(ui, frame, unobscured, None, None);
+            self.show_preview_canvas(ui, frame, photo, None, None);
             return;
         };
         if compare.layout != CompareLayout::SideBySide {
-            self.show_preview_canvas(ui, frame, unobscured, Some(compare), None);
+            self.show_preview_canvas(ui, frame, photo, Some(compare), None);
             return;
         }
 

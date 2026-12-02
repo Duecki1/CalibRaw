@@ -286,12 +286,17 @@ impl Sidebar {
                 Self::show_pinned_add_effect(ui, app, layout);
             }
 
+            // What the pinned row keeps below the scrolling controls.
+            let below = ui.max_rect().bottom() - ui.available_rect_before_wrap().bottom();
             let scroll_output = egui::ScrollArea::vertical()
                 .id_salt("develop-sidebar-content")
                 .animated(!single_open_cards::settling(ui.ctx()))
                 .scroll_source(sidebar_scroll_source)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    if layout == ScreenLayout::Vertical {
+                        crate::ui::sheet_reveal::begin(ui, below);
+                    }
                     // Panels lay out like the design mock: no vertical item
                     // spacing, each control leaving its own space.
                     ui.spacing_mut().item_spacing.y = 0.0;

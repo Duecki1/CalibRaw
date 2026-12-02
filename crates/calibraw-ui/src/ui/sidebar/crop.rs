@@ -97,6 +97,9 @@ impl Sidebar {
         .step(0.1)
         .suffix("°")
         .show(ui);
+        // The aspect ratio and Straighten show whole at the Portrait sheet's
+        // half stop.
+        crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
         ui.add_space(padding * 0.5);
         moduwu_design::section_divider(ui);
 

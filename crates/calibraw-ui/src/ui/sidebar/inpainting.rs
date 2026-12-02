@@ -164,6 +164,8 @@ impl Sidebar {
             }
             ui.add_space(padding * 0.5);
         });
+        // The brush shows whole at the Portrait sheet's half stop.
+        crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
 
         if app.inpaint.tool.retouch().is_some() {
             Self::show_inpaint_source_card(ui, app);

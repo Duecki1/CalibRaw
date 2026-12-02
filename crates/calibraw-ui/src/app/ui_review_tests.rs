@@ -216,7 +216,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 41] = [
+const CASES: [Case; 42] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -336,6 +336,10 @@ const CASES: [Case; 41] = [
     Case {
         document: Document::VerticalEdited,
         ..case("masks-vertical", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::VerticalEdited,
+        ..case("crop-vertical", AppTab::Develop, SidebarTab::Crop)
     },
     Case {
         document: Document::LandscapeEdited,
