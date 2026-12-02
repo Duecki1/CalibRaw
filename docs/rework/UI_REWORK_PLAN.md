@@ -451,8 +451,8 @@ rename/delete dialogs, both clipboards, undo and existing availability limits.
 **Portrait.** Float the horizontal mask strip at the bottom of the exposed
 photo, with New first. Strip cards are thumbnails only; a card's name is
 its tooltip and accessible label. The selected mask opens in place in the
-strip: its card, a smaller card per component (coverage thumbnail, led by its
-combine glyph from the second on) and labelled Add, Subtract and Intersect
+strip: its card, a smaller card per component (coverage thumbnail in the photo's shape,
+with its combine glyph on the top-left corner from the second on) and labelled Add, Subtract and Intersect
 tiles share one surface tinted like a selected row, so the components stay
 in reach on every tab. A tap on a component selects it and
 keeps the tab; a tap on the selected one opens the Mask tab. The Mask tab

@@ -2,6 +2,7 @@ use super::list::{
     component_group, component_row, mask_preview, mask_row, sheet_component_row, ComponentGlyphs,
     MaskListMetrics, MaskListStyle, SELECTED_ROW_TINT,
 };
+use super::thumbnails::thumbnail_size;
 use super::*;
 use crate::app::{MaskStripActions, MaskStripCommand};
 
@@ -57,7 +58,7 @@ impl Sidebar {
         if app.masks.stack.masks.is_empty() {
             // The photo strip can be obscured by the keyboard or a short window.
             if sheet && crate::ui::preview::mask_list_rect(ui.ctx()).is_none() {
-                if let Some(kind) = kind_picker::new_mask(ui, false, true) {
+                if let Some(kind) = kind_picker::new_mask(ui, None, true) {
                     Self::apply_mask_list_actions(
                         ui,
                         app,
@@ -111,7 +112,7 @@ impl Sidebar {
                 egui::vec2(moduwu_design::SPACE_XS, moduwu_design::SPACE_XXS);
             app.masks.stack.ensure_selection();
             Self::refresh_mask_thumbnails(ui, app);
-            // The preview takes its height from the list's width before a
+            // The preview takes its size from the list's width before a
             // scroll bar narrows it, so the list's height does not depend on
             // whether it scrolls.
             let input = MaskStripInput::of(app);
@@ -119,7 +120,7 @@ impl Sidebar {
                 width.max(1) as f32 / height.max(1) as f32
             });
             let input = MaskStripInput {
-                preview_height: super::list::preview_height(ui.available_width(), aspect),
+                preview_size: super::list::preview_size(ui.available_width(), aspect),
                 ..input
             };
             let (actions, shown, open_settings) = Self::show_mask_strip_contents(ui, &input, style);
@@ -288,7 +289,8 @@ impl Sidebar {
     ) -> Option<egui::Rect> {
         let mut preview = None;
         if style == MaskListStyle::Strip {
-            requests.new_mask = kind_picker::new_mask(ui, true, input.can_add_group());
+            requests.new_mask =
+                kind_picker::new_mask(ui, Some(input.strip_tiles), input.can_add_group());
         }
         let dragged_group = drag.dragged_group();
         for index in (0..input.masks.len()).rev() {
@@ -311,7 +313,7 @@ impl Sidebar {
                         );
                         return;
                     }
-                    open_mask_frame(ui, |ui| {
+                    open_mask_frame(ui, input.strip_tiles.card_height, |ui| {
                         Self::show_mask_group_card(
                             ui, input, index, style, false, pointer, drag, requests,
                         );
@@ -327,7 +329,7 @@ impl Sidebar {
                         requests.add_component = kind_picker::add_component_buttons(
                             ui,
                             input.masks[index].components.len() < MAX_MASK_COMPONENTS,
-                            kind_picker::AddComponentStyle::Tiles,
+                            kind_picker::AddComponentStyle::Tiles(input.strip_tiles),
                         );
                     });
                     return;
@@ -438,7 +440,7 @@ impl Sidebar {
                     ui,
                     &mask.name,
                     mask.enabled,
-                    input.preview_height,
+                    input.preview_size,
                     paint_thumbnail,
                     menu,
                 )
@@ -448,7 +450,10 @@ impl Sidebar {
                     &mask.name,
                     selected,
                     mask.enabled,
-                    MaskListMetrics::of(ui.ctx()).mask_row,
+                    thumbnail_size(
+                        input.photo,
+                        MaskListMetrics::of(ui.ctx()).closed_thumbnail_area,
+                    ),
                     paint_thumbnail,
                     menu,
                 )
@@ -642,6 +647,7 @@ impl Sidebar {
                 Self::component_thumbnail_card(
                     ui,
                     &component.name,
+                    input.photo,
                     (component_index > 0).then_some(component.combine),
                     selected,
                     component.enabled,
@@ -654,7 +660,7 @@ impl Sidebar {
                             component.enabled,
                             input.tint,
                             Self::COVER_RADIUS,
-                        )
+                        );
                     },
                 ),
                 false,
@@ -732,8 +738,11 @@ struct MaskStripInput<'a> {
     component_textures: &'a [egui::TextureHandle],
     /// The colour thumbnails show coverage in: the whole-mask overlay colour.
     tint: egui::Color32,
-    /// Height of the open mask's preview in the list, in points.
-    preview_height: f32,
+    /// Size of the open mask's preview in the list, in points.
+    preview_size: egui::Vec2,
+    /// The Portrait strip's card height and tile size, in the photo's
+    /// ratio.
+    strip_tiles: kind_picker::StripTiles,
 }
 
 impl<'a> MaskStripInput<'a> {
@@ -742,12 +751,7 @@ impl<'a> MaskStripInput<'a> {
             masks: &app.masks.stack.masks,
             selected_mask: app.masks.stack.selected_mask,
             selected_component: app.masks.stack.selected_component,
-            photo: app.preview_base_pipeline().map(|preview| {
-                (
-                    preview.texture(),
-                    [preview.gpu().width, preview.gpu().height],
-                )
-            }),
+            photo: Sidebar::mask_photo(app),
             group_textures: &app.masks.thumbnail_group_textures,
             component_textures: &app.masks.thumbnail_component_textures,
             tint: app
@@ -755,7 +759,8 @@ impl<'a> MaskStripInput<'a> {
                 .mask_overlay_tint
                 .color()
                 .unwrap_or(crate::ui::theme::MASK_ADD),
-            preview_height: 0.0,
+            preview_size: egui::Vec2::ZERO,
+            strip_tiles: Sidebar::strip_tiles(Sidebar::mask_photo(app)),
         }
     }
 
@@ -998,12 +1003,12 @@ fn paint_drop_highlight(ui: &Ui, rect: egui::Rect) {
 /// Lays out the selected mask's card, its component cards and Add on one
 /// surface in the Portrait strip, tinted like a selected row, so the
 /// components read as that mask's parts.
-fn open_mask_frame(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
+fn open_mask_frame(ui: &mut Ui, card_height: f32, add_contents: impl FnOnce(&mut Ui)) {
     const MARGIN: i8 = 3;
     let radius = moduwu_design::Metrics::of(ui.ctx()).card_radius * 0.75;
     // The strip centres a child across it only when it knows the child's
     // height first, so the surface claims it up front.
-    let height = Sidebar::STRIP_CARD_HEIGHT + 2.0 * f32::from(MARGIN);
+    let height = card_height + 2.0 * f32::from(MARGIN);
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), height),
         egui::Layout::top_down(egui::Align::Min),

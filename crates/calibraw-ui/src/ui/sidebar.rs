@@ -90,9 +90,6 @@ impl Sidebar {
     /// Long edge of the selected mask's coverage thumbnail, which its card
     /// shows as a preview across the mask list's width (about 250 points).
     const SELECTED_MASK_THUMBNAIL_EDGE: u32 = 512;
-    /// The Portrait strip: its cards ([`Self::STRIP_CARD_HEIGHT`]), the open
-    /// mask's surface around them, and the strip's own margin.
-    pub(crate) const PORTRAIT_MASK_STRIP_HEIGHT: f32 = 64.0;
 }
 
 mod ai_update;

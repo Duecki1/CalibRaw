@@ -1,15 +1,23 @@
 use super::*;
 
-/// A Portrait strip card's thumbnail size.
-const STRIP_THUMBNAIL: egui::Vec2 = egui::vec2(60.0, 40.0);
-/// A component card's width and thumbnail size in the Portrait strip,
-/// smaller than its mask's so they read as its parts.
-const COMPONENT_CARD_WIDTH: f32 = 56.0;
-const COMPONENT_THUMBNAIL: egui::Vec2 = egui::vec2(44.0, 30.0);
-/// Width of the combine glyph that leads a later component's card in the
-/// Portrait strip, and the glyph's size.
-const COMBINE_OPERATOR_WIDTH: f32 = 18.0;
-const COMBINE_OPERATOR_GLYPH: f32 = 14.0;
+/// Areas, in square points, of a mask's thumbnail in the Portrait strip,
+/// a component's there (smaller, so they read as its parts) and a mask's in
+/// the collapsed desktop list. Each takes the photo's ratio at that area
+/// ([`thumbnail_size`]): 60×40 for a 3:2 photo, 40×60 for 2:3.
+const STRIP_THUMBNAIL_AREA: f32 = 60.0 * 40.0;
+const COMPONENT_THUMBNAIL_AREA: f32 = 44.0 * 30.0;
+const COLLAPSED_THUMBNAIL_AREA: f32 = 42.0 * 30.0;
+/// Width of the Portrait strip's Add, Subtract and Intersect tiles: narrow,
+/// their glyph with a little room, so the strip's width goes to the cards.
+/// Their height follows the component thumbnails.
+const STRIP_TILE_WIDTH: f32 = 28.0;
+/// The Portrait strip's height beyond its cards: the open mask's surface
+/// around them and the strip's own margin.
+const STRIP_CHROME: f32 = 14.0;
+/// The glyph on a component thumbnail's top-left corner that shows how it
+/// combines: its size, and how far its centre sits inside the corner.
+const COMBINE_CORNER_GLYPH: f32 = 13.0;
+const COMBINE_CORNER_INSET: f32 = 1.0;
 /// A 2 point gap, then a 3 point ring, around a selected strip thumbnail.
 const SELECTION_RING_OFFSET: f32 = 5.0;
 const SELECTION_RING_WIDTH: f32 = 3.0;
@@ -17,10 +25,44 @@ const SELECTION_RING_WIDTH: f32 = 3.0;
 impl Sidebar {
     /// Corner radius of a coverage thumbnail ([`Self::paint_mask_cover_thumbnail`]).
     pub(super) const COVER_RADIUS: f32 = 6.0;
-    /// Height of a Portrait strip card: its thumbnail with room for the
-    /// selection ring around it. Cards show no name; it is their tooltip
-    /// and accessible label.
-    pub(super) const STRIP_CARD_HEIGHT: f32 = STRIP_THUMBNAIL.y + 2.0 * SELECTION_RING_OFFSET;
+    /// Height of a Portrait strip card for `photo`: a mask's thumbnail in
+    /// the photo's ratio with room for the selection ring around it, so the
+    /// strip is taller for a taller photo. Cards show no name; it is their
+    /// tooltip and accessible label.
+    pub(super) fn strip_card_height(photo: Option<(egui::TextureId, [u32; 2])>) -> f32 {
+        thumbnail_size(photo, STRIP_THUMBNAIL_AREA).y + 2.0 * SELECTION_RING_OFFSET
+    }
+
+    /// The Portrait strip's tiles for `photo`, centred on the cards: New
+    /// mask a square as tall as a mask's thumbnail, the combine buttons as
+    /// tall as a component's and [`STRIP_TILE_WIDTH`] wide.
+    pub(super) fn strip_tiles(
+        photo: Option<(egui::TextureId, [u32; 2])>,
+    ) -> super::kind_picker::StripTiles {
+        let height = |area| thumbnail_size(photo, area).y;
+        super::kind_picker::StripTiles {
+            new_mask: egui::Vec2::splat(height(STRIP_THUMBNAIL_AREA)),
+            combine: egui::vec2(STRIP_TILE_WIDTH, height(COMPONENT_THUMBNAIL_AREA)),
+            card_height: Self::strip_card_height(photo),
+        }
+    }
+
+    /// Height of the Portrait strip over the photo: its cards, the open
+    /// mask's surface around them and its margin. It is taller for a
+    /// taller photo.
+    pub(crate) fn portrait_mask_strip_height(app: &CalibRawApp) -> f32 {
+        Self::strip_card_height(Self::mask_photo(app)) + STRIP_CHROME
+    }
+
+    /// The photo the mask thumbnails show, and its size in pixels.
+    pub(super) fn mask_photo(app: &CalibRawApp) -> Option<(egui::TextureId, [u32; 2])> {
+        app.preview_base_pipeline().map(|preview| {
+            (
+                preview.texture(),
+                [preview.gpu().width, preview.gpu().height],
+            )
+        })
+    }
 
     pub(super) fn refresh_mask_thumbnails(ui: &mut Ui, app: &mut CalibRawApp) {
         let selected_mask = app.masks.stack.selected_mask;
@@ -199,8 +241,9 @@ impl Sidebar {
         textures.truncate(desired_len);
     }
 
-    /// A mask in the Portrait strip: its coverage thumbnail, ringed in the
-    /// selection colour while `selected`. Its name is the tooltip.
+    /// A mask in the Portrait strip: its coverage thumbnail in the photo's
+    /// ratio, ringed in the selection colour while `selected`. The
+    /// card is as wide as its thumbnail. Its name is the tooltip.
     pub(super) fn mask_thumbnail_card(
         ui: &mut Ui,
         photo: Option<(egui::TextureId, [u32; 2])>,
@@ -210,7 +253,11 @@ impl Sidebar {
         enabled: bool,
         tint: egui::Color32,
     ) -> egui::Response {
-        let size = egui::vec2(super::list::THUMBNAIL_TARGET, Self::STRIP_CARD_HEIGHT);
+        let thumbnail = thumbnail_size(photo, STRIP_THUMBNAIL_AREA);
+        let size = egui::vec2(
+            thumbnail.x + 2.0 * SELECTION_RING_OFFSET,
+            Self::strip_card_height(photo),
+        );
         let (rect, response) = ui.allocate_exact_size(size, super::list::mask_selection_sense(ui));
         response.widget_info(|| {
             egui::WidgetInfo::selected(
@@ -221,9 +268,10 @@ impl Sidebar {
             )
         });
         if ui.is_rect_visible(rect) {
-            let image = Self::paint_mask_cover_thumbnail(
+            let image = egui::Rect::from_center_size(rect.center(), thumbnail);
+            Self::paint_mask_cover_thumbnail(
                 ui.painter(),
-                egui::Rect::from_center_size(rect.center(), STRIP_THUMBNAIL),
+                image,
                 photo,
                 texture,
                 enabled,
@@ -238,26 +286,26 @@ impl Sidebar {
     }
 
     /// A component of the open mask in the Portrait strip: its coverage
-    /// thumbnail, which `thumbnail` paints and returns the extent of, ringed
-    /// in the selection colour while `selected`. A component after the
-    /// first leads with how it `combine`s, between it and the card before,
-    /// so the open mask reads as an expression and nothing covers the
-    /// thumbnail. Its name is the tooltip; `thumbnail` dims it while the
-    /// component is off. Its menu is in the Mask tab.
+    /// thumbnail, which `thumbnail` paints, ringed in the selection colour
+    /// while `selected`. The card is as wide as the thumbnail, which takes
+    /// `photo`'s ratio, as the mask's does. A component after the first shows how
+    /// it `combine`s on the thumbnail's top-left corner.
+    /// Its name is the tooltip; `thumbnail` dims it while the component is
+    /// off. Its menu is in the Mask tab.
     pub(super) fn component_thumbnail_card(
         ui: &mut Ui,
         label: &str,
+        photo: Option<(egui::TextureId, [u32; 2])>,
         combine: Option<MaskCombineMode>,
         selected: bool,
         enabled: bool,
-        thumbnail: impl FnOnce(&egui::Painter, egui::Rect) -> egui::Rect,
+        thumbnail: impl FnOnce(&egui::Painter, egui::Rect),
     ) -> egui::Response {
-        let operator = if combine.is_some() {
-            COMBINE_OPERATOR_WIDTH
-        } else {
-            0.0
-        };
-        let size = egui::vec2(COMPONENT_CARD_WIDTH + operator, Self::STRIP_CARD_HEIGHT);
+        let image_size = thumbnail_size(photo, COMPONENT_THUMBNAIL_AREA);
+        let size = egui::vec2(
+            image_size.x + 2.0 * SELECTION_RING_OFFSET,
+            Self::strip_card_height(photo),
+        );
         let (rect, response) = ui.allocate_exact_size(size, super::list::mask_selection_sense(ui));
         response.widget_info(|| {
             egui::WidgetInfo::selected(
@@ -268,24 +316,14 @@ impl Sidebar {
             )
         });
         if ui.is_rect_visible(rect) {
-            let card =
-                egui::Rect::from_min_max(egui::pos2(rect.left() + operator, rect.top()), rect.max);
-            if let Some(combine) = combine {
-                paint_combine_glyph(
-                    ui.painter(),
-                    ui.visuals(),
-                    egui::pos2(rect.left() + operator * 0.5, rect.center().y),
-                    COMBINE_OPERATOR_GLYPH,
-                    combine,
-                    enabled,
-                );
-            }
-            let image = thumbnail(
-                ui.painter(),
-                egui::Rect::from_center_size(card.center(), COMPONENT_THUMBNAIL),
-            );
+            let image = egui::Rect::from_center_size(rect.center(), image_size);
+            thumbnail(ui.painter(), image);
             if selected || response.has_focus() {
                 paint_selection_ring(ui, image);
+            }
+            // Over the ring, which passes the corner.
+            if let Some(combine) = combine {
+                paint_combine_corner(ui, image, combine, enabled);
             }
         }
         response.on_hover_text(label)
@@ -293,10 +331,10 @@ impl Sidebar {
 
     /// A mask's coverage over the photo: the whole photo fitted inside
     /// `rect` with corners rounded by `radius`, and the coverage over it in
-    /// `tint`. A photo of another shape than `rect` leaves `rect`'s rest
-    /// unpainted, so a vertical photo shows whole in a landscape slot
-    /// instead of as a band across its middle. The coverage texture is the
-    /// photo's shape letterboxed in a square
+    /// `tint`. Small thumbnails take the photo's shape ([`thumbnail_size`]),
+    /// so it fills them; the open mask's preview may leave bars beside it.
+    /// Nothing is cropped, so a vertical photo shows whole. The coverage
+    /// texture is the photo's shape letterboxed in a square
     /// ([`Self::coverage_thumbnail_image`]). Returns where the photo shows.
     pub(super) fn paint_mask_cover_thumbnail(
         painter: &egui::Painter,
@@ -314,13 +352,15 @@ impl Sidebar {
             Some(_) => fit_rect(rect, width.max(1) as f32 / height.max(1) as f32),
             None => rect,
         };
-        painter.rect_filled(image, radius, Color32::from_gray(24));
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        // A placeholder where there is no photo yet. Under a photo it would
+        // show as a dark rim along the photo's anti-aliased edge.
+        if photo.is_none() {
+            painter.rect_filled(image, radius, Color32::from_gray(24));
+        }
         if let Some((texture, _)) = photo {
             let shade = Color32::from_gray(if enabled { 210 } else { 90 });
-            painter.add(
-                RectShape::filled(image, radius, shade)
-                    .with_texture(texture, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))),
-            );
+            painter.add(RectShape::filled(image, radius, shade).with_texture(texture, whole));
         }
         if let Some(coverage) = coverage {
             // Thumbnails differ in size; each is a square.
@@ -356,10 +396,10 @@ impl Sidebar {
         tint: egui::Color32,
     ) -> egui::Response {
         use eframe::egui::{Stroke, StrokeKind};
-        const THUMBNAIL: egui::Vec2 = egui::vec2(42.0, 30.0);
         const SLOT_HEIGHT: f32 = 40.0;
+        let thumbnail = thumbnail_size(photo, COLLAPSED_THUMBNAIL_AREA);
         let (slot, response) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width().max(THUMBNAIL.x), SLOT_HEIGHT),
+            egui::vec2(ui.available_width().max(thumbnail.x), SLOT_HEIGHT),
             super::list::mask_selection_sense(ui),
         );
         response.widget_info(|| {
@@ -371,9 +411,10 @@ impl Sidebar {
             )
         });
         if ui.is_rect_visible(slot) {
-            let rect = Self::paint_mask_cover_thumbnail(
+            let rect = egui::Rect::from_center_size(slot.center(), thumbnail);
+            Self::paint_mask_cover_thumbnail(
                 ui.painter(),
-                egui::Rect::from_center_size(slot.center(), THUMBNAIL),
+                rect,
                 photo,
                 coverage,
                 enabled,
@@ -399,6 +440,31 @@ impl Sidebar {
         }
         response.on_hover_text(name)
     }
+}
+
+/// A coverage thumbnail of `area` square points in `photo`'s ratio, so a
+/// photo of any shape shows whole and as large as any other: 60×40 for a
+/// 3:2 photo at 2,400, 40×60 for 2:3, 49×49 for 1:1. A photo narrower than
+/// 2:5 or wider than 5:2 is fitted into that ratio with bars beside it.
+pub(super) fn thumbnail_size(photo: Option<(egui::TextureId, [u32; 2])>, area: f32) -> egui::Vec2 {
+    let aspect = photo.map_or(1.5, |(_, [width, height])| {
+        (width.max(1) as f32 / height.max(1) as f32).clamp(0.4, 2.5)
+    });
+    egui::vec2((area * aspect).sqrt(), (area / aspect).sqrt())
+}
+
+/// How a component combines, as the mode's glyph in its colour on the
+/// top-left corner of its thumbnail `image`, centred on the corner so it
+/// covers only a little of the photo.
+fn paint_combine_corner(ui: &Ui, image: egui::Rect, combine: MaskCombineMode, enabled: bool) {
+    paint_combine_glyph(
+        ui.painter(),
+        ui.visuals(),
+        image.min + egui::Vec2::splat(COMBINE_CORNER_INSET),
+        COMBINE_CORNER_GLYPH,
+        combine,
+        enabled,
+    );
 }
 
 /// The largest rect of `aspect` (width over height) centred in `rect`.

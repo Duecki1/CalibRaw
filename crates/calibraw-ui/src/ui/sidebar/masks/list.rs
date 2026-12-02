@@ -28,12 +28,14 @@ pub(super) const SELECTED_ROW_TINT: f32 = 0.28;
 const SURFACE_OPACITY: f32 = 0.84;
 /// Diameter of an overlay swatch's colour dot, in points.
 const SWATCH_DOT_EDGE: f32 = 12.0;
-/// The bounds of the selected mask's preview height, in points. Between
-/// them it takes the photo's shape; beyond them the photo is fitted inside.
-/// The maximum lets a vertical photo show whole without the list growing
-/// past a few rows' worth.
-const PREVIEW_MIN_HEIGHT: f32 = 80.0;
+/// The selected mask's preview takes the photo's ratio across the list, up
+/// to this height in points; a taller photo's preview is narrower than the
+/// list and centred in it, so the list stays a few rows' worth.
 const PREVIEW_MAX_HEIGHT: f32 = 200.0;
+/// The ratios (width over height) the preview keeps; a photo beyond them is
+/// fitted inside with bars, so the name bar and the overlay controls keep
+/// their room.
+const PREVIEW_ASPECT_RANGE: std::ops::RangeInclusive<f32> = 0.4..=2.5;
 /// Space left of the selected mask's component rows; a guide line runs down
 /// its middle.
 const COMPONENT_INDENT: f32 = 10.0;
@@ -181,7 +183,7 @@ impl Sidebar {
     }
 
     pub(crate) fn portrait_mask_strip_rect(app: &CalibRawApp, exposed: Rect) -> Option<Rect> {
-        let height = Self::PORTRAIT_MASK_STRIP_HEIGHT;
+        let height = Self::portrait_mask_strip_height(app);
         (Self::shows_mask_list(app)
             && exposed.width() >= THUMBNAIL_TARGET + 2.0 * PORTRAIT_INSET
             && exposed.height() >= height + 2.0 * PORTRAIT_INSET)
@@ -707,10 +709,13 @@ fn list_footer_height(ctx: &egui::Context) -> f32 {
     2.0 * FOOTER_GAP + 1.0 + MaskListMetrics::of(ctx).mask_row
 }
 
-/// Height of the selected mask's preview in a list `width` points wide, for
-/// a photo of `aspect` (width over height).
-pub(super) fn preview_height(width: f32, aspect: f32) -> f32 {
-    (width / aspect.max(f32::EPSILON)).clamp(PREVIEW_MIN_HEIGHT, PREVIEW_MAX_HEIGHT)
+/// Size of the selected mask's preview in a list `width` points wide, for
+/// a photo of `aspect` (width over height): the photo's ratio, as wide as
+/// the list unless that would be taller than [`PREVIEW_MAX_HEIGHT`].
+pub(super) fn preview_size(width: f32, aspect: f32) -> egui::Vec2 {
+    let aspect = aspect.clamp(*PREVIEW_ASPECT_RANGE.start(), *PREVIEW_ASPECT_RANGE.end());
+    let height = (width / aspect).min(PREVIEW_MAX_HEIGHT);
+    egui::vec2((height * aspect).min(width), height)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -733,8 +738,12 @@ impl MaskListStyle {
 /// tighter; touch layouts keep finger-sized rows.
 #[derive(Clone, Copy)]
 pub(super) struct MaskListMetrics {
-    /// A mask's row, and the list's last row.
+    /// The list's last row and the name bar on the open mask's preview.
     pub(super) mask_row: f32,
+    /// The area, in square points, of the coverage thumbnail of a mask that
+    /// is not open, in the photo's ratio ([`super::thumbnails::thumbnail_size`]):
+    /// large enough to tell the masks apart. Its row is as tall as it.
+    pub(super) closed_thumbnail_area: f32,
     /// A component's row and Add component.
     pub(super) component_row: f32,
 }
@@ -742,15 +751,16 @@ pub(super) struct MaskListMetrics {
 impl MaskListMetrics {
     pub(super) fn of(ctx: &egui::Context) -> Self {
         let metrics = moduwu_design::Metrics::of(ctx);
-        let (mask_row, component_row) = if metrics.touch_layout {
-            (48.0, 42.0)
+        let (mask_row, closed_thumbnail_area, component_row) = if metrics.touch_layout {
+            (48.0, 72.0 * 48.0, 42.0)
         } else if metrics.density.is_compact() {
-            (30.0, 24.0)
+            (30.0, 54.0 * 36.0, 24.0)
         } else {
-            (32.0, 26.0)
+            (32.0, 60.0 * 40.0, 26.0)
         };
         Self {
             mask_row,
+            closed_thumbnail_area,
             component_row,
         }
     }
@@ -768,9 +778,10 @@ pub(super) fn sheet_component_row(ctx: &egui::Context) -> f32 {
     }
 }
 
-/// A mask that is not open in the list: a small coverage thumbnail that
-/// `thumbnail` paints, the name and the enable eye on a row `height` points
-/// tall, tinted while `selected`. Touch layouts add the menu `menu` fills;
+/// A mask that is not open in the list: a coverage thumbnail `thumbnail`
+/// points large in the photo's ratio, which `paint_thumbnail` paints, the
+/// name and the enable eye, on a row as tall as the thumbnail and its inset,
+/// tinted while `selected`. Touch layouts add the menu `menu` fills;
 /// elsewhere it opens with a secondary click. The row left of the buttons
 /// selects the mask (and drags it, with a pointer). Returns that response
 /// and whether the eye was clicked.
@@ -779,16 +790,14 @@ pub(super) fn mask_row(
     name: &str,
     selected: bool,
     enabled: bool,
-    height: f32,
-    thumbnail: impl FnOnce(&egui::Painter, Rect, f32),
+    thumbnail: egui::Vec2,
+    paint_thumbnail: impl FnOnce(&egui::Painter, Rect, f32),
     menu: impl FnOnce(&mut Ui),
 ) -> (Response, bool) {
     let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
-    let edge = if touch {
-        40.0
-    } else {
-        (height - 8.0).max(20.0)
-    };
+    let height = (thumbnail.y + 8.0).max(MaskListMetrics::of(ui.ctx()).mask_row);
+    // The eye keeps the size it has on the list's other rows.
+    let edge = if touch { 40.0 } else { 24.0 };
     let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), height),
@@ -825,14 +834,12 @@ pub(super) fn mask_row(
             if response.has_focus() {
                 painter.rect_stroke(full, radius, visuals.selection.stroke, StrokeKind::Inside);
             }
-            // A thumbnail of the photo's usual 3:2, inset like the rows'
-            // icons.
-            let thumb_height = (height - 12.0).max(16.0);
+            // Inset by 4 points on every side but the far one.
             let thumb = Rect::from_min_size(
-                egui::pos2(rect.left() + 4.0, rect.center().y - thumb_height * 0.5),
-                egui::vec2(thumb_height * 1.5, thumb_height),
+                egui::pos2(rect.left() + 4.0, rect.center().y - thumbnail.y * 0.5),
+                thumbnail,
             );
-            thumbnail(&painter, thumb, Sidebar::COVER_RADIUS);
+            paint_thumbnail(&painter, thumb, Sidebar::COVER_RADIUS);
             let color = if enabled {
                 visuals.text_color()
             } else {
@@ -860,8 +867,8 @@ pub(super) fn mask_row(
     .inner
 }
 
-/// The mask open in the list: its coverage preview `height` points tall
-/// across the list, which `thumbnail` paints, with the name, the enable eye
+/// The mask open in the list: its coverage preview `size` points large,
+/// centred across the list, which `thumbnail` paints, with the name, the enable eye
 /// and the menu `menu` fills on a scrim along its lower edge. The preview
 /// selects the mask (and drags it, with a pointer). Returns that response
 /// and whether the eye was clicked.
@@ -869,11 +876,12 @@ pub(super) fn mask_preview(
     ui: &mut Ui,
     name: &str,
     enabled: bool,
-    height: f32,
+    size: egui::Vec2,
     thumbnail: impl FnOnce(&egui::Painter, Rect, f32),
     menu: impl FnOnce(&mut Ui),
 ) -> (Response, bool) {
-    let (id, rect) = ui.allocate_space(egui::vec2(ui.available_width(), height));
+    let (id, row) = ui.allocate_space(egui::vec2(ui.available_width(), size.y));
+    let rect = Rect::from_center_size(row.center(), size);
     let selection = ui.interact(rect, id, mask_selection_sense(ui));
     selection.widget_info(|| {
         egui::WidgetInfo::selected(
@@ -883,11 +891,8 @@ pub(super) fn mask_preview(
             name,
         )
     });
-    // Rounded as the list's surface, whose corners it sits in. A photo of
-    // another shape than the preview is fitted on a dark backdrop.
+    // Rounded as the list's surface, whose corners it sits in.
     let radius = moduwu_design::Metrics::of(ui.ctx()).card_radius;
-    ui.painter()
-        .rect_filled(rect, radius, Color32::from_gray(16));
     thumbnail(ui.painter(), rect, radius);
     let bar_height = MaskListMetrics::of(ui.ctx()).mask_row;
     let bar = Rect::from_min_max(

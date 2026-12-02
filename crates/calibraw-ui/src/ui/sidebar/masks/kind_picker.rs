@@ -40,15 +40,24 @@ const GROUPS: [(&str, &[MaskKind]); 3] = [
     ),
 ];
 
-pub(super) fn new_mask(ui: &mut Ui, compact: bool, enabled: bool) -> Option<MaskKind> {
+/// The sizes of the Portrait strip's tiles, centred on cards `card_height`
+/// points tall: New mask a square as tall as a mask's thumbnail, and the
+/// buttons that add a component narrow and as tall as a component's.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct StripTiles {
+    pub(super) new_mask: egui::Vec2,
+    pub(super) combine: egui::Vec2,
+    pub(super) card_height: f32,
+}
+
+/// New mask as a tile starting the Portrait strip (`strip`), or else as a
+/// dashed row.
+pub(super) fn new_mask(ui: &mut Ui, strip: Option<StripTiles>, enabled: bool) -> Option<MaskKind> {
     let title = tr("New mask");
     let response = ui
-        .add_enabled_ui(enabled, |ui| {
-            if compact {
-                new_tile(ui, title)
-            } else {
-                add_row(ui, title)
-            }
+        .add_enabled_ui(enabled, |ui| match strip {
+            Some(strip) => new_tile(ui, title, strip),
+            None => add_row(ui, title),
         })
         .inner;
     show_new_mask_picker(&response, title, None)
@@ -82,21 +91,14 @@ pub(super) fn new_mask_icon(ui: &mut Ui, enabled: bool, list_edge: f32) -> Optio
     show_new_mask_picker(&response, title, Some(list_edge))
 }
 
-/// New mask at the start of the Portrait strip: a rounded tile with a plus,
-/// as tall as the strip's thumbnails.
-fn new_tile(ui: &mut Ui, title: &str) -> egui::Response {
-    strip_tile(ui, title, egui::vec2(44.0, 40.0))
-}
-
-/// A Portrait strip tile named `title`: a rounded square `tile` points
-/// large with a plus, centred on the strip's cards and no wider than
-/// itself. Like the cards it shows no caption; `title` is its tooltip and
+/// New mask at the start of the Portrait strip: a rounded square with a
+/// plus, as tall as a mask's thumbnail and centred on the strip's cards.
+/// Like the cards it shows no caption; `title` is its tooltip and
 /// accessible label.
-fn strip_tile(ui: &mut Ui, title: &str, tile: egui::Vec2) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(tile.x, Sidebar::STRIP_CARD_HEIGHT),
-        egui::Sense::click(),
-    );
+fn new_tile(ui: &mut Ui, title: &str, strip: StripTiles) -> egui::Response {
+    let tile = strip.new_mask;
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(tile.x, strip.card_height), egui::Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), title)
     });
@@ -114,7 +116,7 @@ fn strip_tile(ui: &mut Ui, title: &str, tile: egui::Vec2) -> egui::Response {
         painter,
         egui::Rect::from_center_size(
             tile.center(),
-            egui::Vec2::splat((tile.height() * 0.45).min(18.0)),
+            egui::Vec2::splat((tile.size().min_elem() * 0.45).min(18.0)),
         ),
         Icon::Plus,
         visuals.text_color(),
@@ -159,9 +161,10 @@ pub(super) enum AddComponentStyle {
     /// glyph or, where that does not fit, under it, and a row each where
     /// neither fits. The mask list and the Portrait Mask tab.
     Row(f32),
-    /// Three tiles as tall as the strip's thumbnails, each name under its
-    /// glyph: the open mask in the Portrait strip.
-    Tiles,
+    /// Three tiles as tall as a component's thumbnail (`StripTiles`), each
+    /// name under its glyph where all three fit and glyphs alone otherwise:
+    /// the open mask in the Portrait strip.
+    Tiles(StripTiles),
 }
 
 /// How a combine button places its name.
@@ -169,6 +172,9 @@ pub(super) enum AddComponentStyle {
 enum CombineLabel {
     Beside,
     Under,
+    /// The glyph alone, where no name fits; the name stays the tooltip
+    /// and accessible label.
+    Hidden,
 }
 
 /// Add, Subtract and Intersect, one button each, as main had them: each
@@ -179,10 +185,7 @@ pub(super) fn add_component_buttons(
     enabled: bool,
     style: AddComponentStyle,
 ) -> Option<(MaskKind, MaskCombineMode)> {
-    /// A strip tile's height, its narrowest and the space between the
-    /// buttons.
-    const TILE_HEIGHT: f32 = 40.0;
-    const TILE_MIN_WIDTH: f32 = 40.0;
+    /// The space between the buttons.
     const GAP: f32 = 2.0;
     let (size, label, height, stacked_rows) = match style {
         AddComponentStyle::Row(height) => {
@@ -214,17 +217,17 @@ pub(super) fn add_component_buttons(
                 (size, CombineLabel::Beside, 3.0 * height + 2.0 * GAP, true)
             }
         }
-        AddComponentStyle::Tiles => {
-            let width = COMBINE_MODES
-                .iter()
-                .map(|&combine| combine_button_width(ui, combine, CombineLabel::Under))
-                .fold(TILE_MIN_WIDTH, f32::max);
-            (
-                egui::vec2(width, TILE_HEIGHT),
-                CombineLabel::Under,
-                Sidebar::STRIP_CARD_HEIGHT,
-                false,
-            )
+        AddComponentStyle::Tiles(strip) => {
+            let fits = stacked_height(ui) <= strip.combine.y
+                && COMBINE_MODES.iter().all(|&combine| {
+                    combine_button_width(ui, combine, CombineLabel::Under) <= strip.combine.x
+                });
+            let label = if fits {
+                CombineLabel::Under
+            } else {
+                CombineLabel::Hidden
+            };
+            (strip.combine, label, strip.card_height, false)
         }
     };
     let (extent, layout) = if stacked_rows {
@@ -278,14 +281,14 @@ const COMBINE_GLYPH_GAP: f32 = 6.0;
 const COMBINE_STACK_GAP: f32 = 2.0;
 const COMBINE_PADDING: f32 = 6.0;
 const COMBINE_STACK_SIDE_PADDING: f32 = 2.0;
-const COMBINE_STACK_PADDING: f32 = 5.0;
+const COMBINE_STACK_PADDING: f32 = 3.0;
 
 /// The font of a combine button's name: the body's beside the glyph, a
 /// smaller one under it.
 fn combine_label_font(ui: &Ui, label: CombineLabel) -> egui::FontId {
     match label {
         CombineLabel::Beside => egui::TextStyle::Body.resolve(ui.style()),
-        CombineLabel::Under => {
+        CombineLabel::Under | CombineLabel::Hidden => {
             egui::FontId::proportional(if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
                 12.0
             } else {
@@ -314,6 +317,7 @@ fn combine_button_width(ui: &Ui, combine: MaskCombineMode, label: CombineLabel) 
     match label {
         CombineLabel::Beside => COMBINE_GLYPH + COMBINE_GLYPH_GAP + text.x + 2.0 * COMBINE_PADDING,
         CombineLabel::Under => COMBINE_GLYPH.max(text.x) + 2.0 * COMBINE_STACK_SIDE_PADDING,
+        CombineLabel::Hidden => COMBINE_GLYPH + 2.0 * COMBINE_STACK_SIDE_PADDING,
     }
 }
 
@@ -366,30 +370,32 @@ fn combine_button(
             visuals.weak_text_color()
         };
         let text = combine_label_galley(ui, combine, label, text_color);
-        let (glyph_center, text_pos) = match label {
+        let text_pos = match label {
             CombineLabel::Beside => {
                 let content = COMBINE_GLYPH + COMBINE_GLYPH_GAP + text.size().x;
                 let left = rect.center().x - content * 0.5;
-                (
+                Some((
                     egui::pos2(left + COMBINE_GLYPH * 0.5, rect.center().y),
                     egui::pos2(
                         left + COMBINE_GLYPH + COMBINE_GLYPH_GAP,
                         rect.center().y - text.size().y * 0.5,
                     ),
-                )
+                ))
             }
             CombineLabel::Under => {
                 let content = COMBINE_GLYPH + COMBINE_STACK_GAP + text.size().y;
                 let top = rect.center().y - content * 0.5;
-                (
+                Some((
                     egui::pos2(rect.center().x, top + COMBINE_GLYPH * 0.5),
                     egui::pos2(
                         rect.center().x - text.size().x * 0.5,
                         top + COMBINE_GLYPH + COMBINE_STACK_GAP,
                     ),
-                )
+                ))
             }
+            CombineLabel::Hidden => None,
         };
+        let glyph_center = text_pos.map_or(rect.center(), |(glyph, _)| glyph);
         super::paint_combine_glyph(
             painter,
             visuals,
@@ -398,7 +404,9 @@ fn combine_button(
             combine,
             enabled,
         );
-        painter.galley(text_pos, text, text_color);
+        if let Some((_, text_pos)) = text_pos {
+            painter.galley(text_pos, text, text_color);
+        }
     }
     response.on_hover_text(title)
 }

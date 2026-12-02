@@ -166,10 +166,18 @@ components), drag reordering, accessibility labels and dismissal.
 
 ### C1. Vertical photos fit in previews and thumbnails (F6)
 
-`paint_mask_cover_thumbnail` fits the whole photo in its slot and returns
-where it drew, so selection rings follow the photo. The open mask's preview
-takes the photo's shape between 80 and 200 pt tall (`preview_height`) on a
-dark backdrop. Strip cards, rows and the collapsed list keep their slots.
+`paint_mask_cover_thumbnail` fits the whole photo in its slot and never
+crops it. The open mask's preview takes the photo's exact ratio
+(`preview_size`): as wide as the list, up to 200 pt tall, and narrower and
+centred beyond that, so a vertical photo shows no bars. Only ratios beyond
+2:5 and 5:2 are fitted with bars. No dark fill sits under a photo, where it
+showed as a rim along its edge. Every smaller thumbnail
+takes the photo's exact ratio at a fixed area (`thumbnail_size`; only
+shapes beyond 2:5 and 5:2 get bars): 60×40 for 3:2, 40×60 for 2:3, 49×49
+for 1:1, in the Portrait strip and the closed desktop rows alike. A strip
+card is as wide as its thumbnail, and the strip is as tall as its cards
+(`portrait_mask_strip_height`), so a vertical photo's strip is the
+landscape one turned by 90 degrees.
 
 ### C2. One combine-mode language (F2)
 
@@ -180,7 +188,12 @@ stay (decision 4). The component colours on the photo are unchanged.
 
 ### C3. Desktop component row and the combine buttons (F1)
 
-- Row: mode glyph, kind icon, name, eye. The AI badge and the row's ⋯ are
+- A closed mask's row is as tall as its thumbnail
+  (`closed_thumbnail_area`: 60×40 in Modern, 54×36 in Compact, 72×48 on
+  touch, for a 3:2 photo; up from 30×20). The list's last row and the
+  preview's name bar keep their height. Names in the 176 pt floating list
+  truncate sooner.
+- Component row: mode glyph, kind icon, name, eye. The AI badge and the row's ⋯ are
   gone. The menu opens with a secondary click and from the panel's
   component heading. Eyes in desktop rows take the full row height and
   28 pt of width; the glyph keeps its size. Names now fit the docked
@@ -189,14 +202,18 @@ stay (decision 4). The component colours on the photo are unchanged.
   always shows its name (`AddComponentStyle`). The name sits beside the
   glyph where all three fit, under it where that fits (the floating list in
   English), and otherwise each mode gets its own row (the floating list in
-  German). The Portrait strip shows three tiles with the name under the
-  glyph.
+  German). In the Portrait strip (`StripTiles`), New mask is a square as
+  tall as a mask's thumbnail, and the three combine tiles are as tall as a
+  component's and 28 pt wide whatever the photo's ratio. A name shows under its glyph only
+  where all three fit and vanishes otherwise, staying the tooltip and
+  accessible label.
 
 ### C4. Strip: mode between cards (F3)
 
-Component cards no longer carry a badge. A later component's card leads
-with its mode glyph, so the open mask reads `[Mask] [c1] ⊕ [c2] ⊖ [c3]`
-and nothing covers a thumbnail. The panel's component heading names the
+The large badge in the thumbnail's lower right is gone. A later
+component's mode glyph sits on its thumbnail's top-left corner, centred on
+the corner and drawn over the selection ring, without a background, so it
+covers only a corner of the photo. The panel's component heading names the
 selected component on touch.
 
 ### C5. Panel: Component and Mask sections (F5)
