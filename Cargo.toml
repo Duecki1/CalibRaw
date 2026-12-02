@@ -28,11 +28,6 @@ winit = { path = "vendor/winit" }
 wgpu = { path = "vendor/wgpu" }
 wgpu-hal = { path = "vendor/wgpu-hal" }
 
-# Local Moduwu while its menu and segmented-control fixes are unpublished;
-# remove after publishing them and pinning `rev` (docs/DEVELOPMENT.md).
-[patch."https://github.com/Duecki1/Moduwu"]
-moduwu-design = { path = "../moduwu-design" }
-
 [workspace.metadata]
 # F-Droid reads this committed value when checking release tags. Increase it
 # for every release; GitHub APKs keep their existing Git-history version codes.
@@ -64,7 +59,7 @@ repository = "https://github.com/Duecki1/CalibRaw"
 readme = "README.md"
 
 [workspace.dependencies]
-moduwu-design = { version = "8.1.0", git = "https://github.com/Duecki1/Moduwu", rev = "b79bb139ff257d056b06251e89d83e19acd90b39" }
+moduwu-design = { version = "8.1.0", git = "https://github.com/Duecki1/Moduwu", rev = "9cb8c2b6a6e2f019cde507a1ed4360b27a0f3618" }
 calibraw-core = { version = "1.5.1", path = "crates/calibraw-core" }
 calibraw-gpu = { version = "1.5.1", path = "crates/calibraw-gpu" }
 calibraw-ai = { version = "1.5.1", path = "crates/calibraw-ai" }
