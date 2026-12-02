@@ -1019,24 +1019,20 @@ impl Sidebar {
         paint_label: &str,
         erase_label: &str,
     ) {
-        ui.horizontal(|ui| {
-            let width = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).max(1.0);
-            for (mode, label) in [
+        let mut mode = edits.controls.brush_mode;
+        if moduwu_design::segmented_control(
+            ui,
+            &mut mode,
+            &[
                 (BrushMode::Paint, paint_label),
                 (BrushMode::Erase, erase_label),
-            ] {
-                if moduwu_design::segmented_button(
-                    ui,
-                    label,
-                    edits.controls.brush_mode == mode,
-                    width,
-                )
-                .clicked()
-                {
-                    edits.set_brush_mode(mode);
-                }
-            }
-        });
+            ],
+            ui.available_width().max(1.0),
+        )
+        .changed()
+        {
+            edits.set_brush_mode(mode);
+        }
     }
 
     /// The Refine toggle and, while active, the brush settings for editing the

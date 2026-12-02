@@ -26,14 +26,12 @@ pub(super) struct OpticsChanges {
 
 /// Chooses between a Lensfun profile and hand-set corrections.
 fn lens_mode_selector(ui: &mut Ui, manual: &mut bool) {
-    ui.horizontal(|ui| {
-        let width = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).max(1.0);
-        for (label, candidate) in [(tr("Profile"), false), (tr("Manual"), true)] {
-            if moduwu_design::segmented_button(ui, label, *manual == candidate, width).clicked() {
-                *manual = candidate;
-            }
-        }
-    });
+    moduwu_design::segmented_control(
+        ui,
+        manual,
+        &[(false, tr("Profile")), (true, tr("Manual"))],
+        ui.available_width().max(1.0),
+    );
 }
 
 impl Sidebar {
