@@ -1,6 +1,6 @@
 use super::list::{
-    component_group, component_row, mask_preview, mask_row, sheet_component_row, ComponentGlyphs,
-    MaskListMetrics, MaskListStyle, SELECTED_ROW_TINT,
+    component_group, component_row, mask_preview, mask_row, sheet_component_row,
+    ComponentThumbnail, MaskListMetrics, MaskListStyle, SELECTED_ROW_TINT,
 };
 use super::thumbnails::thumbnail_size;
 use super::*;
@@ -638,9 +638,23 @@ impl Sidebar {
                 selected,
                 component.enabled,
                 height,
-                ComponentGlyphs {
+                ComponentThumbnail {
                     combine: (component_index > 0).then_some(component.combine),
-                    kind_icon: kind_picker::mask_kind_icon(component.kind),
+                    size: thumbnail_size(
+                        input.photo,
+                        MaskListMetrics::of(ui.ctx()).component_thumbnail_area,
+                    ),
+                    paint: |painter: &egui::Painter, rect: egui::Rect| {
+                        Self::paint_mask_cover_thumbnail(
+                            painter,
+                            rect,
+                            input.photo,
+                            input.component_textures.get(component_index),
+                            component.enabled,
+                            input.tint,
+                            Self::COVER_RADIUS,
+                        );
+                    },
                 },
             ),
             ComponentLayout::Cards => (

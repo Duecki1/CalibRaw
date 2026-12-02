@@ -39,14 +39,12 @@ const PREVIEW_ASPECT_RANGE: std::ops::RangeInclusive<f32> = 0.4..=2.5;
 /// Space left of the selected mask's component rows; a guide line runs down
 /// its middle.
 const COMPONENT_INDENT: f32 = 10.0;
-/// Horizontal centres of a component row's combine glyph and kind icon, and
-/// where its name starts, from the row's left edge. Action rows put their
-/// plus on the glyph's centre and their label where the kind icon starts.
+/// Where an action row such as New mask puts its plus (its centre) and
+/// starts its label (`KIND_CENTER - KIND_ICON_EDGE / 2`), from the row's
+/// left edge.
 const SIGN_CENTER: f32 = 10.0;
 const KIND_CENTER: f32 = 27.0;
 const KIND_ICON_EDGE: f32 = 15.0;
-const COMBINE_GLYPH_EDGE: f32 = 13.0;
-const NAME_LEFT: f32 = 39.0;
 /// Width of an eye's target in a desktop row; it spans the row's height.
 const EYE_TARGET_WIDTH: f32 = 28.0;
 /// Space above and below the divider over the expanded list's last row.
@@ -744,24 +742,31 @@ pub(super) struct MaskListMetrics {
     /// is not open, in the photo's ratio ([`super::thumbnails::thumbnail_size`]):
     /// large enough to tell the masks apart. Its row is as tall as it.
     pub(super) closed_thumbnail_area: f32,
-    /// A component's row and Add component.
+    /// The least height of a component's row, and of Add, Subtract and
+    /// Intersect.
     pub(super) component_row: f32,
+    /// The area, in square points, of a component row's coverage
+    /// thumbnail, in the photo's ratio: a little smaller than a closed
+    /// mask's, large enough to read.
+    pub(super) component_thumbnail_area: f32,
 }
 
 impl MaskListMetrics {
     pub(super) fn of(ctx: &egui::Context) -> Self {
         let metrics = moduwu_design::Metrics::of(ctx);
-        let (mask_row, closed_thumbnail_area, component_row) = if metrics.touch_layout {
-            (48.0, 72.0 * 48.0, 42.0)
-        } else if metrics.density.is_compact() {
-            (30.0, 54.0 * 36.0, 24.0)
-        } else {
-            (32.0, 60.0 * 40.0, 26.0)
-        };
+        let (mask_row, closed_thumbnail_area, component_row, component_thumbnail_area) =
+            if metrics.touch_layout {
+                (48.0, 72.0 * 48.0, 42.0, 66.0 * 44.0)
+            } else if metrics.density.is_compact() {
+                (30.0, 54.0 * 36.0, 24.0, 48.0 * 32.0)
+            } else {
+                (32.0, 60.0 * 40.0, 26.0, 54.0 * 36.0)
+            };
         Self {
             mask_row,
             closed_thumbnail_area,
             component_row,
+            component_thumbnail_area,
         }
     }
 }
@@ -1088,33 +1093,38 @@ pub(super) fn action_row(ui: &mut Ui, label: &str, height: f32) -> Response {
     response
 }
 
-/// How a component row draws its kind.
-pub(super) struct ComponentGlyphs {
-    /// How it combines with the components above it; `None` for the first.
+/// A component row's coverage thumbnail: `size` points large in the
+/// photo's ratio, which `paint` paints, with how the component combines
+/// with the components above it (`None` for the first) on its corner.
+pub(super) struct ComponentThumbnail<P> {
     pub(super) combine: Option<MaskCombineMode>,
-    pub(super) kind_icon: moduwu_design::Icon,
+    pub(super) size: egui::Vec2,
+    pub(super) paint: P,
 }
 
-/// A component row: how it combines with the components above it (nothing
-/// for the first), the kind's icon, the name and the enable eye, whose
-/// target spans the row's height. The selected row is tinted. Its menu
-/// opens with a secondary click and from the panel's component heading.
-/// Returns the selection response (which also drags the row) and whether
-/// the eye was clicked.
+/// A component row at least `min_height` points tall: its coverage
+/// thumbnail with how it combines on the corner, as the Portrait strip's
+/// cards show it, then the name and the enable eye, whose target spans the
+/// row's height. The selected row is tinted. Its menu opens with a
+/// secondary click and from the panel's component heading. Returns the
+/// selection response (which also drags the row) and whether the eye was
+/// clicked.
 pub(super) fn component_row(
     ui: &mut Ui,
     name: &str,
     selected: bool,
     enabled: bool,
-    height: f32,
-    glyphs: ComponentGlyphs,
+    min_height: f32,
+    thumbnail: ComponentThumbnail<impl FnOnce(&egui::Painter, Rect)>,
 ) -> (Response, bool) {
+    /// Space left of the thumbnail, which the combine glyph on its corner
+    /// reaches into, and between the thumbnail and the name.
+    const THUMBNAIL_LEFT: f32 = 6.0;
+    const NAME_GAP: f32 = 8.0;
     let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
-    let edge = if touch {
-        40.0
-    } else {
-        (height - 6.0).max(20.0)
-    };
+    let height = min_height.max(thumbnail.size.y + 8.0);
+    // The eye keeps the size it has on the list's other rows.
+    let edge = if touch { 40.0 } else { 20.0 };
     let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), height),
@@ -1150,42 +1160,28 @@ pub(super) fn component_row(
             if response.has_focus() {
                 painter.rect_stroke(full, radius, visuals.selection.stroke, StrokeKind::Inside);
             }
+            let y = rect.center().y;
+            let image = Rect::from_min_size(
+                egui::pos2(rect.left() + THUMBNAIL_LEFT, y - thumbnail.size.y * 0.5),
+                thumbnail.size,
+            );
+            (thumbnail.paint)(&painter, image);
+            if let Some(combine) = thumbnail.combine {
+                super::thumbnails::paint_combine_corner(ui, image, combine, enabled);
+            }
             let color = if enabled {
                 visuals.text_color()
             } else {
                 visuals.weak_text_color()
             };
-            let y = rect.center().y;
-            if let Some(combine) = glyphs.combine {
-                super::paint_combine_glyph(
-                    &painter,
-                    &visuals,
-                    egui::pos2(rect.left() + SIGN_CENTER, y),
-                    COMBINE_GLYPH_EDGE,
-                    combine,
-                    enabled,
-                );
-            }
-            moduwu_design::paint_icon(
-                &painter,
-                Rect::from_center_size(
-                    egui::pos2(rect.left() + KIND_CENTER, y),
-                    egui::Vec2::splat(KIND_ICON_EDGE),
-                ),
-                glyphs.kind_icon,
-                color,
-            );
+            let text_left = image.right() + NAME_GAP;
             let text = egui::WidgetText::from(egui::RichText::new(name).color(color)).into_galley(
                 ui,
                 Some(egui::TextWrapMode::Truncate),
-                (rect.width() - NAME_LEFT - 2.0).max(1.0),
+                (rect.right() - text_left - 2.0).max(1.0),
                 egui::TextStyle::Body,
             );
-            painter.galley(
-                egui::pos2(rect.left() + NAME_LEFT, y - text.size().y * 0.5),
-                text,
-                color,
-            );
+            painter.galley(egui::pos2(text_left, y - text.size().y * 0.5), text, color);
             let eye = eye_button(ui, name, enabled, eye, edge);
             (response.on_hover_text(name), eye.clicked())
         },

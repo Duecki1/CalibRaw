@@ -456,7 +456,12 @@ pub(super) fn thumbnail_size(photo: Option<(egui::TextureId, [u32; 2])>, area: f
 /// How a component combines, as the mode's glyph in its colour on the
 /// top-left corner of its thumbnail `image`, centred on the corner so it
 /// covers only a little of the photo.
-fn paint_combine_corner(ui: &Ui, image: egui::Rect, combine: MaskCombineMode, enabled: bool) {
+pub(super) fn paint_combine_corner(
+    ui: &Ui,
+    image: egui::Rect,
+    combine: MaskCombineMode,
+    enabled: bool,
+) {
     paint_combine_glyph(
         ui.painter(),
         ui.visuals(),

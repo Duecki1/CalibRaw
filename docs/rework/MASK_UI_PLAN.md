@@ -193,7 +193,11 @@ stay (decision 4). The component colours on the photo are unchanged.
   touch, for a 3:2 photo; up from 30×20). The list's last row and the
   preview's name bar keep their height. Names in the 176 pt floating list
   truncate sooner.
-- Component row: mode glyph, kind icon, name, eye. The AI badge and the row's ⋯ are
+- Component row: a coverage thumbnail of the component in the photo's
+  ratio (`component_thumbnail_area`: 54×36 in Modern, 48×32 in Compact,
+  66×44 on touch, for 3:2), its mode glyph on the thumbnail's corner as on
+  the Portrait strip's cards, then the name and the eye. The kind icon
+  gave way to the thumbnail. The AI badge and the row's ⋯ are
   gone. The menu opens with a secondary click and from the panel's
   component heading. Eyes in desktop rows take the full row height and
   28 pt of width; the glyph keeps its size. Names now fit the docked
