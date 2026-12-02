@@ -14,21 +14,12 @@ pub(super) struct MaskCardsShown {
 }
 
 /// How the selected mask's components draw: as rows `height` points tall
-/// (the desktop list and the Portrait sheet), or as cards beside their mask
-/// in the Portrait strip.
+/// (the desktop list and the Portrait sheet), or as cards after their mask
+/// in a mask strip.
 #[derive(Clone, Copy, PartialEq)]
 enum ComponentLayout {
     Rows(f32),
     Cards,
-}
-
-impl ComponentLayout {
-    fn orientation(self) -> MaskStripOrientation {
-        match self {
-            Self::Rows(_) => MaskStripOrientation::Vertical,
-            Self::Cards => MaskStripOrientation::Horizontal,
-        }
-    }
 }
 
 impl Sidebar {
@@ -121,6 +112,7 @@ impl Sidebar {
             });
             let input = MaskStripInput {
                 preview_size: super::list::preview_size(ui.available_width(), aspect),
+                strip_tiles: Sidebar::strip_tiles(style.orientation()),
                 ..input
             };
             let (actions, shown, open_settings) = Self::show_mask_strip_contents(ui, &input, style);
@@ -251,15 +243,26 @@ impl Sidebar {
                 let shown = egui::ScrollArea::vertical()
                     .id_salt("desktop-mask-list-scroll")
                     .scroll_source(scroll_source)
-                    .scroll_bar_visibility(if style == MaskListStyle::Thumbnails {
-                        egui::scroll_area::ScrollBarVisibility::AlwaysHidden
-                    } else {
+                    .scroll_bar_visibility(if style == MaskListStyle::Rows {
                         egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
+                    } else {
+                        egui::scroll_area::ScrollBarVisibility::AlwaysHidden
                     })
                     // As tall as its cards, so the list's last row follows
                     // them.
                     .auto_shrink([false, true])
-                    .show(ui, |ui| show_cards(ui));
+                    .show(ui, |ui| {
+                        if style == MaskListStyle::Rows {
+                            return show_cards(ui);
+                        }
+                        // The side strip centres its cards across it and
+                        // spaces them as the Portrait strip does.
+                        ui.vertical_centered(|ui| {
+                            ui.spacing_mut().item_spacing.y = moduwu_design::SPACE_XS;
+                            show_cards(ui)
+                        })
+                        .inner
+                    });
                 MaskCardsShown {
                     height: shown.content_size.y,
                     preview: shown.inner,
@@ -288,7 +291,8 @@ impl Sidebar {
         requests: &mut MaskStripRequests,
     ) -> Option<egui::Rect> {
         let mut preview = None;
-        if style == MaskListStyle::Strip {
+        let strip = matches!(style, MaskListStyle::Strip(_));
+        if strip {
             requests.new_mask =
                 kind_picker::new_mask(ui, Some(input.strip_tiles), input.can_add_group());
         }
@@ -301,19 +305,17 @@ impl Sidebar {
                 continue;
             }
             ui.push_id(("mask-group-row", index), |ui| {
-                let open = style != MaskListStyle::Thumbnails
-                    && dragged_group.is_none()
-                    && input.selected_mask == Some(index);
-                if style == MaskListStyle::Strip {
-                    // The Portrait strip opens the selected mask in place:
-                    // its card, its components and Add on one surface.
+                let open = dragged_group.is_none() && input.selected_mask == Some(index);
+                if strip {
+                    // A mask strip opens the selected mask in place: its
+                    // card, its components and Add on one surface.
                     if !open {
                         Self::show_mask_group_card(
                             ui, input, index, style, false, pointer, drag, requests,
                         );
                         return;
                     }
-                    open_mask_frame(ui, input.strip_tiles.card_height, |ui| {
+                    open_mask_frame(ui, input.strip_tiles, |ui| {
                         Self::show_mask_group_card(
                             ui, input, index, style, false, pointer, drag, requests,
                         );
@@ -402,8 +404,7 @@ impl Sidebar {
     }
 
     /// A mask's row in the list (`style` Rows), or its preview there while
-    /// `open`; its thumbnail in the collapsed list and the Portrait strip.
-    /// Returns the card's response.
+    /// `open`; its thumbnail in a mask strip. Returns the card's response.
     #[allow(clippy::too_many_arguments)]
     fn show_mask_group_card(
         ui: &mut Ui,
@@ -465,19 +466,10 @@ impl Sidebar {
                 });
             }
             selection
-        } else if style == MaskListStyle::Thumbnails {
-            Self::collapsed_mask_thumbnail(
-                ui,
-                input.photo,
-                thumbnail,
-                &mask.name,
-                selected,
-                mask.enabled,
-                input.tint,
-            )
         } else {
             Self::mask_thumbnail_card(
                 ui,
+                input.strip_tiles,
                 input.photo,
                 thumbnail,
                 &mask.name,
@@ -660,6 +652,7 @@ impl Sidebar {
             ComponentLayout::Cards => (
                 Self::component_thumbnail_card(
                     ui,
+                    input.strip_tiles,
                     &component.name,
                     input.photo,
                     (component_index > 0).then_some(component.combine),
@@ -723,7 +716,11 @@ impl Sidebar {
                 && matches!(state.source, StripDragSource::Component { .. })
             {
                 paint_drop_highlight(ui, response.rect);
-                let before = in_leading_half(layout.orientation(), response.rect, position);
+                let orientation = match layout {
+                    ComponentLayout::Rows(_) => MaskStripOrientation::Vertical,
+                    ComponentLayout::Cards => input.strip_tiles.orientation,
+                };
+                let before = in_leading_half(orientation, response.rect, position);
                 state.drop_target = Some(StripDropTarget::Component {
                     mask_index,
                     insert: component_index + usize::from(!before),
@@ -754,7 +751,8 @@ struct MaskStripInput<'a> {
     tint: egui::Color32,
     /// Size of the open mask's preview in the list, in points.
     preview_size: egui::Vec2,
-    /// The Portrait strip's card height and tile sizes.
+    /// A mask strip's direction, card depth and tile sizes; the strip sets
+    /// its own direction.
     strip_tiles: kind_picker::StripTiles,
 }
 
@@ -773,7 +771,7 @@ impl<'a> MaskStripInput<'a> {
                 .color()
                 .unwrap_or(crate::ui::theme::MASK_ADD),
             preview_size: egui::Vec2::ZERO,
-            strip_tiles: Sidebar::strip_tiles(),
+            strip_tiles: Sidebar::strip_tiles(MaskStripOrientation::Horizontal),
         }
     }
 
@@ -1014,33 +1012,58 @@ fn paint_drop_highlight(ui: &Ui, rect: egui::Rect) {
 }
 
 /// Lays out the selected mask's card, its component cards and Add on one
-/// surface in the Portrait strip, tinted like a selected row, so the
+/// surface in a mask strip (`strip`), tinted like a selected row, so the
 /// components read as that mask's parts.
-fn open_mask_frame(ui: &mut Ui, card_height: f32, add_contents: impl FnOnce(&mut Ui)) {
+fn open_mask_frame(
+    ui: &mut Ui,
+    strip: kind_picker::StripTiles,
+    add_contents: impl FnOnce(&mut Ui),
+) {
+    /// Space between the surface's edge and the cards, across the strip.
     const MARGIN: i8 = 3;
+    /// The same along it.
+    const END_MARGIN: i8 = 2;
     let radius = moduwu_design::Metrics::of(ui.ctx()).card_radius * 0.75;
-    // The strip centres a child across it only when it knows the child's
-    // height first, so the surface claims it up front.
-    let height = card_height + 2.0 * f32::from(MARGIN);
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), height),
-        egui::Layout::top_down(egui::Align::Min),
-        |ui| {
-            egui::Frame::new()
-                .fill(
-                    ui.visuals()
-                        .selection
-                        .bg_fill
-                        .gamma_multiply(SELECTED_ROW_TINT),
-                )
-                .corner_radius(radius)
-                .inner_margin(egui::Margin::symmetric(2, MARGIN))
+    let frame = egui::Frame::new()
+        .fill(
+            ui.visuals()
+                .selection
+                .bg_fill
+                .gamma_multiply(SELECTED_ROW_TINT),
+        )
+        .corner_radius(radius);
+    match strip.orientation {
+        MaskStripOrientation::Horizontal => {
+            // The strip centres a child across it only when it knows the
+            // child's height first, so the surface claims it up front.
+            let height = strip.card_depth + 2.0 * f32::from(MARGIN);
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    frame
+                        .inner_margin(egui::Margin::symmetric(END_MARGIN, MARGIN))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = moduwu_design::SPACE_XXS;
+                                add_contents(ui);
+                            });
+                        });
+                },
+            );
+        }
+        MaskStripOrientation::Vertical => {
+            frame
+                .inner_margin(egui::Margin::symmetric(MARGIN, END_MARGIN))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = moduwu_design::SPACE_XXS;
+                    // Across the whole strip, as the Portrait strip's
+                    // surface spans its height.
+                    ui.set_width(strip.card_depth);
+                    ui.vertical_centered(|ui| {
+                        ui.spacing_mut().item_spacing.y = moduwu_design::SPACE_XXS;
                         add_contents(ui);
                     });
                 });
-        },
-    );
+        }
+    }
 }

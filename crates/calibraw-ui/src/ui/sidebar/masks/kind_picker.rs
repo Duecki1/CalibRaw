@@ -40,18 +40,51 @@ const GROUPS: [(&str, &[MaskKind]); 3] = [
     ),
 ];
 
-/// The sizes of the Portrait strip's tiles, beside cards `card_height`
-/// points tall: New mask's tile, and the width of the column the buttons
-/// that add a component stack in, as tall as the cards.
+/// The sizes in a mask strip, which runs `orientation`: the Portrait strip
+/// across the photo's bottom, the side strip down the canvas's right edge.
+/// Its cards are `card_depth` points across the strip, around a mask's
+/// thumbnail `thumbnail` points across and a component's
+/// `component_thumbnail`. Beside them sit New mask's tile and the buttons
+/// that add a component: in the Portrait strip a column `combine_extent`
+/// points wide, in the side strip a column of rows that tall each.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct StripTiles {
+    pub(super) orientation: MaskStripOrientation,
+    pub(super) thumbnail: f32,
+    pub(super) component_thumbnail: f32,
     pub(super) new_mask: egui::Vec2,
-    pub(super) combine_width: f32,
-    pub(super) card_height: f32,
+    pub(super) combine_extent: f32,
+    pub(super) card_depth: f32,
 }
 
-/// New mask as a tile starting the Portrait strip (`strip`), or else as a
-/// dashed row.
+impl StripTiles {
+    /// The size of a card `along` points long in the strip's direction and
+    /// as deep across it as every card.
+    pub(super) fn card(self, along: f32) -> egui::Vec2 {
+        match self.orientation {
+            MaskStripOrientation::Horizontal => egui::vec2(along, self.card_depth),
+            MaskStripOrientation::Vertical => egui::vec2(self.card_depth, along),
+        }
+    }
+
+    /// The extent of `size` along the strip.
+    pub(super) fn along(self, size: egui::Vec2) -> f32 {
+        match self.orientation {
+            MaskStripOrientation::Horizontal => size.x,
+            MaskStripOrientation::Vertical => size.y,
+        }
+    }
+
+    /// Where the kind pickers open: below or above a tile in the Portrait
+    /// strip, and left of `ui`'s visible area, over the canvas, in the side
+    /// strip.
+    fn picker_edge(self, ui: &Ui) -> Option<f32> {
+        (self.orientation == MaskStripOrientation::Vertical).then(|| ui.clip_rect().left())
+    }
+}
+
+/// New mask as a tile starting a mask strip (`strip`), or else as a dashed
+/// row.
 pub(super) fn new_mask(ui: &mut Ui, strip: Option<StripTiles>, enabled: bool) -> Option<MaskKind> {
     let title = tr("New mask");
     let response = ui
@@ -60,7 +93,8 @@ pub(super) fn new_mask(ui: &mut Ui, strip: Option<StripTiles>, enabled: bool) ->
             None => add_row(ui, title),
         })
         .inner;
-    show_new_mask_picker(&response, title, None)
+    let edge = strip.and_then(|strip| strip.picker_edge(ui));
+    show_new_mask_picker(&response, title, edge)
 }
 
 /// New mask as the mask list's last row, `height` points tall, opening the
@@ -79,26 +113,13 @@ pub(super) fn new_mask_row(
     show_new_mask_picker(&response, title, Some(list_edge))
 }
 
-/// New mask as a plus icon, for the collapsed mask list; the picker opens
-/// left of `list_edge`.
-pub(super) fn new_mask_icon(ui: &mut Ui, enabled: bool, list_edge: f32) -> Option<MaskKind> {
-    let title = tr("New mask");
-    let response = ui
-        .add_enabled_ui(enabled, |ui| {
-            moduwu_design::ghost_icon_button(ui, Icon::Plus, egui::Vec2::splat(32.0), title)
-        })
-        .inner;
-    show_new_mask_picker(&response, title, Some(list_edge))
-}
-
-/// New mask at the start of the Portrait strip: a rounded square with a
-/// plus, as tall as a mask's thumbnail and centred on the strip's cards.
-/// Like the cards it shows no caption; `title` is its tooltip and
-/// accessible label.
+/// New mask at the start of a mask strip: a rounded tile with a plus
+/// (`StripTiles::new_mask`), centred on the strip's cards. Like the
+/// cards it shows no caption; `title` is its tooltip and accessible label.
 fn new_tile(ui: &mut Ui, title: &str, strip: StripTiles) -> egui::Response {
     let tile = strip.new_mask;
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(tile.x, strip.card_height), egui::Sense::click());
+        ui.allocate_exact_size(strip.card(strip.along(tile)), egui::Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), title)
     });
@@ -131,7 +152,15 @@ fn show_new_mask_picker(
     title: &str,
     list_edge: Option<f32>,
 ) -> Option<MaskKind> {
-    let picker = match list_edge {
+    kind_picker(list_edge)
+        .title(title)
+        .show_menu(response, mask_kind_tiles)
+}
+
+/// A kind picker below or above its button, or left of `list_edge` when the
+/// button sits in a list or strip at the canvas's right edge.
+fn kind_picker<'a>(list_edge: Option<f32>) -> moduwu_design::Picker<'a> {
+    match list_edge {
         Some(edge) => {
             moduwu_design::Picker::new(KIND_PICKER_MIN_WIDTH, moduwu_design::PickerPlacement::Left)
                 .left_of(edge)
@@ -140,8 +169,7 @@ fn show_new_mask_picker(
             KIND_PICKER_MIN_WIDTH,
             moduwu_design::PickerPlacement::BelowOrAbove,
         ),
-    };
-    picker.title(title).show_menu(response, mask_kind_tiles)
+    }
 }
 
 /// The modes a new component combines by, in the order their buttons show.
@@ -161,9 +189,10 @@ pub(super) enum AddComponentStyle {
     /// glyph or, where that does not fit, under it, and a row each where
     /// neither fits. The mask list and the Portrait Mask tab.
     Row(f32),
-    /// Three buttons stacked in a narrow column as tall as the cards
-    /// (`StripTiles`), each name beside its glyph where all three fit and
-    /// glyphs alone otherwise: the open mask in the Portrait strip.
+    /// Three buttons stacked in a column (`StripTiles`): as tall as the
+    /// cards and narrow in the Portrait strip, as wide as the cards in the
+    /// side strip. Each name shows beside its glyph where all three fit,
+    /// and glyphs alone otherwise.
     Tiles(StripTiles),
 }
 
@@ -187,6 +216,7 @@ pub(super) fn add_component_buttons(
 ) -> Option<(MaskKind, MaskCombineMode)> {
     /// The space between the buttons.
     const GAP: f32 = 2.0;
+    let mut picker_edge = None;
     let (size, label, height, stacked_rows) = match style {
         AddComponentStyle::Row(height) => {
             ui.add_space(moduwu_design::SPACE_XS);
@@ -218,10 +248,20 @@ pub(super) fn add_component_buttons(
             }
         }
         AddComponentStyle::Tiles(strip) => {
-            let size = egui::vec2(
-                strip.combine_width,
-                ((strip.card_height - 2.0 * GAP) / 3.0).max(1.0),
-            );
+            picker_edge = strip.picker_edge(ui);
+            let share = ((strip.card_depth - 2.0 * GAP) / 3.0).max(1.0);
+            let (size, height, stacked) = match strip.orientation {
+                MaskStripOrientation::Horizontal => (
+                    egui::vec2(strip.combine_extent, share),
+                    strip.card_depth,
+                    true,
+                ),
+                MaskStripOrientation::Vertical => (
+                    egui::vec2(strip.card_depth, strip.combine_extent),
+                    3.0 * strip.combine_extent + 2.0 * GAP,
+                    true,
+                ),
+            };
             let fits = COMBINE_MODES
                 .iter()
                 .all(|&combine| combine_button_width(ui, combine, CombineLabel::Beside) <= size.x);
@@ -230,7 +270,7 @@ pub(super) fn add_component_buttons(
             } else {
                 CombineLabel::Hidden
             };
-            (size, label, strip.card_height, true)
+            (size, label, height, stacked)
         }
     };
     let (extent, layout) = if stacked_rows {
@@ -251,12 +291,9 @@ pub(super) fn add_component_buttons(
             let response = ui
                 .add_enabled_ui(enabled, |ui| combine_button(ui, combine, size, label))
                 .inner;
-            if let Some(kind) = moduwu_design::Picker::new(
-                KIND_PICKER_MIN_WIDTH,
-                moduwu_design::PickerPlacement::BelowOrAbove,
-            )
-            .title(add_component_title(combine))
-            .show_menu(&response, mask_kind_tiles)
+            if let Some(kind) = kind_picker(picker_edge)
+                .title(add_component_title(combine))
+                .show_menu(&response, mask_kind_tiles)
             {
                 picked = Some((kind, combine));
             }

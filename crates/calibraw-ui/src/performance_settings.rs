@@ -66,6 +66,10 @@ pub(crate) enum MaskOverlayTint {
 pub(crate) struct PerformanceSettings {
     pub develop_histogram_open: bool,
     pub mask_list_placement: MaskListPlacement,
+    /// The docked arrangement's mask list is collapsed into the strip along
+    /// the photo's right edge, wherever it is placed expanded. Android
+    /// starts collapsed; only its tablets dock the list.
+    pub mask_list_collapsed: bool,
     pub mask_overlay_tint: MaskOverlayTint,
     /// Draw the histogram over the preview.
     pub develop_histogram_overlay: bool,
@@ -447,6 +451,7 @@ impl PerformanceSettings {
         Self {
             develop_histogram_open: caps.is_desktop(),
             mask_list_placement: MaskListPlacement::default(),
+            mask_list_collapsed: caps.is_mobile(),
             mask_overlay_tint: MaskOverlayTint::default(),
             develop_histogram_overlay: caps.is_mobile(),
             tone_curve_overlay_vertical: true,

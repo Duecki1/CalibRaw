@@ -90,10 +90,13 @@ impl Sidebar {
     /// Long edge of the selected mask's coverage thumbnail, which its card
     /// shows as a preview across the mask list's width (about 250 points).
     const SELECTED_MASK_THUMBNAIL_EDGE: u32 = 512;
-    /// The Portrait strip: its cards ([`Self::STRIP_CARD_HEIGHT`]), the open
+    /// The Portrait strip: its cards ([`Self::STRIP_CARD_DEPTH`]), the open
     /// mask's surface around them, and the strip's own margin. It is as tall
     /// for every photo; the cards' widths follow the photo's ratio.
-    pub(crate) const PORTRAIT_MASK_STRIP_HEIGHT: f32 = Self::STRIP_CARD_HEIGHT + 14.0;
+    pub(crate) const PORTRAIT_MASK_STRIP_HEIGHT: f32 = Self::STRIP_CARD_DEPTH + 14.0;
+    /// The side strip, the same turned upright around its larger cards
+    /// ([`Self::SIDE_STRIP_CARD_DEPTH`]).
+    pub(crate) const SIDE_MASK_STRIP_WIDTH: f32 = Self::SIDE_STRIP_CARD_DEPTH + 14.0;
 }
 
 mod ai_update;
@@ -117,3 +120,4 @@ mod watermark;
 pub(crate) use context_bar::ContextBar;
 pub(crate) use export::{export_settings_controls, ExportControlsChange};
 pub(crate) use mask_effects::{effect_card_open, focus_range_adjusting};
+pub(crate) use masks::MaskListOnPhoto;

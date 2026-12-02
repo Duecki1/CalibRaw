@@ -359,6 +359,7 @@ impl CalibRawApp {
                 image_relative_brush_size: performance.image_relative_brush_size,
                 show_develop_navigation_labels: performance.show_develop_navigation_labels,
                 mask_list_placement: performance.mask_list_placement,
+                mask_list_collapsed: performance.mask_list_collapsed,
                 mask_overlay_tint: performance.mask_overlay_tint,
                 close_other_cards: performance.close_other_cards,
                 develop_card_order: performance.develop_card_order.clone(),

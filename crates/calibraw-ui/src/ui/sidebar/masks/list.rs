@@ -14,8 +14,8 @@ const MIN_LIST_WIDTH: f32 = 160.0;
 /// as their rows are.
 const TOUCH_LIST_WIDTH: f32 = 264.0;
 const TOUCH_MIN_LIST_WIDTH: f32 = 240.0;
-const COLLAPSED_WIDTH: f32 = 64.0;
-/// Space between the floating list and the canvas edges, in points.
+/// Space between the floating list or the side strip and the canvas edges,
+/// in points.
 const LIST_INSET: f32 = 12.0;
 /// Space between the floating list's edge and its rows, in points.
 const LIST_MARGIN: i8 = 6;
@@ -49,6 +49,9 @@ const KIND_ICON_EDGE: f32 = 15.0;
 const EYE_TARGET_WIDTH: f32 = 28.0;
 /// Space above and below the divider over the expanded list's last row.
 const FOOTER_GAP: f32 = 4.0;
+/// Space between the side strip's edge and its contents, as the Portrait
+/// strip's.
+const STRIP_MARGIN: f32 = 4.0;
 /// The overlay colours in the order the swatches show them.
 const OVERLAY_TINTS: [(MaskOverlayTint, &str); 6] = [
     (MaskOverlayTint::Auto, "Auto"),
@@ -64,29 +67,19 @@ impl Sidebar {
         app.ui.sidebar_tab == SidebarTab::Masks
     }
 
-    fn mask_list_collapsed_id() -> egui::Id {
-        egui::Id::new("develop-mask-list-collapsed")
+    fn mask_list_height_id(shown: MaskListOnPhoto) -> egui::Id {
+        egui::Id::new(("floating-mask-list-height", shown))
     }
 
-    fn floating_mask_list_height_id() -> egui::Id {
-        egui::Id::new("floating-mask-list-height")
-    }
-
+    /// The docked column's width while the list is docked, expanded and
+    /// fits beside the panel; otherwise the list shows over the photo
+    /// ([`Self::mask_list_on_canvas`]).
     pub(crate) fn mask_list_docked_width(app: &CalibRawApp, ui: &Ui) -> Option<f32> {
         (Self::shows_mask_list(app)
-            && app.preferences.mask_list_placement == MaskListPlacement::Docked)
-            .then(|| {
-                let requested = if Self::mask_list_collapsed(ui.ctx()) {
-                    COLLAPSED_WIDTH
-                } else {
-                    Self::docked_mask_list_width(ui.ctx())
-                };
-                if ui.available_width() >= requested + 160.0 {
-                    requested
-                } else {
-                    COLLAPSED_WIDTH
-                }
-            })
+            && app.preferences.mask_list_placement == MaskListPlacement::Docked
+            && !app.preferences.mask_list_collapsed)
+            .then(|| Self::docked_mask_list_width(ui.ctx()))
+            .filter(|&width| ui.available_width() >= width + 160.0)
     }
 
     /// The docked column's width, the gap beside it included: 244 points
@@ -115,69 +108,93 @@ impl Sidebar {
         }
     }
 
-    fn mask_list_collapsed(ctx: &egui::Context) -> bool {
-        ctx.data(|data| data.get_temp(Self::mask_list_collapsed_id()))
-            .unwrap_or(false)
+    /// Whether the collapsed list can expand where it is placed: the
+    /// floating list needs the canvas wide enough for it, the docked column
+    /// a window wide enough for it beside the panel.
+    fn mask_list_can_expand(app: &CalibRawApp, ctx: &egui::Context) -> bool {
+        match app.preferences.mask_list_placement {
+            MaskListPlacement::Docked => ctx.content_rect().width() >= 640.0,
+            MaskListPlacement::Floating => {
+                let (_, min_width) = Self::floating_mask_list_widths(ctx);
+                crate::ui::preview::exposed_canvas(ctx)
+                    .is_none_or(|canvas| canvas.width() >= min_width + 2.0 * LIST_INSET)
+            }
+        }
     }
 
-    /// The height the floating list measured for itself, its margins
-    /// included, when it was last drawn.
-    fn floating_mask_list_height(ctx: &egui::Context) -> Option<f32> {
-        ctx.data(|data| data.get_temp(Self::floating_mask_list_height_id()))
+    /// The height `shown` measured for itself, its margins included, when
+    /// it was last drawn.
+    fn measured_mask_list_height(ctx: &egui::Context, shown: MaskListOnPhoto) -> Option<f32> {
+        ctx.data(|data| data.get_temp(Self::mask_list_height_id(shown)))
     }
 
-    /// Remembers the floating list's measured `height`. When it changed, the
+    /// Remembers the measured `height` of `shown`. When it changed, the
     /// list was placed with the old one this pass, so the pass is discarded
     /// and laid out again; where egui declines another pass, the next frame
     /// corrects it.
-    fn remember_floating_mask_list_height(ctx: &egui::Context, height: f32) {
-        if Self::floating_mask_list_height(ctx).is_some_and(|known| (known - height).abs() < 0.5) {
+    fn remember_mask_list_height(ctx: &egui::Context, shown: MaskListOnPhoto, height: f32) {
+        if Self::measured_mask_list_height(ctx, shown)
+            .is_some_and(|known| (known - height).abs() < 0.5)
+        {
             return;
         }
-        ctx.data_mut(|data| data.insert_temp(Self::floating_mask_list_height_id(), height));
+        ctx.data_mut(|data| data.insert_temp(Self::mask_list_height_id(shown), height));
         ctx.request_discard("floating mask list height");
         ctx.request_repaint();
     }
 
-    pub(crate) fn floating_mask_list_rect(
+    /// Where the mask list shows over the docked arrangement's `canvas`,
+    /// unless it is `docked` beside the panel: the expanded list floating
+    /// at the top right, or, while it is collapsed or its placement has no
+    /// room for it, the side strip down the right edge.
+    pub(crate) fn mask_list_on_canvas(
         app: &CalibRawApp,
         ctx: &egui::Context,
         canvas: Rect,
-    ) -> Option<Rect> {
-        if !Self::shows_mask_list(app)
-            || app.preferences.mask_list_placement != MaskListPlacement::Floating
-        {
+        docked: bool,
+    ) -> Option<(Rect, MaskListOnPhoto)> {
+        if !Self::shows_mask_list(app) || docked {
             return None;
         }
         let available = canvas.width() - 2.0 * LIST_INSET;
-        let (list_width, min_width) = Self::floating_mask_list_widths(ctx);
-        let collapsed = Self::mask_list_collapsed(ctx) || available < min_width;
-        let width = if collapsed {
-            COLLAPSED_WIDTH
-        } else {
-            list_width.min(available)
-        };
-        if available < width {
-            return None;
-        }
         // A canvas too short for the list hides it. Otherwise the list is as
         // tall as it measured itself, up to the canvas, however short that
         // is: a list that is only New mask is shorter than the threshold, and
         // a hidden list would never measure itself again. Before the first
         // measurement it takes the canvas; that pass is discarded.
         let room = canvas.height() - 2.0 * LIST_INSET;
-        let height = Self::floating_mask_list_height(ctx)
+        if room < 70.0 {
+            return None;
+        }
+        let (list_width, min_width) = Self::floating_mask_list_widths(ctx);
+        let shown = if app.preferences.mask_list_placement == MaskListPlacement::Floating
+            && !app.preferences.mask_list_collapsed
+            && available >= min_width
+        {
+            MaskListOnPhoto::List
+        } else {
+            MaskListOnPhoto::SideStrip
+        };
+        let width = match shown {
+            MaskListOnPhoto::List => list_width.min(available),
+            MaskListOnPhoto::SideStrip | MaskListOnPhoto::BottomStrip => {
+                Self::SIDE_MASK_STRIP_WIDTH
+            }
+        };
+        if available < width {
+            return None;
+        }
+        let height = Self::measured_mask_list_height(ctx, shown)
             .unwrap_or(f32::INFINITY)
             .min(room);
-        (room >= 70.0).then(|| {
-            Rect::from_min_size(
-                egui::pos2(
-                    canvas.right() - LIST_INSET - width,
-                    canvas.top() + LIST_INSET,
-                ),
-                egui::vec2(width, height),
-            )
-        })
+        let rect = Rect::from_min_size(
+            egui::pos2(
+                canvas.right() - LIST_INSET - width,
+                canvas.top() + LIST_INSET,
+            ),
+            egui::vec2(width, height),
+        );
+        Some((rect, shown))
     }
 
     pub(crate) fn portrait_mask_strip_rect(app: &CalibRawApp, exposed: Rect) -> Option<Rect> {
@@ -201,13 +218,14 @@ impl Sidebar {
         app: &mut CalibRawApp,
         frame: &eframe::Frame,
         rect: Rect,
-        strip: bool,
+        shown: MaskListOnPhoto,
     ) {
-        let id = if strip {
-            "portrait-mask-strip"
-        } else {
-            "floating-mask-list"
+        let id = match shown {
+            MaskListOnPhoto::List => "floating-mask-list",
+            MaskListOnPhoto::BottomStrip => "portrait-mask-strip",
+            MaskListOnPhoto::SideStrip => "side-mask-strip",
         };
+        let strip = shown != MaskListOnPhoto::List;
         egui::Area::new(egui::Id::new(id))
             .order(egui::Order::Middle)
             .fixed_pos(rect.min)
@@ -222,7 +240,7 @@ impl Sidebar {
                 // translucent colour.
                 let metrics = moduwu_design::Metrics::of(ui.ctx());
                 let radius = metrics.card_radius;
-                if !strip {
+                if shown != MaskListOnPhoto::BottomStrip {
                     let shadow = egui::epaint::Shadow {
                         offset: [0, 6],
                         blur: 20,
@@ -246,18 +264,68 @@ impl Sidebar {
                     ),
                     StrokeKind::Inside,
                 );
-                let content = rect.shrink(if strip { 4.0 } else { f32::from(LIST_MARGIN) });
-                let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(content));
-                if strip {
-                    Self::show_mask_strip(&mut ui, app, frame, MaskListStyle::Strip);
+                let margin = if strip {
+                    STRIP_MARGIN
                 } else {
-                    let height = Self::show_desktop_mask_list(&mut ui, app, frame, false);
-                    Self::remember_floating_mask_list_height(
-                        ctx,
-                        height + 2.0 * f32::from(LIST_MARGIN),
-                    );
-                }
+                    f32::from(LIST_MARGIN)
+                };
+                let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(margin)));
+                let height = match shown {
+                    MaskListOnPhoto::BottomStrip => {
+                        Self::show_mask_strip(
+                            &mut ui,
+                            app,
+                            frame,
+                            MaskListStyle::Strip(MaskStripOrientation::Horizontal),
+                        );
+                        return;
+                    }
+                    MaskListOnPhoto::SideStrip => Self::show_side_mask_strip(&mut ui, app, frame),
+                    MaskListOnPhoto::List => {
+                        Self::show_desktop_mask_list(&mut ui, app, frame, false)
+                    }
+                };
+                Self::remember_mask_list_height(ctx, shown, height + 2.0 * margin);
             });
+    }
+
+    /// The collapsed desktop list: Expand, then the Portrait strip turned
+    /// upright, its cards stacked down the canvas's right edge. Returns the
+    /// height the contents need, cards scrolled out of view included.
+    fn show_side_mask_strip(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) -> f32 {
+        let top = ui.cursor().top();
+        let can_expand = Self::mask_list_can_expand(app, ui.ctx());
+        let edge = egui::Vec2::splat(if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
+            40.0
+        } else {
+            28.0
+        });
+        ui.vertical_centered(|ui| {
+            if ui
+                .add_enabled_ui(can_expand, |ui| {
+                    moduwu_design::ghost_icon_button(
+                        ui,
+                        moduwu_design::Icon::Expand,
+                        edge,
+                        tr("Expand mask list"),
+                    )
+                })
+                .inner
+                .clicked()
+            {
+                app.set_mask_list_collapsed(false);
+                ui.ctx().request_discard("mask list expanded");
+            }
+        });
+        ui.add_space(moduwu_design::SPACE_XS);
+        let header = ui.cursor().top() - top;
+        let cards = Self::show_mask_strip(
+            ui,
+            app,
+            frame,
+            MaskListStyle::Strip(MaskStripOrientation::Vertical),
+        );
+        header + cards.height
     }
 
     pub(crate) fn mask_list_frame(
@@ -277,8 +345,9 @@ impl Sidebar {
     /// the panel, the same in both: a row per mask in stack order, the
     /// selected one opened into its coverage preview and its indented
     /// components, then New mask, Dock or Float and Collapse in the last
-    /// row. Collapsed, it shows Expand, New and a thumbnail per mask. New's
-    /// picker opens left of the list, over the canvas.
+    /// row. Collapsed, it is the side strip instead
+    /// ([`Self::show_side_mask_strip`]). New's picker opens left of the
+    /// list, over the canvas.
     ///
     /// Returns the height the contents need, rows scrolled out of view
     /// included, which the floating list takes as its own.
@@ -288,15 +357,6 @@ impl Sidebar {
         frame: &eframe::Frame,
         docked: bool,
     ) -> f32 {
-        let (_, min_width) = Self::floating_mask_list_widths(ui.ctx());
-        let can_expand = if docked {
-            ui.ctx().content_rect().width() >= 640.0
-        } else {
-            crate::ui::preview::exposed_canvas(ui.ctx())
-                .is_none_or(|canvas| canvas.width() >= min_width + 2.0 * LIST_INSET)
-        };
-        let collapsed = Self::mask_list_collapsed(ui.ctx())
-            || ui.available_width() < min_width - 2.0 * f32::from(LIST_MARGIN);
         let can_add_group = app.masks.stack.masks.len() < MAX_LOCAL_MASKS;
         // Like the panel, the list leaves its own space between its parts.
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -305,34 +365,6 @@ impl Sidebar {
         } else {
             ui.max_rect().left() - f32::from(LIST_MARGIN)
         };
-
-        if collapsed {
-            let top = ui.cursor().top();
-            let mut new_mask = None;
-            ui.vertical_centered(|ui| {
-                ui.spacing_mut().item_spacing.y = moduwu_design::SPACE_XS;
-                if ui
-                    .add_enabled_ui(can_expand, |ui| {
-                        moduwu_design::ghost_icon_button(
-                            ui,
-                            moduwu_design::Icon::Expand,
-                            egui::Vec2::splat(28.0),
-                            tr("Expand mask list"),
-                        )
-                    })
-                    .inner
-                    .clicked()
-                {
-                    Self::set_mask_list_collapsed(ui.ctx(), false);
-                }
-                new_mask = kind_picker::new_mask_icon(ui, can_add_group, list_edge);
-                ui.add_space(moduwu_design::SPACE_XS);
-            });
-            let header = ui.cursor().top() - top;
-            Self::create_listed_mask(ui, app, frame, new_mask);
-            let cards = Self::show_mask_strip(ui, app, frame, MaskListStyle::Thumbnails);
-            return header + cards.height;
-        }
 
         let footer_height = list_footer_height(ui.ctx());
         let body = ui.available_rect_before_wrap();
@@ -353,14 +385,8 @@ impl Sidebar {
         );
         let mut footer = ui.new_child(egui::UiBuilder::new().max_rect(footer_rect));
         footer.shrink_clip_rect(footer_rect);
-        let new_mask = Self::show_mask_list_footer(
-            &mut footer,
-            app,
-            docked,
-            can_expand,
-            can_add_group,
-            list_edge,
-        );
+        let new_mask =
+            Self::show_mask_list_footer(&mut footer, app, docked, can_add_group, list_edge);
         Self::create_listed_mask(ui, app, frame, new_mask);
         ui.advance_cursor_after_rect(body);
         cards.height + footer_height
@@ -395,7 +421,6 @@ impl Sidebar {
         ui: &mut Ui,
         app: &mut CalibRawApp,
         docked: bool,
-        can_expand: bool,
         can_add_group: bool,
         list_edge: f32,
     ) -> Option<MaskKind> {
@@ -417,19 +442,16 @@ impl Sidebar {
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if ui
-                    .add_enabled_ui(can_expand, |ui| {
-                        moduwu_design::ghost_icon_button(
-                            ui,
-                            moduwu_design::Icon::Collapse,
-                            edge,
-                            tr("Collapse mask list"),
-                        )
-                    })
-                    .inner
-                    .clicked()
+                if moduwu_design::ghost_icon_button(
+                    ui,
+                    moduwu_design::Icon::Collapse,
+                    edge,
+                    tr("Collapse mask list"),
+                )
+                .clicked()
                 {
-                    Self::set_mask_list_collapsed(ui.ctx(), true);
+                    app.set_mask_list_collapsed(true);
+                    ui.ctx().request_discard("mask list collapsed");
                 }
                 let (glyph, label, next) = if docked {
                     (
@@ -446,15 +468,12 @@ impl Sidebar {
                 };
                 if moduwu_design::ghost_icon_button(ui, glyph, edge, label).clicked() {
                     app.set_mask_list_placement(next);
+                    ui.ctx().request_discard("mask list placement");
                 }
                 kind_picker::new_mask_row(ui, can_add_group, list_edge, row)
             },
         )
         .inner
-    }
-
-    fn set_mask_list_collapsed(ctx: &egui::Context, collapsed: bool) {
-        ctx.data_mut(|data| data.insert_temp(Self::mask_list_collapsed_id(), collapsed));
     }
 
     /// The overlay switch and colour menu at the top right of the selected
@@ -474,7 +493,9 @@ impl Sidebar {
             egui::vec2(2.0 * edge, edge),
         );
         let (switch_rect, colour_rect) = pill.split_left_right_at_fraction(0.5);
-        let id = egui::Id::new("mask-list-overlay");
+        // Under the list's own id: the frame Float is pressed in draws both
+        // the docked column and the floating list, each with these controls.
+        let id = ui.make_persistent_id("mask-list-overlay");
         let forced = PreviewVisibility::mask_overlay_forced(ui.ctx());
         let switch_label = tr("Keep overlay visible");
         let switch = ui.interact(switch_rect, id.with("switch"), Sense::click());
@@ -716,18 +737,31 @@ pub(super) fn preview_size(width: f32, aspect: f32) -> egui::Vec2 {
     egui::vec2((height * aspect).min(width), height)
 }
 
+/// What the mask list shows over the photo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum MaskListOnPhoto {
+    /// The expanded desktop list, at the canvas's top right.
+    List,
+    /// The Portrait strip, along the bottom of the photo.
+    BottomStrip,
+    /// The collapsed desktop list: the Portrait strip turned upright, down
+    /// the canvas's right edge.
+    SideStrip,
+}
+
+/// How the mask cards draw: as the desktop list's rows, or as the strip of
+/// thumbnails running one way.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum MaskListStyle {
     Rows,
-    Thumbnails,
-    Strip,
+    Strip(MaskStripOrientation),
 }
 
 impl MaskListStyle {
     pub(super) fn orientation(self) -> MaskStripOrientation {
         match self {
-            Self::Strip => MaskStripOrientation::Horizontal,
-            Self::Rows | Self::Thumbnails => MaskStripOrientation::Vertical,
+            Self::Strip(orientation) => orientation,
+            Self::Rows => MaskStripOrientation::Vertical,
         }
     }
 }

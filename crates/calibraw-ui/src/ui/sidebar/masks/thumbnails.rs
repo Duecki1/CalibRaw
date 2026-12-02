@@ -2,18 +2,25 @@ use super::*;
 
 /// Heights of a mask's and a component's thumbnail in the Portrait strip,
 /// the same for every photo: a vertical photo's. Their widths follow the
-/// photo's ratio ([`strip_thumbnail_size`]), so a 3:2 photo's are 90×60 and
-/// 66×44, a 2:3 photo's 40×60 and 29×44.
-const STRIP_THUMBNAIL_HEIGHT: f32 = 60.0;
-const COMPONENT_THUMBNAIL_HEIGHT: f32 = 44.0;
-/// Area, in square points, of a mask's thumbnail in the collapsed desktop
-/// list, in the photo's ratio ([`thumbnail_size`]).
-const COLLAPSED_THUMBNAIL_AREA: f32 = 42.0 * 30.0;
-/// Width of the column of Add, Subtract and Intersect in the Portrait
-/// strip: wide enough to hit each of the three stacked buttons easily,
-/// narrow enough that the strip's width goes to the cards. The three share
-/// the cards' height.
-const STRIP_COMBINE_WIDTH: f32 = 44.0;
+/// photo's ratio ([`strip_thumbnail_size`]), so a 3:2 photo's are 90×60
+/// and 66×44, a 2:3 photo's 40×60 and 29×44.
+const STRIP_THUMBNAIL_DEPTH: f32 = 60.0;
+const COMPONENT_THUMBNAIL_DEPTH: f32 = 44.0;
+/// Widths of the same in the side strip, which has the canvas's height to
+/// fill and so shows them larger. Their heights follow the photo's ratio:
+/// a 3:2 photo's are 84×56 and 64×43, a 2:3 photo's 84×126 and 64×96.
+const SIDE_THUMBNAIL_DEPTH: f32 = 84.0;
+const SIDE_COMPONENT_THUMBNAIL_DEPTH: f32 = 64.0;
+/// Width of the Portrait strip's column of Add, Subtract and Intersect:
+/// wide enough to hit each of the three stacked buttons easily, narrow
+/// enough that the strip's width goes to the cards. The three share the
+/// cards' height.
+const STRIP_COMBINE_EXTENT: f32 = 44.0;
+/// Height of each of the three in the side strip, where they stack across
+/// the cards' width.
+const SIDE_COMBINE_EXTENT: f32 = 30.0;
+/// Height of New mask's tile in the side strip, across the cards' width.
+const SIDE_NEW_MASK_HEIGHT: f32 = 44.0;
 /// The glyph on a component thumbnail's top-left corner that shows how it
 /// combines: its size, and how far its centre sits inside the corner.
 const COMBINE_CORNER_GLYPH: f32 = 12.0;
@@ -27,19 +34,36 @@ const SELECTION_RING_WIDTH: f32 = 3.0;
 impl Sidebar {
     /// Corner radius of a coverage thumbnail ([`Self::paint_mask_cover_thumbnail`]).
     pub(super) const COVER_RADIUS: f32 = 6.0;
-    /// Height of a Portrait strip card: a mask's thumbnail with room for
-    /// the selection ring around it. Cards show no name; it is their
-    /// tooltip and accessible label.
-    pub(in crate::ui::sidebar) const STRIP_CARD_HEIGHT: f32 =
-        STRIP_THUMBNAIL_HEIGHT + 2.0 * SELECTION_RING_OFFSET;
+    /// Height of a Portrait strip card, and width of a side strip card: a
+    /// mask's thumbnail with room for the selection ring around it. Cards
+    /// show no name; it is their tooltip and accessible label.
+    pub(in crate::ui::sidebar) const STRIP_CARD_DEPTH: f32 =
+        STRIP_THUMBNAIL_DEPTH + 2.0 * SELECTION_RING_OFFSET;
+    pub(in crate::ui::sidebar) const SIDE_STRIP_CARD_DEPTH: f32 =
+        SIDE_THUMBNAIL_DEPTH + 2.0 * SELECTION_RING_OFFSET;
 
-    /// The Portrait strip's tiles: New mask a square as tall as a mask's
-    /// thumbnail, and the column of combine buttons as tall as the cards.
-    pub(super) fn strip_tiles() -> super::kind_picker::StripTiles {
-        super::kind_picker::StripTiles {
-            new_mask: egui::Vec2::splat(STRIP_THUMBNAIL_HEIGHT),
-            combine_width: STRIP_COMBINE_WIDTH,
-            card_height: Self::STRIP_CARD_HEIGHT,
+    /// The tiles of a mask strip running `orientation`. In the Portrait
+    /// strip New mask is a square as tall as a mask's thumbnail; in the
+    /// side strip it is as wide as one and short. The combine buttons
+    /// span the cards' depth.
+    pub(super) fn strip_tiles(orientation: MaskStripOrientation) -> super::kind_picker::StripTiles {
+        match orientation {
+            MaskStripOrientation::Horizontal => super::kind_picker::StripTiles {
+                orientation,
+                thumbnail: STRIP_THUMBNAIL_DEPTH,
+                component_thumbnail: COMPONENT_THUMBNAIL_DEPTH,
+                new_mask: egui::Vec2::splat(STRIP_THUMBNAIL_DEPTH),
+                combine_extent: STRIP_COMBINE_EXTENT,
+                card_depth: Self::STRIP_CARD_DEPTH,
+            },
+            MaskStripOrientation::Vertical => super::kind_picker::StripTiles {
+                orientation,
+                thumbnail: SIDE_THUMBNAIL_DEPTH,
+                component_thumbnail: SIDE_COMPONENT_THUMBNAIL_DEPTH,
+                new_mask: egui::vec2(SIDE_THUMBNAIL_DEPTH, SIDE_NEW_MASK_HEIGHT),
+                combine_extent: SIDE_COMBINE_EXTENT,
+                card_depth: Self::SIDE_STRIP_CARD_DEPTH,
+            },
         }
     }
 
@@ -230,11 +254,14 @@ impl Sidebar {
         textures.truncate(desired_len);
     }
 
-    /// A mask in the Portrait strip: its coverage thumbnail in the photo's
-    /// ratio, ringed in the selection colour while `selected`. The
-    /// card is as wide as its thumbnail. Its name is the tooltip.
+    /// A mask in a mask strip (`strip`): its coverage thumbnail in the
+    /// photo's ratio, ringed in the selection colour while `selected`. The
+    /// card is as long as its thumbnail along the strip. Its name is the
+    /// tooltip.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn mask_thumbnail_card(
         ui: &mut Ui,
+        strip: super::kind_picker::StripTiles,
         photo: Option<(egui::TextureId, [u32; 2])>,
         texture: Option<&egui::TextureHandle>,
         label: &str,
@@ -242,11 +269,8 @@ impl Sidebar {
         enabled: bool,
         tint: egui::Color32,
     ) -> egui::Response {
-        let thumbnail = strip_thumbnail_size(photo, STRIP_THUMBNAIL_HEIGHT);
-        let size = egui::vec2(
-            thumbnail.x + 2.0 * SELECTION_RING_OFFSET,
-            Self::STRIP_CARD_HEIGHT,
-        );
+        let thumbnail = strip_thumbnail_size(photo, strip.thumbnail, strip.orientation);
+        let size = strip_card_size(strip, thumbnail);
         let (rect, response) = ui.allocate_exact_size(size, super::list::mask_selection_sense(ui));
         response.widget_info(|| {
             egui::WidgetInfo::selected(
@@ -274,15 +298,17 @@ impl Sidebar {
         response.on_hover_text(label)
     }
 
-    /// A component of the open mask in the Portrait strip: its coverage
+    /// A component of the open mask in a mask strip (`strip`): its coverage
     /// thumbnail, which `thumbnail` paints, ringed in the selection colour
-    /// while `selected`. The card is as wide as the thumbnail, which takes
-    /// `photo`'s ratio, as the mask's does. A component after the first shows how
-    /// it `combine`s on the thumbnail's top-left corner.
-    /// Its name is the tooltip; `thumbnail` dims it while the component is
-    /// off. Its menu is in the Mask tab.
+    /// while `selected`. The card is as long as the thumbnail along the
+    /// strip, which takes `photo`'s ratio, as the mask's does. A component
+    /// after the first shows how it `combine`s on the thumbnail's top-left
+    /// corner. Its name is the tooltip; `thumbnail` dims it while the
+    /// component is off. Its menu is in the Mask tab.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn component_thumbnail_card(
         ui: &mut Ui,
+        strip: super::kind_picker::StripTiles,
         label: &str,
         photo: Option<(egui::TextureId, [u32; 2])>,
         combine: Option<MaskCombineMode>,
@@ -290,11 +316,8 @@ impl Sidebar {
         enabled: bool,
         thumbnail: impl FnOnce(&egui::Painter, egui::Rect),
     ) -> egui::Response {
-        let image_size = strip_thumbnail_size(photo, COMPONENT_THUMBNAIL_HEIGHT);
-        let size = egui::vec2(
-            image_size.x + 2.0 * SELECTION_RING_OFFSET,
-            Self::STRIP_CARD_HEIGHT,
-        );
+        let image_size = strip_thumbnail_size(photo, strip.component_thumbnail, strip.orientation);
+        let size = strip_card_size(strip, image_size);
         let (rect, response) = ui.allocate_exact_size(size, super::list::mask_selection_sense(ui));
         response.widget_info(|| {
             egui::WidgetInfo::selected(
@@ -372,63 +395,6 @@ impl Sidebar {
         }
         image
     }
-
-    /// A mask in the collapsed list: its coverage thumbnail, ringed in the
-    /// selection colour while `selected`. The name shows on hover.
-    pub(super) fn collapsed_mask_thumbnail(
-        ui: &mut Ui,
-        photo: Option<(egui::TextureId, [u32; 2])>,
-        coverage: Option<&egui::TextureHandle>,
-        name: &str,
-        selected: bool,
-        enabled: bool,
-        tint: egui::Color32,
-    ) -> egui::Response {
-        use eframe::egui::{Stroke, StrokeKind};
-        const SLOT_HEIGHT: f32 = 40.0;
-        let thumbnail = thumbnail_size(photo, COLLAPSED_THUMBNAIL_AREA);
-        let (slot, response) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width().max(thumbnail.x), SLOT_HEIGHT),
-            super::list::mask_selection_sense(ui),
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(
-                egui::WidgetType::SelectableLabel,
-                ui.is_enabled(),
-                selected,
-                name,
-            )
-        });
-        if ui.is_rect_visible(slot) {
-            let rect = egui::Rect::from_center_size(slot.center(), thumbnail);
-            Self::paint_mask_cover_thumbnail(
-                ui.painter(),
-                rect,
-                photo,
-                coverage,
-                enabled,
-                tint,
-                Self::COVER_RADIUS,
-            );
-            let painter = ui.painter();
-            if selected || response.has_focus() {
-                painter.rect_stroke(
-                    rect.expand(5.0),
-                    11.0,
-                    Stroke::new(3.0, moduwu_design::selection_outline(ui.visuals())),
-                    StrokeKind::Inside,
-                );
-            } else {
-                painter.rect_stroke(
-                    rect.expand(1.0),
-                    7.0,
-                    Stroke::new(1.0, egui::Color32::from_white_alpha(60)),
-                    StrokeKind::Outside,
-                );
-            }
-        }
-        response.on_hover_text(name)
-    }
 }
 
 /// A coverage thumbnail of `area` square points in `photo`'s ratio, so a
@@ -439,9 +405,25 @@ pub(super) fn thumbnail_size(photo: Option<(egui::TextureId, [u32; 2])>, area: f
     egui::vec2((area * aspect).sqrt(), (area / aspect).sqrt())
 }
 
-/// A Portrait strip thumbnail `height` points tall in `photo`'s ratio.
-fn strip_thumbnail_size(photo: Option<(egui::TextureId, [u32; 2])>, height: f32) -> egui::Vec2 {
-    egui::vec2(height * thumbnail_aspect(photo), height)
+/// A thumbnail `depth` points across a mask strip running `orientation`,
+/// in `photo`'s ratio: that tall in the Portrait strip, that wide in the
+/// side strip.
+fn strip_thumbnail_size(
+    photo: Option<(egui::TextureId, [u32; 2])>,
+    depth: f32,
+    orientation: MaskStripOrientation,
+) -> egui::Vec2 {
+    let aspect = thumbnail_aspect(photo);
+    match orientation {
+        MaskStripOrientation::Horizontal => egui::vec2(depth * aspect, depth),
+        MaskStripOrientation::Vertical => egui::vec2(depth, depth / aspect),
+    }
+}
+
+/// A strip card around `thumbnail`: room for the selection ring along the
+/// strip, and as deep across it as every card.
+fn strip_card_size(strip: super::kind_picker::StripTiles, thumbnail: egui::Vec2) -> egui::Vec2 {
+    strip.card(strip.along(thumbnail) + 2.0 * SELECTION_RING_OFFSET)
 }
 
 /// `photo`'s ratio (width over height) as thumbnails take it: between 2:5

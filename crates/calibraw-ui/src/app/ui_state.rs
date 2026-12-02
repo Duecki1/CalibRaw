@@ -29,6 +29,7 @@ pub(crate) struct PreferencesState {
     pub(crate) image_relative_brush_size: bool,
     pub(crate) show_develop_navigation_labels: bool,
     pub(crate) mask_list_placement: crate::performance_settings::MaskListPlacement,
+    pub(crate) mask_list_collapsed: bool,
     pub(crate) mask_overlay_tint: crate::performance_settings::MaskOverlayTint,
     pub(crate) close_other_cards: bool,
     pub(crate) develop_card_order: DevelopCardOrder,

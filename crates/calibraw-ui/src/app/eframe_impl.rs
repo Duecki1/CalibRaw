@@ -397,6 +397,7 @@ impl eframe::App for CalibRawApp {
         }
 
         // Docked Develop: the tool rail, adjustment panel and optional mask column.
+        let mut mask_list_docked = false;
         if self.ui.active_tab == AppTab::Develop && !overlay_develop {
             egui::Panel::right(crate::ui::layout::DEVELOP_TOOL_RAIL_ID)
                 .resizable(false)
@@ -444,6 +445,7 @@ impl eframe::App for CalibRawApp {
                     });
             }
             if let Some(width) = Sidebar::mask_list_docked_width(self, ui) {
+                mask_list_docked = true;
                 egui::Panel::right(crate::ui::layout::DEVELOP_MASK_STRIP_ID)
                     .resizable(false)
                     .show_separator_line(!surfaces.inset())
@@ -535,12 +537,12 @@ impl eframe::App for CalibRawApp {
             }
             AppTab::Develop => {
                 let canvas = ui.available_rect_before_wrap();
-                let list = Sidebar::floating_mask_list_rect(self, ui.ctx(), canvas);
-                crate::ui::preview::remember_mask_list(ui.ctx(), list);
+                let list = Sidebar::mask_list_on_canvas(self, ui.ctx(), canvas, mask_list_docked);
+                crate::ui::preview::remember_mask_list(ui.ctx(), list.map(|(rect, _)| rect));
                 // Compare sits in the top bar here, not over the photo.
                 crate::ui::preview::remember_photo_control(ui.ctx(), None);
-                if let Some(rect) = list {
-                    Sidebar::show_mask_list_on_photo(ui.ctx(), self, frame, rect, false);
+                if let Some((rect, shown)) = list {
+                    Sidebar::show_mask_list_on_photo(ui.ctx(), self, frame, rect, shown);
                 }
                 Develop::show_preview(ui, self, frame);
             }

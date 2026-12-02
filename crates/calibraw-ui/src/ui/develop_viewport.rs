@@ -3,7 +3,7 @@
 
 use crate::app::CalibRawApp;
 use crate::i18n::tr;
-use crate::ui::sidebar::{ContextBar, Sidebar};
+use crate::ui::sidebar::{ContextBar, MaskListOnPhoto, Sidebar};
 use crate::ui::top_bar::TopBar;
 use eframe::egui::{self, Rect, Sense, Ui};
 use moduwu_design::ScreenLayout;
@@ -193,7 +193,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     crate::ui::preview::remember_photo_control(&context, compare);
     crate::ui::preview::remember_mask_list(&context, list);
     if let Some(rect) = list {
-        Sidebar::show_mask_list_on_photo(&context, app, frame, rect, true);
+        Sidebar::show_mask_list_on_photo(&context, app, frame, rect, MaskListOnPhoto::BottomStrip);
     }
 
     show_top_controls(&context, top, app, frame);
@@ -565,7 +565,7 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     crate::ui::preview::remember_photo_control(&context, compare);
     crate::ui::preview::remember_mask_list(&context, list);
     if let Some(rect) = list {
-        Sidebar::show_mask_list_on_photo(&context, app, frame, rect, true);
+        Sidebar::show_mask_list_on_photo(&context, app, frame, rect, MaskListOnPhoto::BottomStrip);
     }
     if app.develop_ui.sidebar_open {
         egui::Area::new(egui::Id::new("landscape-overlay-tools"))

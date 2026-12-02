@@ -182,6 +182,8 @@ enum Setup {
     CompareOn,
     /// The mask column is docked beside the adjustment panel.
     MasksDocked,
+    /// The desktop mask list is collapsed into the side strip.
+    MasksCollapsed,
     /// The selected mask shows the 2D Light Rays controls.
     LightRays,
     /// New mask is open over the populated Portrait strip or desktop list.
@@ -212,7 +214,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 38] = [
+const CASES: [Case; 39] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -312,6 +314,11 @@ const CASES: [Case; 38] = [
         ..case("masks-docked", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::MasksCollapsed,
+        ..case("masks-collapsed", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
         document: Document::VerticalEdited,
         setup: Setup::MaskPicker,
         ..case("mask-picker", AppTab::Develop, SidebarTab::Masks)
@@ -403,7 +410,7 @@ impl Case {
             }
             Setup::MaskPicker | Setup::LightRays => true,
             Setup::Adjustment(_) => caps.is_mobile(),
-            Setup::MasksDocked => caps.is_desktop(),
+            Setup::MasksDocked | Setup::MasksCollapsed => caps.is_desktop(),
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
         }
     }
@@ -727,6 +734,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         &context,
                     );
                 }
+                // Tablets start collapsed, as Android does.
+                app.preferences.mask_list_collapsed = case.setup == Setup::MasksCollapsed
+                    || PerformanceSettings::default_for(caps).mask_list_collapsed;
                 app.preferences.mask_overlay_tint = if case.setup == Setup::MasksDocked {
                     MaskOverlayTint::Yellow
                 } else {
@@ -863,6 +873,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     | Setup::PresetsEmpty
                     | Setup::PortraitMenu
                     | Setup::MasksDocked
+                    | Setup::MasksCollapsed
                     | Setup::MaskPicker
                     | Setup::MaskCurve => {}
                 }

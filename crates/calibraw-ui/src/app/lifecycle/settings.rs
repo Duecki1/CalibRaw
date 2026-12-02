@@ -575,6 +575,13 @@ impl CalibRawApp {
         }
     }
 
+    pub(crate) fn set_mask_list_collapsed(&mut self, collapsed: bool) {
+        if self.preferences.mask_list_collapsed != collapsed {
+            self.preferences.mask_list_collapsed = collapsed;
+            self.persist_performance_settings();
+        }
+    }
+
     pub(crate) fn set_mask_overlay_tint(
         &mut self,
         tint: crate::performance_settings::MaskOverlayTint,
@@ -589,6 +596,7 @@ impl CalibRawApp {
         let settings = crate::performance_settings::PerformanceSettings {
             develop_histogram_open: self.develop_ui.histogram_open,
             mask_list_placement: self.preferences.mask_list_placement,
+            mask_list_collapsed: self.preferences.mask_list_collapsed,
             mask_overlay_tint: self.preferences.mask_overlay_tint,
             develop_histogram_overlay: self.develop_ui.histogram_overlay,
             tone_curve_overlay_vertical: self.develop_ui.tone_curve_overlay.vertical,

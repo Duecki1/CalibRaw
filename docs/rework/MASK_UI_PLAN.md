@@ -178,7 +178,10 @@ Desktop rows hold a fixed area (`thumbnail_size`: 60×40 for 3:2, 40×60 for
 every photo (`strip_thumbnail_size`): mask cards 60 pt tall and component
 cards 44 pt, so a 3:2 photo's are 90×60 and 66×44. A strip card is as wide
 as its thumbnail, and the strip is 84 pt tall
-(`PORTRAIT_MASK_STRIP_HEIGHT`).
+(`PORTRAIT_MASK_STRIP_HEIGHT`). The side strip (C7) turns that by 90
+degrees around larger thumbnails, as it has the canvas's height to fill:
+they are 84 pt and 64 pt wide (84×56 and 64×43 for 3:2), and the strip is
+108 pt wide (`SIDE_MASK_STRIP_WIDTH`).
 
 ### C2. One combine-mode language (F2)
 
@@ -209,7 +212,9 @@ stay (decision 4). The component colours on the photo are unchanged.
   English), and otherwise each mode gets its own row (the floating list in
   German). In the Portrait strip (`StripTiles`), New mask is a 60 pt
   square, and the three combine buttons stack in a 44 pt wide column as
-  tall as the cards. A name shows beside its glyph only where all three
+  tall as the cards; the side strip (C7) stacks them in 30 pt rows as wide
+  as the cards, under a New mask tile as wide as them and 44 pt tall. A
+  name shows beside its glyph only where all three
   fit and vanishes otherwise, staying the tooltip and accessible label.
 
 ### C4. Strip: mode between cards (F3)
@@ -247,6 +252,22 @@ lost its two invert edits. Renamed strings, in all 16 locales: "Copy mask",
 "Paste component", "Duplicate inverted". Removed as unused: "Delete
 Group", "Added", "Subtracted", "Intersected", "Component opacity", "Mask
 opacity", "Enabled".
+
+### C7. The collapsed desktop list is a side strip
+
+Collapse, in the desktop list's last row, turns the docked column or the
+floating list into the Portrait strip turned upright (`MaskListOnPhoto::SideStrip`):
+Expand, New mask, then the mask cards top to bottom, the open mask's card,
+component cards and combine buttons on one tinted surface. It floats over
+the canvas's right edge, as tall as its cards up to the canvas. Expand
+returns the list to where it was placed. The list also shows as the side
+strip while its placement has no room. The kind pickers open left of it.
+It replaces the 64 pt column of small thumbnails.
+
+Placement and the collapsed state are saved in the settings
+(`mask_list_placement`, `mask_list_collapsed`). Android starts collapsed,
+so a tablet shows the side strip until the list is expanded; phones never
+show the desktop list.
 
 ## 6. Decisions (2026-12-02)
 
