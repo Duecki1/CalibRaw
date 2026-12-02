@@ -754,8 +754,7 @@ struct MaskStripInput<'a> {
     tint: egui::Color32,
     /// Size of the open mask's preview in the list, in points.
     preview_size: egui::Vec2,
-    /// The Portrait strip's card height and tile size, in the photo's
-    /// ratio.
+    /// The Portrait strip's card height and tile sizes.
     strip_tiles: kind_picker::StripTiles,
 }
 
@@ -774,7 +773,7 @@ impl<'a> MaskStripInput<'a> {
                 .color()
                 .unwrap_or(crate::ui::theme::MASK_ADD),
             preview_size: egui::Vec2::ZERO,
-            strip_tiles: Sidebar::strip_tiles(Sidebar::mask_photo(app)),
+            strip_tiles: Sidebar::strip_tiles(),
         }
     }
 

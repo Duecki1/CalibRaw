@@ -172,12 +172,13 @@ crops it. The open mask's preview takes the photo's exact ratio
 centred beyond that, so a vertical photo shows no bars. Only ratios beyond
 2:5 and 5:2 are fitted with bars. No dark fill sits under a photo, where it
 showed as a rim along its edge. Every smaller thumbnail
-takes the photo's exact ratio at a fixed area (`thumbnail_size`; only
-shapes beyond 2:5 and 5:2 get bars): 60×40 for 3:2, 40×60 for 2:3, 49×49
-for 1:1, in the Portrait strip and the closed desktop rows alike. A strip
-card is as wide as its thumbnail, and the strip is as tall as its cards
-(`portrait_mask_strip_height`), so a vertical photo's strip is the
-landscape one turned by 90 degrees.
+takes the photo's exact ratio (only shapes beyond 2:5 and 5:2 get bars).
+Desktop rows hold a fixed area (`thumbnail_size`: 60×40 for 3:2, 40×60 for
+2:3). The Portrait strip holds a fixed height, a vertical photo's, for
+every photo (`strip_thumbnail_size`): mask cards 60 pt tall and component
+cards 44 pt, so a 3:2 photo's are 90×60 and 66×44. A strip card is as wide
+as its thumbnail, and the strip is 84 pt tall
+(`PORTRAIT_MASK_STRIP_HEIGHT`).
 
 ### C2. One combine-mode language (F2)
 
@@ -206,18 +207,17 @@ stay (decision 4). The component colours on the photo are unchanged.
   always shows its name (`AddComponentStyle`). The name sits beside the
   glyph where all three fit, under it where that fits (the floating list in
   English), and otherwise each mode gets its own row (the floating list in
-  German). In the Portrait strip (`StripTiles`), New mask is a square as
-  tall as a mask's thumbnail, and the three combine tiles are as tall as a
-  component's and 28 pt wide whatever the photo's ratio. A name shows under its glyph only
-  where all three fit and vanishes otherwise, staying the tooltip and
-  accessible label.
+  German). In the Portrait strip (`StripTiles`), New mask is a 60 pt
+  square, and the three combine buttons stack in a 44 pt wide column as
+  tall as the cards. A name shows beside its glyph only where all three
+  fit and vanishes otherwise, staying the tooltip and accessible label.
 
 ### C4. Strip: mode between cards (F3)
 
 The large badge in the thumbnail's lower right is gone. A later
 component's mode glyph sits on its thumbnail's top-left corner, centred on
-the corner and drawn over the selection ring, without a background, so it
-covers only a corner of the photo. The panel's component heading names the
+the corner on an opaque disc of the panel colour and drawn over the
+selection ring, so it reads over any photo and covers only a corner of it. The panel's component heading names the
 selected component on touch.
 
 ### C5. Panel: Component and Mask sections (F5)

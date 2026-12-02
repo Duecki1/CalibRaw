@@ -181,7 +181,7 @@ impl Sidebar {
     }
 
     pub(crate) fn portrait_mask_strip_rect(app: &CalibRawApp, exposed: Rect) -> Option<Rect> {
-        let height = Self::portrait_mask_strip_height(app);
+        let height = Self::PORTRAIT_MASK_STRIP_HEIGHT;
         (Self::shows_mask_list(app)
             && exposed.width() >= THUMBNAIL_TARGET + 2.0 * PORTRAIT_INSET
             && exposed.height() >= height + 2.0 * PORTRAIT_INSET)

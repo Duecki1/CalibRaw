@@ -40,13 +40,13 @@ const GROUPS: [(&str, &[MaskKind]); 3] = [
     ),
 ];
 
-/// The sizes of the Portrait strip's tiles, centred on cards `card_height`
-/// points tall: New mask a square as tall as a mask's thumbnail, and the
-/// buttons that add a component narrow and as tall as a component's.
+/// The sizes of the Portrait strip's tiles, beside cards `card_height`
+/// points tall: New mask's tile, and the width of the column the buttons
+/// that add a component stack in, as tall as the cards.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct StripTiles {
     pub(super) new_mask: egui::Vec2,
-    pub(super) combine: egui::Vec2,
+    pub(super) combine_width: f32,
     pub(super) card_height: f32,
 }
 
@@ -161,9 +161,9 @@ pub(super) enum AddComponentStyle {
     /// glyph or, where that does not fit, under it, and a row each where
     /// neither fits. The mask list and the Portrait Mask tab.
     Row(f32),
-    /// Three tiles as tall as a component's thumbnail (`StripTiles`), each
-    /// name under its glyph where all three fit and glyphs alone otherwise:
-    /// the open mask in the Portrait strip.
+    /// Three buttons stacked in a narrow column as tall as the cards
+    /// (`StripTiles`), each name beside its glyph where all three fit and
+    /// glyphs alone otherwise: the open mask in the Portrait strip.
     Tiles(StripTiles),
 }
 
@@ -218,16 +218,19 @@ pub(super) fn add_component_buttons(
             }
         }
         AddComponentStyle::Tiles(strip) => {
-            let fits = stacked_height(ui) <= strip.combine.y
-                && COMBINE_MODES.iter().all(|&combine| {
-                    combine_button_width(ui, combine, CombineLabel::Under) <= strip.combine.x
-                });
+            let size = egui::vec2(
+                strip.combine_width,
+                ((strip.card_height - 2.0 * GAP) / 3.0).max(1.0),
+            );
+            let fits = COMBINE_MODES
+                .iter()
+                .all(|&combine| combine_button_width(ui, combine, CombineLabel::Beside) <= size.x);
             let label = if fits {
-                CombineLabel::Under
+                CombineLabel::Beside
             } else {
                 CombineLabel::Hidden
             };
-            (strip.combine, label, strip.card_height, false)
+            (size, label, strip.card_height, true)
         }
     };
     let (extent, layout) = if stacked_rows {

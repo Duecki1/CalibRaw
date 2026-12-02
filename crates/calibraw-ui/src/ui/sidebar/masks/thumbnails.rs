@@ -1,23 +1,25 @@
 use super::*;
 
-/// Areas, in square points, of a mask's thumbnail in the Portrait strip,
-/// a component's there (smaller, so they read as its parts) and a mask's in
-/// the collapsed desktop list. Each takes the photo's ratio at that area
-/// ([`thumbnail_size`]): 60×40 for a 3:2 photo, 40×60 for 2:3.
-const STRIP_THUMBNAIL_AREA: f32 = 60.0 * 40.0;
-const COMPONENT_THUMBNAIL_AREA: f32 = 44.0 * 30.0;
+/// Heights of a mask's and a component's thumbnail in the Portrait strip,
+/// the same for every photo: a vertical photo's. Their widths follow the
+/// photo's ratio ([`strip_thumbnail_size`]), so a 3:2 photo's are 90×60 and
+/// 66×44, a 2:3 photo's 40×60 and 29×44.
+const STRIP_THUMBNAIL_HEIGHT: f32 = 60.0;
+const COMPONENT_THUMBNAIL_HEIGHT: f32 = 44.0;
+/// Area, in square points, of a mask's thumbnail in the collapsed desktop
+/// list, in the photo's ratio ([`thumbnail_size`]).
 const COLLAPSED_THUMBNAIL_AREA: f32 = 42.0 * 30.0;
-/// Width of the Portrait strip's Add, Subtract and Intersect tiles: narrow,
-/// their glyph with a little room, so the strip's width goes to the cards.
-/// Their height follows the component thumbnails.
-const STRIP_TILE_WIDTH: f32 = 28.0;
-/// The Portrait strip's height beyond its cards: the open mask's surface
-/// around them and the strip's own margin.
-const STRIP_CHROME: f32 = 14.0;
+/// Width of the column of Add, Subtract and Intersect in the Portrait
+/// strip: wide enough to hit each of the three stacked buttons easily,
+/// narrow enough that the strip's width goes to the cards. The three share
+/// the cards' height.
+const STRIP_COMBINE_WIDTH: f32 = 44.0;
 /// The glyph on a component thumbnail's top-left corner that shows how it
 /// combines: its size, and how far its centre sits inside the corner.
-const COMBINE_CORNER_GLYPH: f32 = 13.0;
-const COMBINE_CORNER_INSET: f32 = 1.0;
+const COMBINE_CORNER_GLYPH: f32 = 12.0;
+const COMBINE_CORNER_INSET: f32 = 3.0;
+/// Diameter of the opaque disc behind that glyph.
+const COMBINE_CORNER_DISC: f32 = 18.0;
 /// A 2 point gap, then a 3 point ring, around a selected strip thumbnail.
 const SELECTION_RING_OFFSET: f32 = 5.0;
 const SELECTION_RING_WIDTH: f32 = 3.0;
@@ -25,33 +27,20 @@ const SELECTION_RING_WIDTH: f32 = 3.0;
 impl Sidebar {
     /// Corner radius of a coverage thumbnail ([`Self::paint_mask_cover_thumbnail`]).
     pub(super) const COVER_RADIUS: f32 = 6.0;
-    /// Height of a Portrait strip card for `photo`: a mask's thumbnail in
-    /// the photo's ratio with room for the selection ring around it, so the
-    /// strip is taller for a taller photo. Cards show no name; it is their
+    /// Height of a Portrait strip card: a mask's thumbnail with room for
+    /// the selection ring around it. Cards show no name; it is their
     /// tooltip and accessible label.
-    pub(super) fn strip_card_height(photo: Option<(egui::TextureId, [u32; 2])>) -> f32 {
-        thumbnail_size(photo, STRIP_THUMBNAIL_AREA).y + 2.0 * SELECTION_RING_OFFSET
-    }
+    pub(in crate::ui::sidebar) const STRIP_CARD_HEIGHT: f32 =
+        STRIP_THUMBNAIL_HEIGHT + 2.0 * SELECTION_RING_OFFSET;
 
-    /// The Portrait strip's tiles for `photo`, centred on the cards: New
-    /// mask a square as tall as a mask's thumbnail, the combine buttons as
-    /// tall as a component's and [`STRIP_TILE_WIDTH`] wide.
-    pub(super) fn strip_tiles(
-        photo: Option<(egui::TextureId, [u32; 2])>,
-    ) -> super::kind_picker::StripTiles {
-        let height = |area| thumbnail_size(photo, area).y;
+    /// The Portrait strip's tiles: New mask a square as tall as a mask's
+    /// thumbnail, and the column of combine buttons as tall as the cards.
+    pub(super) fn strip_tiles() -> super::kind_picker::StripTiles {
         super::kind_picker::StripTiles {
-            new_mask: egui::Vec2::splat(height(STRIP_THUMBNAIL_AREA)),
-            combine: egui::vec2(STRIP_TILE_WIDTH, height(COMPONENT_THUMBNAIL_AREA)),
-            card_height: Self::strip_card_height(photo),
+            new_mask: egui::Vec2::splat(STRIP_THUMBNAIL_HEIGHT),
+            combine_width: STRIP_COMBINE_WIDTH,
+            card_height: Self::STRIP_CARD_HEIGHT,
         }
-    }
-
-    /// Height of the Portrait strip over the photo: its cards, the open
-    /// mask's surface around them and its margin. It is taller for a
-    /// taller photo.
-    pub(crate) fn portrait_mask_strip_height(app: &CalibRawApp) -> f32 {
-        Self::strip_card_height(Self::mask_photo(app)) + STRIP_CHROME
     }
 
     /// The photo the mask thumbnails show, and its size in pixels.
@@ -253,10 +242,10 @@ impl Sidebar {
         enabled: bool,
         tint: egui::Color32,
     ) -> egui::Response {
-        let thumbnail = thumbnail_size(photo, STRIP_THUMBNAIL_AREA);
+        let thumbnail = strip_thumbnail_size(photo, STRIP_THUMBNAIL_HEIGHT);
         let size = egui::vec2(
             thumbnail.x + 2.0 * SELECTION_RING_OFFSET,
-            Self::strip_card_height(photo),
+            Self::STRIP_CARD_HEIGHT,
         );
         let (rect, response) = ui.allocate_exact_size(size, super::list::mask_selection_sense(ui));
         response.widget_info(|| {
@@ -301,10 +290,10 @@ impl Sidebar {
         enabled: bool,
         thumbnail: impl FnOnce(&egui::Painter, egui::Rect),
     ) -> egui::Response {
-        let image_size = thumbnail_size(photo, COMPONENT_THUMBNAIL_AREA);
+        let image_size = strip_thumbnail_size(photo, COMPONENT_THUMBNAIL_HEIGHT);
         let size = egui::vec2(
             image_size.x + 2.0 * SELECTION_RING_OFFSET,
-            Self::strip_card_height(photo),
+            Self::STRIP_CARD_HEIGHT,
         );
         let (rect, response) = ui.allocate_exact_size(size, super::list::mask_selection_sense(ui));
         response.widget_info(|| {
@@ -444,28 +433,44 @@ impl Sidebar {
 
 /// A coverage thumbnail of `area` square points in `photo`'s ratio, so a
 /// photo of any shape shows whole and as large as any other: 60×40 for a
-/// 3:2 photo at 2,400, 40×60 for 2:3, 49×49 for 1:1. A photo narrower than
-/// 2:5 or wider than 5:2 is fitted into that ratio with bars beside it.
+/// 3:2 photo at 2,400, 40×60 for 2:3, 49×49 for 1:1.
 pub(super) fn thumbnail_size(photo: Option<(egui::TextureId, [u32; 2])>, area: f32) -> egui::Vec2 {
-    let aspect = photo.map_or(1.5, |(_, [width, height])| {
-        (width.max(1) as f32 / height.max(1) as f32).clamp(0.4, 2.5)
-    });
+    let aspect = thumbnail_aspect(photo);
     egui::vec2((area * aspect).sqrt(), (area / aspect).sqrt())
 }
 
-/// How a component combines, as the mode's glyph in its colour on the
-/// top-left corner of its thumbnail `image`, centred on the corner so it
-/// covers only a little of the photo.
+/// A Portrait strip thumbnail `height` points tall in `photo`'s ratio.
+fn strip_thumbnail_size(photo: Option<(egui::TextureId, [u32; 2])>, height: f32) -> egui::Vec2 {
+    egui::vec2(height * thumbnail_aspect(photo), height)
+}
+
+/// `photo`'s ratio (width over height) as thumbnails take it: between 2:5
+/// and 5:2, beyond which they fit the photo with bars.
+fn thumbnail_aspect(photo: Option<(egui::TextureId, [u32; 2])>) -> f32 {
+    photo.map_or(1.5, |(_, [width, height])| {
+        (width.max(1) as f32 / height.max(1) as f32).clamp(0.4, 2.5)
+    })
+}
+
+/// How a component combines, as the mode's glyph in its colour on an
+/// opaque disc of the panel colour, on the top-left corner of its thumbnail
+/// `image`, so it reads over any photo and covers only a corner of it.
 pub(super) fn paint_combine_corner(
     ui: &Ui,
     image: egui::Rect,
     combine: MaskCombineMode,
     enabled: bool,
 ) {
+    let center = image.min + egui::Vec2::splat(COMBINE_CORNER_INSET);
+    ui.painter().circle_filled(
+        center,
+        COMBINE_CORNER_DISC * 0.5,
+        ui.visuals().panel_fill.to_opaque(),
+    );
     paint_combine_glyph(
         ui.painter(),
         ui.visuals(),
-        image.min + egui::Vec2::splat(COMBINE_CORNER_INSET),
+        center,
         COMBINE_CORNER_GLYPH,
         combine,
         enabled,

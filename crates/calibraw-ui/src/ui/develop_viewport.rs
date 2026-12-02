@@ -188,7 +188,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         egui::pos2(canvas.right(), sheet.top()),
     );
     let list = Sidebar::portrait_mask_strip_rect(app, exposed);
-    let compare = compare_rect(exposed, mask_strip_height(app));
+    let compare = compare_rect(exposed, Sidebar::shows_mask_list(app));
     crate::ui::preview::remember_exposed_canvas(&context, exposed);
     crate::ui::preview::remember_photo_control(&context, compare);
     crate::ui::preview::remember_mask_list(&context, list);
@@ -403,15 +403,8 @@ fn photo_area(exposed: Rect, strip: Option<Rect>) -> Rect {
     }
 }
 
-/// The height of the mask strip over the photo, in Masks.
-fn mask_strip_height(app: &CalibRawApp) -> Option<f32> {
-    Sidebar::shows_mask_list(app).then(|| Sidebar::portrait_mask_strip_height(app))
-}
-
-/// Compare sits in the upper right in Masks, above the mask strip
-/// `mask_strip` points tall, and the lower left in other tools.
-fn compare_rect(exposed: Rect, mask_strip: Option<f32>) -> Option<Rect> {
-    let masks = mask_strip.is_some();
+/// Compare sits in the upper right in Masks and the lower left in other tools.
+fn compare_rect(exposed: Rect, masks: bool) -> Option<Rect> {
     let hit_height = 48.0;
     let rect = Rect::from_min_size(
         if masks {
@@ -427,8 +420,8 @@ fn compare_rect(exposed: Rect, mask_strip: Option<f32>) -> Option<Rect> {
         },
         egui::vec2(COMPARE_SIZE.x, hit_height),
     );
-    let required_height = if let Some(strip) = mask_strip {
-        strip + hit_height + 12.0
+    let required_height = if masks {
+        Sidebar::PORTRAIT_MASK_STRIP_HEIGHT + hit_height + 12.0
     } else {
         2.0 * (COMPARE_SIZE.y + 2.0 * COMPARE_INSET)
     };
@@ -567,7 +560,7 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         });
     let exposed = Rect::from_min_max(egui::pos2(canvas.left(), top.bottom()), tools.left_bottom());
     let list = Sidebar::portrait_mask_strip_rect(app, exposed);
-    let compare = compare_rect(exposed, mask_strip_height(app));
+    let compare = compare_rect(exposed, Sidebar::shows_mask_list(app));
     crate::ui::preview::remember_exposed_canvas(&context, exposed);
     crate::ui::preview::remember_photo_control(&context, compare);
     crate::ui::preview::remember_mask_list(&context, list);
