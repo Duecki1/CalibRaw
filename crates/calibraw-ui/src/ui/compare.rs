@@ -1,7 +1,7 @@
 //! Compare's menu and its filmstrip entry. The canvas paints Compare in
 //! `ui::preview::compare`; the app owns its state (`app/compare.rs`).
 
-use crate::app::{CalibRawApp, CompareLayout, CompareOrientation};
+use crate::app::{CalibRawApp, CompareLayout, CompareOrientation, ShortcutAction};
 use crate::i18n::tr;
 use crate::ui::library::FilmstripItem;
 use eframe::egui::Ui;
@@ -35,9 +35,17 @@ pub(crate) fn compare_menu_rows(ui: &mut Ui, app: &mut CalibRawApp) {
     let current = app.preferences.compare_layout;
     let on = app.compare.is_on();
     for layout in CompareLayout::ALL {
-        let item = MenuItem::new(layout.label())
+        let mut item = MenuItem::new(layout.label())
             .icon(layout_icon(layout))
             .selected(on && layout == current);
+        let shortcut = match layout {
+            CompareLayout::Full => None,
+            CompareLayout::Split => Some(ShortcutAction::CompareSplit),
+            CompareLayout::SideBySide => Some(ShortcutAction::CompareSideBySide),
+        };
+        if let Some(keys) = shortcut.and_then(|action| app.preferences.shortcuts.label(action)) {
+            item = item.value(keys);
+        }
         if ui.add(item).clicked() {
             if on && layout == current {
                 app.set_compare(false);

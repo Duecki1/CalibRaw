@@ -2165,5 +2165,8 @@
   "Compare options": "तुलना विकल्प",
   "Compare with the reference photo": "रेफ़रेंस फ़ोटो से तुलना करें",
   "The reference photo worker stopped unexpectedly.": "रेफ़रेंस फ़ोटो की प्रक्रिया अप्रत्याशित रूप से रुक गई।",
-  "Could not start the reference photo worker: {error}": "रेफ़रेंस फ़ोटो की प्रक्रिया शुरू नहीं हो सकी: {error}"
+  "Could not start the reference photo worker: {error}": "रेफ़रेंस फ़ोटो की प्रक्रिया शुरू नहीं हो सकी: {error}",
+  "Compare side by side": "साथ-साथ तुलना करें",
+  "Compare in a split view": "विभाजित दृश्य में तुलना करें",
+  "Compare top and bottom": "ऊपर और नीचे तुलना करें"
 }

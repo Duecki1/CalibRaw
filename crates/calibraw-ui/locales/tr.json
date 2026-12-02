@@ -2165,5 +2165,8 @@
   "Compare options": "Karşılaştırma seçenekleri",
   "Compare with the reference photo": "Referans fotoğrafla karşılaştır",
   "The reference photo worker stopped unexpectedly.": "Referans fotoğraf işlemi beklenmedik şekilde durdu.",
-  "Could not start the reference photo worker: {error}": "Referans fotoğraf işlemi başlatılamadı: {error}"
+  "Could not start the reference photo worker: {error}": "Referans fotoğraf işlemi başlatılamadı: {error}",
+  "Compare side by side": "Yan yana karşılaştır",
+  "Compare in a split view": "Bölünmüş görünümde karşılaştır",
+  "Compare top and bottom": "Üst ve alt karşılaştır"
 }

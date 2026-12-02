@@ -80,6 +80,9 @@ pub(crate) enum ShortcutAction {
     ToggleClipping,
     NextPreviewBackground,
     Compare,
+    CompareSideBySide,
+    CompareSplit,
+    CompareTopBottom,
     ZoomIn,
     ZoomOut,
     ZoomFit,
@@ -107,7 +110,7 @@ pub(crate) enum ShortcutAction {
 
 impl ShortcutAction {
     /// Every action, in the order the settings list them.
-    pub(crate) const ALL: [Self; 31] = [
+    pub(crate) const ALL: [Self; 34] = [
         Self::Undo,
         Self::Redo,
         Self::SaveEdits,
@@ -116,6 +119,9 @@ impl ShortcutAction {
         Self::ToggleClipping,
         Self::NextPreviewBackground,
         Self::Compare,
+        Self::CompareSideBySide,
+        Self::CompareSplit,
+        Self::CompareTopBottom,
         Self::ZoomIn,
         Self::ZoomOut,
         Self::ZoomFit,
@@ -167,6 +173,9 @@ impl ShortcutAction {
             Self::ToggleClipping => tr("Toggle shadow and highlight clipping"),
             Self::NextPreviewBackground => tr("Switch the preview background"),
             Self::Compare => tr("Compare with the original"),
+            Self::CompareSideBySide => tr("Compare side by side"),
+            Self::CompareSplit => tr("Compare in a split view"),
+            Self::CompareTopBottom => tr("Compare top and bottom"),
             Self::ZoomIn => tr("Zoom in"),
             Self::ZoomOut => tr("Zoom out"),
             Self::ZoomFit => tr("Fit photo to view"),
@@ -202,7 +211,10 @@ impl ShortcutAction {
             | Self::NextPhoto
             | Self::ToggleClipping
             | Self::NextPreviewBackground
-            | Self::Compare => ShortcutGroup::General,
+            | Self::Compare
+            | Self::CompareSideBySide
+            | Self::CompareSplit
+            | Self::CompareTopBottom => ShortcutGroup::General,
             Self::ZoomIn | Self::ZoomOut | Self::ZoomFit | Self::ZoomNative => ShortcutGroup::Zoom,
             Self::SearchFilenames
             | Self::SelectAll
@@ -283,6 +295,25 @@ impl ShortcutAction {
             Self::NextPreviewBackground => &const { [KeyBinding::plain(Key::B)] },
             // Lightroom's before/after key.
             Self::Compare => &const { [KeyBinding::plain(Key::Backslash)] },
+            // Lightroom's Before/After keys: left and right, split, and top
+            // and bottom.
+            Self::CompareSideBySide => &const { [KeyBinding::plain(Key::Y)] },
+            Self::CompareSplit => {
+                &const {
+                    [KeyBinding {
+                        shift: true,
+                        ..KeyBinding::plain(Key::Y)
+                    }]
+                }
+            }
+            Self::CompareTopBottom => {
+                &const {
+                    [KeyBinding {
+                        alt: true,
+                        ..KeyBinding::plain(Key::Y)
+                    }]
+                }
+            }
             // egui's interface-zoom keys, which CalibRaw uses for the preview.
             Self::ZoomIn => {
                 &const {
@@ -342,6 +373,9 @@ impl ShortcutAction {
             Self::ToggleClipping => "toggle_clipping",
             Self::NextPreviewBackground => "next_preview_background",
             Self::Compare => "compare",
+            Self::CompareSideBySide => "compare_side_by_side",
+            Self::CompareSplit => "compare_split",
+            Self::CompareTopBottom => "compare_top_bottom",
             Self::ZoomIn => "zoom_in",
             Self::ZoomOut => "zoom_out",
             Self::ZoomFit => "zoom_fit",

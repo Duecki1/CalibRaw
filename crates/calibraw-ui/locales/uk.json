@@ -2165,5 +2165,8 @@
   "Compare options": "Параметри порівняння",
   "Compare with the reference photo": "Порівняти з еталонним фото",
   "The reference photo worker stopped unexpectedly.": "Обробка еталонного фото несподівано зупинилася.",
-  "Could not start the reference photo worker: {error}": "Не вдалося запустити обробку еталонного фото: {error}"
+  "Could not start the reference photo worker: {error}": "Не вдалося запустити обробку еталонного фото: {error}",
+  "Compare side by side": "Порівняти поруч",
+  "Compare in a split view": "Порівняти в розділеному вигляді",
+  "Compare top and bottom": "Порівняти згори і знизу"
 }

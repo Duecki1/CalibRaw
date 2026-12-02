@@ -2165,5 +2165,8 @@
   "Compare options": "对比选项",
   "Compare with the reference photo": "与参考照片对比",
   "The reference photo worker stopped unexpectedly.": "参考照片的处理意外停止。",
-  "Could not start the reference photo worker: {error}": "无法启动参考照片的处理：{error}"
+  "Could not start the reference photo worker: {error}": "无法启动参考照片的处理：{error}",
+  "Compare side by side": "并排对比",
+  "Compare in a split view": "分割视图对比",
+  "Compare top and bottom": "上下对比"
 }

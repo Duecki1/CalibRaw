@@ -1,4 +1,4 @@
-use crate::app::{CalibRawApp, ShortcutAction};
+use crate::app::{CalibRawApp, CompareLayout, CompareOrientation, ShortcutAction};
 use crate::i18n::tr;
 use crate::ui::library::photo_actions_menu;
 use crate::ui::library::{
@@ -67,7 +67,9 @@ impl Develop {
     /// photos; rating and flag keys change the open photo, and with Shift also
     /// open the next one. The clipping key (J) shows or hides both clipping
     /// indicators, the backdrop key (B) switches to the next preview
-    /// background, and the Compare key (`\`) switches Compare on or off.
+    /// background, the Compare key (`\`) switches Compare on or off, and
+    /// the layout keys (Y, Shift+Y, Alt+Y) show Side by side, Split view and
+    /// Side by side top and bottom, or switch Compare off again.
     pub(crate) fn handle_shortcuts(
         context: &egui::Context,
         app: &mut CalibRawApp,
@@ -95,6 +97,9 @@ impl Develop {
                     ShortcutAction::ToggleClipping,
                     ShortcutAction::NextPreviewBackground,
                     ShortcutAction::Compare,
+                    ShortcutAction::CompareSideBySide,
+                    ShortcutAction::CompareSplit,
+                    ShortcutAction::CompareTopBottom,
                     ShortcutAction::PreviousPhoto,
                     ShortcutAction::NextPhoto,
                 ],
@@ -113,6 +118,21 @@ impl Develop {
             // Like the Compare button, which needs a preview to compare.
             Some(ShortcutAction::Compare) if app.preview.gpu_pipeline.is_some() => {
                 app.toggle_compare();
+            }
+            Some(ShortcutAction::CompareSideBySide) if app.preview.gpu_pipeline.is_some() => {
+                app.toggle_compare_layout(
+                    CompareLayout::SideBySide,
+                    Some(CompareOrientation::LeftRight),
+                );
+            }
+            Some(ShortcutAction::CompareSplit) if app.preview.gpu_pipeline.is_some() => {
+                app.toggle_compare_layout(CompareLayout::Split, None);
+            }
+            Some(ShortcutAction::CompareTopBottom) if app.preview.gpu_pipeline.is_some() => {
+                app.toggle_compare_layout(
+                    CompareLayout::SideBySide,
+                    Some(CompareOrientation::TopBottom),
+                );
             }
             Some(ShortcutAction::PreviousPhoto) => open_adjacent_photo(app, false, frame),
             Some(ShortcutAction::NextPhoto) => open_adjacent_photo(app, true, frame),

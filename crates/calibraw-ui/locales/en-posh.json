@@ -2158,5 +2158,8 @@
   "Compare options": "Comparison options",
   "Compare with the reference photo": "Compare with the reference photograph",
   "The reference photo worker stopped unexpectedly.": "The reference photograph's attendant has withdrawn without notice.",
-  "Could not start the reference photo worker: {error}": "The reference photograph's attendant could not be summoned: {error}"
+  "Could not start the reference photo worker: {error}": "The reference photograph's attendant could not be summoned: {error}",
+  "Compare side by side": "Compare side by side, as it were",
+  "Compare in a split view": "Compare in a divided view",
+  "Compare top and bottom": "Compare above and below"
 }

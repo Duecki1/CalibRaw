@@ -2165,5 +2165,8 @@
   "Compare options": "Opțiuni de comparare",
   "Compare with the reference photo": "Compară cu fotografia de referință",
   "The reference photo worker stopped unexpectedly.": "Procesul fotografiei de referință s-a oprit neașteptat.",
-  "Could not start the reference photo worker: {error}": "Procesul fotografiei de referință nu a putut porni: {error}"
+  "Could not start the reference photo worker: {error}": "Procesul fotografiei de referință nu a putut porni: {error}",
+  "Compare side by side": "Compară unul lângă altul",
+  "Compare in a split view": "Compară în vizualizare împărțită",
+  "Compare top and bottom": "Compară sus și jos"
 }

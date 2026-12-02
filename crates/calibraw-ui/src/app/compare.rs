@@ -176,6 +176,28 @@ impl CalibRawApp {
         self.set_compare(true);
     }
 
+    /// A layout shortcut (Lightroom's Before/After keys): shows Compare in
+    /// `layout`, also remembering `orientation` when one is given, or
+    /// switches Compare off when it already shows them.
+    pub(crate) fn toggle_compare_layout(
+        &mut self,
+        layout: CompareLayout,
+        orientation: Option<CompareOrientation>,
+    ) {
+        let showing = self.compare.on
+            && self.preferences.compare_layout == layout
+            && orientation
+                .is_none_or(|orientation| self.preferences.compare_orientation == orientation);
+        if showing {
+            self.set_compare(false);
+            return;
+        }
+        if let Some(orientation) = orientation {
+            self.set_compare_orientation(orientation);
+        }
+        self.set_compare_layout(layout);
+    }
+
     pub(crate) fn set_compare_orientation(&mut self, orientation: CompareOrientation) {
         if self.preferences.compare_orientation == orientation {
             return;

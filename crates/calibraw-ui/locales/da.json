@@ -2165,5 +2165,8 @@
   "Compare options": "Sammenligningsindstillinger",
   "Compare with the reference photo": "Sammenlign med referencefotoet",
   "The reference photo worker stopped unexpectedly.": "Referencefotoets arbejdsproces stoppede uventet.",
-  "Could not start the reference photo worker: {error}": "Kunne ikke starte referencefotoets arbejdsproces: {error}"
+  "Could not start the reference photo worker: {error}": "Kunne ikke starte referencefotoets arbejdsproces: {error}",
+  "Compare side by side": "Sammenlign side om side",
+  "Compare in a split view": "Sammenlign i delt visning",
+  "Compare top and bottom": "Sammenlign top og bund"
 }

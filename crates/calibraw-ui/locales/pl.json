@@ -2163,5 +2163,8 @@
   "Compare options": "Opcje porównania",
   "Compare with the reference photo": "Porównaj ze zdjęciem referencyjnym",
   "The reference photo worker stopped unexpectedly.": "Proces zdjęcia referencyjnego nieoczekiwanie się zatrzymał.",
-  "Could not start the reference photo worker: {error}": "Nie można uruchomić procesu zdjęcia referencyjnego: {error}"
+  "Could not start the reference photo worker: {error}": "Nie można uruchomić procesu zdjęcia referencyjnego: {error}",
+  "Compare side by side": "Porównaj obok siebie",
+  "Compare in a split view": "Porównaj w widoku dzielonym",
+  "Compare top and bottom": "Porównaj u góry i u dołu"
 }

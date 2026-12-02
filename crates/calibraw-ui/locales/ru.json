@@ -2165,5 +2165,8 @@
   "Compare options": "Параметры сравнения",
   "Compare with the reference photo": "Сравнить с эталонным фото",
   "The reference photo worker stopped unexpectedly.": "Обработка эталонного фото неожиданно остановилась.",
-  "Could not start the reference photo worker: {error}": "Не удалось запустить обработку эталонного фото: {error}"
+  "Could not start the reference photo worker: {error}": "Не удалось запустить обработку эталонного фото: {error}",
+  "Compare side by side": "Сравнить рядом",
+  "Compare in a split view": "Сравнить в разделённом виде",
+  "Compare top and bottom": "Сравнить сверху и снизу"
 }

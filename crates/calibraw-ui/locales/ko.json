@@ -2159,5 +2159,8 @@
   "Compare options": "비교 옵션",
   "Compare with the reference photo": "참조 사진과 비교",
   "The reference photo worker stopped unexpectedly.": "참조 사진 작업이 예기치 않게 중지되었습니다.",
-  "Could not start the reference photo worker: {error}": "참조 사진 작업을 시작하지 못했습니다: {error}"
+  "Could not start the reference photo worker: {error}": "참조 사진 작업을 시작하지 못했습니다: {error}",
+  "Compare side by side": "나란히 비교",
+  "Compare in a split view": "분할 보기로 비교",
+  "Compare top and bottom": "위아래로 비교"
 }
