@@ -73,19 +73,40 @@ pub(super) fn instance_row<T: Copy + Default>(
                 *selected = index;
             }
         }
+        // Add and Remove wrap as one unit, so Remove never starts a row of
+        // its own. The unit is allocated at its full width first: a child
+        // Ui sized to the row's remainder would never wrap and run past the
+        // panel's edge.
+        let can_remove = instances.count() > 1;
+        let add_label = tr(names.add);
+        let edge = moduwu_design::labelled_icon_button_height(ui.ctx());
+        let mut width = moduwu_design::labelled_icon_button_width(ui, add_label);
+        if can_remove {
+            width += ui.spacing().item_spacing.x + edge;
+        }
         let can_add = selection.room && !instances.is_full();
-        let add = ui
-            .add_enabled_ui(can_add, |ui| {
-                moduwu_design::labelled_icon_button(
-                    ui,
-                    moduwu_design::ButtonKind::Secondary,
-                    Some(moduwu_design::Icon::Plus),
-                    tr(names.add),
-                    None,
-                )
-            })
-            .inner
-            .on_disabled_hover_text(tr(names.no_room));
+        let (add, remove) = ui
+            .allocate_ui_with_layout(
+                egui::vec2(width, edge),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    let add = ui
+                        .add_enabled_ui(can_add, |ui| {
+                            moduwu_design::labelled_icon_button(
+                                ui,
+                                moduwu_design::ButtonKind::Secondary,
+                                Some(moduwu_design::Icon::Plus),
+                                add_label,
+                                None,
+                            )
+                        })
+                        .inner
+                        .on_disabled_hover_text(tr(names.no_room));
+                    let remove = can_remove && remove_button(ui, tr(names.remove)).clicked();
+                    (add, remove)
+                },
+            )
+            .inner;
         if add.clicked() {
             if let Some(copy) = instances.get(*selected).map(&added) {
                 if instances.insert(*selected + 1, copy) {
@@ -94,14 +115,6 @@ pub(super) fn instance_row<T: Copy + Default>(
                 }
             }
         }
-        let remove = instances.count() > 1
-            && moduwu_design::ghost_icon_button(
-                ui,
-                moduwu_design::Icon::Minus,
-                egui::Vec2::splat(moduwu_design::Metrics::of(ui.ctx()).control_height),
-                tr(names.remove),
-            )
-            .clicked();
         if remove && instances.remove(*selected) {
             *selected = (*selected).min(instances.count() - 1);
             changed = true;
@@ -110,6 +123,22 @@ pub(super) fn instance_row<T: Copy + Default>(
     ui.add_space(moduwu_design::SPACE_XS);
     moduwu_design::section_divider(ui);
     changed
+}
+
+/// Remove: an icon-only secondary button, filled like Add beside it and as
+/// tall, named `label` for assistive technology and its tooltip.
+fn remove_button(ui: &mut Ui, label: &str) -> egui::Response {
+    let response = moduwu_design::labelled_icon_button(
+        ui,
+        moduwu_design::ButtonKind::Secondary,
+        Some(moduwu_design::Icon::Minus),
+        "",
+        None,
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
+    response.on_hover_text(label)
 }
 
 /// A dot in the instance's colour, then its name.
