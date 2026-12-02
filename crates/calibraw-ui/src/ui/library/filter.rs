@@ -167,11 +167,16 @@ fn sort_filter_menu(
         ],
         width,
     );
-    moduwu_design::menu_checkbox_item(ui, stack_raw_companions, tr("Show only the RAW"))
-        .on_hover_text(tr(
-            "Cameras shooting RAW+JPEG or RAW+HEIC save both files. Show each pair once, \
+    moduwu_design::menu_checkbox_item_with_icon(
+        ui,
+        stack_raw_companions,
+        bold::STACK,
+        tr("Show only the RAW"),
+    )
+    .on_hover_text(tr(
+        "Cameras shooting RAW+JPEG or RAW+HEIC save both files. Show each pair once, \
              as the RAW, and hide the JPEG or HEIC with the same name.",
-        ));
+    ));
 
     ui.separator();
     let rating_item = MenuItem::new(tr("Rating")).icon(bold::STAR).value(
@@ -253,13 +258,21 @@ fn view_choice<T: PartialEq + Copy>(
     width: f32,
 ) {
     ui.add_space(moduwu_design::SPACE_XS);
-    ui.weak(heading);
+    // Normal text, as `form_row` labels its segmented controls.
+    ui.label(heading);
     moduwu_design::segmented_control(ui, value, options, width);
 }
 
-/// The header's View menu, where it has room for one.
-pub(super) fn view_popup(ui: &mut Ui, view: &mut LibraryView, width: f32) {
-    let response = moduwu_design::dropdown_button(ui, tr("Size"), width);
+/// The header's View menu, where it has room for one: a button as tall as
+/// the filename search beside it.
+pub(super) fn view_popup(ui: &mut Ui, view: &mut LibraryView) {
+    let response = moduwu_design::large_labelled_icon_button(
+        ui,
+        moduwu_design::ButtonKind::Secondary,
+        Some(moduwu_design::Icon::Grid),
+        tr("Size"),
+        None,
+    );
     moduwu_design::dropdown_menu(&response, |ui| {
         moduwu_design::menu_title_with_close(ui, tr("Size"));
         view_menu_items(ui, view);
@@ -332,13 +345,13 @@ fn edit_filter_menu(ui: &mut Ui, filter: &mut LibraryPhotoFilter) {
     }
 }
 
-/// How Sort & filter shows in the header.
+/// How Sort & filter shows in the header. Either button is as tall as the
+/// filename search beside it, and selected while a filter is active.
 pub(super) enum SortFilterButton<'a> {
-    /// A dropdown this wide.
-    Dropdown(f32),
-    /// An icon button as tall as the filename search beside it, selected
-    /// while a filter is active, for a narrow library whose menu also holds
-    /// the View options.
+    /// The icon and label.
+    Labelled,
+    /// The icon alone, for a narrow library whose menu also holds the View
+    /// options.
     Icon(&'a mut LibraryView),
 }
 
@@ -349,29 +362,27 @@ pub(super) fn sort_filter_popup(
     stack_raw_companions: &mut bool,
     button: SortFilterButton<'_>,
 ) {
+    let kind = if filter.active() {
+        moduwu_design::ButtonKind::Selected
+    } else {
+        moduwu_design::ButtonKind::Secondary
+    };
+    let icon = moduwu_design::Icon::Sliders;
     let (response, compact_view) = match button {
-        SortFilterButton::Icon(view) => {
-            let kind = if filter.active() {
-                moduwu_design::ButtonKind::Selected
-            } else {
-                moduwu_design::ButtonKind::Secondary
-            };
-            let response = moduwu_design::large_icon_button(
+        SortFilterButton::Icon(view) => (
+            moduwu_design::large_icon_button(ui, kind, icon, tr("Sort & filter")),
+            Some(view),
+        ),
+        SortFilterButton::Labelled => (
+            moduwu_design::large_labelled_icon_button(
                 ui,
                 kind,
-                moduwu_design::Icon::Sliders,
+                Some(icon),
                 tr("Sort & filter"),
-            );
-            (response, Some(view))
-        }
-        SortFilterButton::Dropdown(width) => {
-            let label = if filter.active() {
-                format!("{} •", tr("Sort & filter"))
-            } else {
-                tr("Sort & filter").to_owned()
-            };
-            (moduwu_design::dropdown_button(ui, label, width), None)
-        }
+                None,
+            ),
+            None,
+        ),
     };
     let response = response.on_hover_text(format!(
         "{}{}",

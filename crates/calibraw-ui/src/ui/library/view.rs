@@ -74,8 +74,8 @@ impl Library {
                 moduwu_design::labelled_icon_button(
                     ui,
                     ButtonKind::Secondary,
-                    Some(Icon::Plus),
-                    tr("Add folder"),
+                    Some(Icon::Folder),
+                    tr("Open folder"),
                     Some(ui.available_width()),
                 )
             });
@@ -169,7 +169,7 @@ impl Library {
                     ui,
                     tr("Build your photo library"),
                     tr("Choose a folder to browse its photos."),
-                    Some(tr("Add folder")),
+                    Some(tr("Open folder")),
                 )
                 .is_some_and(|response| response.clicked())
                 {
@@ -539,9 +539,9 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool, bottom_bar
                     &mut sort,
                     &mut filter,
                     &mut stack,
-                    SortFilterButton::Dropdown(154.0),
+                    SortFilterButton::Labelled,
                 );
-                view_popup(ui, &mut view, 94.0);
+                view_popup(ui, &mut view);
                 app.set_library_sort_order(sort);
                 app.set_library_view(view);
                 app.library.photo_filter = filter;

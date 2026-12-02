@@ -559,7 +559,7 @@ Part 8 builds the Library destination alongside the Develop shell.
 +---------------------------------------------------------------------------------------------------+
 | [Library|Develop]                                                                        (gear)   |
 +----------------------------+----------------------------------------------------------------------+
-| Folders    [+ Add folder]  | Morioka  (412)      [Search filenames...]   Size v  Sort & filter v  |
+| Folders   [Open folder]    | Morioka  (412)      [Search filenames...]   Size v  Sort & filter v  |
 | v Japan 2026               | +--------+ +--------+ +--------+ +--------+ +--------+               |
 |    Tokyo                   | |        | |        | |        | |        | |        |               |
 |  > Sendai                  | |  ****  | |        | |   [x]  | | edited | |        |               |
@@ -571,7 +571,7 @@ Part 8 builds the Library destination alongside the Develop shell.
 +----------------------------+----------------------------------------------------------------------+
 ```
 
-- The Folders header gets a labelled Add folder button (#75). The toolbar's
+- The Folders header gets a labelled Open folder button (#75). The toolbar's
   Open Folder… disappears once a folder is open; the empty state keeps its
   primary button.
 - The filename search moves from the top bar into the grid header, next to
@@ -791,9 +791,10 @@ Behaviour change: where folders are opened, search in the grid header,
 selection boxes on hover or in selection mode, the Android Import button.
 Medium.
 
-As built: the Folders sidebar has Add folder and retains folder creation and
-refresh in its menu. The grid header holds the selected folder, photo count,
-filename search, view and sort/filter choices. The narrow desktop header puts
+As built: the Folders sidebar has Open folder (named Add folder until
+2026-12-02) and retains folder creation and refresh in its menu. The grid
+header holds the selected folder, photo count, filename search, and Size and
+Sort & filter as icon-and-label buttons as tall as the search. The narrow desktop header puts
 search and its combined filter menu in a second row. The desktop folder tree
 and grid use the same inset surfaces as Develop. On Android, Folders opens a
 full-width list and selection checks show while selection mode is active. A
