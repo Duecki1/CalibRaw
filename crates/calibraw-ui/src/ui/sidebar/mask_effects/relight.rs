@@ -1,8 +1,5 @@
 use super::instances::{instance_row, InstanceSelection, LIGHTS};
-use super::{
-    effect_card, effect_color, effect_details, effect_position, effect_toggle, float_param_slider,
-    EffectFrame, PositionSpace,
-};
+use super::{effect_card, effect_color, effect_details, effect_toggle, float_param_slider};
 use crate::i18n::tr;
 use crate::pipeline::{effect_params::relight, MaskEffect, RelightEffectSettings, RelightLight};
 use eframe::egui::Ui;
@@ -14,7 +11,6 @@ pub(crate) fn show(
     settings: &mut RelightEffectSettings,
     enabled: &mut bool,
     remove: &mut bool,
-    frame: &EffectFrame,
     mut selection: InstanceSelection<'_>,
 ) -> bool {
     effect_card(
@@ -33,10 +29,10 @@ pub(crate) fn show(
                 RelightLight::mirrored,
             );
             if let Some(light) = settings.lights.get_mut(*selection.selected) {
-                // Each light's controls keep their own state (pad focus,
-                // open details, colour picker).
+                // Each light's controls keep their own state (open details,
+                // colour picker).
                 changed |= ui
-                    .push_id(*selection.selected, |ui| light_controls(ui, light, frame))
+                    .push_id(*selection.selected, |ui| light_controls(ui, light))
                     .inner;
             }
             changed |= float_param_slider(ui, &mut settings.ambient, relight::AMBIENT);
@@ -48,16 +44,10 @@ pub(crate) fn show(
     )
 }
 
-fn light_controls(ui: &mut Ui, light: &mut RelightLight, frame: &EffectFrame) -> bool {
+/// The light's own controls. Its position is set with its handle on the
+/// canvas.
+fn light_controls(ui: &mut Ui, light: &mut RelightLight) -> bool {
     let mut changed = float_param_slider(ui, &mut light.amount, relight::AMOUNT);
-    changed |= effect_position(
-        ui,
-        tr("Light position"),
-        &mut light.source,
-        [relight::SOURCE_X, relight::SOURCE_Y],
-        frame,
-        PositionSpace::Source,
-    );
     changed |= float_param_slider(ui, &mut light.light_depth, relight::LIGHT_DEPTH);
     changed |= effect_color(ui, "relight-color-picker", &mut light.color, relight::COLOR);
     changed |= effect_toggle(ui, &mut light.shadows_enabled, relight::CAST_SHADOWS);

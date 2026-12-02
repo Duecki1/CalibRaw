@@ -370,7 +370,7 @@ pub mod tilt_shift {
     );
     float_param!(
         FOCUS_WIDTH,
-        "Focus Width",
+        "Focus width",
         0.0,
         100.0,
         24.0,
@@ -405,7 +405,7 @@ pub mod edge_glow {
     );
     float_param!(
         EDGE_WIDTH,
-        "Edge Width",
+        "Edge width",
         0.5,
         8.0,
         1.5,
@@ -594,7 +594,7 @@ pub mod light_rays {
     );
     float_param!(
         RAY_COUNT,
-        "Ray Count",
+        "Ray count",
         4.0,
         96.0,
         32.0,
@@ -651,7 +651,7 @@ pub mod light_shafts {
     float_param!(PENETRATION, "Penetration", 0.0, 100.0, 0.0, 0.5, 0, None);
     // The 2D style's ray look, from the legacy Light Rays.
     float_param!(SPREAD, "Spread", 0.0, 45.0, 8.0, 0.25, 1, None);
-    float_param!(RAY_COUNT, "Ray Count", 4.0, 96.0, 32.0, 1.0, 0, None);
+    float_param!(RAY_COUNT, "Ray count", 4.0, 96.0, 32.0, 1.0, 0, None);
     float_param!(VARIATION, "Variation", 0.0, 100.0, 65.0, 0.5, 0, None);
     float_param!(SOFTNESS, "Softness", 0.0, 100.0, 60.0, 0.5, 0, None);
     // 2D: how far a source's rays turn around it, per source.
@@ -766,7 +766,7 @@ pub mod neon {
     );
     float_param!(
         EDGE_WIDTH,
-        "Edge Width",
+        "Edge width",
         0.5,
         8.0,
         1.0,
@@ -838,7 +838,7 @@ pub mod pixelate {
     );
     float_param!(
         BLOCK_SIZE,
-        "Block Size",
+        "Block size",
         2.0,
         32.0,
         16.0,

@@ -1,7 +1,7 @@
 use super::instances::{instance_row, InstanceSelection, SOURCES};
 use super::{
-    effect_details, effect_position, float_param_angle, float_param_slider, light_color,
-    styled_effect_card, EffectFrame, PositionSpace, StyleChoice,
+    effect_details, float_param_angle, float_param_slider, light_color, styled_effect_card,
+    StyleChoice,
 };
 use crate::i18n::tr;
 use crate::pipeline::{
@@ -18,7 +18,6 @@ pub(crate) fn show(
     settings: &mut LightShaftsEffectSettings,
     enabled: &mut bool,
     remove: &mut bool,
-    frame: &EffectFrame,
     mut selection: InstanceSelection<'_>,
     style: Option<&mut StyleChoice>,
 ) -> bool {
@@ -40,10 +39,10 @@ pub(crate) fn show(
             );
             let rays_turn = rays_vary(settings);
             if let Some(source) = settings.sources.get_mut(*selection.selected) {
-                // Each source's controls keep their own state (pad focus).
+                // Each source's controls keep their own state (colour picker).
                 changed |= ui
                     .push_id(*selection.selected, |ui| {
-                        source_controls(ui, source, frame, rays_turn)
+                        source_controls(ui, source, rays_turn)
                     })
                     .inner;
             }
@@ -62,23 +61,11 @@ fn rays_vary(settings: &LightShaftsEffectSettings) -> bool {
     settings.mode == LightShaftsMode::Flat && settings.variation > 0.0
 }
 
-/// The source's own controls; its Ray rotation only where `rays_turn`.
-fn source_controls(
-    ui: &mut Ui,
-    source: &mut LightShaftSource,
-    frame: &EffectFrame,
-    rays_turn: bool,
-) -> bool {
+/// The source's own controls; its Ray rotation only where `rays_turn`. Its
+/// position is set with its handle on the canvas.
+fn source_controls(ui: &mut Ui, source: &mut LightShaftSource, rays_turn: bool) -> bool {
     let mut changed = float_param_slider(ui, &mut source.amount, light_shafts::AMOUNT);
     changed |= float_param_slider(ui, &mut source.length, light_shafts::LENGTH);
-    changed |= effect_position(
-        ui,
-        tr("Source position"),
-        &mut source.source,
-        [light_shafts::SOURCE_X, light_shafts::SOURCE_Y],
-        frame,
-        PositionSpace::Source,
-    );
     if rays_turn {
         changed |= float_param_angle(ui, &mut source.rotation, light_shafts::ROTATION);
     }

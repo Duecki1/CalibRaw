@@ -152,7 +152,7 @@ impl Part {
     fn name(self) -> &'static str {
         match self {
             Self::Feather(_) => tr("Feather"),
-            Self::Focus(_) => tr("Focus Width"),
+            Self::Focus(_) => tr("Focus width"),
             Self::Knob => tr("Angle"),
             Self::Center => tr("Focus position"),
         }

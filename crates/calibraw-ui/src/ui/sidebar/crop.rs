@@ -101,10 +101,9 @@ impl Sidebar {
         moduwu_design::section_divider(ui);
 
         moduwu_design::section_heading(ui, tr("Rotate and flip"));
-        let size = egui::vec2(
-            moduwu_design::BUTTON_ICON_SIZE + 26.0,
-            moduwu_design::Metrics::of(ui.ctx()).control_height,
-        );
+        // Square: an icon button paints its fill as a square of its height,
+        // so a wider slot would only add invisible space between buttons.
+        let size = egui::Vec2::splat(moduwu_design::Metrics::of(ui.ctx()).control_height);
         ui.horizontal(|ui| {
             if moduwu_design::icon_button(ui, Icon::Undo, size, tr("Rotate 90° counter-clockwise"))
                 .clicked()

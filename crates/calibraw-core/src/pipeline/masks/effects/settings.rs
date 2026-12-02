@@ -51,15 +51,15 @@ pub trait EffectSettings: Copy + Default + PartialEq {
 #[derive(Debug)]
 pub enum EffectControl<'a> {
     Slider(&'a mut f32, FloatParamSpec),
-    /// An angle in degrees, drawn as a dial.
+    /// An angle in degrees.
     Angle(&'a mut f32, FloatParamSpec),
     /// A random pattern's seed: a number and a Shuffle button.
     Seed(&'a mut f32, FloatParamSpec),
     Color(&'a mut [f32; 3], ColorParamSpec),
     Toggle(&'a mut bool, ToggleSpec),
     /// A point given as percentages along x and y. A card of the effect's
-    /// own draws it on a pad of its frame; a generated card shows its two
-    /// coordinates.
+    /// own leaves it to the effect's handle on the canvas; a generated card
+    /// shows its two coordinates.
     Position(&'a mut [f32; 2], [FloatParamSpec; 2]),
 }
 

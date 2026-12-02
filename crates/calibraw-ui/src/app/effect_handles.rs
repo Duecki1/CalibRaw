@@ -4,8 +4,9 @@
 //! lights and Light Rays' sources, the Radial Blur and Vignette centers and
 //! the Tilt-Shift focus band. The preview (`ui::preview::tools::effect_handles`)
 //! draws them for each such effect whose card is on screen and returns these
-//! actions; `apply_effect_handle_actions` edits the settings exactly as the
-//! card's position pad and sliders do, within the same parameter ranges.
+//! actions; `apply_effect_handle_actions` edits the settings within the same
+//! parameter ranges as the card's sliders. The handles are the only place a
+//! light, source or center is positioned.
 //!
 //! Which light or source each card shows ([`SelectedInstances`]), and the
 //! Effects card's add buttons (`add_global_effect`).

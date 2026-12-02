@@ -188,9 +188,7 @@ impl Sidebar {
         components: &mut Vec<crate::pipeline::EffectComponent>,
         list: crate::app::EffectList,
         instances: &mut crate::app::SelectedInstances,
-        is_fullscreen_mask: bool,
         photo_tiles: mask_effects::PhotoTiles,
-        frame: &mask_effects::EffectFrame,
     ) -> (bool, Option<mask_effects::EffectPick>) {
         let mut changed = false;
         let mut remove = None;
@@ -206,8 +204,6 @@ impl Sidebar {
                     ui,
                     component,
                     &mut remove_component,
-                    is_fullscreen_mask,
-                    frame,
                     mask_effects::InstanceSelection {
                         selected: instances.entry(list, component.effect),
                         room,
@@ -244,8 +240,6 @@ impl Sidebar {
         list: crate::app::EffectList,
         instances: &mut crate::app::SelectedInstances,
         selection: &mut Option<MaskEffect>,
-        is_fullscreen_mask: bool,
-        frame: &mask_effects::EffectFrame,
     ) -> bool {
         let Some(effect) = *selection else {
             return false;
@@ -266,8 +260,6 @@ impl Sidebar {
                     ui,
                     &mut components[index],
                     &mut remove,
-                    is_fullscreen_mask,
-                    frame,
                     mask_effects::InstanceSelection {
                         selected: instances.entry(list, effect),
                         room,
@@ -300,21 +292,18 @@ impl Sidebar {
         ui: &mut Ui,
         component: &mut crate::pipeline::EffectComponent,
         remove: &mut bool,
-        is_fullscreen_mask: bool,
-        frame: &mask_effects::EffectFrame,
         instances: mask_effects::InstanceSelection<'_>,
         mut style: Option<&mut mask_effects::StyleChoice>,
     ) -> bool {
-        // Effects with a position pad, a range track or a conditional
-        // control draw their own card; every other effect's card is drawn
-        // from its controls.
+        // Effects with instances, a range track or a conditional control
+        // draw their own card; every other effect's card is drawn from its
+        // controls.
         let changed = match component.effect {
             MaskEffect::RadialBlur => mask_effects::radial_blur::show(
                 ui,
                 &mut component.settings.radial_blur,
                 &mut component.enabled,
                 remove,
-                frame,
                 style.as_deref_mut(),
             ),
             MaskEffect::Defocus => mask_effects::lens_blur::show(
@@ -329,8 +318,6 @@ impl Sidebar {
                 &mut component.settings.tilt_shift,
                 &mut component.enabled,
                 remove,
-                frame,
-                is_fullscreen_mask,
                 style.as_deref_mut(),
             ),
             MaskEffect::LightShafts => mask_effects::light_shafts::show(
@@ -338,7 +325,6 @@ impl Sidebar {
                 &mut component.settings.light_shafts,
                 &mut component.enabled,
                 remove,
-                frame,
                 instances,
                 style.as_deref_mut(),
             ),
@@ -347,7 +333,6 @@ impl Sidebar {
                 &mut component.settings.relight,
                 &mut component.enabled,
                 remove,
-                frame,
                 instances,
             ),
             MaskEffect::Fog => mask_effects::fog::show(
@@ -376,7 +361,6 @@ impl Sidebar {
                 &mut component.settings.vignette,
                 &mut component.enabled,
                 remove,
-                frame,
             ),
             effect => mask_effects::generated_card(
                 ui,
@@ -395,18 +379,6 @@ impl Sidebar {
             }
             None => changed,
         }
-    }
-
-    pub(super) fn is_plain_fullscreen_mask(mask: &LocalMask) -> bool {
-        !mask.invert
-            && matches!(
-                mask.components.as_slice(),
-                [component]
-                    if component.enabled
-                        && !component.invert
-                        && component.opacity == 1.0
-                        && component.kind == MaskKind::Fullscreen
-            )
     }
 
     pub(in crate::ui::sidebar) fn apply_mask_geometry_change(

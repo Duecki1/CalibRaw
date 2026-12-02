@@ -255,7 +255,6 @@ impl Sidebar {
         };
         let previous_point_color_preview = point_color_preview(&app.develop_ui);
 
-        let effect_frame = mask_effects::EffectFrame::of(app);
         {
             let monochrome = app.develop.exposure.renders_monochrome();
             let mask = &mut app.masks.stack.masks[mask_index];
@@ -322,15 +321,12 @@ impl Sidebar {
                         adjustments_changed |=
                             apply_local_adjustment_response(ui.ctx(), mask, response);
                     }
-                    let fullscreen = Self::is_plain_fullscreen_mask(mask);
                     adjustments_changed |= Self::show_effect_components(
                         ui,
                         &mut mask.effect_components,
                         crate::app::EffectList::Mask(mask_index),
                         &mut app.develop_ui.effect_instances,
-                        fullscreen,
                         mask_effects::PhotoTiles::HIDDEN,
-                        &effect_frame,
                     )
                     .0;
                 }
@@ -361,15 +357,12 @@ impl Sidebar {
                             adjustments_changed |= changes.adjustments;
                         }
                         MaskSection::Effects if app.develop_ui.mask_effect_component.is_some() => {
-                            let fullscreen = Self::is_plain_fullscreen_mask(mask);
                             adjustments_changed |= Self::show_selected_effect_component(
                                 ui,
                                 &mut mask.effect_components,
                                 crate::app::EffectList::Mask(mask_index),
                                 &mut app.develop_ui.effect_instances,
                                 &mut app.develop_ui.mask_effect_component,
-                                fullscreen,
-                                &effect_frame,
                             );
                         }
                         section => {

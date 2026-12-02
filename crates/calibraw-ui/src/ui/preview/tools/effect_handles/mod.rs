@@ -1,7 +1,7 @@
 //! On-canvas controls for effects with a place in the photo. Lights and
 //! centers are point handles (`point`); Tilt-Shift's focus band has its own
-//! handles for position, angle and widths (`band`). Every control edits the
-//! same setting, in the same frame, as the effect card's pad or slider.
+//! handles for position, angle and widths (`band`). Positions are set only
+//! here; angles and widths edit the same settings as the card's sliders.
 //!
 //! The handles are widgets registered after the canvas response, so a press,
 //! drag or scroll on one reaches it instead of panning, zooming or editing a

@@ -1,16 +1,14 @@
-use super::{
-    effect_card, effect_details, effect_position, float_param_slider, EffectFrame, PositionSpace,
-};
+use super::{effect_card, effect_details, float_param_slider};
 use crate::i18n::tr;
 use crate::pipeline::{effect_params::vignette, MaskEffect, VignetteEffectSettings};
 use eframe::egui::Ui;
 
+/// Its center is set with its handle on the canvas.
 pub(crate) fn show(
     ui: &mut Ui,
     settings: &mut VignetteEffectSettings,
     enabled: &mut bool,
     remove: &mut bool,
-    frame: &EffectFrame,
 ) -> bool {
     effect_card(
         ui,
@@ -29,14 +27,6 @@ pub(crate) fn show(
                     changed |=
                         float_param_slider(ui, &mut settings.highlights, vignette::HIGHLIGHTS);
                 }
-                changed |= effect_position(
-                    ui,
-                    tr("Vignette center"),
-                    &mut settings.center,
-                    [vignette::CENTER_X, vignette::CENTER_Y],
-                    frame,
-                    PositionSpace::Output,
-                );
                 changed
             });
             changed

@@ -173,13 +173,11 @@ pub(crate) fn float_param_slider(ui: &mut Ui, value: &mut f32, spec: FloatParamS
 }
 
 /// A direction parameter in degrees (0° right, clockwise positive, as the
-/// effect shaders use) on a [`moduwu_design::AngleDial`].
+/// effect shaders use): a slider like the effect's others, its value in
+/// degrees.
 pub(crate) fn float_param_angle(ui: &mut Ui, value: &mut f32, spec: FloatParamSpec) -> bool {
-    moduwu_design::AngleDial::new(tr(spec.label), value)
-        .range(spec.range())
-        .decimals(spec.decimals)
-        .step(spec.step as f32)
-        .reset_to(spec.default)
+    AdjustmentSlider::from_spec(value, spec)
+        .suffix("°")
         .show(ui)
 }
 

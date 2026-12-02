@@ -604,7 +604,6 @@ impl Sidebar {
         if app.masks.stack.has_scene_depth_effect() {
             Self::show_ai_update_card(ui, app, frame);
         }
-        let effect_frame = mask_effects::EffectFrame::of(app);
         let changed = if layout == ScreenLayout::Vertical {
             Self::show_selected_effect_component(
                 ui,
@@ -612,8 +611,6 @@ impl Sidebar {
                 crate::app::EffectList::Global,
                 &mut app.develop_ui.effect_instances,
                 &mut app.develop_ui.effect_component,
-                true,
-                &effect_frame,
             )
         } else {
             let photo_tiles = mask_effects::PhotoTiles::for_photo(app);
@@ -622,9 +619,7 @@ impl Sidebar {
                 &mut app.masks.stack.global_effects,
                 crate::app::EffectList::Global,
                 &mut app.develop_ui.effect_instances,
-                true,
                 photo_tiles,
-                &effect_frame,
             );
             Self::take_photo_pick(ui, app, layout, photo_pick);
             changed

@@ -223,8 +223,9 @@ combine them works in the slot of the first (`mask_effect_instance` in
 `MAX_EFFECT_COMPONENTS` places. The card shows them with the shared instance row
 (`sidebar/mask_effects/instances.rs`) and the canvas draws a handle for each.
 
-Its card is drawn from its controls. An effect with a position pad, a range track or a
-control that shows only sometimes draws its own card in
+Its card is drawn from its controls. A place in the photo (a light, source or center) is
+set only with its handle on the canvas, never with a control in the card. An effect with
+instances, a range track or a control that shows only sometimes draws its own card in
 `calibraw-ui/src/ui/sidebar/mask_effects/`, chosen in `show_effect_component_settings`;
 in a family with several styles it passes on the card's `StyleChoice`. Its icon goes in
 the picker's `effect_icon` (a family's tile shows its first effect's), and its label,
@@ -419,7 +420,7 @@ canvases, mask cards, and colour controls in their existing components.
   `toggle_with_help` (a switch) for on/off options, `segmented_control` for one
   choice among a few, `chip` rows for filters and quick choices (one or
   several), `toggle_button` only for tool modes that stay active while used,
-  `AngleDial` (via `float_param_angle`) for directions, the shared
+  a slider in degrees (`float_param_angle`) for directions, the shared
   feathered range (`components::feathered_range`) for ranges with soft edges
   such as depth, luminance and Point Color, and `pattern_seed` (Shuffle) for
   random pattern seeds.
