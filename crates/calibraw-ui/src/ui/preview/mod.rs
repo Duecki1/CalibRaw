@@ -145,28 +145,6 @@ pub(crate) fn photo_control(ctx: &egui::Context) -> Option<Rect> {
     ctx.data(|data| data.get_temp(photo_control_id()))
 }
 
-fn status_request_id() -> egui::Id {
-    egui::Id::new("develop-preview-status-request")
-}
-
-/// Asks the preview to show `label` as its status chip: an instruction for
-/// a gesture on a control outside the photo, such as the curve's, which
-/// touch cannot give as a tooltip. Ask each frame it applies; the request
-/// lasts into the next frame, whichever of the panel and the preview is
-/// drawn first.
-pub(crate) fn request_status_chip(ctx: &egui::Context, label: &'static str) {
-    let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|data| data.insert_temp(status_request_id(), (pass, label)));
-}
-
-/// The status chip asked for this frame or the last.
-fn requested_status_chip(ctx: &egui::Context) -> Option<&'static str> {
-    let pass = ctx.cumulative_pass_nr();
-    ctx.data(|data| data.get_temp::<(u64, &'static str)>(status_request_id()))
-        .filter(|(asked, _)| pass.saturating_sub(*asked) <= 1)
-        .map(|(_, label)| label)
-}
-
 fn mask_list_rect_id() -> egui::Id {
     egui::Id::new("develop-mask-list-rect")
 }

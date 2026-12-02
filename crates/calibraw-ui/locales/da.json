@@ -1509,7 +1509,7 @@
   "Scroll over handle": "Rul over håndtag",
   "Scroll up": "Rul op",
   "Search filenames": "Søg efter filnavne",
-  "Search filenames…": "Søg efter filnavne…",
+  "Search": "Søg",
   "Searches the configured folder for this camera. If no safe DCP match exists, CalibRaw falls back to the embedded camera matrix.": "Søger i den konfigurerede mappe efter dette kamera. Hvis der ikke findes et sikkert DCP-match, bruger CalibRaw det indlejrede kameramatrix.",
   "Segmenting body parts…": "Segmenterer kropsdele…",
   "Select a brand": "Vælg et mærke",

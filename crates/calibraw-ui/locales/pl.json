@@ -1411,7 +1411,7 @@
   "Scroll over handle": "Przewijaj nad uchwytem",
   "Scroll up": "Przewiń w górę",
   "Search filenames": "Szukaj nazw plików",
-  "Search filenames…": "Szukaj nazw plików…",
+  "Search": "Szukaj",
   "Searches the configured folder for this camera. If no safe DCP match exists, CalibRaw falls back to the embedded camera matrix.": "Przeszukuje skonfigurowany folder w poszukiwaniu profilu tego aparatu. Jeśli nie znajdzie bezpiecznego dopasowania DCP, CalibRaw użyje osadzonej macierzy aparatu.",
   "Segmenting body parts…": "Segmentowanie części ciała…",
   "Select a brand": "Wybierz markę",

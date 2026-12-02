@@ -935,9 +935,6 @@ impl Preview {
             Self::paint_mask_overlay(ui, app, layout);
             Self::paint_tool_hint(ui, app, layout);
         }
-        if let Some(label) = super::requested_status_chip(ui.ctx()) {
-            layout.paint_status_chip(ui, label);
-        }
 
         Self::paint_focus_depth_overlay(ui, app, layout);
 

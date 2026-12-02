@@ -1409,7 +1409,7 @@
   "Scroll over handle": "Tutamaç üzerinde kaydır",
   "Scroll up": "Yukarı kaydır",
   "Search filenames": "Dosya adlarında ara",
-  "Search filenames…": "Dosya adlarında ara…",
+  "Search": "Ara",
   "Searches the configured folder for this camera. If no safe DCP match exists, CalibRaw falls back to the embedded camera matrix.": "Bu kamera için yapılandırılmış klasörü arar. Güvenli bir DCP eşleşmesi yoksa CalibRaw, gömülü kamera matrisini kullanır.",
   "Segmenting body parts…": "Vücut bölümleri ayrıştırılıyor…",
   "Select a brand": "Bir marka seçin",

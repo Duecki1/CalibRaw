@@ -1409,7 +1409,7 @@
   "Scroll over handle": "Прокрутить над маркером",
   "Scroll up": "Прокрутить вверх",
   "Search filenames": "Поиск по именам файлов",
-  "Search filenames…": "Поиск по именам файлов…",
+  "Search": "Поиск",
   "Searches the configured folder for this camera. If no safe DCP match exists, CalibRaw falls back to the embedded camera matrix.": "Ищет профили для этой камеры в указанной папке. Если подходящий и безопасный профиль DCP не найден, CalibRaw использует встроенную матрицу камеры.",
   "Segmenting body parts…": "Разделение частей тела…",
   "Select a brand": "Выбрать марку",

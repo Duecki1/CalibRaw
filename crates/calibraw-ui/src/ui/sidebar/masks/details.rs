@@ -326,9 +326,7 @@ impl Sidebar {
                         &mut mask.effect_components,
                         crate::app::EffectList::Mask(mask_index),
                         &mut app.develop_ui.effect_instances,
-                        mask_effects::PhotoTiles::HIDDEN,
-                    )
-                    .0;
+                    );
                 }
                 MaskStripOrientation::Vertical => {
                     let mask_section = vertical_section.expect("vertical details have a section");

@@ -1435,7 +1435,7 @@
   "Scroll over handle": "हैंडल पर स्क्रॉल करें",
   "Scroll up": "ऊपर स्क्रॉल करें",
   "Search filenames": "फ़ाइल नाम खोजें",
-  "Search filenames…": "फ़ाइल नाम खोजें…",
+  "Search": "खोजें",
   "Searches the configured folder for this camera. If no safe DCP match exists, CalibRaw falls back to the embedded camera matrix.": "इस कैमरे के लिए कॉन्फ़िगर किए गए फ़ोल्डर में खोजता है। सुरक्षित DCP मेल न मिलने पर CalibRaw एम्बेडेड कैमरा मैट्रिक्स इस्तेमाल करता है।",
   "Segmenting body parts…": "शरीर के हिस्सों को अलग किया जा रहा है…",
   "Select a brand": "ब्रांड चुनें",

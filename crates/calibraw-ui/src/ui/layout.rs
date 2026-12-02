@@ -277,6 +277,38 @@ pub(crate) fn develop_sidebar_user_width(
 
 /// Lays out a docked panel's contents so the panel keeps its size.
 ///
+/// A row pinned to the bottom of the docked panel, below its scrolling
+/// sections: `contents`, `height` tall, the panel padding from the sides and
+/// above, on the panel's fill. Draw it before the scroll area, which then
+/// ends above it. `id` names the panel.
+pub(crate) fn pinned_panel_row<R>(
+    ui: &mut egui::Ui,
+    id: &'static str,
+    height: f32,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let padding = panel_padding(ui.ctx());
+    // The panel frame already keeps its contents clear of the rounded
+    // corners; the row sits the panel padding above the panel's edge.
+    let corner_inset = f32::from(DockedSurfaces::of(ui.ctx()).radius()) * 0.4;
+    let bottom = (padding - corner_inset.round()).max(0.0);
+    egui::Panel::bottom(id)
+        .resizable(false)
+        .show_separator_line(false)
+        .exact_size(height + padding + bottom)
+        .frame(
+            egui::Frame::new()
+                .fill(ui.visuals().panel_fill)
+                .inner_margin(egui::Margin {
+                    left: padding.round() as i8,
+                    right: padding.round() as i8,
+                    top: padding.round() as i8,
+                    bottom: bottom as i8,
+                }),
+        )
+        .show(ui, |ui| docked_panel_contents(ui, contents))
+}
+
 /// An `egui::Panel` on the right or bottom edge whose contents overflow its
 /// size keeps the far edge of the contents and moves its inner edge in by the
 /// overflow, so the next panel or the photo is drawn over it. The contents

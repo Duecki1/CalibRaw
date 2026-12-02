@@ -1435,7 +1435,7 @@
   "Scroll over handle": "在控制柄上滚动",
   "Scroll up": "向上滚动",
   "Search filenames": "搜索文件名",
-  "Search filenames…": "搜索文件名…",
+  "Search": "搜索",
   "Searches the configured folder for this camera. If no safe DCP match exists, CalibRaw falls back to the embedded camera matrix.": "搜索为此相机配置的文件夹。如果没有安全的 DCP 匹配项，CalibRaw 会回退到内嵌相机矩阵。",
   "Segmenting body parts…": "正在分割身体部位…",
   "Select a brand": "选择品牌",

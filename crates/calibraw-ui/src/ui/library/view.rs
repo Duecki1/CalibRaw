@@ -620,7 +620,7 @@ fn show_filename_search(ui: &mut Ui, app: &mut CalibRawApp, width: f32) {
                 .hint_text(format!(
                     "{} {}",
                     egui_phosphor::bold::MAGNIFYING_GLASS,
-                    tr("Search filenames…")
+                    tr("Search")
                 )),
         )
         .on_hover_text(help);

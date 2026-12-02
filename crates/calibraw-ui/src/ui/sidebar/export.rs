@@ -1,34 +1,6 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 
-pub(super) fn show_export_action_panel<R>(
-    ui: &mut Ui,
-    contents: impl FnOnce(&mut Ui) -> R,
-) -> egui::InnerResponse<R> {
-    let padding = crate::ui::layout::panel_padding(ui.ctx());
-    // The panel frame already keeps its contents clear of the rounded
-    // corners; the button sits the panel padding above the panel's edge.
-    let corner_inset = f32::from(crate::ui::layout::DockedSurfaces::of(ui.ctx()).radius()) * 0.4;
-    let bottom = (padding - corner_inset.round()).max(0.0);
-    egui::Panel::bottom("develop-export-action")
-        .resizable(false)
-        .show_separator_line(false)
-        .exact_size(moduwu_design::labelled_icon_button_height(ui.ctx()) + padding + bottom)
-        .frame(
-            egui::Frame::new()
-                .fill(ui.visuals().panel_fill)
-                .inner_margin(egui::Margin {
-                    left: padding.round() as i8,
-                    right: padding.round() as i8,
-                    top: padding.round() as i8,
-                    bottom: bottom as i8,
-                }),
-        )
-        .show(ui, |ui| {
-            crate::ui::layout::docked_panel_contents(ui, contents)
-        })
-}
-
 pub(super) fn enforce_export_bit_depth(
     format: ExportFormat,
     settings: &mut crate::pipeline::ExportSettings,

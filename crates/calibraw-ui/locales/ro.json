@@ -1509,7 +1509,7 @@
   "Scroll over handle": "Derulează deasupra mânerului",
   "Scroll up": "Derulează în sus",
   "Search filenames": "Caută nume de fișiere",
-  "Search filenames…": "Caută nume de fișiere…",
+  "Search": "Caută",
   "Searches the configured folder for this camera. If no safe DCP match exists, CalibRaw falls back to the embedded camera matrix.": "Caută profiluri pentru această cameră în dosarul configurat. Dacă nu există un profil DCP sigur, CalibRaw revine la matricea camerei încorporată.",
   "Segmenting body parts…": "Se segmentează părțile corpului…",
   "Select a brand": "Selectează o marcă",

@@ -47,9 +47,11 @@ impl Sidebar {
         let tools = Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - bar), rect.max);
         if Self::shows_context_tabs(app) {
             let tabs = Rect::from_min_max(rect.min, tools.right_top());
-            Self::paint_bar_divider(ui, tabs);
             let mut tabs_ui = ui.new_child(egui::UiBuilder::new().max_rect(tabs));
             Self::show_mobile_context_tabs(&mut tabs_ui, app);
+            // After the tabs: their scroll row fills its frame with the bar's
+            // colour, which would cover the divider everywhere but above Add.
+            Self::paint_bar_divider(ui, tabs);
         }
         Self::paint_bar_divider(ui, tools);
         let mut tools_ui = ui.new_child(egui::UiBuilder::new().max_rect(tools));

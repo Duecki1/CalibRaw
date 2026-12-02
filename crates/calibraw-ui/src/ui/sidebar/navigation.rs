@@ -277,9 +277,13 @@ impl Sidebar {
             ui.spacing_mut().scroll = moduwu_design::solid_scroll_style(ui);
 
             if app.ui.sidebar_tab == SidebarTab::Export {
-                super::export::show_export_action_panel(ui, |ui| {
+                let height = moduwu_design::labelled_icon_button_height(ui.ctx());
+                crate::ui::layout::pinned_panel_row(ui, "develop-export-action", height, |ui| {
                     Self::show_export_action(ui, app, frame)
                 });
+            }
+            if layout == ScreenLayout::Horizontal {
+                Self::show_pinned_add_effect(ui, app, layout);
             }
 
             let scroll_output = egui::ScrollArea::vertical()
@@ -585,10 +589,10 @@ impl Sidebar {
     }
 
     /// The global effects: adds `added`, then shows the effect cards. A
-    /// vertical layout
-    /// shows only the selected effect's card, in the Effects section; a wide
-    /// one draws them all below every other card, ending with an Add effect
-    /// button ([`Self::show_effect_components`]).
+    /// vertical layout shows only the selected effect's card, in the Effects
+    /// section; a wide one draws them all below every other card
+    /// ([`Self::show_effect_components`]), with Add effect pinned below the
+    /// panel's scrolling sections ([`Self::show_pinned_add_effect`]).
     fn show_global_effects(
         ui: &mut Ui,
         app: &mut CalibRawApp,
@@ -609,19 +613,72 @@ impl Sidebar {
                 &mut app.develop_ui.effect_component,
             )
         } else {
-            let photo_tiles = mask_effects::PhotoTiles::for_photo(app);
-            let (changed, photo_pick) = Self::show_effect_components(
+            Self::show_effect_components(
                 ui,
                 &mut app.masks.stack.global_effects,
                 crate::app::EffectList::Global,
                 &mut app.develop_ui.effect_instances,
-                photo_tiles,
-            );
-            Self::take_photo_pick(ui, app, layout, photo_pick);
-            changed
+            )
         };
         if changed {
             app.mark_mask_adjustments_dirty();
+        }
+    }
+
+    /// The wide layout's Add effect button, pinned to the bottom of the panel
+    /// so it stays in reach however far the cards scroll: in Edit it adds to
+    /// the photo's effects, in Masks to the selected mask's. Draw it before
+    /// the panel's scroll area.
+    fn show_pinned_add_effect(ui: &mut Ui, app: &mut CalibRawApp, layout: ScreenLayout) {
+        let mask_index = match app.ui.sidebar_tab {
+            SidebarTab::Adjustments => None,
+            SidebarTab::Masks => match app.masks.stack.ensure_selection() {
+                Some((mask_index, _)) => Some(mask_index),
+                None => return,
+            },
+            _ => return,
+        };
+        let photo_tiles = match mask_index {
+            None => mask_effects::PhotoTiles::for_photo(app),
+            Some(_) => mask_effects::PhotoTiles::HIDDEN,
+        };
+        let height = crate::ui::layout::add_row_height(ui.ctx());
+        let picked = crate::ui::layout::pinned_panel_row(ui, "develop-add-effect", height, |ui| {
+            let components = match mask_index {
+                None => &app.masks.stack.global_effects,
+                Some(index) => &app.masks.stack.masks[index].effect_components,
+            };
+            mask_effects::add_effect_button(ui, components, photo_tiles)
+        })
+        .inner;
+        let effect = picked.and_then(mask_effects::EffectPick::effect);
+        match (mask_index, effect) {
+            (None, Some(effect)) => {
+                app.masks
+                    .stack
+                    .global_effects
+                    .push(crate::pipeline::EffectComponent::new(effect));
+                mask_effects::reveal_effect_card(ui.ctx(), effect);
+                app.mark_mask_adjustments_dirty();
+            }
+            (None, None) => {
+                Self::take_photo_pick(ui, app, layout, picked);
+            }
+            (Some(index), Some(effect)) => {
+                let mask = &mut app.masks.stack.masks[index];
+                let full_image_mask_before = mask.reads_full_image_mask();
+                mask.effect_components
+                    .push(crate::pipeline::EffectComponent::new(effect));
+                let full_image_mask_changed =
+                    full_image_mask_before != mask.reads_full_image_mask();
+                mask_effects::reveal_effect_card(ui.ctx(), effect);
+                if full_image_mask_changed {
+                    app.mark_mask_geometry_dirty(index);
+                } else {
+                    app.mark_mask_adjustments_dirty();
+                }
+            }
+            (Some(_), None) => {}
         }
     }
 

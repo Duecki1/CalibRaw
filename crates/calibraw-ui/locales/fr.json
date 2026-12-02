@@ -1509,7 +1509,7 @@
   "Scroll over handle": "Faire défiler sur la poignée",
   "Scroll up": "Défiler vers le haut",
   "Search filenames": "Rechercher des noms de fichiers",
-  "Search filenames…": "Rechercher des noms de fichiers…",
+  "Search": "Rechercher",
   "Searches the configured folder for this camera. If no safe DCP match exists, CalibRaw falls back to the embedded camera matrix.": "Recherche cet appareil dans le dossier configuré. Si aucun profil DCP fiable ne correspond, CalibRaw utilise la matrice d’appareil intégrée.",
   "Segmenting body parts…": "Segmentation des parties du corps…",
   "Select a brand": "Sélectionner une marque",

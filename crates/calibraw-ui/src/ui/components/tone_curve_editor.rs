@@ -380,19 +380,26 @@ pub(crate) fn tone_curve_channel_editor(
     // Touch puts the channel tabs in a rail beside the curve.
     let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
     // Touch has no hover: until the shown curve has a point of its own, the
-    // preview states the gestures in its status chip.
+    // panel states the gestures under the channel row, where it covers
+    // neither the photo nor the curve over it.
     let shown_points = match *selected_tab {
         ToneCurveTab::Rgb => curves.rgb.len,
         ToneCurveTab::Red => curves.red.len,
         ToneCurveTab::Green => curves.green.len,
         ToneCurveTab::Blue => curves.blue.len,
     };
-    if touch && shown_points <= 2 {
-        crate::ui::preview::request_status_chip(
-            ui.ctx(),
-            tr("Double-tap to add a point. Long-press a point to remove it."),
-        );
-    }
+    let gesture_hint = |ui: &mut Ui| {
+        if touch && shown_points <= 2 {
+            ui.label(
+                egui::RichText::new(tr(
+                    "Double-tap to add a point. Long-press a point to remove it.",
+                ))
+                .small()
+                .color(ui.visuals().weak_text_color()),
+            );
+            ui.add_space(6.0);
+        }
+    };
 
     if let Some(square) = overlay.square() {
         // Only the controls stay in the panel; the curve is over the photo.
@@ -403,6 +410,7 @@ pub(crate) fn tone_curve_channel_editor(
             min_segment_width,
             overlay.enabled,
         );
+        gesture_hint(ui);
         let (curve, color) = selected_tone_curve(curves, *selected_tab, Color32::WHITE);
         egui::Area::new(ui.id().with("tone-curve-overlay"))
             .order(egui::Order::Middle)
@@ -423,6 +431,7 @@ pub(crate) fn tone_curve_channel_editor(
             min_segment_width,
             overlay.enabled,
         );
+        gesture_hint(ui);
         let (curve, color) =
             selected_tone_curve(curves, *selected_tab, ui.visuals().strong_text_color());
         changed |= tone_curve_editor(ui, curve, color, touch, Surface::Panel);

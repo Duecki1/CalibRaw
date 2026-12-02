@@ -1411,7 +1411,7 @@
   "Scroll over handle": "Scroll over handle",
   "Scroll up": "Scroll up",
   "Search filenames": "Seek filenames",
-  "Search filenames…": "Seek filenames…",
+  "Search": "Seek",
   "Searches the configured folder for this camera. If no safe DCP match exists, CalibRaw falls back to the embedded camera matrix.": "Searches the configured directory for this camera. If no safe DCP match exists, CalibRaw falls back to the embedded camera matrix.",
   "Segmenting body parts…": "Segmenting body parts…",
   "Select a brand": "Select a brand",

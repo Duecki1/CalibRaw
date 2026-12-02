@@ -177,19 +177,16 @@ impl Sidebar {
         true
     }
 
-    /// The cards of `components`, then an Add effect button. Draw them below
-    /// every other card, so the button ends the sidebar and effects added
-    /// from the Effects card ([`mask_effects::add_effect_controls`]) join them
-    /// there. Returns whether a setting changed and the button's photo-wide
-    /// tile that was picked, if any (`photo_tiles`).
-    #[allow(clippy::too_many_arguments)]
+    /// The cards of `components`. Draw them below every other card, so effects
+    /// added from the Effects card ([`mask_effects::add_effect_controls`]) or
+    /// the pinned Add effect button join them there. Returns whether a
+    /// setting changed.
     pub(in crate::ui::sidebar) fn show_effect_components(
         ui: &mut Ui,
         components: &mut Vec<crate::pipeline::EffectComponent>,
         list: crate::app::EffectList,
         instances: &mut crate::app::SelectedInstances,
-        photo_tiles: mask_effects::PhotoTiles,
-    ) -> (bool, Option<mask_effects::EffectPick>) {
+    ) -> bool {
         let mut changed = false;
         let mut remove = None;
         let room = Self::effect_list_has_room(components);
@@ -219,18 +216,7 @@ impl Sidebar {
             components.remove(index);
             changed = true;
         }
-        // Below the last section's divider by three quarters of the panel
-        // padding, and the panel padding above the end of the panel.
-        let padding = crate::ui::layout::panel_padding(ui.ctx());
-        ui.add_space(padding * 0.75);
-        let picked = mask_effects::add_effect_button(ui, components, photo_tiles);
-        if let Some(effect) = picked.and_then(mask_effects::EffectPick::effect) {
-            components.push(crate::pipeline::EffectComponent::new(effect));
-            mask_effects::reveal_effect_card(ui.ctx(), effect);
-            changed = true;
-        }
-        ui.add_space((padding - ui.spacing().item_spacing.y).max(0.0));
-        (changed, picked.filter(|pick| pick.effect().is_none()))
+        changed
     }
 
     #[allow(clippy::too_many_arguments)]
