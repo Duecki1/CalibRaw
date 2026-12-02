@@ -636,6 +636,8 @@ impl CalibRawApp {
             preview_backdrop: self.preferences.preview_backdrop,
             ui_scale: self.preferences.ui_scale,
             develop_sheet_stop: self.preferences.develop_sheet_stop,
+            compare_layout: self.preferences.compare_layout,
+            compare_orientation: self.preferences.compare_orientation,
             language: self.preferences.language,
             onboarding_completed: self.preferences.onboarding_completed,
             subject_mask_quality_chosen: self.preferences.subject_mask_quality_chosen,

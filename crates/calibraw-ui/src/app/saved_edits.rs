@@ -120,7 +120,7 @@ pub(crate) enum EditedPhoto {
 }
 
 impl EditedPhoto {
-    fn label(&self) -> String {
+    pub(crate) fn label(&self) -> String {
         match self {
             Self::File(path) => path.display().to_string(),
             Self::MediaLibrary { display_name, .. } => display_name.clone(),

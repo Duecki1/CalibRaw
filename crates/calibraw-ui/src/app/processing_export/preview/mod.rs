@@ -357,6 +357,7 @@ pub(in crate::app) fn zoom_detail_idle_delay() -> Duration {
     })
 }
 
+mod compare;
 mod detail;
 mod detail_render;
 mod interactive_crop;
@@ -364,6 +365,7 @@ mod navigation;
 mod processing;
 mod rebuild;
 mod state;
+pub(crate) use compare::OriginalPictures;
 use detail::{detail_virtual_frame, DetailPlacement};
 pub(in crate::app) use detail_render::DetailRender;
 use processing::dispatch_detail_stage;

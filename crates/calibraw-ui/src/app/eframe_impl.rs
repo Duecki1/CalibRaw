@@ -254,6 +254,8 @@ impl CalibRawApp {
         self.render_fitted_exposure();
         self.advance_preview_detail(frame);
         self.sync_original_preview(frame);
+        self.sync_compare_original(frame);
+        self.poll_compare_reference();
         self.advance_interactive_preview(frame);
         if !self.preview.original_requested {
             self.advance_preview_dispatch(frame);
@@ -544,7 +546,7 @@ impl eframe::App for CalibRawApp {
                 if let Some((rect, shown)) = list {
                     Sidebar::show_mask_list_on_photo(ui.ctx(), self, frame, rect, shown);
                 }
-                Develop::show_preview(ui, self, frame);
+                self.show_preview(ui, frame, None);
             }
             AppTab::Settings => Settings::show(ui, self),
         });

@@ -327,7 +327,7 @@ impl CalibRawApp {
 
     /// Whether the previews can render the edited exposure without measuring
     /// or fitting its highlight model on this thread (`HighlightModelFit`).
-    fn highlight_model_ready(&mut self) -> bool {
+    pub(super) fn highlight_model_ready(&mut self) -> bool {
         let Some(source) = self.develop.loaded_raw.as_ref() else {
             return true;
         };
@@ -418,6 +418,23 @@ impl CalibRawApp {
             |preview| preview.detail_pending_stage,
             |app| app.advance_zoomed_processing(frame),
         );
+    }
+
+    /// Renders the fitted preview's pending stages now, outside the dispatch
+    /// gate, as the dispatch would render them.
+    pub(super) fn render_fitted_pending_now(&mut self, frame: &eframe::Frame) {
+        let preview_masks = self.preview_mask_stack();
+        let preview_source = self.develop.loaded_raw.clone();
+        self.drain_pending_stages(
+            |preview| preview.pending_stage,
+            |app| app.advance_main_processing_stage(frame, &preview_masks, &preview_source),
+        );
+    }
+
+    /// Renders the zoomed crop's pending stages now, outside the dispatch
+    /// gate, as the dispatch would render them.
+    pub(super) fn render_crop_pending_now(&mut self, frame: &eframe::Frame) {
+        self.drain_zoomed_processing(frame);
     }
 
     /// Runs `advance` until the stage `pending` reads is done or stops

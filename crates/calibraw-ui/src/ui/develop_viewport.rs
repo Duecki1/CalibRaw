@@ -429,30 +429,45 @@ fn compare_rect(exposed: Rect, masks: bool) -> Option<Rect> {
         .then_some(rect)
 }
 
-/// Compare over the photo: a tap shows the original until the next tap, and
-/// the button reads "Original" meanwhile. A hold on the photo still shows it
-/// only while held.
+/// Compare over the photo: a tap switches Compare on or off in the chosen
+/// layout, and the button reads "Original" while it shows the original in
+/// place of the edit. A long press opens Compare's menu. A hold on the photo
+/// still shows the original only while held.
 fn show_compare(context: &egui::Context, app: &mut CalibRawApp, rect: Rect) {
     if app.preview.gpu_pipeline.is_none() {
         return;
     }
+    let label = if app.preview.original_toggled {
+        tr("Original")
+    } else if app.compare.is_on()
+        && app.compare.reference().is_some()
+        && app.preferences.compare_layout == crate::app::CompareLayout::Full
+    {
+        tr("Reference")
+    } else {
+        tr("Compare")
+    };
     egui::Area::new(egui::Id::new("portrait-compare"))
         .order(egui::Order::Middle)
         .fixed_pos(rect.min)
         .movable(false)
         .constrain(false)
         .show(context, |ui| {
-            if compare_button(ui, rect, app.preview.original_toggled).clicked() {
-                app.toggle_original_preview();
+            let response = compare_button(ui, rect, app.compare.is_on(), label);
+            if response.clicked() {
+                app.toggle_compare();
             }
+            moduwu_design::context_menu(&response, |ui| {
+                moduwu_design::menu_title(ui, tr("Compare"));
+                crate::ui::compare::compare_menu_rows(ui, app);
+            });
         });
 }
 
 /// Compare as a toggle painted over the photo in `rect`, on while `on`: a
 /// dark translucent button with white text and a selection fill while on.
-fn compare_button(ui: &mut Ui, rect: Rect, on: bool) -> egui::Response {
+fn compare_button(ui: &mut Ui, rect: Rect, on: bool, label: &str) -> egui::Response {
     const SURFACE: egui::Color32 = egui::Color32::from_black_alpha(150);
-    let label = if on { tr("Original") } else { tr("Compare") };
     let response = ui.allocate_rect(rect, Sense::click()).on_hover_text(if on {
         tr("Show edited preview")
     } else {

@@ -78,7 +78,7 @@ pub(crate) use companions::{
     corner_inset_beside, paint_edit_badge, paint_format_badge, rendered_format_label, EditBadge,
 };
 pub(crate) use merge::{MergeKind, MergeOutcome};
-pub(crate) use thumbnails::{load_desktop_cached_thumbnail, load_desktop_reference_preview};
+pub(crate) use thumbnails::{load_desktop_cached_thumbnail, load_reference_preview};
 pub(crate) use view::Library;
 
 const THUMBNAIL_EDGE: u32 = 512;

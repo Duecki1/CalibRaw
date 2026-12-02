@@ -180,6 +180,8 @@ enum Setup {
     PortraitMenu,
     /// Phones: Compare tapped on, showing the original.
     CompareOn,
+    /// Compare on in a layout that shows the original beside the edit.
+    Compare(crate::app::CompareLayout),
     /// The mask column is docked beside the adjustment panel.
     MasksDocked,
     /// The desktop mask list is collapsed into the side strip.
@@ -214,7 +216,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 39] = [
+const CASES: [Case; 41] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -346,6 +348,20 @@ const CASES: [Case; 39] = [
         ..case("compare", AppTab::Develop, SidebarTab::Adjustments)
     },
     Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::Compare(crate::app::CompareLayout::Split),
+        ..case("compare-split", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::Compare(crate::app::CompareLayout::SideBySide),
+        ..case(
+            "compare-side-by-side",
+            AppTab::Develop,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
         setup: Setup::PopulatedLibrary,
         ..case(
             "library-populated",
@@ -408,7 +424,7 @@ impl Case {
             Setup::PortraitMenu | Setup::CompareOn | Setup::MaskCurve | Setup::MaskBrush => {
                 caps.is_mobile()
             }
-            Setup::MaskPicker | Setup::LightRays => true,
+            Setup::MaskPicker | Setup::LightRays | Setup::Compare(_) => true,
             Setup::Adjustment(_) => caps.is_mobile(),
             Setup::MasksDocked | Setup::MasksCollapsed => caps.is_desktop(),
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
@@ -865,7 +881,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             .expect("populated review document has a brush");
                         app.masks.stack.select_component(mask, component);
                     }
-                    Setup::CompareOn => app.toggle_original_preview(),
+                    Setup::CompareOn => app.set_compare(true),
+                    Setup::Compare(layout) => {
+                        app.preferences.compare_layout = layout;
+                        app.set_compare(true);
+                    }
                     Setup::None
                     | Setup::SettingsPage(_)
                     | Setup::SettingsSearch
@@ -884,6 +904,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     Setup::PortraitMenu | Setup::MaskPicker => SETTLE_FRAMES + 2,
                     Setup::MaskCurve | Setup::LightRays => SETTLE_FRAMES + 5,
                     Setup::MaskBrush => SETTLE_FRAMES + 3,
+                    // A view of its own lays the photo out smaller, which
+                    // may rebuild the preview before the original renders.
+                    Setup::Compare(_) => SETTLE_FRAMES + 6,
                     _ => SETTLE_FRAMES,
                 };
                 // Preset thumbnails render on a worker: wait until the panel

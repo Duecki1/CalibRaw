@@ -7,11 +7,12 @@ use crate::sidecar::SidecarSummary;
 use calibraw_core::display_metadata_cache::XmpSidecarStamps;
 use calibraw_core::pipeline::RawDisplayMetadata;
 
-/// Develop's reference photo: its developed thumbnail when that is large
-/// enough, otherwise its saved edits rendered at `maximum_edge` with
-/// `renderer`, or the camera's preview when it has none or they cannot render.
-pub(crate) fn load_desktop_reference_preview(
-    path: &Path,
+/// The photo Compare compares the edit with: its developed thumbnail when
+/// that is large enough (folder photos), otherwise its saved edits rendered at
+/// `maximum_edge` with `renderer`, or the camera's preview when it has none or
+/// they cannot render.
+pub(crate) fn load_reference_preview(
+    photo: &crate::app::EditedPhoto,
     maximum_edge: u32,
     renderer: Option<(&crate::app::SavedEditsGpu, &crate::app::SavedEditsSettings)>,
     platform: &dyn Platform,
@@ -21,23 +22,25 @@ pub(crate) fn load_desktop_reference_preview(
         return Err(tr("reference preview edge must be non-zero").to_owned());
     }
 
-    match crate::sidecar::load_developed_thumbnail_cache(path, maximum_edge) {
-        Ok(Some(thumbnail))
-            if maximum_edge <= THUMBNAIL_EDGE
-                || thumbnail.width.max(thumbnail.height) >= maximum_edge.saturating_mul(3) / 4 =>
-        {
-            return Ok(thumbnail);
+    if let crate::app::EditedPhoto::File(path) = photo {
+        match crate::sidecar::load_developed_thumbnail_cache(path, maximum_edge) {
+            Ok(Some(thumbnail))
+                if maximum_edge <= THUMBNAIL_EDGE
+                    || thumbnail.width.max(thumbnail.height)
+                        >= maximum_edge.saturating_mul(3) / 4 =>
+            {
+                return Ok(thumbnail);
+            }
+            Ok(_) => {}
+            Err(error) => log::warn!(
+                "could not use the developed thumbnail of {}: {error}",
+                path.display()
+            ),
         }
-        Ok(_) => {}
-        Err(error) => log::warn!(
-            "could not use the developed thumbnail of {}: {error}",
-            path.display()
-        ),
     }
     if let Some((gpu, settings)) = renderer {
-        let photo = crate::app::EditedPhoto::File(path.to_owned());
         let render = crate::app::EditedRenderJob {
-            photo: &photo,
+            photo,
             maximum_edge,
             source_corrections: true,
             gpu,
@@ -52,7 +55,7 @@ pub(crate) fn load_desktop_reference_preview(
             Ok(crate::app::EditedRender::Unedited | crate::app::EditedRender::Cancelled) => {}
             Err(error) => log::warn!(
                 "could not render the edits of reference photo {}: {error}",
-                path.display()
+                photo.label()
             ),
         }
     }
@@ -60,12 +63,29 @@ pub(crate) fn load_desktop_reference_preview(
     let _decoding = decode_gate
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    load_raw_thumbnail(path, maximum_edge).map_err(|error| {
+    let failed = |error: &dyn std::fmt::Display| {
         tr_fmt(
             "could not render reference preview: {error}",
-            &[("error", &format!("{error:#}"))],
+            &[("error", &error.to_string())],
         )
-    })
+    };
+    match photo {
+        crate::app::EditedPhoto::File(path) => {
+            load_raw_thumbnail(path, maximum_edge).map_err(|error| failed(&format!("{error:#}")))
+        }
+        crate::app::EditedPhoto::MediaLibrary { uri, display_name } => {
+            let mut thumbnail = None;
+            platform
+                .read_library_photo(uri, display_name, &mut |path| {
+                    let read = load_raw_thumbnail(path, maximum_edge)
+                        .map_err(|error| format!("{error:#}"))?;
+                    thumbnail = Some(read);
+                    Ok(())
+                })
+                .map_err(|error| failed(&error))?;
+            thumbnail.ok_or_else(|| failed(&"the photo could not be read"))
+        }
+    }
 }
 
 pub(crate) fn load_desktop_cached_thumbnail(

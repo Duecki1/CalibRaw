@@ -231,9 +231,9 @@ impl CalibRawApp {
         self.egui_ctx.request_repaint();
     }
 
-    /// Shows the original while Compare is on or a touch hold shows it
-    /// ([`crate::app::AndroidOriginalHoldPhase::ShowingOriginal`]), after
-    /// either changed.
+    /// Shows the original while Compare shows it in Full view or a touch
+    /// hold shows it ([`crate::app::AndroidOriginalHoldPhase::ShowingOriginal`]),
+    /// after either changed.
     pub(crate) fn refresh_original_preview(&mut self) {
         let held = self.preview.original_hold.is_some_and(|hold| {
             hold.phase == crate::app::AndroidOriginalHoldPhase::ShowingOriginal
@@ -247,17 +247,10 @@ impl CalibRawApp {
         self.egui_ctx.request_repaint();
     }
 
-    /// Compare: shows the original until switched off again. A hold that
-    /// ends while it is on leaves the original showing.
-    pub(crate) fn toggle_original_preview(&mut self) {
-        self.preview.original_toggled = !self.preview.original_toggled;
-        self.refresh_original_preview();
-    }
-
-    /// Switches Compare off and ends a touch hold, showing the edit.
+    /// Switches Compare off and ends a touch hold, showing the edit alone.
     pub(crate) fn hide_original_preview(&mut self) {
-        self.preview.original_toggled = false;
         self.preview.original_hold = None;
+        self.set_compare(false);
         self.refresh_original_preview();
     }
 

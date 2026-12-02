@@ -400,6 +400,16 @@ impl TopBar {
                     apply_zoom_request(app, request);
                 }
             }
+            if app.preview.gpu_pipeline.is_some() {
+                let layout = app.preferences.compare_layout.label();
+                moduwu_design::submenu(
+                    ui,
+                    moduwu_design::MenuItem::new(tr("Compare"))
+                        .icon(moduwu_design::Icon::Compare)
+                        .value(layout),
+                    |ui| crate::ui::compare::compare_menu_rows(ui, app),
+                );
+            }
             if Sidebar::panel_has_actions(app) {
                 ui.separator();
                 Sidebar::show_panel_actions(ui, app, frame);
@@ -734,13 +744,19 @@ impl TopBar {
         }
     }
 
-    /// Shows the original while on; labelled where the row has room.
+    /// Compare, labelled where the row has room: switches Compare on or off
+    /// in the chosen layout. The caret after it, or a right-click on it,
+    /// opens Compare's menu.
     fn show_compare_toggle(ui: &mut Ui, app: &mut CalibRawApp, labelled: bool) {
-        let original_visible = app.preview.original_visible();
-        let tooltip = if original_visible {
+        let on = app.compare.is_on() || app.preview.original_visible();
+        let tooltip = if on {
             tr("Show edited preview")
-        } else {
+        } else if app.compare.reference().is_some() {
+            tr("Compare with the reference photo")
+        } else if app.preferences.compare_layout == crate::app::CompareLayout::Full {
             tr("Show original preview")
+        } else {
+            tr("Compare with the original")
         };
         let tooltip = match app
             .preferences
@@ -751,10 +767,20 @@ impl TopBar {
             None => tooltip.to_owned(),
         };
         let icon = moduwu_design::Icon::Compare;
-        let clicked = ui
-            .add_enabled_ui(app.preview.gpu_pipeline.is_some(), |ui| {
-                if labelled {
-                    let kind = if original_visible {
+        let edge = Self::icon_edge(ui);
+        let enabled = app.preview.gpu_pipeline.is_some();
+        // A right-to-left row: the caret first, so it follows the button.
+        let (button, caret) = ui
+            .add_enabled_ui(enabled, |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let caret = moduwu_design::ghost_icon_button(
+                    ui,
+                    moduwu_design::Icon::CaretDown,
+                    egui::vec2((edge.x * 0.5).round(), edge.y),
+                    tr("Compare options"),
+                );
+                let button = if labelled {
+                    let kind = if on {
                         moduwu_design::ButtonKind::Selected
                     } else {
                         moduwu_design::ButtonKind::Secondary
@@ -762,20 +788,20 @@ impl TopBar {
                     moduwu_design::labelled_icon_button(ui, kind, Some(icon), tr("Compare"), None)
                         .on_hover_text(tooltip)
                 } else {
-                    moduwu_design::ghost_icon_toggle_button(
-                        ui,
-                        icon,
-                        original_visible,
-                        Self::icon_edge(ui),
-                        &tooltip,
-                    )
-                }
+                    moduwu_design::ghost_icon_toggle_button(ui, icon, on, edge, &tooltip)
+                };
+                (button, caret)
             })
-            .inner
-            .clicked();
-        if clicked {
-            app.toggle_original_preview();
+            .inner;
+        if button.clicked() {
+            app.toggle_compare();
         }
+        moduwu_design::dropdown_menu(&caret, |ui| {
+            crate::ui::compare::compare_menu_rows(ui, app);
+        });
+        moduwu_design::context_menu(&button, |ui| {
+            crate::ui::compare::compare_menu_rows(ui, app);
+        });
     }
 
     /// Settings, at the right end of the desktop toolbar; on while Settings

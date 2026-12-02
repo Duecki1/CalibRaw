@@ -107,6 +107,14 @@ pub(crate) struct PerformanceSettings {
     /// before it existed, which therefore open at the half stop as they did.
     #[serde(deserialize_with = "lenient")]
     pub develop_sheet_stop: crate::ui::develop_viewport::SheetStop,
+    /// How Compare shows the edit. Missing in files written before it
+    /// existed, which therefore show the original in place of the edit as
+    /// Compare did.
+    #[serde(deserialize_with = "lenient")]
+    pub compare_layout: crate::app::CompareLayout,
+    /// Missing in files written before it existed: automatic.
+    #[serde(deserialize_with = "lenient")]
+    pub compare_orientation: crate::app::CompareOrientation,
     /// Opening a sidebar card closes the other open ones, except Mask Properties.
     /// Missing in files written before it existed, which therefore turn it on.
     pub close_other_cards: bool,
@@ -473,6 +481,8 @@ impl PerformanceSettings {
             image_relative_brush_size: false,
             show_develop_navigation_labels: true,
             develop_sheet_stop: crate::ui::develop_viewport::SheetStop::Half,
+            compare_layout: crate::app::CompareLayout::default(),
+            compare_orientation: crate::app::CompareOrientation::default(),
             close_other_cards: true,
             develop_card_order: crate::app::DevelopCardOrder::default(),
             keyboard_shortcuts: crate::app::Shortcuts::default(),

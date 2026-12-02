@@ -9,6 +9,7 @@ mod export;
 mod lens;
 mod preview;
 pub(in crate::app) use preview::DetailRender;
+pub(crate) use preview::OriginalPictures;
 mod replay;
 
 pub(super) use carousel::SlidePublish;

@@ -108,6 +108,7 @@ impl PreviewViewportInput {
 
 /// The canvas geometry and gesture state of one frame, carried from
 /// navigation to painting and the tools.
+#[derive(Clone)]
 pub(crate) struct PreviewViewport {
     canvas_rect: Rect,
     /// The unobscured canvas; navigation also works in its margins.
@@ -148,6 +149,24 @@ impl PreviewViewport {
 
     pub(crate) fn touch_navigation(&self) -> bool {
         self.touch_navigation
+    }
+
+    /// The canvas inside its inset.
+    pub(super) fn canvas_rect(&self) -> Rect {
+        self.canvas_rect
+    }
+
+    /// The part of the photo in view.
+    pub(super) fn photo_rect(&self) -> Rect {
+        self.outer_rect.intersect(self.image_rect)
+    }
+
+    /// Where a photo of `size` pixels shows in this view at its zoom and
+    /// centre, fitted to the canvas as this photo is: Compare's reference.
+    pub(super) fn image_rect_for(&self, size: [u32; 2]) -> Rect {
+        let aspect = size[0] as f32 / size[1].max(1) as f32;
+        let base_size = fitted_image_size(self.canvas_rect.size(), aspect);
+        zoomed_image_rect(self.outer_rect, base_size, self.zoom, self.center)
     }
 
     fn layout(&self) -> PreviewLayout {
@@ -219,6 +238,20 @@ pub(crate) struct PreviewDetailImage {
 }
 
 impl PreviewDetailImage {
+    /// The original of the last zoomed crop, for Compare
+    /// (`PreviewState::compare_original`).
+    pub(crate) fn original_of(app: &CalibRawApp) -> Option<Self> {
+        let crop = app.preview.compare_original.crop(app.preview.revision)?;
+        Some(Self {
+            texture_id: crop.texture,
+            texture_uv: Rect::from_min_max(
+                Pos2::new(crop.texture_uv.min[0], crop.texture_uv.min[1]),
+                Pos2::new(crop.texture_uv.max[0], crop.texture_uv.max[1]),
+            ),
+            source_uv: crop.source_uv,
+        })
+    }
+
     /// The current detail render, or `None` while it belongs to an older revision.
     pub(crate) fn of(app: &CalibRawApp, clipping_texture: Option<egui::TextureId>) -> Option<Self> {
         let detail = app
@@ -459,6 +492,52 @@ impl Preview {
             ));
         }
         Some((viewport, actions))
+    }
+
+    /// Side by side: the other view shows the photo as `viewport` does,
+    /// moved by `offset`, and navigates it too, by `response` (its whole
+    /// view) and a pinch over it. Both views then show the same part of the
+    /// photo. Returns the other view's viewport and its navigation's actions.
+    pub(crate) fn navigate_compare_view(
+        ui: &Ui,
+        viewport: &mut PreviewViewport,
+        offset: egui::Vec2,
+        response: egui::Response,
+        visible_uv: PreviewUvRect,
+        shortcuts: &Shortcuts,
+    ) -> (PreviewViewport, Vec<PreviewViewportAction>) {
+        let mut other = viewport.clone();
+        other.canvas_rect = other.canvas_rect.translate(offset);
+        other.outer_rect = other.outer_rect.translate(offset);
+        other.image_rect = other.image_rect.translate(offset);
+        other.response = response;
+        // The view only navigates: the tools work in the edit's view.
+        other.sidebar_tab = SidebarTab::Adjustments;
+        other.area_picker_canvas = false;
+        other.point_color_canvas = false;
+        other.brush_canvas = false;
+        other.carousel_grabbed = false;
+        other.moved = false;
+        let multi_touch = ui.input(|input| input.multi_touch()).filter(|touch| {
+            other.outer_rect.contains(touch.start_pos)
+                && ui.ctx().layer_id_at(touch.start_pos) == Some(ui.layer_id())
+        });
+        other.touch_navigation = multi_touch.is_some();
+        if let Some(touch) = multi_touch {
+            let previous_center = touch.center_pos - touch.translation_delta;
+            other.moved |=
+                other.transform_about(previous_center, touch.center_pos, touch.zoom_delta);
+            other.update_image_rect();
+        }
+        let mut actions = Self::navigate_viewport(ui, &mut other, visible_uv, false, shortcuts);
+        if other.moved {
+            viewport.zoom = other.zoom;
+            viewport.center = other.center;
+            viewport.moved = true;
+            viewport.update_image_rect();
+            actions.push(viewport.navigation());
+        }
+        (other, actions)
     }
 
     /// Holding Space over the preview turns the primary button into a pan

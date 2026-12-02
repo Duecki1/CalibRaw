@@ -62,6 +62,7 @@ pub(crate) use develop_cards::{DevelopCard, DevelopCardOrder};
 mod shortcuts;
 pub(crate) use shortcuts::{KeyBinding, ShortcutAction, ShortcutGroup, Shortcuts, MAX_BINDINGS};
 mod carousel;
+mod compare;
 mod develop_state;
 mod effect_handles;
 mod export_state;
@@ -75,6 +76,9 @@ mod preview_state;
 mod ui_state;
 mod watermark;
 pub(crate) use carousel::{CarouselAction, CarouselState, CarouselView};
+pub(crate) use compare::{
+    CompareCanvas, CompareLayout, CompareOrientation, CompareOther, CompareState,
+};
 pub(crate) use decoded_raw_cache::{DecodeKey, DecodeRequest, DecodedRaw, DecodedRawCache};
 pub(crate) use develop_state::*;
 pub(crate) use effect_handles::{
@@ -99,6 +103,7 @@ pub struct CalibRawApp {
     pub(crate) develop: DevelopState,
     pub(crate) preview: PreviewState,
     pub(crate) develop_ui: DevelopUiState,
+    pub(crate) compare: CompareState,
     pub(crate) library: LibraryState,
     pub(crate) masks: MaskState,
     pub(crate) ai: AiState,
@@ -387,6 +392,7 @@ mod geometry;
 mod processing_export;
 pub(crate) use geometry::AutoGeometry;
 use geometry::AutoGeometryResult;
+pub(crate) use processing_export::OriginalPictures;
 mod tips;
 pub(crate) use tips::{ShownTip, TipPreferences};
 mod unsupported_gpu;

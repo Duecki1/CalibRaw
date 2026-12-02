@@ -592,10 +592,14 @@ pub(crate) struct PreviewState {
     /// The original shows: Compare is on or a touch hold shows it
     /// (`refresh_original_preview`).
     pub(crate) original_requested: bool,
-    /// Compare is on.
+    /// Compare shows the original in Full view (`CompareState`); a hold
+    /// that ends meanwhile leaves the original showing.
     pub(crate) original_toggled: bool,
     pub(crate) original_rendered_state: Option<(bool, u64)>,
     pub(crate) original_hold: Option<AndroidOriginalHold>,
+    /// The original Compare's Split view and Side by side paint beside the
+    /// edit.
+    pub(crate) compare_original: OriginalPictures,
     pub(crate) pending_stage: Option<ProcessingStage>,
     /// A sharp preview (fitted or zoomed crop) was rendered in the Draft tier
     /// while a control was dragged; its output stage is rendered again in

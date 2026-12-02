@@ -3,43 +3,6 @@
 use super::*;
 use crate::i18n::tr;
 
-pub(crate) struct DevelopReferenceState {
-    pub(crate) path: Option<PathBuf>,
-    pub(crate) label: Option<String>,
-    pub(crate) texture: Option<egui::TextureHandle>,
-    pub(crate) texture_size: Option<[u32; 2]>,
-    pub(crate) high_quality: bool,
-    pub(crate) loading_path: Option<PathBuf>,
-    pub(crate) preview_receiver: Option<mpsc::Receiver<(PathBuf, Result<RawThumbnail, String>)>>,
-    pub(crate) error: Option<String>,
-    pub(crate) split_ratio: f32,
-}
-
-impl Default for DevelopReferenceState {
-    fn default() -> Self {
-        Self {
-            path: None,
-            label: None,
-            texture: None,
-            texture_size: None,
-            high_quality: false,
-            loading_path: None,
-            preview_receiver: None,
-            error: None,
-            split_ratio: 0.5,
-        }
-    }
-}
-
-impl DevelopReferenceState {
-    pub(crate) fn clear(&mut self) {
-        *self = Self {
-            split_ratio: self.split_ratio,
-            ..Self::default()
-        };
-    }
-}
-
 type DevelopThumbnailResult = (PathBuf, Result<Option<RawThumbnail>, String>);
 
 #[derive(Default)]
@@ -549,7 +512,6 @@ pub(crate) struct DevelopUiState {
     pub(crate) histogram_open: bool,
     pub(crate) histogram_overlay: bool,
     pub(crate) tone_curve_overlay: ToneCurveOverlay,
-    pub(crate) reference: DevelopReferenceState,
     pub(crate) loading_thumbnail: DevelopLoadingThumbnailState,
     pub(crate) filmstrip_open: bool,
     /// The photo the filmstrip last scrolled to, so it centres each newly

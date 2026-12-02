@@ -202,6 +202,7 @@ does not precompile photo programs.
 | Remove / retouch | one receiver in `InpaintState` | `AtomicBool` | `reset_for_document` sets the flag and drops the receiver, so late results are discarded | notice; the pending stroke is kept only when the user must re-consent to a download |
 | Export / batch export / replay | one `ExportTask`; batch items run sequentially | `AtomicBool`; partial files are removed and never reported as success | export works on an immutable snapshot of the edit | notice; temporary output removed |
 | Edit In (`app/edit_in.rs`) | the open photo's render is a single export, a library photo's a one-item batch, so it shares the `ExportTask` slot; the editor starts once the file is saved (`ExportState::edit_in`, `LibraryBatchExportState::edit_in`). A started editor is waited on by a `calibraw-edit-in-reaper` thread; the Flatpak chooser is asked on a `calibraw-edit-in-portal` thread. At start-up a `calibraw-edit-in-cleanup` thread deletes app-cache Edit In files unchanged for seven days | the export's; a cancelled or failed render opens nothing | as the export | error dialog; the rendered file stays in the Edit In folder |
+| Compare reference photo (`app/compare.rs`) | one receiver in `CompareState`; choosing another photo replaces it. A `calibraw-reference-preview` thread renders the photo's saved edits at 2048 px (`load_reference_preview`), or reads its camera preview | none; the replaced receiver is dropped and its result discarded | none; the reference stays while other photos open | error dialog; the reference keeps its filmstrip thumbnail, or the canvas shows the error without one |
 | Export watermark image | one receiver in `WatermarkState`: the saved image read at start-up, or a newly chosen one decoded and kept as `watermark.png` beside the settings | none; the card cannot choose another image while a load runs, and a picker result that arrives meanwhile replaces it | none; the watermark is an app setting, not part of a document, and each export takes the image it holds when it starts | error dialog; a saved image that cannot be read turns the watermark off |
 | Sidecar save | `VecDeque` of requests, one write in flight | none; writes are short | requests carry `generation` and `revision`; stale completions are ignored | failure keeps a recovery request and shows a dialog |
 | Library adjustment actions | one media-library job waits for earlier sidecar and rating saves, then reads or updates the selected photos on a worker. The UI captures the open edit and applies a transfer to the open photo last | a modal holds conflicting input while the job runs | the open photo is checked again on completion | each failed photo is reported alongside the successful count |
@@ -228,7 +229,7 @@ GPU readbacks wait on one-slot channels.
 | Lock | Owner | Holders | Purpose |
 |---|---|---|---|
 | decode gate (`RwLock<()>`) | `LibraryState`, shared by `decode_gate()` | write: document load and batch-export decodes, and the UI thread while clearing the thumbnail cache; read: library thumbnail, edited-thumbnail, reference-preview and neighbour-prefetch decodes | an interactive decode runs alone; background decodes share the gate and yield; the cache is never cleared under a reader |
-| `REFERENCE_PREVIEW_SERIAL` | `ui::develop` | the reference-preview worker | one reference decode at a time |
+| `REFERENCE_PREVIEW_SERIAL` | `app::compare` | the reference-preview worker | one reference decode and render at a time; a worker for a replaced reference finishes before the next starts |
 | thumbnail work queue and request receiver | `ThumbnailWorkerContext` | thumbnail workers | short critical sections; never held while decoding |
 | rendered-thumbnail permits (counting semaphore) | `calibraw_core::thumbnail_cache` | thumbnail workers rendering a full RAW for a photo without an embedded preview | at most four such renders, fewer with fewer workers, bounding indexing memory |
 | `ExtractionPermits` (counting semaphore) | one per media-library scan | its thumbnail workers while reading a photo (preview, display metadata, or XMP, which may read its embedded packet) | at most the thumbnail-worker setting of photo reads at once; the scan has more workers, which serve cached previews without a permit |
@@ -324,6 +325,15 @@ navigation and zoomed crop) size their profile buffer for
 `PREVIEWED_PROFILE_BYTES`, so a hovered profile renders on them
 (`GpuParams::new_with_profile_color`) without a rebuild; the preview budget
 already counts that room.
+Compare's Split view and Side by side paint the original beside the edit from
+copies the preview graphs render once (`OriginalPictures`,
+`app/processing_export/preview/compare.rs`): the fitted graph and the zoomed
+crop render the original, copy their output and render the edit again in the
+same frame, outside the dispatch gate, as Full view's original does. The
+copies depend on the source and the part of it a graph covers, so they are
+rendered again for another `PreviewState::revision`, fitted graph or crop,
+never for an edit, and released while Compare does not paint the original;
+the full-resolution preview is not shown meanwhile.
 Presenting its output is a UI concern: `PreviewPipeline` pairs a pipeline with
 its egui registration, so a displayed pipeline cannot outlive or leak its
 texture. On Android a replaced detail preview frees its texture immediately

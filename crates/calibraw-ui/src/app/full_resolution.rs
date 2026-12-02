@@ -215,6 +215,8 @@ impl CalibRawApp {
             && image.document_generation == self.persistence.document_generation
             && !self.preview.zoomed_in()
             && !self.preview.original_requested
+            // The original beside it is only as sharp as the fitted preview.
+            && !self.compare_paints_original()
             && !self.preview.processing_pending())
         .then(|| image.texture.id())
     }
@@ -231,6 +233,7 @@ impl CalibRawApp {
             || self.ui.active_tab != AppTab::Develop
             || self.preview.zoomed_in()
             || self.preview.original_requested
+            || self.compare_paints_original()
             || self.develop.target_profile_color.is_some()
             || self.preview.processing_pending()
             || self.preview_is_preparing()

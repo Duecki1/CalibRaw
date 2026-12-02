@@ -5,7 +5,7 @@ mod loaders;
 mod workers;
 pub(super) use developed::*;
 pub(super) use loaders::*;
-pub(crate) use loaders::{load_desktop_cached_thumbnail, load_desktop_reference_preview};
+pub(crate) use loaders::{load_desktop_cached_thumbnail, load_reference_preview};
 pub(super) use workers::*;
 
 impl LibraryState {
