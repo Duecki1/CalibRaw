@@ -397,8 +397,14 @@ impl Sidebar {
                 ui.add_space(moduwu_design::SPACE_XS);
                 if exposure.renders_monochrome() {
                     // The mix is in another card, which this leads to.
-                    let label = format!("{}  {}", egui_phosphor::bold::SWATCHES, tr("B&W Mix"));
-                    show_mix = moduwu_design::full_width_button(ui, label).clicked();
+                    show_mix = moduwu_design::labelled_icon_button(
+                        ui,
+                        moduwu_design::ButtonKind::Secondary,
+                        Some(moduwu_design::Icon::Swatches),
+                        tr("B&W Mix"),
+                        Some(ui.available_width()),
+                    )
+                    .clicked();
                     ui.add_space(moduwu_design::SPACE_XS);
                 }
                 if let Some((raw, (shown_kelvin, shown_tint))) = raw.and_then(|raw| {
@@ -412,14 +418,14 @@ impl Sidebar {
                             && (candidate.1 - current.1).abs() < 0.01
                     };
                     let selection = if *white_balance_picker_active {
-                        tr("from image area").to_owned()
+                        tr("From image area").to_owned()
                     } else if current.0.abs() < 1e-5 && current.1.abs() < 1e-5 {
-                        tr("as shot").to_owned()
+                        tr("As shot").to_owned()
                     } else if raw
                         .reference_white_balance_offsets()
                         .is_some_and(&matches_current)
                     {
-                        tr("camera reference (D65)").to_owned()
+                        tr("Camera reference (D65)").to_owned()
                     } else if let Some(preset) = presets.iter().find(|preset| {
                         raw.white_balance_offsets_from_coefficients(preset.coefficients)
                             .is_some_and(&matches_current)
@@ -434,7 +440,7 @@ impl Sidebar {
                     {
                         format!("{temperature:.0}K")
                     } else {
-                        tr("user modified").to_owned()
+                        tr("User modified").to_owned()
                     };
                     moduwu_design::property_row(ui, tr("White balance"), |ui| {
                         let metrics = moduwu_design::Metrics::of(ui.ctx());
@@ -462,7 +468,7 @@ impl Sidebar {
                         .title(tr("White balance"))
                         .show_ui(ui, |ui| {
                             if ui
-                                .add(moduwu_design::MenuItem::new(tr("as shot")))
+                                .add(moduwu_design::MenuItem::new(tr("As shot")))
                                 .clicked()
                             {
                                 ui.close();
@@ -471,19 +477,19 @@ impl Sidebar {
                                 changed = true;
                             }
                             if ui
-                                .add(moduwu_design::MenuItem::new(tr("from image area")))
+                                .add(moduwu_design::MenuItem::new(tr("From image area")))
                                 .clicked()
                             {
                                 ui.close();
                                 *white_balance_picker_active = true;
                             }
                             ui.label(
-                                egui::RichText::new(tr("reference"))
+                                egui::RichText::new(tr("Reference"))
                                     .strong()
                                     .color(ui.visuals().weak_text_color()),
                             );
                             if ui
-                                .add(moduwu_design::MenuItem::new(tr("camera reference (D65)")))
+                                .add(moduwu_design::MenuItem::new(tr("Camera reference (D65)")))
                                 .clicked()
                             {
                                 ui.close();
@@ -526,7 +532,7 @@ impl Sidebar {
                             }
                             ui.separator();
                             ui.label(
-                                egui::RichText::new(tr("fixed temperature"))
+                                egui::RichText::new(tr("Fixed temperature"))
                                     .strong()
                                     .color(ui.visuals().weak_text_color()),
                             );

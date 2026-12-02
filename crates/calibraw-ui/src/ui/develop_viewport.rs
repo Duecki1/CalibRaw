@@ -330,12 +330,21 @@ fn show_sheet(
             // place the floating curve and the brush's quick controls.
             let content_top = content_top.clamp(sheet.top(), sheet.bottom());
             let content = Rect::from_min_max(egui::pos2(sheet.left(), content_top), sheet.max);
-            let mut content_ui = ui.new_child(egui::UiBuilder::new().max_rect(content));
+            let mut content_ui = ui.new_child(on_painted_surface(content, ui.visuals().panel_fill));
             content_ui.set_clip_rect(content);
             Sidebar::show(&mut content_ui, app, ScreenLayout::Vertical, frame);
             let (_, header_tapped) = Sidebar::withdraw_sheet_header(context);
             drag_sheet(context, app, &response, header_tapped, layout, height_id);
         });
+}
+
+/// A child `Ui` in `rect` on a surface already painted in `fill`. egui takes
+/// the colour its scroll areas fade into from the frames around them, which a
+/// painter fill is not; without one the fade is transparent. Paints nothing.
+fn on_painted_surface(rect: Rect, fill: egui::Color32) -> egui::UiBuilder {
+    egui::UiBuilder::new()
+        .max_rect(rect)
+        .ui_stack_info(egui::UiStackInfo::default().with_frame(egui::Frame::NONE.fill(fill)))
 }
 
 /// Moves the sheet with a drag on its `handle`, and settles it when the drag
@@ -596,7 +605,8 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
                 ui.set_clip_rect(tools);
                 ui.painter()
                     .rect_filled(tools, 0.0, ui.visuals().panel_fill.gamma_multiply(0.97));
-                let mut content = ui.new_child(egui::UiBuilder::new().max_rect(tools.shrink(8.0)));
+                let surface = on_painted_surface(tools.shrink(8.0), ui.visuals().panel_fill);
+                let mut content = ui.new_child(surface);
                 Sidebar::show(&mut content, app, ScreenLayout::Horizontal, frame);
             });
     }

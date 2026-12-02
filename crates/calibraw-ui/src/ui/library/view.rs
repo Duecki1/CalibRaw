@@ -169,7 +169,7 @@ impl Library {
                     ui,
                     tr("Build your photo library"),
                     tr("Choose a folder to browse its photos."),
-                    Some(tr("Open folder")),
+                    Some((Some(Icon::Folder), tr("Open folder"))),
                 )
                 .is_some_and(|response| response.clicked())
                 {
@@ -180,7 +180,7 @@ impl Library {
                     ui,
                     tr("Your library is ready"),
                     tr("Import photos to start editing."),
-                    Some(tr("Add photos")),
+                    Some((Some(Icon::Plus), tr("Add photos"))),
                 );
                 empty_adds_photos = true;
                 if let Some(response) = action {
@@ -196,7 +196,7 @@ impl Library {
                 ui,
                 tr("No matching photos"),
                 tr("Change the filename, rating, flag or edit filters to show more photos."),
-                Some(tr("Clear search & filters")),
+                Some((None, tr("Clear search & filters"))),
             )
             .is_some_and(|response| response.clicked())
             {
@@ -300,7 +300,7 @@ fn narrow_library(width: f32) -> bool {
 }
 
 /// Vertical space between the bottom bar's frame and its controls.
-const BOTTOM_BAR_INNER_MARGIN_Y: i8 = 4;
+pub(super) const BOTTOM_BAR_INNER_MARGIN_Y: i8 = 4;
 
 /// Height the bottom bar, or the floating Add photos action without one,
 /// covers at the bottom of the library, which the grid leaves free at the
@@ -497,7 +497,14 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool, bottom_bar
                 if ui
                     .add_enabled_ui(!app.library.entries.is_empty(), |ui| {
                         if mobile {
-                            moduwu_design::labelled_icon_button(
+                            // Beside Size and Sort & filter it is as large as
+                            // they are; a narrow header holds icons only.
+                            let button = if narrow {
+                                moduwu_design::labelled_icon_button
+                            } else {
+                                moduwu_design::large_labelled_icon_button
+                            };
+                            button(
                                 ui,
                                 if selecting {
                                     ButtonKind::Selected
@@ -666,7 +673,7 @@ fn show_folder_without_photos(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe
             ui,
             tr("No photos here yet"),
             tr("Import photos to start editing."),
-            Some(tr("Add photos")),
+            Some((Some(Icon::Plus), tr("Add photos"))),
         );
         if let Some(response) = action {
             add_photos_menu(&response, app, frame);
@@ -679,7 +686,7 @@ fn show_folder_without_photos(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe
             ui,
             tr("This folder is not available"),
             tr("Reconnect its storage, then try again."),
-            Some(tr("Try again")),
+            Some((None, tr("Try again"))),
         )
         .is_some_and(|response| response.clicked())
         {
@@ -709,7 +716,7 @@ fn show_folder_without_photos(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe
         ui,
         tr("No photos in this folder"),
         tr("Open a subfolder to see its photos."),
-        Some(tr("Show folders")),
+        Some((None, tr("Show folders"))),
     )
     .is_some_and(|response| response.clicked())
     {
@@ -1012,13 +1019,13 @@ fn show_library_loading_state(ui: &mut Ui) {
     });
 }
 
-/// A centred empty state: `title`, `description` and, given an `action`,
-/// a primary button whose response it returns.
+/// A centred empty state: `title`, `description` and, given an `action` (its
+/// icon and label), a primary button whose response it returns.
 fn show_library_empty_state(
     ui: &mut Ui,
     title: &str,
     description: &str,
-    action: Option<&str>,
+    action: Option<(Option<Icon>, &str)>,
 ) -> Option<egui::Response> {
     let mut action_response = None;
     ui.add_space((ui.available_height() - 124.0).max(0.0) * 0.5);
@@ -1038,9 +1045,15 @@ fn show_library_empty_state(
             .wrap()
             .halign(egui::Align::Center),
         );
-        if let Some(action) = action {
+        if let Some((icon, label)) = action {
             ui.add_space(moduwu_design::SPACE_MD);
-            action_response = Some(moduwu_design::primary_button(ui, action, 132.0));
+            action_response = Some(moduwu_design::large_labelled_icon_button(
+                ui,
+                ButtonKind::Primary,
+                icon,
+                label,
+                None,
+            ));
         }
     });
     action_response

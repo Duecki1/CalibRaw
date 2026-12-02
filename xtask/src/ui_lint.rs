@@ -115,6 +115,12 @@ const RULES: &[Rule] = &[
         advice: "use moduwu_design::dashed_button_with_height for a full-width add row",
     },
     Rule {
+        id: "button",
+        functions: &[],
+        patterns: &["egui::Button", "ui.button", "ui.small_button"],
+        advice: "use moduwu_design's buttons; egui's own are outlined and look unlike them",
+    },
+    Rule {
         id: "moduwu-reexport",
         functions: &[],
         patterns: &[

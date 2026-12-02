@@ -2,7 +2,7 @@ use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{FilmSource, FilmStock};
 use egui_phosphor::bold;
-use moduwu_design::MenuItem;
+use moduwu_design::{ButtonKind, Icon, MenuItem};
 
 const SELECTION_BAR_COUNT_LABEL_BREAKPOINT: f32 = 360.0;
 
@@ -73,7 +73,7 @@ pub(crate) fn photo_actions_menu(
     if menu_row(
         ui,
         enabled,
-        MenuItem::new(tr("Export…")).icon(BarAction::Export.glyph()),
+        MenuItem::new(tr("Export…")).icon(BarAction::Export.icon().glyph()),
     )
     .clicked()
     {
@@ -186,7 +186,7 @@ fn adjustment_actions_menu(
     if menu_row(
         ui,
         enabled && single.is_some(),
-        MenuItem::new(tr("Copy edits")).icon(BarAction::CopyAdjustments.glyph()),
+        MenuItem::new(tr("Copy edits")).icon(BarAction::CopyAdjustments.icon().glyph()),
     )
     .clicked()
     {
@@ -204,7 +204,7 @@ fn adjustment_actions_menu(
     if menu_row(
         ui,
         enabled && app.library.has_copied_adjustments(),
-        MenuItem::new(tr("Paste edits")).icon(BarAction::PasteAdjustments.glyph()),
+        MenuItem::new(tr("Paste edits")).icon(BarAction::PasteAdjustments.icon().glyph()),
     )
     .on_disabled_hover_text(tr("Copy adjustments from an image first"))
     .clicked()
@@ -281,7 +281,7 @@ fn merge_menu(ui: &mut Ui) -> Option<super::MergeKind> {
             tr("Auto-align overlapping photos shot from one spot and stitch them into an editable TIFF"),
         ),
     ] {
-        let item = MenuItem::new(kind.title()).icon(BarAction::Merge(kind).glyph());
+        let item = MenuItem::new(kind.title()).icon(BarAction::Merge(kind).icon().glyph());
         if menu_row(ui, true, item).on_hover_text(help).clicked() {
             chosen = Some(kind);
         }
@@ -301,7 +301,7 @@ fn file_menu(
     if menu_row(
         ui,
         enabled,
-        MenuItem::new(tr("Copy")).icon(BarAction::Copy.glyph()),
+        MenuItem::new(tr("Copy")).icon(BarAction::Copy.icon().glyph()),
     )
     .clicked()
     {
@@ -634,15 +634,16 @@ impl BarAction {
         actions
     }
 
-    fn glyph(self) -> &'static str {
+    /// The icon of the action's button and menu item.
+    fn icon(self) -> Icon {
         match self {
-            Self::Export => egui_phosphor::bold::EXPORT,
-            Self::Merge(super::MergeKind::Hdr) => egui_phosphor::bold::STACK,
-            Self::Merge(super::MergeKind::FocusStack) => egui_phosphor::bold::CROSSHAIR_SIMPLE,
-            Self::Merge(super::MergeKind::Panorama) => egui_phosphor::bold::PANORAMA,
-            Self::CopyAdjustments => egui_phosphor::bold::SLIDERS_HORIZONTAL,
-            Self::PasteAdjustments => egui_phosphor::bold::CLIPBOARD_TEXT,
-            Self::Copy => egui_phosphor::bold::COPY,
+            Self::Export => Icon::Export,
+            Self::Merge(super::MergeKind::Hdr) => Icon::Layers,
+            Self::Merge(super::MergeKind::FocusStack) => Icon::FocusStack,
+            Self::Merge(super::MergeKind::Panorama) => Icon::Panorama,
+            Self::CopyAdjustments => Icon::Sliders,
+            Self::PasteAdjustments => Icon::Paste,
+            Self::Copy => Icon::Copy,
         }
     }
 
@@ -654,10 +655,6 @@ impl BarAction {
             Self::PasteAdjustments => tr("Paste edits"),
             Self::Copy => tr("Copy"),
         }
-    }
-
-    fn labeled_text(self) -> String {
-        format!("{}  {}", self.glyph(), self.label())
     }
 
     fn enabled(self, can_paste_adjustments: bool) -> bool {
@@ -684,47 +681,53 @@ enum BarLayout {
     Icons { inline: usize },
 }
 
-/// The More button's text while the bar shows labels.
-fn bar_more_text() -> String {
-    tr_fmt(
-        "{dots_three}  More",
-        &[("dots_three", &egui_phosphor::bold::DOTS_THREE)],
-    )
-}
 /// egui's default separator width, fixed here so the bar can measure itself.
 const BAR_SEPARATOR_SPACING: f32 = 6.0;
 /// Keeps the bar this far from the library's edges.
 const BAR_OUTER_MARGIN: f32 = 12.0;
 
-/// The width a widget showing `text` in `style` needs, padding included.
-fn text_width(ui: &Ui, text: String, style: egui::TextStyle, padding: f32) -> f32 {
-    let font = style.resolve(ui.style());
+/// The width of `text` in the body font.
+fn body_text_width(ui: &Ui, text: String) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
     ui.painter()
         .layout_no_wrap(text, font, Color32::WHITE)
         .size()
         .x
-        + 2.0 * padding
 }
 
 /// Labels when all of them fit in `room`, otherwise as many icons as fit
 /// beside the More button.
 fn selection_bar_layout(ui: &Ui, actions: &[BarAction], room: f32) -> BarLayout {
     let spacing = ui.spacing().item_spacing.x;
-    let padding = ui.spacing().button_padding.x;
-    let labeled_width =
-        |text: String| text_width(ui, text, egui::TextStyle::Button, padding) + spacing;
-    let more = labeled_width(bar_more_text());
+    let labeled_width = |text| moduwu_design::labelled_icon_button_width(ui, text) + spacing;
+    let more = labeled_width(tr("More"));
     let labeled = actions
         .iter()
-        .map(|action| labeled_width(action.labeled_text()))
+        .map(|action| labeled_width(action.label()))
         .sum::<f32>();
     if labeled + more <= room {
         return BarLayout::Labeled;
     }
-    let icon = moduwu_design::toolbar_icon_size().x + spacing;
+    let icon = labeled_width("");
     let fitting = ((room - icon) / icon).floor().max(0.0) as usize;
     BarLayout::Icons {
         inline: fitting.min(actions.len()),
+    }
+}
+
+/// A button of the selection bar, labelled or as its icon alone: filled and
+/// as large as the buttons of the library's bottom bar.
+fn selection_bar_button(ui: &mut Ui, icon: Icon, label: &str, labeled: bool) -> egui::Response {
+    if labeled {
+        moduwu_design::large_labelled_icon_button(
+            ui,
+            ButtonKind::Secondary,
+            Some(icon),
+            label,
+            None,
+        )
+    } else {
+        moduwu_design::large_icon_button(ui, ButtonKind::Secondary, icon, label)
     }
 }
 
@@ -734,20 +737,11 @@ fn selection_bar_action_button(
     enabled: bool,
     labeled: bool,
 ) -> egui::Response {
-    let response = if labeled {
-        moduwu_design::secondary_button_enabled(ui, enabled, action.labeled_text())
-            .on_hover_text(action.label())
-    } else {
-        ui.add_enabled_ui(enabled, |ui| {
-            moduwu_design::ghost_icon_button(
-                ui,
-                action.glyph(),
-                moduwu_design::toolbar_icon_size(),
-                action.label(),
-            )
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            selection_bar_button(ui, action.icon(), action.label(), labeled)
         })
-        .inner
-    };
+        .inner;
     if action == BarAction::PasteAdjustments {
         response.on_disabled_hover_text(tr("Copy adjustments from an image first"))
     } else {
@@ -812,23 +806,26 @@ pub(super) fn show_library_selection_action_bar(
         .movable(false)
         .show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style())
-                .inner_margin(egui::Margin::symmetric(inner_margin as i8, 6))
+                .inner_margin(egui::Margin::symmetric(
+                    inner_margin as i8,
+                    super::view::BOTTOM_BAR_INNER_MARGIN_Y,
+                ))
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = if compact {
-                        moduwu_design::SPACE_XS
-                    } else {
-                        6.0
-                    };
+                    ui.spacing_mut().item_spacing.x = moduwu_design::SPACE_SM;
+                    // The row is as tall as its buttons from the start, so
+                    // what comes before them is centred with them.
                     ui.spacing_mut().interact_size.y =
-                        moduwu_design::Metrics::of(ui.ctx()).control_height;
+                        moduwu_design::labelled_icon_button_height(ui.ctx());
                     let spacing = ui.spacing().item_spacing.x;
                     let icon = moduwu_design::toolbar_icon_size().x + spacing;
                     let separator = BAR_SEPARATOR_SPACING + spacing;
-                    let count_label = if bounds.width() < SELECTION_BAR_COUNT_LABEL_BREAKPOINT {
-                        count.to_string()
-                    } else {
-                        tr_fmt("{count} selected", &[("count", &count)])
-                    };
+                    // A phone gives the room to its labelled buttons.
+                    let count_label =
+                        if phone || bounds.width() < SELECTION_BAR_COUNT_LABEL_BREAKPOINT {
+                            count.to_string()
+                        } else {
+                            tr_fmt("{count} selected", &[("count", &count)])
+                        };
                     // The count, Select all, rating (not on a phone), ✕ and
                     // the separators always show; the actions share what is
                     // left.
@@ -837,7 +834,7 @@ pub(super) fn show_library_selection_action_bar(
                     } else {
                         super::review::COMPACT_REVIEW_EDITOR_WIDTH + spacing + separator
                     };
-                    let fixed = text_width(ui, count_label.clone(), egui::TextStyle::Body, 0.0)
+                    let fixed = body_text_width(ui, count_label.clone())
                         + spacing
                         + icon
                         + review
@@ -895,15 +892,17 @@ pub(super) fn show_library_selection_action_bar(
                                 *library_action = bar_action.action(&selected);
                             }
                         }
-                        let more_label = if labeled {
-                            egui::RichText::new(bar_more_text())
-                        } else {
-                            egui::RichText::new(egui_phosphor::bold::DOTS_THREE)
-                                .size(moduwu_design::Metrics::of(ui.ctx()).control_height * 0.55)
-                        };
                         let more = ui
-                            .add_enabled(action_enabled, egui::Button::new(more_label))
-                            .on_hover_text(tr("More selection actions"));
+                            .add_enabled_ui(action_enabled, |ui| {
+                                let name = tr("More selection actions");
+                                if labeled {
+                                    selection_bar_button(ui, Icon::More, tr("More"), true)
+                                        .on_hover_text(name)
+                                } else {
+                                    selection_bar_button(ui, Icon::More, name, false)
+                                }
+                            })
+                            .inner;
                         let chosen = moduwu_design::dropdown_menu(&more, |ui| {
                             photo_actions_menu(ui, app, &selected, None)
                         });

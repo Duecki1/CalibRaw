@@ -243,7 +243,12 @@ fn effect_card_frame(
             // The Portrait sheet shows one section at a time: its header
             // does not fold.
             if Sidebar::cards_use_footer(ui.ctx()) {
-                Sidebar::section_header(ui, |ui, titled| ((), header_row(ui, titled)));
+                Sidebar::section_header(ui, |ui, titled| {
+                    // Reset, the menu and the switch.
+                    let name = effect_card_name(effect);
+                    let titled = titled || Sidebar::header_title_fits(ui, name, 3);
+                    ((), header_row(ui, titled))
+                });
                 if !*remove {
                     changed |= controls(ui);
                 }
@@ -361,10 +366,15 @@ fn add_effect_buttons(
             let present = components
                 .iter()
                 .any(|component| component.effect == effect);
-            let label = format!("{}  {}", egui_phosphor::bold::PLUS, tr(effect.label()));
             let response = ui
                 .add_enabled_ui(!present && !full, |ui| {
-                    moduwu_design::full_width_button(ui, label)
+                    moduwu_design::labelled_icon_button(
+                        ui,
+                        moduwu_design::ButtonKind::Secondary,
+                        Some(moduwu_design::Icon::Plus),
+                        tr(effect.label()),
+                        Some(ui.available_width()),
+                    )
                 })
                 .inner
                 .on_hover_text(if effect.is_experimental() {

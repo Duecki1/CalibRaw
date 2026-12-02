@@ -85,16 +85,18 @@ impl Settings {
                             moduwu_design::DialogKeyboard::CLOSE_ONLY,
                             false,
                         ) == moduwu_design::DialogAction::Cancel;
-                    import = moduwu_design::secondary_button_enabled(
-                        ui,
-                        app.luts.is_available(),
-                        format!(
-                            "{}  {}",
-                            egui_phosphor::bold::DOWNLOAD_SIMPLE,
-                            tr("Import…")
-                        ),
-                    )
-                    .clicked();
+                    import = ui
+                        .add_enabled_ui(app.luts.is_available(), |ui| {
+                            moduwu_design::labelled_icon_button(
+                                ui,
+                                moduwu_design::ButtonKind::Secondary,
+                                Some(moduwu_design::Icon::Import),
+                                tr("Import…"),
+                                None,
+                            )
+                        })
+                        .inner
+                        .clicked();
                 },
             );
         if let Some(id) = rename {

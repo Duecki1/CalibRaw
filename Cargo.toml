@@ -148,3 +148,8 @@ panic = "unwind"
 
 [profile.dev]
 opt-level = 1
+
+# Temporary: local Moduwu while its new button icons are unpublished; publish
+# them, pin `rev` and remove this (docs/DEVELOPMENT.md).
+[patch."https://github.com/Duecki1/Moduwu"]
+moduwu-design = { path = "../moduwu-design" }

@@ -78,8 +78,9 @@ cargo deny check
   declaration, and every Rust-to-Java call, against each other.
 - `cargo xtask ui-lint` reports UI code that bypasses an established shared
   control (`DragValue` instead of `NumberField`, raw `ComboBox`, `egui::Slider`,
-  singleline `TextEdit`, `Window`, egui menus or `CollapsingHeader` instead of
-  `moduwu_design::disclosure`) or re-exports Moduwu items.
+  singleline `TextEdit`, `Window`, egui menus, egui buttons or
+  `CollapsingHeader` instead of `moduwu_design::disclosure`) or re-exports
+  Moduwu items.
   Findings are keyed by rule, enclosing function and source line, so moving
   code keeps its approval but replacing one bypass with another does not.
   Approved findings live in `xtask/ui-lint-baseline.json`, each with a reason;
@@ -399,7 +400,12 @@ canvases, mask cards, and colour controls in their existing components.
   Icon controls, `MenuItem::icon`, rail items, tiles and dashed add rows
   accept those roles and Phosphor glyphs through `moduwu_design::Glyph`.
   Labelled buttons with an icon, such as Crop's Auto and Draw line, use
-  `labelled_icon_button` (`ButtonKind::Selected` while a toggle is on).
+  `labelled_icon_button` (`ButtonKind::Selected` while a toggle is on); never
+  put the glyph into the label's text.
+- A bar of actions at the bottom of a screen or panel (the Library's bottom
+  and selection bars, the phone Export footer) uses the field-high buttons:
+  `large_labelled_icon_button`, and `large_icon_button` where there is only
+  room for icons. So do the actions of an empty state.
 - Icon actions in toolbars, panel and card headers and tool rows use
   `ghost_icon_button` and `ghost_icon_toggle_button`, which show a fill only on
   hover, focus or selection; wrap them in `add_enabled_ui` to disable them.
@@ -461,8 +467,9 @@ canvases, mask cards, and colour controls in their existing components.
   beside the scrolling tabs. Float the mask strip at the bottom of the exposed
   photo; the photo is fitted above it. The sheet pins its section's header
   below the handle (`ui/sidebar/sheet_header.rs`): a section draws its header
-  with `Sidebar::section_header`, and it leaves out the title while the
-  selected tab's label names it. Other tools keep their selectors at the
+  with `Sidebar::section_header`. It shows the title where it fits whole beside
+  the header's controls (`Sidebar::header_title_fits`), and always while the tab
+  labels are hidden. Other tools keep their selectors at the
   top of the sheet. Sideways phones keep context choices at the top of the
   side sheet. Keep drawing controls inside `Sidebar::photo_overlay_region`,
   which leaves out the floating histogram and Compare. The top bar holds Back,

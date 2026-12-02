@@ -300,7 +300,8 @@ fn review_editor(
     // The same surface treatment as the app's standard toolbar buttons, so
     // the review controls read as one compact group.
     let painter = ui.painter_at(bounds);
-    paint_button_frame(&painter, bounds, &ui.visuals().widgets.inactive);
+    let idle = &ui.visuals().widgets.inactive;
+    paint_button_frame(ui, &painter, bounds, idle, false);
     let edge = (bounds.width() - 24.0) / 7.0;
     let button = |index: usize| {
         let divider = if index >= 5 { 12.0 } else { 0.0 };
@@ -457,9 +458,11 @@ fn review_button(
     let painter = ui.painter();
     match surface {
         ReviewSurface::Toolbar => paint_button_frame(
+            ui,
             painter,
             button.shrink2(egui::vec2(1.0, 4.0)),
             ui.style().interact(&response),
+            response.has_focus(),
         ),
         // Fixed colours, as the card under the button is dark in every theme.
         ReviewSurface::Photo => {
@@ -470,19 +473,25 @@ fn review_button(
     response
 }
 
-/// A standard button's fill and outline in `visuals`.
+/// The surface of a secondary button with the `visuals` of its state: filled,
+/// and outlined only while `focused`.
 fn paint_button_frame(
+    ui: &Ui,
     painter: &egui::Painter,
     rect: egui::Rect,
     visuals: &egui::style::WidgetVisuals,
+    focused: bool,
 ) {
-    painter.rect_filled(rect, visuals.corner_radius, visuals.weak_bg_fill);
-    painter.rect_stroke(
-        rect,
-        visuals.corner_radius,
-        visuals.bg_stroke,
-        StrokeKind::Inside,
-    );
+    let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
+    painter.rect_filled(rect, radius, visuals.weak_bg_fill);
+    if focused {
+        painter.rect_stroke(
+            rect,
+            radius,
+            egui::Stroke::new(1.5, moduwu_design::selection_outline(ui.visuals())),
+            StrokeKind::Inside,
+        );
+    }
 }
 
 fn paint_star(
@@ -551,7 +560,13 @@ pub(super) fn compact_review_editor(
         Sense::click(),
     );
     let painter = ui.painter_at(rect);
-    paint_button_frame(&painter, rect, ui.style().interact(&response));
+    paint_button_frame(
+        ui,
+        &painter,
+        rect,
+        ui.style().interact(&response),
+        response.has_focus(),
+    );
     paint_star(
         &painter,
         rect.left_center() + egui::vec2(14.0, 0.0),

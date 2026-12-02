@@ -41,9 +41,12 @@ impl Sidebar {
                 {
                     action = Some(CameraMatchAction::Amount(percent / 100.0));
                 }
-                if moduwu_design::full_width_button(
+                if moduwu_design::labelled_icon_button(
                     ui,
-                    format!("{}  {}", egui_phosphor::bold::TRASH, tr("Remove")),
+                    moduwu_design::ButtonKind::Secondary,
+                    Some(moduwu_design::Icon::Trash),
+                    tr("Remove"),
+                    Some(ui.available_width()),
                 )
                 .clicked()
                 {

@@ -450,7 +450,7 @@ impl Sidebar {
                     .min(((row_width - gap * 2.0) / 3.0).max(1.0));
                 let side_button = |ui: &mut Ui, enabled, icon, label| {
                     ui.add_enabled_ui(enabled, |ui| {
-                        moduwu_design::labelled_icon_button(
+                        moduwu_design::large_labelled_icon_button(
                             ui,
                             moduwu_design::ButtonKind::Secondary,
                             Some(icon),
@@ -473,7 +473,7 @@ impl Sidebar {
                 let export_width = (row_width - (side_width + gap) * 2.0).max(1.0);
                 let export = ui
                     .add_enabled_ui(export_enabled, |ui| {
-                        moduwu_design::labelled_icon_button(
+                        moduwu_design::large_labelled_icon_button(
                             ui,
                             moduwu_design::ButtonKind::Primary,
                             None,

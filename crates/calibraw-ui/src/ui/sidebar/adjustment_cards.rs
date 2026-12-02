@@ -394,6 +394,8 @@ impl Sidebar {
                     );
                 } else {
                     action = Self::section_header(ui, |ui, titled| {
+                        // Reset and the switch.
+                        let titled = titled || Self::header_title_fits(ui, name, 2);
                         Self::card_header_row(ui, title, name, titled, true, state)
                     });
                     body(ui);

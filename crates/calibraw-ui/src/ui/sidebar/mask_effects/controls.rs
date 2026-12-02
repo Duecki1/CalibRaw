@@ -36,9 +36,12 @@ pub(super) fn pattern_seed(ui: &mut Ui, value: &mut f32, spec: FloatParamSpec) -
                     .decimals(spec.decimals),
             )
             .changed();
-        let shuffle = moduwu_design::secondary_button(
+        let shuffle = moduwu_design::labelled_icon_button(
             ui,
-            format!("{}  {}", egui_phosphor::bold::SHUFFLE, tr("Shuffle")),
+            moduwu_design::ButtonKind::Secondary,
+            Some(moduwu_design::Icon::Shuffle),
+            tr("Shuffle"),
+            None,
         );
         if shuffle
             .on_hover_text(

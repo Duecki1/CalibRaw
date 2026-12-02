@@ -1,6 +1,18 @@
 {
   "approved": [
     {
+      "rule": "button",
+      "function": "key_button",
+      "code": "egui::Button::new(egui::RichText::new(text).monospace())",
+      "reason": "A keycap in Settings › Keyboard shortcuts: drawn like the key it names, with the recording state's colours, not an action button."
+    },
+    {
+      "rule": "button",
+      "function": "person_chip",
+      "code": "egui::Button::image(",
+      "reason": "A selectable image tile of a person's head; Moduwu has no image button."
+    },
+    {
       "rule": "panel-section",
       "function": "show_adjustment_selection",
       "code": "moduwu_design::content_card(ui, |ui| {",
