@@ -166,10 +166,8 @@ fn key_button(ui: &mut Ui, text: &str, recording: bool, tooltip: &str) -> egui::
 
 impl Settings {
     pub(super) fn show_shortcuts_section(ui: &mut Ui, app: &mut CalibRawApp) {
-        for group in ShortcutGroup::ALL {
-            ui.add_space(moduwu_design::SPACE_SM);
-            ui.strong(group.label());
-            ui.add_space(moduwu_design::SPACE_XXS);
+        for (index, group) in ShortcutGroup::ALL.into_iter().enumerate() {
+            Self::group_heading(ui, group.label(), index == 0);
             for action in ShortcutAction::ALL
                 .into_iter()
                 .filter(|action| action.group() == group)
@@ -198,8 +196,8 @@ impl Settings {
             tr("Mouse and other controls"),
             false,
             |ui| {
-                for group in fixed_groups() {
-                    Self::fixed_group(ui, &group);
+                for (index, group) in fixed_groups().iter().enumerate() {
+                    Self::fixed_group(ui, group, index == 0);
                 }
             },
         );
@@ -310,10 +308,20 @@ impl Settings {
         }
     }
 
-    fn fixed_group(ui: &mut Ui, group: &FixedGroup) {
-        ui.add_space(moduwu_design::SPACE_SM);
-        ui.strong(group.title);
-        ui.add_space(moduwu_design::SPACE_XXS);
+    /// The title of a group of shortcuts or controls, at section-heading size
+    /// so it stands apart from the rows below it; a divider separates it from
+    /// the group above unless it is the `first`.
+    fn group_heading(ui: &mut Ui, title: &str, first: bool) {
+        if !first {
+            ui.add_space(moduwu_design::SPACE_XS);
+            moduwu_design::section_divider(ui);
+        }
+        ui.add_space(moduwu_design::SPACE_XS);
+        moduwu_design::section_heading(ui, title);
+    }
+
+    fn fixed_group(ui: &mut Ui, group: &FixedGroup, first: bool) {
+        Self::group_heading(ui, group.title, first);
         for control in &group.controls {
             ui.horizontal_wrapped(|ui| {
                 ui.label(control.action);
