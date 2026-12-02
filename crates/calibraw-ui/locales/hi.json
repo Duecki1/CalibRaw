@@ -2158,5 +2158,6 @@
   "Scale": "पैमाना",
   "Replay": "रीप्ले",
   "Performance statistics": "प्रदर्शन आँकड़े",
-  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "विंडो के निचले किनारे पर एक पतली पट्टी में फ़्रेम दर और हर फ़्रेम में लगने वाला समय दिखाता है।"
+  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "विंडो के निचले किनारे पर एक पतली पट्टी में फ़्रेम दर और हर फ़्रेम में लगने वाला समय दिखाता है।",
+  "Compare with the original": "मूल से तुलना करें"
 }

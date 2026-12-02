@@ -2158,5 +2158,6 @@
   "Scale": "Skalierung",
   "Replay": "Replay",
   "Performance statistics": "Leistungsstatistik",
-  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "Zeigt die Bildrate und die Dauer jedes Frames in einem schmalen Streifen am unteren Fensterrand."
+  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "Zeigt die Bildrate und die Dauer jedes Frames in einem schmalen Streifen am unteren Fensterrand.",
+  "Compare with the original": "Mit dem Original vergleichen"
 }

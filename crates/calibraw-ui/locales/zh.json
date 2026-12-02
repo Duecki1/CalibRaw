@@ -2158,5 +2158,6 @@
   "Scale": "缩放",
   "Replay": "回放",
   "Performance statistics": "性能统计",
-  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "在窗口底边的细条中显示帧率和每帧耗时。"
+  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "在窗口底边的细条中显示帧率和每帧耗时。",
+  "Compare with the original": "与原始对比"
 }

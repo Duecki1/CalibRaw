@@ -2158,5 +2158,6 @@
   "Scale": "Escala",
   "Replay": "Repetición",
   "Performance statistics": "Estadísticas de rendimiento",
-  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "Muestra la velocidad de fotogramas y el tiempo de cada fotograma en una franja estrecha a lo largo del borde inferior de la ventana."
+  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "Muestra la velocidad de fotogramas y el tiempo de cada fotograma en una franja estrecha a lo largo del borde inferior de la ventana.",
+  "Compare with the original": "Comparar con el original"
 }

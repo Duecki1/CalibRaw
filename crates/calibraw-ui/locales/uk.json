@@ -2158,5 +2158,6 @@
   "Scale": "Масштаб",
   "Replay": "Повтор",
   "Performance statistics": "Статистика продуктивності",
-  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "Показує частоту кадрів і час кожного кадру у вузькій смузі вздовж нижнього краю вікна."
+  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "Показує частоту кадрів і час кожного кадру у вузькій смузі вздовж нижнього краю вікна.",
+  "Compare with the original": "Порівняти з оригіналом"
 }

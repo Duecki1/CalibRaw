@@ -71,8 +71,8 @@ impl Develop {
     /// The previous and next photo keys (← and → by default) open those
     /// photos; rating and flag keys change the open photo, and with Shift also
     /// open the next one. The clipping key (J) shows or hides both clipping
-    /// indicators, and the backdrop key (B) switches to the next preview
-    /// background.
+    /// indicators, the backdrop key (B) switches to the next preview
+    /// background, and the Compare key (`\`) shows or hides the original.
     pub(crate) fn handle_shortcuts(
         context: &egui::Context,
         app: &mut CalibRawApp,
@@ -99,6 +99,7 @@ impl Develop {
                 &[
                     ShortcutAction::ToggleClipping,
                     ShortcutAction::NextPreviewBackground,
+                    ShortcutAction::Compare,
                     ShortcutAction::PreviousPhoto,
                     ShortcutAction::NextPhoto,
                 ],
@@ -113,6 +114,10 @@ impl Develop {
             }
             Some(ShortcutAction::NextPreviewBackground) => {
                 app.set_preview_backdrop(app.preferences.preview_backdrop.next());
+            }
+            // Like the Compare button, which needs a preview to compare.
+            Some(ShortcutAction::Compare) if app.preview.gpu_pipeline.is_some() => {
+                app.toggle_original_preview();
             }
             Some(ShortcutAction::PreviousPhoto) => open_adjacent_photo(app, false, frame),
             Some(ShortcutAction::NextPhoto) => open_adjacent_photo(app, true, frame),

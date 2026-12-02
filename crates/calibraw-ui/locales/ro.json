@@ -2158,5 +2158,6 @@
   "Scale": "Scară",
   "Replay": "Reluare",
   "Performance statistics": "Statistici de performanță",
-  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "Afișează rata de cadre și timpul fiecărui cadru într-o bandă îngustă de-a lungul marginii de jos a ferestrei."
+  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "Afișează rata de cadre și timpul fiecărui cadru într-o bandă îngustă de-a lungul marginii de jos a ferestrei.",
+  "Compare with the original": "Compară cu originalul"
 }

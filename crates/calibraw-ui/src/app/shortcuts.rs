@@ -79,6 +79,7 @@ pub(crate) enum ShortcutAction {
     NextPhoto,
     ToggleClipping,
     NextPreviewBackground,
+    Compare,
     ZoomIn,
     ZoomOut,
     ZoomFit,
@@ -106,7 +107,7 @@ pub(crate) enum ShortcutAction {
 
 impl ShortcutAction {
     /// Every action, in the order the settings list them.
-    pub(crate) const ALL: [Self; 30] = [
+    pub(crate) const ALL: [Self; 31] = [
         Self::Undo,
         Self::Redo,
         Self::SaveEdits,
@@ -114,6 +115,7 @@ impl ShortcutAction {
         Self::NextPhoto,
         Self::ToggleClipping,
         Self::NextPreviewBackground,
+        Self::Compare,
         Self::ZoomIn,
         Self::ZoomOut,
         Self::ZoomFit,
@@ -164,6 +166,7 @@ impl ShortcutAction {
             Self::NextPhoto => tr("Next photo in Develop"),
             Self::ToggleClipping => tr("Toggle shadow and highlight clipping"),
             Self::NextPreviewBackground => tr("Switch the preview background"),
+            Self::Compare => tr("Compare with the original"),
             Self::ZoomIn => tr("Zoom in"),
             Self::ZoomOut => tr("Zoom out"),
             Self::ZoomFit => tr("Fit photo to view"),
@@ -198,7 +201,8 @@ impl ShortcutAction {
             | Self::PreviousPhoto
             | Self::NextPhoto
             | Self::ToggleClipping
-            | Self::NextPreviewBackground => ShortcutGroup::General,
+            | Self::NextPreviewBackground
+            | Self::Compare => ShortcutGroup::General,
             Self::ZoomIn | Self::ZoomOut | Self::ZoomFit | Self::ZoomNative => ShortcutGroup::Zoom,
             Self::SearchFilenames
             | Self::SelectAll
@@ -277,6 +281,8 @@ impl ShortcutAction {
             Self::NextPhoto => &const { [KeyBinding::plain(Key::ArrowRight)] },
             Self::ToggleClipping => &const { [KeyBinding::plain(Key::J)] },
             Self::NextPreviewBackground => &const { [KeyBinding::plain(Key::B)] },
+            // Lightroom's before/after key.
+            Self::Compare => &const { [KeyBinding::plain(Key::Backslash)] },
             // egui's interface-zoom keys, which CalibRaw uses for the preview.
             Self::ZoomIn => {
                 &const {
@@ -335,6 +341,7 @@ impl ShortcutAction {
             Self::NextPhoto => "next_photo",
             Self::ToggleClipping => "toggle_clipping",
             Self::NextPreviewBackground => "next_preview_background",
+            Self::Compare => "compare",
             Self::ZoomIn => "zoom_in",
             Self::ZoomOut => "zoom_out",
             Self::ZoomFit => "zoom_fit",

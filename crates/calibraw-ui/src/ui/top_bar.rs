@@ -742,6 +742,14 @@ impl TopBar {
         } else {
             tr("Show original preview")
         };
+        let tooltip = match app
+            .preferences
+            .shortcuts
+            .label(crate::app::ShortcutAction::Compare)
+        {
+            Some(shortcut) => format!("{tooltip} ({shortcut})"),
+            None => tooltip.to_owned(),
+        };
         let icon = moduwu_design::Icon::Compare;
         let clicked = ui
             .add_enabled_ui(app.preview.gpu_pipeline.is_some(), |ui| {
@@ -759,7 +767,7 @@ impl TopBar {
                         icon,
                         original_visible,
                         Self::icon_edge(ui),
-                        tooltip,
+                        &tooltip,
                     )
                 }
             })

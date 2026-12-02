@@ -2158,5 +2158,6 @@
   "Scale": "拡大率",
   "Replay": "リプレイ",
   "Performance statistics": "パフォーマンス統計",
-  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "ウィンドウ下端の細い帯に、フレームレートと各フレームの所要時間を表示します。"
+  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "ウィンドウ下端の細い帯に、フレームレートと各フレームの所要時間を表示します。",
+  "Compare with the original": "元画像と比較"
 }

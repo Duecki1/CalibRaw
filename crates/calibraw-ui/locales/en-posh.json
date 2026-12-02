@@ -2151,5 +2151,6 @@
   "Scale": "Scale",
   "Replay": "Replay",
   "Performance statistics": "Performance particulars",
-  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "Displays the frame rate and the time each frame requires in a slender strip along the lower edge of the window."
+  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "Displays the frame rate and the time each frame requires in a slender strip along the lower edge of the window.",
+  "Compare with the original": "Compare with the original"
 }

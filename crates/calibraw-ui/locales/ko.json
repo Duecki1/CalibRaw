@@ -2152,5 +2152,6 @@
   "Scale": "배율",
   "Replay": "리플레이",
   "Performance statistics": "성능 통계",
-  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "창 아래쪽 가장자리의 얇은 띠에 프레임 속도와 각 프레임에 걸리는 시간을 표시합니다."
+  "Shows the frame rate and the time each frame takes in a thin strip along the bottom edge of the window.": "창 아래쪽 가장자리의 얇은 띠에 프레임 속도와 각 프레임에 걸리는 시간을 표시합니다.",
+  "Compare with the original": "원본과 비교"
 }
