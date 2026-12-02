@@ -73,8 +73,9 @@ impl<T> BoundedCache<T> {
             .iter()
             .position(|entry| Arc::ptr_eq(&entry.data, data))
         {
-            let entry = state.entries.remove(index).unwrap();
-            state.entries.push_back(entry);
+            if let Some(entry) = state.entries.remove(index) {
+                state.entries.push_back(entry);
+            }
         }
     }
 
@@ -112,8 +113,12 @@ impl<T> BoundedCache<T> {
                 continue;
             }
             let mut evicted = Vec::new();
+            // `bytes <= max_bytes` and `max_entries > 0` (checked above), so
+            // the cache empties before both limits are met.
             while state.entries.len() >= self.max_entries || state.bytes > self.max_bytes - bytes {
-                let entry = state.entries.pop_front().unwrap();
+                let Some(entry) = state.entries.pop_front() else {
+                    break;
+                };
                 state.bytes -= entry.bytes;
                 evicted.push(entry);
             }
@@ -135,9 +140,10 @@ impl<T> BoundedCache<T> {
         let mut removed = Vec::new();
         for index in (0..state.entries.len()).rev() {
             if should_remove(&state.entries[index].data) {
-                let entry = state.entries.remove(index).unwrap();
-                state.bytes -= entry.bytes;
-                removed.push(entry);
+                if let Some(entry) = state.entries.remove(index) {
+                    state.bytes -= entry.bytes;
+                    removed.push(entry);
+                }
             }
         }
         if !removed.is_empty() {

@@ -136,11 +136,6 @@ impl SharpenMethod {
     /// The Radius of [`Self::Legacy`] when an edit saved none, which its
     /// slider resets to.
     pub const LEGACY_DEFAULT_RADIUS: f32 = 1.0;
-
-    /// Whether capture sharpening runs in the RAW stage.
-    pub const fn is_deconvolution(self) -> bool {
-        matches!(self, Self::Deconvolution)
-    }
 }
 
 /// How a tone control (the master tone curve, Contrast of a mask, Blacks)

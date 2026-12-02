@@ -378,8 +378,8 @@ canvases, mask cards, and colour controls in their existing components.
 - Every instruction over the photo is the preview's status chip
   (`PreviewLayout::paint_status_chip`; a panel control asks for one with
   `preview::request_status_chip`), centred at the top of the visible photo.
-- Open menus with `moduwu_design::context_menu`, `dropdown_menu` or
-  `overflow_menu`: popups on desktop, bottom sheets on touch layouts, where a
+- Open menus with `moduwu_design::context_menu` or `dropdown_menu`:
+  popups on desktop, bottom sheets on touch layouts, where a
   context menu opens on a long press. Pickers (`moduwu_design::Picker::show_menu`)
   and the `combo_box` dropdowns open the same way, so nothing opens as a popup
   on Android. Add actions as `MenuItem`s with the icon the

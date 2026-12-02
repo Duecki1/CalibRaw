@@ -317,11 +317,11 @@ pub(in crate::ui::preview) fn clip_polygon_to_rect(polygon: &[Pos2], rect: Rect)
         inside: impl Fn(Pos2) -> bool,
         intersect: impl Fn(Pos2, Pos2) -> Pos2,
     ) -> Vec<Pos2> {
-        if input.is_empty() {
+        let Some(&last) = input.last() else {
             return Vec::new();
-        }
+        };
         let mut output = Vec::with_capacity(input.len() + 4);
-        let mut previous = *input.last().unwrap();
+        let mut previous = last;
         let mut previous_inside = inside(previous);
         for &current in input {
             let current_inside = inside(current);

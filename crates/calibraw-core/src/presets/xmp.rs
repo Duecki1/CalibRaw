@@ -80,15 +80,6 @@ pub fn read_xmp_preset_file(path: &Path) -> Result<(XmpImport, Vec<u8>), PresetE
     Ok((import, bytes))
 }
 
-/// Translates an XMP preset document into a CalibRaw preset.
-///
-/// The name and group come from the document and fall back to "Imported
-/// preset" and [`DEFAULT_PRESET_GROUP`]. Settings without an equivalent are
-/// returned in [`XmpImport::warnings`].
-pub fn import_xmp(bytes: &[u8]) -> Result<XmpImport, PresetError> {
-    import(bytes, FALLBACK_NAME)
-}
-
 fn import(bytes: &[u8], fallback_name: &str) -> Result<XmpImport, PresetError> {
     let (_, text) = split_bom(bytes)?;
     let root = parse_document(text)?;

@@ -138,10 +138,6 @@ impl PointColor {
             * chroma_weight
     }
 
-    pub fn weight_for_srgb(&self, rgb: [f32; 3]) -> f32 {
-        self.weight_for_hsl(srgb_to_hsl(rgb))
-    }
-
     pub fn sanitized(mut self) -> Self {
         for value in &mut self.sample_hsl {
             if !value.is_finite() {

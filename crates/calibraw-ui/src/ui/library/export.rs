@@ -22,7 +22,7 @@ pub(super) fn show_export_override_controls(
         return;
     }
     const FIELD_WIDTH: f32 = 220.0;
-    moduwu_design::section_card(ui, tr("Apply to every photo"), |ui| {
+    moduwu_design::titled_section(ui, tr("Apply to every photo"), |ui| {
         if !presets.is_empty() {
             let selected = choice
                 .preset

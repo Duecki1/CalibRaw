@@ -122,11 +122,6 @@ impl CameraLook {
         };
     }
 
-    /// Whether the residual grid survived the fit's guard.
-    pub fn has_residual(&self) -> bool {
-        self.residual.is_some()
-    }
-
     /// Maps an sRGB-encoded display colour, as the tone mapper produced it
     /// with this look's exposure offset, through the curve, matrix and
     /// residual at full amount. The result is clamped to `[0, 1]`.

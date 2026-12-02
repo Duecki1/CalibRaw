@@ -7,7 +7,8 @@ use std::fs::{self, File};
 use std::io::{Cursor, Write};
 use std::path::Path;
 
-/// `cargo xtask icons`: renders every packaged icon from `CalibRawIcon.png`.
+/// `cargo xtask icons`: renders every packaged icon from
+/// `packaging/icons/CalibRawIcon.png`.
 pub(crate) fn command_icons() -> Result<()> {
     let source = load_icon_source()?;
     let output = workspace_root().join("packaging/icons");
@@ -24,7 +25,7 @@ pub(crate) fn command_icons() -> Result<()> {
 }
 
 fn load_icon_source() -> Result<RgbaImage> {
-    let path = workspace_root().join("CalibRawIcon.png");
+    let path = workspace_root().join("packaging/icons/CalibRawIcon.png");
     let image = image::open(&path)
         .map_err(|error| XtaskError::new(format!("cannot open {}: {error}", path.display())))?
         .into_rgba8();

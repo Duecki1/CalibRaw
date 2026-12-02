@@ -57,7 +57,7 @@ const RULES: &[Rule] = &[
         id: "combo-box",
         functions: &[],
         patterns: &["ComboBox"],
-        advice: "use moduwu_design::combo_box, form_combo or responsive_combo_box",
+        advice: "use moduwu_design::combo_box or form_combo",
     },
     Rule {
         id: "text-field",
@@ -94,8 +94,8 @@ const RULES: &[Rule] = &[
     Rule {
         id: "panel-section",
         functions: &[],
-        patterns: &["content_card", "card_header"],
-        advice: "group panel controls with moduwu_design::flat_section or section_card; \
+        patterns: &["content_card"],
+        advice: "group panel controls with moduwu_design::flat_section or titled_section; \
                  cards are for selectable items and dialogs",
     },
     Rule {
@@ -112,7 +112,7 @@ const RULES: &[Rule] = &[
             "ui.button",
             "secondary_button",
         ],
-        advice: "use moduwu_design::dashed_button for a full-width add row",
+        advice: "use moduwu_design::dashed_button_with_height for a full-width add row",
     },
     Rule {
         id: "moduwu-reexport",

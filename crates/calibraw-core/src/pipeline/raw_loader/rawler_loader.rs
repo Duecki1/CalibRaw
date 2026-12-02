@@ -829,7 +829,7 @@ fn adapt(
             };
             let green_position = (0..period * period)
                 .find(|i| cfa.color_at(i / period, i % period) == 1)
-                .unwrap();
+                .expect("the colour counts checked above include green sites");
             let channel_at = |x: usize, y: usize| -> u8 {
                 let c = cfa.color_at(y, x);
                 if period == 2 && c == 1 && (y % 2) * 2 + x % 2 != green_position {

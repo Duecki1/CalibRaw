@@ -7,9 +7,9 @@ use crate::pipeline::{
     FilmSource, FilmStock, GeometryMapping, GeometryTransform, HighlightModel,
     HighlightReconstructionMethod, LateralChannel, LensGeometryMap, LoadedRaw, LocalMask,
     MaskEffect, MaskStack, PixelLayout, PointColor, PointCurve, ProcessingStage, ProfileColor,
-    ProfileToneCurve, RawThumbnail, RemoveEditState, RemovePatch, SceneDepth, SensorSaturation,
-    SigmoidParams, GLOBAL_TEMPERATURE_LIMIT, GLOBAL_TINT_OFFSET_LIMIT, MAX_EFFECT_COMPONENTS,
-    MAX_LOCAL_MASKS, MAX_POINT_COLORS, MAX_POINT_CURVE_POINTS,
+    ProfileToneCurve, RawThumbnail, RemoveEditState, RemovePatch, SceneDepth, SigmoidParams,
+    GLOBAL_TEMPERATURE_LIMIT, GLOBAL_TINT_OFFSET_LIMIT, MAX_EFFECT_COMPONENTS, MAX_LOCAL_MASKS,
+    MAX_POINT_COLORS, MAX_POINT_CURVE_POINTS,
 };
 use anyhow::{anyhow, Context, Result};
 use bytemuck::{Pod, Zeroable};

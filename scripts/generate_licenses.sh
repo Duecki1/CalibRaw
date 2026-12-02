@@ -16,6 +16,7 @@ if ! command -v cargo-about >/dev/null 2>&1 \
 fi
 
 output=${1:-THIRD_PARTY_LICENSES.md}
+config_dir=$(dirname "$0")
 temporary=$(mktemp "${TMPDIR:-/tmp}/calibraw-licenses.XXXXXX")
 trap 'rm -f "$temporary"' EXIT
 
@@ -23,5 +24,5 @@ trap 'rm -f "$temporary"' EXIT
 # Normalize only line endings so the checked-in notice is reproducible without
 # changing the license text itself.
 LC_ALL=C cargo about generate --locked --workspace --fail \
-  -o "$temporary" about.hbs
+  -c "$config_dir/about.toml" -o "$temporary" "$config_dir/about.hbs"
 sed 's/\r$//' "$temporary" > "$output"

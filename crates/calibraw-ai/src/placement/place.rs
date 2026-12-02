@@ -61,16 +61,6 @@ pub enum Placement {
     },
 }
 
-impl Placement {
-    /// The GPU provider's name, or `CPU`.
-    pub const fn provider_name(self) -> &'static str {
-        match self {
-            Self::Gpu { provider, .. } => provider.name(),
-            Self::Cpu { .. } => "CPU",
-        }
-    }
-}
-
 /// Why a session runs on the CPU. `place` decides the first six; the last
 /// two are where a session moves when its GPU provider fails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

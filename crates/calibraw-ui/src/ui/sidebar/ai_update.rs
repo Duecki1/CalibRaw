@@ -22,7 +22,7 @@ impl Sidebar {
         if !app.ai_update_needed() || app.ai_update_busy() {
             return;
         }
-        moduwu_design::section_card(ui, tr("AI results need updating"), |ui| {
+        moduwu_design::titled_section(ui, tr("AI results need updating"), |ui| {
             ui.label(
                 tr("The image changed since AI masks or scene depth were made. Update them to match it without changing your edits."),
             );

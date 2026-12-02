@@ -39,7 +39,7 @@ Measured on the commit above.
 | Imports | 277 `use super::*` in production code (146 in `calibraw-ui`, 76 core, 38 gpu, 10 ai, 7 ffi) against the explicit-imports rule. |
 | Error visibility | 110 `log::warn!` and `log::error!` calls in `app/` and `ui/`. The rule is that every failure the user should know of goes through `report_error`. |
 | Migrations | 47 markers: 6 due at v1.5.0, 2 at v1.7.0, 39 at v2.0.0. 27 of them sit outside `migrations/` and `legacy/`. `LocalMask` still carries the pre-1.0 fields `effect` and `effect_settings`, and `required_export_tile_halo` has a branch for them. |
-| Docs | `docs/DEVELOPMENT.md:131` and `ROADMAP.md:34` link to files in `docs/rework/` that do not exist. `finding.md` in the repository root, not tracked by git, is an audit from v1.3.1 with 38 findings; at least one (F-12, `cargo deny`) no longer holds. |
+| Docs | `docs/DEVELOPMENT.md:131` and `docs/ROADMAP.md:34` link to files in `docs/rework/` that do not exist. `finding.md` in the repository root, not tracked by git, is an audit from v1.3.1 with 38 findings; at least one (F-12, `cargo deny`) no longer holds. |
 
 Not verified: I did not run the app, reproduce a regression, or read every
 shader. Where a later part depends on something unchecked, it says so.

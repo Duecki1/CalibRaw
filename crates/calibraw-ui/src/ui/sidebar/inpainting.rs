@@ -45,7 +45,7 @@ impl Sidebar {
     /// A Clone or Heal source's group: its alignment and placement.
     fn show_inpaint_source_card(ui: &mut Ui, app: &mut CalibRawApp) {
         let padding = crate::ui::layout::panel_padding(ui.ctx());
-        moduwu_design::section_card(ui, tr("Source"), |ui| {
+        moduwu_design::titled_section(ui, tr("Source"), |ui| {
             let previous_alignment = app.inpaint.alignment;
             let alignment_help = retouch_alignment_help(app.inpaint.alignment);
             let width = ui.available_width().max(1.0);
@@ -112,7 +112,7 @@ impl Sidebar {
             Self::show_inpaint_tool_row(ui, app);
             ui.add_space(padding * 0.5);
         }
-        moduwu_design::section_card(ui, tr("Brush"), |ui| {
+        moduwu_design::titled_section(ui, tr("Brush"), |ui| {
             ui.add_enabled_ui(!app.inpaint_processing(), |ui| {
                 let mut size_percent = app.inpaint.brush_size * 100.0;
                 if AdjustmentSlider::new(tr("Size"), &mut size_percent, 0.25..=25.0)
@@ -199,7 +199,7 @@ impl Sidebar {
         if visible_strokes.is_empty() {
             return;
         }
-        moduwu_design::section_card(ui, &history_title, |ui| {
+        moduwu_design::titled_section(ui, &history_title, |ui| {
             let mut delete_stroke = None;
             {
                 for (history_index, index) in visible_strokes.iter().copied().enumerate().rev() {
