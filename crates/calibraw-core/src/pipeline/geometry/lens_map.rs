@@ -104,7 +104,11 @@ impl LensGeometryMap {
         ([self.grid_width, self.grid_height], &self.coordinates)
     }
 
-    pub(crate) fn shares_mapping(&self, other: &Self) -> bool {
+    /// Whether `other` is this map or a clone of it, so a result derived from
+    /// one holds for the other. A cache that keeps a clone of the map it was
+    /// built from can compare with it this way: the clone keeps the shared
+    /// samples alive, so a later map cannot be mistaken for it.
+    pub fn shares_mapping(&self, other: &Self) -> bool {
         self.width == other.width
             && self.height == other.height
             && self.grid_width == other.grid_width

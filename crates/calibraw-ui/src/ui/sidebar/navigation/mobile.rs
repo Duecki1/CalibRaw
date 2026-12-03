@@ -5,6 +5,7 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use eframe::egui::Rect;
+use moduwu_design::ScrollFade;
 
 /// Padding above and below the tool bar's items.
 const BAR_PADDING: f32 = 2.0;
@@ -146,7 +147,7 @@ impl Sidebar {
                 egui::ScrollArea::horizontal()
                     .id_salt("develop-portrait-context-tabs")
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                    .show(ui, |ui| {
+                    .show_faded(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = CONTEXT_TAB_GAP;
                             ui.add_space(CONTEXT_TAB_GAP);

@@ -8,6 +8,7 @@ use crate::i18n::tr;
 use crate::ui::layout::DockedSurfaces;
 use eframe::egui::{self, Ui};
 use egui_phosphor::bold;
+use moduwu_design::ScrollFade;
 
 impl SettingsPage {
     pub(super) fn label(self) -> &'static str {
@@ -234,7 +235,7 @@ impl Settings {
         egui::ScrollArea::vertical()
             .id_salt("settings-categories")
             .auto_shrink([false, false])
-            .show(ui, |ui| {
+            .show_faded(ui, |ui| {
                 let searching = !app.ui.settings_search.trim().is_empty();
                 let caps = app.caps();
                 for page in SettingsPage::ALL
@@ -277,7 +278,7 @@ impl Settings {
                     .scroll_source(scroll_source)
                     .id_salt(page_scroll_id(page, searching))
                     .auto_shrink([false, false])
-                    .show(ui, |ui| {
+                    .show_faded(ui, |ui| {
                         let room = ui.available_width();
                         let width = room.clamp(1.0, 640.0);
                         let left = ((page_width - width) * 0.5).min(room - width).max(0.0);

@@ -4,6 +4,7 @@
 //! row under a hovering pointer; the caller decides what a choice means and
 //! how its preview renders.
 use eframe::egui::{self, Ui};
+use moduwu_design::ScrollFade;
 
 /// One row of a [`preview_list`] or [`preview_combo`].
 pub(crate) struct PreviewListItem<K> {
@@ -93,7 +94,7 @@ pub(crate) fn preview_list<K: Clone>(
         // list would shrink to egui's 64 px minimum there.
         .min_scrolled_height(height)
         .auto_shrink([false, true])
-        .show(ui, |ui| {
+        .show_faded(ui, |ui| {
             ui.spacing_mut().item_spacing.y = ROW_GAP;
             let gap = ui.spacing().item_spacing.x;
             let width = ui.available_width().max(1.0);

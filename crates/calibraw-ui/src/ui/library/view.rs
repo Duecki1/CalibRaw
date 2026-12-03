@@ -1,7 +1,7 @@
 use super::*;
 use crate::app::AppTab;
 use crate::i18n::{tr, tr_fmt};
-use moduwu_design::{ButtonKind, Icon, Metrics};
+use moduwu_design::{ButtonKind, Icon, Metrics, ScrollFade};
 
 pub(crate) struct Library;
 
@@ -95,7 +95,7 @@ impl Library {
                 egui::ScrollArea::vertical()
                     .id_salt("library-folder-sidebar-content")
                     .auto_shrink([false, false])
-                    .show(&mut scroll_ui, |ui| {
+                    .show_faded(&mut scroll_ui, |ui| {
                         sources::show_local_folder_tree(ui, app, action_in_progress);
                     });
                 ui.advance_cursor_after_rect(rect);
@@ -814,7 +814,7 @@ fn show_thumbnail_grid(
         ))
         .scroll_source(scroll_source)
         .auto_shrink([false, false])
-        .show_viewport(ui, |ui, viewport| {
+        .show_viewport_faded(ui, |ui, viewport| {
             // The viewport's width already excludes the solid scrollbar gutter.
             let available = ui.available_width().max(1.0);
             let target_thumbnail_height = responsive_thumbnail_target_height(

@@ -5,6 +5,7 @@ use crate::app::{AreaPicker, CameraProfileChoice, FILM_NEGATIVE_CARD_TITLE};
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{CardSwitch, ProfileToneCurve};
 use crate::ui::components::preview_list::{preview_combo, PreviewListItem};
+use moduwu_design::ScrollFade;
 
 mod mobile;
 
@@ -293,7 +294,7 @@ impl Sidebar {
                 .animated(!single_open_cards::settling(ui.ctx()))
                 .scroll_source(sidebar_scroll_source)
                 .auto_shrink([false, false])
-                .show(ui, |ui| {
+                .show_faded(ui, |ui| {
                     if layout == ScreenLayout::Vertical {
                         crate::ui::sheet_reveal::begin(ui, below);
                     }

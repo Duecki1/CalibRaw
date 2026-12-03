@@ -5,6 +5,7 @@ use super::list::{
 use super::thumbnails::thumbnail_size;
 use super::*;
 use crate::app::{MaskStripActions, MaskStripCommand};
+use moduwu_design::ScrollFade;
 
 /// What the mask cards took: the height of all of them, those scrolled out
 /// of view included, and where the open mask's preview shows in the list.
@@ -225,7 +226,7 @@ impl Sidebar {
                     .scroll_source(scroll_source)
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .auto_shrink([false, false])
-                    .show(ui, |ui| {
+                    .show_faded(ui, |ui| {
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             show_cards(ui)
                         })
@@ -249,7 +250,7 @@ impl Sidebar {
                     // As tall as its cards, so the list's last row follows
                     // them.
                     .auto_shrink([false, true])
-                    .show(ui, |ui| {
+                    .show_faded(ui, |ui| {
                         if style == MaskListStyle::Rows {
                             return show_cards(ui);
                         }

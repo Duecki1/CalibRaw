@@ -59,7 +59,7 @@ repository = "https://github.com/Duecki1/CalibRaw"
 readme = "README.md"
 
 [workspace.dependencies]
-moduwu-design = { version = "8.1.0", git = "https://github.com/Duecki1/Moduwu", rev = "9cb8c2b6a6e2f019cde507a1ed4360b27a0f3618" }
+moduwu-design = { version = "8.1.0", git = "https://github.com/Duecki1/Moduwu", rev = "2d95e98827cf723805c73da7c5242a340439d10c" }
 calibraw-core = { version = "1.5.1", path = "crates/calibraw-core" }
 calibraw-gpu = { version = "1.5.1", path = "crates/calibraw-gpu" }
 calibraw-ai = { version = "1.5.1", path = "crates/calibraw-ai" }
@@ -148,8 +148,3 @@ panic = "unwind"
 
 [profile.dev]
 opt-level = 1
-
-# Temporary: local Moduwu while its new button icons are unpublished; publish
-# them, pin `rev` and remove this (docs/DEVELOPMENT.md).
-[patch."https://github.com/Duecki1/Moduwu"]
-moduwu-design = { path = "../moduwu-design" }

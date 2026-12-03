@@ -6,6 +6,7 @@ use crate::ui::library::{
     LibraryLocator,
 };
 use eframe::egui::{self, Align2, Color32, FontId, Sense, Stroke, StrokeKind, Ui};
+use moduwu_design::ScrollFade;
 use std::collections::HashSet;
 
 /// Space above the filmstrip's thumbnails, in points; the space below them
@@ -249,7 +250,8 @@ fn show_filmstrip_contents(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::F
     ui.scope(|ui| {
         ui.style_mut().always_scroll_the_only_direction = true;
         // A thin floating bar, so the thumbnails keep the strip's height;
-        // the edge fade still shows that more photos follow.
+        // the edge fade still shows that more photos follow. egui's own
+        // fade stays off as the theme set it.
         let fade = ui.spacing().scroll.fade;
         ui.spacing_mut().scroll = egui::style::ScrollStyle {
             fade,
@@ -262,7 +264,7 @@ fn show_filmstrip_contents(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::F
             .id_salt("develop-filmstrip-scroll")
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .auto_shrink([false, false])
-            .show_viewport(ui, |ui, viewport| {
+            .show_viewport_faded(ui, |ui, viewport| {
                 let content_height = ui.available_height().max(card_height);
                 let (content_rect, _) = ui.allocate_exact_size(
                     egui::vec2(cards_width.max(1.0), content_height),

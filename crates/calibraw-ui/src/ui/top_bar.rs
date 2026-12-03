@@ -6,6 +6,7 @@ use crate::ui::capture_format::{
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{self, Color32, Ui};
+use moduwu_design::ScrollFade;
 
 pub(crate) struct TopBar;
 
@@ -564,7 +565,7 @@ impl TopBar {
                 ui.separator();
                 egui::ScrollArea::vertical()
                     .max_height(ui.ctx().content_rect().height() * 0.7)
-                    .show(ui, |ui| crate::ui::sidebar::Sidebar::show_info(ui, app));
+                    .show_faded(ui, |ui| crate::ui::sidebar::Sidebar::show_info(ui, app));
             });
         app.develop_ui.info_open = open;
     }

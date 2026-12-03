@@ -110,6 +110,15 @@ fn paint_projected_texture(
     let span_v = (source_uv[3] - source_uv[1]).abs().max(1e-6);
     let grid_x = ((source_width.max(1) as f32 * span_u / 96.0).ceil() as usize).clamp(16, 96);
     let grid_y = ((source_height.max(1) as f32 * span_v / 96.0).ceil() as usize).clamp(16, 96);
+    let lens_corrected = lens.map(|lens| {
+        CorrectedMesh::of(
+            ui.ctx(),
+            lens,
+            [source_width, source_height],
+            source_uv,
+            [grid_x, grid_y],
+        )
+    });
     let mut mesh = Mesh::with_texture(texture_id);
     mesh.vertices.reserve((grid_x + 1) * (grid_y + 1));
     mesh.indices.reserve(grid_x * grid_y * 6);
@@ -121,8 +130,8 @@ fn paint_projected_texture(
             let tx = gx as f32 / grid_x as f32;
             let raw_u = source_uv[0] + (source_uv[2] - source_uv[0]) * tx;
             let texture_u = texture_uv.left() + (texture_uv.right() - texture_uv.left()) * tx;
-            let corrected_uv = lens.map_or([raw_u, raw_v], |lens| {
-                native_source_to_corrected_uv(lens, source_width, source_height, [raw_u, raw_v])
+            let corrected_uv = lens_corrected.as_ref().map_or([raw_u, raw_v], |corrected| {
+                corrected[gy * (grid_x + 1) + gx]
             });
             mesh.vertices.push(egui::epaint::Vertex {
                 pos: corrected_to_screen(corrected_uv),
@@ -142,6 +151,90 @@ fn paint_projected_texture(
         }
     }
     ui.painter_at(image_rect).add(Shape::mesh(mesh));
+}
+
+/// The lens-corrected positions of one projected texture's mesh vertices,
+/// in corrected source UV, row by row.
+///
+/// Each vertex inverts the lens map iteratively, which for the photo's
+/// mesh of up to 97 × 97 vertices takes a phone several milliseconds. The
+/// positions depend only on the lens map, the source size, the region and
+/// the grid, not on where the photo sits on screen, so they are kept across
+/// frames: the photo moving or the tool sheet opening reuses them, and only
+/// a new region (a detail render, a coverage overlay) inverts again. The
+/// values are the exact inversions, so the mesh is unchanged.
+#[derive(Clone)]
+struct CorrectedMesh {
+    /// A clone of the map they were inverted with, compared by
+    /// [`LensGeometryMap::shares_mapping`].
+    lens: LensGeometryMap,
+    source_size: [u32; 2],
+    source_uv: [f32; 4],
+    grid: [usize; 2],
+    corrected: Arc<[[f32; 2]]>,
+}
+
+/// The meshes painted recently, most recent first. A frame paints a few
+/// (the photo, its detail render, a mask or person overlay, and in side by
+/// side Compare the other view's), so a few more than that are kept.
+#[derive(Clone, Default)]
+struct CorrectedMeshes(Vec<CorrectedMesh>);
+
+const KEPT_CORRECTED_MESHES: usize = 8;
+
+impl CorrectedMesh {
+    fn of(
+        ctx: &egui::Context,
+        lens: &LensGeometryMap,
+        source_size: [u32; 2],
+        source_uv: [f32; 4],
+        grid: [usize; 2],
+    ) -> Arc<[[f32; 2]]> {
+        let id = egui::Id::new("preview-lens-corrected-meshes");
+        let matches = |mesh: &CorrectedMesh| {
+            mesh.source_size == source_size
+                && mesh.source_uv == source_uv
+                && mesh.grid == grid
+                && mesh.lens.shares_mapping(lens)
+        };
+        let kept = ctx.data_mut(|data| {
+            let meshes = &mut data.get_temp_mut_or_default::<CorrectedMeshes>(id).0;
+            let index = meshes.iter().position(matches)?;
+            let mesh = meshes.remove(index);
+            let corrected = Arc::clone(&mesh.corrected);
+            meshes.insert(0, mesh);
+            Some(corrected)
+        });
+        if let Some(corrected) = kept {
+            return corrected;
+        }
+
+        let [source_width, source_height] = source_size;
+        let [grid_x, grid_y] = grid;
+        let corrected: Arc<[[f32; 2]]> = (0..=grid_y)
+            .flat_map(|gy| (0..=grid_x).map(move |gx| (gx, gy)))
+            .map(|(gx, gy)| {
+                let tx = gx as f32 / grid_x as f32;
+                let ty = gy as f32 / grid_y as f32;
+                let raw_u = source_uv[0] + (source_uv[2] - source_uv[0]) * tx;
+                let raw_v = source_uv[1] + (source_uv[3] - source_uv[1]) * ty;
+                native_source_to_corrected_uv(lens, source_width, source_height, [raw_u, raw_v])
+            })
+            .collect();
+        let mesh = CorrectedMesh {
+            lens: lens.clone(),
+            source_size,
+            source_uv,
+            grid,
+            corrected: Arc::clone(&corrected),
+        };
+        ctx.data_mut(|data| {
+            let meshes = &mut data.get_temp_mut_or_default::<CorrectedMeshes>(id).0;
+            meshes.insert(0, mesh);
+            meshes.truncate(KEPT_CORRECTED_MESHES);
+        });
+        corrected
+    }
 }
 
 pub(super) fn source_uv_corners(source_uv: [f32; 4]) -> [[f32; 2]; 4] {
