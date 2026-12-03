@@ -1,4 +1,6 @@
-use super::artifact::{ensure_artifact, verify_artifact, DownloadOptions, ModelArtifact};
+use super::artifact::{
+    artifact_is_present, ensure_artifact, verify_artifact, DownloadOptions, ModelArtifact,
+};
 use super::{ModelSource, ModelSpec};
 use anyhow::Result;
 use std::path::Path;
@@ -18,8 +20,19 @@ pub struct ModelDownloadProgress {
 }
 
 impl ModelSpec {
+    /// Whether `path` holds the model, by its SHA-256. Reads the whole file,
+    /// so the UI thread asks [`Self::is_present`] instead.
     pub(crate) fn is_installed(&self, path: &Path) -> bool {
         verify_artifact(path, self.artifact).is_ok()
+    }
+
+    /// Whether `path` holds a file of the model's size that no hash in this
+    /// process found invalid: whether a job may run without downloading it.
+    /// Reads only metadata, so the UI thread can ask; the job hashes the file
+    /// before loading it ([`Self::ensure_installed`]) and reports a mismatch,
+    /// after which this is false.
+    pub(crate) fn is_present(&self, path: &Path) -> bool {
+        artifact_is_present(path, self.artifact)
     }
 
     /// Downloads the model to `path` unless a verified copy is there. A model

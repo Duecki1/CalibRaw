@@ -12,8 +12,9 @@ use std::path::Path;
 pub const MODEL: ModelInfo = AiModel::SkySeg.spec().info();
 const INPUT_EDGE: u32 = MODEL.input.edge();
 
-pub fn skyseg_model_is_verified(path: &Path) -> bool {
-    AiModel::SkySeg.spec().is_installed(path)
+/// Whether the model is on disk, without hashing it (`ModelSpec::is_present`).
+pub fn skyseg_model_is_present(path: &Path) -> bool {
+    AiModel::SkySeg.spec().is_present(path)
 }
 
 pub(super) fn sky_mask(

@@ -133,7 +133,7 @@ pub fn spawn_rawnind_denoise(
             total: 0,
         });
         anyhow::ensure!(
-            downloads.model || models_are_verified(&model_dir),
+            downloads.model || models_are_present(&model_dir),
             "RawNIND models are not installed; enable AI denoise again to authorize the download"
         );
         ensure_models(&model_dir, downloads.model, job)?;

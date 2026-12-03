@@ -2,15 +2,25 @@ use anyhow::{Context, Result};
 use calibraw_core::file_ops::{replace_file, sync_file, sync_parent_directory};
 use ring::digest::{Context as Sha256Context, SHA256};
 use std::{
+    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex, PoisonError,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const IO_BUFFER_BYTES: usize = 256 * 1024;
 static NEXT_PARTIAL_ARTIFACT_ID: AtomicU64 = AtomicU64::new(0);
+
+/// Files whose SHA-256 did not match their artifact's when this process last
+/// hashed them, with their modification time then (`None` where the platform
+/// reports none). [`artifact_is_present`] counts such a file as missing until
+/// it changes or hashes correctly, so a corrupt model is downloaded again.
+static HASH_MISMATCHES: Mutex<BTreeMap<PathBuf, Option<SystemTime>>> = Mutex::new(BTreeMap::new());
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ModelArtifact {
@@ -117,13 +127,43 @@ pub(crate) fn verify_artifact(path: &Path, artifact: ModelArtifact) -> Result<()
         artifact.bytes
     );
     let actual = sha256_file_hex(path)?;
+    let matches = actual == artifact.sha256;
+    // Entries are inserted and removed whole, so a panic elsewhere leaves the
+    // map usable.
+    let mut mismatches = HASH_MISMATCHES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if matches {
+        mismatches.remove(path);
+    } else {
+        mismatches.insert(path.to_owned(), metadata.modified().ok());
+    }
+    drop(mismatches);
     anyhow::ensure!(
-        actual == artifact.sha256,
+        matches,
         "{} SHA-256 mismatch (expected {})",
         artifact.name,
         artifact.sha256
     );
     Ok(())
+}
+
+/// Whether `path` is a file of `artifact`'s size that this process has not
+/// found to hash wrongly. It reads only metadata, unlike [`verify_artifact`],
+/// which reads the whole file: hundreds of megabytes, seconds on a phone.
+pub(crate) fn artifact_is_present(path: &Path, artifact: ModelArtifact) -> bool {
+    let Ok(metadata) = fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() || metadata.len() != artifact.bytes {
+        return false;
+    }
+    let modified = metadata.modified().ok();
+    HASH_MISMATCHES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(path)
+        .is_none_or(|hashed| *hashed != modified)
 }
 
 pub(crate) fn sha256_file_hex(path: &Path) -> Result<String> {

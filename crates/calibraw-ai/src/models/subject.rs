@@ -108,12 +108,13 @@ impl SubjectMaskQuality {
     }
 }
 
-pub fn birefnet_model_is_verified(
+/// Whether the model is on disk, without hashing it (`ModelSpec::is_present`).
+pub fn birefnet_model_is_present(
     quality: SubjectMaskQuality,
     precision: SubjectModelPrecision,
     path: &Path,
 ) -> bool {
-    quality.ai_model(precision).spec().is_installed(path)
+    quality.ai_model(precision).spec().is_present(path)
 }
 
 /// Runs BiRefNet over the full frame, then once more over the subject's

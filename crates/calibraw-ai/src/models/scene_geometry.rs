@@ -87,8 +87,10 @@ pub struct SceneGeometryModel {
 }
 
 impl SceneGeometryModel {
-    pub fn is_verified(&self) -> bool {
-        self.quality.ai_model().spec().is_installed(&self.path)
+    /// Whether the model is on disk, without hashing it
+    /// (`ModelSpec::is_present`).
+    pub fn is_present(&self) -> bool {
+        self.quality.ai_model().spec().is_present(&self.path)
     }
 }
 

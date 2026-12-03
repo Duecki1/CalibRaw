@@ -94,8 +94,9 @@ pub struct RemoveProgress {
 /// Events of Remove and retouch jobs; retouch reports no progress.
 pub type RemoveEvent = AiJobEvent<RemoveStroke, RemoveProgress>;
 
-pub fn big_lama_model_is_verified(path: &Path) -> bool {
-    AiModel::BigLama.spec().is_installed(path)
+/// Whether the model is on disk, without hashing it (`ModelSpec::is_present`).
+pub fn big_lama_model_is_present(path: &Path) -> bool {
+    AiModel::BigLama.spec().is_present(path)
 }
 
 pub fn spawn_remove(request: RemoveRequest) -> mpsc::Receiver<RemoveEvent> {

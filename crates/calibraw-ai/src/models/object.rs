@@ -46,9 +46,10 @@ const OBJECT_JOB: JobKind = JobKind {
     cancelled: "background task cancelled",
 };
 
-pub fn object_models_are_verified(encoder: &Path, decoder: &Path) -> bool {
-    AiModel::SamEncoder.spec().is_installed(encoder)
-        && AiModel::SamDecoder.spec().is_installed(decoder)
+/// Whether both models are on disk, without hashing them
+/// (`ModelSpec::is_present`).
+pub fn object_models_are_present(encoder: &Path, decoder: &Path) -> bool {
+    AiModel::SamEncoder.spec().is_present(encoder) && AiModel::SamDecoder.spec().is_present(decoder)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -88,22 +88,22 @@ impl CalibRawApp {
         }
     }
 
-    pub(super) fn generated_model_is_verified(
+    pub(super) fn generated_model_is_present(
         &self,
         model: AiMaskModel,
         subject_precision: SubjectModelPrecision,
         path: &std::path::Path,
     ) -> bool {
         match model {
-            AiMaskModel::Subject => calibraw_ai::models::subject::birefnet_model_is_verified(
+            AiMaskModel::Subject => calibraw_ai::models::subject::birefnet_model_is_present(
                 self.ai.subject_mask_quality,
                 subject_precision,
                 path,
             ),
-            AiMaskModel::Sky => calibraw_ai::models::sky::skyseg_model_is_verified(path),
+            AiMaskModel::Sky => calibraw_ai::models::sky::skyseg_model_is_present(path),
             AiMaskModel::Depth => {
-                calibraw_ai::models::depth::depth_model_is_verified(path)
-                    && self.scene_geometry_model().is_verified()
+                calibraw_ai::models::depth::depth_model_is_present(path)
+                    && self.scene_geometry_model().is_present()
             }
         }
     }

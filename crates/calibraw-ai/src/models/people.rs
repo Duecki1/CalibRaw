@@ -223,15 +223,16 @@ impl PeopleModels {
         }
     }
 
-    /// Whether every model is installed.
-    pub fn are_verified(&self) -> bool {
-        AiModel::PersonDetector.spec().is_installed(self.detector())
+    /// Whether every model is on disk, without hashing them
+    /// (`ModelSpec::is_present`).
+    pub fn are_present(&self) -> bool {
+        AiModel::PersonDetector.spec().is_present(self.detector())
             && self
                 .body_parts()
-                .is_none_or(|path| AiModel::BodyParts.spec().is_installed(path))
+                .is_none_or(|path| AiModel::BodyParts.spec().is_present(path))
             && self
                 .foreground()
-                .is_none_or(|model| model.ai_model().spec().is_installed(&model.path))
+                .is_none_or(|model| model.ai_model().spec().is_present(&model.path))
     }
 }
 

@@ -101,12 +101,15 @@ impl CalibRawApp {
             .is_some_and(|consent| is_content_feature(consent.feature))
     }
 
+    /// Whether `feature`'s models are missing from disk. Asked on the UI
+    /// thread, so it reads file metadata only; the job hashes each model
+    /// before loading it.
     pub(in crate::app) fn model_download_needed(&self, feature: AiFeature) -> bool {
         match feature {
             AiFeature::Subject | AiFeature::Sky | AiFeature::SceneDepth => {
                 let model = generated_model(feature).expect("generated feature has a model");
                 let precision = self.subject_model_precision();
-                !self.generated_model_is_verified(
+                !self.generated_model_is_present(
                     model,
                     precision,
                     &self.generated_model_path(model, precision),
@@ -114,14 +117,14 @@ impl CalibRawApp {
             }
             AiFeature::Object => {
                 let (encoder, decoder) = self.sam21_model_paths();
-                !calibraw_ai::models::object::object_models_are_verified(&encoder, &decoder)
+                !calibraw_ai::models::object::object_models_are_present(&encoder, &decoder)
             }
-            AiFeature::People => !self.people_models().are_verified(),
-            AiFeature::Remove => !calibraw_ai::models::remove::big_lama_model_is_verified(
-                &self.big_lama_model_path(),
-            ),
+            AiFeature::People => !self.people_models().are_present(),
+            AiFeature::Remove => {
+                !calibraw_ai::models::remove::big_lama_model_is_present(&self.big_lama_model_path())
+            }
             AiFeature::Denoise => {
-                !calibraw_ai::models::denoise::models_are_verified(&self.rawnind_model_dir())
+                !calibraw_ai::models::denoise::models_are_present(&self.rawnind_model_dir())
             }
         }
     }

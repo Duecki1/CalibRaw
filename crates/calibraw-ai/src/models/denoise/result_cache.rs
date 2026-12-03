@@ -294,8 +294,10 @@ fn update_digest_cancelable(
     Ok(())
 }
 
-pub fn models_are_verified(model_dir: &Path) -> bool {
+/// Whether both models are on disk, without hashing them
+/// (`ModelSpec::is_present`).
+pub fn models_are_present(model_dir: &Path) -> bool {
     [AiModel::RawNindBayer, AiModel::RawNindLinear]
         .into_iter()
-        .all(|model| model.spec().is_installed(&model_path(model_dir, model)))
+        .all(|model| model.spec().is_present(&model_path(model_dir, model)))
 }

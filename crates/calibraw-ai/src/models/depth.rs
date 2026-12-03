@@ -53,8 +53,9 @@ const HUBER_K: f64 = 1.345;
 /// Half the diagonal of the 35 mm frame, mm.
 const FULL_FRAME_HALF_DIAGONAL: f32 = 21.633;
 
-pub fn depth_model_is_verified(path: &Path) -> bool {
-    AiModel::Depth.spec().is_installed(path)
+/// Whether the model is on disk, without hashing it (`ModelSpec::is_present`).
+pub fn depth_model_is_present(path: &Path) -> bool {
+    AiModel::Depth.spec().is_present(path)
 }
 
 fn session_options() -> SessionOptions {
