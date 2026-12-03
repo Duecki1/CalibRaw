@@ -465,13 +465,14 @@ impl Preview {
         if !app.masks.coverage.has(key) {
             // A shape being dragged or painted follows the pointer every
             // frame; its region is small while the pointer is down
-            // (`mask_overlay_raster_region`). Radial, linear and fullscreen
-            // coverage is closed-form and quick at any size. Everything else
-            // samples images or rasterizes shapes, which at the canvas's
-            // resolution takes a phone hundreds of milliseconds, so it is
-            // drawn on a worker and the frame does not wait for it.
+            // (`mask_overlay_raster_region`). Any other draw covers the
+            // canvas at its physical resolution, which takes a phone tens to
+            // hundreds of milliseconds even for closed-form radial and linear
+            // coverage, and the region changes every frame while the photo
+            // moves (the tool sheet opening or closing), so it is drawn on a
+            // worker and the frame does not wait for it.
             let live = app.masks.interaction_dirty_layer.is_some() && primary_down;
-            if live || corrected_space {
+            if live {
                 let image = draw_coverage(&app.masks.stack, key, lens_geometry.as_deref());
                 app.masks.coverage.set(ctx, key, image);
             } else {
