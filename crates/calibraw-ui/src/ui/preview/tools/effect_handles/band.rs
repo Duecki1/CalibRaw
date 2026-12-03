@@ -228,10 +228,12 @@ pub(super) fn show(
     let mut active_part = None;
     for part in Part::ALL {
         let screen = layout.edge(&original, frames, part);
-        if part != Part::Center && !reachable.contains(screen) {
+        let id = handle_id(ui, handle.target, 0, part.id_part());
+        // An edge out of reach is not offered, but one being dragged follows
+        // the pointer past the view until release.
+        if part != Part::Center && !reachable.contains(screen) && !ui.ctx().is_being_dragged(id) {
             continue;
         }
-        let id = handle_id(ui, handle.target, 0, part.id_part());
         let response = grab(ui, id, screen, part.name(), part.value(&original));
         if let Some(edit) = edit_for(ui, &response, id, part, screen, &layout, frames, &settings) {
             apply(&mut settings, edit);

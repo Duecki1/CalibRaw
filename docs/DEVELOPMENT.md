@@ -380,6 +380,12 @@ canvases, mask cards, and colour controls in their existing components.
 - Every instruction over the photo is the preview's status chip
   (`PreviewLayout::paint_status_chip`; a panel control asks for one with
   `preview::request_status_chip`), centred at the top of the visible photo.
+- A drag that starts on the photo (a mask shape, a crop or effect handle, a
+  guide, the area picker, the carousel stencil) follows the pointer until
+  release, over the panels, the sheet and the controls on the photo too.
+  egui keeps a drag with the widget that took the press, so a preview tool
+  tests bounds and photo controls only where the press lands, never while it
+  drags. Brush strokes pause off the visible photo and resume on return.
 - Open menus with `moduwu_design::context_menu` or `dropdown_menu`:
   popups on desktop, bottom sheets on touch layouts, where a
   context menu opens on a long press. Pickers (`moduwu_design::Picker::show_menu`)

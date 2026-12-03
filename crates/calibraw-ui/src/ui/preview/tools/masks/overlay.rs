@@ -62,10 +62,13 @@ impl Preview {
                     .request_repaint_after(std::time::Duration::from_millis(25));
             }
         }
+        // A dragged shape follows the pointer off the photo, and its overlay
+        // stays with it.
         let pointer_editing = ui.input(|input| input.pointer.primary_down())
-            && ui.ctx().pointer_interact_pos().is_some_and(|position| {
-                visible_rect.contains(position) && !photo_control_contains(ui.ctx(), position)
-            });
+            && (app.masks.drag.is_some()
+                || ui.ctx().pointer_interact_pos().is_some_and(|position| {
+                    visible_rect.contains(position) && !photo_control_contains(ui.ctx(), position)
+                }));
         if pointer_editing {
             let editing_live_mask = selected_component.is_some_and(|index| {
                 app.masks.stack.masks[mask_index]

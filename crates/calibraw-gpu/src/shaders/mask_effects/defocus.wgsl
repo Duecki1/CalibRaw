@@ -876,13 +876,13 @@ fn gather_defocus(
     let start = defocus_bin_start(bin) / texel;
     let reach = i32(ceil(DEFOCUS_BIN_REACH * start + 1.0));
 
-    // Skip groups with no source within reach (local bins only, whose output
-    // is their sources' grid).
+    if local_index == 0u {
+        atomicStore(&defocus_group_occupied, 0u);
+    }
+    workgroupBarrier();
+    let index = defocus_slot(slot_layer);
+    let params = mask_effect_params(index);
     if local {
-        if local_index == 0u {
-            atomicStore(&defocus_group_occupied, 0u);
-        }
-        workgroupBarrier();
         let span = reach / DEFOCUS_BIN_BLOCK + 1;
         let side = 2 * span + 1;
         let own = vec2<i32>(group.xy);
@@ -895,26 +895,31 @@ fn gather_defocus(
                 }
             }
         }
-        workgroupBarrier();
-        if atomicLoad(&defocus_group_occupied) == 0u {
-            if inside {
-                let out_layer = gid.z * DEFOCUS_SLAB_LAYERS + DEFOCUS_BIN_SLAB_LAYERS * source_bin;
-                for (var k = 0u; k < DEFOCUS_BIN_SLAB_LAYERS; k = k + 1u) {
-                    textureStore(defocus_slabs_out, vec2<i32>(gid.xy), out_layer + k, vec4<f32>(0.0));
-                }
+    } else if defocus_octave(defocus_largest_radius(params)) + 2.0 * DEFOCUS_BIN_SOFTNESS >= f32(bin) {
+        // Map sources store summed front and back coverage in alpha. With no
+        // source anywhere in reach, both scattered slabs are exactly zero.
+        // Include one extra source texel on all sides: bilinear sampling can
+        // read this group's fill next to a front slab in a neighbouring group.
+        let first = vec2<i32>(group.xy * 8u);
+        let last = first + vec2<i32>(7);
+        let limit = vec2<i32>(textureDimensions(defocus_sources_tex, mip)) - vec2<i32>(1);
+        let pad = vec2<i32>(reach + 1);
+        let lo = clamp(first / i32(fineness) - pad, vec2<i32>(0), limit);
+        let hi = clamp(last / i32(fineness) + pad, vec2<i32>(0), limit);
+        let span = hi - lo + vec2<i32>(1);
+        let layer = (slot_layer * DEFOCUS_LOCAL_BINS + source_bin) * DEFOCUS_SOURCE_LAYERS;
+        for (var k = i32(local_index); k < span.x * span.y; k = k + 64) {
+            let at = lo + vec2<i32>(k % span.x, k / span.x);
+            if textureLoad(defocus_sources_tex, at, layer, mip).w > 0.0 ||
+                textureLoad(defocus_sources_tex, at, layer + 1u, mip).w > 0.0 {
+                atomicOr(&defocus_group_occupied, 1u);
+                break;
             }
-            return;
         }
     }
+    workgroupBarrier();
     if !inside { return; }
-
-    let index = defocus_slot(gid.z);
-    let params = mask_effect_params(index);
-    // A whole-image bin beyond the largest possible disc has zero scatter
-    // everywhere. Its fill is read only where the front slab has coverage.
-    // Clear old slabs after a radius edit; leave a full extra fade width at
-    // the boundary to allow for rounding in the depth-derived radius.
-    if !local && defocus_octave(defocus_largest_radius(params)) + 2.0 * DEFOCUS_BIN_SOFTNESS < f32(bin) {
+    if atomicLoad(&defocus_group_occupied) == 0u {
         let out_layer = gid.z * DEFOCUS_SLAB_LAYERS + DEFOCUS_BIN_SLAB_LAYERS * source_bin;
         for (var k = 0u; k < DEFOCUS_BIN_SLAB_LAYERS; k = k + 1u) {
             textureStore(defocus_slabs_out, vec2<i32>(gid.xy), out_layer + k, vec4<f32>(0.0));

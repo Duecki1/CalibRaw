@@ -113,8 +113,13 @@ impl Preview {
         } else {
             layout.visible_rect
         };
+        // A shape is grabbed only within the bounds and off the controls over
+        // the photo; once grabbed it follows the pointer anywhere, over the
+        // tool panels too, until release. Brush strokes stay on the photo.
         let pointer = response.interact_pointer_pos().filter(|position| {
-            pointer_bounds.contains(*position) && !photo_control_contains(ui.ctx(), *position)
+            input.drag.is_some()
+                || (pointer_bounds.contains(*position)
+                    && !photo_control_contains(ui.ctx(), *position))
         });
         let (primary_is_down, primary_released) = ui.input(|input| {
             (

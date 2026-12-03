@@ -2,7 +2,7 @@
 
 ## Device and method
 
-Measured on 2026-12-02 over ADB on a Lenovo TB330FU, Android 15, Mali-G52 MC2, 3814 MiB RAM. The release-optimized profiling APK embedded revision `c00eeeb7`. The rendering shaders and interactive-preview threshold were still the same in `4cd29707`. The profiling app used a separate library with a copy of the benchmark RAW `DSC03335.ARW`. The High fitted preview was 474 × 710. GPU stage timestamps were enabled.
+The initial measurements used ADB on 2026-12-02 with a Lenovo TB330FU running Android 15, a Mali-G52 MC2 GPU and 3814 MiB RAM. The release-optimized profiling APK embedded revision `c00eeeb7`. The profiling app used a separate library with a copy of the benchmark RAW `DSC03335.ARW`. The High fitted preview was 474 × 710. GPU stage timestamps were enabled.
 
 Four two-second swipes moved each adjustment back and forth. Preview updates below count completed GPU batches from the app's drag diagnostics. The GPU column measures the Output stage, excluding input handling and presentation. Lens Blur overwhelmed input processing and only two drags were logged. Bloom, Lens Blur and Relight used the repository's global-effect parity settings. The initial Lens Blur and Relight cases used the fixtures' 144 × 96 depth maps.
 
@@ -38,14 +38,43 @@ The shorter Distill input changed normalized disparity by 0.009 on average on th
 
 Raw timings, SurfaceFlinger histograms and comparison sidecars are in the local baseline folder `2026-12-02-m11-investigation`.
 
-## Changes under verification
+## Implemented changes
 
 - The shared drag preview now accepts a 320-pixel reduced long edge on constrained-memory devices. A 710-pixel fitted proxy can supply a 355-pixel drag image. The latency gate and user setting still choose when to display it.
 - Depth releases the disparity model's input buffers before loading MoGe and encodes the borrowed ONNX output directly into the stored 16-bit disparity. The worker checks cancellation between models and again before camera fitting. A cancellation during Distill can save the entire second model run. An inference already in progress finishes its current model.
 - Lens Blur gathered all three whole-image blur bins whenever any of them was active. At Blur amount 60 on a 3:2 photo the largest possible disc radius is 0.036 short edges. Bin 5 starts at 0.0625, so it has no contributing source anywhere. Its gather now clears its slabs directly, also removing stale values after a slider change. The cutoff leaves an extra fade width of margin. Reachable bins keep their original tap order, aperture and border handling.
 
-## Device retest
+## Matched device retest, 2026-12-02 to 2026-12-03
 
-The patched profiling build uses revision `626e3c50` plus the changes above. Its editor fits the same photo at 498 × 747. The device built a 249 × 373 interactive graph (18.7 MiB) and used it on all four exposure drags. They completed 36–45 preview batches per second. A control build from the same revision is being measured at the same viewport.
+Both profiling APKs use revision `626e3c50`. The control used the committed source. The first patched APK included the reduced-preview change. Inspection of its packaged native library showed it still contained the control Lens Blur shader. The drag measurements below therefore isolate the preview change. Both fitted the same photo at 498 × 747. With the patch the M11 built a 249 × 373 interactive graph (18.7 MiB before effect-specific allocations). Each release of the slider returned to the fitted graph.
 
-The four Bloom drags completed 27–29 preview batches/s, and the four Relight drags completed 22–24. The steady reduced GPU Output medians were 19.0 ms and 28.1 ms respectively. The four Lens Blur export cases (depth, even, glow and plain) matched their existing desktop PNGs byte for byte. Low and Medium depth AI parity matched the stored disparity, sky and both normal channels byte for byte, with zero reported relative camera error.
+| Gesture | Control updates/s | Patched updates/s | Control GPU Output | Patched drag GPU Output |
+| --- | ---: | ---: | ---: | ---: |
+| Exposure | 23.3 | 45.1 | 28.4 ms | 7.4 ms |
+| Shadows | 22.3 | 28.5 | 30.3 ms | 9.0 ms |
+| Exposure with Bloom | 12.5 | 28.4 | 64.2 ms | 19.0 ms |
+| Exposure with Relight | 7.9 | 23.4 | 106.8 ms | 28.1 ms |
+
+Updates/s is the median of four two-second swipes. GPU Output is the median logged stage duration for the active drag graph. The control log also includes fitted updates just after release. These are batch completions, so they exclude time spent waiting for display presentation.
+
+### Lens Blur
+
+The control completed zero batches during each of four swipes at 498 × 747 with the 144 × 96 depth fixture. Its fitted Draft Output took 2.76–2.77 s and Final took about 28.5 s. The reduced preview with the original shader reached 1.8 updates/s on its first logged drag. Android displayed an “Application Not Responding” dialog later in that sequence. One 414 ms reduced pass spent approximately 274 ms gathering the whole-image blur bins.
+
+The updated shader also checks each 8 × 8 output group's source region for front or back coverage before running its gather. The region includes the gather radius and an extra source texel on all sides for bilinear fill sampling. Empty groups clear all three slab layers. Groups with contributing pixels keep their original arithmetic.
+
+For a separate comparison, both builds used the reduced preview and the same photo's generated disparity, normals, sky and camera. Each ran one two-second exposure swipe with Lens Blur at 60. The packaged native libraries were checked against both shader sources.
+
+| Photo-derived depth | Original gather | Updated gather |
+| --- | ---: | ---: |
+| Reduced GPU Output, median of six batches | 372 ms | 339 ms |
+| Completed updates/s during the swipe | 2.0 | 2.2 |
+| Fitted Final GPU Output after release | 26.29 s | 17.51 s |
+
+The fitted Final GPU time fell by 33% in this comparison. The displayed photo interior (536 × 812 screenshot pixels) matched byte for byte before the swipe. The remaining 17.5 s Final and roughly two drag updates/s make Lens Blur the next priority. Moving fitted refinement off the input thread is worth investigating alongside the cost of the blur bins that still have sources.
+
+## Verification
+
+- All four desktop Lens Blur export cases (depth, even, glow and plain) matched their existing PNGs byte for byte. Render parity also passed with a 0.01 ms GPU chunk target.
+- Low and Medium depth AI parity matched the stored disparity, sky and both normal channels byte for byte, with zero reported relative camera error. A desktop run cancelled the public mask job after Distill opened its CPU session. The job returned “background task cancelled” and recorded only the Distill session. A fresh M11 run of the patched job on the 498 × 747 fitted source took 157.43 s and reached 1621 MiB sampled process RSS. Distill took 103.36 s and MoGe took 53.07 s.
+- Formatting, workspace Clippy, workspace tests, architecture, migrations, dependency policy, JNI contracts and UI lint passed. Two checks failed identically on the unmodified control. The platform-condition count in `gpu/resources.rs` was 9 against a baseline of 6. The optional X-Trans denoise parity case exceeded its golden tolerance on the RTX 4070 Ti. The other 12 optional AI parity cases passed.
