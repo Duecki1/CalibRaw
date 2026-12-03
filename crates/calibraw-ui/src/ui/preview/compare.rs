@@ -303,27 +303,27 @@ impl Preview {
         split: f32,
         other: &str,
     ) {
-        let photo = viewport.photo_rect();
-        let before = Self::split_side(viewport, axis, split).intersect(photo);
+        let area = label_area(ui, viewport);
+        let before = Self::split_side(viewport, axis, split).intersect(area);
         let after = match axis {
             CompareAxis::Columns => {
-                Rect::from_min_max(egui::pos2(before.right(), photo.top()), photo.max)
+                Rect::from_min_max(egui::pos2(before.right(), area.top()), area.max)
             }
             CompareAxis::Rows => {
-                Rect::from_min_max(egui::pos2(photo.left(), before.bottom()), photo.max)
+                Rect::from_min_max(egui::pos2(area.left(), before.bottom()), area.max)
             }
         };
         let (other_anchor, other_align, edit_anchor, edit_align) = match axis {
             CompareAxis::Columns => (
-                egui::pos2(before.right() - LABEL_MARGIN, photo.top() + LABEL_MARGIN),
+                egui::pos2(before.right() - LABEL_MARGIN, area.top() + LABEL_MARGIN),
                 egui::Align2::RIGHT_TOP,
-                egui::pos2(after.left() + LABEL_MARGIN, photo.top() + LABEL_MARGIN),
+                egui::pos2(after.left() + LABEL_MARGIN, area.top() + LABEL_MARGIN),
                 egui::Align2::LEFT_TOP,
             ),
             CompareAxis::Rows => (
-                egui::pos2(photo.right() - LABEL_MARGIN, before.bottom() - LABEL_MARGIN),
+                egui::pos2(area.right() - LABEL_MARGIN, before.bottom() - LABEL_MARGIN),
                 egui::Align2::RIGHT_BOTTOM,
-                egui::pos2(photo.right() - LABEL_MARGIN, after.top() + LABEL_MARGIN),
+                egui::pos2(area.right() - LABEL_MARGIN, after.top() + LABEL_MARGIN),
                 egui::Align2::RIGHT_TOP,
             ),
         };
@@ -333,15 +333,24 @@ impl Preview {
 
     /// A Side by side view's label, `text`, at the top right of its photo.
     pub(crate) fn paint_view_label(ui: &Ui, viewport: &PreviewViewport, text: &str) {
-        let photo = viewport.photo_rect();
+        let area = label_area(ui, viewport);
         paint_compare_label(
             ui,
-            photo,
-            photo.right_top() + egui::vec2(-LABEL_MARGIN, LABEL_MARGIN),
+            area,
+            area.right_top() + egui::vec2(-LABEL_MARGIN, LABEL_MARGIN),
             egui::Align2::RIGHT_TOP,
             text,
         );
     }
+}
+
+/// Where Compare's labels may sit: the photo in `viewport`, within the
+/// exposed canvas. Portrait places the photo under its see-through top bar
+/// as well, and Compare leaves it there, so the before and after keep one
+/// position; the labels stay below the bar.
+fn label_area(ui: &Ui, viewport: &PreviewViewport) -> Rect {
+    let photo = viewport.photo_rect();
+    exposed_canvas(ui.ctx()).map_or(photo, |exposed| photo.intersect(exposed))
 }
 
 /// A label over the photo: white text on a dark pill at `anchor`, aligned by

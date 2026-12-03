@@ -341,14 +341,15 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
 }
 
 /// Whether the photo is placed under the Portrait top bar as well. Only while
-/// nothing on it is touched or compared: a photo that fits that taller area
-/// cannot be panned, so whatever lies under the bar would be out of reach.
+/// nothing on it is touched: a photo that fits that taller area cannot be
+/// panned, so whatever lies under the bar would be out of reach. Compare
+/// keeps the placement, so the original shows where the edit did; its labels
+/// stay below the bar.
 fn photo_under_top_bar(context: &egui::Context, app: &CalibRawApp) -> bool {
     matches!(
         app.ui.sidebar_tab,
         SidebarTab::Adjustments | SidebarTab::Presets | SidebarTab::Info
-    ) && !app.compare.is_on()
-        && app.develop_ui.area_picker.is_none()
+    ) && app.develop_ui.area_picker.is_none()
         && !app.develop_ui.point_color.picker_active
         && app
             .effect_handles(ScreenLayout::Vertical, |effect| {
