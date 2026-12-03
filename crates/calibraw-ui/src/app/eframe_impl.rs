@@ -602,10 +602,17 @@ impl eframe::App for CalibRawApp {
     }
 }
 
+/// Covers panels and in-app windows while a foreground task runs. It sits in
+/// `Order::Middle`, below the task's progress dialog (a modal in
+/// `Order::Foreground`, which also blocks input to every layer beneath it):
+/// within one order egui stacks the most recently shown area on top, and a
+/// task started from a panel shows its dialog a frame before this blocker,
+/// so in the same order the blocker would cover the dialog and take every
+/// tap on its Cancel button.
 pub(super) fn show_android_foreground_task_blocker(ctx: &egui::Context) {
     let content_rect = ctx.content_rect();
     egui::Area::new(egui::Id::new("android-foreground-task-input-blocker"))
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Middle)
         .fixed_pos(content_rect.min)
         .movable(false)
         .interactable(true)
