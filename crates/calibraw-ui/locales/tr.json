@@ -2154,5 +2154,11 @@
   "Could not start the reference photo worker: {error}": "Referans fotoğraf işlemi başlatılamadı: {error}",
   "Compare side by side": "Yan yana karşılaştır",
   "Compare in a split view": "Bölünmüş görünümde karşılaştır",
-  "Compare top and bottom": "Üst ve alt karşılaştır"
+  "Compare top and bottom": "Üst ve alt karşılaştır",
+  "Each stroke copies from the best matching area nearby.": "Her darbe, yakındaki en iyi eşleşen alandan kopyalar.",
+  "Strokes copy from the source you place.": "Darbeler, yerleştirdiğiniz kaynaktan kopyalar.",
+  "Try the next source for the latest Clone or Heal stroke": "Son Klonla veya İyileştir darbesi için sonraki kaynağı dene",
+  "Try the next source for the latest Clone or Heal stroke ({shortcut})": "Son Klonla veya İyileştir darbesi için sonraki kaynağı dene ({shortcut})",
+  "Next source": "Sonraki kaynak",
+  "Source {number} of {count}": "Kaynak {number} / {count}"
 }

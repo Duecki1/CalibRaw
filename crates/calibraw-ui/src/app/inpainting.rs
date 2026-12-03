@@ -9,6 +9,7 @@ impl InpaintState {
         self.edits = Arc::new(RemoveEditState::default());
         self.source_point = None;
         self.aligned_offset = None;
+        self.latest_sources = None;
         self.hovered_stroke = None;
         self.selected_stroke = None;
         self.stroke_opacity_edit_pending = false;
@@ -24,12 +25,13 @@ impl InpaintState {
         self.last_brush_uv = None;
         self.pending_brush = None;
         self.pending_retouch = None;
-        self.receiver = None;
+        self.pending_source_switch = None;
+        self.job = None;
         self.processing_progress = None;
     }
 
     pub(crate) fn worker_active(&self) -> bool {
-        self.receiver.is_some()
+        self.job.is_some()
     }
 }
 
@@ -171,11 +173,12 @@ impl CalibRawApp {
         };
         self.inpaint.pending_brush = Some(brush);
         self.inpaint.pending_retouch = None;
+        self.inpaint.pending_source_switch = None;
         self.inpaint.processing_progress = Some(ForegroundProgress::indeterminate(tr(
             "Preparing local context…",
         )));
         self.inpaint.cancellation = Some(cancellation);
-        self.inpaint.receiver = Some(spawn_remove(request));
+        self.inpaint.job = Some(InpaintJob::Remove(spawn_remove(request)));
         self.egui_ctx
             .request_repaint_after(Duration::from_millis(30));
         true
@@ -192,11 +195,86 @@ impl CalibRawApp {
         }
     }
 
+    /// Starts a retouch job that adds a stroke, from `source`.
     pub(crate) fn start_retouch_worker(
         &mut self,
         frame: &eframe::Frame,
         brush: RemoveBrushStroke,
         retouch: RetouchStroke,
+        source: RetouchSource,
+    ) {
+        let existing = self.inpaint.edits.as_ref().clone();
+        self.spawn_retouch_job(frame, existing, brush, retouch, source, None);
+    }
+
+    /// The sources the latest stroke can switch to, while the current tool
+    /// is its tool.
+    fn latest_stroke_sources(&self) -> Option<&FoundSources> {
+        let strokes = &self.inpaint.edits.strokes;
+        let tool = strokes.last()?.retouch?.tool;
+        if self.inpaint.tool.retouch() != Some(tool) {
+            return None;
+        }
+        self.inpaint.latest_sources.as_ref()?.of_latest(strokes)
+    }
+
+    /// Whether the latest stroke can switch to another found source now.
+    pub(crate) fn next_retouch_source_available(&self) -> bool {
+        !self.inpaint_processing()
+            && self
+                .latest_stroke_sources()
+                .is_some_and(|found| found.advanced().is_some())
+    }
+
+    /// Makes the latest stroke again from the next source found for it, as
+    /// Lightroom's Heal tool samples another area.
+    pub(crate) fn switch_to_next_retouch_source(&mut self, frame: &eframe::Frame) {
+        if self.inpaint_processing() {
+            return;
+        }
+        let Some(next) = self
+            .latest_stroke_sources()
+            .and_then(FoundSources::advanced)
+        else {
+            return;
+        };
+        let Some((latest, earlier)) = self.inpaint.edits.strokes.split_last() else {
+            return;
+        };
+        let Some(retouch) = latest.retouch else {
+            return;
+        };
+        let retouch = RetouchStroke {
+            alignment: RetouchAlignment::None,
+            source: next.current(),
+            // The stroke keeps the opacity it was given since.
+            opacity: latest.opacity,
+            ..retouch
+        };
+        let brush = latest.brush.clone();
+        let existing = RemoveEditState {
+            strokes: earlier.to_vec(),
+        };
+        self.spawn_retouch_job(
+            frame,
+            existing,
+            brush,
+            retouch,
+            RetouchSource::Placed,
+            Some(next),
+        );
+    }
+
+    /// Starts a retouch job over the `existing` strokes. With a `switch`,
+    /// its stroke replaces the latest one, which `existing` leaves out.
+    fn spawn_retouch_job(
+        &mut self,
+        frame: &eframe::Frame,
+        existing: RemoveEditState,
+        brush: RemoveBrushStroke,
+        retouch: RetouchStroke,
+        source: RetouchSource,
+        switch: Option<FoundSources>,
     ) {
         if self.inpaint_processing() || brush.points.is_empty() {
             return;
@@ -220,26 +298,28 @@ impl CalibRawApp {
             geometry: self.develop.geometry.sanitized(),
             exposure: self.develop.exposure,
             masks: self.masks.stack.clone(),
-            existing: self.inpaint.edits.as_ref().clone(),
+            existing,
             brush: brush.clone(),
             retouch,
+            source,
             program_prewarm: self.export.gpu_prewarm.clone(),
             cancellation: Arc::clone(&cancellation),
         };
         self.inpaint.pending_brush = Some(brush);
         self.inpaint.pending_retouch = Some(retouch);
+        self.inpaint.pending_source_switch = switch;
         self.inpaint.processing_progress = Some(ForegroundProgress::indeterminate(tr_fmt(
             "Applying {tool} locally…",
             &[("tool", &tr(retouch.tool.label()))],
         )));
         self.inpaint.cancellation = Some(cancellation);
-        self.inpaint.receiver = Some(spawn_retouch(request));
+        self.inpaint.job = Some(InpaintJob::Retouch(spawn_retouch(request)));
         self.egui_ctx
             .request_repaint_after(Duration::from_millis(16));
     }
 
     pub(crate) fn show_remove_progress_dialog(&mut self, ctx: &egui::Context) {
-        if self.inpaint.receiver.is_none() || self.inpaint.pending_retouch.is_some() {
+        if !matches!(self.inpaint.job, Some(InpaintJob::Remove(_))) {
             return;
         }
         let Some(progress) = self.inpaint.processing_progress.as_ref() else {
@@ -257,34 +337,48 @@ impl CalibRawApp {
     }
 
     pub(crate) fn advance_remove_worker(&mut self, _frame: &eframe::Frame) {
-        let Some(receiver) = self.inpaint.receiver.as_ref() else {
+        let Some(job) = self.inpaint.job.as_ref() else {
             return;
         };
         let mut updated = false;
         let mut progress = None;
-        let finished = poll_ai_job(
-            self.platform.as_ref(),
-            receiver,
-            || tr("The Remove worker stopped unexpectedly.").to_owned(),
-            |update| {
-                updated = true;
-                progress = Some(match update {
-                    AiJobUpdate::Download(download) => model_download_progress(download),
-                    // A stroke is filled in one or more passes; show which.
-                    AiJobUpdate::Progress(RemoveProgress { completed, total }) if total > 1 => {
-                        ForegroundProgress::units(
-                            completed as u64,
-                            total as u64,
-                            Some(tr("areas").to_owned()),
-                            tr("Applying Big-LaMa"),
-                        )
-                    }
-                    AiJobUpdate::Progress(RemoveProgress { .. }) => {
-                        ForegroundProgress::indeterminate(tr("Applying Big-LaMa…"))
-                    }
-                });
-            },
-        );
+        let finished = match job {
+            InpaintJob::Remove(receiver) => poll_ai_job(
+                self.platform.as_ref(),
+                receiver,
+                || tr("The Remove worker stopped unexpectedly.").to_owned(),
+                |update| {
+                    updated = true;
+                    progress = Some(match update {
+                        AiJobUpdate::Download(download) => model_download_progress(download),
+                        // A stroke is filled in one or more passes; show which.
+                        AiJobUpdate::Progress(RemoveProgress { completed, total }) if total > 1 => {
+                            ForegroundProgress::units(
+                                completed as u64,
+                                total as u64,
+                                Some(tr("areas").to_owned()),
+                                tr("Applying Big-LaMa"),
+                            )
+                        }
+                        AiJobUpdate::Progress(RemoveProgress { .. }) => {
+                            ForegroundProgress::indeterminate(tr("Applying Big-LaMa…"))
+                        }
+                    });
+                },
+            )
+            .map(|result| {
+                result.map(|stroke| RetouchOutcome {
+                    stroke,
+                    found_sources: Vec::new(),
+                })
+            }),
+            InpaintJob::Retouch(receiver) => poll_ai_job(
+                self.platform.as_ref(),
+                receiver,
+                || tr("The Remove worker stopped unexpectedly.").to_owned(),
+                |_| updated = true,
+            ),
+        };
         if let Some(progress) = progress {
             self.inpaint.processing_progress = Some(progress);
         }
@@ -294,22 +388,49 @@ impl CalibRawApp {
             return;
         }
         if let Some(result) = finished {
-            self.inpaint.receiver = None;
+            self.inpaint.job = None;
             self.inpaint.cancellation = None;
             let pending_brush = self.inpaint.pending_brush.take();
             let pending_retouch = self.inpaint.pending_retouch.take();
+            let source_switch = self.inpaint.pending_source_switch.take();
             self.inpaint.processing_progress = None;
             match result {
-                Ok(stroke) => {
+                Ok(RetouchOutcome {
+                    stroke,
+                    found_sources,
+                }) => {
                     let applied_tool = stroke
                         .retouch
                         .map(|retouch| tr(retouch.tool.label()))
                         .unwrap_or(tr("Remove"));
-                    Arc::make_mut(&mut self.inpaint.edits).strokes.push(stroke);
+                    let notice = match &source_switch {
+                        Some(found) => {
+                            let (number, count) = found.position();
+                            tr_fmt(
+                                "Source {number} of {count}",
+                                &[("number", &number), ("count", &count)],
+                            )
+                        }
+                        None => tr_fmt("{tool} applied.", &[("tool", &applied_tool)]),
+                    };
+                    let strokes = &mut Arc::make_mut(&mut self.inpaint.edits).strokes;
+                    let found = match source_switch {
+                        // Nothing changes the strokes while a job runs: undo,
+                        // restores and deletions cancel it first.
+                        Some(found) => {
+                            strokes.pop();
+                            Some(found)
+                        }
+                        None => FoundSources::found(found_sources),
+                    };
+                    strokes.push(stroke);
+                    self.inpaint.latest_sources = found
+                        .zip(strokes.last())
+                        .and_then(|(found, stroke)| LatestStrokeSources::new(stroke, found));
                     self.inpaint.selected_stroke = None;
                     self.inpaint.hovered_stroke = None;
                     self.note_remove_edit_changed();
-                    self.ui.notice = Some(tr_fmt("{tool} applied.", &[("tool", &applied_tool)]));
+                    self.ui.notice = Some(notice);
                 }
                 Err(error) => {
                     if error.contains("consent to its download again") {
@@ -363,7 +484,7 @@ mod tests {
             });
             let restored = Arc::new(RemoveEditState::default());
             app.inpaint.edits = Arc::clone(&edits);
-            app.inpaint.receiver = Some(receiver);
+            app.inpaint.job = Some(InpaintJob::Remove(receiver));
             app.inpaint.cancellation = Some(Arc::clone(&cancellation));
             app.inpaint.pending_brush = Some(RemoveBrushStroke::default());
             app.inpaint.active_points.push(RemoveBrushPoint::default());

@@ -29,7 +29,8 @@ use calibraw_ai::models::object::{
 };
 use calibraw_ai::models::people::{PeopleAnalysis, PeopleMaskEvent};
 use calibraw_ai::models::remove::{
-    spawn_remove, spawn_retouch, RemoveEvent, RemoveRequest, RetouchRequest,
+    spawn_remove, spawn_retouch, RemoveEvent, RemoveRequest, RetouchEvent, RetouchOutcome,
+    RetouchRequest, RetouchSource,
 };
 use eframe::{egui, wgpu};
 use moduwu_design::ScreenLayout;

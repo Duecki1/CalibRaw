@@ -83,6 +83,7 @@ pub(crate) enum ShortcutAction {
     CompareSideBySide,
     CompareSplit,
     CompareTopBottom,
+    NextRetouchSource,
     ZoomIn,
     ZoomOut,
     ZoomFit,
@@ -110,7 +111,7 @@ pub(crate) enum ShortcutAction {
 
 impl ShortcutAction {
     /// Every action, in the order the settings list them.
-    pub(crate) const ALL: [Self; 34] = [
+    pub(crate) const ALL: [Self; 35] = [
         Self::Undo,
         Self::Redo,
         Self::SaveEdits,
@@ -122,6 +123,7 @@ impl ShortcutAction {
         Self::CompareSideBySide,
         Self::CompareSplit,
         Self::CompareTopBottom,
+        Self::NextRetouchSource,
         Self::ZoomIn,
         Self::ZoomOut,
         Self::ZoomFit,
@@ -176,6 +178,9 @@ impl ShortcutAction {
             Self::CompareSideBySide => tr("Compare side by side"),
             Self::CompareSplit => tr("Compare in a split view"),
             Self::CompareTopBottom => tr("Compare top and bottom"),
+            Self::NextRetouchSource => {
+                tr("Try the next source for the latest Clone or Heal stroke")
+            }
             Self::ZoomIn => tr("Zoom in"),
             Self::ZoomOut => tr("Zoom out"),
             Self::ZoomFit => tr("Fit photo to view"),
@@ -214,7 +219,8 @@ impl ShortcutAction {
             | Self::Compare
             | Self::CompareSideBySide
             | Self::CompareSplit
-            | Self::CompareTopBottom => ShortcutGroup::General,
+            | Self::CompareTopBottom
+            | Self::NextRetouchSource => ShortcutGroup::General,
             Self::ZoomIn | Self::ZoomOut | Self::ZoomFit | Self::ZoomNative => ShortcutGroup::Zoom,
             Self::SearchFilenames
             | Self::SelectAll
@@ -323,6 +329,8 @@ impl ShortcutAction {
                     ]
                 }
             }
+            // Lightroom's key for sampling another Heal source.
+            Self::NextRetouchSource => &const { [KeyBinding::plain(Key::Slash)] },
             Self::ZoomOut => &const { [KeyBinding::command(Key::Minus)] },
             Self::ZoomFit => &const { [KeyBinding::command(Key::Num0)] },
             Self::ZoomNative => &const { [KeyBinding::command(Key::Num1)] },
@@ -376,6 +384,7 @@ impl ShortcutAction {
             Self::CompareSideBySide => "compare_side_by_side",
             Self::CompareSplit => "compare_split",
             Self::CompareTopBottom => "compare_top_bottom",
+            Self::NextRetouchSource => "next_retouch_source",
             Self::ZoomIn => "zoom_in",
             Self::ZoomOut => "zoom_out",
             Self::ZoomFit => "zoom_fit",

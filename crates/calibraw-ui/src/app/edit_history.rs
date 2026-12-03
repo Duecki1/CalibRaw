@@ -669,7 +669,7 @@ impl CalibRawApp {
             if self.ai_consent_is_for(calibraw_ai::AiFeature::Remove) {
                 self.ai.consent = None;
             }
-            self.inpaint.receiver = None;
+            self.inpaint.job = None;
             self.inpaint.processing_progress = None;
         }
         snapshot.lens.apply_to(&mut self.develop.lens_correction);

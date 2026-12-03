@@ -2154,5 +2154,11 @@
   "Could not start the reference photo worker: {error}": "रेफ़रेंस फ़ोटो की प्रक्रिया शुरू नहीं हो सकी: {error}",
   "Compare side by side": "साथ-साथ तुलना करें",
   "Compare in a split view": "विभाजित दृश्य में तुलना करें",
-  "Compare top and bottom": "ऊपर और नीचे तुलना करें"
+  "Compare top and bottom": "ऊपर और नीचे तुलना करें",
+  "Each stroke copies from the best matching area nearby.": "हर स्ट्रोक पास के सबसे मिलते-जुलते क्षेत्र से कॉपी करता है।",
+  "Strokes copy from the source you place.": "स्ट्रोक आपके रखे स्रोत से कॉपी करते हैं।",
+  "Try the next source for the latest Clone or Heal stroke": "पिछले क्लोन या हील स्ट्रोक के लिए अगला स्रोत आज़माएँ",
+  "Try the next source for the latest Clone or Heal stroke ({shortcut})": "पिछले क्लोन या हील स्ट्रोक के लिए अगला स्रोत आज़माएँ ({shortcut})",
+  "Next source": "अगला स्रोत",
+  "Source {number} of {count}": "स्रोत {number} / {count}"
 }

@@ -2154,5 +2154,11 @@
   "Could not start the reference photo worker: {error}": "参照写真の処理を開始できませんでした：{error}",
   "Compare side by side": "並べて比較",
   "Compare in a split view": "分割表示で比較",
-  "Compare top and bottom": "上下に並べて比較"
+  "Compare top and bottom": "上下に並べて比較",
+  "Each stroke copies from the best matching area nearby.": "各ストロークは、近くで最もよく合う領域からコピーします。",
+  "Strokes copy from the source you place.": "ストロークは、配置したソースからコピーします。",
+  "Try the next source for the latest Clone or Heal stroke": "直前のクローンまたは修復ストロークで次のソースを試す",
+  "Try the next source for the latest Clone or Heal stroke ({shortcut})": "直前のクローンまたは修復ストロークで次のソースを試す（{shortcut}）",
+  "Next source": "次のソース",
+  "Source {number} of {count}": "ソース {number}/{count}"
 }

@@ -275,11 +275,82 @@ impl AiEditMarkCache {
     }
 }
 
+/// The running Remove or retouch job.
+pub(crate) enum InpaintJob {
+    Remove(mpsc::Receiver<RemoveEvent>),
+    Retouch(mpsc::Receiver<RetouchEvent>),
+}
+
+/// The sources found for an auto-source stroke, best first, and the one it
+/// copies from.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FoundSources {
+    sources: Vec<[f32; 2]>,
+    current: usize,
+}
+
+impl FoundSources {
+    /// Sources a retouch job found, the stroke copying from the first.
+    pub(crate) fn found(sources: Vec<[f32; 2]>) -> Option<Self> {
+        (!sources.is_empty()).then_some(Self {
+            sources,
+            current: 0,
+        })
+    }
+
+    /// These sources with the next one current, after the last the best.
+    pub(crate) fn advanced(&self) -> Option<Self> {
+        (self.sources.len() > 1).then(|| Self {
+            sources: self.sources.clone(),
+            current: (self.current + 1) % self.sources.len(),
+        })
+    }
+
+    pub(crate) fn current(&self) -> [f32; 2] {
+        self.sources[self.current]
+    }
+
+    /// The current source's place among them, from 1, and their count.
+    pub(crate) fn position(&self) -> (usize, usize) {
+        (self.current + 1, self.sources.len())
+    }
+}
+
+/// Sources found for the edit's latest stroke, offered while it stays the
+/// latest one.
+pub(crate) struct LatestStrokeSources {
+    /// The stroke's first patch pixels. Every retouch stroke has a patch, and
+    /// copies of an edit share its pixels, so they recognise the stroke
+    /// through undo and opacity changes; a stroke made again has new ones.
+    pixels: Arc<[u16]>,
+    found: FoundSources,
+}
+
+impl LatestStrokeSources {
+    pub(crate) fn new(stroke: &crate::pipeline::RemoveStroke, found: FoundSources) -> Option<Self> {
+        let patch = stroke.patches.first()?;
+        Some(Self {
+            pixels: Arc::clone(&patch.rgb_scene16f),
+            found,
+        })
+    }
+
+    /// The found sources while `strokes` still ends with their stroke.
+    pub(crate) fn of_latest(
+        &self,
+        strokes: &[crate::pipeline::RemoveStroke],
+    ) -> Option<&FoundSources> {
+        let patch = strokes.last()?.patches.first()?;
+        Arc::ptr_eq(&patch.rgb_scene16f, &self.pixels).then_some(&self.found)
+    }
+}
+
 pub(crate) struct InpaintState {
     pub(crate) tool: InpaintTool,
     pub(crate) brush_size: f32,
     pub(crate) brush_hardness: f32,
     pub(crate) brush_opacity: f32,
+    pub(crate) source_mode: RetouchSourceMode,
     pub(crate) alignment: RetouchAlignment,
     pub(crate) source_point: Option<[f32; 2]>,
     pub(crate) source_pick_active: bool,
@@ -292,7 +363,11 @@ pub(crate) struct InpaintState {
     pub(crate) last_brush_uv: Option<[f32; 2]>,
     pub(crate) pending_brush: Option<RemoveBrushStroke>,
     pub(crate) pending_retouch: Option<RetouchStroke>,
-    pub(crate) receiver: Option<mpsc::Receiver<RemoveEvent>>,
+    /// The running retouch job switches the latest stroke to the current
+    /// one of these sources, instead of adding a stroke.
+    pub(crate) pending_source_switch: Option<FoundSources>,
+    pub(crate) latest_sources: Option<LatestStrokeSources>,
+    pub(crate) job: Option<InpaintJob>,
     pub(crate) cancellation: Option<Arc<AtomicBool>>,
     pub(crate) processing_progress: Option<ForegroundProgress>,
     pub(crate) hovered_stroke: Option<usize>,

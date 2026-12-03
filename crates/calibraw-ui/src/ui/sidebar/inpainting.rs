@@ -1,5 +1,7 @@
 use super::*;
+use crate::app::{RetouchSourceMode, ShortcutAction};
 use crate::i18n::{tr, tr_fmt};
+use moduwu_design::{ButtonKind, Icon};
 
 fn inpaint_tool_help(tool: InpaintTool) -> &'static str {
     match tool {
@@ -12,6 +14,13 @@ fn inpaint_tool_help(tool: InpaintTool) -> &'static str {
         InpaintTool::Heal => {
             tr("Choose a source point, then paint to blend its texture with the surrounding color and light.")
         }
+    }
+}
+
+fn retouch_source_mode_help(mode: RetouchSourceMode) -> &'static str {
+    match mode {
+        RetouchSourceMode::Auto => tr("Each stroke copies from the best matching area nearby."),
+        RetouchSourceMode::Manual => tr("Strokes copy from the source you place."),
     }
 }
 
@@ -42,55 +51,105 @@ impl Sidebar {
         }
     }
 
-    /// A Clone or Heal source's group: its alignment and placement.
-    fn show_inpaint_source_card(ui: &mut Ui, app: &mut CalibRawApp) {
+    /// A Clone or Heal source's group: Auto, with a switch to the next
+    /// source found for the latest stroke, or Manual, with the source's
+    /// alignment and placement.
+    fn show_inpaint_source_card(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         let padding = crate::ui::layout::panel_padding(ui.ctx());
         moduwu_design::titled_section(ui, tr("Source"), |ui| {
-            let previous_alignment = app.inpaint.alignment;
-            let alignment_help = retouch_alignment_help(app.inpaint.alignment);
             let width = ui.available_width().max(1.0);
-            moduwu_design::combo_box(
-                "retouch-source-alignment",
-                tr(app.inpaint.alignment.label()),
-                width,
-            )
-            .show_ui(ui, |ui| {
-                for alignment in RetouchAlignment::ALL {
-                    moduwu_design::combo_value(
-                        ui,
-                        &mut app.inpaint.alignment,
-                        alignment,
-                        tr(alignment.label()),
-                    )
-                    .on_hover_text(retouch_alignment_help(alignment));
-                }
-            })
-            .response
-            .on_hover_text(alignment_help);
-            if previous_alignment != app.inpaint.alignment {
+            let mut mode = app.inpaint.source_mode;
+            let options = RetouchSourceMode::ALL.map(|mode| (mode, mode.label()));
+            if moduwu_design::segmented_control(ui, &mut mode, &options, width)
+                .on_hover_text(retouch_source_mode_help(app.inpaint.source_mode))
+                .changed()
+            {
+                app.inpaint.source_mode = mode;
+                app.inpaint.source_pick_active = false;
                 app.inpaint.aligned_offset = None;
             }
             ui.add_space(6.0);
-            if ui
-                    .add_enabled_ui(!app.inpaint_processing(), |ui| {
-                        moduwu_design::toggle_button(
-                            ui,
-                            if app.inpaint.source_pick_active {
-                                tr("Cancel source placement")
-                            } else {
-                                tr("Set source on canvas")
-                            },
-                            app.inpaint.source_pick_active,
-                        )
-                    })
-                    .inner
-                    .on_hover_text(tr("Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image."))
-                    .clicked()
-                {
-                    app.inpaint.source_pick_active = !app.inpaint.source_pick_active;
-                }
+            match app.inpaint.source_mode {
+                RetouchSourceMode::Auto => Self::show_next_retouch_source(ui, app, frame),
+                RetouchSourceMode::Manual => Self::show_manual_retouch_source(ui, app, width),
+            }
             ui.add_space(padding * 0.5);
         });
+    }
+
+    fn show_next_retouch_source(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
+        let help = match app
+            .preferences
+            .shortcuts
+            .label(ShortcutAction::NextRetouchSource)
+        {
+            Some(shortcut) => tr_fmt(
+                "Try the next source for the latest Clone or Heal stroke ({shortcut})",
+                &[("shortcut", &shortcut)],
+            ),
+            None => tr("Try the next source for the latest Clone or Heal stroke").to_owned(),
+        };
+        if ui
+            .add_enabled_ui(app.next_retouch_source_available(), |ui| {
+                moduwu_design::labelled_icon_button(
+                    ui,
+                    ButtonKind::Secondary,
+                    Some(Icon::Shuffle),
+                    tr("Next source"),
+                    None,
+                )
+            })
+            .inner
+            .on_hover_text(help)
+            .clicked()
+        {
+            app.switch_to_next_retouch_source(frame);
+        }
+    }
+
+    fn show_manual_retouch_source(ui: &mut Ui, app: &mut CalibRawApp, width: f32) {
+        let previous_alignment = app.inpaint.alignment;
+        let alignment_help = retouch_alignment_help(app.inpaint.alignment);
+        moduwu_design::combo_box(
+            "retouch-source-alignment",
+            tr(app.inpaint.alignment.label()),
+            width,
+        )
+        .show_ui(ui, |ui| {
+            for alignment in RetouchAlignment::ALL {
+                moduwu_design::combo_value(
+                    ui,
+                    &mut app.inpaint.alignment,
+                    alignment,
+                    tr(alignment.label()),
+                )
+                .on_hover_text(retouch_alignment_help(alignment));
+            }
+        })
+        .response
+        .on_hover_text(alignment_help);
+        if previous_alignment != app.inpaint.alignment {
+            app.inpaint.aligned_offset = None;
+        }
+        ui.add_space(6.0);
+        if ui
+            .add_enabled_ui(!app.inpaint_processing(), |ui| {
+                moduwu_design::toggle_button(
+                    ui,
+                    if app.inpaint.source_pick_active {
+                        tr("Cancel source placement")
+                    } else {
+                        tr("Set source on canvas")
+                    },
+                    app.inpaint.source_pick_active,
+                )
+            })
+            .inner
+            .on_hover_text(tr("Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image."))
+            .clicked()
+        {
+            app.inpaint.source_pick_active = !app.inpaint.source_pick_active;
+        }
     }
 
     /// The retouch panel. The portrait layout picks the tool in the context
@@ -99,7 +158,7 @@ impl Sidebar {
         ui: &mut Ui,
         app: &mut CalibRawApp,
         layout: ScreenLayout,
-        _frame: &eframe::Frame,
+        frame: &eframe::Frame,
     ) {
         let padding = crate::ui::layout::panel_padding(ui.ctx());
         if app.exports_marked_ai_edited() {
@@ -168,7 +227,7 @@ impl Sidebar {
         crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
 
         if app.inpaint.tool.retouch().is_some() {
-            Self::show_inpaint_source_card(ui, app);
+            Self::show_inpaint_source_card(ui, app, frame);
         }
 
         let history_title = tr_fmt(

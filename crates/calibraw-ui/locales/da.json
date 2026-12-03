@@ -2154,5 +2154,11 @@
   "Could not start the reference photo worker: {error}": "Kunne ikke starte referencefotoets arbejdsproces: {error}",
   "Compare side by side": "Sammenlign side om side",
   "Compare in a split view": "Sammenlign i delt visning",
-  "Compare top and bottom": "Sammenlign top og bund"
+  "Compare top and bottom": "Sammenlign top og bund",
+  "Each stroke copies from the best matching area nearby.": "Hvert strøg kopierer fra det bedst matchende område i nærheden.",
+  "Strokes copy from the source you place.": "Strøg kopierer fra den kilde, du placerer.",
+  "Try the next source for the latest Clone or Heal stroke": "Prøv den næste kilde til det seneste Klon- eller Reparér-strøg",
+  "Try the next source for the latest Clone or Heal stroke ({shortcut})": "Prøv den næste kilde til det seneste Klon- eller Reparér-strøg ({shortcut})",
+  "Next source": "Næste kilde",
+  "Source {number} of {count}": "Kilde {number} af {count}"
 }

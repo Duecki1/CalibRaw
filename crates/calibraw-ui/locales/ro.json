@@ -2154,5 +2154,11 @@
   "Could not start the reference photo worker: {error}": "Procesul fotografiei de referință nu a putut porni: {error}",
   "Compare side by side": "Compară unul lângă altul",
   "Compare in a split view": "Compară în vizualizare împărțită",
-  "Compare top and bottom": "Compară sus și jos"
+  "Compare top and bottom": "Compară sus și jos",
+  "Each stroke copies from the best matching area nearby.": "Fiecare tușă copiază din zona apropiată care se potrivește cel mai bine.",
+  "Strokes copy from the source you place.": "Tușele copiază din sursa pe care o plasezi.",
+  "Try the next source for the latest Clone or Heal stroke": "Încearcă sursa următoare pentru ultima tușă Clonează sau Reparare",
+  "Try the next source for the latest Clone or Heal stroke ({shortcut})": "Încearcă sursa următoare pentru ultima tușă Clonează sau Reparare ({shortcut})",
+  "Next source": "Sursa următoare",
+  "Source {number} of {count}": "Sursa {number} din {count}"
 }

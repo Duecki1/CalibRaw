@@ -1,6 +1,8 @@
 use super::super::*;
 use super::brush::{sample_brush_stroke, STANDARD_BRUSH_MINIMUM_SPACING_FRACTION};
+use crate::app::RetouchSourceMode;
 use crate::i18n::tr;
+use calibraw_ai::models::remove::RetouchSource;
 
 impl Preview {
     pub(in crate::ui::preview) fn handle_inpaint_interaction(
@@ -57,6 +59,8 @@ impl Preview {
                         .clamp(0.0, source_height.saturating_sub(1) as f32),
                 ]);
                 app.inpaint.source_pick_active = false;
+                // Placing a source chooses it over a found one.
+                app.inpaint.source_mode = RetouchSourceMode::Manual;
                 app.inpaint.source_placement_press |= primary_down;
                 app.inpaint.aligned_offset = None;
                 app.inpaint.active_points.clear();
@@ -74,7 +78,10 @@ impl Preview {
         }
 
         if primary_down {
-            if app.inpaint.tool.retouch().is_some() && app.inpaint.source_point.is_none() {
+            if app.inpaint.tool.retouch().is_some()
+                && app.inpaint.source_mode == RetouchSourceMode::Manual
+                && app.inpaint.source_point.is_none()
+            {
                 app.ui.notice = Some(
                     tr("Set a clone/heal source first with Ctrl-click (Command-click on macOS) or right-click.")
                         .to_owned(),
@@ -136,32 +143,36 @@ impl Preview {
                     .points
                     .first()
                     .map_or([0.0; 2], |point| [point.x.floor(), point.y.floor()]);
-                let selected_source = app.inpaint.source_point.unwrap_or(destination);
-                let source = match app.inpaint.alignment {
-                    crate::pipeline::RetouchAlignment::Aligned => {
-                        let offset = app.inpaint.aligned_offset.unwrap_or([
-                            selected_source[0] - destination[0],
-                            selected_source[1] - destination[1],
-                        ]);
-                        app.inpaint.aligned_offset = Some(offset);
-                        [destination[0] + offset[0], destination[1] + offset[1]]
-                    }
-                    crate::pipeline::RetouchAlignment::Registered => destination,
-                    crate::pipeline::RetouchAlignment::None
-                    | crate::pipeline::RetouchAlignment::Fixed => selected_source,
+                let mut retouch = RetouchStroke {
+                    tool,
+                    alignment: app.inpaint.alignment,
+                    // A job that finds the source replaces it and the alignment.
+                    source: destination,
+                    destination,
+                    hardness: app.inpaint.brush_hardness,
+                    opacity: app.inpaint.brush_opacity,
                 };
-                app.start_retouch_worker(
-                    frame,
-                    brush,
-                    RetouchStroke {
-                        tool,
-                        alignment: app.inpaint.alignment,
-                        source,
-                        destination,
-                        hardness: app.inpaint.brush_hardness,
-                        opacity: app.inpaint.brush_opacity,
-                    },
-                );
+                let source = match app.inpaint.source_mode {
+                    RetouchSourceMode::Auto => RetouchSource::Find,
+                    RetouchSourceMode::Manual => {
+                        let selected_source = app.inpaint.source_point.unwrap_or(destination);
+                        retouch.source = match app.inpaint.alignment {
+                            crate::pipeline::RetouchAlignment::Aligned => {
+                                let offset = app.inpaint.aligned_offset.unwrap_or([
+                                    selected_source[0] - destination[0],
+                                    selected_source[1] - destination[1],
+                                ]);
+                                app.inpaint.aligned_offset = Some(offset);
+                                [destination[0] + offset[0], destination[1] + offset[1]]
+                            }
+                            crate::pipeline::RetouchAlignment::Registered => destination,
+                            crate::pipeline::RetouchAlignment::None
+                            | crate::pipeline::RetouchAlignment::Fixed => selected_source,
+                        };
+                        RetouchSource::Placed
+                    }
+                };
+                app.start_retouch_worker(frame, brush, retouch, source);
             } else {
                 app.start_remove_worker(frame, brush);
             }
@@ -183,7 +194,9 @@ impl Preview {
         if app.ui.sidebar_tab != SidebarTab::Inpainting {
             return;
         }
-        if app.inpaint.tool.retouch().is_some() {
+        let manual_source = app.inpaint.tool.retouch().is_some()
+            && app.inpaint.source_mode == RetouchSourceMode::Manual;
+        if manual_source {
             let status = if app.inpaint.source_pick_active {
                 Some(tr("Click or tap the image to place the source"))
             } else if app.inpaint.source_point.is_none() {
@@ -288,7 +301,7 @@ impl Preview {
             ));
         }
 
-        let selected_source = app.inpaint.tool.retouch().and(app.inpaint.source_point);
+        let selected_source = app.inpaint.source_point.filter(|_| manual_source);
         if let Some(selected_source) = selected_source {
             let hover_native = [uv[0] * source_width as f32, uv[1] * source_height as f32];
             let stroke_origin = app

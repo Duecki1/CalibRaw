@@ -135,6 +135,27 @@ impl InpaintTool {
     }
 }
 
+/// How a Clone or Heal stroke gets its source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RetouchSourceMode {
+    /// Each stroke copies from the best match the retouch job finds near it.
+    #[default]
+    Auto,
+    /// Strokes copy from the source the user places, as its alignment says.
+    Manual,
+}
+
+impl RetouchSourceMode {
+    pub(crate) const ALL: [Self; 2] = [Self::Auto, Self::Manual];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Auto => tr("Auto"),
+            Self::Manual => tr("Manual"),
+        }
+    }
+}
+
 /// What a drag over the photo does in the Crop tab.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum CropTool {

@@ -2148,5 +2148,11 @@
   "Could not start the reference photo worker: {error}": "참조 사진 작업을 시작하지 못했습니다: {error}",
   "Compare side by side": "나란히 비교",
   "Compare in a split view": "분할 보기로 비교",
-  "Compare top and bottom": "위아래로 비교"
+  "Compare top and bottom": "위아래로 비교",
+  "Each stroke copies from the best matching area nearby.": "각 획은 근처에서 가장 잘 맞는 영역을 복사합니다.",
+  "Strokes copy from the source you place.": "획은 배치한 소스에서 복사합니다.",
+  "Try the next source for the latest Clone or Heal stroke": "마지막 복제 또는 복구 획에 다음 소스 시도",
+  "Try the next source for the latest Clone or Heal stroke ({shortcut})": "마지막 복제 또는 복구 획에 다음 소스 시도 ({shortcut})",
+  "Next source": "다음 소스",
+  "Source {number} of {count}": "소스 {number}/{count}"
 }

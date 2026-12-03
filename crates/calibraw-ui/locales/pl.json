@@ -2152,5 +2152,11 @@
   "Could not start the reference photo worker: {error}": "Nie można uruchomić procesu zdjęcia referencyjnego: {error}",
   "Compare side by side": "Porównaj obok siebie",
   "Compare in a split view": "Porównaj w widoku dzielonym",
-  "Compare top and bottom": "Porównaj u góry i u dołu"
+  "Compare top and bottom": "Porównaj u góry i u dołu",
+  "Each stroke copies from the best matching area nearby.": "Każde pociągnięcie kopiuje z najlepiej pasującego obszaru w pobliżu.",
+  "Strokes copy from the source you place.": "Pociągnięcia kopiują ze źródła, które umieścisz.",
+  "Try the next source for the latest Clone or Heal stroke": "Wypróbuj następne źródło dla ostatniego pociągnięcia Klonuj lub Napraw",
+  "Try the next source for the latest Clone or Heal stroke ({shortcut})": "Wypróbuj następne źródło dla ostatniego pociągnięcia Klonuj lub Napraw ({shortcut})",
+  "Next source": "Następne źródło",
+  "Source {number} of {count}": "Źródło {number} z {count}"
 }

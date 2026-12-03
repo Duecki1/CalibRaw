@@ -1,4 +1,4 @@
-use crate::app::{CalibRawApp, CompareLayout, CompareOrientation, ShortcutAction};
+use crate::app::{CalibRawApp, CompareLayout, CompareOrientation, ShortcutAction, SidebarTab};
 use crate::i18n::tr;
 use crate::ui::library::photo_actions_menu;
 use crate::ui::library::{
@@ -70,7 +70,9 @@ impl Develop {
     /// indicators, the backdrop key (B) switches to the next preview
     /// background, the Compare key (`\`) switches Compare on or off, and
     /// the layout keys (Y, Shift+Y, Alt+Y) show Side by side, Split view and
-    /// Side by side top and bottom, or switch Compare off again.
+    /// Side by side top and bottom, or switch Compare off again. In Retouch,
+    /// the next-source key (`/`) makes the latest Clone or Heal stroke again
+    /// from the next source found for it.
     pub(crate) fn handle_shortcuts(
         context: &egui::Context,
         app: &mut CalibRawApp,
@@ -101,6 +103,7 @@ impl Develop {
                     ShortcutAction::CompareSideBySide,
                     ShortcutAction::CompareSplit,
                     ShortcutAction::CompareTopBottom,
+                    ShortcutAction::NextRetouchSource,
                     ShortcutAction::PreviousPhoto,
                     ShortcutAction::NextPhoto,
                 ],
@@ -134,6 +137,11 @@ impl Develop {
                     CompareLayout::SideBySide,
                     Some(CompareOrientation::TopBottom),
                 );
+            }
+            Some(ShortcutAction::NextRetouchSource)
+                if app.ui.sidebar_tab == SidebarTab::Inpainting =>
+            {
+                app.switch_to_next_retouch_source(frame);
             }
             Some(ShortcutAction::PreviousPhoto) => open_adjacent_photo(app, false, frame),
             Some(ShortcutAction::NextPhoto) => open_adjacent_photo(app, true, frame),

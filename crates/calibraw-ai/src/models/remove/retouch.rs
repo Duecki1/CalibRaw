@@ -2,7 +2,9 @@
 
 use super::*;
 
-pub(super) fn run_retouch(request: RetouchRequest) -> Result<RemoveStroke> {
+mod source_search;
+
+pub(super) fn run_retouch(request: RetouchRequest) -> Result<RetouchOutcome> {
     ensure_not_cancelled(&request.cancellation)?;
     anyhow::ensure!(!request.brush.points.is_empty(), "Retouch brush is empty");
     anyhow::ensure!(
@@ -15,21 +17,23 @@ pub(super) fn run_retouch(request: RetouchRequest) -> Result<RemoveStroke> {
         "Retouch source coordinates are invalid"
     );
 
+    let (retouch, found_sources) = match request.source {
+        RetouchSource::Placed => (request.retouch, Vec::new()),
+        RetouchSource::Find => {
+            let found = source_search::find_sources(&request)?;
+            let [source, ..] = found.as_slice() else {
+                anyhow::bail!("No area near the stroke can be its source");
+            };
+            let retouch = RetouchStroke {
+                alignment: RetouchAlignment::None,
+                source: *source,
+                ..request.retouch
+            };
+            (retouch, found)
+        }
+    };
     let render = |crop: NativeRect, remove: RemoveEditState| {
-        render_remove_scene_crop(
-            DevelopedCropJob {
-                device: request.device.clone(),
-                queue: request.queue.clone(),
-                raw: Arc::clone(&request.raw),
-                geometry: request.geometry,
-                exposure: request.exposure,
-                masks: request.masks.clone(),
-                remove,
-                crop,
-                program_prewarm: request.program_prewarm.clone(),
-            },
-            GpuWait::Limited,
-        )
+        render_remove_scene_crop(retouch_crop_job(&request, crop, remove), GpuWait::Limited)
     };
     let chunks = split_retouch_brush(&request.brush);
     anyhow::ensure!(
@@ -48,7 +52,7 @@ pub(super) fn run_retouch(request: RetouchRequest) -> Result<RemoveStroke> {
             request.raw.height,
             destination_bounds,
             &chunk,
-            request.retouch,
+            retouch,
         )?;
         let destination_scene = render(destination_bounds, destination_working.clone())
             .context("render retouch destination")?;
@@ -64,23 +68,45 @@ pub(super) fn run_retouch(request: RetouchRequest) -> Result<RemoveStroke> {
             source_bounds,
             &source_scene,
             &chunk,
-            request.retouch,
+            retouch,
             &request.cancellation,
         )?;
         destination_working.strokes.push(RemoveStroke {
             brush: chunk,
             patches: vec![patch.clone()],
-            retouch: Some(request.retouch),
-            opacity: request.retouch.opacity,
+            retouch: Some(retouch),
+            opacity: retouch.opacity,
         });
         patches.push(patch);
     }
-    Ok(RemoveStroke {
-        brush: request.brush,
-        patches,
-        retouch: Some(request.retouch),
-        opacity: request.retouch.opacity,
+    Ok(RetouchOutcome {
+        stroke: RemoveStroke {
+            brush: request.brush,
+            patches,
+            retouch: Some(retouch),
+            opacity: retouch.opacity,
+        },
+        found_sources,
     })
+}
+
+/// A render of `crop` of the request's photo with the `remove` edits.
+fn retouch_crop_job(
+    request: &RetouchRequest,
+    crop: NativeRect,
+    remove: RemoveEditState,
+) -> DevelopedCropJob {
+    DevelopedCropJob {
+        device: request.device.clone(),
+        queue: request.queue.clone(),
+        raw: Arc::clone(&request.raw),
+        geometry: request.geometry,
+        exposure: request.exposure,
+        masks: request.masks.clone(),
+        remove,
+        crop,
+        program_prewarm: request.program_prewarm.clone(),
+    }
 }
 
 fn split_retouch_brush(brush: &RemoveBrushStroke) -> Vec<RemoveBrushStroke> {

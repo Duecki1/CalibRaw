@@ -2154,5 +2154,11 @@
   "Could not start the reference photo worker: {error}": "Не удалось запустить обработку эталонного фото: {error}",
   "Compare side by side": "Сравнить рядом",
   "Compare in a split view": "Сравнить в разделённом виде",
-  "Compare top and bottom": "Сравнить сверху и снизу"
+  "Compare top and bottom": "Сравнить сверху и снизу",
+  "Each stroke copies from the best matching area nearby.": "Каждый мазок копирует наиболее подходящую область поблизости.",
+  "Strokes copy from the source you place.": "Мазки копируют из источника, который вы задаёте.",
+  "Try the next source for the latest Clone or Heal stroke": "Попробовать следующий источник для последнего мазка «Штамп» или «Восстановление»",
+  "Try the next source for the latest Clone or Heal stroke ({shortcut})": "Попробовать следующий источник для последнего мазка «Штамп» или «Восстановление» ({shortcut})",
+  "Next source": "Следующий источник",
+  "Source {number} of {count}": "Источник {number} из {count}"
 }

@@ -2154,5 +2154,11 @@
   "Could not start the reference photo worker: {error}": "无法启动参考照片的处理：{error}",
   "Compare side by side": "并排对比",
   "Compare in a split view": "分割视图对比",
-  "Compare top and bottom": "上下对比"
+  "Compare top and bottom": "上下对比",
+  "Each stroke copies from the best matching area nearby.": "每一笔都从附近最匹配的区域复制。",
+  "Strokes copy from the source you place.": "笔画从你放置的源点复制。",
+  "Try the next source for the latest Clone or Heal stroke": "为最近的仿制或修复笔画尝试下一个源点",
+  "Try the next source for the latest Clone or Heal stroke ({shortcut})": "为最近的仿制或修复笔画尝试下一个源点（{shortcut}）",
+  "Next source": "下一个源点",
+  "Source {number} of {count}": "源点 {number}/{count}"
 }

@@ -2147,5 +2147,11 @@
   "Could not start the reference photo worker: {error}": "The reference photograph's attendant could not be summoned: {error}",
   "Compare side by side": "Compare side by side, as it were",
   "Compare in a split view": "Compare in a divided view",
-  "Compare top and bottom": "Compare above and below"
+  "Compare top and bottom": "Compare above and below",
+  "Each stroke copies from the best matching area nearby.": "Each stroke duplicates the most fitting area close by.",
+  "Strokes copy from the source you place.": "Strokes duplicate the source you appoint.",
+  "Try the next source for the latest Clone or Heal stroke": "Try the next source for the most recent Clone or Heal stroke",
+  "Try the next source for the latest Clone or Heal stroke ({shortcut})": "Try the next source for the most recent Clone or Heal stroke ({shortcut})",
+  "Next source": "Next source",
+  "Source {number} of {count}": "Source {number} of {count}"
 }

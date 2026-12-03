@@ -2154,5 +2154,11 @@
   "Could not start the reference photo worker: {error}": "Impossibile avviare il processo della foto di riferimento: {error}",
   "Compare side by side": "Confronta affiancate",
   "Compare in a split view": "Confronta in vista divisa",
-  "Compare top and bottom": "Confronta sopra e sotto"
+  "Compare top and bottom": "Confronta sopra e sotto",
+  "Each stroke copies from the best matching area nearby.": "Ogni tratto copia dall'area vicina più simile.",
+  "Strokes copy from the source you place.": "I tratti copiano dalla sorgente che posizioni.",
+  "Try the next source for the latest Clone or Heal stroke": "Prova la sorgente successiva per l'ultimo tratto Clona o Correggi",
+  "Try the next source for the latest Clone or Heal stroke ({shortcut})": "Prova la sorgente successiva per l'ultimo tratto Clona o Correggi ({shortcut})",
+  "Next source": "Sorgente successiva",
+  "Source {number} of {count}": "Sorgente {number} di {count}"
 }

@@ -80,8 +80,30 @@ pub struct RetouchRequest {
     pub existing: RemoveEditState,
     pub brush: RemoveBrushStroke,
     pub retouch: RetouchStroke,
+    pub source: RetouchSource,
     pub program_prewarm: Option<Arc<GpuProgramPrewarm>>,
     pub cancellation: Arc<AtomicBool>,
+}
+
+/// Where a retouch stroke copies from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetouchSource {
+    /// `RetouchStroke::source`, which the user placed.
+    Placed,
+    /// The area near the stroke whose surroundings best match the stroke's
+    /// own. The job replaces `RetouchStroke::source`, and copies with
+    /// `RetouchAlignment::None`: one offset for the whole stroke.
+    Find,
+}
+
+/// A finished retouch stroke, with the sources found for it.
+#[derive(Clone, Debug)]
+pub struct RetouchOutcome {
+    pub stroke: RemoveStroke,
+    /// For `RetouchSource::Find`: every source found, in native pixels and
+    /// best first; the stroke copies from the first. Empty for a placed
+    /// source.
+    pub found_sources: Vec<[f32; 2]>,
 }
 
 /// Remove fills a stroke in one or more passes.
@@ -91,8 +113,10 @@ pub struct RemoveProgress {
     pub total: usize,
 }
 
-/// Events of Remove and retouch jobs; retouch reports no progress.
 pub type RemoveEvent = AiJobEvent<RemoveStroke, RemoveProgress>;
+
+/// Events of a retouch job, which reports no progress.
+pub type RetouchEvent = AiJobEvent<RetouchOutcome, ()>;
 
 /// Whether the model is on disk, without hashing it (`ModelSpec::is_present`).
 pub fn big_lama_model_is_present(path: &Path) -> bool {
@@ -107,7 +131,7 @@ pub fn spawn_remove(request: RemoveRequest) -> mpsc::Receiver<RemoveEvent> {
 }
 
 /// Local clone/heal path; never initializes or downloads an ONNX model.
-pub fn spawn_retouch(request: RetouchRequest) -> mpsc::Receiver<RemoveEvent> {
+pub fn spawn_retouch(request: RetouchRequest) -> mpsc::Receiver<RetouchEvent> {
     let cancellation = Arc::clone(&request.cancellation);
     spawn_job(&RETOUCH_JOB, cancellation, move |_| run_retouch(request))
 }
