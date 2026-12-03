@@ -439,7 +439,7 @@ impl CalibRawApp {
         if self.preview.zoomed_in() {
             self.preview.detail_pending_stage.is_none() && self.preview_detail_is_current()
         } else {
-            self.preview.pending_stage.is_none()
+            !self.preview.fitted_rendering() && self.preview.pending_stage.is_none()
         }
     }
 
@@ -811,6 +811,7 @@ impl CalibRawApp {
             .preview
             .pipeline()
             .map(RawGpuPipeline::program_template)
+            .or_else(|| self.preview.program_template.clone())
             .ok_or_else(|| anyhow::anyhow!(tr("the fitted preview is gone")))?;
         let masks = self.preview_mask_stack();
         let params = GpuParams::new(&self.develop.target_exposure, &masks, reduced)

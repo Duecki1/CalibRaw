@@ -141,7 +141,10 @@ impl CalibRawApp {
             .with_look_lut(self.develop.target_look.as_ref())
             .with_render_tier(RenderTier::Draft);
         let full_frame = full_frame_tone_pipeline(
-            self.preview.gpu_pipeline.as_ref(),
+            self.preview
+                .gpu_pipeline
+                .as_ref()
+                .and_then(FittedPipeline::presented),
             self.preview.navigation.as_ref(),
             self.preview.pending_stage,
         );

@@ -2160,5 +2160,11 @@
   "Try the next source for the latest Clone or Heal stroke": "直前のクローンまたは修復ストロークで次のソースを試す",
   "Try the next source for the latest Clone or Heal stroke ({shortcut})": "直前のクローンまたは修復ストロークで次のソースを試す（{shortcut}）",
   "Next source": "次のソース",
-  "Source {number} of {count}": "ソース {number}/{count}"
+  "Source {number} of {count}": "ソース {number}/{count}",
+  "History": "履歴",
+  "Opened": "開いた時点",
+  "{first} and {count} more": "{first} ほか {count} 件",
+  "Open a photo to see its edit history.": "写真を開くと編集履歴が表示されます。",
+  "Hide history and info": "履歴と情報を隠す",
+  "Show history and info": "履歴と情報を表示"
 }

@@ -9,6 +9,7 @@ mod export;
 mod lens;
 mod preview;
 pub(in crate::app) use preview::DetailRender;
+pub(crate) use preview::FittedPipeline;
 pub(crate) use preview::OriginalPictures;
 mod replay;
 

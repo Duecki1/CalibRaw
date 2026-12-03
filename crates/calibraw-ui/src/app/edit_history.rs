@@ -13,6 +13,9 @@ use eframe::egui;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+mod steps;
+pub(crate) use steps::EditStep;
+
 const EDIT_HISTORY_LIMIT: usize = if crate::platform::PlatformCaps::CURRENT.constrained_memory() {
     128
 } else {
@@ -137,8 +140,36 @@ impl<'a> EditLooks<'a> {
     }
 }
 
+/// Names one state of the edit history for as long as the history keeps it,
+/// however undo, redo and new edits move it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct EditStepId(u64);
+
+/// Where a state of the edit history stands from the current one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EditStepPosition {
+    /// Undo returns to it.
+    Past,
+    Current,
+    /// Undone: redo returns to it.
+    Undone,
+}
+
+/// One state of the edit history, as the History panel lists it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EditHistoryEntry {
+    pub(crate) id: EditStepId,
+    /// What the state changed from the one before it.
+    pub(crate) step: EditStep,
+    pub(crate) position: EditStepPosition,
+}
+
 #[derive(Clone, Debug)]
 struct EditSnapshot {
+    /// Assigned by [`EditHistory::install`], which keeps each one unique.
+    id: EditStepId,
+    /// What this state changed from the one before it.
+    step: EditStep,
     exposure: ExposureParams,
     geometry: GeometryTransform,
     masks: Arc<MaskStack>,
@@ -162,6 +193,8 @@ impl EditSnapshot {
         contents.selected_component = None;
         let contents = Arc::new(contents);
         Self {
+            id: EditStepId(0),
+            step: EditStep::Opened,
             exposure: *exposure,
             geometry,
             mask_selection: MaskSelection::capture(masks, &contents),
@@ -191,6 +224,9 @@ impl EditSnapshot {
             Arc::new(contents)
         };
         Self {
+            // Both are set as the history takes the state (`EditHistory::advance`).
+            id: self.id,
+            step: self.step,
             exposure: *exposure,
             geometry,
             mask_selection: MaskSelection::capture(masks, &contents),
@@ -230,6 +266,8 @@ pub(crate) struct EditHistory {
     mask_change_observed: bool,
     restoring_snapshot: bool,
     committed_revision: u64,
+    /// The id the next state of the history takes.
+    next_id: u64,
 }
 
 impl EditHistory {
@@ -243,6 +281,7 @@ impl EditHistory {
         Self {
             undo: VecDeque::new(),
             redo: VecDeque::new(),
+            // The first id; `next_id` follows it.
             current: EditSnapshot::capture(exposure, geometry, masks, lens, looks),
             interaction_pending: false,
             mask_interaction_pending: false,
@@ -250,7 +289,26 @@ impl EditHistory {
             mask_change_observed: false,
             restoring_snapshot: false,
             committed_revision: 0,
+            next_id: 1,
         }
+    }
+
+    /// Gives `snapshot` the next unused id.
+    fn install(&mut self, mut snapshot: EditSnapshot) -> EditSnapshot {
+        snapshot.id = EditStepId(self.next_id);
+        self.next_id = self.next_id.wrapping_add(1);
+        snapshot
+    }
+
+    /// Makes `next`, a successor of the current state, current, with what it
+    /// changed, and forgets the undone states.
+    fn advance(&mut self, next: EditSnapshot) {
+        let mut next = self.install(next);
+        next.step = EditStep::between(&self.current, &next);
+        let previous = std::mem::replace(&mut self.current, next);
+        Self::push_bounded(&mut self.undo, previous);
+        self.redo.clear();
+        self.committed_revision = self.committed_revision.wrapping_add(1);
     }
 
     fn push_bounded(history: &mut VecDeque<EditSnapshot>, snapshot: EditSnapshot) {
@@ -271,7 +329,9 @@ impl EditHistory {
     ) {
         self.undo.clear();
         self.redo.clear();
-        self.current = EditSnapshot::capture(exposure, geometry, masks, lens, looks);
+        self.current = self.install(EditSnapshot::capture(
+            exposure, geometry, masks, lens, looks,
+        ));
         self.current.remove = Arc::clone(remove);
         self.interaction_pending = false;
         self.mask_interaction_pending = false;
@@ -383,12 +443,9 @@ impl EditHistory {
             looks,
             mask_contents_match,
         );
-        let previous = std::mem::replace(&mut self.current, next);
-        Self::push_bounded(&mut self.undo, previous);
-        self.redo.clear();
+        self.advance(next);
         self.interaction_pending = false;
         self.mask_interaction_pending = false;
-        self.committed_revision = self.committed_revision.wrapping_add(1);
     }
 
     pub(super) fn commit_remove_state(
@@ -408,10 +465,7 @@ impl EditHistory {
             .current
             .capture_successor(exposure, geometry, masks, lens, looks, true);
         next.remove = Arc::clone(remove);
-        let previous = std::mem::replace(&mut self.current, next);
-        Self::push_bounded(&mut self.undo, previous);
-        self.redo.clear();
-        self.committed_revision = self.committed_revision.wrapping_add(1);
+        self.advance(next);
     }
 
     pub(super) fn can_undo(&self) -> bool {
@@ -464,6 +518,58 @@ impl EditHistory {
         Self::push_bounded(&mut self.undo, present);
         self.committed_revision = self.committed_revision.wrapping_add(1);
         Some((target, masks_changed, remove_changed))
+    }
+
+    /// Every state the history keeps, oldest first.
+    fn entries(&self) -> impl DoubleEndedIterator<Item = EditHistoryEntry> + '_ {
+        let entry = |position| {
+            move |snapshot: &EditSnapshot| EditHistoryEntry {
+                id: snapshot.id,
+                step: snapshot.step,
+                position,
+            }
+        };
+        self.undo
+            .iter()
+            .map(entry(EditStepPosition::Past))
+            .chain(std::iter::once(&self.current).map(entry(EditStepPosition::Current)))
+            .chain(self.redo.iter().rev().map(entry(EditStepPosition::Undone)))
+    }
+
+    /// Undoes or redoes every step up to the state `target`, as that many
+    /// undos or redos would, and returns it like [`Self::undo`]; `None`
+    /// when it is current or no longer kept.
+    fn jump(
+        &mut self,
+        target: EditStepId,
+        exposure: &ExposureParams,
+        geometry: GeometryTransform,
+        masks: &MaskStack,
+        lens: &LensCorrectionState,
+        looks: EditLooks<'_>,
+    ) -> Option<(EditSnapshot, bool, bool)> {
+        self.commit_current_state(exposure, geometry, masks, lens, looks);
+        let (from, to) = if self.undo.iter().any(|snapshot| snapshot.id == target) {
+            (&mut self.undo, &mut self.redo)
+        } else if self.redo.iter().any(|snapshot| snapshot.id == target) {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            return None;
+        };
+        let start_masks = Arc::clone(&self.current.masks);
+        let start_remove = Arc::clone(&self.current.remove);
+        while self.current.id != target {
+            // `from` holds `target`, so it runs out no sooner.
+            let Some(snapshot) = from.pop_back() else {
+                break;
+            };
+            let present = std::mem::replace(&mut self.current, snapshot);
+            Self::push_bounded(to, present);
+        }
+        self.committed_revision = self.committed_revision.wrapping_add(1);
+        let masks_changed = !Arc::ptr_eq(&start_masks, &self.current.masks);
+        let remove_changed = !Arc::ptr_eq(&start_remove, &self.current.remove);
+        Some((self.current.clone(), masks_changed, remove_changed))
     }
 
     fn committed_revision(&self) -> u64 {
@@ -599,6 +705,31 @@ impl CalibRawApp {
             self.apply_edit_snapshot(snapshot, masks_changed, remove_changed);
             self.clear_preset_row_selection();
             self.ui.notice = Some(tr("Redid edit.").to_owned());
+        }
+    }
+
+    /// The open photo's edit history, oldest state first.
+    pub(crate) fn edit_history_entries(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = EditHistoryEntry> + '_ {
+        self.persistence.history.entries()
+    }
+
+    /// Returns the edit to the history's state `target`, as undoing or
+    /// redoing up to it would.
+    pub(crate) fn jump_to_edit_step(&mut self, target: EditStepId) {
+        self.finish_mask_geometry_interaction();
+        let snapshot = self.persistence.history.jump(
+            target,
+            &self.develop.exposure,
+            self.develop.geometry,
+            &self.masks.stack,
+            &self.develop.lens_correction,
+            EditLooks::of(&self.develop),
+        );
+        if let Some((snapshot, masks_changed, remove_changed)) = snapshot {
+            self.apply_edit_snapshot(snapshot, masks_changed, remove_changed);
+            self.clear_preset_row_selection();
         }
     }
 

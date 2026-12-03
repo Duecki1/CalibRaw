@@ -200,6 +200,7 @@ impl CalibRawApp {
         self.preview
             .gpu_pipeline
             .as_ref()
+            .and_then(FittedPipeline::presented)
             .map(|presented| FittedOutput {
                 texture: presented.texture(),
                 revision: presented.gpu().output_revision(),

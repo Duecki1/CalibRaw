@@ -127,6 +127,13 @@ impl PreviewDispatchGate {
         });
     }
 
+    pub(crate) fn record_fitted_render(&self, elapsed: std::time::Duration) {
+        self.latency
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[0]
+            .record(elapsed.as_secs_f32() * 1000.0);
+    }
+
     fn window(batch: Batch) -> Option<usize> {
         match batch {
             Batch::Fitted => Some(0),

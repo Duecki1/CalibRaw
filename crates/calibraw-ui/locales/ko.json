@@ -2154,5 +2154,11 @@
   "Try the next source for the latest Clone or Heal stroke": "마지막 복제 또는 복구 획에 다음 소스 시도",
   "Try the next source for the latest Clone or Heal stroke ({shortcut})": "마지막 복제 또는 복구 획에 다음 소스 시도 ({shortcut})",
   "Next source": "다음 소스",
-  "Source {number} of {count}": "소스 {number}/{count}"
+  "Source {number} of {count}": "소스 {number}/{count}",
+  "History": "기록",
+  "Opened": "열었을 때",
+  "{first} and {count} more": "{first} 외 {count}개",
+  "Open a photo to see its edit history.": "사진을 열면 편집 기록을 볼 수 있습니다.",
+  "Hide history and info": "기록 및 정보 숨기기",
+  "Show history and info": "기록 및 정보 표시"
 }

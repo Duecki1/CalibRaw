@@ -69,12 +69,8 @@ impl Sidebar {
 
     /// The photo the mask thumbnails show, and its size in pixels.
     pub(super) fn mask_photo(app: &CalibRawApp) -> Option<(egui::TextureId, [u32; 2])> {
-        app.preview_base_pipeline().map(|preview| {
-            (
-                preview.texture(),
-                [preview.gpu().width, preview.gpu().height],
-            )
-        })
+        app.preview_base_pipeline()
+            .map(|preview| (preview.texture(), preview.size()))
     }
 
     pub(super) fn refresh_mask_thumbnails(ui: &mut Ui, app: &mut CalibRawApp) {

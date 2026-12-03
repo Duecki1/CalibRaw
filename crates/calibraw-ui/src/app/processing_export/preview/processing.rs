@@ -205,7 +205,10 @@ impl CalibRawApp {
         self.note_sharp_render_tier(&params, render_tier);
 
         let full_frame_tone_pipeline = full_frame_tone_pipeline(
-            self.preview.gpu_pipeline.as_ref(),
+            self.preview
+                .gpu_pipeline
+                .as_ref()
+                .and_then(FittedPipeline::presented),
             self.preview.navigation.as_ref(),
             self.preview.pending_stage,
         );
@@ -277,6 +280,9 @@ impl CalibRawApp {
     /// Submits the pending work of every preview as one batch, once the
     /// previous batch has finished on the GPU (`PreviewDispatchGate`).
     pub(in crate::app) fn advance_preview_dispatch(&mut self, frame: &eframe::Frame) {
+        if self.preview.fitted_rendering() {
+            return;
+        }
         self.report_unrendered_effects();
         // Every preview reads the highlight model of the edited exposure from
         // the source's cache, and would measure or fit it here on a miss. Asked
@@ -299,7 +305,7 @@ impl CalibRawApp {
         // state means nothing was submitted and the gate can stay open.
         if let Some(render_state) = render_state {
             let after = self.preview.dispatch_progress();
-            if after != before {
+            if after != before && !self.preview.fitted_rendering() {
                 // What the batch is timed as is what the user waits for: the
                 // reduced preview while it follows a drag, else the sharp
                 // preview that is shown.
@@ -408,7 +414,7 @@ impl CalibRawApp {
         );
         // Full-frame tone statistics supersede the temporary statistics
         // used by a zoomed crop, so finish that small downstream refresh too.
-        if zoomed {
+        if zoomed && !self.preview.fitted_rendering() {
             self.drain_zoomed_processing(frame);
         }
     }
@@ -463,6 +469,9 @@ impl CalibRawApp {
         preview_masks: &MaskStack,
         preview_source: &Option<Arc<LoadedRaw>>,
     ) {
+        if self.preview.fitted_rendering() {
+            return;
+        }
         let Some(stage) = self.preview.pending_stage else {
             return;
         };
@@ -483,7 +492,9 @@ impl CalibRawApp {
             return;
         };
 
-        if stage == ProcessingStage::Output && self.masks.dirty_layers.iter().any(|dirty| *dirty) {
+        if (stage == ProcessingStage::Output || self.caps().constrained_memory())
+            && self.masks.dirty_layers.iter().any(|dirty| *dirty)
+        {
             if let Err(error) = Self::upload_dirty_preview_masks(
                 pipeline,
                 &render_state.queue,
@@ -514,29 +525,42 @@ impl CalibRawApp {
         let look_lut_failure = pipeline
             .prepare_look_lut(&render_state.queue, params.look_lut())
             .err();
-        if let Err(error) = pipeline.dispatch_stage_with_remove(
-            &render_state.queue,
-            &render_state.device,
-            &params,
-            stage,
-            RemoveSceneContext::full_frame(
-                &self.inpaint.edits,
-                full_raw,
-                &self.develop.target_exposure,
-            ),
-        ) {
-            self.report_error(
-                ErrorKind::Preview,
-                tr_fmt(
-                    "Could not apply Remove to preview: {error}",
-                    &[("error", &format!("{error:#}"))],
+        let delegated = self.caps().constrained_memory();
+        if delegated {
+            self.note_sharp_render_tier(&params, render_tier);
+            let job = FittedJob {
+                first: stage,
+                params,
+                source: Arc::clone(full_raw),
+                remove: Some(Arc::clone(&self.inpaint.edits)),
+                exposure: self.develop.target_exposure,
+            };
+            self.start_fitted_render(job, render_state);
+        } else {
+            if let Err(error) = pipeline.dispatch_stage_with_remove(
+                &render_state.queue,
+                &render_state.device,
+                &params,
+                stage,
+                RemoveSceneContext::full_frame(
+                    &self.inpaint.edits,
+                    full_raw,
+                    &self.develop.target_exposure,
                 ),
-            );
-            self.preview.pending_stage = None;
-            return;
+            ) {
+                self.report_error(
+                    ErrorKind::Preview,
+                    tr_fmt(
+                        "Could not apply Remove to preview: {error}",
+                        &[("error", &format!("{error:#}"))],
+                    ),
+                );
+                self.preview.pending_stage = None;
+                return;
+            }
+            self.note_sharp_render_tier(&params, render_tier);
         }
-        self.note_sharp_render_tier(&params, render_tier);
-        if stage == ProcessingStage::Tone
+        if (stage == ProcessingStage::Tone || (delegated && stage == ProcessingStage::Raw))
             && self
                 .preview
                 .detail
@@ -553,7 +577,7 @@ impl CalibRawApp {
                     }),
             );
         }
-        if stage == ProcessingStage::Output
+        if (stage == ProcessingStage::Output || delegated)
             && preview_masks.has_active(MaskEffect::StyledGlow)
             && self
                 .preview
@@ -568,10 +592,14 @@ impl CalibRawApp {
                 .detail_pending_stage
                 .get_or_insert(ProcessingStage::Output);
         }
-        self.preview.pending_stage = match stage {
-            ProcessingStage::Raw => Some(ProcessingStage::Tone),
-            ProcessingStage::Tone => Some(ProcessingStage::Output),
-            ProcessingStage::Output => None,
+        self.preview.pending_stage = if delegated {
+            None
+        } else {
+            match stage {
+                ProcessingStage::Raw => Some(ProcessingStage::Tone),
+                ProcessingStage::Tone => Some(ProcessingStage::Output),
+                ProcessingStage::Output => None,
+            }
         };
         if let Some(error) = look_lut_failure {
             self.report_look_lut_upload_failure(&error);

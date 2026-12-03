@@ -2160,5 +2160,11 @@
   "Try the next source for the latest Clone or Heal stroke": "Prøv den næste kilde til det seneste Klon- eller Reparér-strøg",
   "Try the next source for the latest Clone or Heal stroke ({shortcut})": "Prøv den næste kilde til det seneste Klon- eller Reparér-strøg ({shortcut})",
   "Next source": "Næste kilde",
-  "Source {number} of {count}": "Kilde {number} af {count}"
+  "Source {number} of {count}": "Kilde {number} af {count}",
+  "History": "Historik",
+  "Opened": "Åbnet",
+  "{first} and {count} more": "{first} og {count} til",
+  "Open a photo to see its edit history.": "Åbn et foto for at se dets redigeringshistorik.",
+  "Hide history and info": "Skjul historik og info",
+  "Show history and info": "Vis historik og info"
 }

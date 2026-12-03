@@ -28,7 +28,7 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut CalibRawApp) {
     let texture = app.preview_base_pipeline().map(|pipeline| {
         (
             pipeline.texture(),
-            [pipeline.gpu().width, pipeline.gpu().height].map(|extent| extent.max(1)),
+            pipeline.size().map(|extent| extent.max(1)),
         )
     });
     // The preview is painted before the sliders; a slider change repaints so

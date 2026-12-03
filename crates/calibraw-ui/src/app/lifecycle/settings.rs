@@ -559,6 +559,25 @@ impl CalibRawApp {
         self.egui_ctx.request_repaint();
     }
 
+    /// Shows or hides the docked Develop layout's left panel.
+    pub(crate) fn set_develop_side_panel_open(&mut self, open: bool) {
+        if self.develop_ui.side_panel_open == open {
+            return;
+        }
+        self.develop_ui.side_panel_open = open;
+        self.persist_performance_settings();
+        self.egui_ctx.request_repaint();
+    }
+
+    /// Shows `tab` in the docked Develop layout's left panel.
+    pub(crate) fn select_develop_side_panel_tab(&mut self, tab: crate::app::SidePanelTab) {
+        if self.develop_ui.side_panel_tab == tab {
+            return;
+        }
+        self.develop_ui.side_panel_tab = tab;
+        self.persist_performance_settings();
+    }
+
     pub(crate) fn select_library_folder(&mut self, folder: PathBuf) {
         if self.library.select_folder(folder, &self.egui_ctx) {
             self.persist_performance_settings();
@@ -690,6 +709,8 @@ impl CalibRawApp {
             last_library_selected_folder: self.library.folder().map(|folder| folder.to_path_buf()),
             library_folder_sidebar_open: self.library.folder_sidebar_open(),
             develop_filmstrip_open: self.develop_ui.filmstrip_open,
+            develop_side_panel_open: self.develop_ui.side_panel_open,
+            develop_side_panel_tab: self.develop_ui.side_panel_tab,
             ..Default::default()
         };
         let Some(settings_path) = self.preferences.performance_settings_path.as_deref() else {

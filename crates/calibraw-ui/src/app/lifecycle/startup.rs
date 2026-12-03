@@ -197,6 +197,8 @@ impl CalibRawApp {
                 filmstrip_centered: None,
                 sidebar_open: true,
                 info_open: false,
+                side_panel_open: performance.develop_side_panel_open,
+                side_panel_tab: performance.develop_side_panel_tab,
                 crop_constraint_reference: None,
                 crop_drag: None,
                 crop_tool: CropTool::Crop,

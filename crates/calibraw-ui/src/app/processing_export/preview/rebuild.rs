@@ -61,7 +61,7 @@ fn fitted_rebuild(
 }
 
 impl CalibRawApp {
-    pub(crate) fn preview_base_pipeline(&self) -> Option<&PreviewPipeline> {
+    pub(crate) fn preview_base_pipeline(&self) -> Option<&FittedPipeline> {
         self.preview.gpu_pipeline.as_ref()
     }
 
@@ -320,6 +320,9 @@ impl CalibRawApp {
     }
 
     pub(in crate::app) fn poll_preview_rebuild_worker(&mut self, frame: &eframe::Frame) {
+        if self.preview.fitted_rendering() {
+            return;
+        }
         let preview_masks = self.preview_mask_stack();
         let preview_source = self.develop.loaded_raw.clone();
         let received = self
@@ -400,6 +403,15 @@ impl CalibRawApp {
                 options,
             )
         };
+        let delegated = self.caps().constrained_memory() && preview_source.is_some();
+        let previous_image = if delegated {
+            self.preview.gpu_pipeline.as_mut().and_then(|graph| {
+                graph.snapshot(render_state, &self.preview.retired_textures);
+                graph.take_snapshot()
+            })
+        } else {
+            None
+        };
         let pipeline_started = Instant::now();
         let mut pipeline_result = build_pipeline();
         let needs_in_place_replacement = self.preview.gpu_pipeline.is_some()
@@ -443,38 +455,66 @@ impl CalibRawApp {
             self.preview.quality_dirty = false;
             return;
         }
-        if let Some(full_raw) = preview_source.as_ref() {
-            if let Err(error) = pipeline.recompute_with_remove(
-                &render_state.queue,
-                &render_state.device,
-                &params,
-                RemoveSceneContext::new(
-                    &self.inpaint.edits,
-                    full_raw,
-                    &self.preview_exposure(),
-                    [0.0, 0.0],
-                    [full_raw.width as f32, full_raw.height as f32],
-                ),
-            ) {
-                self.report_error(
-                    ErrorKind::Preview,
-                    tr_fmt(
-                        "Could not apply Remove to rebuilt preview: {error}",
-                        &[("error", &format!("{error:#}"))],
+        if !delegated {
+            if let Some(full_raw) = preview_source.as_ref() {
+                if let Err(error) = pipeline.recompute_with_remove(
+                    &render_state.queue,
+                    &render_state.device,
+                    &params,
+                    RemoveSceneContext::new(
+                        &self.inpaint.edits,
+                        full_raw,
+                        &self.preview_exposure(),
+                        [0.0, 0.0],
+                        [full_raw.width as f32, full_raw.height as f32],
                     ),
-                );
-                self.preview.quality_dirty = false;
-                return;
+                ) {
+                    self.report_error(
+                        ErrorKind::Preview,
+                        tr_fmt(
+                            "Could not apply Remove to rebuilt preview: {error}",
+                            &[("error", &format!("{error:#}"))],
+                        ),
+                    );
+                    self.preview.quality_dirty = false;
+                    return;
+                }
+            } else {
+                pipeline.recompute(&render_state.queue, &render_state.device, &params);
             }
-        } else {
-            pipeline.recompute(&render_state.queue, &render_state.device, &params);
         }
         drop(self.take_preview_pipeline_and_release_textures());
 
         crate::app::preview_visibility::PreviewVisibility::rebuilt(&self.egui_ctx);
         self.preview.program_template = Some(pipeline.program_template());
         self.develop.preview_raw = Some(prepared.preview_raw);
-        self.preview.gpu_pipeline = Some(self.present_pipeline(pipeline, render_state));
+        let graph = FittedPipeline::from(self.present_pipeline(pipeline, render_state));
+        let graph = if let Some(source) = preview_source.as_ref().filter(|_| delegated) {
+            let job = FittedJob {
+                first: ProcessingStage::Raw,
+                params,
+                source: Arc::clone(source),
+                remove: Some(Arc::clone(&self.inpaint.edits)),
+                exposure: self.preview_exposure(),
+            };
+            match graph.render(
+                previous_image,
+                render_state,
+                &self.preview.retired_textures,
+                &self.egui_ctx,
+                job,
+            ) {
+                Ok(graph) => graph,
+                Err(error) => {
+                    self.preview.quality_dirty = true;
+                    self.report_error(ErrorKind::Preview, error.to_string());
+                    return;
+                }
+            }
+        } else {
+            graph
+        };
+        self.preview.gpu_pipeline = Some(graph);
         self.keep_installed_source(prepared.quality);
         self.develop.target_exposure = self.preview_exposure();
         self.develop.target_look = self.preview_look();
@@ -486,6 +526,11 @@ impl CalibRawApp {
         self.masks.detail_dirty_layers.fill(false);
         self.masks.navigation_dirty_layers.fill(false);
         self.preview.revision = self.preview.revision.wrapping_add(1);
+        // The replacement renders the current edit and discarded both
+        // auxiliary graphs. Compare only owes another render for the original.
+        if delegated && !self.preview.original_requested {
+            self.preview.original_rendered_state = Some((false, self.preview.revision));
+        }
         self.preview.motion_at = (self.preview.zoom > DETAIL_ZOOM_START).then(Instant::now);
         if let (Some(full), Some(preview)) = (&preview_source, &self.develop.preview_raw) {
             self.develop.image_status = tr_fmt("{camera_make} {camera_model} — full {width}×{height}, preview {width2}×{height2} ({quality})", &[("camera_make", &full.camera_make), ("camera_model", &full.camera_model), ("width", &full.width), ("height", &full.height), ("width2", &preview.width), ("height2", &preview.height), ("quality", &prepared.quality.label())]);
@@ -513,6 +558,9 @@ impl CalibRawApp {
     }
 
     pub(in crate::app) fn apply_pending_preview_quality(&mut self, _frame: &eframe::Frame) {
+        if self.preview.fitted_rendering() {
+            return;
+        }
         let preview_source = self.develop.loaded_raw.clone();
         if self.preview.rebuild_receiver.is_some() {
             return;

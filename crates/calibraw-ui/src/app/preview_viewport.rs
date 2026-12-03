@@ -130,8 +130,8 @@ impl CalibRawApp {
                     .or(reduced)
                     .or(full_resolution)
                     .unwrap_or(presented.texture()),
-                presented.gpu().width,
-                presented.gpu().height,
+                presented.size()[0],
+                presented.size()[1],
             )
         });
         let Some((texture_id, pipeline_width, pipeline_height)) = base else {

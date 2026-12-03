@@ -360,6 +360,9 @@ pub(in crate::app) fn zoom_detail_idle_delay() -> Duration {
 mod compare;
 mod detail;
 mod detail_render;
+mod fitted_render;
+use fitted_render::FittedJob;
+pub(crate) use fitted_render::FittedPipeline;
 mod interactive_crop;
 mod navigation;
 mod processing;

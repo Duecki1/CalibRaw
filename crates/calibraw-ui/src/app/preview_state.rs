@@ -536,7 +536,7 @@ impl DetailRebuild {
 pub(crate) struct PreviewState {
     pub(crate) clipping: preview_clipping::ClippingState,
     pub(crate) histogram: preview_histogram::HistogramState,
-    pub(crate) gpu_pipeline: Option<PreviewPipeline>,
+    pub(crate) gpu_pipeline: Option<FittedPipeline>,
     pub(crate) program_template: Option<RawGpuProgramTemplate>,
     pub(crate) retired_textures: TextureRetirement,
     pub(crate) quality: PreviewQuality,

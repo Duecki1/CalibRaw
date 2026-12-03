@@ -98,6 +98,26 @@ impl SidebarTab {
     }
 }
 
+/// The tabs of the docked Develop layout's left panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SidePanelTab {
+    /// The edit history, whose states a click returns to.
+    #[default]
+    History,
+    /// The open photo's metadata.
+    Info,
+}
+
+impl SidePanelTab {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::History => tr("History"),
+            Self::Info => tr("Info"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum InpaintTool {
     #[default]
@@ -543,6 +563,9 @@ pub(crate) struct DevelopUiState {
     pub(crate) sidebar_open: bool,
     /// Whether the Info popover of the docked top bar is open.
     pub(crate) info_open: bool,
+    /// Whether the docked layout's left panel (History and Info) is shown.
+    pub(crate) side_panel_open: bool,
+    pub(crate) side_panel_tab: SidePanelTab,
     pub(crate) crop_constraint_reference: Option<[f32; 4]>,
     pub(crate) crop_drag: Option<CropDragState>,
     pub(crate) crop_tool: CropTool,

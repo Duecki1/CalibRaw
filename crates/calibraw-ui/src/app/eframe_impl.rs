@@ -256,11 +256,31 @@ impl CalibRawApp {
         self.sync_preview_visibility();
         self.advance_remove_worker(frame);
         self.apply_pending_lens_correction(frame);
+        if let Some(graph) = self.preview.gpu_pipeline.as_mut() {
+            match graph.poll() {
+                Ok(Some(elapsed)) => {
+                    if let Some(render) = frame.wgpu_render_state() {
+                        graph.snapshot(render, &self.preview.retired_textures);
+                    }
+                    self.preview.dispatch_gate.record_fitted_render(elapsed);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    if graph.presented().is_none() {
+                        self.preview.gpu_pipeline = None;
+                        self.preview.quality_dirty = true;
+                    }
+                    self.report_error(ErrorKind::Preview, error.to_string());
+                }
+            }
+        }
         self.apply_pending_preview_quality(frame);
         self.render_fitted_exposure();
-        self.advance_preview_detail(frame);
-        self.sync_original_preview(frame);
-        self.sync_compare_original(frame);
+        if !self.preview.fitted_rendering() {
+            self.advance_preview_detail(frame);
+            self.sync_original_preview(frame);
+            self.sync_compare_original(frame);
+        }
         self.poll_compare_reference();
         self.advance_interactive_preview(frame);
         if !self.preview.original_requested {
@@ -272,7 +292,10 @@ impl CalibRawApp {
         self.update_preview_histogram(frame);
         self.refresh_preview_clipping(frame);
 
-        if self.preview.processing_pending() && !self.defer_background_preview_processing() {
+        if !self.preview.fitted_rendering()
+            && self.preview.processing_pending()
+            && !self.defer_background_preview_processing()
+        {
             ctx.request_repaint();
         }
         if self.foreground_operation_active()
@@ -280,6 +303,7 @@ impl CalibRawApp {
             || self.export.publish_pending
             || self.preview.rebuild_receiver.is_some()
             || self.preview.detail_rebuild.is_some()
+            || self.preview.fitted_rendering()
             || self.inpaint_processing()
         {
             ctx.request_repaint_after(Duration::from_millis(80));
@@ -463,6 +487,29 @@ impl eframe::App for CalibRawApp {
                         crate::ui::layout::docked_panel_contents(ui, |ui| {
                             Sidebar::show_desktop_mask_list(ui, self, frame, true);
                         });
+                    });
+            }
+            // Before the filmstrip, so the panel runs the window's height
+            // and the filmstrip stays the canvas's lower end.
+            let side_panel_max = crate::ui::layout::develop_side_panel_max_width(
+                ui.available_rect_before_wrap().width(),
+                viewport_size.x,
+            );
+            crate::ui::layout::remember_develop_side_panel_fits(ui.ctx(), side_panel_max.is_some());
+            if let Some(max) = side_panel_max.filter(|_| self.develop_ui.side_panel_open) {
+                egui::Panel::left(crate::ui::layout::DEVELOP_SIDE_PANEL_ID)
+                    .resizable(true)
+                    .show_separator_line(!surfaces.inset())
+                    .min_size(crate::ui::layout::DEVELOP_SIDE_PANEL_MIN_WIDTH)
+                    .max_size(max)
+                    .default_size(
+                        crate::ui::layout::develop_side_panel_default_width(ui.ctx()).min(max),
+                    )
+                    .frame(surfaces.side_panel_frame(ui))
+                    .show(ui, |ui| {
+                        crate::ui::layout::docked_panel_contents(ui, |ui| {
+                            crate::ui::side_panel::show(ui, self)
+                        })
                     });
             }
         }

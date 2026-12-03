@@ -50,6 +50,7 @@ mod photo_companions;
 use discord_presence::DiscordPresence;
 mod edit_history;
 use edit_history::EditHistory;
+pub(crate) use edit_history::{EditStepId, EditStepPosition};
 mod version_update;
 pub(crate) use version_update::{GITHUB_UPDATE_CHECKS_AVAILABLE, UPDATE_STORE_NAME};
 mod worker;
@@ -305,7 +306,7 @@ impl CalibRawApp {
             .preview
             .gpu_pipeline
             .take()
-            .map(PreviewPipeline::into_gpu);
+            .and_then(FittedPipeline::into_gpu);
         if let Some(pipeline) = pipeline.as_ref() {
             self.preview.program_template = Some(pipeline.program_template());
         }
@@ -389,6 +390,7 @@ pub(crate) use interactive_preview::{shown_pipeline, InteractiveState};
 pub(crate) use preview_dispatch_gate::{Batch, PreviewDispatchGate};
 pub(crate) use preview_texture::{PreviewPipeline, ShownTexture, TextureRetirement};
 pub(crate) use preview_viewport::PreviewViewportAction;
+use processing_export::FittedPipeline;
 mod geometry;
 mod processing_export;
 pub(crate) use geometry::AutoGeometry;

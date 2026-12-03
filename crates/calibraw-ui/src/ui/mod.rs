@@ -15,6 +15,7 @@ pub(crate) mod presets;
 pub(crate) mod preview;
 pub(crate) mod settings;
 pub(crate) mod sheet_reveal;
+pub(crate) mod side_panel;
 pub(crate) mod sidebar;
 pub(crate) mod theme;
 pub(crate) mod tips;

@@ -194,6 +194,10 @@ enum Setup {
     MaskCurve,
     /// Paint a stroke on the populated stack and verify thumbnail reuse.
     MaskBrush,
+    /// Three edits, the last undone, listed in the History panel.
+    EditHistory,
+    /// The left panel on its Info tab.
+    SidePanelInfo,
 }
 
 struct Case {
@@ -216,7 +220,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 42] = [
+const CASES: [Case; 44] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -413,6 +417,14 @@ const CASES: [Case; 42] = [
         setup: Setup::Adjustment(AdjustmentSection::ToneCurve),
         ..case("tone-curve", AppTab::Develop, SidebarTab::Adjustments)
     },
+    Case {
+        setup: Setup::EditHistory,
+        ..case("history", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::SidePanelInfo,
+        ..case("side-panel-info", AppTab::Develop, SidebarTab::Adjustments)
+    },
 ];
 
 impl Case {
@@ -430,7 +442,10 @@ impl Case {
             }
             Setup::MaskPicker | Setup::LightRays | Setup::Compare(_) => true,
             Setup::Adjustment(_) => caps.is_mobile(),
-            Setup::MasksDocked | Setup::MasksCollapsed => caps.is_desktop(),
+            Setup::MasksDocked
+            | Setup::MasksCollapsed
+            | Setup::EditHistory
+            | Setup::SidePanelInfo => caps.is_desktop(),
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
         }
     }
@@ -774,6 +789,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     _ => AdjustmentSection::Light,
                 };
                 let mut original_color_raw = None;
+                let original_exposure = app.develop.exposure;
                 match case.setup {
                     Setup::Adjustment(AdjustmentSection::Color) => {
                         let mut raw = app.develop.loaded_raw.take().unwrap();
@@ -801,6 +817,21 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         let mut rays = EffectComponent::new(MaskEffect::LightShafts);
                         rays.set_style(EffectStyle::light_shafts(LightShaftsMode::Flat));
                         app.masks.stack.masks[1].effect_components.push(rays);
+                    }
+                    Setup::EditHistory => {
+                        for edit in [
+                            |exposure: &mut ExposureParams| exposure.exposure += 0.5,
+                            |exposure: &mut ExposureParams| exposure.saturation += 20.0,
+                            |exposure: &mut ExposureParams| exposure.clarity += 15.0,
+                        ] {
+                            app.note_edit_changed();
+                            edit(&mut app.develop.exposure);
+                            app.commit_edit_history_now();
+                        }
+                        app.undo_edit();
+                    }
+                    Setup::SidePanelInfo => {
+                        app.develop_ui.side_panel_tab = crate::app::SidePanelTab::Info;
                     }
                     Setup::PresetCreate => {
                         app.open_new_preset_editor("Landscape".to_owned());
@@ -1085,6 +1116,12 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 if original_color_raw.is_some() {
                     app.develop.loaded_raw = original_color_raw;
                 }
+                app.develop_ui.side_panel_tab = crate::app::SidePanelTab::History;
+                if case.setup == Setup::EditHistory {
+                    app.develop.exposure = original_exposure;
+                    app.reset_edit_history();
+                    app.mark_pipeline_dirty();
+                }
                 let jobs = context.tessellate(output.shapes, context.pixels_per_point());
                 if case.tab == AppTab::Develop {
                     assert!(
@@ -1163,7 +1200,7 @@ fn open_document(
         &app.preview.retired_textures,
     );
     let image_id = presented.texture();
-    app.preview.gpu_pipeline = Some(presented);
+    app.preview.gpu_pipeline = Some(presented.into());
     image_id
 }
 
@@ -1173,6 +1210,7 @@ fn take_document_pipeline(app: &mut CalibRawApp) -> RawGpuPipeline {
         .take()
         .expect("retain reusable scene pipeline")
         .into_gpu()
+        .expect("the reusable scene graph is idle")
 }
 
 /// Runs frames until the listed photos have their previews, so a capture

@@ -8,6 +8,7 @@ use crate::platform::PlatformCaps;
 pub(crate) const DEVELOP_TOOL_RAIL_ID: &str = "develop_tool_rail";
 pub(crate) const DEVELOP_SIDEBAR_ID: &str = "develop_sidebar_right";
 pub(crate) const DEVELOP_MASK_STRIP_ID: &str = "develop_horizontal_mask_strip";
+pub(crate) const DEVELOP_SIDE_PANEL_ID: &str = "develop_side_panel_left";
 
 /// The frame the app puts around its destinations. It follows the device
 /// class, not the orientation, so turning a tablet keeps its shell.
@@ -45,8 +46,8 @@ impl Shell {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DevelopArrangement {
     /// The toolbar above, the tool rail, sidebar and mask strip docked on the
-    /// right, and the photo fitted into the rest: landscape desktop windows
-    /// and tablets held sideways.
+    /// right, History and Info on the left, and the photo fitted into the
+    /// rest: landscape desktop windows and tablets held sideways.
     Docked,
     /// The photo fills the screen and the tools are drawn over it
     /// ([`crate::ui::develop_viewport`]): portrait screens and phones held
@@ -95,9 +96,9 @@ impl DevelopArrangement {
 
 /// The docked Develop shell's surfaces. With a pointer the top bar and tool
 /// rail sit on the window colour, and the photo canvas (with the filmstrip
-/// below it), the mask column and the adjustment panel are rounded surfaces
-/// inset by the surface gap: 8 points at comfortable density and 6 at
-/// compact (Moduwu's `card_gap`), with the matching surface radius. A
+/// below it), the left panel, the mask column and the adjustment panel are
+/// rounded surfaces inset by the surface gap: 8 points at comfortable density
+/// and 6 at compact (Moduwu's `card_gap`), with the matching surface radius. A
 /// tablet's metrics (`Metrics::tablet`) keep the same gaps; a phone's have
 /// none, so its panels are flat and edge to edge.
 #[derive(Clone, Copy)]
@@ -177,6 +178,26 @@ impl DockedSurfaces {
             })
     }
 
+    /// The left panel (History and Info), at the window's left edge with the
+    /// gap beside and below it; the canvas keeps its own gap from it. Like
+    /// the adjustment panel, its contents pad themselves.
+    pub(crate) fn side_panel_frame(self, ui: &egui::Ui) -> egui::Frame {
+        let inner = egui::Margin {
+            bottom: (f32::from(self.radius) * 0.4).round() as i8,
+            ..egui::Margin::ZERO
+        };
+        if !self.inset() {
+            return moduwu_design::panel_frame(ui).inner_margin(inner);
+        }
+        moduwu_design::surface_frame(ui, ui.visuals().panel_fill)
+            .inner_margin(inner)
+            .outer_margin(egui::Margin {
+                left: self.gap,
+                bottom: self.gap,
+                ..egui::Margin::ZERO
+            })
+    }
+
     /// The docked mask column, between the canvas and the panel, with
     /// `inner` around its contents.
     pub(crate) fn column_frame(self, ui: &egui::Ui, inner: egui::Margin) -> egui::Frame {
@@ -246,6 +267,64 @@ pub(crate) fn panel_padding(ctx: &egui::Context) -> f32 {
     } else {
         14.0
     }
+}
+
+/// Height of a docked panel's header row (its title or tabs): a section
+/// header and 12 points, or a toolbar and 8 points on touch layouts.
+pub(crate) fn panel_header_height(ctx: &egui::Context) -> f32 {
+    let metrics = moduwu_design::Metrics::of(ctx);
+    if metrics.touch_layout {
+        metrics.toolbar_height + 8.0
+    } else {
+        moduwu_design::section_header_height(metrics) + 12.0
+    }
+}
+
+/// The left panel's width before the user resizes it: 260 points, 232 at
+/// compact density and 300 on touch layouts.
+pub(crate) fn develop_side_panel_default_width(ctx: &egui::Context) -> f32 {
+    let metrics = moduwu_design::Metrics::of(ctx);
+    if metrics.touch_layout {
+        300.0
+    } else if metrics.density.is_compact() {
+        232.0
+    } else {
+        260.0
+    }
+}
+
+/// The narrowest and widest the left panel gets, in points.
+pub(crate) const DEVELOP_SIDE_PANEL_MIN_WIDTH: f32 = 200.0;
+const DEVELOP_SIDE_PANEL_MAX_WIDTH: f32 = 400.0;
+/// The photo canvas the left panel leaves at least, in points.
+const DEVELOP_SIDE_PANEL_MIN_CANVAS_WIDTH: f32 = 400.0;
+
+/// The widest the left panel may be where `room` points are left beside the
+/// right-hand panels in a `window` points wide: at most 30 % of the window,
+/// leaving the canvas [`DEVELOP_SIDE_PANEL_MIN_CANVAS_WIDTH`]. `None` where
+/// even its narrowest would not leave that, so it gives way to the photo.
+pub(crate) fn develop_side_panel_max_width(room: f32, window: f32) -> Option<f32> {
+    let max = DEVELOP_SIDE_PANEL_MAX_WIDTH
+        .min(window * 0.3)
+        .min(room - DEVELOP_SIDE_PANEL_MIN_CANVAS_WIDTH);
+    (max >= DEVELOP_SIDE_PANEL_MIN_WIDTH).then_some(max)
+}
+
+fn develop_side_panel_fits_id() -> egui::Id {
+    egui::Id::new(DEVELOP_SIDE_PANEL_ID).with("fits")
+}
+
+/// Records whether the left panel fits this frame, which the top bar, drawn
+/// before the panels, reads on the next ([`develop_side_panel_fits`]).
+pub(crate) fn remember_develop_side_panel_fits(ctx: &egui::Context, fits: bool) {
+    ctx.data_mut(|data| data.insert_temp(develop_side_panel_fits_id(), fits));
+}
+
+/// Whether the left panel fitted beside the photo last frame; its toggle
+/// shows only then.
+pub(crate) fn develop_side_panel_fits(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp(develop_side_panel_fits_id()))
+        .unwrap_or(true)
 }
 
 /// Height of a dashed add row in a panel (New preset, Add effect): 36 pt,

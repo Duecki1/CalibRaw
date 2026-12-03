@@ -84,7 +84,13 @@ impl CalibRawApp {
         };
         let state = &mut self.preview.clipping;
         for (cached, presented) in [
-            (&mut state.base, self.preview.gpu_pipeline.as_ref()),
+            (
+                &mut state.base,
+                self.preview
+                    .gpu_pipeline
+                    .as_ref()
+                    .and_then(FittedPipeline::presented),
+            ),
             (
                 &mut state.detail,
                 self.preview
@@ -139,14 +145,28 @@ impl CalibRawApp {
         } else {
             None
         };
-        let base = composite_texture(
-            &mut state.base,
-            program,
-            render,
-            self.preview.gpu_pipeline.as_ref(),
-            state.shadows,
-            state.highlights,
-        );
+        let base_graph = self.preview.gpu_pipeline.as_ref();
+        let base = if let Some(graph) = base_graph.filter(|graph| graph.presented().is_none()) {
+            state.base.as_ref().and_then(|cached| {
+                cached
+                    .key
+                    .filter(|key| {
+                        key.source == graph.source_texture()
+                            && key.shadows == state.shadows
+                            && key.highlights == state.highlights
+                    })
+                    .map(|_| cached.texture)
+            })
+        } else {
+            composite_texture(
+                &mut state.base,
+                program,
+                render,
+                base_graph.and_then(FittedPipeline::presented),
+                state.shadows,
+                state.highlights,
+            )
+        };
         let detail = composite_texture(
             &mut state.detail,
             program,

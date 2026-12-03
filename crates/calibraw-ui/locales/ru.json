@@ -2160,5 +2160,11 @@
   "Try the next source for the latest Clone or Heal stroke": "Попробовать следующий источник для последнего мазка «Штамп» или «Восстановление»",
   "Try the next source for the latest Clone or Heal stroke ({shortcut})": "Попробовать следующий источник для последнего мазка «Штамп» или «Восстановление» ({shortcut})",
   "Next source": "Следующий источник",
-  "Source {number} of {count}": "Источник {number} из {count}"
+  "Source {number} of {count}": "Источник {number} из {count}",
+  "History": "История",
+  "Opened": "Открытие",
+  "{first} and {count} more": "{first} и ещё {count}",
+  "Open a photo to see its edit history.": "Откройте фото, чтобы увидеть историю его коррекций.",
+  "Hide history and info": "Скрыть историю и информацию",
+  "Show history and info": "Показать историю и информацию"
 }

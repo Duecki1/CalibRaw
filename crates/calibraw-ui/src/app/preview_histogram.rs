@@ -37,7 +37,11 @@ pub(crate) struct HistogramState {
 
 impl CalibRawApp {
     fn histogram_key(&self) -> Option<HistogramKey> {
-        let presented = self.preview.gpu_pipeline.as_ref()?;
+        let presented = self
+            .preview
+            .gpu_pipeline
+            .as_ref()
+            .and_then(FittedPipeline::presented)?;
         let shown = shown_pipeline(Some(presented), &self.preview.interactive)?;
         Some(HistogramKey {
             texture: presented.texture(),
@@ -49,17 +53,22 @@ impl CalibRawApp {
     }
 
     pub(crate) fn current_preview_histogram(&self) -> Option<&PreviewHistogram> {
-        let key = self.histogram_key()?;
+        let graph = self.preview.gpu_pipeline.as_ref()?;
         self.preview
             .histogram
             .displayed
-            .filter(|displayed| displayed.same_view(key))
+            .filter(|displayed| {
+                displayed.texture == graph.source_texture()
+                    && displayed.geometry == self.develop.geometry
+                    && displayed.original == self.preview.original_requested
+            })
             .and(self.preview.histogram.data.as_ref())
     }
 
     pub(super) fn update_preview_histogram(&mut self, frame: &eframe::Frame) {
         let visible = std::mem::take(&mut self.preview.histogram.visible_this_frame);
         let key = self.histogram_key();
+        let rendering = self.preview.fitted_rendering();
         let state = &mut self.preview.histogram;
         let Some(render_state) = frame.wgpu_render_state() else {
             return;
@@ -92,6 +101,9 @@ impl CalibRawApp {
             }
         }
         let Some(key) = key else {
+            if rendering {
+                return;
+            }
             state.data = None;
             state.displayed = None;
             state.requested = None;
@@ -121,7 +133,10 @@ impl CalibRawApp {
             return;
         };
         let source = shown_pipeline(
-            self.preview.gpu_pipeline.as_ref(),
+            self.preview
+                .gpu_pipeline
+                .as_ref()
+                .and_then(FittedPipeline::presented),
             &self.preview.interactive,
         )
         .map(PreviewPipeline::gpu)

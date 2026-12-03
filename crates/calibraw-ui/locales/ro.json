@@ -2160,5 +2160,11 @@
   "Try the next source for the latest Clone or Heal stroke": "Încearcă sursa următoare pentru ultima tușă Clonează sau Reparare",
   "Try the next source for the latest Clone or Heal stroke ({shortcut})": "Încearcă sursa următoare pentru ultima tușă Clonează sau Reparare ({shortcut})",
   "Next source": "Sursa următoare",
-  "Source {number} of {count}": "Sursa {number} din {count}"
+  "Source {number} of {count}": "Sursa {number} din {count}",
+  "History": "Istoric",
+  "Opened": "Deschidere",
+  "{first} and {count} more": "{first} și încă {count}",
+  "Open a photo to see its edit history.": "Deschide o fotografie pentru a-i vedea istoricul editărilor.",
+  "Hide history and info": "Ascunde istoricul și informațiile",
+  "Show history and info": "Afișează istoricul și informațiile"
 }

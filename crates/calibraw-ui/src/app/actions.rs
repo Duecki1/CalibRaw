@@ -7,6 +7,8 @@ pub(crate) enum AppAction {
     SaveEdits,
     SelectSidebarTab(SidebarTab),
     SelectInpaintTool(InpaintTool),
+    /// Return the edit to a state of its history (the History panel).
+    JumpToEditStep(EditStepId),
 }
 
 impl CalibRawApp {
@@ -16,6 +18,7 @@ impl CalibRawApp {
             AppAction::RedoEdit => self.can_redo_edit(),
             AppAction::SaveEdits => self.can_save_edits(),
             AppAction::SelectSidebarTab(_) | AppAction::SelectInpaintTool(_) => true,
+            AppAction::JumpToEditStep(_) => self.develop.loaded_raw.is_some(),
         }
     }
 
@@ -29,6 +32,7 @@ impl CalibRawApp {
             AppAction::SaveEdits => self.save_edits_now(),
             AppAction::SelectSidebarTab(tab) => self.select_sidebar_tab_action(tab),
             AppAction::SelectInpaintTool(tool) => self.select_inpaint_tool_action(tool),
+            AppAction::JumpToEditStep(step) => self.jump_to_edit_step(step),
         }
         true
     }

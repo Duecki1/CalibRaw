@@ -2160,5 +2160,11 @@
   "Try the next source for the latest Clone or Heal stroke": "Essayer la source suivante pour le dernier trait Cloner ou Corriger",
   "Try the next source for the latest Clone or Heal stroke ({shortcut})": "Essayer la source suivante pour le dernier trait Cloner ou Corriger ({shortcut})",
   "Next source": "Source suivante",
-  "Source {number} of {count}": "Source {number} sur {count}"
+  "Source {number} of {count}": "Source {number} sur {count}",
+  "History": "Historique",
+  "Opened": "Ouverture",
+  "{first} and {count} more": "{first} et {count} de plus",
+  "Open a photo to see its edit history.": "Ouvrez une photo pour voir son historique de retouche.",
+  "Hide history and info": "Masquer l’historique et les infos",
+  "Show history and info": "Afficher l’historique et les infos"
 }

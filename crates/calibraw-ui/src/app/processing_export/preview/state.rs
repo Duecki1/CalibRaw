@@ -4,7 +4,10 @@ use crate::i18n::tr_fmt;
 impl PreviewState {
     /// The GPU pipeline of the fitted (full-image) preview, if one is shown.
     pub(crate) fn pipeline(&self) -> Option<&RawGpuPipeline> {
-        self.gpu_pipeline.as_ref().map(PreviewPipeline::gpu)
+        self.gpu_pipeline
+            .as_ref()
+            .and_then(FittedPipeline::presented)
+            .map(PreviewPipeline::gpu)
     }
 
     pub(in crate::app) fn source_viewport_pixels(&self) -> [u32; 2] {
@@ -60,8 +63,15 @@ impl PreviewState {
         self.zoom > DETAIL_ZOOM_START
     }
 
+    pub(in crate::app) fn fitted_rendering(&self) -> bool {
+        self.gpu_pipeline
+            .as_ref()
+            .is_some_and(|graph| graph.presented().is_none())
+    }
+
     pub(crate) fn processing_pending(&self) -> bool {
-        self.detail_pending_stage.is_some()
+        self.fitted_rendering()
+            || self.detail_pending_stage.is_some()
             || self.navigation_pending_stage.is_some()
             || self.pending_stage.is_some()
     }
@@ -295,6 +305,8 @@ impl CalibRawApp {
                 full_raw.prime_highlight_model(exposure);
             }
         }
+        let delegated = self.caps().constrained_memory();
+        let mut fitted_job = None;
         // Reported once the borrows of `exposure` and the pipelines end.
         let mut remove_errors = Vec::new();
         if let (Some(raw), Some(pipeline), Some(full_raw)) = (
@@ -306,7 +318,16 @@ impl CalibRawApp {
                 GpuParams::new_with_profile_color(exposure, masks, raw, &profile_color(raw))
                     .with_vignette_geometry(self.develop.geometry)
                     .with_look_lut(look);
-            if self.preview.original_requested {
+            if delegated {
+                fitted_job = Some(FittedJob {
+                    first: ProcessingStage::Raw,
+                    params,
+                    remove: (!self.preview.original_requested)
+                        .then(|| Arc::clone(&self.inpaint.edits)),
+                    source: Arc::clone(full_raw),
+                    exposure: *exposure,
+                });
+            } else if self.preview.original_requested {
                 pipeline.recompute(&render_state.queue, &render_state.device, &params);
             } else if let Err(error) = pipeline.recompute_with_remove(
                 &render_state.queue,
@@ -405,6 +426,9 @@ impl CalibRawApp {
             detail
                 .pipeline
                 .show_completed(&render_state.device, &render_state.queue);
+        }
+        if let Some(job) = fitted_job {
+            self.start_fitted_render(job, render_state);
         }
         for error in remove_errors {
             self.report_error(ErrorKind::Preview, error);

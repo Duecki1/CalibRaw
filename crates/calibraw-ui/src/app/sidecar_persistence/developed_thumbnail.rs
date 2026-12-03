@@ -192,6 +192,10 @@ impl CalibRawApp {
             self.persistence.developed_thumbnail_pending = None;
             return;
         }
+        // A fitted render wakes the UI when its output is ready to copy.
+        if self.preview.fitted_rendering() {
+            return;
+        }
         if self.preview.quality_dirty
             || self.develop.lens_correction_dirty
             || self.lens_correction_busy()

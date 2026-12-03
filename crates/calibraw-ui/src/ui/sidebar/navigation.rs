@@ -59,11 +59,7 @@ impl Sidebar {
     fn show_sidebar_header(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         let padding = crate::ui::layout::panel_padding(ui.ctx());
         let metrics = moduwu_design::Metrics::of(ui.ctx());
-        let height = if metrics.touch_layout {
-            metrics.toolbar_height + 8.0
-        } else {
-            moduwu_design::section_header_height(metrics) + 12.0
-        };
+        let height = crate::ui::layout::panel_header_height(ui.ctx());
         let width = ui.available_width().max(1.0);
         let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(width, height))
             .shrink2(egui::vec2(padding, 0.0));

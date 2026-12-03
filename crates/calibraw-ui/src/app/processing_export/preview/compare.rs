@@ -117,6 +117,7 @@ impl CalibRawApp {
             .preview
             .gpu_pipeline
             .as_ref()
+            .and_then(FittedPipeline::presented)
             .map(|presented| FittedKey {
                 revision,
                 texture: presented.texture(),
@@ -159,7 +160,10 @@ impl CalibRawApp {
             fitted_due,
             fitted_key,
             self.develop.preview_raw.as_ref(),
-            self.preview.gpu_pipeline.as_ref(),
+            self.preview
+                .gpu_pipeline
+                .as_ref()
+                .and_then(FittedPipeline::presented),
         ) {
             let gpu = presented.gpu();
             // The photo's own camera profile, as Full view shows it.

@@ -2160,5 +2160,11 @@
   "Try the next source for the latest Clone or Heal stroke": "Son Klonla veya İyileştir darbesi için sonraki kaynağı dene",
   "Try the next source for the latest Clone or Heal stroke ({shortcut})": "Son Klonla veya İyileştir darbesi için sonraki kaynağı dene ({shortcut})",
   "Next source": "Sonraki kaynak",
-  "Source {number} of {count}": "Kaynak {number} / {count}"
+  "Source {number} of {count}": "Kaynak {number} / {count}",
+  "History": "Geçmiş",
+  "Opened": "Açılış",
+  "{first} and {count} more": "{first} ve {count} diğer",
+  "Open a photo to see its edit history.": "Düzenleme geçmişini görmek için bir fotoğraf açın.",
+  "Hide history and info": "Geçmişi ve bilgileri gizle",
+  "Show history and info": "Geçmişi ve bilgileri göster"
 }

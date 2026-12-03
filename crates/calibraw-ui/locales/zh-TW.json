@@ -2160,5 +2160,11 @@
   "Try the next source for the latest Clone or Heal stroke": "為最近的仿制或修復筆畫嘗試下一個源點",
   "Try the next source for the latest Clone or Heal stroke ({shortcut})": "為最近的仿制或修復筆畫嘗試下一個源點（{shortcut}）",
   "Next source": "下一個源點",
-  "Source {number} of {count}": "源點 {number}/{count}"
+  "Source {number} of {count}": "源點 {number}/{count}",
+  "History": "歷史記錄",
+  "Opened": "開啟時",
+  "{first} and {count} more": "{first}及另外 {count} 項",
+  "Open a photo to see its edit history.": "開啟相片以查看其編輯歷史記錄。",
+  "Hide history and info": "隱藏歷史記錄和資訊",
+  "Show history and info": "顯示歷史記錄和資訊"
 }

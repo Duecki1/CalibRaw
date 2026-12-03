@@ -305,6 +305,10 @@ impl CalibRawApp {
     }
 
     pub(in crate::app) fn poll_lens_correction_worker(&mut self, frame: &eframe::Frame) {
+        // Installing the prepared source needs the fitted graph back from its job.
+        if self.preview.fitted_rendering() {
+            return;
+        }
         if !self.foreground_operation_is(ForegroundOperationKind::LensCorrection) {
             return;
         }
@@ -509,7 +513,7 @@ impl CalibRawApp {
                 return Ok(());
             }
             self.take_preview_pipeline_and_release_textures();
-            self.preview.gpu_pipeline = Some(self.present_pipeline(pipeline, render_state));
+            self.preview.gpu_pipeline = Some(self.present_pipeline(pipeline, render_state).into());
         }
 
         if !operation.accepts_result(self.persistence.document_generation) {

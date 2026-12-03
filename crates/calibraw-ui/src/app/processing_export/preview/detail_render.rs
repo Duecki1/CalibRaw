@@ -250,7 +250,7 @@ fn render_remaining_stages(render: DetailRender) -> DetailRender {
 /// Waits until the GPU has run everything submitted to `queue`, polling
 /// without blocking: a blocking poll holds the lock `Queue::submit` needs, so
 /// it would hold off the UI's frames for as long as it waited.
-fn wait_for_queue(device: &wgpu::Device, queue: &wgpu::Queue) {
+pub(super) fn wait_for_queue(device: &wgpu::Device, queue: &wgpu::Queue) {
     let done = Arc::new(AtomicBool::new(false));
     let signal = Arc::clone(&done);
     queue.on_submitted_work_done(move || signal.store(true, Ordering::Release));

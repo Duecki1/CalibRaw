@@ -437,7 +437,10 @@ impl CalibRawApp {
             return;
         };
         let full_frame = full_frame_tone_pipeline(
-            self.preview.gpu_pipeline.as_ref(),
+            self.preview
+                .gpu_pipeline
+                .as_ref()
+                .and_then(FittedPipeline::presented),
             self.preview.navigation.as_ref(),
             self.preview.pending_stage,
         );

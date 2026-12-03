@@ -85,6 +85,8 @@ pub(super) struct PassWork {
     banded: bool,
     /// Driver-specific execution bound, independent of timing estimates.
     max_band_workgroups: u64,
+    /// A paced worker must finish this band before queueing another.
+    pace_each_band: bool,
 }
 
 /// Conservative execution bound shared by banded processing and export geometry.
@@ -110,6 +112,10 @@ impl PassWork {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         entry.hash(&mut hasher);
         let adapter = device.adapter_info();
+        let pace_each_band = entry == "gather_defocus"
+            && adapter.backend == wgpu::Backend::Vulkan
+            && adapter.vendor == 0x13b5
+            && adapter.device == 0x74021000;
         // On the Redmi BXM-8-256 two 48x5 map bands finished, then the
         // adaptive 48x26 dispatch stalled until the driver reset the GPU.
         let max_band_workgroups = if entry == "build_styled_glow_map_level"
@@ -119,6 +125,11 @@ impl PassWork {
             && adapter.driver_info == "25.1@6715691"
         {
             PROBE_WORKGROUPS
+        } else if pace_each_band {
+            // On the M11 cheap empty blur bins trained the estimator to send
+            // 63 x 94 groups at once. An occupied bin then held presentation
+            // for seconds. A typical fitted row here has 63 groups.
+            64
         } else {
             driver_workgroup_limit(&adapter).unwrap_or(u64::MAX)
         };
@@ -126,6 +137,7 @@ impl PassWork {
             key: hasher.finish(),
             banded: super::shaders::entry_reads_dispatch_band(entry),
             max_band_workgroups,
+            pace_each_band,
         }
     }
 
@@ -336,15 +348,19 @@ impl<'a> WorkEncoder<'a> {
     /// Closes the open chunk and submits it, so what is encoded next is its
     /// own submission.
     pub(super) fn cut(&mut self) {
+        self.cut_chunk(false);
+    }
+
+    fn cut_chunk(&mut self, wait_if_paced: bool) {
         if matches!(self.target, Target::Discard) || crate::gpu_errors::device_was_lost() {
             return;
         }
         let encoder = std::mem::replace(&mut self.encoder, Self::begin(self.device, self.label));
-        self.submit_chunk(encoder);
+        self.submit_chunk(encoder, wait_if_paced);
     }
 
     /// Submits `encoder`, which holds the open chunk.
-    fn submit_chunk(&mut self, encoder: wgpu::CommandEncoder) {
+    fn submit_chunk(&mut self, encoder: wgpu::CommandEncoder, wait_if_paced: bool) {
         // A failed pacing wait may have published terminal device loss.
         // Do not submit the rest of this stage to an invalid device; its
         // readback and the UI's recovery report the original failure.
@@ -386,7 +402,7 @@ impl<'a> WorkEncoder<'a> {
                 in_flight.finish(ran);
             });
         }
-        if paced && self.outstanding >= chunk_target() {
+        if paced && (wait_if_paced || self.outstanding >= chunk_target()) {
             if self.wait_for_chunk(&submission, "paced GPU work") {
                 pending.clear();
                 self.outstanding = Duration::ZERO;
@@ -481,10 +497,16 @@ impl<'a> WorkEncoder<'a> {
             let whole_pass = row == 0 && band == rows;
             // A band is a chunk of its own; whole passes share a chunk until
             // it reaches the target.
-            let fits = match (self.open_estimate, band_estimate) {
-                (Some(open), Some(band)) => whole_pass && open + band <= target,
-                _ => false,
-            };
+            // A driver-bounded band on a worker must also bound the queue
+            // ahead of presentation, even if a previous band was empty.
+            let paced_band = banded
+                && pass.work.pace_each_band
+                && matches!(self.target, Target::Queue { paced: true, .. });
+            let fits = !paced_band
+                && match (self.open_estimate, band_estimate) {
+                    (Some(open), Some(band)) => whole_pass && open + band <= target,
+                    _ => false,
+                };
             if !fits && !self.open.is_empty() {
                 self.cut();
             }
@@ -505,8 +527,8 @@ impl<'a> WorkEncoder<'a> {
                 (Some(open), Some(band)) => Some(open + band),
                 _ => None,
             };
-            if !whole_pass || band_estimate.is_none() {
-                self.cut();
+            if paced_band || !whole_pass || band_estimate.is_none() {
+                self.cut_chunk(paced_band);
             }
             row += band;
         }
@@ -536,7 +558,7 @@ impl<'a> WorkEncoder<'a> {
         }
         let pending = stage_timing::resolve(timing, &mut self.encoder);
         let encoder = std::mem::replace(&mut self.encoder, Self::begin(self.device, self.label));
-        self.submit_chunk(encoder);
+        self.submit_chunk(encoder, false);
         if let Some(pending) = pending {
             pending.report();
         }

@@ -374,6 +374,8 @@ crop takes its tone statistics from it. There is one reduced graph at a time,
 built from the sharp preview's source (the fitted proxy, or the crop's raw);
 it counts against the same GPU budget and is dropped when that source changes,
 when an export starts, or when the GPU is no longer slow.
+On memory-constrained devices a fitted render job owns the graph until its GPU work completes. The UI displays a copy of the last result, accepts further edits and polls the result channel. Replacing the document drops the receiver, so a late job cannot publish into another photo.
+
 The fitted preview graph is built with mask layers for its masks plus spare layers in steps of four (`fitted_pipeline_options`, `preview_mask_layer_capacity`), not every layer the editor allows; one with fewer layers than masks is rebuilt (`fitted_mask_capacity_stale`) and keeps showing its last frame until then. On Android the fitted and zoomed graphs are sized against shares of the RAM-scaled working-set limit that remain after an export tile and the navigation graph (`MobilePreviewRole`, `bounded_mobile_preview_edge`); a Preview graph accounts only for its RGBA8 readback, since RGBA32F readbacks need `ProcessingQuality::High`. Where the platform allows (`PlatformCaps::full_resolution_preview`), an idle editor renders the whole photo from the native RAW on a worker thread with its own graph and shows the scaled result (`app/full_resolution.rs`) in place of the fitted texture while the fitted output is unchanged.
 Each mask effect is described once, in the effect registry of `calibraw-core`
 (`pipeline/masks/effects/`): its shader ID, the lanes its settings pack, the passes it

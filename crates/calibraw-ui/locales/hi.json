@@ -2160,5 +2160,11 @@
   "Try the next source for the latest Clone or Heal stroke": "पिछले क्लोन या हील स्ट्रोक के लिए अगला स्रोत आज़माएँ",
   "Try the next source for the latest Clone or Heal stroke ({shortcut})": "पिछले क्लोन या हील स्ट्रोक के लिए अगला स्रोत आज़माएँ ({shortcut})",
   "Next source": "अगला स्रोत",
-  "Source {number} of {count}": "स्रोत {number} / {count}"
+  "Source {number} of {count}": "स्रोत {number} / {count}",
+  "History": "इतिहास",
+  "Opened": "खोला गया",
+  "{first} and {count} more": "{first} और {count} अन्य",
+  "Open a photo to see its edit history.": "संपादन इतिहास देखने के लिए कोई फ़ोटो खोलें।",
+  "Hide history and info": "इतिहास और जानकारी छिपाएँ",
+  "Show history and info": "इतिहास और जानकारी दिखाएँ"
 }

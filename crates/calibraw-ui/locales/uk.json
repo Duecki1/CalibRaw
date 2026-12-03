@@ -2160,5 +2160,11 @@
   "Try the next source for the latest Clone or Heal stroke": "Спробувати наступне джерело для останнього мазка «Клонувати» або «Відновити»",
   "Try the next source for the latest Clone or Heal stroke ({shortcut})": "Спробувати наступне джерело для останнього мазка «Клонувати» або «Відновити» ({shortcut})",
   "Next source": "Наступне джерело",
-  "Source {number} of {count}": "Джерело {number} з {count}"
+  "Source {number} of {count}": "Джерело {number} з {count}",
+  "History": "Історія",
+  "Opened": "Відкриття",
+  "{first} and {count} more": "{first} і ще {count}",
+  "Open a photo to see its edit history.": "Відкрийте фото, щоб побачити історію його змін.",
+  "Hide history and info": "Приховати історію та інформацію",
+  "Show history and info": "Показати історію та інформацію"
 }

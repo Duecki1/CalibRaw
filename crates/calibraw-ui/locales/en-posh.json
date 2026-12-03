@@ -2153,5 +2153,11 @@
   "Try the next source for the latest Clone or Heal stroke": "Try the next source for the most recent Clone or Heal stroke",
   "Try the next source for the latest Clone or Heal stroke ({shortcut})": "Try the next source for the most recent Clone or Heal stroke ({shortcut})",
   "Next source": "Next source",
-  "Source {number} of {count}": "Source {number} of {count}"
+  "Source {number} of {count}": "Source {number} of {count}",
+  "History": "History",
+  "Opened": "Opened",
+  "{first} and {count} more": "{first} and {count} further",
+  "Open a photo to see its edit history.": "Kindly open a photograph to peruse its editing history.",
+  "Hide history and info": "Conceal history and info",
+  "Show history and info": "Display history and info"
 }

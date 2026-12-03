@@ -416,7 +416,7 @@ impl CalibRawApp {
                 self.install_raw_edit_timer(loaded.editing_time_ms);
                 self.preview.program_template = Some(loaded.pipeline.program_template());
                 self.preview.gpu_pipeline =
-                    Some(self.present_pipeline(loaded.pipeline, render_state));
+                    Some(self.present_pipeline(loaded.pipeline, render_state).into());
                 self.develop.review = loaded.review;
                 self.develop.exposure = loaded.exposure;
                 self.develop.geometry = loaded.geometry.sanitized();

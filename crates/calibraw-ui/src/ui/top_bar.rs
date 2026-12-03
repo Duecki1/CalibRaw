@@ -639,13 +639,14 @@ impl TopBar {
     }
 
     /// The Develop controls at the right of a right-to-left toolbar row,
-    /// rightmost first: the panel toggle, Settings, Export, zoom, the rating
+    /// rightmost first: the panel toggles, Settings, Export, zoom, the rating
     /// where the row is wide, Compare, Redo, Undo and the save status.
     /// `toolbar_width` chooses how much of each fits; a narrower row keeps
     /// the rating in the photo's Info popover.
     fn show_develop_controls(ui: &mut Ui, app: &mut CalibRawApp, toolbar_width: f32) {
         let group_gap = Self::group_gap(ui);
         Self::show_sidebar_toggle(ui, app);
+        Self::show_side_panel_toggle(ui, app);
         Self::show_settings_button(ui, app);
         ui.add_space(4.0);
         Self::show_export_button(ui, app, true);
@@ -702,6 +703,30 @@ impl TopBar {
         .clicked()
         {
             app.develop_ui.sidebar_open = !open;
+        }
+    }
+
+    /// Shows or hides the left panel (History and Info), quiet like the
+    /// editing panel's toggle beside it; nothing where the panel gives way
+    /// to the photo.
+    fn show_side_panel_toggle(ui: &mut Ui, app: &mut CalibRawApp) {
+        if !crate::ui::layout::develop_side_panel_fits(ui.ctx()) {
+            return;
+        }
+        let open = app.develop_ui.side_panel_open;
+        if moduwu_design::ghost_icon_button(
+            ui,
+            crate::ui::icons::UiIcon::SidePanel.glyph(),
+            Self::icon_edge(ui),
+            if open {
+                tr("Hide history and info")
+            } else {
+                tr("Show history and info")
+            },
+        )
+        .clicked()
+        {
+            app.set_develop_side_panel_open(!open);
         }
     }
 
