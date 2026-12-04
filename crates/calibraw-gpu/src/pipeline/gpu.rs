@@ -34,6 +34,7 @@ mod histogram;
 mod mask_layers;
 mod output_parts;
 mod preview_budget;
+mod program_compile;
 mod readback;
 mod resources;
 mod scene;
@@ -74,6 +75,7 @@ pub(crate) use preview_budget::{
     gpu_working_set_is_limited, scale_with_mobile_export_tile, ExportTileShape,
 };
 pub use preview_budget::{preview_mask_layer_capacity, MobilePreviewRole, PreviewResourceShape};
+use program_compile::{compile_demands, compile_in_order, ProgramDemand};
 pub(crate) use readback::NonFiniteReadback;
 pub(crate) use readback::PendingSceneReadback;
 use readback::*;
@@ -410,6 +412,32 @@ pub struct RawGpuProgramTemplate {
     pipeline_cache: Option<Arc<PersistentGpuPipelineCache>>,
 }
 
+/// Which programs [`RawGpuProgramTemplate::compile_programs`] compiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TemplatePrograms {
+    /// Every program a pipeline of the template can encode with, so that an
+    /// edit compiles nothing on the thread that renders it
+    /// ([`RawGpuProgramTemplate::renders_without_compiling`]): each pass's
+    /// program, every demosaic variant, and for a program that dispatches
+    /// effects the one for no effects. The programs with every effect are
+    /// left out: their compile is the slowest, has crashed native drivers,
+    /// and an edit with effects renders with its set's program.
+    Every,
+    /// The programs most edits use: scene preparation and tone, local tone
+    /// and the view, the passes of Lens Blur and Glow, and the effect set
+    /// programs of each alone.
+    Common,
+}
+
+/// The entries of the programs [`TemplatePrograms::Common`] names besides
+/// Lens Blur's and Glow's.
+const COMMON_ENTRIES: [&str; 4] = [
+    "prepare_scene_node",
+    "apply_scene_tone_node",
+    "apply_local_scene_tone_node",
+    "apply_view_node",
+];
+
 /// Templates share compiled and deferred programs. Construction warms the
 /// active passes; optional effects compile only when dispatched. Preparing a
 /// selected demosaic variant can take seconds, so call [`Self::compile_for_params`]
@@ -428,6 +456,92 @@ impl RawGpuProgramTemplate {
         for program in self.bayer_demosaic_programs() {
             program.for_demosaic_params(&params.camera);
         }
+    }
+
+    /// Compiles the missing programs `which` names, one at a time on the
+    /// calling thread, until `cancelled` returns true, and saves them to the
+    /// persistent pipeline cache. Returns how many compiled. Blocks for as long
+    /// as compiling takes: call it off the UI thread. A pipeline built from
+    /// this template, or another copy of it, uses the programs.
+    pub fn compile_programs(&self, which: TemplatePrograms, cancelled: &dyn Fn() -> bool) -> usize {
+        let Some(device) = self.pipelines.first().map(|program| program.device.clone()) else {
+            return 0;
+        };
+        let compiled = compile_in_order(&device, self.demands(which), cancelled);
+        if compiled > 0 {
+            if let Err(error) = self.persist_pipeline_cache() {
+                log::warn!("could not save the GPU pipeline cache: {error:#}");
+            }
+        }
+        compiled
+    }
+
+    fn demands(&self, which: TemplatePrograms) -> Vec<ProgramDemand> {
+        let mut demands = Vec::new();
+        for program in &self.pipelines {
+            match which {
+                TemplatePrograms::Every => {
+                    if program.effects.is_some() {
+                        demands.extend(ProgramDemand::effects(
+                            program,
+                            EffectSet::default(),
+                            Readiness::Wait,
+                        ));
+                    } else {
+                        demands.extend(
+                            (0..DEMOSAIC_VARIANT_COUNT)
+                                .map(|variant| ProgramDemand::demosaic(program, variant)),
+                        );
+                    }
+                }
+                TemplatePrograms::Common => {
+                    let entry = program.entry.as_str();
+                    if COMMON_ENTRIES.contains(&entry)
+                        || DEFOCUS_ENTRIES.contains(&entry)
+                        || STYLED_GLOW_ENTRIES.contains(&entry)
+                    {
+                        demands.push(ProgramDemand::base(program));
+                    }
+                    let Some(effects) = &program.effects else {
+                        continue;
+                    };
+                    for effect in [MaskEffect::Defocus, MaskEffect::StyledGlow] {
+                        let set = EffectSet::from_effects([effect]);
+                        if effects.dispatched_among(set) == set {
+                            demands.extend(ProgramDemand::effects(program, set, Readiness::Wait));
+                        }
+                    }
+                }
+            }
+        }
+        demands
+    }
+
+    /// Whether a pipeline built from these programs renders `params` without
+    /// compiling on the thread that encodes. It does once
+    /// [`TemplatePrograms::Every`] is compiled and the programs that dispatch
+    /// effects are ready for `params`' effect set (`effect_programs`): its
+    /// program is compiled, or a preview renders with the program with every
+    /// effect while a worker compiles the set's.
+    pub fn renders_without_compiling(&self, params: &GpuParams) -> bool {
+        let set = EffectSet::of_slots(params.mask_slots());
+        let quality_readiness = Readiness::of_quality(self.processing_quality);
+        let variant = demosaic_variant_for(&params.camera);
+        self.pipelines.iter().all(|program| {
+            if program.effects.is_none() {
+                // Every pass's program, as a pipeline may encode any of them
+                // when the edit changes.
+                return ProgramDemand::base(program).is_compiled()
+                    && ProgramDemand::demosaic(program, variant).is_compiled();
+            }
+            let readiness = if program.compiled.get().is_some() {
+                quality_readiness
+            } else {
+                Readiness::Wait
+            };
+            ProgramDemand::effects(program, set, readiness)
+                .is_none_or(|demand| demand.is_compiled())
+        })
     }
 
     /// Saves the programs compiled so far to the persistent pipeline cache the
@@ -465,6 +579,9 @@ pub struct GpuProgramPrewarm {
     /// Held while a pipeline is built without a template, so two jobs that
     /// start together compile its programs once.
     building: Mutex<()>,
+    /// Whether [`Self::note_common_programs_compiled`] ran, for a prewarm
+    /// without a cache directory.
+    common_programs_compiled: AtomicBool,
 }
 
 impl GpuProgramPrewarm {
@@ -538,6 +655,54 @@ impl GpuProgramPrewarm {
             .iter()
             .find(|template| template.fits(raw, quality))
             .cloned()
+    }
+
+    /// The programs this prewarm shares: the startup programs, if they were
+    /// compiled, and those kept from pipelines built without them. Never waits
+    /// for the startup programs.
+    pub fn templates(&self) -> Vec<Arc<RawGpuProgramTemplate>> {
+        let mut templates: Vec<Arc<RawGpuProgramTemplate>> = self
+            .result
+            .lock()
+            .ok()
+            .and_then(|slot| {
+                slot.as_ref()
+                    .and_then(|result| result.as_ref().ok().cloned())
+            })
+            .into_iter()
+            .collect();
+        if let Ok(kept) = self.kept.lock() {
+            templates.extend(kept.iter().cloned());
+        }
+        templates
+    }
+
+    /// Whether this build has not yet compiled [`TemplatePrograms::Common`]
+    /// ahead ([`Self::note_common_programs_compiled`]): after an update, the
+    /// driver compiles every program anew. Recorded beside the persistent
+    /// pipeline cache; without a cache directory, once per run.
+    pub fn common_programs_due(&self) -> bool {
+        match self.common_programs_marker() {
+            Some(path) => std::fs::read_to_string(path)
+                .map_or(true, |version| version.trim() != env!("CARGO_PKG_VERSION")),
+            None => !self.common_programs_compiled.load(Ordering::Acquire),
+        }
+    }
+
+    /// Records that this build compiled [`TemplatePrograms::Common`] ahead.
+    pub fn note_common_programs_compiled(&self) {
+        self.common_programs_compiled.store(true, Ordering::Release);
+        if let Some(path) = self.common_programs_marker() {
+            if let Err(error) = std::fs::write(&path, env!("CARGO_PKG_VERSION")) {
+                log::warn!("could not write {}: {error}", path.display());
+            }
+        }
+    }
+
+    fn common_programs_marker(&self) -> Option<std::path::PathBuf> {
+        self.cache_directory
+            .as_ref()
+            .map(|directory| directory.join("gpu-common-programs-version"))
     }
 
     /// The persistent cache pipelines built without a template compile with.
@@ -1772,6 +1937,11 @@ impl RawGpuPipeline {
             );
         }
         let finish = &self.passes[self.indices.demosaic_finish_index];
+        let variant = demosaic_variant_for(&params.camera);
+        if let Some(demands) = encoder.program_demands() {
+            demands.push(ProgramDemand::demosaic(&finish.pipeline, variant));
+            return;
+        }
         self.dispatch_pass(
             encoder,
             "calibraw demosaic finish",
@@ -1779,7 +1949,7 @@ impl RawGpuPipeline {
             &self.pass_bind_group(finish),
             finish.workgroups,
             finish.pipeline.work,
-            demosaic_variant_for(&params.camera) as u64,
+            variant as u64,
         );
     }
 
@@ -2060,6 +2230,14 @@ impl RawGpuPipeline {
         label: &str,
         bind_group: &wgpu::BindGroup,
     ) {
+        if let Some(demands) = encoder.program_demands() {
+            demands.extend(ProgramDemand::effects(
+                &pass.pipeline,
+                self.uploaded_effect_set(),
+                self.effect_readiness_of(pass),
+            ));
+            return;
+        }
         let effect_program = self.effect_program(pass);
         // Each program has its own cost: 1 + the effects it holds, 0 for the
         // program with every effect.
@@ -2139,16 +2317,24 @@ impl RawGpuPipeline {
     /// effect (`effect_programs`). Both compute the same image.
     fn effect_program(&self, pass: &Pass) -> Option<(wgpu::ComputePipeline, EffectSet)> {
         let effects = pass.pipeline.effects.as_ref()?;
-        let set = EffectSet::from_bits(self.uploaded_effects.load(Ordering::Acquire));
+        effects.program(self.uploaded_effect_set(), self.effect_readiness_of(pass))
+    }
+
+    /// The effects of the active slots of the parameters last uploaded.
+    fn uploaded_effect_set(&self) -> EffectSet {
+        EffectSet::from_bits(self.uploaded_effects.load(Ordering::Acquire))
+    }
+
+    /// Whether encoding `pass` waits for its effect set's program.
+    fn effect_readiness_of(&self, pass: &Pass) -> Readiness {
         // The asynchronous path needs an already usable fallback. Compiling
         // every effect just to cover the first specialized compile has crashed
         // native drivers and blocks the preview longer than the smaller program.
-        let readiness = if pass.pipeline.compiled.get().is_some() {
+        if pass.pipeline.compiled.get().is_some() {
             self.effect_readiness
         } else {
             Readiness::Wait
-        };
-        effects.program(set, readiness)
+        }
     }
 
     fn pass_bind_group(&self, pass_record: &Pass) -> wgpu::BindGroup {

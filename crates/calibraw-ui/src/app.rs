@@ -391,6 +391,7 @@ pub(crate) use preview_dispatch_gate::{Batch, PreviewDispatchGate};
 pub(crate) use preview_texture::{PreviewPipeline, ShownTexture, TextureRetirement};
 pub(crate) use preview_viewport::PreviewViewportAction;
 use processing_export::FittedPipeline;
+use processing_export::ProgramWarmup;
 mod geometry;
 mod processing_export;
 pub(crate) use geometry::AutoGeometry;

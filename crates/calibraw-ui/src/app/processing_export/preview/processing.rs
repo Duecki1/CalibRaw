@@ -492,7 +492,21 @@ impl CalibRawApp {
             return;
         };
 
-        if (stage == ProcessingStage::Output || self.caps().constrained_memory())
+        let render_tier = self.sharp_render_tier();
+        let params = GpuParams::new_with_profile_color(
+            &self.develop.target_exposure,
+            preview_masks,
+            raw,
+            self.preview_profile_color(raw),
+        )
+        .with_vignette_geometry(self.develop.geometry)
+        .with_look_lut(self.develop.target_look.as_ref())
+        .with_render_tier(render_tier);
+        // Constrained devices always render the fitted preview on a worker.
+        // Elsewhere a render that would compile a GPU program does too, so the
+        // canvas keeps its last frame while the driver compiles.
+        let delegated = self.caps().constrained_memory() || self.fitted_render_compiles(&params);
+        if (stage == ProcessingStage::Output || delegated)
             && self.masks.dirty_layers.iter().any(|dirty| *dirty)
         {
             if let Err(error) = Self::upload_dirty_preview_masks(
@@ -508,16 +522,6 @@ impl CalibRawApp {
             }
         }
 
-        let render_tier = self.sharp_render_tier();
-        let params = GpuParams::new_with_profile_color(
-            &self.develop.target_exposure,
-            preview_masks,
-            raw,
-            self.preview_profile_color(raw),
-        )
-        .with_vignette_geometry(self.develop.geometry)
-        .with_look_lut(self.develop.target_look.as_ref())
-        .with_render_tier(render_tier);
         let Some(full_raw) = preview_source.as_ref() else {
             self.preview.pending_stage = None;
             return;
@@ -525,7 +529,6 @@ impl CalibRawApp {
         let look_lut_failure = pipeline
             .prepare_look_lut(&render_state.queue, params.look_lut())
             .err();
-        let delegated = self.caps().constrained_memory();
         if delegated {
             self.note_sharp_render_tier(&params, render_tier);
             let job = FittedJob {
@@ -604,6 +607,20 @@ impl CalibRawApp {
         if let Some(error) = look_lut_failure {
             self.report_look_lut_upload_failure(&error);
         }
+    }
+}
+
+impl CalibRawApp {
+    /// Whether rendering `params` on the fitted graph would compile a GPU
+    /// program on the thread that encodes it
+    /// (`RawGpuProgramTemplate::renders_without_compiling`): until the idle
+    /// warm-up has compiled the preview's programs (`program_warmup`), or for
+    /// an effect set whose program is new.
+    fn fitted_render_compiles(&self, params: &GpuParams) -> bool {
+        self.preview
+            .program_template
+            .as_ref()
+            .is_some_and(|template| !template.renders_without_compiling(params))
     }
 }
 

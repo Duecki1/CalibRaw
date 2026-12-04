@@ -96,6 +96,16 @@ impl FittedPipeline {
         shown.show(graph.gpu(), &render.device, &render.queue);
     }
 
+    /// Shows the graph's own output again, which a render on a worker left
+    /// in the display copy, so that renders encoded on this thread show. For
+    /// devices that render the fitted preview on a worker only now and then
+    /// (`advance_main_processing_stage`); call it once the graph is back.
+    pub(crate) fn show_live(&mut self) {
+        if matches!(self.state, FittedState::Ready(_)) {
+            self.shown = None;
+        }
+    }
+
     /// The replacement can display the previous fitted photo, scaled to its
     /// new size, until its own first render completes.
     pub(super) fn take_snapshot(&mut self) -> Option<ShownTexture> {

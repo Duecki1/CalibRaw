@@ -5,8 +5,8 @@ use super::{
     CfaKind, ExposureParams, GeometryTransform, GpuParams, GpuProgramPrewarm, GpuWait,
     LensGeometryMap, LoadedRaw, MaskStack, NativeRect, OutputColorSpace, OutputTransfer,
     OutputTransform, PipelineOptions, ProcessingQuality, ProcessingStage, ProxySpec,
-    RawGpuPipeline, RemoveEditState, RemoveSceneContext, TilePlan, TileSpec, EXPORT_TILE_HALO,
-    MAX_LOCAL_MASKS, MIN_EXPORT_TILE_HALO, SLOW_GPU_WAIT, TONE_GUIDE_CELL_SIZE,
+    RawGpuPipeline, RawGpuProgramTemplate, RemoveEditState, RemoveSceneContext, TilePlan, TileSpec,
+    EXPORT_TILE_HALO, MAX_LOCAL_MASKS, MIN_EXPORT_TILE_HALO, SLOW_GPU_WAIT, TONE_GUIDE_CELL_SIZE,
 };
 use super::{
     export_mask_atlas_edge_limit, resample_geometry, ExportTileShape, GeometryFootprint,

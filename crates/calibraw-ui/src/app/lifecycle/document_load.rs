@@ -254,6 +254,20 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             sidecar_needs_rewrite = true;
         }
         record_edit_state(&exposure, &masks);
+        // The edit's programs compile beside the corrections, analyses and
+        // proxy below; the preview pipeline then finds them compiled or
+        // waits for the ones still compiling.
+        compile_preview_programs_ahead(PreviewProgramsAhead {
+            device: &device,
+            queue: &queue,
+            programs: &programs,
+            original: &original_raw,
+            preview_quality,
+            fitted_viewport_pixels,
+            exposure: exposure.applied(true),
+            masks: &masks,
+            geometry,
+        });
 
         let selected_camera_profile =
             profile_request.applied_profile(&camera_profiles, &original_raw);
@@ -1158,6 +1172,111 @@ fn build_preview_proxy(
     ));
     calibraw_core::diagnostics::record_raw("Preview proxy", &preview_raw);
     preview_raw
+}
+
+/// What [`compile_preview_programs_ahead`] compiles for.
+struct PreviewProgramsAhead<'a> {
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+    programs: &'a PreviewProgramSources,
+    /// The decoded photo, before the corrections that keep its layout.
+    original: &'a Arc<LoadedRaw>,
+    preview_quality: PreviewQuality,
+    fitted_viewport_pixels: [u32; 2],
+    /// The edit as rendered, with the lens card taken as on: its card only
+    /// resets what it switches off.
+    exposure: ExposureParams,
+    masks: &'a MaskStack,
+    geometry: GeometryTransform,
+}
+
+/// Starts compiling the preview programs of the edit on a thread of its own,
+/// into the programs [`create_preview_pipeline`] reuses, while the open
+/// corrects and analyses the photo. The programs the RAW stage uses depend on
+/// the preview proxy's layout, so the thread builds a proxy as the open does
+/// (from the decoded photo, without its corrections, which keep the layout) and
+/// compiles with a 64 px tile of it (`compile_programs_for_edits`). The look
+/// is not resolved yet: the pipeline compiles its program itself. Nothing
+/// waits for the thread; a failure is only recorded, and the pipeline then
+/// compiles what is missing.
+fn compile_preview_programs_ahead(ahead: PreviewProgramsAhead<'_>) {
+    let PreviewProgramsAhead {
+        device,
+        queue,
+        programs,
+        original,
+        preview_quality,
+        fitted_viewport_pixels,
+        exposure,
+        masks,
+        geometry,
+    } = ahead;
+    let mask_count = masks.masks.len();
+    let quality = fitted_pipeline_options(mask_count).quality;
+    let retained = programs
+        .retained_template
+        .clone()
+        .filter(|template| template.fits(original, quality));
+    let shared = programs.shared_programs.clone();
+    if retained.is_none() && shared.is_none() {
+        return;
+    }
+    let device = device.clone();
+    let queue = queue.clone();
+    let original = Arc::clone(original);
+    let masks = masks.clone();
+    let spawned = std::thread::Builder::new()
+        .name("calibraw-open-program-compile".to_owned())
+        .spawn(move || {
+            let started = Instant::now();
+            let spec = ProxySpec {
+                max_edge: preview_quality.proxy_edge_for_fitted_source(
+                    fitted_viewport_pixels,
+                    original.width,
+                    original.height,
+                    geometry,
+                    original.cfa_kind,
+                    mask_count,
+                ),
+            };
+            let proxy = if original.width.max(original.height) <= spec.max_edge {
+                original
+            } else {
+                Arc::new(build_proxy(&original, spec))
+            };
+            let target = match (&retained, &shared) {
+                (Some(template), _) => crate::pipeline::EditPrograms::Template(template),
+                (None, Some(prewarm)) => crate::pipeline::EditPrograms::Shared(prewarm),
+                (None, None) => return,
+            };
+            let result = crate::pipeline::compile_programs_for_edits(
+                &device,
+                &queue,
+                target,
+                &proxy,
+                quality,
+                crate::pipeline::ProgramEdits {
+                    exposure: &exposure,
+                    masks: &masks,
+                    geometry,
+                    look: None,
+                },
+            );
+            calibraw_core::diagnostics::record(match result {
+                Ok(()) => format!(
+                    "Preview programs of the opening edit compiled ahead in {:.3}s",
+                    started.elapsed().as_secs_f64()
+                ),
+                Err(error) => {
+                    format!("Preview programs could not be compiled ahead: {error:#}")
+                }
+            });
+        });
+    if let Err(error) = spawned {
+        calibraw_core::diagnostics::record(format!(
+            "Preview program compile thread could not start: {error}"
+        ));
+    }
 }
 
 /// Builds the preview pipeline, reusing compiled programs from the previous

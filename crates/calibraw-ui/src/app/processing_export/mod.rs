@@ -8,9 +8,11 @@ mod carousel;
 mod export;
 mod lens;
 mod preview;
+mod program_warmup;
 pub(in crate::app) use preview::DetailRender;
 pub(crate) use preview::FittedPipeline;
 pub(crate) use preview::OriginalPictures;
+pub(crate) use program_warmup::ProgramWarmup;
 mod replay;
 
 pub(super) use carousel::SlidePublish;

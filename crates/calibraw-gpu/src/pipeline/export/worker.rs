@@ -257,27 +257,42 @@ pub(super) fn ensure_export_not_cancelled(cancellation: &AtomicBool) -> Result<(
     Ok(())
 }
 
-/// The edits an export renders, for [`compile_export_programs`].
-pub struct ExportProgramEdits<'a> {
+/// The edits a render uses, for [`compile_programs_for_edits`].
+pub struct ProgramEdits<'a> {
     pub exposure: &'a ExposureParams,
     pub masks: &'a MaskStack,
     pub geometry: GeometryTransform,
     pub look: Option<&'a ResolvedLook>,
 }
 
-/// Compiles into the programs `prewarm` shares those exporting `raw` with `edits` uses (its
-/// effects, colour denoise and demosaic variant), so the export does not wait for them, and
-/// saves them to the persistent pipeline cache. It renders nothing: it builds a 64 px tile's
-/// graph, whose construction compiles what the edits select. Blocks for as long as compiling
-/// takes; call it off the UI thread.
-pub fn compile_export_programs(
+/// The programs [`compile_programs_for_edits`] compiles into.
+#[derive(Clone, Copy)]
+pub enum EditPrograms<'a> {
+    /// Those of a pipeline built from the template ([`PipelineOptions::programs`]).
+    Template(&'a RawGpuProgramTemplate),
+    /// Those the prewarm shares for the photo's sensor layout and the render
+    /// quality ([`RawGpuPipeline::new_reusing`]).
+    Shared(&'a GpuProgramPrewarm),
+}
+
+/// Compiles into `programs` those a pipeline of `quality` rendering `raw` with
+/// `edits` uses (its effects, colour denoise and demosaic variant), so the
+/// pipeline built later does not wait for them, and saves them to the
+/// persistent pipeline cache. It renders nothing: it builds a 64 px tile's
+/// graph, whose construction compiles what the edits select. Its halo is the
+/// smallest an export tile has: the halo sizes the tile, not what it runs, and
+/// an effect's whole halo (over a thousand pixels for some) would make the
+/// graph as large as a preview's while one may be in use or being built.
+/// Blocks for as long as compiling takes; call it off the UI thread.
+pub fn compile_programs_for_edits(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    prewarm: &GpuProgramPrewarm,
+    programs: EditPrograms<'_>,
     raw: &LoadedRaw,
-    edits: ExportProgramEdits<'_>,
+    quality: ProcessingQuality,
+    edits: ProgramEdits<'_>,
 ) -> Result<()> {
-    let ExportProgramEdits {
+    let ProgramEdits {
         exposure,
         masks,
         geometry,
@@ -285,7 +300,7 @@ pub fn compile_export_programs(
     } = edits;
     let spec = TileSpec {
         core_edge: 64,
-        halo: required_export_tile_halo(exposure, masks),
+        halo: MIN_EXPORT_TILE_HALO,
     };
     let tile = *TilePlan::new(raw.width, raw.height, spec)
         .tiles
@@ -303,15 +318,43 @@ pub fn compile_export_programs(
     )
     .with_vignette_geometry(geometry)
     .with_look_lut(look);
-    RawGpuPipeline::new_reusing(
+    let options = PipelineOptions::new(quality).mask_atlas_edge(64);
+    match programs {
+        EditPrograms::Template(template) => {
+            RawGpuPipeline::new(
+                device,
+                queue,
+                &tile_raw,
+                &params,
+                options.programs(template),
+            )
+            .context("compile the programs of the edit")?;
+            template.persist_pipeline_cache()?;
+        }
+        EditPrograms::Shared(prewarm) => {
+            RawGpuPipeline::new_reusing(device, queue, &tile_raw, &params, options, Some(prewarm))
+                .context("compile the programs of the edit")?;
+            prewarm.persist_pipeline_cache()?;
+        }
+    }
+    Ok(())
+}
+
+/// [`compile_programs_for_edits`] for exporting `raw` with the programs
+/// `prewarm` shares with exports.
+pub fn compile_export_programs(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    prewarm: &GpuProgramPrewarm,
+    raw: &LoadedRaw,
+    edits: ProgramEdits<'_>,
+) -> Result<()> {
+    compile_programs_for_edits(
         device,
         queue,
-        &tile_raw,
-        &params,
-        PipelineOptions::new(ProcessingQuality::High).mask_atlas_edge(64),
-        Some(prewarm),
+        EditPrograms::Shared(prewarm),
+        raw,
+        ProcessingQuality::High,
+        edits,
     )
-    .context("compile the export programs")?;
-    prewarm.persist_pipeline_cache()?;
-    Ok(())
 }

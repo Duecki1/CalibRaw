@@ -1261,6 +1261,10 @@ impl RawGpuPipeline {
         layers: u32,
     ) {
         let pass = &self.passes[self.indices.defocus_pass_index + dispatch.program];
+        if let Some(demands) = encoder.program_demands() {
+            demands.push(ProgramDemand::base(&pass.pipeline));
+            return;
+        }
         self.dispatch_pass(
             encoder,
             &pass.pipeline.entry,

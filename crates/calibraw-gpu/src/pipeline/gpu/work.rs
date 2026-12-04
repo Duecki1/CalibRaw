@@ -20,6 +20,7 @@
 //! On a fast GPU a stage stays one submission, as before; a slow one gets as
 //! many as its speed requires.
 
+use super::program_compile::ProgramDemand;
 use super::resources::GpuBudgetReservation;
 use super::wait::{wait_for_submission, GpuWait};
 use crate::stage_timing::{self, StageTiming};
@@ -286,6 +287,9 @@ pub(super) struct WorkEncoder<'a> {
     open_estimate: Option<Duration>,
     /// The estimate of what was submitted since the last wait.
     outstanding: Duration,
+    /// For an encoder that only collects the programs its passes would use
+    /// ([`Self::collecting`]); its passes encode nothing.
+    demands: Option<Vec<ProgramDemand>>,
 }
 
 impl Deref for WorkEncoder<'_> {
@@ -328,6 +332,28 @@ impl<'a> WorkEncoder<'a> {
         Self::with_target(device, Target::Discard, label)
     }
 
+    /// A stage whose passes are not encoded: each notes the program it would
+    /// use ([`Self::program_demands`]), for compiling them before the stage
+    /// is encoded (`program_compile`). Other commands are encoded and dropped
+    /// as with [`Self::discarded`].
+    pub(super) fn collecting(device: &'a wgpu::Device, label: &'static str) -> Self {
+        Self {
+            demands: Some(Vec::new()),
+            ..Self::discarded(device, label)
+        }
+    }
+
+    /// Where a pass notes its program instead of encoding, for an encoder
+    /// that collects them ([`Self::collecting`]).
+    pub(super) fn program_demands(&mut self) -> Option<&mut Vec<ProgramDemand>> {
+        self.demands.as_mut()
+    }
+
+    /// The programs the passes noted ([`Self::collecting`]).
+    pub(super) fn into_program_demands(self) -> Vec<ProgramDemand> {
+        self.demands.unwrap_or_default()
+    }
+
     fn with_target(device: &'a wgpu::Device, target: Target<'a>, label: &'static str) -> Self {
         Self {
             device,
@@ -338,6 +364,7 @@ impl<'a> WorkEncoder<'a> {
             open_description: String::new(),
             open_estimate: Some(Duration::ZERO),
             outstanding: Duration::ZERO,
+            demands: None,
         }
     }
 
