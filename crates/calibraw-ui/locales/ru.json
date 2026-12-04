@@ -2192,5 +2192,9 @@
   "Add an effect inside a mask to apply it only there, such as Glow on the sky.": "Добавьте эффект внутри маски, чтобы он действовал только там, например «Свечение» на небе.",
   "Light Rays in Effects add shafts of light that trees and window frames cut into rays.": "«Световые лучи» в «Эффектах» добавляют пучки света, которые деревья и оконные рамы разбивают на лучи.",
   "Lens Blur in Effects blurs by distance like a fast lens, with scene depth generated automatically.": "«Размытие объектива» в «Эффектах» размывает по расстоянию, как светосильный объектив, с автоматически созданной глубиной сцены.",
-  "Fog in Effects uses scene depth, so the haze thickens with distance.": "«Туман» в «Эффектах» использует глубину сцены, поэтому дымка густеет с расстоянием."
+  "Fog in Effects uses scene depth, so the haze thickens with distance.": "«Туман» в «Эффектах» использует глубину сцены, поэтому дымка густеет с расстоянием.",
+  "Create Edit Replay, in the Export panel's ⋯ menu, turns your edit into a short video of how it came together.": "«Создать воспроизведение коррекций» в меню ⋯ панели экспорта превращает вашу обработку в короткое видео о том, как она создавалась.",
+  "Save your edit as a preset to give other photos the same look in one click.": "Сохраните обработку как пресет, чтобы одним щелчком придать другим фото тот же вид.",
+  "Double-click a slider to reset it.": "Дважды щёлкните ползунок, чтобы сбросить его.",
+  "Click Compare to see the photo without your edits.": "Нажмите «Сравнить», чтобы увидеть фото без ваших правок."
 }

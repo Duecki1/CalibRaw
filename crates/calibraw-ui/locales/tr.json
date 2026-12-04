@@ -2192,5 +2192,9 @@
   "Add an effect inside a mask to apply it only there, such as Glow on the sky.": "Bir efekti yalnızca orada uygulamak için maskenin içine ekleyin; örneğin gökyüzüne Parıltı.",
   "Light Rays in Effects add shafts of light that trees and window frames cut into rays.": "Efektler'deki Işık Işınları, ağaçların ve pencere çerçevelerinin ışınlara böldüğü ışık huzmeleri ekler.",
   "Lens Blur in Effects blurs by distance like a fast lens, with scene depth generated automatically.": "Efektler'deki Lens Bulanıklığı, otomatik oluşturulan sahne derinliğiyle parlak bir lens gibi uzaklığa göre bulanıklaştırır.",
-  "Fog in Effects uses scene depth, so the haze thickens with distance.": "Efektler'deki Sis sahne derinliğini kullanır, böylece pus uzaklıkla yoğunlaşır."
+  "Fog in Effects uses scene depth, so the haze thickens with distance.": "Efektler'deki Sis sahne derinliğini kullanır, böylece pus uzaklıkla yoğunlaşır.",
+  "Create Edit Replay, in the Export panel's ⋯ menu, turns your edit into a short video of how it came together.": "Dışa aktarma panelinin ⋯ menüsündeki Düzenleme Tekrar Oynatımı Oluştur, düzenlemenizi nasıl oluştuğunu gösteren kısa bir videoya dönüştürür.",
+  "Save your edit as a preset to give other photos the same look in one click.": "Düzenlemenizi ön ayar olarak kaydedin ve diğer fotoğraflara tek tıklamayla aynı görünümü verin.",
+  "Double-click a slider to reset it.": "Sıfırlamak için bir kaydırıcıya çift tıklayın.",
+  "Click Compare to see the photo without your edits.": "Fotoğrafı düzenlemeleriniz olmadan görmek için Karşılaştır'a tıklayın."
 }

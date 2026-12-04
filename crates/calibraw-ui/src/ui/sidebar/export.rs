@@ -602,9 +602,12 @@ impl Sidebar {
 
                 if let Some((fraction, phase)) = app.edit_replay_progress_state() {
                     ui.add_space(moduwu_design::SPACE_SM);
-                    ui.add_sized(
-                        [ui.available_width(), 18.0],
-                        egui::ProgressBar::new(fraction).text(phase),
+                    crate::ui::progress_dialog::progress_rows(
+                        ui,
+                        &phase,
+                        Some(fraction),
+                        tr("Edit Replay"),
+                        false,
                     );
                 }
 
@@ -618,9 +621,12 @@ impl Sidebar {
                             tr_fmt("Exporting — {completed}/{total} tiles", &[("completed", &completed), ("total", &total)]),
                         )
                     };
-                    ui.add_sized(
-                        [ui.available_width(), 18.0],
-                        egui::ProgressBar::new(fraction).text(text),
+                    crate::ui::progress_dialog::progress_rows(
+                        ui,
+                        &text,
+                        (total > 0).then_some(fraction),
+                        tr("Exporting"),
+                        false,
                     );
                     if let Some((done, batch_total)) = app.library_batch_export_progress() {
                         ui.label(

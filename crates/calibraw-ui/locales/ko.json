@@ -2186,5 +2186,9 @@
   "Add an effect inside a mask to apply it only there, such as Glow on the sky.": "마스크 안에 효과를 추가하면 하늘에 발광을 주는 것처럼 그 부분에만 적용됩니다.",
   "Light Rays in Effects add shafts of light that trees and window frames cut into rays.": "효과의 광선은 나무와 창틀에 가려 줄기로 갈라지는 빛줄기를 더합니다.",
   "Lens Blur in Effects blurs by distance like a fast lens, with scene depth generated automatically.": "효과의 렌즈 흐림은 자동으로 생성한 장면 깊이로 밝은 렌즈처럼 거리에 따라 흐리게 합니다.",
-  "Fog in Effects uses scene depth, so the haze thickens with distance.": "효과의 안개는 장면 깊이를 사용하므로 멀수록 안개가 짙어집니다."
+  "Fog in Effects uses scene depth, so the haze thickens with distance.": "효과의 안개는 장면 깊이를 사용하므로 멀수록 안개가 짙어집니다.",
+  "Create Edit Replay, in the Export panel's ⋯ menu, turns your edit into a short video of how it came together.": "내보내기 패널의 ⋯ 메뉴에 있는 편집 재생본 만들기는 편집 과정을 짧은 동영상으로 만들어 줍니다.",
+  "Save your edit as a preset to give other photos the same look in one click.": "편집을 프리셋으로 저장하면 한 번의 클릭으로 다른 사진에 같은 느낌을 줄 수 있습니다.",
+  "Double-click a slider to reset it.": "슬라이더를 두 번 클릭하면 초기화됩니다.",
+  "Click Compare to see the photo without your edits.": "비교를 클릭하면 편집 전 사진을 볼 수 있습니다."
 }

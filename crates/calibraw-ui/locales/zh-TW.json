@@ -2192,5 +2192,9 @@
   "Add an effect inside a mask to apply it only there, such as Glow on the sky.": "在遮色片中加入效果，即可只在該處套用，例如為天空加上“光晕”。",
   "Light Rays in Effects add shafts of light that trees and window frames cut into rays.": "“效果”中的“光線”會加入光束，樹木和窗框會把它分割成一道道光線。",
   "Lens Blur in Effects blurs by distance like a fast lens, with scene depth generated automatically.": "“效果”中的“鏡頭模糊”像大光圈鏡頭一樣依距離虛化，場景深度會自動產生。",
-  "Fog in Effects uses scene depth, so the haze thickens with distance.": "“效果”中的“霧”使用場景深度，因此霧氣會隨距離變濃。"
+  "Fog in Effects uses scene depth, so the haze thickens with distance.": "“效果”中的“霧”使用場景深度，因此霧氣會隨距離變濃。",
+  "Create Edit Replay, in the Export panel's ⋯ menu, turns your edit into a short video of how it came together.": "“匯出”面板 ⋯ 選單中的“建立編輯回放”可將你的編輯過程製作成一段短片。",
+  "Save your edit as a preset to give other photos the same look in one click.": "將編輯儲存為預設，按一下即可讓其他照片呈現相同效果。",
+  "Double-click a slider to reset it.": "按兩下滑桿即可將其重設。",
+  "Click Compare to see the photo without your edits.": "按一下“比較”即可查看未經編輯的照片。"
 }

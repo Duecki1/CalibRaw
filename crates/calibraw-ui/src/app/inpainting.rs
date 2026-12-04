@@ -322,17 +322,20 @@ impl CalibRawApp {
         if !matches!(self.inpaint.job, Some(InpaintJob::Remove(_))) {
             return;
         }
-        let Some(progress) = self.inpaint.processing_progress.as_ref() else {
+        let Some(progress) = self.inpaint.processing_progress.clone() else {
             return;
         };
-        if super::foreground::show_processing_dialog(
-            ctx,
-            "remove-operation-progress",
-            tr("Applying Remove"),
-            progress,
-            false,
-            None,
-        ) {
+        let tip = self.progress_tip(ctx);
+        if (crate::ui::progress_dialog::ProgressDialog {
+            id: "remove-operation-progress",
+            title: tr("Applying Remove"),
+            progress: &progress,
+            cancel: crate::ui::progress_dialog::ProgressCancel::Offered,
+            warning: None,
+            tip,
+        })
+        .show(ctx)
+        {
             self.cancel_remove_processing();
         }
     }

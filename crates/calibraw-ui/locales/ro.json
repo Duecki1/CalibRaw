@@ -2192,5 +2192,9 @@
   "Add an effect inside a mask to apply it only there, such as Glow on the sky.": "Adăugați un efect într-o mască pentru a-l aplica doar acolo, de exemplu Strălucire pe cer.",
   "Light Rays in Effects add shafts of light that trees and window frames cut into rays.": "Raze de lumină din Efecte adaugă fascicule de lumină pe care copacii și ramele ferestrelor le despart în raze.",
   "Lens Blur in Effects blurs by distance like a fast lens, with scene depth generated automatically.": "Estompare de obiectiv din Efecte estompează după distanță ca un obiectiv luminos, cu adâncimea scenei generată automat.",
-  "Fog in Effects uses scene depth, so the haze thickens with distance.": "Ceață din Efecte folosește adâncimea scenei, așa că ceața se îndesește cu distanța."
+  "Fog in Effects uses scene depth, so the haze thickens with distance.": "Ceață din Efecte folosește adâncimea scenei, așa că ceața se îndesește cu distanța.",
+  "Create Edit Replay, in the Export panel's ⋯ menu, turns your edit into a short video of how it came together.": "Creează o redare a editărilor, din meniul ⋯ al panoului de export, transformă editarea dvs. într-un scurt videoclip despre cum a prins contur.",
+  "Save your edit as a preset to give other photos the same look in one click.": "Salvați editarea ca presetare pentru a da altor fotografii același aspect cu un singur clic.",
+  "Double-click a slider to reset it.": "Faceți dublu clic pe un glisor pentru a-l reseta.",
+  "Click Compare to see the photo without your edits.": "Faceți clic pe Compară pentru a vedea fotografia fără editările dvs."
 }

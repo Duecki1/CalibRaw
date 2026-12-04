@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::tr;
+use crate::ui::progress_dialog::{ProgressCancel, ProgressDialog};
 use calibraw_ai::AiFeature;
 use std::sync::atomic::Ordering;
 
@@ -34,116 +35,6 @@ impl ForegroundOperation {
     pub(in crate::app) fn accepts_result(&self, generation: u64) -> bool {
         self.is_for_document(generation) && !self.is_cancelled()
     }
-}
-
-/// The blocking progress dialog: the running phase beside the completed
-/// percent, the bar, a line of detail and, for long tasks, a `tip` to read
-/// while waiting. Returns whether Cancel was chosen.
-pub(super) fn show_processing_dialog(
-    ctx: &egui::Context,
-    id: &str,
-    title: &str,
-    progress: &ForegroundProgress,
-    cancelling: bool,
-    tip: Option<&crate::ui::progress_tips::ProgressTip>,
-) -> bool {
-    let mut cancel = false;
-    moduwu_design::Dialog::new(id, title).show_with_footer(
-        ctx,
-        |ui| {
-            let (fraction, units) = match &progress.value {
-                ForegroundProgressValue::Units {
-                    completed,
-                    total,
-                    unit,
-                } if *total > 0 => {
-                    let units = unit.as_deref().map_or_else(
-                        || format!("{completed} / {total}"),
-                        |unit| format!("{completed} / {total} {unit}"),
-                    );
-                    (Some(*completed as f32 / *total as f32), Some(units))
-                }
-                // The task's units mix as it runs, so only a share of the
-                // whole accompanies the bar.
-                ForegroundProgressValue::Fraction { fraction } => (Some(*fraction), None),
-                ForegroundProgressValue::Units { .. } | ForegroundProgressValue::Indeterminate => {
-                    (None, None)
-                }
-            };
-            let fraction = fraction.map(|fraction| fraction.clamp(0.0, 1.0));
-
-            ui.horizontal_top(|ui| {
-                let percent = fraction.map(|fraction| {
-                    egui::WidgetText::from(
-                        egui::RichText::new(format!("{:.0}%", fraction * 100.0)).strong(),
-                    )
-                    .into_galley(
-                        ui,
-                        Some(egui::TextWrapMode::Extend),
-                        f32::INFINITY,
-                        egui::TextStyle::Body,
-                    )
-                });
-                let percent_width = percent
-                    .as_ref()
-                    .map_or(0.0, |galley| galley.size().x + moduwu_design::SPACE_SM);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width() - percent_width, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| ui.add(egui::Label::new(&progress.phase).wrap()),
-                );
-                if let Some(percent) = percent {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                        ui.add(egui::Label::new(percent));
-                    });
-                }
-            });
-            ui.add_space(moduwu_design::SPACE_SM);
-            // Dimmed and still while the task stops.
-            ui.add_enabled_ui(!cancelling, |ui| {
-                moduwu_design::progress_bar(ui, fraction, title);
-            });
-
-            let detail = if cancelling {
-                Some(tr("Stopping at the next safe point…"))
-            } else {
-                progress.detail.as_deref().or(units.as_deref())
-            };
-            if let Some(detail) = detail {
-                ui.add_space(moduwu_design::SPACE_XS);
-                ui.label(
-                    egui::RichText::new(detail)
-                        .small()
-                        .color(ui.visuals().weak_text_color()),
-                );
-            }
-
-            if let Some(tip) = tip {
-                ui.add_space(moduwu_design::SPACE_LG);
-                crate::ui::progress_tips::show(ui, tip);
-            }
-        },
-        |ui| {
-            cancel = ui
-                .add_enabled_ui(!cancelling, |ui| {
-                    moduwu_design::secondary_button(ui, tr(tr("Cancel")))
-                })
-                .inner
-                .clicked();
-            if !cancel
-                && !cancelling
-                && moduwu_design::dialog_keyboard_action(
-                    ui,
-                    moduwu_design::DialogKeyboard::CLOSE_ONLY,
-                    false,
-                ) == moduwu_design::DialogAction::Cancel
-            {
-                cancel = true;
-            }
-        },
-    );
-    ctx.request_repaint_after(Duration::from_millis(50));
-    cancel
 }
 
 impl CalibRawApp {
@@ -195,15 +86,22 @@ impl CalibRawApp {
         };
         let kind = operation.kind;
         let progress = operation.progress.clone();
-        let cancelling = operation.cancelling;
-        if show_processing_dialog(
-            ctx,
-            "foreground-operation-progress",
-            kind.title(),
-            &progress,
-            cancelling,
-            None,
-        ) {
+        let cancel = if operation.cancelling {
+            ProgressCancel::Stopping
+        } else {
+            ProgressCancel::Offered
+        };
+        let tip = self.progress_tip(ctx);
+        if (ProgressDialog {
+            id: "foreground-operation-progress",
+            title: kind.title(),
+            progress: &progress,
+            cancel,
+            warning: None,
+            tip,
+        })
+        .show(ctx)
+        {
             self.cancel_foreground_operation();
         }
     }

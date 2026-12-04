@@ -167,7 +167,7 @@ pub(crate) struct UiState {
     /// The feature tip offered and not yet answered.
     pub(in crate::app) tip: Option<ShownTip>,
     /// Which tip the progress dialog of a long task shows.
-    pub(in crate::app) progress_tips: super::background_tasks::ProgressTipTurns,
+    pub(in crate::app) progress_tips: super::progress_tips::ProgressTipTurns,
     pub(in crate::app) version_check: version_update::VersionCheckState,
     pub(crate) settings_page: Option<SettingsPage>,
     pub(crate) settings_search: String,

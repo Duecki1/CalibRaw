@@ -587,10 +587,12 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool, bottom_bar
             ThumbnailStage::Previews => tr_fmt("Previews {completed}/{total}", &counts),
             ThumbnailStage::Edits => tr_fmt("Edits {completed}/{total}", &counts),
         };
-        ui.add(
-            egui::ProgressBar::new(progress.completed as f32 / progress.total.max(1) as f32)
-                .desired_height(16.0)
-                .text(label),
+        crate::ui::progress_dialog::progress_rows(
+            ui,
+            &label,
+            Some(progress.completed as f32 / progress.total.max(1) as f32),
+            &label,
+            false,
         );
     }
     moduwu_design::section_divider(ui);

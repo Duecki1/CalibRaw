@@ -1,6 +1,7 @@
 //! The toolbar indicator for work that runs while the app stays usable, such
 //! as exports, HDR merges and focus stacks: a chip with the first task's progress, and a
-//! dropdown that lists every task with its progress and a cancel button.
+//! dropdown that lists every task with its progress and a cancel button, and
+//! ends with a tip.
 //!
 //! Where the platform requires the app in the foreground while tasks run, the
 //! app shows a blocking progress dialog instead (`app::background_tasks`), so
@@ -33,10 +34,11 @@ pub(crate) struct BackgroundTaskView {
 }
 
 /// Shows the chip for `tasks`, nothing when there are none, and returns the
-/// task whose cancel button was clicked.
+/// task whose cancel button was clicked. The dropdown ends with `tip`.
 pub(crate) fn show_indicator(
     ui: &mut Ui,
     tasks: &[BackgroundTaskView],
+    tip: crate::ui::progress_tips::ProgressTipView,
 ) -> Option<BackgroundTaskId> {
     let first = tasks.first()?;
     let mut label = first.title.clone();
@@ -51,7 +53,8 @@ pub(crate) fn show_indicator(
     ui.spinner();
     let mut cancel = None;
     moduwu_design::dropdown_menu(&chip, |ui| {
-        ui.set_min_width(280.0);
+        // The tip wraps at this width rather than widening the menu.
+        ui.set_width(300.0);
         for (index, task) in tasks.iter().enumerate() {
             if index > 0 {
                 ui.separator();
@@ -60,6 +63,8 @@ pub(crate) fn show_indicator(
                 cancel = Some(task.id);
             }
         }
+        ui.separator();
+        crate::ui::progress_tips::show(ui, tip);
     });
     cancel
 }
@@ -88,11 +93,12 @@ fn task_row(ui: &mut Ui, task: &BackgroundTaskView) -> bool {
     } else {
         task.detail.as_str()
     };
-    ui.label(egui::RichText::new(detail).color(ui.visuals().weak_text_color()));
-    let bar = match task.progress {
-        Some(progress) => egui::ProgressBar::new(progress.clamp(0.0, 1.0)).show_percentage(),
-        None => egui::ProgressBar::new(0.0).animate(!task.cancelling),
-    };
-    ui.add(bar);
+    crate::ui::progress_dialog::progress_rows(
+        ui,
+        detail,
+        task.progress,
+        &task.title,
+        task.cancelling,
+    );
     cancel
 }

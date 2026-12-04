@@ -201,6 +201,8 @@ enum Setup {
     /// Phones: an export halfway through its tiles, in the blocking progress
     /// dialog.
     ExportProgress,
+    /// The Subject mask's model downloading, in the blocking progress dialog.
+    AiProgress,
 }
 
 struct Case {
@@ -223,7 +225,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 45] = [
+const CASES: [Case; 46] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -432,6 +434,10 @@ const CASES: [Case; 45] = [
         setup: Setup::ExportProgress,
         ..case("export-progress", AppTab::Develop, SidebarTab::Export)
     },
+    Case {
+        setup: Setup::AiProgress,
+        ..case("ai-progress", AppTab::Develop, SidebarTab::Masks)
+    },
 ];
 
 impl Case {
@@ -454,6 +460,7 @@ impl Case {
             | Setup::EditHistory
             | Setup::SidePanelInfo => caps.is_desktop(),
             Setup::ExportProgress => caps.tasks_need_foreground,
+            Setup::AiProgress => true,
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
         }
     }
@@ -797,6 +804,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     _ => AdjustmentSection::Light,
                 };
                 let mut original_color_raw = None;
+                // Keeps the AI job of `Setup::AiProgress` running, with no
+                // events, until the capture.
+                let mut ai_progress_sender = None;
                 let original_exposure = app.develop.exposure;
                 match case.setup {
                     Setup::Adjustment(AdjustmentSection::Color) => {
@@ -944,6 +954,26 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             completed_tiles: 35,
                             total_tiles: 63,
                             cancelling: false,
+                        });
+                    }
+                    Setup::AiProgress => {
+                        app.ui.progress_tips.next = 1;
+                        let (sender, receiver) = mpsc::channel::<AiMaskEvent>();
+                        ai_progress_sender = Some(sender);
+                        app.foreground_operation = Some(ForegroundOperation {
+                            kind: ForegroundOperationKind::Ai(calibraw_ai::AiFeature::Subject),
+                            document_id: app.persistence.document_generation,
+                            cancellation: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                            progress: super::worker::model_download_progress(
+                                calibraw_ai::ModelDownloadProgress {
+                                    label: "Subject",
+                                    downloaded: 18_400_000,
+                                    total: 44_000_000,
+                                },
+                            ),
+                            cancelling: false,
+                            receiver: ForegroundOperationReceiver::AiMask(receiver),
+                            context: ForegroundOperationContext::AiMask,
                         });
                     }
                     Setup::CompareOn => app.set_compare(true),
@@ -1148,6 +1178,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 app.develop_ui.side_panel_tab = crate::app::SidePanelTab::History;
                 app.export.task = None;
+                app.foreground_operation = None;
+                drop(ai_progress_sender);
                 if case.setup == Setup::EditHistory {
                     app.develop.exposure = original_exposure;
                     app.reset_edit_history();

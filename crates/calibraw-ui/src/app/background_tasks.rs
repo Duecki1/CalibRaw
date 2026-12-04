@@ -7,57 +7,7 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::ui::background_tasks::{BackgroundTaskId, BackgroundTaskView};
-use crate::ui::progress_tips::{ProgressTip, PROGRESS_TIPS};
-
-/// Seconds each tip of the progress dialog shows before the next.
-const PROGRESS_TIP_SECONDS: f64 = 10.0;
-
-/// The tips of the progress dialog taking turns: each dialog starts with the
-/// tip after the last one shown, so consecutive tasks show different tips.
-pub(crate) struct ProgressTipTurns {
-    /// Index into [`PROGRESS_TIPS`] of the next tip to show.
-    pub(in crate::app) next: usize,
-    /// The tip showing and the egui time, in seconds, it appeared; `None`
-    /// while no dialog shows.
-    showing: Option<(usize, f64)>,
-}
-
-impl Default for ProgressTipTurns {
-    /// Starts at a tip picked from the clock, so a fresh start of the app
-    /// does not always begin with the same one.
-    fn default() -> Self {
-        let seconds = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
-        Self {
-            next: (seconds % PROGRESS_TIPS.len() as u64) as usize,
-            showing: None,
-        }
-    }
-}
-
-impl ProgressTipTurns {
-    /// The tip to show at egui time `now`, moving to the next once the
-    /// current one has shown for [`PROGRESS_TIP_SECONDS`].
-    fn current(&mut self, now: f64) -> &'static ProgressTip {
-        let index = match self.showing {
-            Some((index, since)) if now - since < PROGRESS_TIP_SECONDS => index,
-            _ => {
-                let index = self.next % PROGRESS_TIPS.len();
-                self.next = (index + 1) % PROGRESS_TIPS.len();
-                self.showing = Some((index, now));
-                index
-            }
-        };
-        &PROGRESS_TIPS[index]
-    }
-
-    /// The dialog closed: the next one starts with a new tip.
-    fn stop(&mut self) {
-        self.showing = None;
-    }
-}
-
+use crate::ui::progress_dialog::{ProgressCancel, ProgressDialog};
 impl CalibRawApp {
     /// The running background tasks, export first.
     pub(crate) fn background_tasks(&self) -> Vec<BackgroundTaskView> {
@@ -79,7 +29,11 @@ impl CalibRawApp {
             return;
         }
         let tasks = self.background_tasks();
-        if let Some(id) = crate::ui::background_tasks::show_indicator(ui, &tasks) {
+        if tasks.is_empty() {
+            return;
+        }
+        let tip = self.progress_tip(ui.ctx());
+        if let Some(id) = crate::ui::background_tasks::show_indicator(ui, &tasks, tip) {
             self.cancel_background_task(id);
         }
     }
@@ -93,22 +47,29 @@ impl CalibRawApp {
             return;
         }
         let Some(task) = self.background_tasks().into_iter().next() else {
-            self.ui.progress_tips.stop();
             return;
         };
-        let tip = self.ui.progress_tips.current(ctx.input(|input| input.time));
+        let tip = self.progress_tip(ctx);
         let dialog_id = match task.id {
             BackgroundTaskId::Export => "background-task-progress-export",
             BackgroundTaskId::Merge => "background-task-progress-merge",
         };
-        if super::foreground::show_processing_dialog(
-            ctx,
-            dialog_id,
-            &task.title,
-            &background_task_progress(&task),
-            task.cancelling,
-            Some(tip),
-        ) {
+        let progress = background_task_progress(&task);
+        let cancel = if task.cancelling {
+            ProgressCancel::Stopping
+        } else {
+            ProgressCancel::Offered
+        };
+        if (ProgressDialog {
+            id: dialog_id,
+            title: &task.title,
+            progress: &progress,
+            cancel,
+            warning: None,
+            tip,
+        })
+        .show(ctx)
+        {
             self.cancel_background_task(task.id);
         }
     }

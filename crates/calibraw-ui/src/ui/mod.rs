@@ -13,6 +13,7 @@ pub(crate) mod onboarding;
 pub(crate) mod performance_stats;
 pub(crate) mod presets;
 pub(crate) mod preview;
+pub(crate) mod progress_dialog;
 pub(crate) mod progress_tips;
 pub(crate) mod settings;
 pub(crate) mod sheet_reveal;

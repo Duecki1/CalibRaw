@@ -334,61 +334,40 @@ pub(super) fn show_ai_mask_refresh_progress(
     total: usize,
     failed: usize,
     current_name: Option<&str>,
+    tip: crate::ui::progress_tips::ProgressTipView,
 ) -> bool {
-    let fraction = if total == 0 {
-        0.0
-    } else {
-        (completed as f32 / total as f32).clamp(0.0, 1.0)
-    };
-    let mut cancel = false;
-    moduwu_design::Dialog::new(
-        "library-ai-mask-refresh-progress",
-        tr("Regenerating AI results"),
-    )
-    .show_with_footer(
-        ui.ctx(),
-        |ui| {
-            ui.label(
-                egui::RichText::new(tr_fmt(
-                    "{completed} / {total} AI results updated",
-                    &[("completed", &completed), ("total", &total)],
-                ))
-                .strong(),
-            );
-            ui.add(
-                egui::ProgressBar::new(fraction)
-                    .show_percentage()
-                    .animate(completed < total),
-            );
-            if let Some(name) = current_name {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(tr_fmt("Refreshing {name}…", &[("name", &name)]));
-                });
-            }
-            if failed > 0 {
-                ui.label(
-                    egui::RichText::new(if failed == 1 {
-                        tr_fmt("{failed} image failed", &[("failed", &failed)])
-                    } else {
-                        tr_fmt("{failed} images failed", &[("failed", &failed)])
-                    })
-                    .small()
-                    .color(ui.visuals().warn_fg_color),
-                );
-            }
-        },
-        |ui| {
-            cancel |= moduwu_design::secondary_button(ui, tr("Cancel")).clicked();
-            cancel |= !cancel
-                && moduwu_design::dialog_keyboard_action(
-                    ui,
-                    moduwu_design::DialogKeyboard::CLOSE_ONLY,
-                    false,
-                ) == moduwu_design::DialogAction::Cancel;
-        },
+    let count = tr_fmt(
+        "{completed} / {total} AI results updated",
+        &[("completed", &completed), ("total", &total)],
     );
-    cancel
+    // The photo being refreshed leads, with the count below; between
+    // photos the count leads alone.
+    let progress = match current_name {
+        Some(name) => crate::app::ForegroundProgress::units(
+            completed as u64,
+            total as u64,
+            None,
+            tr_fmt("Refreshing {name}…", &[("name", &name)]),
+        )
+        .with_detail(count),
+        None => crate::app::ForegroundProgress::units(completed as u64, total as u64, None, count),
+    };
+    let warning = (failed > 0).then(|| {
+        if failed == 1 {
+            tr_fmt("{failed} image failed", &[("failed", &failed)])
+        } else {
+            tr_fmt("{failed} images failed", &[("failed", &failed)])
+        }
+    });
+    crate::ui::progress_dialog::ProgressDialog {
+        id: "library-ai-mask-refresh-progress",
+        title: tr("Regenerating AI results"),
+        progress: &progress,
+        cancel: crate::ui::progress_dialog::ProgressCancel::Offered,
+        warning: warning.as_deref(),
+        tip,
+    }
+    .show(ui.ctx())
 }
 
 /// Says what linking does before the system picker, which greys out the

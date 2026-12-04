@@ -348,47 +348,48 @@ pub(in crate::ui::library) fn show_page_dialogs(ui: &mut Ui, app: &mut CalibRawA
     show_link_folder_dialog(ui, app);
     show_unlink_folder_dialog(ui, app);
     if let Some(status) = app.android.photo_import {
-        show_photo_import_progress(ui, status);
+        let tip = app.progress_tip(ui.ctx());
+        show_photo_import_progress(ui, status, tip);
     }
 }
 
 /// Covers the gap between picking photos and their placeholders appearing.
 /// Android copies them without a way to cancel, so the dialog has no buttons.
-fn show_photo_import_progress(ui: &mut Ui, status: crate::app::PhotoImportStatus) {
-    moduwu_design::Dialog::new("library-photo-import-progress", tr("Importing photos")).show(
-        ui.ctx(),
-        |ui| match status {
-            crate::app::PhotoImportStatus::Copying(progress) => {
-                let fraction = if progress.total == 0 {
+fn show_photo_import_progress(
+    ui: &mut Ui,
+    status: crate::app::PhotoImportStatus,
+    tip: crate::ui::progress_tips::ProgressTipView,
+) {
+    let progress = match status {
+        crate::app::PhotoImportStatus::Copying(progress) => {
+            crate::app::ForegroundProgress::fraction(
+                if progress.total == 0 {
                     0.0
                 } else {
-                    (progress.completed as f32 / progress.total as f32).clamp(0.0, 1.0)
-                };
-                ui.label(
-                    egui::RichText::new(tr_fmt(
-                        "{completed} / {total} photos copied",
-                        &[
-                            ("completed", &progress.completed),
-                            ("total", &progress.total),
-                        ],
-                    ))
-                    .strong(),
-                );
-                ui.add_space(6.0);
-                ui.add(
-                    egui::ProgressBar::new(fraction)
-                        .show_percentage()
-                        .animate(true),
-                );
-            }
-            crate::app::PhotoImportStatus::Loading => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(tr("Loading library…"));
-                });
-            }
-        },
-    );
+                    progress.completed as f32 / progress.total as f32
+                },
+                tr_fmt(
+                    "{completed} / {total} photos copied",
+                    &[
+                        ("completed", &progress.completed),
+                        ("total", &progress.total),
+                    ],
+                ),
+            )
+        }
+        crate::app::PhotoImportStatus::Loading => {
+            crate::app::ForegroundProgress::indeterminate(tr("Loading library…"))
+        }
+    };
+    crate::ui::progress_dialog::ProgressDialog {
+        id: "library-photo-import-progress",
+        title: tr("Importing photos"),
+        progress: &progress,
+        cancel: crate::ui::progress_dialog::ProgressCancel::Unavailable,
+        warning: None,
+        tip,
+    }
+    .show(ui.ctx());
 }
 
 pub(in crate::ui::library) fn android_library_location_label(root: &str, folder: &str) -> String {

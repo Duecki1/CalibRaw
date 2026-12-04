@@ -1040,7 +1040,9 @@ pub(crate) fn show_library_action_overlays(
     }
 
     if let Some((completed, total, failed, current_name)) = app.library_ai_mask_refresh_status() {
-        if show_ai_mask_refresh_progress(ui, completed, total, failed, current_name.as_deref()) {
+        let tip = app.progress_tip(ui.ctx());
+        if show_ai_mask_refresh_progress(ui, completed, total, failed, current_name.as_deref(), tip)
+        {
             app.cancel_library_ai_mask_refresh();
         }
     }

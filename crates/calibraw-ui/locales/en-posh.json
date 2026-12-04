@@ -2185,5 +2185,9 @@
   "Add an effect inside a mask to apply it only there, such as Glow on the sky.": "Add an effect within a mask to confine it there, such as Glow upon the sky.",
   "Light Rays in Effects add shafts of light that trees and window frames cut into rays.": "Light Rays in Effects add shafts of light that trees and window frames break into rays.",
   "Lens Blur in Effects blurs by distance like a fast lens, with scene depth generated automatically.": "Lens Blur in Effects blurs by distance as a fast lens would, with scene depth generated automatically.",
-  "Fog in Effects uses scene depth, so the haze thickens with distance.": "Fog in Effects consults the scene's depth, so the haze thickens with distance."
+  "Fog in Effects uses scene depth, so the haze thickens with distance.": "Fog in Effects consults the scene's depth, so the haze thickens with distance.",
+  "Create Edit Replay, in the Export panel's ⋯ menu, turns your edit into a short video of how it came together.": "Bring forth an Edit Replay, in the export panel's ⋯ menu, renders your edit as a short film of how it came together.",
+  "Save your edit as a preset to give other photos the same look in one click.": "Save your edit as an arrangement to lend other photographs the same look with a single click.",
+  "Double-click a slider to reset it.": "Double-click a slider to restore it.",
+  "Click Compare to see the photo without your edits.": "Click Compare to view the photograph without your edits."
 }

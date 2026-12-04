@@ -348,13 +348,20 @@ impl CalibRawApp {
         self.show_remove_progress_dialog(ctx);
         self.show_tip_dialog(ctx);
         if self.adjusting_photos() {
-            moduwu_design::Dialog::new("library-adjustment-progress", tr("Adjustments")).show(
-                ctx,
-                |ui| {
-                    ui.spinner();
-                },
-            );
+            let tip = self.progress_tip(ctx);
+            // Edits are read and written in one step that cannot be stopped.
+            crate::ui::progress_dialog::ProgressDialog {
+                id: "library-adjustment-progress",
+                title: tr("Adjustments"),
+                progress: &ForegroundProgress::indeterminate(tr("Saving edits…")),
+                cancel: crate::ui::progress_dialog::ProgressCancel::Unavailable,
+                warning: None,
+                tip,
+            }
+            .show(ctx);
         }
+        // Every progress view of the frame has been drawn.
+        self.end_progress_tips();
     }
 
     /// Records edit history and saves sidecars and developed thumbnails.

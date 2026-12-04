@@ -75,6 +75,7 @@ mod mask_strip;
 mod mask_tool;
 mod persistence_state;
 mod preview_state;
+mod progress_tips;
 mod ui_state;
 mod watermark;
 pub(crate) use carousel::{CarouselAction, CarouselState, CarouselView};

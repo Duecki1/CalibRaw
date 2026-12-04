@@ -2192,5 +2192,9 @@
   "Add an effect inside a mask to apply it only there, such as Glow on the sky.": "Añade un efecto dentro de una máscara para aplicarlo solo ahí, como Resplandor en el cielo.",
   "Light Rays in Effects add shafts of light that trees and window frames cut into rays.": "Rayos de luz en Efectos añade haces de luz que los árboles y los marcos de ventana dividen en rayos.",
   "Lens Blur in Effects blurs by distance like a fast lens, with scene depth generated automatically.": "Desenfoque de lente en Efectos desenfoca según la distancia como un objetivo luminoso, con profundidad de escena generada automáticamente.",
-  "Fog in Effects uses scene depth, so the haze thickens with distance.": "Niebla en Efectos usa la profundidad de la escena, así que la bruma se espesa con la distancia."
+  "Fog in Effects uses scene depth, so the haze thickens with distance.": "Niebla en Efectos usa la profundidad de la escena, así que la bruma se espesa con la distancia.",
+  "Create Edit Replay, in the Export panel's ⋯ menu, turns your edit into a short video of how it came together.": "Crear repetición de edición, en el menú ⋯ del panel Exportar, convierte tu edición en un vídeo corto que muestra cómo se hizo.",
+  "Save your edit as a preset to give other photos the same look in one click.": "Guarda tu edición como ajuste preestablecido para dar el mismo aspecto a otras fotos con un clic.",
+  "Double-click a slider to reset it.": "Haz doble clic en un control deslizante para restablecerlo.",
+  "Click Compare to see the photo without your edits.": "Haz clic en Comparar para ver la foto sin tus ediciones."
 }

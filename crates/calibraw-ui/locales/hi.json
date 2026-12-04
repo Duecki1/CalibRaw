@@ -2192,5 +2192,9 @@
   "Add an effect inside a mask to apply it only there, such as Glow on the sky.": "किसी इफ़ेक्ट को मास्क के अंदर जोड़ें ताकि वह सिर्फ़ वहीं लगे, जैसे आकाश पर Glow।",
   "Light Rays in Effects add shafts of light that trees and window frames cut into rays.": "इफ़ेक्ट में Light Rays रोशनी की किरणें जोड़ता है, जिन्हें पेड़ और खिड़की के फ़्रेम अलग-अलग किरणों में बाँट देते हैं।",
   "Lens Blur in Effects blurs by distance like a fast lens, with scene depth generated automatically.": "इफ़ेक्ट में लेंस धुंधलापन अपने-आप बनी दृश्य गहराई से तेज़ लेंस की तरह दूरी के हिसाब से धुंधला करता है।",
-  "Fog in Effects uses scene depth, so the haze thickens with distance.": "इफ़ेक्ट में कोहरा दृश्य की गहराई का उपयोग करता है, इसलिए दूरी के साथ धुंध घनी होती है।"
+  "Fog in Effects uses scene depth, so the haze thickens with distance.": "इफ़ेक्ट में कोहरा दृश्य की गहराई का उपयोग करता है, इसलिए दूरी के साथ धुंध घनी होती है।",
+  "Create Edit Replay, in the Export panel's ⋯ menu, turns your edit into a short video of how it came together.": "निर्यात पैनल के ⋯ मेनू में संपादन रीप्ले बनाएँ आपके संपादन को एक छोटे वीडियो में बदल देता है, जिसमें दिखता है कि वह कैसे बना।",
+  "Save your edit as a preset to give other photos the same look in one click.": "अपने संपादन को प्रीसेट के रूप में सहेजें, ताकि एक क्लिक में दूसरी फ़ोटो को वही लुक मिल सके।",
+  "Double-click a slider to reset it.": "किसी स्लाइडर को रीसेट करने के लिए उस पर डबल-क्लिक करें।",
+  "Click Compare to see the photo without your edits.": "अपने संपादनों के बिना फ़ोटो देखने के लिए तुलना करें पर क्लिक करें।"
 }
