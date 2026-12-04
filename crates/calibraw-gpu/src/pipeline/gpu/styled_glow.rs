@@ -1105,6 +1105,10 @@ impl RawGpuPipeline {
         dispatch: &StyledGlowDispatch,
     ) {
         let pass = &self.passes[self.indices.styled_glow_pass_index + program];
+        if let Some(demands) = encoder.program_demands() {
+            demands.push(ProgramDemand::base(&pass.pipeline));
+            return;
+        }
         self.dispatch_pass(
             encoder,
             &pass.pipeline.entry,

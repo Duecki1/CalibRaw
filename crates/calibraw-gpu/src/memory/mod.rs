@@ -9,6 +9,24 @@ mod metal;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod vulkan;
 
+/// Whether wgpu identifies an adapter that computes in system RAM.
+pub fn uses_system_memory(device: &wgpu::Device) -> bool {
+    matches!(
+        device.adapter_info().device_type,
+        wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::Cpu
+    )
+}
+
+/// Linux desktop admission compares each shared-memory allocation with
+/// MemAvailable. Android applies its process-wide admission budget instead.
+pub(crate) fn available_shared_memory(device: &wgpu::Device) -> Option<u64> {
+    if cfg!(target_os = "linux") && uses_system_memory(device) {
+        calibraw_core::system_memory::available_memory_bytes()
+    } else {
+        None
+    }
+}
+
 /// GPU memory of one adapter, in bytes, for this process: dedicated video
 /// memory on discrete GPUs, the share of system memory granted to the GPU on
 /// integrated ones.

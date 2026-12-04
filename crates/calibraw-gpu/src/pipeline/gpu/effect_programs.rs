@@ -13,12 +13,16 @@
 //! an active slot its code leaves the colour as it is, so a set's program and
 //! the program with every effect compute the same image.
 //!
-//! A set with two or more of the creative pass's per-slot effects
+//! On Adreno a set with two or more of the creative pass's per-slot effects
 //! (`EffectPass::Creative`, called in its loop over the slots) renders with
 //! the program that holds every effect: Adreno compiles such a set's loop far
 //! worse than the program with every effect (measured on an Adreno 830:
 //! Fog and Relight 20.5 s against 7.4 s per export, while Glow alone went
-//! from 6.9 s to 0.22 s and Glow with Relight from 10.9 s to 1.5 s).
+//! from 6.9 s to 0.22 s and Glow with Relight from 10.9 s to 1.5 s). So does
+//! every GPU on Android and iOS, whose other drivers (Mali, PowerVR, Xclipse,
+//! Apple) were not measured. Desktop GPUs compile the set's program: on an
+//! Iris Xe (Mesa ANV) Fog and Relight compiled in 4.7 s against 15.6 s and ran
+//! in 3.0 s against 5.0 s per export, with byte-identical output.
 //!
 //! [`EffectPrograms`] keeps a program per set for as long as the programs it
 //! belongs to live: pipelines built from one template share them. A preview
@@ -89,7 +93,8 @@ impl EffectSet {
     }
 
     /// Whether the set holds two or more per-slot creative effects, which
-    /// render with the program that holds every effect (module docs).
+    /// render with the program that holds every effect on Adreno, Android
+    /// and iOS (module docs).
     fn has_several_creative_slot_effects(self) -> bool {
         MaskEffect::ALL
             .into_iter()
@@ -174,6 +179,36 @@ pub(super) enum Readiness {
     WhenReady,
 }
 
+impl Readiness {
+    /// The readiness of a pipeline of `quality`, once the program with every
+    /// effect is compiled (`RawGpuPipeline::effect_program`).
+    pub(super) const fn of_quality(quality: super::ProcessingQuality) -> Self {
+        match quality {
+            super::ProcessingQuality::Preview => Self::WhenReady,
+            super::ProcessingQuality::High => Self::Wait,
+        }
+    }
+}
+
+/// What a render of an effect set still needs compiled on the thread that
+/// encodes it ([`EffectPrograms::need`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EffectProgramNeed {
+    /// The program with every effect renders the set.
+    Generic,
+    /// The set's own program, which the render compiles before it encodes.
+    Set(EffectSet),
+    /// Nothing: the set's program is compiled, or the render uses the
+    /// program with every effect while a worker compiles the set's.
+    Ready,
+}
+
+/// The program that renders a set ([`EffectPrograms::select`]).
+enum Selection {
+    Generic,
+    Set(EffectSet, Readiness),
+}
+
 /// The creative effects modules of the effect sets met so far, shared by the
 /// programs of one template.
 pub(super) struct EffectModules {
@@ -243,6 +278,9 @@ struct ProgramVariants {
     cache: Option<Arc<PersistentGpuPipelineCache>>,
     /// The effects the program dispatches (`dispatched_effects`).
     dispatched: EffectSet,
+    /// Whether a set with several per-slot creative effects renders with the
+    /// program that holds every effect ([`several_creative_effects_render_generic`]).
+    several_creative_effects_generic: bool,
     modules: Arc<EffectModules>,
     /// By the set's dispatched effects. A cell holds `None` for a set whose
     /// program failed to compile, which then renders with every effect.
@@ -266,6 +304,9 @@ impl EffectPrograms {
             entry: entry.to_owned(),
             cache,
             dispatched,
+            several_creative_effects_generic: several_creative_effects_render_generic(
+                &device.adapter_info(),
+            ),
             modules: Arc::clone(modules),
             programs: Mutex::default(),
         })))
@@ -274,8 +315,8 @@ impl EffectPrograms {
     /// The program for an edit whose active effects are `set`, with the set
     /// of the effects it holds (`set` among those this program dispatches),
     /// or `None` to render with the program that holds every effect: when
-    /// the edit uses every effect the program dispatches or several
-    /// per-slot creative effects (module docs), when the set's
+    /// the edit uses every effect the program dispatches or, on Adreno,
+    /// several per-slot creative effects (module docs), when the set's
     /// program failed to compile, and with [`Readiness::WhenReady`] until it
     /// is compiled.
     pub(super) fn program(
@@ -283,23 +324,10 @@ impl EffectPrograms {
         set: EffectSet,
         readiness: Readiness,
     ) -> Option<(wgpu::ComputePipeline, EffectSet)> {
-        let mode = super::diagnostics::compile_probe().effects;
-        if mode == super::diagnostics::EffectCompileMode::Generic {
+        let Selection::Set(key, readiness) = self.select(set, readiness) else {
             return None;
-        }
-        let readiness = if mode == super::diagnostics::EffectCompileMode::Specialized {
-            Readiness::Wait
-        } else {
-            readiness
         };
         let variants = &self.0;
-        let key = set.intersection(variants.dispatched);
-        if key == variants.dispatched
-            || (mode != super::diagnostics::EffectCompileMode::Specialized
-                && key.has_several_creative_slot_effects())
-        {
-            return None;
-        }
         let (cell, new) = {
             // Cells are only added, so a panic elsewhere leaves a usable map.
             let mut programs = variants
@@ -331,6 +359,73 @@ impl EffectPrograms {
         };
         program.map(|program| (program, key))
     }
+
+    /// Which program renders `set` with `readiness` ([`Self::program`]), with
+    /// the compile probe's mode applied.
+    fn select(&self, set: EffectSet, readiness: Readiness) -> Selection {
+        let mode = super::diagnostics::compile_probe().effects;
+        if mode == super::diagnostics::EffectCompileMode::Generic {
+            return Selection::Generic;
+        }
+        let readiness = if mode == super::diagnostics::EffectCompileMode::Specialized {
+            Readiness::Wait
+        } else {
+            readiness
+        };
+        let variants = &self.0;
+        let key = set.intersection(variants.dispatched);
+        if key == variants.dispatched
+            || (mode != super::diagnostics::EffectCompileMode::Specialized
+                && variants.several_creative_effects_generic
+                && key.has_several_creative_slot_effects())
+        {
+            return Selection::Generic;
+        }
+        Selection::Set(key, readiness)
+    }
+
+    /// What [`Self::program`] with `set` and `readiness` would compile on the
+    /// calling thread. A set whose program failed to compile renders with
+    /// every effect.
+    pub(super) fn need(&self, set: EffectSet, readiness: Readiness) -> EffectProgramNeed {
+        match self.select(set, readiness) {
+            Selection::Generic => EffectProgramNeed::Generic,
+            Selection::Set(_, Readiness::WhenReady) => EffectProgramNeed::Ready,
+            Selection::Set(key, Readiness::Wait) => {
+                // Cells are only added, so a panic elsewhere leaves a usable map.
+                let programs = self
+                    .0
+                    .programs
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                match programs.get(&key).and_then(|cell| cell.get()) {
+                    Some(Some(_)) => EffectProgramNeed::Ready,
+                    Some(None) => EffectProgramNeed::Generic,
+                    None => EffectProgramNeed::Set(key),
+                }
+            }
+        }
+    }
+
+    /// The effects among `effects` that this program dispatches.
+    pub(super) fn dispatched_among(&self, effects: EffectSet) -> EffectSet {
+        effects.intersection(self.0.dispatched)
+    }
+}
+
+/// Whether a set with several per-slot creative effects renders with the
+/// program that holds every effect on `adapter` (module docs): on Android and
+/// iOS, where that is the path their drivers were tested with, and on Adreno,
+/// whose compiler builds such a set's loop far worse. Adreno reports
+/// Qualcomm's PCI vendor ID on Vulkan (Android) and `QCOM` on Direct3D 12
+/// (Windows on Arm); the name covers drivers that report neither.
+fn several_creative_effects_render_generic(adapter: &wgpu::AdapterInfo) -> bool {
+    const QUALCOMM_PCI: u32 = 0x5143;
+    const QUALCOMM_ACPI: u32 = 0x4d4f_4351;
+    cfg!(any(target_os = "android", target_os = "ios"))
+        || adapter.vendor == QUALCOMM_PCI
+        || adapter.vendor == QUALCOMM_ACPI
+        || adapter.name.to_ascii_lowercase().contains("adreno")
 }
 
 /// A preview's compile of an effect set's program ([`Readiness::WhenReady`]).

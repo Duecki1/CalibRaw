@@ -305,7 +305,6 @@ impl CalibRawApp {
                 full_raw.prime_highlight_model(exposure);
             }
         }
-        let delegated = self.caps().constrained_memory();
         let mut fitted_job = None;
         // Reported once the borrows of `exposure` and the pipelines end.
         let mut remove_errors = Vec::new();
@@ -318,7 +317,7 @@ impl CalibRawApp {
                 GpuParams::new_with_profile_color(exposure, masks, raw, &profile_color(raw))
                     .with_vignette_geometry(self.develop.geometry)
                     .with_look_lut(look);
-            if delegated {
+            if self.delegate_fitted_render(&render_state.device, &params) {
                 fitted_job = Some(FittedJob {
                     first: ProcessingStage::Raw,
                     params,

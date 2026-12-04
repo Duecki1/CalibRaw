@@ -644,13 +644,12 @@ impl TopBar {
     /// `toolbar_width` chooses how much of each fits; a narrower row keeps
     /// the rating in the photo's Info popover.
     fn show_develop_controls(ui: &mut Ui, app: &mut CalibRawApp, toolbar_width: f32) {
-        let group_gap = Self::group_gap(ui);
+        // One rhythm: every control sits one item spacing from its
+        // neighbour, so no gap in the row reads larger than the next.
         Self::show_sidebar_toggle(ui, app);
         Self::show_side_panel_buttons(ui, app);
         Self::show_settings_button(ui, app);
-        ui.add_space(4.0);
         Self::show_export_button(ui, app, true);
-        ui.add_space(group_gap);
         // A media-library photo opens without a path, so ask for the document.
         if app.develop.loaded_raw.is_some() {
             Self::show_develop_zoom_menu(ui, app);
@@ -659,9 +658,7 @@ impl TopBar {
             crate::ui::library::show_current_photo_review(ui, app, false);
         }
         Self::show_compare_toggle(ui, app, toolbar_width >= TOOLBAR_COMPACT_COMPARE_WIDTH);
-        ui.add_space(group_gap);
         Self::show_history_controls(ui, app, app.caps().is_desktop());
-        ui.add_space(group_gap);
         Self::show_save_status(ui, app);
     }
 
@@ -677,7 +674,9 @@ impl TopBar {
         }
     }
 
-    /// Space between groups of top bar controls: the panel padding.
+    /// Space between the destination tabs and the photo title: the panel
+    /// padding. The controls to the right keep one item spacing between
+    /// neighbours ([`Self::show_develop_controls`]).
     fn group_gap(ui: &Ui) -> f32 {
         if moduwu_design::Metrics::of(ui.ctx()).density.is_compact() {
             10.0

@@ -217,7 +217,7 @@ impl CalibRawApp {
             self.poll_library_batch_export_worker();
         }
         self.poll_export_worker(frame);
-        self.compile_export_programs_ahead(frame);
+        self.warm_programs_at_idle(frame);
         if caps.has_media_library() {
             self.resume_android_library_batch_export_if_possible(frame);
         }
@@ -257,19 +257,34 @@ impl CalibRawApp {
         self.sync_preview_visibility();
         self.advance_remove_worker(frame);
         self.apply_pending_lens_correction(frame);
+        // Constrained devices render the fitted preview on a worker and show
+        // a copy of it; elsewhere expensive renders can use the worker temporarily,
+        // then the graph presents its own output again.
+        let keeps_display_copy = self.caps().constrained_memory();
         if let Some(graph) = self.preview.gpu_pipeline.as_mut() {
             match graph.poll() {
-                Ok(Some(elapsed)) => {
-                    if let Some(render) = frame.wgpu_render_state() {
-                        graph.snapshot(render, &self.preview.retired_textures);
+                Ok(Some(timing)) => {
+                    if keeps_display_copy || timing.heavy_on_shared_gpu {
+                        self.preview
+                            .dispatch_gate
+                            .record_fitted_render(timing.elapsed);
                     }
-                    self.preview.dispatch_gate.record_fitted_render(elapsed);
+                    if keeps_display_copy {
+                        if let Some(render) = frame.wgpu_render_state() {
+                            graph.snapshot(render, &self.preview.retired_textures);
+                        }
+                    } else {
+                        // A temporary worker can include driver compilation.
+                        graph.show_live();
+                    }
                 }
                 Ok(None) => {}
                 Err(error) => {
                     if graph.presented().is_none() {
                         self.preview.gpu_pipeline = None;
                         self.preview.quality_dirty = true;
+                    } else if !keeps_display_copy {
+                        graph.show_live();
                     }
                     self.report_error(ErrorKind::Preview, error.to_string());
                 }
@@ -287,6 +302,7 @@ impl CalibRawApp {
         if !self.preview.original_requested {
             self.advance_preview_dispatch(frame);
         }
+        self.prefetch_neighbours_at_idle(frame);
         self.advance_full_resolution(frame);
         self.refresh_status();
 

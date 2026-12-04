@@ -51,6 +51,7 @@ impl<'a> RawStageStore<'a> {
         plan: &TilePlan,
         texel_bytes: u32,
         memory: &'a IntermediateMemory,
+        available: Option<u64>,
     ) -> Option<Self> {
         let halo = plan.spec.halo;
         let width = plan.full_width.checked_add(halo.checked_mul(2)?)?;
@@ -58,7 +59,7 @@ impl<'a> RawStageStore<'a> {
         let bytes = u64::from(width)
             .checked_mul(u64::from(height))?
             .checked_mul(u64::from(texel_bytes))?;
-        if let Some(available) = calibraw_core::system_memory::available_memory_bytes() {
+        if let Some(available) = available {
             if bytes > available / AVAILABLE_MEMORY_DIVISOR {
                 const MIB: f64 = 1024.0 * 1024.0;
                 calibraw_core::diagnostics::record(format!(

@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Neighbour prefetch state for the open photo.
 #[derive(Default)]
 pub(crate) struct NeighbourPrefetch {
+    /// An interactive open has neighbours to prepare once its preview settles.
+    pending: bool,
     /// Set to stop the running prefetch.
     running: Option<Arc<AtomicBool>>,
     /// The photo the last prefetch started from, to tell the browsing direction.
@@ -16,11 +18,43 @@ pub(crate) struct NeighbourPrefetch {
 }
 
 impl CalibRawApp {
+    pub(in crate::app) fn queue_neighbour_prefetch(&mut self) {
+        self.develop.neighbour_prefetch.pending = true;
+        self.egui_ctx.request_repaint();
+    }
+
+    /// The open's first proxy can be replaced as soon as the canvas knows
+    /// its physical size. Let that render finish before spending CPU and
+    /// driver time on another photo.
+    pub(in crate::app) fn prefetch_neighbours_at_idle(&mut self, frame: &eframe::Frame) {
+        if !self.develop.neighbour_prefetch.pending
+            || self.develop.load_receiver.is_some()
+            || self.preview.quality_dirty
+            || self.preview.rebuild_receiver.is_some()
+            || self.preview.detail_rebuild.is_some()
+            || self.preview.processing_pending()
+            || self.export.task.is_some()
+            || crate::app::interaction::pointer_engaged(&self.egui_ctx)
+        {
+            return;
+        }
+        if frame
+            .wgpu_render_state()
+            .is_some_and(|render| !self.preview.dispatch_gate.poll_open(&render.device))
+        {
+            // Callbacks are delivered when wgpu is polled.
+            self.egui_ctx
+                .request_repaint_after(Duration::from_millis(32));
+            return;
+        }
+        self.prefetch_neighbour_raws();
+    }
+
     /// Starts preparing the open photo's neighbours, as many as the
     /// decoded-RAW cache holds besides the open photo. The neighbour in the
     /// direction of browsing comes first, so a cache with room for one
     /// neighbour still covers browsing backwards.
-    pub(in crate::app) fn prefetch_neighbour_raws(&mut self) {
+    fn prefetch_neighbour_raws(&mut self) {
         self.cancel_neighbour_prefetch();
         let Some(current) = self.develop.current_path.clone() else {
             return;
@@ -87,6 +121,7 @@ impl CalibRawApp {
     /// flight still completes into the cache, where an open of the same photo
     /// waits for it.
     pub(in crate::app) fn cancel_neighbour_prefetch(&mut self) {
+        self.develop.neighbour_prefetch.pending = false;
         if let Some(cancelled) = self.develop.neighbour_prefetch.running.take() {
             cancelled.store(true, Ordering::Release);
         }

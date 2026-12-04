@@ -16,12 +16,18 @@ pub(crate) struct FittedPipeline {
     source_texture: egui::TextureId,
 }
 
+pub(super) fn pace_heavy_fitted_edit(device: &wgpu::Device, params: &GpuParams) -> bool {
+    params.uses_render_tier() && calibraw_gpu::memory::uses_system_memory(device)
+}
+
+pub(crate) struct FittedRenderTime {
+    pub(in crate::app) elapsed: Duration,
+    pub(in crate::app) heavy_on_shared_gpu: bool,
+}
+
 enum FittedState {
     Ready(Box<PreviewPipeline>),
-    Rendering(
-        mpsc::Receiver<(Box<PreviewPipeline>, anyhow::Result<()>)>,
-        Instant,
-    ),
+    Rendering(mpsc::Receiver<(Box<PreviewPipeline>, anyhow::Result<()>, FittedRenderTime)>),
 }
 
 impl From<PreviewPipeline> for FittedPipeline {
@@ -96,6 +102,16 @@ impl FittedPipeline {
         shown.show(graph.gpu(), &render.device, &render.queue);
     }
 
+    /// Shows the graph's own output again, which a render on a worker left
+    /// in the display copy, so that renders encoded on this thread show. For
+    /// devices that render the fitted preview on a worker only now and then
+    /// (`advance_main_processing_stage`); call it once the graph is back.
+    pub(crate) fn show_live(&mut self) {
+        if matches!(self.state, FittedState::Ready(_)) {
+            self.shown = None;
+        }
+    }
+
     /// The replacement can display the previous fitted photo, scaled to its
     /// new size, until its own first render completes.
     pub(super) fn take_snapshot(&mut self) -> Option<ShownTexture> {
@@ -125,25 +141,30 @@ impl FittedPipeline {
         std::thread::Builder::new()
             .name("calibraw-fitted".into())
             .spawn(move || {
+                let heavy_on_shared_gpu = pace_heavy_fitted_edit(&device, &job.params);
+                let started = Instant::now();
                 let gpu = graph.gpu();
                 gpu.pace_submissions(true);
                 let result = job.run(gpu, &device, &queue);
                 wait_for_queue(&device, &queue);
                 gpu.pace_submissions(false);
-                let _ = sender.send((graph, result));
+                let timing = FittedRenderTime {
+                    elapsed: started.elapsed(),
+                    heavy_on_shared_gpu,
+                };
+                let _ = sender.send((graph, result, timing));
                 repaint.request_repaint();
             })?;
-        self.state = FittedState::Rendering(receiver, Instant::now());
+        self.state = FittedState::Rendering(receiver);
         Ok(self)
     }
 
-    pub(crate) fn poll(&mut self) -> anyhow::Result<Option<Duration>> {
-        if let FittedState::Rendering(receiver, started) = &self.state {
+    pub(crate) fn poll(&mut self) -> anyhow::Result<Option<FittedRenderTime>> {
+        if let FittedState::Rendering(receiver) = &self.state {
             match receiver.try_recv() {
-                Ok((graph, result)) => {
-                    let elapsed = started.elapsed();
+                Ok((graph, result, timing)) => {
                     self.state = FittedState::Ready(graph);
-                    return result.map(|()| Some(elapsed));
+                    return result.map(|()| Some(timing));
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     anyhow::bail!("fitted preview worker stopped")

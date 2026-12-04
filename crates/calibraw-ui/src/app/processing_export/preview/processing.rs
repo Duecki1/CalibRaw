@@ -299,6 +299,7 @@ impl CalibRawApp {
             return;
         }
         let before = self.preview.dispatch_progress();
+        let started = Instant::now();
         self.advance_navigation_preview(frame);
         self.advance_processing(frame);
         // Every dispatch advances or clears a pending stage, so an unchanged
@@ -326,6 +327,7 @@ impl CalibRawApp {
                     &render_state.queue,
                     &self.egui_ctx,
                     batch,
+                    started,
                 );
             }
         }
@@ -492,7 +494,18 @@ impl CalibRawApp {
             return;
         };
 
-        if (stage == ProcessingStage::Output || self.caps().constrained_memory())
+        let render_tier = self.sharp_render_tier();
+        let params = GpuParams::new_with_profile_color(
+            &self.develop.target_exposure,
+            preview_masks,
+            raw,
+            self.preview_profile_color(raw),
+        )
+        .with_vignette_geometry(self.develop.geometry)
+        .with_look_lut(self.develop.target_look.as_ref())
+        .with_render_tier(render_tier);
+        let delegated = self.delegate_fitted_render(&render_state.device, &params);
+        if (stage == ProcessingStage::Output || delegated)
             && self.masks.dirty_layers.iter().any(|dirty| *dirty)
         {
             if let Err(error) = Self::upload_dirty_preview_masks(
@@ -508,16 +521,6 @@ impl CalibRawApp {
             }
         }
 
-        let render_tier = self.sharp_render_tier();
-        let params = GpuParams::new_with_profile_color(
-            &self.develop.target_exposure,
-            preview_masks,
-            raw,
-            self.preview_profile_color(raw),
-        )
-        .with_vignette_geometry(self.develop.geometry)
-        .with_look_lut(self.develop.target_look.as_ref())
-        .with_render_tier(render_tier);
         let Some(full_raw) = preview_source.as_ref() else {
             self.preview.pending_stage = None;
             return;
@@ -525,7 +528,6 @@ impl CalibRawApp {
         let look_lut_failure = pipeline
             .prepare_look_lut(&render_state.queue, params.look_lut())
             .err();
-        let delegated = self.caps().constrained_memory();
         if delegated {
             self.note_sharp_render_tier(&params, render_tier);
             let job = FittedJob {
@@ -604,6 +606,22 @@ impl CalibRawApp {
         if let Some(error) = look_lut_failure {
             self.report_look_lut_upload_failure(&error);
         }
+    }
+}
+
+impl CalibRawApp {
+    /// Keep a slow fitted render off the event loop. Effects with a Draft
+    /// path and scene light bakes are costly even with warm programs on a
+    /// shared GPU. The fitted worker paces its submissions so presentation
+    /// can use the GPU between chunks.
+    pub(super) fn delegate_fitted_render(&self, device: &wgpu::Device, params: &GpuParams) -> bool {
+        self.caps().constrained_memory()
+            || super::fitted_render::pace_heavy_fitted_edit(device, params)
+            || self
+                .preview
+                .program_template
+                .as_ref()
+                .is_some_and(|template| !template.renders_without_compiling(params))
     }
 }
 

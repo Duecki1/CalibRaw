@@ -1169,6 +1169,28 @@ impl GpuParams {
         self.mask_slots().iter().any(medium_uses_image_lights)
     }
 
+    /// A Lens Blur or Glow map runs the RAW scene over every tile again
+    /// between tone analysis and final output.
+    pub(crate) fn has_export_map_prepass(&self) -> bool {
+        self.needs_defocus_map() || self.needs_styled_glow_map()
+    }
+
+    /// Whether a tiled export needs the whole-photo tone prepass. The view
+    /// transform handles Blacks and global Contrast without it. Highlights,
+    /// Shadows and Whites use the guide and histogram; mask Contrast also
+    /// reads the median. Keep all creative effects on the full path since
+    /// they can consume global maps, scene lighting or ambient percentiles.
+    pub(crate) fn needs_export_tone_prepass(&self) -> bool {
+        self.scene_tone.basic_tone[..3].iter().any(|&v| v != 0.0)
+            || self.needs_haze()
+            || self.mask_slots().iter().any(|slot| {
+                slot.is_active()
+                    && (!slot.applies(MaskEffect::Adjustment)
+                        || slot.adjust_0[1..].iter().any(|&v| v != 0.0)
+                        || slot.adjust_1[0] != 0.0)
+            })
+    }
+
     /// Whether global or mask Dehaze applies (`dehaze_amount_at` in
     /// scene_adjustments.wgsl), so the haze map must be built.
     pub(super) fn needs_haze(&self) -> bool {

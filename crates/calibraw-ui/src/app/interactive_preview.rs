@@ -38,7 +38,7 @@ use crate::pipeline::RenderTier;
 const MIN_DRAG_EDGE_MOBILE: u32 = 320;
 const MIN_DRAG_EDGE_DESKTOP: u32 = 640;
 
-/// A median fitted batch time above this makes the reduced preview follow
+/// A fitted batch time above this makes the reduced preview follow
 /// drags. At about 22 frames a second a drag starts to feel behind.
 const ENGAGE_ABOVE_MS: f32 = 45.0;
 
@@ -116,18 +116,18 @@ fn interactive_mask_edge() -> u32 {
 /// little memory is assumed to be slow.
 fn gpu_is_slow(
     mode: InteractiveMode,
-    median_ms: Option<f32>,
+    latency_ms: Option<f32>,
     was_slow: bool,
     constrained_memory: bool,
 ) -> bool {
     match mode {
         InteractiveMode::Always => true,
         InteractiveMode::Off => false,
-        InteractiveMode::Auto => match median_ms {
+        InteractiveMode::Auto => match latency_ms {
             Some(ms) if ms > ENGAGE_ABOVE_MS => true,
             Some(ms) if ms < RELEASE_BELOW_MS => false,
             Some(_) => was_slow,
-            None => constrained_memory,
+            None => was_slow || constrained_memory,
         },
     }
 }
@@ -364,6 +364,11 @@ impl InteractiveState {
         self.phase = next;
     }
 
+    pub(in crate::app) fn forget_drag_speed(&mut self) {
+        self.slow = false;
+        self.drag = None;
+    }
+
     /// Drops the graph and everything prepared for it.
     pub(in crate::app) fn reset(&mut self) {
         self.graph = None;
@@ -502,10 +507,13 @@ impl CalibRawApp {
         } else {
             Batch::Fitted
         };
-        let median = self.preview.dispatch_gate.median_latency_ms(sharp_batch);
+        let latency = self
+            .preview
+            .dispatch_gate
+            .drag_latency_ms(sharp_batch, ENGAGE_ABOVE_MS);
         let slow = gpu_is_slow(
             interactive_mode(self.preferences.interactive_preview_fallback),
-            median,
+            latency,
             self.preview.interactive.slow,
             self.caps().constrained_memory(),
         );

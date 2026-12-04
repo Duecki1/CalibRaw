@@ -486,7 +486,7 @@ impl CalibRawApp {
                 self.settle_document_start();
                 log::info!("loaded RAW preview for {}", loaded.label);
                 if self.caps().has_folders() && !self.document_load_is_background() {
-                    self.prefetch_neighbour_raws();
+                    self.queue_neighbour_prefetch();
                 }
                 self.on_library_ai_mask_refresh_load_finished(true, frame);
                 if batch_owned_load {

@@ -403,7 +403,8 @@ impl CalibRawApp {
                 options,
             )
         };
-        let delegated = self.caps().constrained_memory() && preview_source.is_some();
+        let delegated =
+            preview_source.is_some() && self.delegate_fitted_render(&render_state.device, &params);
         let previous_image = if delegated {
             self.preview.gpu_pipeline.as_mut().and_then(|graph| {
                 graph.snapshot(render_state, &self.preview.retired_textures);

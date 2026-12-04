@@ -302,6 +302,8 @@ impl CalibRawApp {
     }
 
     fn take_preview_pipeline_and_release_textures(&mut self) -> Option<RawGpuPipeline> {
+        self.preview.dispatch_gate.forget_timings();
+        self.preview.interactive.forget_drag_speed();
         let pipeline = self
             .preview
             .gpu_pipeline
@@ -391,6 +393,7 @@ pub(crate) use preview_dispatch_gate::{Batch, PreviewDispatchGate};
 pub(crate) use preview_texture::{PreviewPipeline, ShownTexture, TextureRetirement};
 pub(crate) use preview_viewport::PreviewViewportAction;
 use processing_export::FittedPipeline;
+use processing_export::ProgramWarmup;
 mod geometry;
 mod processing_export;
 pub(crate) use geometry::AutoGeometry;

@@ -97,6 +97,20 @@ impl RawGpuPipeline {
         Ok(pipeline)
     }
 
+    /// Encodes every stage of `params` into `encoder`, as a render from the
+    /// RAW stage does, for compiling their programs: the encoder is never
+    /// submitted, and the caller forgets what the stages mark as built.
+    fn encode_every_stage(&self, encoder: &mut WorkEncoder<'_>, params: &GpuParams) {
+        self.encode_raw_stage(encoder, params);
+        self.encode_pass_range(
+            encoder,
+            self.indices.tone_prepare_pass_index,
+            self.indices.tone_stage_end,
+        );
+        self.encode_tone_full_image_maps(encoder, params);
+        self.encode_output_stage(encoder, params, OutputStart::Scene);
+    }
+
     fn new_internal(build: RawGpuPipelineBuild<'_>) -> Result<Self> {
         let RawGpuPipelineBuild {
             device,
@@ -277,10 +291,7 @@ impl RawGpuPipeline {
             uploaded_effects: std::sync::atomic::AtomicU32::new(
                 EffectSet::of_slots(params.mask_slots()).bits(),
             ),
-            effect_readiness: match quality {
-                ProcessingQuality::Preview => Readiness::WhenReady,
-                ProcessingQuality::High => Readiness::Wait,
-            },
+            effect_readiness: Readiness::of_quality(quality),
             mask_data_buffer: buffers.mask_data_buffer,
             uploaded_mask_slots: Mutex::new(params.mask_slots().to_vec()),
             tone_histogram_buffer: buffers.tone_histogram_buffer,
@@ -342,24 +353,28 @@ impl RawGpuPipeline {
         // error scopes, rather than on the first render.
         pipeline.prepare_effect_inputs(params);
         // Compile only the programs used by these edits, within the constructor's
-        // error scopes. The encoder is discarded: warming needs no GPU execution.
-        let mut warmup = WorkEncoder::discarded(device, "calibraw active program warmup");
-        pipeline.encode_raw_stage(&mut warmup, params);
-        pipeline.encode_pass_range(
-            &mut warmup,
-            pipeline.indices.tone_prepare_pass_index,
-            pipeline.indices.tone_stage_end,
-        );
-        pipeline.encode_tone_full_image_maps(&mut warmup, params);
-        pipeline.encode_output_stage(&mut warmup, params, OutputStart::Scene);
-        drop(warmup);
+        // error scopes: first the missing ones side by side (`program_compile`),
+        // then whatever encoding still asks for. Neither encoder is submitted:
+        // warming needs no GPU execution.
+        let mut collect = WorkEncoder::collecting(device, "calibraw active program collection");
+        pipeline.encode_every_stage(&mut collect, params);
+        let compiled = compile_demands(device, collect.into_program_demands());
+        if compiled.is_ok() {
+            let mut warmup = WorkEncoder::discarded(device, "calibraw active program warmup");
+            pipeline.encode_every_stage(&mut warmup, params);
+            drop(warmup);
+        }
         // Nothing ran: the maps the warmup encoded are not built, and the
         // output stage has not rendered.
         for current in &pipeline.full_image_maps_current {
             current.store(false, Ordering::Release);
         }
         pipeline.forget_output();
-        gpu_error_scopes.finish("create RAW GPU pipeline")?;
+        // The constructor's scopes are finished either way, so their errors
+        // are recorded before a compile thread's is returned.
+        let finished = gpu_error_scopes.finish("create RAW GPU pipeline");
+        compiled?;
+        finished?;
         let mut pipeline = pipeline;
         pipeline.setup_times = PipelineSetupTimes {
             resources,

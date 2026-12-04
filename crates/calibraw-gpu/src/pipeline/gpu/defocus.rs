@@ -30,6 +30,7 @@
 use super::styled_glow::{full_image_grid, mip_levels, mip_size, texture_bytes, LevelTexture};
 use super::*;
 use crate::pipeline::effect_lanes::defocus::RADIUS;
+use crate::pipeline::{EffectReach, NativeRect, COLOR_MIXER_SUPPORT};
 
 /// The programs of Lens Blur's passes, in the order the pass plan places them.
 pub(super) const DEFOCUS_PASSES: usize = 8;
@@ -204,21 +205,60 @@ impl DefocusRead {
     /// they run between Lens Blur and the map. The first stage reads Lens
     /// Blur's result at its own pixel only.
     pub(super) fn for_styled_glow_map(params: &GpuParams) -> Self {
+        Self::around(params, params.camera.tone_histogram_bounds, 0)
+    }
+
+    /// Final tiles only read back `region` in full-image coordinates. Glow's
+    /// far pyramid comes from the full-image prepass. Its near pyramid and
+    /// the creative slots sample the same post-Blur image, then the view
+    /// transform samples their result.
+    pub(super) fn for_export_region(params: &GpuParams, region: NativeRect) -> Self {
+        if params.defocus_slots() == 0 || params.renders_whole_image() {
+            return Self::Image;
+        }
+        let mut creative = 0;
+        for effect in params
+            .mask_slots()
+            .iter()
+            .filter_map(MaskData::active_effect)
+        {
+            match effect.reach() {
+                EffectReach::Creative(pixels) | EffectReach::Glow(pixels) => {
+                    creative = creative.max(pixels);
+                }
+                // These passes precede Lens Blur or read its input. The first
+                // Blur pass blends Lens Blur only at the current pixel.
+                EffectReach::CaptureSharpening(_)
+                | EffectReach::SceneEffects(_)
+                | EffectReach::MaskBlur(_)
+                | EffectReach::FocusBlur(_)
+                | EffectReach::Pixel => {}
+            }
+        }
+        Self::around(
+            params,
+            [region.x, region.y, region.right(), region.bottom()],
+            creative + COLOR_MIXER_SUPPORT,
+        )
+    }
+
+    fn around(params: &GpuParams, bounds: [u32; 4], downstream: u32) -> Self {
         let camera = &params.camera;
         let origin = [
             i64::from(camera.tile_origin_x),
             i64::from(camera.tile_origin_y),
         ];
         let size = [i64::from(camera.width), i64::from(camera.height)];
-        let bounds = camera.tone_histogram_bounds.map(i64::from);
-        let reach = if params.needs_progressive_blur_passes() {
+        let bounds = bounds.map(i64::from);
+        let blur = if params.needs_progressive_blur_passes() {
             MaskEffect::Blur
                 .reach()
                 .group()
-                .map_or(0, |(_, pixels)| i64::from(pixels))
+                .map_or(0, |(_, pixels)| pixels)
         } else {
             0
         };
+        let reach = i64::from(blur + downstream);
         let local = |axis: usize, global: i64, widen: i64| {
             (global - origin[axis] + widen).clamp(0, size[axis]) as u32
         };
@@ -1261,6 +1301,10 @@ impl RawGpuPipeline {
         layers: u32,
     ) {
         let pass = &self.passes[self.indices.defocus_pass_index + dispatch.program];
+        if let Some(demands) = encoder.program_demands() {
+            demands.push(ProgramDemand::base(&pass.pipeline));
+            return;
+        }
         self.dispatch_pass(
             encoder,
             &pass.pipeline.entry,

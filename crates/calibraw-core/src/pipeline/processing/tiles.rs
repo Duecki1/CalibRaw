@@ -76,7 +76,8 @@ const _: () =
 // the legacy highlight Glow and Halation. These sample the same local_effects
 // input, so their support is not cumulative.
 pub(crate) const GLOW_SUPPORT: u32 = 96;
-pub(super) const COLOR_MIXER_SUPPORT: u32 = 4;
+/// Native pixels reserved for neighbourhood reads in the view transform.
+pub const COLOR_MIXER_SUPPORT: u32 = 4;
 const EXPORT_CUMULATIVE_SUPPORT: u32 = HIGHLIGHT_RECONSTRUCTION_SUPPORT
     + DEMOSAIC_CHAIN_SUPPORT
     + CHROMATIC_ABERRATION_SUPPORT

@@ -226,7 +226,10 @@ loop) compile far worse on Adreno, also with a `switch`, so such sets keep
 the all-effects program (`has_several_creative_slot_effects`). DSC08062
 export on the S25: 29.8 s → 21.4 s, first tile 17.9 s → 12.2 s without a
 program cache. Desktop parity and a DSC08062 export byte-identical; the S25
-export of DSC08062 is byte-identical too.
+export of DSC08062 is byte-identical too. Since 2026-12-04 the rule applies
+on Adreno only: on an Iris Xe the Fog + Relight set's program compiles in
+4.7 s against 15.6 s and runs faster
+([2026_12_04_PERFORMANCE_INVESTIGATION.md](2026_12_04_PERFORMANCE_INVESTIGATION.md)).
 
 Open, measured on the S25 (export of DSC08062 after the fix: tone prepass
 2.7 s, Lens Blur map 1.5 s, Glow map 4.8 s, final tiles 5.2 s):

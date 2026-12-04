@@ -714,7 +714,6 @@ pub(super) fn gpu_admission_limit_bytes() -> u64 {
 /// Share of the system memory free now, as a divisor, that one reservation may
 /// take on a Linux adapter that renders from system memory: half, so the rest
 /// of the desktop and the programs beside CalibRaw keep the other half.
-#[cfg(target_os = "linux")]
 const SHARED_MEMORY_FREE_DIVISOR: u64 = 2;
 
 /// Declines `bytes` for `resource` on `device` when its adapter renders from
@@ -732,16 +731,8 @@ const SHARED_MEMORY_FREE_DIVISOR: u64 = 2;
 /// made; drivers may populate pages lazily, so reservations made together
 /// before any GPU work each see the same free memory. Unknown free memory
 /// admits, as do dedicated adapters and other platforms.
-#[cfg(target_os = "linux")]
 fn admit_system_memory(device: &wgpu::Device, resource: &str, bytes: u64) -> Result<()> {
-    let device_type = device.adapter_info().device_type;
-    if !matches!(
-        device_type,
-        wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::Cpu
-    ) {
-        return Ok(());
-    }
-    let Some(available) = calibraw_core::system_memory::available_memory_bytes() else {
+    let Some(available) = crate::memory::available_shared_memory(device) else {
         return Ok(());
     };
     let allowed = available / SHARED_MEMORY_FREE_DIVISOR;
@@ -751,11 +742,6 @@ fn admit_system_memory(device: &wgpu::Device, resource: &str, bytes: u64) -> Res
         bytes as f64 / (1024.0 * 1024.0),
         available as f64 / (1024.0 * 1024.0),
     );
-    Ok(())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn admit_system_memory(_device: &wgpu::Device, _resource: &str, _bytes: u64) -> Result<()> {
     Ok(())
 }
 
@@ -1398,6 +1384,19 @@ pub(super) fn create_compute_pipeline(
     )
 }
 
+/// Whether `backend` may compile programs on several threads at once.
+///
+/// Vulkan pipeline creation and Metal library and pipeline creation are
+/// thread-safe, and wgpu translates each shader on the calling thread. On
+/// Direct3D 12 wgpu-hal shares one `IDxcCompiler3` among all threads without a
+/// lock when DXC is in use (`Dx12Compiler::Auto` picks it whenever
+/// `dxcompiler.dll` is found), and DXC's compiler objects are not thread-safe.
+/// The GL backend runs every call under its context lock, so overlap gains
+/// nothing there.
+pub(super) fn backend_compiles_concurrently(backend: wgpu::Backend) -> bool {
+    matches!(backend, wgpu::Backend::Vulkan | wgpu::Backend::Metal)
+}
+
 /// The driver boundary for every processing program. Record and flush before
 /// entering native compilation, which can kill the process without unwinding.
 /// Separate IDs keep overlapping workers' unfinished calls identifiable.
@@ -1407,9 +1406,11 @@ pub(super) fn compile_compute_pipeline(
 ) -> wgpu::ComputePipeline {
     let probe = super::diagnostics::compile_probe();
     static SERIAL_COMPILATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    // A diagnostic serial run isolates native compiler overlap. A poisoned
+    // A diagnostic serial run isolates native compiler overlap; a backend
+    // whose compiler is not thread-safe always runs serially. A poisoned
     // lock still owns no partial state; the driver call is the protected work.
-    let _serial = probe.serial.then(|| {
+    let serial = probe.serial || !backend_compiles_concurrently(device.adapter_info().backend);
+    let _serial = serial.then(|| {
         SERIAL_COMPILATION
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

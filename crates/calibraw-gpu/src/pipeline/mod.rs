@@ -14,12 +14,12 @@ pub use panorama_merge::{merge_panorama, PanoramaMaster, PanoramaOptions};
 pub use raw_merge::{MergeOptions, MergedImage, SourceDenoiser};
 
 pub use export::{
-    compile_export_programs, render_developed_linear_crop, render_remove_scene_crop,
-    render_remove_scene_crop_resized, spawn_tiled_export, Carousel, CarouselLayout, CarouselRatio,
-    DevelopedCropJob, ExportBitDepth, ExportEvent, ExportFiles, ExportFormat, ExportMetadata,
-    ExportProgramEdits, ExportResizeMode, ExportSettings, ExportTarget, ExportWatermark,
-    ResizedRemoveSceneCrop, TiledExportJob, WatermarkAnchor, WatermarkImage, WatermarkOpacity,
-    WatermarkPlacement, MAX_EXPORT_EDGE, MAX_EXPORT_PIXELS,
+    compile_export_programs, compile_programs_for_edits, render_developed_linear_crop,
+    render_remove_scene_crop, render_remove_scene_crop_resized, spawn_tiled_export, Carousel,
+    CarouselLayout, CarouselRatio, DevelopedCropJob, EditPrograms, ExportBitDepth, ExportEvent,
+    ExportFiles, ExportFormat, ExportMetadata, ExportResizeMode, ExportSettings, ExportTarget,
+    ExportWatermark, ProgramEdits, ResizedRemoveSceneCrop, TiledExportJob, WatermarkAnchor,
+    WatermarkImage, WatermarkOpacity, WatermarkPlacement, MAX_EXPORT_EDGE, MAX_EXPORT_PIXELS,
 };
 pub(crate) use gpu::{
     gpu_working_set_is_limited, resample_geometry, scale_with_mobile_export_tile, ExportTileShape,
@@ -30,6 +30,6 @@ pub use gpu::{
     MobilePreviewRole, PipelineOptions, PipelineSetupTimes, PreviewClippingGpu,
     PreviewClippingProgram, PreviewHistogram, PreviewHistogramGpu, PreviewResourceShape,
     ProcessingQuality, RawGpuPipeline, RawGpuProgramTemplate, RemoveSceneContext, RenderTier,
-    UnrenderedEffect, PREVIEWED_PROFILE_BYTES,
+    TemplatePrograms, UnrenderedEffect, PREVIEWED_PROFILE_BYTES,
 };
 pub use gpu_cache::PersistentGpuPipelineCache;
