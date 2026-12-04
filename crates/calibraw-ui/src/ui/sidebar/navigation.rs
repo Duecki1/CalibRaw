@@ -71,7 +71,7 @@ impl Sidebar {
         );
         let ui = &mut ui;
         let more_edge = egui::Vec2::splat(28.0);
-        let title_size = if metrics.density.is_compact() && !metrics.touch_layout {
+        let title_size = if metrics.density.is_compact() && !metrics.phone_layout {
             15.0
         } else {
             moduwu_design::PANEL_TITLE_TEXT_SIZE

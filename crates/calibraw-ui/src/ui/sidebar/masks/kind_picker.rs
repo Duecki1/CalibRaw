@@ -329,7 +329,7 @@ fn combine_label_font(ui: &Ui, label: CombineLabel) -> egui::FontId {
     match label {
         CombineLabel::Beside => egui::TextStyle::Body.resolve(ui.style()),
         CombineLabel::Under | CombineLabel::Hidden => {
-            egui::FontId::proportional(if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
+            egui::FontId::proportional(if moduwu_design::Metrics::of(ui.ctx()).phone_layout {
                 12.0
             } else {
                 11.0

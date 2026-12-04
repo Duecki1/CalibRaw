@@ -257,10 +257,10 @@ impl DockedSurfaces {
 }
 
 /// Space between the adjustment panel's edges and its contents, in points:
-/// 14 at comfortable density, 10 at compact and 16 on touch layouts.
+/// 14 at comfortable density, 10 at compact and 16 on phones.
 pub(crate) fn panel_padding(ctx: &egui::Context) -> f32 {
     let metrics = moduwu_design::Metrics::of(ctx);
-    if metrics.touch_layout {
+    if metrics.phone_layout {
         16.0
     } else if metrics.density.is_compact() {
         10.0
@@ -281,12 +281,9 @@ pub(crate) fn panel_header_height(ctx: &egui::Context) -> f32 {
 }
 
 /// The left panel's width before the user resizes it: 260 points, 232 at
-/// compact density and 300 on touch layouts.
+/// compact density.
 pub(crate) fn develop_side_panel_default_width(ctx: &egui::Context) -> f32 {
-    let metrics = moduwu_design::Metrics::of(ctx);
-    if metrics.touch_layout {
-        300.0
-    } else if metrics.density.is_compact() {
+    if moduwu_design::Metrics::of(ctx).density.is_compact() {
         232.0
     } else {
         260.0
@@ -411,13 +408,9 @@ pub(crate) fn docked_panel_contents<R>(
 }
 
 /// The docked Develop panel's width before the user resizes it: 320 points
-/// in Modern and 284 in Compact with a pointer; touch tablets keep
-/// `screen_default`, a share of the screen.
-pub(crate) fn develop_sidebar_default_width(ctx: &egui::Context, screen_default: f32) -> f32 {
-    let metrics = moduwu_design::Metrics::of(ctx);
-    if metrics.touch_layout {
-        screen_default
-    } else if metrics.density.is_compact() {
+/// in Modern and 284 in Compact.
+pub(crate) fn develop_sidebar_default_width(ctx: &egui::Context) -> f32 {
+    if moduwu_design::Metrics::of(ctx).density.is_compact() {
         COMPACT_SIDEBAR_WIDTH
     } else {
         ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH
@@ -425,10 +418,9 @@ pub(crate) fn develop_sidebar_default_width(ctx: &egui::Context, screen_default:
 }
 
 /// The narrowest the docked Develop panel gets: Compact's default width at
-/// compact pointer density, otherwise Moduwu's minimum.
+/// compact density, otherwise Moduwu's minimum.
 pub(crate) fn develop_sidebar_min_width(ctx: &egui::Context) -> f32 {
-    let metrics = moduwu_design::Metrics::of(ctx);
-    if metrics.density.is_compact() && !metrics.touch_layout {
+    if moduwu_design::Metrics::of(ctx).density.is_compact() {
         COMPACT_SIDEBAR_WIDTH
     } else {
         ScreenLayout::MIN_HORIZONTAL_SIDEBAR_WIDTH

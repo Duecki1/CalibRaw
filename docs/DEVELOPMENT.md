@@ -357,8 +357,11 @@ canvases, mask cards, and colour controls in their existing components.
   Folders column, Settings categories, Presets list and inset surfaces as a
   desktop, with touch metrics (`Metrics::tablet`). Branch on
   `CalibRawApp::shell()` for what is laid out differently on a phone, on
-  `Metrics::touch_layout` for finger sizes, long presses and the missing
-  hover, and on `PlatformCaps` for what the platform offers.
+  `Metrics::touch_layout` only for finger sizes (hit targets and control
+  heights), long presses, menus as sheets and the missing hover, on
+  `Metrics::phone_layout` for a phone's text sizes, spacing and one-line
+  sliders, which a tablet takes from its density like a desktop, and on
+  `PlatformCaps` for what the platform offers.
 
 - Use secondary/primary action buttons for forms, settings and dialog footers.
   A row of buttons has one height: icon buttons beside labelled ones take

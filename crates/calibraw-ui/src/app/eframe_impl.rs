@@ -391,7 +391,6 @@ impl eframe::App for CalibRawApp {
 
         let viewport_size = ui.max_rect().size();
         let layout = ScreenLayout::from_size(viewport_size);
-        let sidebar_size = layout.sidebar_default_size(viewport_size);
 
         let overlay_develop = self.ui.active_tab == AppTab::Develop
             && crate::ui::layout::DevelopArrangement::current(caps, ui.ctx())
@@ -447,8 +446,7 @@ impl eframe::App for CalibRawApp {
                 let panel_id = egui::Id::new(crate::ui::layout::DEVELOP_SIDEBAR_ID);
                 let panel_max = crate::ui::layout::develop_sidebar_max_width(viewport_size);
                 let panel_min = crate::ui::layout::develop_sidebar_min_width(ui.ctx());
-                let panel_default =
-                    crate::ui::layout::develop_sidebar_default_width(ui.ctx(), sidebar_size);
+                let panel_default = crate::ui::layout::develop_sidebar_default_width(ui.ctx());
                 let panel_width = crate::ui::layout::develop_sidebar_user_width(
                     ui.ctx(),
                     panel_id,

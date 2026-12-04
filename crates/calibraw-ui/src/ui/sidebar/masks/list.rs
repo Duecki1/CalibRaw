@@ -9,11 +9,11 @@ use egui_phosphor::bold;
 const LIST_WIDTH: f32 = 176.0;
 /// The narrowest the floating list gets before it collapses, in points.
 const MIN_LIST_WIDTH: f32 = 160.0;
-/// The floating list's width and its narrowest on touch layouts, where its
-/// rows and buttons are finger-sized: half as much again as with a pointer,
-/// as their rows are.
-const TOUCH_LIST_WIDTH: f32 = 264.0;
-const TOUCH_MIN_LIST_WIDTH: f32 = 240.0;
+/// The floating list's width and its narrowest on tablets: the pointer
+/// list's, with room for the menu button a touch screen always shows and
+/// its larger eye.
+const TABLET_LIST_WIDTH: f32 = 224.0;
+const TABLET_MIN_LIST_WIDTH: f32 = 208.0;
 /// Space between the floating list or the side strip and the canvas edges,
 /// in points.
 pub(in crate::ui::sidebar) const LIST_INSET: f32 = 12.0;
@@ -116,13 +116,13 @@ impl Sidebar {
     }
 
     /// The docked column's width, the gap beside it included: 244 points
-    /// wide in Modern, 212 in Compact and 300 on touch layouts, whose rows
-    /// and buttons are finger-sized.
+    /// wide in Modern, 212 in Compact and 292 on tablets, as much wider as
+    /// their floating list.
     fn docked_mask_list_width(ctx: &egui::Context) -> f32 {
         let surfaces = crate::ui::layout::DockedSurfaces::of(ctx);
         let metrics = moduwu_design::Metrics::of(ctx);
         let column = if metrics.touch_layout {
-            300.0
+            292.0
         } else if metrics.density.is_compact() {
             212.0
         } else {
@@ -135,7 +135,7 @@ impl Sidebar {
     /// collapses.
     pub(in crate::ui::sidebar) fn floating_mask_list_widths(ctx: &egui::Context) -> (f32, f32) {
         if moduwu_design::Metrics::of(ctx).touch_layout {
-            (TOUCH_LIST_WIDTH, TOUCH_MIN_LIST_WIDTH)
+            (TABLET_LIST_WIDTH, TABLET_MIN_LIST_WIDTH)
         } else {
             (LIST_WIDTH, MIN_LIST_WIDTH)
         }
@@ -309,8 +309,9 @@ impl Sidebar {
     fn show_side_mask_strip(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) -> f32 {
         let top = ui.cursor().top();
         let can_expand = Self::mask_list_can_expand(app, ui.ctx());
-        let edge = egui::Vec2::splat(if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
-            40.0
+        let metrics = moduwu_design::Metrics::of(ui.ctx());
+        let edge = egui::Vec2::splat(if metrics.touch_layout {
+            touch_button_edge(metrics)
         } else {
             28.0
         });
@@ -446,8 +447,9 @@ impl Sidebar {
             Stroke::new(1.0, moduwu_design::divider_color(ui.visuals())),
         );
         ui.add_space(2.0 * FOOTER_GAP + 1.0);
-        let edge = egui::Vec2::splat(if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
-            40.0
+        let metrics = moduwu_design::Metrics::of(ui.ctx());
+        let edge = egui::Vec2::splat(if metrics.touch_layout {
+            touch_button_edge(metrics)
         } else {
             28.0
         });
@@ -497,8 +499,9 @@ impl Sidebar {
     fn show_preview_overlay_controls(ui: &mut Ui, app: &mut CalibRawApp, preview: Rect) {
         use crate::app::preview_visibility::PreviewVisibility;
         const INSET: f32 = 6.0;
-        let edge = if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
-            36.0
+        let metrics = moduwu_design::Metrics::of(ui.ctx());
+        let edge = if metrics.touch_layout {
+            touch_button_edge(metrics) - 4.0
         } else {
             24.0
         };
@@ -802,9 +805,13 @@ pub(super) struct MaskListMetrics {
 impl MaskListMetrics {
     pub(super) fn of(ctx: &egui::Context) -> Self {
         let metrics = moduwu_design::Metrics::of(ctx);
+        // A tablet's rows hold its 36 pt buttons (`touch_button_edge`) at the
+        // touch control height, with Modern's thumbnails.
         let (mask_row, closed_thumbnail_area, component_row, component_thumbnail_area) =
-            if metrics.touch_layout {
+            if metrics.phone_layout {
                 (48.0, 72.0 * 48.0, 42.0, 66.0 * 44.0)
+            } else if metrics.touch_layout {
+                (40.0, 60.0 * 40.0, 36.0, 54.0 * 36.0)
             } else if metrics.density.is_compact() {
                 (30.0, 54.0 * 36.0, 24.0, 48.0 * 32.0)
             } else {
@@ -847,10 +854,15 @@ pub(super) fn mask_row(
     paint_thumbnail: impl FnOnce(&egui::Painter, Rect, f32),
     menu: impl FnOnce(&mut Ui),
 ) -> (Response, bool) {
-    let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
+    let metrics = moduwu_design::Metrics::of(ui.ctx());
+    let touch = metrics.touch_layout;
     let height = (thumbnail.y + 8.0).max(MaskListMetrics::of(ui.ctx()).mask_row);
     // The eye keeps the size it has on the list's other rows.
-    let edge = if touch { 40.0 } else { 24.0 };
+    let edge = if touch {
+        touch_button_edge(metrics)
+    } else {
+        24.0
+    };
     let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), height),
@@ -980,9 +992,9 @@ pub(super) fn mask_preview(
         visuals.widgets.hovered.weak_bg_fill = Color32::from_white_alpha(36);
         visuals.widgets.active.weak_bg_fill = Color32::from_white_alpha(56);
     }
-    let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
-    let edge = if touch {
-        40.0
+    let metrics = moduwu_design::Metrics::of(ui.ctx());
+    let edge = if metrics.touch_layout {
+        touch_button_edge(metrics)
     } else {
         (bar_height - 8.0).max(20.0)
     };
@@ -1169,10 +1181,15 @@ pub(super) fn component_row(
     /// reaches into, and between the thumbnail and the name.
     const THUMBNAIL_LEFT: f32 = 6.0;
     const NAME_GAP: f32 = 8.0;
-    let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
+    let metrics = moduwu_design::Metrics::of(ui.ctx());
+    let touch = metrics.touch_layout;
     let height = min_height.max(thumbnail.size.y + 8.0);
     // The eye keeps the size it has on the list's other rows.
-    let edge = if touch { 40.0 } else { 20.0 };
+    let edge = if touch {
+        touch_button_edge(metrics)
+    } else {
+        20.0
+    };
     let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), height),
@@ -1240,6 +1257,17 @@ pub(super) fn component_row(
 /// The size of a row's eye target: finger-sized on touch layouts, and with
 /// a pointer as tall as the row `height`, so it is easy to hit although its
 /// glyph is small.
+/// Edge of the list's eye, menu and footer buttons on touch screens, in
+/// points: 40 on phones and 36 on tablets, whose list keeps the pointer
+/// list's proportions.
+fn touch_button_edge(metrics: moduwu_design::Metrics) -> f32 {
+    if metrics.phone_layout {
+        40.0
+    } else {
+        36.0
+    }
+}
+
 fn eye_target(touch: bool, edge: f32, height: f32) -> egui::Vec2 {
     if touch {
         egui::Vec2::splat(edge)

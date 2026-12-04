@@ -76,8 +76,8 @@ impl UiDensity {
     /// The Moduwu metrics for this density with the device's input method
     /// in `shell`. A phone is always Compact: Portrait, where the panel
     /// shares a small screen with the photo, is laid out for it, and the
-    /// setting is not offered there. A tablet keeps touch controls with a
-    /// desktop's surfaces.
+    /// setting is not offered there. A tablet keeps touch controls and lays
+    /// out the rest like a desktop at this density.
     pub(crate) const fn metrics(self, caps: PlatformCaps, shell: Shell) -> moduwu_design::Metrics {
         let density = match self {
             Self::Comfortable => moduwu_design::Density::Comfortable,

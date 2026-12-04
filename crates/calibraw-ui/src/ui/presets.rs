@@ -493,7 +493,7 @@ fn show_preset_row(
     action: &mut Option<PresetAction>,
 ) -> bool {
     let metrics = moduwu_design::Metrics::of(ui.ctx());
-    let height = if metrics.touch_layout { 58.0 } else { 50.0 };
+    let height = if metrics.phone_layout { 58.0 } else { 50.0 };
     ui.push_id(&entry.path, |ui| {
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), height),
