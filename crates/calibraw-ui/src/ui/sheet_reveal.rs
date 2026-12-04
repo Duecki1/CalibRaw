@@ -1,20 +1,23 @@
-//! What the Portrait tool sheet's half stop shows of the open tab's controls.
+//! What the Portrait tool sheet's automatic height shows of the open tab's
+//! controls.
 //!
-//! Each tab and section sets its own half stop: the controls a section draws
-//! as usual, and where a block of them must show whole, such as Grading's
-//! wheel, it marks the block's end with [`reveal_to`]. An added effect's or a
-//! mask component's card shows its first [`CARD_SLIDERS`] sliders and every
-//! other control above them ([`count_sliders`]). A section that marks
-//! nothing keeps the sheet's default height. The sheet measures its controls
-//! between [`begin`] and [`finish`] and sizes the half stop from the frame
-//! before ([`measured`]), so a switched tab takes its height a frame late and
-//! the sheet animates there.
+//! Each tab and section sets its own automatic height: the controls a section
+//! draws as usual, and where a block of them must show whole, such as
+//! Grading's wheel, it marks the block's end with [`reveal_to`]. An added
+//! effect's or a mask component's card shows its first [`CARD_SLIDERS`]
+//! sliders and every other control above them ([`count_sliders`]). A section
+//! that marks nothing keeps the sheet's default height. The sheet measures
+//! its controls between [`begin`] and [`finish`] and sizes the automatic
+//! height from the frame before ([`measured`]), so a switched tab takes its
+//! height a frame late and the sheet animates there. A sheet the user sized
+//! ([`crate::ui::develop_viewport::SheetSize::Custom`]) keeps its height.
 
 use eframe::egui;
 
 /// Space kept below a revealed block, so it does not end on the sheet's edge.
 const REVEAL_GAP: f32 = moduwu_design::SPACE_SM;
-/// The sliders of a counted card the half stop shows, as many as Edit's.
+/// The sliders of a counted card the automatic height shows, as many as
+/// Edit's.
 const CARD_SLIDERS: u8 = 3;
 
 /// The measurement of the frame being drawn.
@@ -28,16 +31,17 @@ struct Measuring {
     /// Height the sheet keeps below its scrolling controls, such as Export's
     /// pinned actions.
     below: f32,
-    /// How far below `origin` the half stop reaches, if a block was marked.
+    /// How far below `origin` the automatic height reaches, if a block was
+    /// marked.
     end: Option<f32>,
-    /// The sliders a counted card still shows before the half stop ends;
-    /// `None` while no card is counted.
+    /// The sliders a counted card still shows before the automatic height
+    /// ends; `None` while no card is counted.
     sliders_left: Option<u8>,
 }
 
 /// What the last finished frame measured: the height of the sheet's controls
-/// the half stop shows, what it keeps below them included, or `None` for the
-/// default.
+/// the automatic height shows, what it keeps below them included, or `None`
+/// for the default.
 #[derive(Clone, Copy, Debug)]
 struct Measured(Option<f32>);
 
@@ -64,8 +68,8 @@ pub(crate) fn begin(ui: &egui::Ui, below: f32) {
         .data_mut(|data| data.insert_temp(measuring_id(), measuring));
 }
 
-/// Asks the half stop to show the sheet's controls down to `bottom` on
-/// screen, and the gap below. The lowest mark of a frame counts. Outside the
+/// Asks the automatic height to show the sheet's controls down to `bottom`
+/// on screen, and the gap below. The lowest mark of a frame counts. Outside the
 /// Portrait sheet, such as in the docked panel, it does nothing.
 pub(crate) fn reveal_to(ui: &egui::Ui, bottom: f32) {
     update(ui, |measuring| {
@@ -75,9 +79,9 @@ pub(crate) fn reveal_to(ui: &egui::Ui, bottom: f32) {
 }
 
 /// Starts counting the sliders of a card, such as an added effect's: the
-/// half stop shows the card down to its [`CARD_SLIDERS`]th slider, with the
-/// dropdowns, choices and other controls between them. [`end_count`] ends
-/// the card.
+/// automatic height shows the card down to its [`CARD_SLIDERS`]th slider,
+/// with the dropdowns, choices and other controls between them.
+/// [`end_count`] ends the card.
 pub(crate) fn count_sliders(ui: &egui::Ui) {
     update(ui, |measuring| measuring.sliders_left = Some(CARD_SLIDERS));
 }
@@ -146,12 +150,12 @@ pub(crate) fn finish(ctx: &egui::Context) {
         })
     });
     if changed {
-        // The stop follows in the next frame.
+        // The sheet follows in the next frame.
         ctx.request_repaint();
     }
 }
 
-/// The height of the controls the half stop shows, as the last frame
+/// The height of the controls the automatic height shows, as the last frame
 /// measured them; `None` where the open tab keeps the default.
 pub(crate) fn measured(ctx: &egui::Context) -> Option<f32> {
     ctx.data(|data| data.get_temp::<Measured>(measured_id()))

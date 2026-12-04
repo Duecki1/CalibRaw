@@ -14,38 +14,47 @@ const HANDLE_STRIP_HEIGHT: f32 = 16.0;
 /// Height of the handle's zone at the top of a pinned section header
 /// ([`Sidebar::sheet_has_section_header`]).
 const HANDLE_ZONE_HEIGHT: f32 = 10.0;
-/// The photo height a sheet at its tall stop leaves below the top bar,
-/// where the screen has room for it.
+/// The photo height the tallest sheet leaves below the top bar, where the
+/// screen has room for it.
 const MIN_PHOTO_HEIGHT: f32 = 160.0;
-/// The slider rows Edit's half stop shows below its header: few, to leave the
-/// photo room. Every tab's sheet reaches at least as high as that one.
-const HALF_STOP_ROWS: f32 = 3.0;
+/// The slider rows Edit's automatic height shows below its header: few, to
+/// leave the photo room. Every tab's sheet reaches at least as high as that
+/// one.
+const AUTO_ROWS: f32 = 3.0;
 /// Height of a one-line slider row on touch layouts.
 const SLIDER_ROW_HEIGHT: f32 = 48.0;
-/// The largest share of the screen height the half stop takes.
-const HALF_STOP_MAX_SHARE: f32 = 0.34;
-/// How long the sheet takes to settle at a stop, in seconds.
-const STOP_ANIMATION: f32 = 0.15;
+/// The largest share of the screen height Edit's automatic height takes.
+const AUTO_MAX_SHARE: f32 = 0.34;
+/// How long the sheet takes to reach the height it rests at, in seconds.
+const SETTLE_ANIMATION: f32 = 0.15;
 /// How far ahead, in seconds, a released drag's speed carries the sheet when
-/// choosing the stop it settles at.
+/// deciding whether it folds.
 const FLING_LOOKAHEAD: f32 = 0.15;
+/// How near the open tab's automatic height, in points, a drag is released
+/// to return the sheet to automatic sizing.
+const AUTO_CATCH: f32 = 16.0;
 /// How far below the Portrait top bar its shade reaches, in points.
 const SHADE_TAIL: f32 = 32.0;
 /// Compare's size over the photo, and its inset from the photo's corner.
 const COMPARE_SIZE: egui::Vec2 = egui::vec2(104.0, 34.0);
 const COMPARE_INSET: f32 = 12.0;
 
-/// The stop an open sheet rests at, kept with the Develop preferences
-/// (`develop_sheet_stop`, Half where missing); a closed sidebar
-/// ([`crate::app::DevelopUiState::sidebar_open`]) folds it to its collapsed
-/// stop, which shows the handle and the tab's selector. Serde names are
-/// persisted.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// How tall the open sheet is, kept with the Develop preferences
+/// (`develop_sheet_size`, Auto where missing); a closed sidebar
+/// ([`crate::app::DevelopUiState::sidebar_open`]) folds it to its handle and
+/// the tab's selector. Serde names are persisted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum SheetStop {
+pub(crate) enum SheetSize {
+    /// Each tab's own height ([`crate::ui::sheet_reveal`]). A drag released
+    /// within [`AUTO_CATCH`] of it returns here.
     #[default]
-    Half,
-    Tall,
+    Auto,
+    /// Where a drag left the sheet's top: its height above the bottom of the
+    /// Develop area, the bars below the sheet included, as a share of that
+    /// area's height. The top stays put in tools with and without context
+    /// tabs, and keeps its place on a rotated or resized screen.
+    Custom(f32),
 }
 
 /// The top of the sheet above its scrolling controls: the handle, and either
@@ -82,88 +91,115 @@ impl SheetTop {
     }
 }
 
-/// The heights of the sheet's stops, from the top of its handle to the
-/// bars below it, in points.
+/// The heights the sheet takes, from the top of its handle to the bars below
+/// it, in points.
 #[derive(Clone, Copy, Debug)]
-struct SheetStops {
+struct SheetHeights {
+    /// Folded: the handle strip and the tab's selector.
     collapsed: f32,
-    /// The open tab's half stop; never below `photo_half`.
-    half: f32,
-    /// Edit's half stop, at the same height on screen in every tool: the
-    /// photo is placed above it while the sheet rests at its half stop.
-    photo_half: f32,
-    tall: f32,
+    /// The lowest an open sheet rests at: one slider row above `collapsed`.
+    min_open: f32,
+    /// The open tab's automatic height; never below `photo_auto`.
+    auto: f32,
+    /// Edit's automatic height, at the same height on screen in every tool:
+    /// the photo is placed above it while the sheet sizes itself.
+    photo_auto: f32,
+    /// The highest the sheet rises, leaving [`MIN_PHOTO_HEIGHT`] of photo.
+    max: f32,
+    /// The Develop area's height and the bars' at its bottom, which place a
+    /// [`SheetSize::Custom`] height.
+    screen_height: f32,
+    bars: f32,
 }
 
 /// Where the photo is placed while the sheet moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PhotoPlacement {
-    /// Above the sheet's stops, Edit's half stop standing in for the open
-    /// tab's, so switching tabs does not move the photo; a taller tab's sheet
-    /// covers the photo's lower edge instead.
-    AboveStops,
+    /// Above Edit's automatic height while the sheet sizes itself, so
+    /// switching tabs does not move the photo; a taller tab's sheet covers
+    /// the photo's lower edge instead. Above a custom height.
+    AboveEditHeight,
     /// Above the sheet wherever it is: Crop fits the whole photo above it.
     AboveSheet,
 }
 
-impl SheetStops {
-    /// The stops for a sheet whose top may rise `room` points above the bars
-    /// on a screen `screen_height` tall, with `top` above its controls. The
-    /// collapsed stop shows the handle strip and the tab's selector.
+impl SheetHeights {
+    /// The heights for a sheet whose top may rise `room` points above the
+    /// `bars` tall bars, at the bottom of a Develop area `screen_height`
+    /// tall, with `top` above its controls.
     ///
-    /// Edit's half stop shows a `header` tall section header and
-    /// [`HALF_STOP_ROWS`] slider rows, at most [`HALF_STOP_MAX_SHARE`] of the
-    /// screen; a tool whose bars lack Edit's tabs adds their height,
-    /// `missing_tabs`, so its sheet's top stays where it is in Edit. A tab
-    /// whose controls ask for more (`revealed`, [`crate::ui::sheet_reveal`])
-    /// rises until they show, short of the tall stop.
+    /// Edit's automatic height shows a `header` tall section header and
+    /// [`AUTO_ROWS`] slider rows, at most [`AUTO_MAX_SHARE`] of the screen;
+    /// a tool whose bars lack Edit's tabs adds their height, `missing_tabs`,
+    /// so its sheet's top stays where it is in Edit. A tab whose controls ask
+    /// for more (`revealed`, [`crate::ui::sheet_reveal`]) rises until they
+    /// show, short of the tallest sheet.
     fn new(
         room: f32,
         screen_height: f32,
+        bars: f32,
         top: SheetTop,
         header: f32,
         missing_tabs: f32,
         revealed: Option<f32>,
     ) -> Self {
         let collapsed = (HANDLE_STRIP_HEIGHT + top.selector).min(room).max(0.0);
-        let tall = (room - MIN_PHOTO_HEIGHT).max(collapsed);
-        let edit = (HANDLE_ZONE_HEIGHT + header + HALF_STOP_ROWS * SLIDER_ROW_HEIGHT)
-            .min(screen_height * HALF_STOP_MAX_SHARE);
-        let photo_half = (edit + missing_tabs).round().clamp(collapsed, tall);
-        let half = revealed.map_or(photo_half, |controls| {
+        let max = (room - MIN_PHOTO_HEIGHT).max(collapsed);
+        let edit = (HANDLE_ZONE_HEIGHT + header + AUTO_ROWS * SLIDER_ROW_HEIGHT)
+            .min(screen_height * AUTO_MAX_SHARE);
+        let photo_auto = (edit + missing_tabs).round().clamp(collapsed, max);
+        let auto = revealed.map_or(photo_auto, |controls| {
             (top.grip() + top.selector + controls)
                 .round()
-                .clamp(photo_half, tall)
+                .clamp(photo_auto, max)
         });
         Self {
             collapsed,
-            half,
-            photo_half,
-            tall,
+            min_open: (collapsed + SLIDER_ROW_HEIGHT).min(max),
+            auto,
+            photo_auto,
+            max,
+            screen_height,
+            bars,
         }
     }
 
-    /// The sheet height, at rest at `stop` (`None` for collapsed), that the
+    /// The height of a sheet open at `size`.
+    fn open(self, size: SheetSize) -> f32 {
+        match size {
+            SheetSize::Auto => self.auto,
+            SheetSize::Custom(share) => {
+                // The share is finite: `released` divides by a positive
+                // height, and JSON settings cannot hold NaN.
+                let reach = share.clamp(0.0, 1.0) * self.screen_height;
+                (reach - self.bars).clamp(self.min_open, self.max)
+            }
+        }
+    }
+
+    /// The sheet height, at rest at `size` (`None` while folded), that the
     /// photo is placed above.
-    fn photo_rest(self, stop: Option<SheetStop>, placement: PhotoPlacement) -> f32 {
-        match (stop, placement) {
+    fn photo_rest(self, size: Option<SheetSize>, placement: PhotoPlacement) -> f32 {
+        match (size, placement) {
             (None, _) => self.collapsed,
-            (Some(SheetStop::Half), PhotoPlacement::AboveStops) => self.photo_half,
-            (Some(stop), _) => self.open(stop),
+            (Some(SheetSize::Auto), PhotoPlacement::AboveEditHeight) => self.photo_auto,
+            (Some(size), _) => self.open(size),
         }
     }
 
-    /// The sheet height the photo is placed above while the sheet is dragged
-    /// to `height`: between the stops in step with the sheet, so the photo
-    /// stays where it rests when the drag starts or ends at a stop.
-    fn photo_dragged(self, height: f32, placement: PhotoPlacement) -> f32 {
-        if placement == PhotoPlacement::AboveSheet {
+    /// The sheet height the photo is placed above while the sheet, last left
+    /// at `size`, is dragged to `height`. While the sheet sizes itself the
+    /// photo moves between the heights in step with the sheet, so it stays
+    /// where it rests when the drag starts or ends at the automatic height;
+    /// otherwise it follows the sheet.
+    fn photo_dragged(self, height: f32, placement: PhotoPlacement, size: SheetSize) -> f32 {
+        if placement == PhotoPlacement::AboveSheet || matches!(size, SheetSize::Custom(_)) {
             return height;
         }
-        let (from, to) = if height <= self.half {
-            (self.collapsed..=self.half, self.collapsed..=self.photo_half)
+        let (from, to) = if height <= self.auto {
+            (self.collapsed..=self.auto, self.collapsed..=self.photo_auto)
         } else {
-            (self.half..=self.tall, self.photo_half..=self.tall)
+            (self.auto..=self.max, self.photo_auto..=self.max)
         };
         if from.end() - from.start() < 1.0 {
             return *to.end();
@@ -171,23 +207,24 @@ impl SheetStops {
         egui::remap_clamp(height, from, to)
     }
 
-    fn open(self, stop: SheetStop) -> f32 {
-        match stop {
-            SheetStop::Half => self.half,
-            SheetStop::Tall => self.tall,
-        }
+    /// Whether a drag released at `height` returns the sheet to automatic
+    /// sizing.
+    fn catches(self, height: f32) -> bool {
+        (height - self.auto).abs() <= AUTO_CATCH
     }
 
-    /// The stop nearest `height`: `None` for the collapsed one.
-    fn nearest(self, height: f32) -> Option<SheetStop> {
-        [
-            (self.collapsed, None),
-            (self.half, Some(SheetStop::Half)),
-            (self.tall, Some(SheetStop::Tall)),
-        ]
-        .into_iter()
-        .min_by(|(a, _), (b, _)| (a - height).abs().total_cmp(&(b - height).abs()))
-        .and_then(|(_, stop)| stop)
+    /// The size a drag released at `height` leaves the sheet at, `None` to
+    /// fold it: where its speed would carry it, `projected`, is within half a
+    /// slider row of folded; otherwise it stays where it was let go.
+    fn released(self, height: f32, projected: f32) -> Option<SheetSize> {
+        if projected < self.collapsed + SLIDER_ROW_HEIGHT * 0.5 {
+            return None;
+        }
+        if self.catches(height) {
+            return Some(SheetSize::Auto);
+        }
+        let reach = height.clamp(self.min_open, self.max) + self.bars;
+        Some(SheetSize::Custom(reach / self.screen_height.max(1.0)))
     }
 }
 
@@ -206,10 +243,11 @@ enum TopBackground {
 /// From the bottom: the tool navigation and, in Edit and Masks, their tabs
 /// ([`Sidebar::show_portrait_bars`]); above them the tool sheet, which stacks
 /// its handle, the tab's selector ([`ContextBar`]) and the tab's controls.
-/// The sheet rests at a collapsed, a half and a tall stop; each tab's half
-/// stop shows what it asks for ([`crate::ui::sheet_reveal`]). The photo shows
-/// above the sheet, with Compare at its lower left, and stays where it is
-/// when a tab's half stop differs ([`PhotoPlacement`]). It reaches under the
+/// The sheet folds to its handle and selector, or rests open at the tab's
+/// automatic height, which shows what the tab asks for
+/// ([`crate::ui::sheet_reveal`]), or wherever a drag left it ([`SheetSize`]).
+/// The photo shows above the sheet, with Compare at its lower left, and stays
+/// where it is when a tab's automatic height differs ([`PhotoPlacement`]). It reaches under the
 /// see-through top bar where nothing on it needs touching
 /// ([`photo_under_top_bar`]).
 pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
@@ -237,44 +275,47 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     );
     let bar = ContextBar::of(app);
     let sheet_top = SheetTop::of(app, &context, bar);
-    let stops = SheetStops::new(
+    let heights = SheetHeights::new(
         bars.top() - top.bottom(),
         canvas.height(),
+        bars_height,
         sheet_top,
         moduwu_design::section_header_height(moduwu_design::Metrics::of(&context)),
         Sidebar::portrait_missing_tabs_height(app),
         crate::ui::sheet_reveal::measured(&context),
     );
 
-    // The sheet and the photo animate to their stops together: a tab with a
-    // half stop of its own moves the sheet, not the photo.
+    // The sheet and the photo animate to their heights together: a tab with
+    // an automatic height of its own moves the sheet, not the photo.
     let height_id = egui::Id::new("portrait-tool-sheet-height");
     let photo_id = height_id.with("photo");
     let placement = if app.ui.sidebar_tab == SidebarTab::Crop {
         PhotoPlacement::AboveSheet
     } else {
-        PhotoPlacement::AboveStops
+        PhotoPlacement::AboveEditHeight
     };
-    let stop = app
-        .develop_ui
-        .sidebar_open
-        .then_some(app.preferences.develop_sheet_stop);
+    let size = app.preferences.develop_sheet_size;
+    let rest = app.develop_ui.sidebar_open.then_some(size);
     let dragged = context.data(|data| data.get_temp::<f32>(height_id.with("drag")));
     let (height, photo_reserve) = match dragged {
         Some(height) => (
             context.animate_value_with_time(height_id, height, 0.0),
-            context.animate_value_with_time(photo_id, stops.photo_dragged(height, placement), 0.0),
+            context.animate_value_with_time(
+                photo_id,
+                heights.photo_dragged(height, placement, size),
+                0.0,
+            ),
         ),
         None => (
             context.animate_value_with_time(
                 height_id,
-                stop.map_or(stops.collapsed, |stop| stops.open(stop)),
-                STOP_ANIMATION,
+                rest.map_or(heights.collapsed, |size| heights.open(size)),
+                SETTLE_ANIMATION,
             ),
             context.animate_value_with_time(
                 photo_id,
-                stops.photo_rest(stop, placement),
-                STOP_ANIMATION,
+                heights.photo_rest(rest, placement),
+                SETTLE_ANIMATION,
             ),
         ),
     };
@@ -305,7 +346,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
             rect: sheet,
             top: sheet_top,
             bar,
-            stops,
+            heights,
         },
         height_id,
     );
@@ -362,7 +403,7 @@ struct SheetLayout {
     rect: Rect,
     top: SheetTop,
     bar: Option<ContextBar>,
-    stops: SheetStops,
+    heights: SheetHeights,
 }
 
 /// The height of the Portrait top bar. On touch layouts Export takes a 48 pt
@@ -371,11 +412,12 @@ pub(crate) fn portrait_top_bar_height(ctx: &egui::Context) -> f32 {
     moduwu_design::Metrics::of(ctx).toolbar_height + 8.0
 }
 
-/// The tool sheet: its handle, which drags it between its stops and folds or
+/// The tool sheet: its handle, which drags it to any height and folds or
 /// unfolds it when tapped, the pinned section header or the tab's selector
 /// `bar`, and the tab's controls. The handle shares its zone with the
-/// section header, whose title area drags and taps like the handle. A
-/// released drag settles at the stop its speed points to.
+/// section header, whose title area drags and taps like the handle. The
+/// handle brightens while a release would return the sheet to the tab's
+/// automatic height.
 fn show_sheet(
     context: &egui::Context,
     app: &mut CalibRawApp,
@@ -425,11 +467,18 @@ fn show_sheet(
                     },
                 )
             });
+            let catching = context
+                .data(|data| data.get_temp::<f32>(height_id.with("drag")))
+                .is_some_and(|height| layout.heights.catches(height));
             let handle_zone = egui::pos2(sheet.center().x, sheet.top() + top.handle * 0.5);
             ui.painter().rect_filled(
                 Rect::from_center_size(handle_zone, egui::vec2(36.0, 4.0)),
                 2.0,
-                ui.visuals().weak_text_color(),
+                if catching {
+                    ui.visuals().strong_text_color()
+                } else {
+                    ui.visuals().weak_text_color()
+                },
             );
             if let Some(header) = top.header {
                 let rows =
@@ -454,7 +503,7 @@ fn show_sheet(
                 Sidebar::show_context_bar(&mut bar_ui, app, bar);
                 content_top = rect.bottom();
             }
-            // Shown at the collapsed stop too, with no height: the controls
+            // Shown folded too, with no height: the controls
             // place the floating curve and the brush's quick controls.
             let content_top = content_top.clamp(sheet.top(), sheet.bottom());
             let content = Rect::from_min_max(egui::pos2(sheet.left(), content_top), sheet.max);
@@ -476,9 +525,9 @@ fn on_painted_surface(rect: Rect, fill: egui::Color32) -> egui::UiBuilder {
         .ui_stack_info(egui::UiStackInfo::default().with_frame(egui::Frame::NONE.fill(fill)))
 }
 
-/// Moves the sheet with a drag on its `handle`, and settles it when the drag
-/// is released or the handle, or the pinned header's title area
-/// (`header_tapped`), tapped.
+/// Moves the sheet with a drag on its `handle`, and settles it where the drag
+/// is released ([`SheetHeights::released`]), or folds or unfolds it when the
+/// handle, or the pinned header's title area (`header_tapped`), is tapped.
 fn drag_sheet(
     context: &egui::Context,
     app: &mut CalibRawApp,
@@ -488,7 +537,9 @@ fn drag_sheet(
     height_id: egui::Id,
 ) {
     let SheetLayout {
-        rect: sheet, stops, ..
+        rect: sheet,
+        heights,
+        ..
     } = layout;
     let drag_id = height_id.with("drag");
     // Where the drag took hold, below the sheet's top, so the sheet moves
@@ -504,7 +555,7 @@ fn drag_sheet(
             let grab = context
                 .data(|data| data.get_temp::<f32>(grab_id))
                 .unwrap_or(0.0);
-            let height = (sheet.bottom() - pointer.y + grab).clamp(stops.collapsed, stops.tall);
+            let height = (sheet.bottom() - pointer.y + grab).clamp(heights.collapsed, heights.max);
             context.data_mut(|data| data.insert_temp(drag_id, height));
         }
     }
@@ -513,19 +564,22 @@ fn drag_sheet(
         let released = context.data_mut(|data| data.remove_temp::<f32>(drag_id));
         if let Some(height) = released {
             let speed = context.input(|input| input.pointer.velocity().y);
-            settle(app, stops.nearest(height - speed * FLING_LOOKAHEAD));
+            settle(
+                app,
+                heights.released(height, height - speed * FLING_LOOKAHEAD),
+            );
         }
     } else if handle.clicked() || header_tapped {
         let unfold = !app.develop_ui.sidebar_open;
-        settle(app, unfold.then_some(app.preferences.develop_sheet_stop));
+        settle(app, unfold.then_some(app.preferences.develop_sheet_size));
     }
 }
 
-/// Rests the sheet at `stop`, which is remembered, or folds it at `None`.
-fn settle(app: &mut CalibRawApp, stop: Option<SheetStop>) {
-    app.develop_ui.sidebar_open = stop.is_some();
-    if let Some(stop) = stop {
-        app.set_develop_sheet_stop(stop);
+/// Rests the sheet open at `size`, which is remembered, or folds it at `None`.
+fn settle(app: &mut CalibRawApp, size: Option<SheetSize>) {
+    app.develop_ui.sidebar_open = size.is_some();
+    if let Some(size) = size {
+        app.set_develop_sheet_size(size);
     }
 }
 

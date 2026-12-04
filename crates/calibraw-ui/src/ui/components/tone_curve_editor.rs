@@ -435,7 +435,8 @@ pub(crate) fn tone_curve_channel_editor(
         let (curve, color) =
             selected_tone_curve(curves, *selected_tab, ui.visuals().strong_text_color());
         changed |= tone_curve_editor(ui, curve, color, touch, Surface::Panel);
-        // A curve in the panel shows whole at the Portrait sheet's half stop.
+        // A curve in the panel shows whole at the Portrait sheet's automatic
+        // height.
         crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
     }
 

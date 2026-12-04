@@ -103,10 +103,10 @@ pub(crate) struct PerformanceSettings {
     pub show_performance_stats: bool,
     pub image_relative_brush_size: bool,
     pub show_develop_navigation_labels: bool,
-    /// The stop the Portrait tool sheet opens at. Missing in files written
-    /// before it existed, which therefore open at the half stop as they did.
+    /// How tall the Portrait tool sheet opens. Missing in files written
+    /// before it existed, which therefore size it automatically as they did.
     #[serde(deserialize_with = "lenient")]
-    pub develop_sheet_stop: crate::ui::develop_viewport::SheetStop,
+    pub develop_sheet_size: crate::ui::develop_viewport::SheetSize,
     /// How Compare shows the edit. Missing in files written before it
     /// existed, which therefore show the original in place of the edit as
     /// Compare did.
@@ -487,7 +487,7 @@ impl PerformanceSettings {
             show_performance_stats: false,
             image_relative_brush_size: false,
             show_develop_navigation_labels: true,
-            develop_sheet_stop: crate::ui::develop_viewport::SheetStop::Half,
+            develop_sheet_size: crate::ui::develop_viewport::SheetSize::Auto,
             compare_layout: crate::app::CompareLayout::default(),
             compare_orientation: crate::app::CompareOrientation::default(),
             close_other_cards: true,

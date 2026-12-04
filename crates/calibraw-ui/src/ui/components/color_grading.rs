@@ -155,7 +155,7 @@ fn color_wheel_picker(ui: &mut Ui, wheel: &mut ColorGradeWheel) -> bool {
     ui.vertical_centered(|ui| {
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(size, size), Sense::click_and_drag());
-        // The wheel shows whole at the Portrait sheet's half stop.
+        // The wheel shows whole at the Portrait sheet's automatic height.
         crate::ui::sheet_reveal::reveal_to(ui, rect.bottom());
         let painter = ui.painter_at(rect);
         let center = rect.center();

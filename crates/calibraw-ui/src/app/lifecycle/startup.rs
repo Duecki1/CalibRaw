@@ -397,7 +397,7 @@ impl CalibRawApp {
                 ui_density: performance.ui_density,
                 preview_backdrop: performance.preview_backdrop,
                 ui_scale: performance.ui_scale,
-                develop_sheet_stop: performance.develop_sheet_stop,
+                develop_sheet_size: performance.develop_sheet_size,
                 compare_layout: performance.compare_layout,
                 compare_orientation: performance.compare_orientation,
                 language: performance.language,

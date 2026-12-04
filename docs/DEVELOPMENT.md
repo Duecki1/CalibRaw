@@ -474,16 +474,21 @@ canvases, mask cards, and colour controls in their existing components.
 - In Portrait Develop, keep Edit and Masks context tabs directly above the tool
   navigation as sideways chips (`moduwu_design::rail_chip`), with Add pinned
   beside the scrolling tabs. Float the mask strip at the bottom of the exposed
-  photo; the photo is fitted above it. Each tab and section has its own half
-  stop: at least Edit's (the section header and three slider rows, which every
-  tool reaches, adding the height of the context tabs it lacks), and higher
+  photo; the photo is fitted above it. The sheet has no fixed stops: a drag
+  leaves it at any height, kept for every tool (`SheetSize::Custom`), and a
+  release near the tab's automatic height, where the handle brightens,
+  returns it to sizing itself (`SheetSize::Auto`, the default). Each tab and
+  section has its own automatic height: at least Edit's (the section header
+  and three slider rows, which every tool reaches, adding the height of the
+  context tabs it lacks), and higher
   where a block must show whole, which the section marks with
   `sheet_reveal::reveal_to` (Grading's wheel, a curve in the panel, Color's
   white balance, the mixer, Crop's Straighten, the Retouch brush, Export's
   file). An added effect's or a mask component's card shows its first three
   sliders and the other controls above them (`sheet_reveal::count_sliders`;
-  the slider widgets report themselves). The sheet animates between them; the photo stays placed above Edit's
-  half stop, and a taller sheet covers its lower edge. Crop instead fits the
+  the slider widgets report themselves). The sheet animates between them; the
+  photo stays placed above Edit's automatic height, and a taller sheet covers
+  its lower edge. Crop instead fits the
   whole photo, its handles clear, above the sheet and Compare. The top bar is a shade over the photo, which is placed under it too
   (`photo_under_top_bar`) except while something on the photo is touched or
   compared; labels, the histogram and controls stay below the bar. The sheet

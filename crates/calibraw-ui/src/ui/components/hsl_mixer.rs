@@ -158,7 +158,7 @@ fn hsl_mixer(
             .show(ui);
     });
     // The colours and the chosen one's sliders show whole at the Portrait
-    // sheet's half stop.
+    // sheet's automatic height.
     crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
 
     changed

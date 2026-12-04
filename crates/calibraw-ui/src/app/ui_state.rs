@@ -56,8 +56,8 @@ pub(crate) struct PreferencesState {
     pub(crate) ui_density: crate::appearance::UiDensity,
     pub(crate) preview_backdrop: PreviewBackdrop,
     pub(crate) ui_scale: crate::appearance::UiScale,
-    /// The stop the Portrait tool sheet opens at.
-    pub(crate) develop_sheet_stop: crate::ui::develop_viewport::SheetStop,
+    /// How tall the Portrait tool sheet opens.
+    pub(crate) develop_sheet_size: crate::ui::develop_viewport::SheetSize,
     pub(crate) compare_layout: crate::app::CompareLayout,
     pub(crate) compare_orientation: crate::app::CompareOrientation,
     pub(crate) language: crate::i18n::LanguageChoice,

@@ -633,7 +633,7 @@ impl Sidebar {
                     }
                 }
                 // The treatment and white balance show whole at the Portrait
-                // sheet's half stop.
+                // sheet's automatic height.
                 crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
                 // A black-and-white photo keeps these for a return to colour
                 // but has no colour for them to change (`Treatment::Monochrome`).

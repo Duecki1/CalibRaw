@@ -58,12 +58,12 @@ impl CalibRawApp {
         self.persist_performance_settings();
     }
 
-    /// Remembers the stop the Portrait tool sheet opens at.
-    pub(crate) fn set_develop_sheet_stop(&mut self, stop: crate::ui::develop_viewport::SheetStop) {
-        if self.preferences.develop_sheet_stop == stop {
+    /// Remembers how tall the Portrait tool sheet opens.
+    pub(crate) fn set_develop_sheet_size(&mut self, size: crate::ui::develop_viewport::SheetSize) {
+        if self.preferences.develop_sheet_size == size {
             return;
         }
-        self.preferences.develop_sheet_stop = stop;
+        self.preferences.develop_sheet_size = size;
         self.persist_performance_settings();
     }
 
@@ -679,7 +679,7 @@ impl CalibRawApp {
             ui_density: self.preferences.ui_density,
             preview_backdrop: self.preferences.preview_backdrop,
             ui_scale: self.preferences.ui_scale,
-            develop_sheet_stop: self.preferences.develop_sheet_stop,
+            develop_sheet_size: self.preferences.develop_sheet_size,
             compare_layout: self.preferences.compare_layout,
             compare_orientation: self.preferences.compare_orientation,
             language: self.preferences.language,
