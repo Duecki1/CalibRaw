@@ -71,6 +71,7 @@ where
         program_prewarm,
         memory,
     } = context;
+    let staging_output = request.staging_output()?;
     let ExportRequest {
         raw,
         exposure,
@@ -238,7 +239,13 @@ where
                 && crate::memory::uses_system_memory(device));
         let store = reuse_scene
             .then(|| {
-                RawStageStore::new(&plan, tile_pipeline.scene_texel_bytes(), memory, available)
+                RawStageStore::new(
+                    &plan,
+                    tile_pipeline.scene_texel_bytes(),
+                    memory,
+                    available,
+                    staging_output,
+                )
             })
             .flatten();
         tile_inputs.analyze_tone(
@@ -282,7 +289,8 @@ where
                     tile.core_width,
                     tile.core_height,
                 );
-            tile_inputs.load_scene(tile, index, &params, raw_stage_store.as_ref())?;
+            let next = plan.tiles.get(index + 1).copied();
+            tile_inputs.load_scene(tile, index, next, &params, raw_stage_store.as_ref())?;
             clock.time("Lens Blur map passes", || {
                 tile_pipeline.accumulate_export_defocus_tile(queue, device, &params);
             });
@@ -317,7 +325,8 @@ where
                     tile.core_width,
                     tile.core_height,
                 );
-            tile_inputs.load_scene(tile, index, &params, raw_stage_store.as_ref())?;
+            let next = plan.tiles.get(index + 1).copied();
+            tile_inputs.load_scene(tile, index, next, &params, raw_stage_store.as_ref())?;
             clock.time("Glow map passes", || {
                 tile_pipeline.accumulate_export_styled_glow_tile(queue, device, &params);
             });
@@ -386,7 +395,11 @@ where
             };
             trace_export_tile("final", global_index, &plan, tile);
             let params = tile_inputs.upload(tile, global_index, &mut tile_scratch)?;
-            tile_inputs.load_scene(tile, global_index, &params, raw_stage_store.as_ref())?;
+            let next = plan.tiles[global_index + 1..]
+                .iter()
+                .copied()
+                .find(|next| core_rect(*next).intersect(region).is_some());
+            tile_inputs.load_scene(tile, global_index, next, &params, raw_stage_store.as_ref())?;
             clock.time("final passes", || {
                 tile_pipeline.dispatch_export_region_from_scene(queue, device, &params, Some(part));
             });
@@ -590,12 +603,7 @@ impl ExportTileInputs<'_> {
             ..
         } = *self;
         let tone_analysis_started = Instant::now();
-        if let Some(store) = &raw_stage_store {
-            calibraw_core::diagnostics::record(format!(
-                "Export RAW-stage scene ({:.1} MiB) kept from the tone prepass",
-                store.bytes() as f64 / (1024.0 * 1024.0)
-            ));
-        } else {
+        if raw_stage_store.is_none() {
             calibraw_core::diagnostics::record(
                 "Export recomputes the RAW stage after the tone prepass",
             );
@@ -657,7 +665,7 @@ impl ExportTileInputs<'_> {
                 if let Some((previous, previous_index, readback)) =
                     pending_scene.replace((tile, index, readback))
                 {
-                    clock.time("kept scene readback", || {
+                    let stored = clock.time("kept scene readback", || {
                         store_raw_stage_tile(
                             store,
                             device,
@@ -667,15 +675,22 @@ impl ExportTileInputs<'_> {
                             readback,
                         )
                     })?;
+                    if !stored {
+                        raw_stage_store = None;
+                        pending_scene = None;
+                    }
                 }
             }
         }
         if let (Some(store), Some((tile, index, readback))) =
             (&mut raw_stage_store, pending_scene.take())
         {
-            clock.time("kept scene readback", || {
+            let stored = clock.time("kept scene readback", || {
                 store_raw_stage_tile(store, device, watch_gpu, tile, index, readback)
             })?;
+            if !stored {
+                raw_stage_store = None;
+            }
         }
         tile_pipeline.finish_export_tone_analysis(queue, device);
         calibraw_core::diagnostics::record(format!(
@@ -751,11 +766,13 @@ impl ExportTileInputs<'_> {
 
     /// Puts the RAW-stage scene of `tile`, the `index`th, in the pipeline:
     /// the one the tone prepass kept in `store`, or the RAW stage run again
-    /// with Remove.
+    /// with Remove. `next` is the tile this pass loads after it, whose kept
+    /// scene a staged store starts reading.
     pub(super) fn load_scene(
         &self,
         tile: ExportTile,
         index: usize,
+        next: Option<ExportTile>,
         params: &GpuParams,
         store: Option<&RawStageStore<'_>>,
     ) -> Result<()> {
@@ -763,7 +780,7 @@ impl ExportTileInputs<'_> {
             Some(store) => self
                 .clock
                 .time("kept scene upload", || {
-                    store.write_tile(self.pipeline, self.queue, tile)
+                    store.write_tile(self.pipeline, self.queue, tile, next)
                 })
                 .with_context(|| format!("upload the RAW-stage scene of tile {}", index + 1)),
             None => self
@@ -806,7 +823,9 @@ fn trace_export_tile(
     ));
 }
 
-/// Stores the RAW-stage texels of tile `index`, which `readback` reads.
+/// Stores the RAW-stage texels of tile `index`, which `readback` reads. Returns whether they
+/// were stored: when the staging file cannot be written (its storage is full, say) the export
+/// drops the store and computes the RAW stage again for every later tile.
 fn store_raw_stage_tile(
     store: &mut RawStageStore<'_>,
     device: &wgpu::Device,
@@ -814,11 +833,12 @@ fn store_raw_stage_tile(
     tile: crate::pipeline::ExportTile,
     index: usize,
     readback: crate::pipeline::PendingSceneReadback,
-) -> Result<()> {
+) -> Result<bool> {
     // The first tile's scene is summarized for the diagnostics: an export that
     // comes out black shows there whether the RAW stage already left nothing.
     let rgba32 = store.texel_bytes() == 16;
     let mut summary = ValueSummary::default();
+    let mut write_error = None;
     readback
         .finish(device, GpuWait::Watched(watch_gpu), |row, texels| {
             if index == 0 && rgba32 {
@@ -828,15 +848,24 @@ fn store_raw_stage_tile(
                     }));
                 }
             }
-            store.store_row(tile, row, texels);
+            if write_error.is_none() {
+                write_error = store.store_row(tile, row, texels).err();
+            }
         })
         .with_context(|| format!("read the RAW-stage scene of tile {}", index + 1))?;
+    if let Some(error) = write_error {
+        calibraw_core::diagnostics::record(format!(
+            "Export RAW-stage scene of tile {} could not be staged ({error}); later tiles compute the RAW stage again",
+            index + 1
+        ));
+        return Ok(false);
+    }
     if index == 0 && rgba32 {
         calibraw_core::diagnostics::record(format!(
             "Export RAW-stage scene of tile 1: RGB {summary}"
         ));
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Records the whole-image tone statistics of the tone prepass, which every

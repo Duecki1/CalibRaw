@@ -121,3 +121,4 @@ pub(crate) use context_bar::ContextBar;
 pub(crate) use export::{export_settings_controls, ExportControlsChange};
 pub(crate) use mask_effects::{effect_card_open, focus_range_adjusting};
 pub(crate) use masks::MaskListOnPhoto;
+pub(crate) use sheet_header::PinnedHeader;

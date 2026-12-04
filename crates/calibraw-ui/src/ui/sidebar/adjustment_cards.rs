@@ -1,3 +1,4 @@
+use super::sheet_header::HeaderRow;
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::CardSwitch;
@@ -229,8 +230,8 @@ pub(super) fn card_switch(ui: &mut Ui, on: bool, title: &str) -> egui::Response 
 impl Sidebar {
     /// The header row of the card keyed `title`, showing `name`: while
     /// `titled` its title and the edit dot, then its controls, given whether
-    /// the card is `open`. Returns the action asked for and whether the row
-    /// was clicked outside its controls.
+    /// the card is `open`. Returns the action asked for and what the row
+    /// reported.
     fn card_header_row(
         ui: &mut Ui,
         title: &'static str,
@@ -238,13 +239,15 @@ impl Sidebar {
         titled: bool,
         open: bool,
         state: CardState,
-    ) -> (CardAction, bool) {
+    ) -> (CardAction, HeaderRow) {
         let mut action = CardAction::None;
+        let mut controls = Vec::new();
         let shown = if titled { name } else { "" };
         let row = moduwu_design::section_header_row(ui, shown, titled && state.edited(), |ui| {
             let card_actions = Self::card_actions(ui, name, open, state);
             action = card_actions.action;
-            card_actions.button_rects().to_vec()
+            controls = card_actions.button_rects().to_vec();
+            controls.clone()
         });
         if let Some(help) = MaskEffect::ALL
             .iter()
@@ -253,7 +256,13 @@ impl Sidebar {
         {
             row.title.on_hover_text(help);
         }
-        (action, row.background_clicked)
+        (
+            action,
+            HeaderRow {
+                tapped: row.background_clicked,
+                controls,
+            },
+        )
     }
 
     /// The header buttons of the card named `name`, right to left: the
@@ -385,10 +394,10 @@ impl Sidebar {
                         reveal,
                         single_open.then(|| card_reveal_id(title)),
                         |ui, open| {
-                            let clicked;
-                            (action, clicked) =
+                            let row;
+                            (action, row) =
                                 Self::card_header_row(ui, title, name, true, open, state);
-                            clicked
+                            row.tapped
                         },
                         body,
                     );

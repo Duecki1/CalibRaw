@@ -476,8 +476,10 @@ canvases, mask cards, and colour controls in their existing components.
   beside the scrolling tabs. Float the mask strip at the bottom of the exposed
   photo; the photo is fitted above it. The sheet has no fixed stops: a drag
   leaves it at any height, kept for every tool (`SheetSize::Custom`), and a
-  release near the tab's automatic height, where the handle brightens,
-  returns it to sizing itself (`SheetSize::Auto`, the default). Each tab and
+  release near the tab's automatic height, where the handle brightens, or a
+  long press on the handle or the pinned header's title area returns it to
+  sizing itself (`SheetSize::Auto`, the default). A pinned header reports its
+  controls' rects (`HeaderRow`), so holds on them stay theirs. Each tab and
   section has its own automatic height: at least Edit's (the section header
   and three slider rows, which every tool reaches, adding the height of the
   context tabs it lacks), and higher
@@ -626,7 +628,11 @@ band of output reads. Final sharpening and color conversion use ordered batches
 of 32 rows across CPU cores, and each pixel retains the serial calculation
 order. The linear raster the resampler reads and the raster an encoder
 compresses stay in memory up to an eighth of the device's RAM and are staged
-beside the output beyond that. PNG uses fast lossless compression; file size
+beside the output beyond that. Where the export keeps the RAW-stage scene from
+the tone prepass (phones and tablets, and integrated GPUs for an edit with a
+full-image map such as Glow's), it holds it in memory
+up to an eighth of the memory available and otherwise stages it beside the
+output, so later passes never run the RAW stage again. PNG uses fast lossless compression; file size
 can increase.
 GPU templates share deferred programs and compile the selected Bayer mode and
 active denoise/CA paths. A newly enabled effect or mode may compile on first use.

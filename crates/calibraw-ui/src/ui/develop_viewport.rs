@@ -3,7 +3,7 @@
 
 use crate::app::{CalibRawApp, SidebarTab};
 use crate::i18n::tr;
-use crate::ui::sidebar::{ContextBar, MaskListOnPhoto, Sidebar};
+use crate::ui::sidebar::{ContextBar, MaskListOnPhoto, PinnedHeader, Sidebar};
 use crate::ui::top_bar::TopBar;
 use eframe::egui::{self, Rect, Sense, Ui};
 use moduwu_design::ScreenLayout;
@@ -415,8 +415,8 @@ pub(crate) fn portrait_top_bar_height(ctx: &egui::Context) -> f32 {
 /// The tool sheet: its handle, which drags it to any height and folds or
 /// unfolds it when tapped, the pinned section header or the tab's selector
 /// `bar`, and the tab's controls. The handle shares its zone with the
-/// section header, whose title area drags and taps like the handle. The
-/// handle brightens while a release would return the sheet to the tab's
+/// section header, whose title area drags, taps and holds like the handle.
+/// The handle brightens while a release would return the sheet to the tab's
 /// automatic height.
 fn show_sheet(
     context: &egui::Context,
@@ -511,8 +511,8 @@ fn show_sheet(
             content_ui.set_clip_rect(content);
             Sidebar::show(&mut content_ui, app, ScreenLayout::Vertical, frame);
             crate::ui::sheet_reveal::finish(context);
-            let (_, header_tapped) = Sidebar::withdraw_sheet_header(context);
-            drag_sheet(context, app, &response, header_tapped, layout, height_id);
+            let header = Sidebar::withdraw_sheet_header(context);
+            drag_sheet(context, app, &response, header, layout, height_id);
         });
 }
 
@@ -527,12 +527,14 @@ fn on_painted_surface(rect: Rect, fill: egui::Color32) -> egui::UiBuilder {
 
 /// Moves the sheet with a drag on its `handle`, and settles it where the drag
 /// is released ([`SheetHeights::released`]), or folds or unfolds it when the
-/// handle, or the pinned header's title area (`header_tapped`), is tapped.
+/// handle, or the pinned `header`'s title area, is tapped. A long press there,
+/// or a secondary click on the handle, opens it at the tab's automatic
+/// height.
 fn drag_sheet(
     context: &egui::Context,
     app: &mut CalibRawApp,
     handle: &egui::Response,
-    header_tapped: bool,
+    header: PinnedHeader,
     layout: SheetLayout,
     height_id: egui::Id,
 ) {
@@ -545,6 +547,25 @@ fn drag_sheet(
     // Where the drag took hold, below the sheet's top, so the sheet moves
     // with the finger wherever in the handle or header it is held.
     let grab_id = height_id.with("grab");
+    let hold = moduwu_design::touch_hold(context);
+    if hold.suppress_tap {
+        // A press that became a long press moves nothing until it lifts:
+        // egui starts a drag once a still finger outlasts its click time,
+        // which would pin the sheet under the finger again. The handle has
+        // the press across the header too, as the widget a drag would move;
+        // the header's controls keep holds on them.
+        if hold.long_press_at.is_some()
+            && handle.is_pointer_button_down_on()
+            && !header.control_pressed
+        {
+            settle(app, Some(SheetSize::Auto));
+        }
+        context.data_mut(|data| {
+            data.remove_temp::<f32>(grab_id);
+            data.remove_temp::<f32>(drag_id);
+        });
+        return;
+    }
     if handle.drag_started() {
         if let Some(pointer) = handle.interact_pointer_pos() {
             context.data_mut(|data| data.insert_temp(grab_id, pointer.y - sheet.top()));
@@ -569,7 +590,11 @@ fn drag_sheet(
                 heights.released(height, height - speed * FLING_LOOKAHEAD),
             );
         }
-    } else if handle.clicked() || header_tapped {
+        return;
+    }
+    if handle.secondary_clicked() {
+        settle(app, Some(SheetSize::Auto));
+    } else if handle.clicked() || header.tapped {
         let unfold = !app.develop_ui.sidebar_open;
         settle(app, unfold.then_some(app.preferences.develop_sheet_size));
     }

@@ -1,3 +1,4 @@
+use super::super::sheet_header::HeaderRow;
 use super::quick_controls::{QuickControl, QuickValue};
 use super::*;
 use crate::app::{MaskPropertiesControls, MaskPropertyAction, PeopleChoices, PersonThumbnail};
@@ -424,6 +425,7 @@ impl Sidebar {
                 // their own.
                 let background = ui.interact(row, ui.id().with("background"), egui::Sense::click());
                 let mut eye_clicked = false;
+                let mut controls = Vec::new();
                 ui.allocate_ui_with_layout(
                     row.size(),
                     egui::Layout::right_to_left(egui::Align::Center),
@@ -437,12 +439,13 @@ impl Sidebar {
                             edge,
                         );
                         eye_clicked = eye.clicked();
-                        moduwu_design::section_menu_button(
+                        let menu = moduwu_design::section_menu_button(
                             ui,
                             moduwu_design::Icon::More,
                             tr("More actions"),
                             menu,
                         );
+                        controls = vec![eye.rect, menu.rect];
                         // The name goes after the controls, so it truncates
                         // in the room they leave.
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -453,7 +456,13 @@ impl Sidebar {
                         });
                     },
                 );
-                (eye_clicked, background.clicked())
+                (
+                    eye_clicked,
+                    HeaderRow {
+                        tapped: background.clicked(),
+                        controls,
+                    },
+                )
             })
         })
         .inner

@@ -26,6 +26,26 @@ struct Slot {
     taken: bool,
     /// The row was tapped outside its controls.
     tapped: bool,
+    /// The current press began on one of the row's controls.
+    control_pressed: bool,
+}
+
+/// What a section's header row reports: whether it was tapped outside its
+/// controls, and where they are on screen, so a hold on them is theirs.
+pub(super) struct HeaderRow {
+    pub(super) tapped: bool,
+    pub(super) controls: Vec<Rect>,
+}
+
+/// What the pinned row reported once the sheet withdraws it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PinnedHeader {
+    /// Tapped outside the header's controls, which the sheet treats as a tap
+    /// on its handle.
+    pub(crate) tapped: bool,
+    /// The current press began on one of the header's controls, so a hold
+    /// there is not a hold on the handle.
+    pub(crate) control_pressed: bool,
 }
 
 fn slot_id() -> egui::Id {
@@ -63,20 +83,24 @@ impl Sidebar {
             titled,
             taken: false,
             tapped: false,
+            control_pressed: false,
         };
         ctx.data_mut(|data| data.insert_temp(slot_id(), slot));
     }
 
-    /// Ends this frame's offer. Returns whether a header took the row and
-    /// whether the row was tapped outside the header's controls, which the
-    /// sheet treats as a tap on its handle.
-    pub(crate) fn withdraw_sheet_header(ctx: &egui::Context) -> (bool, bool) {
+    /// Ends this frame's offer and returns what the header that took the
+    /// row reported; nothing where none took it.
+    pub(crate) fn withdraw_sheet_header(ctx: &egui::Context) -> PinnedHeader {
         ctx.data_mut(|data| {
             let slot = data.get_temp::<Slot>(slot_id());
             data.remove::<Slot>(slot_id());
             slot
         })
-        .map_or((false, false), |slot| (slot.taken, slot.tapped))
+        .filter(|slot| slot.taken)
+        .map_or_else(PinnedHeader::default, |slot| PinnedHeader {
+            tapped: slot.tapped,
+            control_pressed: slot.control_pressed,
+        })
     }
 
     /// Whether the title `name` shows whole in the header row `ui` beside
@@ -97,12 +121,13 @@ impl Sidebar {
     }
 
     /// A section's header row, drawn by `add` given whether it must show the
-    /// title (otherwise it does where [`Self::header_title_fits`]); `add` returns its result and whether the row was clicked
-    /// outside its controls. Drawn in the sheet's pinned row while one is
-    /// offered and free, otherwise in place.
+    /// title (otherwise it does where [`Self::header_title_fits`]); `add`
+    /// returns its result and what the row reported ([`HeaderRow`]). Drawn
+    /// in the sheet's pinned row while one is offered and free, otherwise in
+    /// place.
     pub(super) fn section_header<R>(
         ui: &mut Ui,
-        add: impl FnOnce(&mut Ui, bool) -> (R, bool),
+        add: impl FnOnce(&mut Ui, bool) -> (R, HeaderRow),
     ) -> R {
         let offered = ui
             .ctx()
@@ -118,9 +143,12 @@ impl Sidebar {
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         header.set_clip_rect(slot.clip.intersect(rect));
-        let (result, tapped) = add(&mut header, slot.titled);
+        let (result, row) = add(&mut header, slot.titled);
+        let press = ui.input(|input| input.pointer.press_origin());
         slot.taken = true;
-        slot.tapped = tapped;
+        slot.tapped = row.tapped;
+        slot.control_pressed =
+            press.is_some_and(|press| row.controls.iter().any(|control| control.contains(press)));
         ui.ctx().data_mut(|data| data.insert_temp(slot_id(), slot));
         result
     }

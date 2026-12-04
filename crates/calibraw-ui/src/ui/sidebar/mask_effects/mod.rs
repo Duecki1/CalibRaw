@@ -21,6 +21,7 @@ pub(super) use picker::{
     add_effect_button, add_effect_controls, effect_picker_menu, EffectPick, PhotoTiles,
 };
 
+use super::sheet_header::HeaderRow;
 use super::{egui, MaskEffect, Sidebar, Ui};
 use crate::pipeline::effect_params::{ColorParamSpec, ToggleSpec};
 use crate::pipeline::{
@@ -194,6 +195,7 @@ fn effect_card_frame(
                 let name = effect_card_name(effect);
                 let edited = reset.as_ref().is_some_and(|reset| reset.edited);
                 let shown = if titled { name } else { "" };
+                let mut controls = Vec::new();
                 let row = moduwu_design::section_header_row(ui, shown, titled && edited, |ui| {
                     // Right to left: the switch in line with the adjustment
                     // cards', the menu, then reset while there are edits.
@@ -226,12 +228,16 @@ fn effect_card_frame(
                             rects.push(button.rect);
                         }
                     }
+                    controls.clone_from(&rects);
                     rects
                 });
                 if let Some(help) = effect_description(effect) {
                     row.title.on_hover_text(help);
                 }
-                row.background_clicked
+                HeaderRow {
+                    tapped: row.background_clicked,
+                    controls,
+                }
             };
             // Off greys out the body, and it ends with the same space as an
             // adjustment card's.
@@ -259,7 +265,7 @@ fn effect_card_frame(
                     true,
                     revealed,
                     Some(effect_card_scroll_target(effect)),
-                    |ui, _open| header_row(ui, true),
+                    |ui, _open| header_row(ui, true).tapped,
                     |ui| body_changed = controls(ui),
                 );
                 changed |= body_changed;
