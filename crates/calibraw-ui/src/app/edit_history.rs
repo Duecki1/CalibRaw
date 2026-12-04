@@ -1,3 +1,4 @@
+use super::hover_preview::HoverPreview;
 use super::{
     needs_canonical_mask_source, AppAction, AppTab, CalibRawApp, LensCorrectionState,
     LensfunCorrections,
@@ -13,6 +14,7 @@ use eframe::egui;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+mod hover;
 mod step_changes;
 mod steps;
 pub(crate) use steps::EditStep;
@@ -269,6 +271,9 @@ pub(crate) struct EditHistory {
     committed_revision: u64,
     /// The id the next state of the history takes.
     next_id: u64,
+    /// The past or undone state the pointer rests on in the History panel,
+    /// which the preview shows in place of the edit.
+    hover: HoverPreview<EditStepId>,
 }
 
 impl EditHistory {
@@ -291,6 +296,7 @@ impl EditHistory {
             restoring_snapshot: false,
             committed_revision: 0,
             next_id: 1,
+            hover: HoverPreview::default(),
         }
     }
 

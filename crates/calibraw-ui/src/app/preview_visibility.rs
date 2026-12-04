@@ -1,6 +1,7 @@
 //! What the Develop preview renders of the open edit: its saved card
 //! switches applied (`card_switches` in calibraw-core), as every renderer
-//! applies them, plus the preview-only aids on top: a hovered preset, the
+//! applies them, plus the preview-only aids on top: a hovered history state
+//! or preset, the
 //! Point Color range visualization and the forced mask overlay.
 use super::*;
 use crate::pipeline::{AdjustmentGroupSet, CardSwitch, CardSwitches};
@@ -115,6 +116,7 @@ impl CalibRawApp {
 
     pub(in crate::app) fn preview_exposure(&self) -> ExposureParams {
         let mut exposure = self.develop.exposure;
+        self.preview_edit_state_adjustments_on(&mut exposure);
         if let Some(preset) = self.previewed_preset() {
             preset.preview_adjustments_on(&mut exposure);
         }
@@ -132,7 +134,9 @@ impl CalibRawApp {
         if let Some(masks) = state.masks {
             return masks;
         }
-        let mut masks = self.masks.stack.clone();
+        let mut masks = self
+            .previewed_edit_state_masks()
+            .unwrap_or_else(|| self.masks.stack.clone());
         if let Some(preset) = self.previewed_preset() {
             preset.preview_masks_on(&mut masks);
         }

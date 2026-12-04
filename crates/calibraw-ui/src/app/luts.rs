@@ -368,7 +368,7 @@ impl CalibRawApp {
     }
 
     /// The edit's LUT at its amount, once its table is read.
-    fn creative_look(&self) -> Option<ResolvedLook> {
+    pub(in crate::app) fn creative_look(&self) -> Option<ResolvedLook> {
         let look = self.develop.look_lut.as_ref()?;
         let lut = self.develop.look_lut_table.clone()?;
         Some(ResolvedLook::creative(lut, look.amount))
@@ -377,7 +377,11 @@ impl CalibRawApp {
     /// The looks the edited previews render: the camera look unless the
     /// Camera match card is switched off, then a hovered LUT once its table
     /// is read, otherwise the edit's, unless the LUT card is switched off.
+    /// A history state the pointer rests on shows its own looks instead.
     pub(in crate::app) fn preview_look(&self) -> Option<ResolvedLook> {
+        if let Some(look) = self.previewed_edit_state_look() {
+            return look;
+        }
         let exposure = &self.develop.exposure;
         let creative = match self.hovered_look() {
             Some(hovered) => hovered,

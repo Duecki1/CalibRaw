@@ -4,6 +4,7 @@ use crate::app::{
     AppAction, CalibRawApp, EditStep, EditStepId, EditStepPosition, ShortcutAction, SidePanelTab,
 };
 use crate::i18n::tr;
+use crate::ui::components::preview_list::pointer_previews;
 use crate::ui::layout::{panel_header_height, panel_padding};
 use crate::ui::sidebar::Sidebar;
 use eframe::egui::{self, Ui};
@@ -88,8 +89,9 @@ fn show_header(ui: &mut Ui, app: &mut CalibRawApp) {
 
 /// The open photo's edit history, newest first: undone states dimmed above
 /// the current one, which is selected, and "Opened" last. Each names what it
-/// changed, with what the value was and became when it changed one. A click
-/// returns the edit to that state.
+/// changed, with what the value was and became when it changed one. Resting
+/// the pointer on a state shows it on the preview; a click returns the edit
+/// to it.
 fn show_history(ui: &mut Ui, app: &mut CalibRawApp) {
     if app.develop.loaded_raw.is_none() {
         ui.weak(tr("Open a photo to see its edit history."));
@@ -100,6 +102,7 @@ fn show_history(ui: &mut Ui, app: &mut CalibRawApp) {
     let shown_current = ui.id().with("history-current");
     let previous_current = ui.data(|data| data.get_temp::<EditStepId>(shown_current));
     let mut jump = None;
+    let mut hovered = None;
     moduwu_design::tree(ui, |ui| {
         for entry in app.edit_history_entries().rev() {
             let current = entry.position == EditStepPosition::Current;
@@ -111,11 +114,16 @@ fn show_history(ui: &mut Ui, app: &mut CalibRawApp) {
                 ui.data_mut(|data| data.insert_temp(shown_current, entry.id));
             } else if row.clicked() {
                 jump = Some(entry.id);
+            } else if row.hovered() && pointer_previews(ui) {
+                // A touch has no hover; a tap returns to the state directly.
+                hovered = Some(entry.id);
             }
         }
     });
     if let Some(step) = jump {
         app.dispatch_action(AppAction::JumpToEditStep(step));
+    } else if let Some(step) = hovered {
+        app.request_edit_step_preview(step);
     }
 }
 
