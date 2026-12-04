@@ -13,6 +13,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
 import android.graphics.Insets;
+import android.view.Display;
+import android.view.Surface;
+import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
@@ -201,6 +204,36 @@ public final class CalibRawActivity extends NativeActivity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         updateRequestedOrientation(newConfig);
+    }
+
+    // Without a vote, Android infers the window's rate from how fast it presents. A FIFO
+    // swapchain presents at the current rate, so some phones (Samsung's adaptive mode) keep
+    // the app at 60 Hz. The vote only applies while frames arrive; egui presents nothing
+    // when idle, so the display may still drop its rate then.
+    @Override
+    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        super.surfaceChanged(holder, format, width, height);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return;
+        }
+        Display display = getDisplay();
+        if (display == null) {
+            return;
+        }
+        // The highest rate that needs no resolution change.
+        Display.Mode current = display.getMode();
+        float rate = current.getRefreshRate();
+        for (Display.Mode mode : display.getSupportedModes()) {
+            if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+                    && mode.getPhysicalHeight() == current.getPhysicalHeight()) {
+                rate = Math.max(rate, mode.getRefreshRate());
+            }
+        }
+        try {
+            holder.getSurface().setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+        } catch (RuntimeException error) {
+            Log.w(LOG_TAG, "Could not request a " + rate + " Hz frame rate", error);
+        }
     }
 
     private void updateRequestedOrientation(Configuration configuration) {
