@@ -450,6 +450,12 @@ canvases, mask cards, and colour controls in their existing components.
   merges, focus stacks, panoramas) reports through the toolbar task indicator
   (`ui/background_tasks.rs`), not a dialog. Work that edits the open document,
   such as AI masks and denoise, keeps its blocking progress dialog.
+  Where the platform needs the app in the foreground (Android), exports and
+  merges show that dialog too, with a tip below the progress bar
+  (`moduwu_design::progress_bar`). The tips take turns every few seconds
+  (`ui/progress_tips.rs`). A tip states something true on that platform,
+  names a feature by its label in the app, and adds its translations in the
+  same change.
 - Every local-AI model run passes the one AI consent dialog
   (`app/ai/consent.rs`), which asks before a model or the ONNX Runtime is
   downloaded. Work outside the editor, such as a Library merge's AI denoise,

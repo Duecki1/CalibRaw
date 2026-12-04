@@ -7,6 +7,56 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::ui::background_tasks::{BackgroundTaskId, BackgroundTaskView};
+use crate::ui::progress_tips::{ProgressTip, PROGRESS_TIPS};
+
+/// Seconds each tip of the progress dialog shows before the next.
+const PROGRESS_TIP_SECONDS: f64 = 10.0;
+
+/// The tips of the progress dialog taking turns: each dialog starts with the
+/// tip after the last one shown, so consecutive tasks show different tips.
+pub(crate) struct ProgressTipTurns {
+    /// Index into [`PROGRESS_TIPS`] of the next tip to show.
+    pub(in crate::app) next: usize,
+    /// The tip showing and the egui time, in seconds, it appeared; `None`
+    /// while no dialog shows.
+    showing: Option<(usize, f64)>,
+}
+
+impl Default for ProgressTipTurns {
+    /// Starts at a tip picked from the clock, so a fresh start of the app
+    /// does not always begin with the same one.
+    fn default() -> Self {
+        let seconds = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        Self {
+            next: (seconds % PROGRESS_TIPS.len() as u64) as usize,
+            showing: None,
+        }
+    }
+}
+
+impl ProgressTipTurns {
+    /// The tip to show at egui time `now`, moving to the next once the
+    /// current one has shown for [`PROGRESS_TIP_SECONDS`].
+    fn current(&mut self, now: f64) -> &'static ProgressTip {
+        let index = match self.showing {
+            Some((index, since)) if now - since < PROGRESS_TIP_SECONDS => index,
+            _ => {
+                let index = self.next % PROGRESS_TIPS.len();
+                self.next = (index + 1) % PROGRESS_TIPS.len();
+                self.showing = Some((index, now));
+                index
+            }
+        };
+        &PROGRESS_TIPS[index]
+    }
+
+    /// The dialog closed: the next one starts with a new tip.
+    fn stop(&mut self) {
+        self.showing = None;
+    }
+}
 
 impl CalibRawApp {
     /// The running background tasks, export first.
@@ -43,8 +93,10 @@ impl CalibRawApp {
             return;
         }
         let Some(task) = self.background_tasks().into_iter().next() else {
+            self.ui.progress_tips.stop();
             return;
         };
+        let tip = self.ui.progress_tips.current(ctx.input(|input| input.time));
         let dialog_id = match task.id {
             BackgroundTaskId::Export => "background-task-progress-export",
             BackgroundTaskId::Merge => "background-task-progress-merge",
@@ -55,6 +107,7 @@ impl CalibRawApp {
             &task.title,
             &background_task_progress(&task),
             task.cancelling,
+            Some(tip),
         ) {
             self.cancel_background_task(task.id);
         }
@@ -145,12 +198,11 @@ fn export_task_view(task: &ExportTask) -> BackgroundTaskView {
 }
 
 /// The task's progress as the blocking foreground dialog draws it: a share of
-/// the whole task with the running phase beside the bar, since images and
-/// tiles mix while it advances.
+/// the whole task with the running phase beside it, since images and tiles
+/// mix while it advances.
 fn background_task_progress(task: &BackgroundTaskView) -> ForegroundProgress {
     match task.progress {
-        Some(fraction) => ForegroundProgress::fraction(fraction, task.detail.as_str())
-            .with_detail(task.detail.as_str()),
+        Some(fraction) => ForegroundProgress::fraction(fraction, task.detail.as_str()),
         None => ForegroundProgress::indeterminate(task.detail.as_str()),
     }
 }

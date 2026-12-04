@@ -331,6 +331,7 @@ impl CalibRawApp {
             tr("Applying Remove"),
             progress,
             false,
+            None,
         ) {
             self.cancel_remove_processing();
         }

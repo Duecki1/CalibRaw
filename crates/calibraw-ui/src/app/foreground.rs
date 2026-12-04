@@ -36,96 +36,81 @@ impl ForegroundOperation {
     }
 }
 
+/// The blocking progress dialog: the running phase beside the completed
+/// percent, the bar, a line of detail and, for long tasks, a `tip` to read
+/// while waiting. Returns whether Cancel was chosen.
 pub(super) fn show_processing_dialog(
     ctx: &egui::Context,
     id: &str,
     title: &str,
     progress: &ForegroundProgress,
     cancelling: bool,
+    tip: Option<&crate::ui::progress_tips::ProgressTip>,
 ) -> bool {
     let mut cancel = false;
     moduwu_design::Dialog::new(id, title).show_with_footer(
         ctx,
         |ui| {
-            let measured = match &progress.value {
-                ForegroundProgressValue::Units { total, .. } => *total > 0,
-                ForegroundProgressValue::Fraction { .. } => true,
-                ForegroundProgressValue::Indeterminate => false,
-            };
-            ui.horizontal(|ui| {
-                if !measured {
-                    ui.add(egui::Spinner::new().size(20.0));
-                    ui.add_space(moduwu_design::SPACE_XS);
-                }
-                ui.add(egui::Label::new(egui::RichText::new(&progress.phase).size(14.0)).wrap());
-            });
-
-            if let ForegroundProgressValue::Units {
-                completed,
-                total,
-                ref unit,
-            } = progress.value
-            {
-                if total > 0 {
-                    let fraction = (completed as f32 / total as f32).clamp(0.0, 1.0);
-                    ui.add_space(moduwu_design::SPACE_MD);
-                    ui.add(
-                        egui::ProgressBar::new(fraction)
-                            .desired_height(10.0)
-                            .fill(ui.visuals().selection.bg_fill),
+            let (fraction, units) = match &progress.value {
+                ForegroundProgressValue::Units {
+                    completed,
+                    total,
+                    unit,
+                } if *total > 0 => {
+                    let units = unit.as_deref().map_or_else(
+                        || format!("{completed} / {total}"),
+                        |unit| format!("{completed} / {total} {unit}"),
                     );
-                    ui.horizontal(|ui| {
-                        let units = unit.as_deref().map_or_else(
-                            || format!("{completed} / {total}"),
-                            |unit| format!("{completed} / {total} {unit}"),
-                        );
-                        ui.label(
-                            egui::RichText::new(progress.detail.as_deref().unwrap_or(&units))
-                                .small()
-                                .color(ui.visuals().weak_text_color()),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                egui::RichText::new(format!("{:.0}%", fraction * 100.0))
-                                    .small()
-                                    .strong(),
-                            );
-                        });
-                    });
-                } else if let Some(detail) = &progress.detail {
-                    ui.label(
-                        egui::RichText::new(detail)
-                            .small()
-                            .color(ui.visuals().weak_text_color()),
-                    );
+                    (Some(*completed as f32 / *total as f32), Some(units))
                 }
-            } else if let ForegroundProgressValue::Fraction { fraction } = progress.value {
                 // The task's units mix as it runs, so only a share of the
                 // whole accompanies the bar.
-                let fraction = fraction.clamp(0.0, 1.0);
-                ui.add_space(moduwu_design::SPACE_MD);
-                ui.add(
-                    egui::ProgressBar::new(fraction)
-                        .desired_height(10.0)
-                        .fill(ui.visuals().selection.bg_fill),
-                );
-                ui.horizontal(|ui| {
-                    if let Some(detail) = &progress.detail {
-                        ui.label(
-                            egui::RichText::new(detail)
-                                .small()
-                                .color(ui.visuals().weak_text_color()),
-                        );
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("{:.0}%", fraction * 100.0))
-                                .small()
-                                .strong(),
-                        );
-                    });
+                ForegroundProgressValue::Fraction { fraction } => (Some(*fraction), None),
+                ForegroundProgressValue::Units { .. } | ForegroundProgressValue::Indeterminate => {
+                    (None, None)
+                }
+            };
+            let fraction = fraction.map(|fraction| fraction.clamp(0.0, 1.0));
+
+            ui.horizontal_top(|ui| {
+                let percent = fraction.map(|fraction| {
+                    egui::WidgetText::from(
+                        egui::RichText::new(format!("{:.0}%", fraction * 100.0)).strong(),
+                    )
+                    .into_galley(
+                        ui,
+                        Some(egui::TextWrapMode::Extend),
+                        f32::INFINITY,
+                        egui::TextStyle::Body,
+                    )
                 });
-            } else if let Some(detail) = &progress.detail {
+                let percent_width = percent
+                    .as_ref()
+                    .map_or(0.0, |galley| galley.size().x + moduwu_design::SPACE_SM);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width() - percent_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| ui.add(egui::Label::new(&progress.phase).wrap()),
+                );
+                if let Some(percent) = percent {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        ui.add(egui::Label::new(percent));
+                    });
+                }
+            });
+            ui.add_space(moduwu_design::SPACE_SM);
+            // Dimmed and still while the task stops.
+            ui.add_enabled_ui(!cancelling, |ui| {
+                moduwu_design::progress_bar(ui, fraction, title);
+            });
+
+            let detail = if cancelling {
+                Some(tr("Stopping at the next safe point…"))
+            } else {
+                progress.detail.as_deref().or(units.as_deref())
+            };
+            if let Some(detail) = detail {
+                ui.add_space(moduwu_design::SPACE_XS);
                 ui.label(
                     egui::RichText::new(detail)
                         .small()
@@ -133,12 +118,9 @@ pub(super) fn show_processing_dialog(
                 );
             }
 
-            if cancelling {
-                ui.label(
-                    egui::RichText::new(tr(tr("Stopping at the next safe point…")))
-                        .small()
-                        .color(ui.visuals().weak_text_color()),
-                );
+            if let Some(tip) = tip {
+                ui.add_space(moduwu_design::SPACE_LG);
+                crate::ui::progress_tips::show(ui, tip);
             }
         },
         |ui| {
@@ -220,6 +202,7 @@ impl CalibRawApp {
             kind.title(),
             &progress,
             cancelling,
+            None,
         ) {
             self.cancel_foreground_operation();
         }

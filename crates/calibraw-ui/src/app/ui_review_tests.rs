@@ -198,6 +198,9 @@ enum Setup {
     EditHistory,
     /// The left panel on its Info tab.
     SidePanelInfo,
+    /// Phones: an export halfway through its tiles, in the blocking progress
+    /// dialog.
+    ExportProgress,
 }
 
 struct Case {
@@ -220,7 +223,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 44] = [
+const CASES: [Case; 45] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -425,6 +428,10 @@ const CASES: [Case; 44] = [
         setup: Setup::SidePanelInfo,
         ..case("side-panel-info", AppTab::Develop, SidebarTab::Adjustments)
     },
+    Case {
+        setup: Setup::ExportProgress,
+        ..case("export-progress", AppTab::Develop, SidebarTab::Export)
+    },
 ];
 
 impl Case {
@@ -446,6 +453,7 @@ impl Case {
             | Setup::MasksCollapsed
             | Setup::EditHistory
             | Setup::SidePanelInfo => caps.is_desktop(),
+            Setup::ExportProgress => caps.tasks_need_foreground,
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
         }
     }
@@ -916,6 +924,28 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             .expect("populated review document has a brush");
                         app.masks.stack.select_component(mask, component);
                     }
+                    Setup::ExportProgress => {
+                        // The tips start from the clock; the capture shows a
+                        // fixed one.
+                        app.ui.progress_tips.next = 1;
+                        // No worker: the task stays where it is set.
+                        app.export.task = Some(ExportTask {
+                            kind: ExportTaskKind::Single,
+                            cancellation: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                            receiver: None,
+                            output: None,
+                            progress: 0.5,
+                            phase: crate::i18n::tr_fmt(
+                                "Rendering tile {completed_tiles}/{total_tiles}",
+                                &[("completed_tiles", &35), ("total_tiles", &63)],
+                            ),
+                            completed: 0,
+                            total: 1,
+                            completed_tiles: 35,
+                            total_tiles: 63,
+                            cancelling: false,
+                        });
+                    }
                     Setup::CompareOn => app.set_compare(true),
                     Setup::Compare(layout) => {
                         app.preferences.compare_layout = layout;
@@ -1117,6 +1147,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.develop.loaded_raw = original_color_raw;
                 }
                 app.develop_ui.side_panel_tab = crate::app::SidePanelTab::History;
+                app.export.task = None;
                 if case.setup == Setup::EditHistory {
                     app.develop.exposure = original_exposure;
                     app.reset_edit_history();

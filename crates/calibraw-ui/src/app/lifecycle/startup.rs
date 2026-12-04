@@ -439,6 +439,7 @@ impl CalibRawApp {
                 // Set below; the pending steps depend on the AI runtime state.
                 onboarding_step: None,
                 tip: None,
+                progress_tips: Default::default(),
                 version_check: Default::default(),
                 settings_page: caps.is_desktop().then_some(SettingsPage::General),
                 settings_search: String::new(),
