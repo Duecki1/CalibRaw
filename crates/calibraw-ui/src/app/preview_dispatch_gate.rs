@@ -109,18 +109,18 @@ impl PreviewDispatchGate {
         queue: &wgpu::Queue,
         repaint: &egui::Context,
         batch: Batch,
+        started: Instant,
     ) {
         self.open.store(false, Ordering::Release);
         let open = Arc::clone(&self.open);
         let latency = Arc::clone(&self.latency);
         let repaint = repaint.clone();
-        let submitted = Instant::now();
         queue.on_submitted_work_done(move || {
             if let Some(window) = Self::window(batch) {
                 latency
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)[window]
-                    .record(submitted.elapsed().as_secs_f32() * 1_000.0);
+                    .record(started.elapsed().as_secs_f32() * 1_000.0);
             }
             open.store(true, Ordering::Release);
             repaint.request_repaint();
@@ -143,7 +143,7 @@ impl PreviewDispatchGate {
         }
     }
 
-    /// How many batches of `batch` have finished since the app started.
+    /// How many batches of `batch` have finished since the graph was installed.
     pub(crate) fn completed(&self, batch: Batch) -> u64 {
         Self::window(batch).map_or(0, |window| {
             self.latency
@@ -151,6 +151,29 @@ impl PreviewDispatchGate {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)[window]
                 .total
         })
+    }
+
+    /// One expensive sharp render can justify reducing the next drag before
+    /// enough samples accumulate to move the median. Cheap outliers still
+    /// need confirmation from the median before leaving reduced mode.
+    pub(crate) fn drag_latency_ms(&self, batch: Batch, engage_above_ms: f32) -> Option<f32> {
+        let windows = self
+            .latency
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let window = &windows[Self::window(batch)?];
+        let last = window.samples[(window.next + LATENCY_WINDOW - 1) % LATENCY_WINDOW];
+        if window.len > 0 && last > engage_above_ms {
+            Some(last)
+        } else {
+            window.median()
+        }
+    }
+
+    /// The replacement graph has a different workload. A callback for the
+    /// old graph still opens the shared gate but writes to its old windows.
+    pub(crate) fn forget_timings(&mut self) {
+        self.latency = Arc::default();
     }
 
     /// The median time of the last batches of `batch` in milliseconds, or

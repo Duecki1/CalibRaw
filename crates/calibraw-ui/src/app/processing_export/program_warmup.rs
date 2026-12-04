@@ -11,7 +11,7 @@
 //!    devices, which render it on a worker), every program of the preview's
 //!    template (`TemplatePrograms::Every`). Until then the fitted preview
 //!    renders a change that would compile on its worker
-//!    (`fitted_render_compiles`);
+//!    (`delegate_fitted_render`);
 //! 3. after an update, when the driver compiles every program anew, the
 //!    programs most edits use for previews and exports
 //!    (`TemplatePrograms::Common`, both work formats).
@@ -107,7 +107,15 @@ impl CalibRawApp {
             || self.preview.processing_pending()
             || self.export.task.is_some()
             || crate::app::interaction::pointer_engaged(&self.egui_ctx);
-        if busy || idle < IDLE_BEFORE_WARMUP {
+        if busy {
+            // Start the idle interval when foreground work stops. Once an
+            // old deadline expires, requesting its remainder (zero) spins
+            // the event loop for the rest of a slider drag or export.
+            warmup.waiting = Some((key, now));
+            self.egui_ctx.request_repaint_after(IDLE_BEFORE_WARMUP);
+            return;
+        }
+        if idle < IDLE_BEFORE_WARMUP {
             self.egui_ctx
                 .request_repaint_after(IDLE_BEFORE_WARMUP.saturating_sub(idle));
             return;

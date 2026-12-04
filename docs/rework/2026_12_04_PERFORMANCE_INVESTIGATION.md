@@ -3,8 +3,8 @@
 Investigated at `a1ece7c3` on the machine that produced the reported session
 log: Surface laptop, Intel Core i5-1135G7 (4 cores, 8 threads), Intel Iris Xe
 (TGL GT2, `IntegratedGpu`), Mesa 26.2.6 ANV on Vulkan, 7.7 GiB RAM shared with
-the GPU. P1 and P2 are implemented ([Implemented](#implemented)); the rest is
-not.
+the GPU. See [Implemented](#implemented) for P1–P3 and the interaction changes
+from P9.
 
 The earlier [performance audit](../PROCESSING_PERFORMANCE_AUDIT.md) was measured
 on an RTX 4070 Ti. On this integrated GPU the ranking is different. The
@@ -451,6 +451,50 @@ measured and now compiles the set's program too.
    the pipeline cache. "Low priority" is one program at a time on one thread at
    idle, stopped between programs by another open; the OS thread priority is
    unchanged.
+
+### P3
+
+Final export tiles gather and composite Lens Blur over the part of the core
+read back, expanded by the view transform's neighbourhood, the widest active
+creative or Glow reach, and the progressive Blur stages. Glow's far map is
+already built. Its near pyramid reads the same post-Blur image as the creative
+slots. Other Lens Blur passes still cover their input textures.
+
+Measured on Linux with Mesa lavapipe 26.3.1, release build, GPU stage timing
+enabled. The discrete GPU had insufficient free memory for the baseline, so
+these numbers are for software Vulkan. Both binaries exported
+`UWU05122.ARW` with its saved sidecar, lens correction and
+`--crop 1300,1400,1312,736`. That gives two tiles, a partial right tile, and a
+1212 × 684 PNG after geometry. After warming both binaries, the runs in
+reverse order gave:
+
+| Time | Before | After |
+| --- | ---: | ---: |
+| Final-tile Lens Blur gather | 14.12 s | 3.09 s |
+| Final-tile Lens Blur composite | 1.12 s | 0.30 s |
+| All final-tile stages | 26.46 s | 11.06 s |
+| Export worker | 55.84 s | 36.98 s |
+
+All four PNGs were byte-identical (SHA-256
+`e100691b32cb2212324b077518b6936d9907260ab79c6e77deb41103326691f7`).
+Other builds were running on this host. Physical-device speedups and
+full-photo timings for this change still need measurement.
+
+### P9 (partial)
+
+- Fitted renders of tier-dependent effects and light bakes use the existing
+  paced worker on integrated and software adapters. This covers edits, DPI
+  rebuilds and switching the original view. The normal Draft and Final
+  parameters still determine the image.
+- A slow completed batch can engage the reduced drag preview immediately when
+  the fallback is enabled. Replacing the fitted graph clears the old timings.
+  Worker timings end when the GPU finishes. UI batch timings include time
+  spent submitting the work. Resetting samples for every effect-set or tier
+  change on the same graph remains open.
+- Neighbour prefetch waits for the fitted proxy, pending preview work and the
+  dispatch gate after an interactive open. Shader warm-up starts its one-second
+  idle interval again while an edit or export is busy, avoiding immediate
+  repaint requests from an expired timer.
 
 ## Not measured
 

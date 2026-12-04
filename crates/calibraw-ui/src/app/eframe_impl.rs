@@ -258,20 +258,23 @@ impl CalibRawApp {
         self.advance_remove_worker(frame);
         self.apply_pending_lens_correction(frame);
         // Constrained devices render the fitted preview on a worker and show
-        // a copy of it; elsewhere only a render that compiles goes to the
-        // worker, and the graph's own output shows again once it is back.
+        // a copy of it; elsewhere expensive renders can use the worker temporarily,
+        // then the graph presents its own output again.
         let keeps_display_copy = self.caps().constrained_memory();
         if let Some(graph) = self.preview.gpu_pipeline.as_mut() {
             match graph.poll() {
-                Ok(Some(elapsed)) => {
+                Ok(Some(timing)) => {
+                    if keeps_display_copy || timing.heavy_on_shared_gpu {
+                        self.preview
+                            .dispatch_gate
+                            .record_fitted_render(timing.elapsed);
+                    }
                     if keeps_display_copy {
                         if let Some(render) = frame.wgpu_render_state() {
                             graph.snapshot(render, &self.preview.retired_textures);
                         }
-                        self.preview.dispatch_gate.record_fitted_render(elapsed);
                     } else {
-                        // That render's time is mostly the compile, which
-                        // says nothing about the GPU's speed.
+                        // A temporary worker can include driver compilation.
                         graph.show_live();
                     }
                 }
@@ -299,6 +302,7 @@ impl CalibRawApp {
         if !self.preview.original_requested {
             self.advance_preview_dispatch(frame);
         }
+        self.prefetch_neighbours_at_idle(frame);
         self.advance_full_resolution(frame);
         self.refresh_status();
 

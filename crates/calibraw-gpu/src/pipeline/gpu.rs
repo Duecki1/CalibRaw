@@ -1855,8 +1855,23 @@ impl RawGpuPipeline {
         device: &wgpu::Device,
         params: &GpuParams,
     ) {
+        self.dispatch_export_region_from_scene(queue, device, params, None);
+    }
+
+    /// With a readback region, only its downstream sampling footprint needs
+    /// Lens Blur. Diagnostic callers can still render the entire padded tile.
+    pub(super) fn dispatch_export_region_from_scene(
+        &self,
+        queue: &wgpu::Queue,
+        device: &wgpu::Device,
+        params: &GpuParams,
+        region: Option<crate::pipeline::NativeRect>,
+    ) {
+        let read = region.map_or(DefocusRead::Image, |r| {
+            DefocusRead::for_export_region(params, r)
+        });
         self.upload_params(queue, params);
-        self.prepare_tiered_effects(queue, params, OutputPart::Scene);
+        self.prepare_tiered_effects_reading(queue, params, OutputPart::Scene, read);
         let mut encoder = self.work(device, queue, "calibraw Remove-aware tiled export encoder");
         let timing = stage_timing::begin(device, || self.timed_stage_name("Export tile"));
         self.forget_output();

@@ -465,7 +465,7 @@ where
             let params = tile_inputs.upload(tile, global_index, &mut tile_scratch)?;
             tile_inputs.load_scene(tile, global_index, &params, raw_stage_store.as_ref())?;
             clock.time("final passes", || {
-                tile_pipeline.dispatch_export_tile_from_scene(queue, device, &params);
+                tile_pipeline.dispatch_export_region_from_scene(queue, device, &params, Some(part));
             });
             // An export must not lack an effect whose resources did not fit.
             tile_pipeline

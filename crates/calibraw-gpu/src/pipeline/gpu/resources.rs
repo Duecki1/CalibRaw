@@ -714,7 +714,6 @@ pub(super) fn gpu_admission_limit_bytes() -> u64 {
 /// Share of the system memory free now, as a divisor, that one reservation may
 /// take on a Linux adapter that renders from system memory: half, so the rest
 /// of the desktop and the programs beside CalibRaw keep the other half.
-#[cfg(target_os = "linux")]
 const SHARED_MEMORY_FREE_DIVISOR: u64 = 2;
 
 /// Declines `bytes` for `resource` on `device` when its adapter renders from
@@ -732,16 +731,8 @@ const SHARED_MEMORY_FREE_DIVISOR: u64 = 2;
 /// made; drivers may populate pages lazily, so reservations made together
 /// before any GPU work each see the same free memory. Unknown free memory
 /// admits, as do dedicated adapters and other platforms.
-#[cfg(target_os = "linux")]
 fn admit_system_memory(device: &wgpu::Device, resource: &str, bytes: u64) -> Result<()> {
-    let device_type = device.adapter_info().device_type;
-    if !matches!(
-        device_type,
-        wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::Cpu
-    ) {
-        return Ok(());
-    }
-    let Some(available) = calibraw_core::system_memory::available_memory_bytes() else {
+    let Some(available) = crate::memory::available_shared_memory(device) else {
         return Ok(());
     };
     let allowed = available / SHARED_MEMORY_FREE_DIVISOR;
@@ -751,11 +742,6 @@ fn admit_system_memory(device: &wgpu::Device, resource: &str, bytes: u64) -> Res
         bytes as f64 / (1024.0 * 1024.0),
         available as f64 / (1024.0 * 1024.0),
     );
-    Ok(())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn admit_system_memory(_device: &wgpu::Device, _resource: &str, _bytes: u64) -> Result<()> {
     Ok(())
 }
 

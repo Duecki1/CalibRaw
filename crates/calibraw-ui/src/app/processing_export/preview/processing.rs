@@ -299,6 +299,7 @@ impl CalibRawApp {
             return;
         }
         let before = self.preview.dispatch_progress();
+        let started = Instant::now();
         self.advance_navigation_preview(frame);
         self.advance_processing(frame);
         // Every dispatch advances or clears a pending stage, so an unchanged
@@ -326,6 +327,7 @@ impl CalibRawApp {
                     &render_state.queue,
                     &self.egui_ctx,
                     batch,
+                    started,
                 );
             }
         }
@@ -502,10 +504,7 @@ impl CalibRawApp {
         .with_vignette_geometry(self.develop.geometry)
         .with_look_lut(self.develop.target_look.as_ref())
         .with_render_tier(render_tier);
-        // Constrained devices always render the fitted preview on a worker.
-        // Elsewhere a render that would compile a GPU program does too, so the
-        // canvas keeps its last frame while the driver compiles.
-        let delegated = self.caps().constrained_memory() || self.fitted_render_compiles(&params);
+        let delegated = self.delegate_fitted_render(&render_state.device, &params);
         if (stage == ProcessingStage::Output || delegated)
             && self.masks.dirty_layers.iter().any(|dirty| *dirty)
         {
@@ -611,16 +610,18 @@ impl CalibRawApp {
 }
 
 impl CalibRawApp {
-    /// Whether rendering `params` on the fitted graph would compile a GPU
-    /// program on the thread that encodes it
-    /// (`RawGpuProgramTemplate::renders_without_compiling`): until the idle
-    /// warm-up has compiled the preview's programs (`program_warmup`), or for
-    /// an effect set whose program is new.
-    fn fitted_render_compiles(&self, params: &GpuParams) -> bool {
-        self.preview
-            .program_template
-            .as_ref()
-            .is_some_and(|template| !template.renders_without_compiling(params))
+    /// Keep a slow fitted render off the event loop. Effects with a Draft
+    /// path and scene light bakes are costly even with warm programs on a
+    /// shared GPU. The fitted worker paces its submissions so presentation
+    /// can use the GPU between chunks.
+    pub(super) fn delegate_fitted_render(&self, device: &wgpu::Device, params: &GpuParams) -> bool {
+        self.caps().constrained_memory()
+            || super::fitted_render::pace_heavy_fitted_edit(device, params)
+            || self
+                .preview
+                .program_template
+                .as_ref()
+                .is_some_and(|template| !template.renders_without_compiling(params))
     }
 }
 
