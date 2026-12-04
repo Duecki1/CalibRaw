@@ -232,6 +232,74 @@ These programs compile with `cache: None`: scene bake, lights, Remove,
 geometry resampling, clipping and histogram. That costs nothing on Mesa, which
 has its own disk cache, but it does on drivers without one.
 
+## Follow-up on “Preparing tiled export”
+
+Investigated on branch `performancewin` at `4cee61ee`. The UI sets this
+status at export start. The worker first reports tile progress after it has
+read back a final tile. In between, it can find the geometry footprint,
+prepare the highlight model, build the export graph and compile programs,
+analyse tone across **every tile of the source photo**, build separate
+full-image Lens Blur and Glow maps when needed, and render the first final
+tiles. The readback is pipelined. A crop can therefore have a long
+preparation interval even when it needs very few final tiles.
+
+- On an RTX 4070 Ti (Linux Vulkan, driver 620.73.04), a 35-tile JPEG export
+  of the 7028 × 4688 `UWU05122.ARW` with its geometry, lens correction and
+  Highlights +57, and its mask effects disabled, reported the first tile
+  after 1.690 s. Graph setup took 1.441 s, including 1.181 s in program
+  compilation. Repeating in a fresh CLI process with warm driver caches
+  gave 0.529 s to first tile, 0.271 s graph setup, 0.101 s queuing the tone
+  prepass and 1.839 s for the export worker. First-tile time here starts
+  inside tile streaming, after the geometry footprint. The UI starts its
+  clock earlier.
+- The current export also runs the whole-photo tone prepass for neutral
+  edits. Shader inspection found that global Highlights, Shadows and Whites
+  read the guide and percentiles. Mask Contrast reads the median, and Dehaze
+  and scene effects can need full-image data. Exposure by itself has no such
+  dependency. A fast path must establish that an edit has no consumer before
+  omitting the prepass.
+- The export now checks those consumers before analysing the source photo
+  and building the final tile's tone guide. In the 35-tile JPEG above with
+  Highlights set to zero, warm first-tile times on the RTX were 0.524–0.606 s
+  before and 0.420–0.426 s after. The first run of the new binary took
+  1.606 s with program compilation. On software Vulkan, the 1312 × 736
+  input crop went from 2.702 s to 1.470 s. JPEGs matched byte for byte
+  before and after on each backend. Restoring Highlights +57 kept the
+  prepass, reproduced the baseline JPEG and took 0.530 s to first tile on
+  the RTX. These are CLI measurements of the streaming interval.
+- With all of the original sidecar's effects enabled, the earlier two-tile
+  software-Vulkan measurement still had distinct Lens Blur and Glow
+  prepasses. Narrowing the final gather (P3) speeds final rendering. Those
+  preparatory passes still run.
+- On software Vulkan, keeping the RAW scene from tone analysis also lets
+  the two effect-map passes and final tiles reuse the demosaic and Remove
+  result. On the same two-tile Lens Blur and Glow crop, the first two runs
+  went from 23.68–28.00 s to 14.11–14.66 s to first tile. All four PNGs
+  matched. The store held 47.7 MiB and process peak RSS rose by about
+  47 MiB. This option requires an active full-image Lens Blur or Glow map
+  on shared-memory desktop GPUs, a reading of available RAM, and room in
+  both the existing intermediate budget and one eighth of available RAM.
+  A further before/after pair took 20.18 s and 15.60 s to first tile.
+  The export thread spent 2.59 s rerunning the RAW stage before the change.
+  With reuse it spent 0.027 s reading and 0.081 s uploading the stored scene.
+  This desktop path currently has live RAM readings on Linux. Android already
+  reused the scene when its budget allowed. Windows and macOS use the
+  tone-analysis shortcut, with desktop scene reuse disabled there.
+- On the RTX, the complete 35-tile edit with all its masks produced identical
+  6537 × 4361 16-bit PNGs before and after the preparation changes. It still
+  requires both effect maps and the full tone analysis. Its first tile took
+  6.59–9.16 s across these two runs, with 1.55–3.05 s queuing Lens Blur and
+  1.23–1.98 s queuing Glow. These runs overlapped a software-rendering job.
+- Tone statistics logging reads 32 bytes back to the CPU synchronously after
+  the analysis. The recorded time to *queue* the tone prepass ends before
+  that GPU wait. First-tile time includes it. The diagnostic remains useful
+  for investigating black exports.
+- One existing golden, `scene/lens-blur-depth`, exceeds tolerance on Mesa
+  lavapipe 26.3.1 by the same amount before and after P3 (worst block mean
+  2.6 levels on an 8-bit scale, tolerance 2). The two rendered PNGs have the
+  same SHA-256, `b07988e70202106cb0ff8e5f0829a1ea9b1192f9d039e8ff50f49440a3557d1b`.
+  The golden was kept. This isolates that failure from the dispatch change.
+
 ## Plan
 
 Items are ordered by measured gain per effort. "Bit-identical" means the

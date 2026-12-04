@@ -1875,11 +1875,15 @@ impl RawGpuPipeline {
         let mut encoder = self.work(device, queue, "calibraw Remove-aware tiled export encoder");
         let timing = stage_timing::begin(device, || self.timed_stage_name("Export tile"));
         self.forget_output();
-        self.encode_pass_range(
-            &mut encoder,
-            self.indices.tone_prepare_pass_index,
-            self.indices.tone_reduce_pass_index,
-        );
+        // A diagnostic render of the full padded tile keeps the complete pass
+        // sequence. A normal export with no tone consumer also skips its guide.
+        if region.is_none() || params.needs_export_tone_prepass() {
+            self.encode_pass_range(
+                &mut encoder,
+                self.indices.tone_prepare_pass_index,
+                self.indices.tone_reduce_pass_index,
+            );
+        }
         self.encode_output_stage(&mut encoder, params, OutputStart::Scene);
         encoder.submit(timing);
     }
