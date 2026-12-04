@@ -48,7 +48,7 @@ and the code.
 | User reports | Tighter spacing and calmer switches (#200), active filmstrip thumbnail hard to see (#160, #212), mask overlay always blue (#212), file name in the toolbar (#189), compare on Android (#201), Open Folder position (#75). |
 | Review harness | `gpu_ui_review` captures seven theme/density combinations across six themes × 3 sizes × 11 states, all with `PlatformCaps::DESKTOP` (`app/ui_review_tests.rs:249`). Its "portrait" captures are a narrow desktop window, not the phone layout. No state has several masks, a populated library or a long translation. |
 | Translations | 2,217 keys in each of 16 locale files. Every renamed or new label needs its translations in the same change. |
-| Earlier plan | `docs/rework/PLAN.md` proposes stable widget IDs (Part 2), commands (Part 3) and a Settings screen (Part 8). Customisable shortcuts have landed (`app/shortcuts.rs`); stable IDs and the Settings screen have not. Moduwu's `Slider` still scopes its ID by label (`slider.rs:272`) and cards by title (`ui/sidebar/adjustment_cards.rs:620`). |
+| Earlier plan | An earlier rework plan proposed stable widget IDs, commands and a Settings screen. Customisable shortcuts have landed (`app/shortcuts.rs`); stable IDs and the Settings screen have not. Moduwu's `Slider` still scopes its ID by label (`slider.rs:272`) and cards by title (`ui/sidebar/adjustment_cards.rs:620`). |
 
 The review covered desktop mock captures, existing real-app screenshots,
 code and issue reports. Physical-device and usability checks are in section 11.
@@ -449,8 +449,8 @@ show their names. The last row holds New mask, Dock / Float and Collapse.
 The adjustment panel is titled Masks and starts with two flat sections, each
 headed by its name, ⋯ menu and eye: the selected component (operation,
 Invert, opacity, kind-specific controls), then the mask (Invert, opacity).
-Follow with mask adjustments, removable effect sections and Add effect
-([MASK_UI_PLAN.md](MASK_UI_PLAN.md)). Preserve mask opacity, reorder, duplicate and invert,
+Follow with mask adjustments, removable effect sections and Add effect.
+Preserve mask opacity, reorder, duplicate and invert,
 rename/delete dialogs, both clipboards, undo and existing availability limits.
 
 **Portrait.** Float the horizontal mask strip at the bottom of the exposed
@@ -591,8 +591,8 @@ Part 8 builds the Library destination alongside the Develop shell.
 
 ### Settings
 
-PLAN.md Part 8 covers the structure (categories on the left, a page on the
-right; on Android a list that opens pages). This plan adds:
+Settings is split into categories on the left and a page on the right; on
+Android a list opens pages. This plan adds:
 
 - Settings opens from the gear in the top bar (desktop) or from ⋯ (Portrait,
   Library header) and leaves the tab bar.
@@ -663,8 +663,8 @@ Capture the current layout before changes to widget identity. Small to medium.
    Scope keys by the parameter and its owning card, mask, component or effect.
    Check focus, value entry and expanded state after rename, reorder, delete
    and undo. Preserve existing remembered states where possible and record
-   any one-time reset. The repository-wide ID registry, core identity changes
-   and clipboard lifetime changes in PLAN.md Part 2 require separate review.
+   any one-time reset. A repository-wide ID registry, runtime keys on masks and
+   components, and clipboard lifetime changes require separate review.
 4. Apply repository rule changes only after the approvals in section 12.
 
 ### Part 1: visual tokens
@@ -715,8 +715,7 @@ its controls move into it. Medium to large, but mostly through shared helpers.
 ### Part 4: desktop shell (Modern and Compact)
 
 Behaviour change: Settings, Export and Info open from new places; shortcuts do
-not change. Large. Depends on Part 3. PLAN.md Part 3 (commands) makes this
-easier but is not required.
+not change. Large. Depends on Part 3.
 
 - Top bar as in section 4; Settings becomes the gear; file name and capture
   summary; Info popover; Export as the primary button; save status.
@@ -809,8 +808,7 @@ keyboard and gives way to the selection bar.
 
 ### Part 9: Settings
 
-After the Settings destination review, coordinate its pages with PLAN.md
-Part 8. Hide the Discord row when unavailable. The shell entry point ships
+After the Settings destination review, define its pages. Hide the Discord row when unavailable. The shell entry point ships
 in Parts 4 and 5 if approved.
 
 As built: Settings has ten categories, a desktop category column and an
@@ -902,7 +900,7 @@ Decided on 2026-11-29:
 
 Decided on 2026-11-30:
 
-5. Part 9 uses the standalone category and page layout (option A in PLAN.md).
+5. Part 9 uses the standalone category and page layout.
 
 6. The `develop_preview` mock in Moduwu decides the look; existing
    behaviour stays. Where the mock drops a feature it moves, as built:
@@ -915,8 +913,7 @@ Decided on 2026-11-30:
      block (operation menu, Invert switch, opacities). Their resets move to
      the panel's ⋯ menu; mask Invert stays in the mask's menu. Superseded
      on 2026-12-02: a Component and a Mask section, each with its heading,
-     and mask Invert as a switch in its section
-     ([MASK_UI_PLAN.md](MASK_UI_PLAN.md)).
+     and mask Invert as a switch in its section.
    - The overlay switch shows "Overlay" (accessible name "Keep overlay
      visible"). Auto stays as the first swatch, drawn in the add and
      subtract colours. The floating desktop list gives the surface a clear
