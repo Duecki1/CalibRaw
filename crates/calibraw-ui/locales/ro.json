@@ -2165,6 +2165,14 @@
   "Opened": "Deschidere",
   "{first} and {count} more": "{first} și încă {count}",
   "Open a photo to see its edit history.": "Deschide o fotografie pentru a-i vedea istoricul editărilor.",
-  "Hide history and info": "Ascunde istoricul și informațiile",
-  "Show history and info": "Afișează istoricul și informațiile"
+  "On": "Activat",
+  "Added": "Adăugat",
+  "Removed": "Eliminat",
+  "Hide panel": "Ascunde panoul",
+  "Show history": "Afișează istoricul",
+  "Hide history": "Ascunde istoricul",
+  "Show photo info": "Afișează informațiile fotografiei",
+  "Hide photo info": "Ascunde informațiile fotografiei",
+  "Show or hide the edit history": "Afișează sau ascunde istoricul editărilor",
+  "Show or hide the photo info": "Afișează sau ascunde informațiile fotografiei"
 }

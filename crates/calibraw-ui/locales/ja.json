@@ -2165,6 +2165,14 @@
   "Opened": "開いた時点",
   "{first} and {count} more": "{first} ほか {count} 件",
   "Open a photo to see its edit history.": "写真を開くと編集履歴が表示されます。",
-  "Hide history and info": "履歴と情報を隠す",
-  "Show history and info": "履歴と情報を表示"
+  "On": "オン",
+  "Added": "追加",
+  "Removed": "削除",
+  "Hide panel": "パネルを隠す",
+  "Show history": "履歴を表示",
+  "Hide history": "履歴を隠す",
+  "Show photo info": "写真の情報を表示",
+  "Hide photo info": "写真の情報を隠す",
+  "Show or hide the edit history": "編集履歴の表示を切り替え",
+  "Show or hide the photo info": "写真の情報の表示を切り替え"
 }

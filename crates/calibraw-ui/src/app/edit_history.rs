@@ -6,13 +6,14 @@ use crate::i18n::tr;
 use crate::luts::LookLut;
 use crate::pipeline::camera_look::{CameraLook, CameraMatch};
 use crate::pipeline::{
-    ExposureParams, GeometryTransform, ManualLensCorrection, MaskGeometry, MaskStack,
+    ExposureParams, GeometryTransform, LoadedRaw, ManualLensCorrection, MaskGeometry, MaskStack,
     ProcessingStage, RemoveEditState,
 };
 use eframe::egui;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+mod step_changes;
 mod steps;
 pub(crate) use steps::EditStep;
 
@@ -157,10 +158,10 @@ pub(crate) enum EditStepPosition {
 
 /// One state of the edit history, as the History panel lists it.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct EditHistoryEntry {
+pub(crate) struct EditHistoryEntry<'a> {
     pub(crate) id: EditStepId,
     /// What the state changed from the one before it.
-    pub(crate) step: EditStep,
+    pub(crate) step: &'a EditStep,
     pub(crate) position: EditStepPosition,
 }
 
@@ -226,7 +227,7 @@ impl EditSnapshot {
         Self {
             // Both are set as the history takes the state (`EditHistory::advance`).
             id: self.id,
-            step: self.step,
+            step: EditStep::Opened,
             exposure: *exposure,
             geometry,
             mask_selection: MaskSelection::capture(masks, &contents),
@@ -302,9 +303,9 @@ impl EditHistory {
 
     /// Makes `next`, a successor of the current state, current, with what it
     /// changed, and forgets the undone states.
-    fn advance(&mut self, next: EditSnapshot) {
+    fn advance(&mut self, next: EditSnapshot, raw: Option<&LoadedRaw>) {
         let mut next = self.install(next);
-        next.step = EditStep::between(&self.current, &next);
+        next.step = EditStep::between(&self.current, &next, raw);
         let previous = std::mem::replace(&mut self.current, next);
         Self::push_bounded(&mut self.undo, previous);
         self.redo.clear();
@@ -372,6 +373,7 @@ impl EditHistory {
         self.restoring_snapshot = restoring;
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn observe(
         &mut self,
         exposure: &ExposureParams,
@@ -379,6 +381,7 @@ impl EditHistory {
         masks: &MaskStack,
         lens: &LensCorrectionState,
         looks: EditLooks<'_>,
+        raw: Option<&LoadedRaw>,
         interaction_active: bool,
     ) {
         self.current.remember_selection(masks);
@@ -396,7 +399,7 @@ impl EditHistory {
         if !self.interaction_pending || interaction_active {
             return;
         }
-        self.commit_current_state(exposure, geometry, masks, lens, looks);
+        self.commit_current_state(exposure, geometry, masks, lens, looks, raw);
     }
 
     fn commit_current_state(
@@ -406,6 +409,7 @@ impl EditHistory {
         masks: &MaskStack,
         lens: &LensCorrectionState,
         looks: EditLooks<'_>,
+        raw: Option<&LoadedRaw>,
     ) {
         let mask_change_pending = self.mask_interaction_pending || self.mask_change_observed;
         self.change_observed = false;
@@ -443,11 +447,12 @@ impl EditHistory {
             looks,
             mask_contents_match,
         );
-        self.advance(next);
+        self.advance(next, raw);
         self.interaction_pending = false;
         self.mask_interaction_pending = false;
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn commit_remove_state(
         &mut self,
         exposure: &ExposureParams,
@@ -455,9 +460,10 @@ impl EditHistory {
         masks: &MaskStack,
         lens: &LensCorrectionState,
         looks: EditLooks<'_>,
+        raw: Option<&LoadedRaw>,
         remove: &Arc<RemoveEditState>,
     ) {
-        self.commit_current_state(exposure, geometry, masks, lens, looks);
+        self.commit_current_state(exposure, geometry, masks, lens, looks, raw);
         if Arc::ptr_eq(&self.current.remove, remove) {
             return;
         }
@@ -465,7 +471,7 @@ impl EditHistory {
             .current
             .capture_successor(exposure, geometry, masks, lens, looks, true);
         next.remove = Arc::clone(remove);
-        self.advance(next);
+        self.advance(next, raw);
     }
 
     pub(super) fn can_undo(&self) -> bool {
@@ -491,8 +497,9 @@ impl EditHistory {
         masks: &MaskStack,
         lens: &LensCorrectionState,
         looks: EditLooks<'_>,
+        raw: Option<&LoadedRaw>,
     ) -> Option<(EditSnapshot, bool, bool)> {
-        self.commit_current_state(exposure, geometry, masks, lens, looks);
+        self.commit_current_state(exposure, geometry, masks, lens, looks, raw);
         let target = self.undo.pop_back()?;
         let masks_changed = !Arc::ptr_eq(&target.masks, &self.current.masks);
         let remove_changed = !Arc::ptr_eq(&target.remove, &self.current.remove);
@@ -509,8 +516,9 @@ impl EditHistory {
         masks: &MaskStack,
         lens: &LensCorrectionState,
         looks: EditLooks<'_>,
+        raw: Option<&LoadedRaw>,
     ) -> Option<(EditSnapshot, bool, bool)> {
-        self.commit_current_state(exposure, geometry, masks, lens, looks);
+        self.commit_current_state(exposure, geometry, masks, lens, looks, raw);
         let target = self.redo.pop_back()?;
         let masks_changed = !Arc::ptr_eq(&target.masks, &self.current.masks);
         let remove_changed = !Arc::ptr_eq(&target.remove, &self.current.remove);
@@ -521,14 +529,14 @@ impl EditHistory {
     }
 
     /// Every state the history keeps, oldest first.
-    fn entries(&self) -> impl DoubleEndedIterator<Item = EditHistoryEntry> + '_ {
-        let entry = |position| {
-            move |snapshot: &EditSnapshot| EditHistoryEntry {
+    fn entries(&self) -> impl DoubleEndedIterator<Item = EditHistoryEntry<'_>> + '_ {
+        fn entry(position: EditStepPosition) -> impl Fn(&EditSnapshot) -> EditHistoryEntry<'_> {
+            move |snapshot| EditHistoryEntry {
                 id: snapshot.id,
-                step: snapshot.step,
+                step: &snapshot.step,
                 position,
             }
-        };
+        }
         self.undo
             .iter()
             .map(entry(EditStepPosition::Past))
@@ -539,6 +547,7 @@ impl EditHistory {
     /// Undoes or redoes every step up to the state `target`, as that many
     /// undos or redos would, and returns it like [`Self::undo`]; `None`
     /// when it is current or no longer kept.
+    #[allow(clippy::too_many_arguments)]
     fn jump(
         &mut self,
         target: EditStepId,
@@ -547,8 +556,9 @@ impl EditHistory {
         masks: &MaskStack,
         lens: &LensCorrectionState,
         looks: EditLooks<'_>,
+        raw: Option<&LoadedRaw>,
     ) -> Option<(EditSnapshot, bool, bool)> {
-        self.commit_current_state(exposure, geometry, masks, lens, looks);
+        self.commit_current_state(exposure, geometry, masks, lens, looks, raw);
         let (from, to) = if self.undo.iter().any(|snapshot| snapshot.id == target) {
             (&mut self.undo, &mut self.redo)
         } else if self.redo.iter().any(|snapshot| snapshot.id == target) {
@@ -597,6 +607,7 @@ impl CalibRawApp {
             &self.masks.stack,
             &self.develop.lens_correction,
             EditLooks::of(&self.develop),
+            self.develop.loaded_raw.as_deref(),
             &self.inpaint.edits,
         );
         self.note_mask_source_changed();
@@ -652,6 +663,7 @@ impl CalibRawApp {
             &self.masks.stack,
             &self.develop.lens_correction,
             EditLooks::of(&self.develop),
+            self.develop.loaded_raw.as_deref(),
             interaction_active,
         );
     }
@@ -664,6 +676,7 @@ impl CalibRawApp {
             &self.masks.stack,
             &self.develop.lens_correction,
             EditLooks::of(&self.develop),
+            self.develop.loaded_raw.as_deref(),
             false,
         );
     }
@@ -684,6 +697,7 @@ impl CalibRawApp {
             &self.masks.stack,
             &self.develop.lens_correction,
             EditLooks::of(&self.develop),
+            self.develop.loaded_raw.as_deref(),
         );
         if let Some((snapshot, masks_changed, remove_changed)) = snapshot {
             self.apply_edit_snapshot(snapshot, masks_changed, remove_changed);
@@ -700,6 +714,7 @@ impl CalibRawApp {
             &self.masks.stack,
             &self.develop.lens_correction,
             EditLooks::of(&self.develop),
+            self.develop.loaded_raw.as_deref(),
         );
         if let Some((snapshot, masks_changed, remove_changed)) = snapshot {
             self.apply_edit_snapshot(snapshot, masks_changed, remove_changed);
@@ -711,7 +726,7 @@ impl CalibRawApp {
     /// The open photo's edit history, oldest state first.
     pub(crate) fn edit_history_entries(
         &self,
-    ) -> impl DoubleEndedIterator<Item = EditHistoryEntry> + '_ {
+    ) -> impl DoubleEndedIterator<Item = EditHistoryEntry<'_>> + '_ {
         self.persistence.history.entries()
     }
 
@@ -726,6 +741,7 @@ impl CalibRawApp {
             &self.masks.stack,
             &self.develop.lens_correction,
             EditLooks::of(&self.develop),
+            self.develop.loaded_raw.as_deref(),
         );
         if let Some((snapshot, masks_changed, remove_changed)) = snapshot {
             self.apply_edit_snapshot(snapshot, masks_changed, remove_changed);

@@ -50,7 +50,7 @@ mod photo_companions;
 use discord_presence::DiscordPresence;
 mod edit_history;
 use edit_history::EditHistory;
-pub(crate) use edit_history::{EditStepId, EditStepPosition};
+pub(crate) use edit_history::{EditStep, EditStepId, EditStepPosition};
 mod version_update;
 pub(crate) use version_update::{GITHUB_UPDATE_CHECKS_AVAILABLE, UPDATE_STORE_NAME};
 mod worker;

@@ -578,6 +578,31 @@ impl CalibRawApp {
         self.persist_performance_settings();
     }
 
+    /// What the History and Info buttons and keys do in the docked Develop
+    /// layout: show `tab` in the left panel, or hide the panel when it shows
+    /// `tab` already. Where the panel gives way to the photo, Info opens in
+    /// the top bar's popover instead and History does nothing. The overlay
+    /// layout has Info in its tool panel and no history.
+    pub(crate) fn toggle_develop_side_panel(&mut self, tab: crate::app::SidePanelTab) {
+        use crate::ui::layout::{develop_side_panel_fits, DevelopArrangement};
+        let ctx = &self.egui_ctx;
+        if DevelopArrangement::current(self.caps(), ctx) != DevelopArrangement::Docked {
+            return;
+        }
+        if !develop_side_panel_fits(ctx) {
+            if tab == crate::app::SidePanelTab::Info {
+                self.develop_ui.info_open = !self.develop_ui.info_open;
+            }
+            return;
+        }
+        if self.develop_ui.side_panel_open && self.develop_ui.side_panel_tab == tab {
+            self.set_develop_side_panel_open(false);
+        } else {
+            self.select_develop_side_panel_tab(tab);
+            self.set_develop_side_panel_open(true);
+        }
+    }
+
     pub(crate) fn select_library_folder(&mut self, folder: PathBuf) {
         if self.library.select_folder(folder, &self.egui_ctx) {
             self.persist_performance_settings();

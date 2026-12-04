@@ -2165,6 +2165,14 @@
   "Opened": "Apertura",
   "{first} and {count} more": "{first} e altri {count}",
   "Open a photo to see its edit history.": "Apri una foto per vederne la cronologia delle modifiche.",
-  "Hide history and info": "Nascondi cronologia e info",
-  "Show history and info": "Mostra cronologia e info"
+  "On": "Attivato",
+  "Added": "Aggiunto",
+  "Removed": "Rimosso",
+  "Hide panel": "Nascondi pannello",
+  "Show history": "Mostra cronologia",
+  "Hide history": "Nascondi cronologia",
+  "Show photo info": "Mostra info foto",
+  "Hide photo info": "Nascondi info foto",
+  "Show or hide the edit history": "Mostra o nascondi la cronologia delle modifiche",
+  "Show or hide the photo info": "Mostra o nascondi le info della foto"
 }

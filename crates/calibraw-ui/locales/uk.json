@@ -2165,6 +2165,14 @@
   "Opened": "Відкриття",
   "{first} and {count} more": "{first} і ще {count}",
   "Open a photo to see its edit history.": "Відкрийте фото, щоб побачити історію його змін.",
-  "Hide history and info": "Приховати історію та інформацію",
-  "Show history and info": "Показати історію та інформацію"
+  "On": "Увімкнено",
+  "Added": "Додано",
+  "Removed": "Вилучено",
+  "Hide panel": "Приховати панель",
+  "Show history": "Показати історію",
+  "Hide history": "Приховати історію",
+  "Show photo info": "Показати інформацію про фото",
+  "Hide photo info": "Приховати інформацію про фото",
+  "Show or hide the edit history": "Показати або приховати історію редагування",
+  "Show or hide the photo info": "Показати або приховати інформацію про фото"
 }

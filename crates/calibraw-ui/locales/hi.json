@@ -2165,6 +2165,14 @@
   "Opened": "खोला गया",
   "{first} and {count} more": "{first} और {count} अन्य",
   "Open a photo to see its edit history.": "संपादन इतिहास देखने के लिए कोई फ़ोटो खोलें।",
-  "Hide history and info": "इतिहास और जानकारी छिपाएँ",
-  "Show history and info": "इतिहास और जानकारी दिखाएँ"
+  "On": "चालू",
+  "Added": "जोड़ा गया",
+  "Removed": "हटाया गया",
+  "Hide panel": "पैनल छिपाएँ",
+  "Show history": "इतिहास दिखाएँ",
+  "Hide history": "इतिहास छिपाएँ",
+  "Show photo info": "फ़ोटो की जानकारी दिखाएँ",
+  "Hide photo info": "फ़ोटो की जानकारी छिपाएँ",
+  "Show or hide the edit history": "संपादन इतिहास दिखाएँ या छिपाएँ",
+  "Show or hide the photo info": "फ़ोटो की जानकारी दिखाएँ या छिपाएँ"
 }

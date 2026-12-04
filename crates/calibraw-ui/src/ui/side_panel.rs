@@ -1,15 +1,21 @@
 //! The docked Develop layout's left panel: the edit history and the open
 //! photo's Info, one tab at a time under a History | Info switch.
-use crate::app::{AppAction, CalibRawApp, EditStepId, EditStepPosition, SidePanelTab};
+use crate::app::{
+    AppAction, CalibRawApp, EditStep, EditStepId, EditStepPosition, ShortcutAction, SidePanelTab,
+};
 use crate::i18n::tr;
 use crate::ui::layout::{panel_header_height, panel_padding};
 use crate::ui::sidebar::Sidebar;
 use eframe::egui::{self, Ui};
 use moduwu_design::ScrollFade;
 
+/// The most a step's values ("+0.00 → +0.50") take of its row; a longer one
+/// (a LUT's name) is cut short, after the step's name.
+const VALUES_MAX_SHARE: f32 = 0.6;
+
 pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp) {
     ui.take_available_width();
-    show_tabs(ui, app);
+    show_header(ui, app);
     let tab = app.develop_ui.side_panel_tab;
     ui.scope(|ui| {
         ui.spacing_mut().scroll = moduwu_design::solid_scroll_style(ui);
@@ -32,9 +38,9 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp) {
     });
 }
 
-/// The header: History | Info across the panel, where the other panels
-/// have their title.
-fn show_tabs(ui: &mut Ui, app: &mut CalibRawApp) {
+/// The header, where the other panels have their title: History | Info
+/// across the panel, and a button that hides it.
+fn show_header(ui: &mut Ui, app: &mut CalibRawApp) {
     let padding = panel_padding(ui.ctx());
     let height = panel_header_height(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(
@@ -45,19 +51,45 @@ fn show_tabs(ui: &mut Ui, app: &mut CalibRawApp) {
     let mut row = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(rect)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
-    let mut tab = app.develop_ui.side_panel_tab;
-    let tabs = [SidePanelTab::History, SidePanelTab::Info].map(|tab| (tab, tab.label()));
-    if moduwu_design::segmented_control(&mut row, &mut tab, &tabs, rect.width().max(1.0)).changed()
+    let control = row.spacing().interact_size.y;
+    let shown = app.develop_ui.side_panel_tab;
+    let shortcut = match shown {
+        SidePanelTab::History => ShortcutAction::ShowHistory,
+        SidePanelTab::Info => ShortcutAction::ShowInfo,
+    };
+    let hide = match app.preferences.shortcuts.label(shortcut) {
+        Some(keys) => format!("{} ({keys})", tr("Hide panel")),
+        None => tr("Hide panel").to_owned(),
+    };
+    if moduwu_design::ghost_icon_button(
+        &mut row,
+        moduwu_design::Icon::Close,
+        egui::Vec2::splat(control),
+        &hide,
+    )
+    .clicked()
     {
+        app.set_develop_side_panel_open(false);
+    }
+    let width = row.available_width().max(1.0);
+    let mut tab = shown;
+    let tabs = [SidePanelTab::History, SidePanelTab::Info].map(|tab| (tab, tab.label()));
+    let changed = row
+        .with_layout(egui::Layout::left_to_right(egui::Align::Center), |row| {
+            moduwu_design::segmented_control(row, &mut tab, &tabs, width).changed()
+        })
+        .inner;
+    if changed {
         app.select_develop_side_panel_tab(tab);
     }
 }
 
 /// The open photo's edit history, newest first: undone states dimmed above
-/// the current one, which is selected, and "Opened" last. A click returns
-/// the edit to that state.
+/// the current one, which is selected, and "Opened" last. Each names what it
+/// changed, with what the value was and became when it changed one. A click
+/// returns the edit to that state.
 fn show_history(ui: &mut Ui, app: &mut CalibRawApp) {
     if app.develop.loaded_raw.is_none() {
         ui.weak(tr("Open a photo to see its edit history."));
@@ -67,22 +99,11 @@ fn show_history(ui: &mut Ui, app: &mut CalibRawApp) {
     // into view, after an undo as after an edit.
     let shown_current = ui.id().with("history-current");
     let previous_current = ui.data(|data| data.get_temp::<EditStepId>(shown_current));
-    let weak = ui.visuals().weak_text_color();
     let mut jump = None;
     moduwu_design::tree(ui, |ui| {
         for entry in app.edit_history_entries().rev() {
-            let label = egui::RichText::new(entry.step.label());
-            let label = if entry.position == EditStepPosition::Undone {
-                label.color(weak)
-            } else {
-                label
-            };
             let current = entry.position == EditStepPosition::Current;
-            let row = moduwu_design::TreeRow::new(("edit-step", entry.id), label)
-                .icon(entry.step.glyph())
-                .selected(current)
-                .show(ui)
-                .row;
+            let row = history_row(ui, entry.id, entry.step, entry.position);
             if current {
                 if previous_current != Some(entry.id) {
                     row.scroll_to_me(None);
@@ -96,4 +117,122 @@ fn show_history(ui: &mut Ui, app: &mut CalibRawApp) {
     if let Some(step) = jump {
         app.dispatch_action(AppAction::JumpToEditStep(step));
     }
+}
+
+/// One state of the history, drawn like a [`moduwu_design::TreeRow`] with
+/// the step's values at its right end: the tool's icon, the step's name,
+/// shortened to make room, then the values in weak text. The tooltip lists
+/// every change of the step. Clicking the row, or Space and Enter while it
+/// has focus, clicks it; assistive technology reads it as a selectable label
+/// named by its name and values.
+fn history_row(
+    ui: &mut Ui,
+    id: EditStepId,
+    step: &EditStep,
+    position: EditStepPosition,
+) -> egui::Response {
+    let metrics = moduwu_design::Metrics::of(ui.ctx());
+    let height = metrics.control_height;
+    let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width().max(1.0), height));
+    let row = ui.interact(
+        rect,
+        ui.make_persistent_id(("edit-step", id)),
+        egui::Sense::click(),
+    );
+    let title = step.title();
+    let values = step.values();
+    let selected = position == EditStepPosition::Current;
+    let enabled = ui.is_enabled();
+    row.widget_info(|| {
+        let text = match &values {
+            Some(values) => format!("{title}, {values}"),
+            None => title.clone(),
+        };
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, enabled, selected, text)
+    });
+    let row = row.on_hover_text(step.details());
+    if !ui.is_rect_visible(rect) {
+        return row;
+    }
+
+    let visuals = ui.visuals();
+    let highlighted = row.hovered() || row.is_pointer_button_down_on() || row.has_focus();
+    let (fill, text_color) = if selected {
+        (
+            Some(visuals.selection.bg_fill.gamma_multiply(0.28)),
+            visuals.strong_text_color(),
+        )
+    } else if enabled && highlighted {
+        (
+            Some(visuals.widgets.hovered.weak_bg_fill),
+            visuals.widgets.hovered.text_color(),
+        )
+    } else {
+        (None, visuals.widgets.inactive.text_color())
+    };
+    let weak = visuals.weak_text_color();
+    // Undone states read as the future, in weak text throughout.
+    let text_color = if position == EditStepPosition::Undone {
+        weak
+    } else {
+        text_color
+    };
+    let glyph_color = if selected { text_color } else { weak };
+    let painter = ui.painter();
+    if let Some(fill) = fill {
+        painter.rect_filled(rect, metrics.control_radius(), fill);
+    }
+
+    // The columns of a tree row without a disclosure arrow: the arrow's
+    // space, then the icon's, then the name.
+    let gap = moduwu_design::SPACE_XS;
+    let column = (height * 0.625).round();
+    let icon_center = egui::pos2(rect.left() + 2.0 * gap + column * 1.5, rect.center().y);
+    let icon = egui::WidgetText::from(step.glyph()).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Button,
+    );
+    painter.galley(icon_center - icon.size() * 0.5, icon, glyph_color);
+    let text_left = rect.left() + 3.0 * gap + 2.0 * column;
+    let text_right = rect.right() - ui.spacing().button_padding.x;
+    let room = (text_right - text_left).max(1.0);
+
+    let mut title_right = text_right;
+    if let Some(values) = values {
+        let galley = egui::WidgetText::from(values).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            (room * VALUES_MAX_SHARE).max(1.0),
+            egui::TextStyle::Button,
+        );
+        let left = text_right - galley.size().x;
+        title_right = left - gap;
+        painter.galley(
+            egui::pos2(left, rect.center().y - galley.size().y * 0.5),
+            galley,
+            weak,
+        );
+    }
+    let galley = egui::WidgetText::from(title).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        (title_right - text_left).max(1.0),
+        egui::TextStyle::Button,
+    );
+    painter.galley(
+        egui::pos2(text_left, rect.center().y - galley.size().y * 0.5),
+        galley,
+        text_color,
+    );
+    if row.has_focus() {
+        painter.rect_stroke(
+            rect,
+            metrics.control_radius(),
+            egui::Stroke::new(1.5, visuals.widgets.active.bg_stroke.color),
+            egui::StrokeKind::Inside,
+        );
+    }
+    row
 }

@@ -646,7 +646,7 @@ impl TopBar {
     fn show_develop_controls(ui: &mut Ui, app: &mut CalibRawApp, toolbar_width: f32) {
         let group_gap = Self::group_gap(ui);
         Self::show_sidebar_toggle(ui, app);
-        Self::show_side_panel_toggle(ui, app);
+        Self::show_side_panel_buttons(ui, app);
         Self::show_settings_button(ui, app);
         ui.add_space(4.0);
         Self::show_export_button(ui, app, true);
@@ -706,27 +706,48 @@ impl TopBar {
         }
     }
 
-    /// Shows or hides the left panel (History and Info), quiet like the
-    /// editing panel's toggle beside it; nothing where the panel gives way
-    /// to the photo.
-    fn show_side_panel_toggle(ui: &mut Ui, app: &mut CalibRawApp) {
+    /// History and Info: each shows its tab in the left panel, or hides the
+    /// panel when it shows that tab already, quiet like the editing panel's
+    /// toggle beside them. Neither shows where the panel gives way to the
+    /// photo, whose title still opens Info.
+    fn show_side_panel_buttons(ui: &mut Ui, app: &mut CalibRawApp) {
+        use crate::app::{ShortcutAction, SidePanelTab};
         if !crate::ui::layout::develop_side_panel_fits(ui.ctx()) {
             return;
         }
-        let open = app.develop_ui.side_panel_open;
-        if moduwu_design::ghost_icon_button(
-            ui,
-            crate::ui::icons::UiIcon::SidePanel.glyph(),
-            Self::icon_edge(ui),
-            if open {
-                tr("Hide history and info")
-            } else {
-                tr("Show history and info")
-            },
-        )
-        .clicked()
-        {
-            app.set_develop_side_panel_open(!open);
+        // Right to left: Info, then History before it.
+        let buttons = [
+            (
+                SidePanelTab::Info,
+                moduwu_design::Glyph::from(moduwu_design::Icon::Info),
+                ShortcutAction::ShowInfo,
+                [tr("Show photo info"), tr("Hide photo info")],
+            ),
+            (
+                SidePanelTab::History,
+                crate::ui::icons::UiIcon::History.glyph(),
+                ShortcutAction::ShowHistory,
+                [tr("Show history"), tr("Hide history")],
+            ),
+        ];
+        for (tab, glyph, shortcut, [show, hide]) in buttons {
+            let showing = app.develop_ui.side_panel_open && app.develop_ui.side_panel_tab == tab;
+            let tip = if showing { hide } else { show };
+            let tip = match app.preferences.shortcuts.label(shortcut) {
+                Some(keys) => format!("{tip} ({keys})"),
+                None => tip.to_owned(),
+            };
+            if moduwu_design::ghost_icon_toggle_button(
+                ui,
+                glyph,
+                showing,
+                Self::icon_edge(ui),
+                &tip,
+            )
+            .clicked()
+            {
+                app.toggle_develop_side_panel(tab);
+            }
         }
     }
 

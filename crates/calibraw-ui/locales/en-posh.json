@@ -2158,6 +2158,14 @@
   "Opened": "Opened",
   "{first} and {count} more": "{first} and {count} further",
   "Open a photo to see its edit history.": "Kindly open a photograph to peruse its editing history.",
-  "Hide history and info": "Conceal history and info",
-  "Show history and info": "Display history and info"
+  "On": "On",
+  "Added": "Added",
+  "Removed": "Removed",
+  "Hide panel": "Conceal panel",
+  "Show history": "Display history",
+  "Hide history": "Conceal history",
+  "Show photo info": "Display photograph particulars",
+  "Hide photo info": "Conceal photograph particulars",
+  "Show or hide the edit history": "Summon or dismiss the edit history",
+  "Show or hide the photo info": "Summon or dismiss the photograph particulars"
 }

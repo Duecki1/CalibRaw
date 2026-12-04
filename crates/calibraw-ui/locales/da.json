@@ -2165,6 +2165,14 @@
   "Opened": "Åbnet",
   "{first} and {count} more": "{first} og {count} til",
   "Open a photo to see its edit history.": "Åbn et foto for at se dets redigeringshistorik.",
-  "Hide history and info": "Skjul historik og info",
-  "Show history and info": "Vis historik og info"
+  "On": "Til",
+  "Added": "Tilføjet",
+  "Removed": "Fjernet",
+  "Hide panel": "Skjul panelet",
+  "Show history": "Vis historik",
+  "Hide history": "Skjul historik",
+  "Show photo info": "Vis billedinfo",
+  "Hide photo info": "Skjul billedinfo",
+  "Show or hide the edit history": "Vis eller skjul redigeringshistorikken",
+  "Show or hide the photo info": "Vis eller skjul billedinfo"
 }

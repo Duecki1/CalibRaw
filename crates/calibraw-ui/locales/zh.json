@@ -2165,6 +2165,14 @@
   "Opened": "打开时",
   "{first} and {count} more": "{first}及另外 {count} 项",
   "Open a photo to see its edit history.": "打开照片以查看其编辑历史记录。",
-  "Hide history and info": "隐藏历史记录和信息",
-  "Show history and info": "显示历史记录和信息"
+  "On": "开启",
+  "Added": "已添加",
+  "Removed": "已移除",
+  "Hide panel": "隐藏面板",
+  "Show history": "显示历史记录",
+  "Hide history": "隐藏历史记录",
+  "Show photo info": "显示照片信息",
+  "Hide photo info": "隐藏照片信息",
+  "Show or hide the edit history": "显示或隐藏编辑历史记录",
+  "Show or hide the photo info": "显示或隐藏照片信息"
 }

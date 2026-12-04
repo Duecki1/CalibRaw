@@ -252,7 +252,9 @@ pub(crate) struct PerformanceSettings {
     pub library_folder_sidebar_open: bool,
     pub develop_filmstrip_open: bool,
     /// The docked Develop layout's left panel and its tab. Missing in files
-    /// written before the panel existed, which therefore show it on History.
+    /// written before the panel existed, which therefore show it on History:
+    /// open on desktop, and closed on tablets, where the photo needs the room
+    /// (phones never dock it).
     pub develop_side_panel_open: bool,
     #[serde(deserialize_with = "lenient")]
     pub develop_side_panel_tab: crate::app::SidePanelTab,
@@ -554,7 +556,7 @@ impl PerformanceSettings {
             last_library_selected_folder: None,
             library_folder_sidebar_open: true,
             develop_filmstrip_open: true,
-            develop_side_panel_open: true,
+            develop_side_panel_open: caps.is_desktop(),
             develop_side_panel_tab: crate::app::SidePanelTab::History,
         }
     }

@@ -2159,6 +2159,14 @@
   "Opened": "열었을 때",
   "{first} and {count} more": "{first} 외 {count}개",
   "Open a photo to see its edit history.": "사진을 열면 편집 기록을 볼 수 있습니다.",
-  "Hide history and info": "기록 및 정보 숨기기",
-  "Show history and info": "기록 및 정보 표시"
+  "On": "켬",
+  "Added": "추가됨",
+  "Removed": "제거됨",
+  "Hide panel": "패널 숨기기",
+  "Show history": "기록 표시",
+  "Hide history": "기록 숨기기",
+  "Show photo info": "사진 정보 표시",
+  "Hide photo info": "사진 정보 숨기기",
+  "Show or hide the edit history": "편집 기록 표시 또는 숨기기",
+  "Show or hide the photo info": "사진 정보 표시 또는 숨기기"
 }

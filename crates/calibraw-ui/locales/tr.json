@@ -2165,6 +2165,14 @@
   "Opened": "Açılış",
   "{first} and {count} more": "{first} ve {count} diğer",
   "Open a photo to see its edit history.": "Düzenleme geçmişini görmek için bir fotoğraf açın.",
-  "Hide history and info": "Geçmişi ve bilgileri gizle",
-  "Show history and info": "Geçmişi ve bilgileri göster"
+  "On": "Açık",
+  "Added": "Eklendi",
+  "Removed": "Kaldırıldı",
+  "Hide panel": "Paneli gizle",
+  "Show history": "Geçmişi göster",
+  "Hide history": "Geçmişi gizle",
+  "Show photo info": "Fotoğraf bilgilerini göster",
+  "Hide photo info": "Fotoğraf bilgilerini gizle",
+  "Show or hide the edit history": "Düzenleme geçmişini göster veya gizle",
+  "Show or hide the photo info": "Fotoğraf bilgilerini göster veya gizle"
 }

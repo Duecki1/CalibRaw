@@ -84,6 +84,8 @@ pub(crate) enum ShortcutAction {
     CompareSplit,
     CompareTopBottom,
     NextRetouchSource,
+    ShowHistory,
+    ShowInfo,
     ZoomIn,
     ZoomOut,
     ZoomFit,
@@ -111,7 +113,7 @@ pub(crate) enum ShortcutAction {
 
 impl ShortcutAction {
     /// Every action, in the order the settings list them.
-    pub(crate) const ALL: [Self; 35] = [
+    pub(crate) const ALL: [Self; 37] = [
         Self::Undo,
         Self::Redo,
         Self::SaveEdits,
@@ -124,6 +126,8 @@ impl ShortcutAction {
         Self::CompareSplit,
         Self::CompareTopBottom,
         Self::NextRetouchSource,
+        Self::ShowHistory,
+        Self::ShowInfo,
         Self::ZoomIn,
         Self::ZoomOut,
         Self::ZoomFit,
@@ -181,6 +185,8 @@ impl ShortcutAction {
             Self::NextRetouchSource => {
                 tr("Try the next source for the latest Clone or Heal stroke")
             }
+            Self::ShowHistory => tr("Show or hide the edit history"),
+            Self::ShowInfo => tr("Show or hide the photo info"),
             Self::ZoomIn => tr("Zoom in"),
             Self::ZoomOut => tr("Zoom out"),
             Self::ZoomFit => tr("Fit photo to view"),
@@ -220,7 +226,9 @@ impl ShortcutAction {
             | Self::CompareSideBySide
             | Self::CompareSplit
             | Self::CompareTopBottom
-            | Self::NextRetouchSource => ShortcutGroup::General,
+            | Self::NextRetouchSource
+            | Self::ShowHistory
+            | Self::ShowInfo => ShortcutGroup::General,
             Self::ZoomIn | Self::ZoomOut | Self::ZoomFit | Self::ZoomNative => ShortcutGroup::Zoom,
             Self::SearchFilenames
             | Self::SelectAll
@@ -331,6 +339,8 @@ impl ShortcutAction {
             }
             // Lightroom's key for sampling another Heal source.
             Self::NextRetouchSource => &const { [KeyBinding::plain(Key::Slash)] },
+            Self::ShowHistory => &const { [KeyBinding::plain(Key::H)] },
+            Self::ShowInfo => &const { [KeyBinding::plain(Key::I)] },
             Self::ZoomOut => &const { [KeyBinding::command(Key::Minus)] },
             Self::ZoomFit => &const { [KeyBinding::command(Key::Num0)] },
             Self::ZoomNative => &const { [KeyBinding::command(Key::Num1)] },
@@ -385,6 +395,8 @@ impl ShortcutAction {
             Self::CompareSplit => "compare_split",
             Self::CompareTopBottom => "compare_top_bottom",
             Self::NextRetouchSource => "next_retouch_source",
+            Self::ShowHistory => "show_history",
+            Self::ShowInfo => "show_info",
             Self::ZoomIn => "zoom_in",
             Self::ZoomOut => "zoom_out",
             Self::ZoomFit => "zoom_fit",

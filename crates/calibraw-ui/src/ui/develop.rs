@@ -1,4 +1,6 @@
-use crate::app::{CalibRawApp, CompareLayout, CompareOrientation, ShortcutAction, SidebarTab};
+use crate::app::{
+    CalibRawApp, CompareLayout, CompareOrientation, ShortcutAction, SidePanelTab, SidebarTab,
+};
 use crate::i18n::tr;
 use crate::ui::library::photo_actions_menu;
 use crate::ui::library::{
@@ -104,6 +106,8 @@ impl Develop {
                     ShortcutAction::CompareSplit,
                     ShortcutAction::CompareTopBottom,
                     ShortcutAction::NextRetouchSource,
+                    ShortcutAction::ShowHistory,
+                    ShortcutAction::ShowInfo,
                     ShortcutAction::PreviousPhoto,
                     ShortcutAction::NextPhoto,
                 ],
@@ -118,6 +122,12 @@ impl Develop {
             }
             Some(ShortcutAction::NextPreviewBackground) => {
                 app.set_preview_backdrop(app.preferences.preview_backdrop.next());
+            }
+            Some(ShortcutAction::ShowHistory) => {
+                app.toggle_develop_side_panel(SidePanelTab::History);
+            }
+            Some(ShortcutAction::ShowInfo) => {
+                app.toggle_develop_side_panel(SidePanelTab::Info);
             }
             // Like the Compare button, which needs a preview to compare.
             Some(ShortcutAction::Compare) if app.preview.gpu_pipeline.is_some() => {

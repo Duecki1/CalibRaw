@@ -2165,6 +2165,14 @@
   "Opened": "Geöffnet",
   "{first} and {count} more": "{first} und {count} weitere",
   "Open a photo to see its edit history.": "Öffne ein Foto, um seinen Bearbeitungsverlauf zu sehen.",
-  "Hide history and info": "Verlauf und Info ausblenden",
-  "Show history and info": "Verlauf und Info anzeigen"
+  "On": "Ein",
+  "Added": "Hinzugefügt",
+  "Removed": "Entfernt",
+  "Hide panel": "Bereich ausblenden",
+  "Show history": "Verlauf anzeigen",
+  "Hide history": "Verlauf ausblenden",
+  "Show photo info": "Fotoinfo anzeigen",
+  "Hide photo info": "Fotoinfo ausblenden",
+  "Show or hide the edit history": "Bearbeitungsverlauf ein-/ausblenden",
+  "Show or hide the photo info": "Fotoinfo ein-/ausblenden"
 }
