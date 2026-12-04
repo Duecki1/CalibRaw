@@ -16,6 +16,8 @@
 //!    programs most edits use for previews and exports
 //!    (`TemplatePrograms::Common`, both work formats).
 //!
+//! Constrained devices start it only while the Export tab is open.
+//!
 //! The job runs at the OS's normal priority: it runs only at idle, one program
 //! at a time on one thread, and stops between programs when another photo
 //! opens. Each photo and edit revision starts it once.
@@ -94,6 +96,16 @@ impl CalibRawApp {
         if warmup.compiled_for == Some(key) {
             return;
         }
+        // Constrained devices warm up only while the Export tab is open, as
+        // they compiled export programs ahead before: a graph built while an
+        // edit renders on their fitted worker competes for little memory.
+        if self.caps().constrained_memory()
+            && self.ui.sidebar_tab != crate::app::develop_state::SidebarTab::Export
+        {
+            self.export.program_warmup.waiting = None;
+            return;
+        }
+        let warmup = &mut self.export.program_warmup;
         let now = Instant::now();
         let since = match warmup.waiting {
             Some((waiting, since)) if waiting == key => since,

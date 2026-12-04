@@ -264,7 +264,17 @@ fn assign_scene_bake_lights(packed: &mut [MaskData]) {
 }
 
 /// The light bake's channel of a slot's light, if it has one.
+///
+/// Only effect slots carry a channel: an adjustment slot keeps its view and
+/// `LEGACY_LUMINANCE_*` flags in the same low bits of `metadata[3]`
+/// (`pack_adjustment_mask`), which are not a channel. A channel is always
+/// below [`SCENE_SHADOW_LIGHTS`] (`assign_scene_bake_lights`); the check
+/// keeps callers that index by it in bounds whatever the bits hold.
 pub(super) fn scene_bake_light_channel(data: &MaskData) -> Option<usize> {
+    if data.effect_id() == MaskEffect::Adjustment.shader_id() {
+        return None;
+    }
     let bits = data.metadata[3] & MASK_SCENE_BAKE_LIGHT_BITS;
-    (bits != 0).then(|| bits as usize - 1)
+    let channel = (bits as usize).checked_sub(1)?;
+    (channel < SCENE_SHADOW_LIGHTS).then_some(channel)
 }

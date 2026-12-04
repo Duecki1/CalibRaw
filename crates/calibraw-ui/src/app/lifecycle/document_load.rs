@@ -256,18 +256,22 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         record_edit_state(&exposure, &masks);
         // The edit's programs compile beside the corrections, analyses and
         // proxy below; the preview pipeline then finds them compiled or
-        // waits for the ones still compiling.
-        compile_preview_programs_ahead(PreviewProgramsAhead {
-            device: &device,
-            queue: &queue,
-            programs: &programs,
-            original: &original_raw,
-            preview_quality,
-            fitted_viewport_pixels,
-            exposure: exposure.applied(true),
-            masks: &masks,
-            geometry,
-        });
+        // waits for the ones still compiling. Not on constrained devices:
+        // its second proxy and graph beside the open's would compete for
+        // their small memory, and they render the preview on a worker anyway.
+        if !platform.caps().constrained_memory() {
+            compile_preview_programs_ahead(PreviewProgramsAhead {
+                device: &device,
+                queue: &queue,
+                programs: &programs,
+                original: &original_raw,
+                preview_quality,
+                fitted_viewport_pixels,
+                exposure: exposure.applied(true),
+                masks: &masks,
+                geometry,
+            });
+        }
 
         let selected_camera_profile =
             profile_request.applied_profile(&camera_profiles, &original_raw);

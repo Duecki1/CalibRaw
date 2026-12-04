@@ -414,8 +414,9 @@ measurements as items land.
 `EffectSet::has_several_creative_slot_effects` sends a set to the program with
 every effect only on Adreno: Qualcomm's PCI vendor `0x5143` (Vulkan), `QCOM`
 `0x4D4F4351` (Direct3D 12 on Windows on Arm), or an adapter name containing
-"Adreno" (`compiles_creative_loops_slowly`, effect_programs.rs). Mali was not
-measured and now compiles the set's program too.
+"Adreno" (`several_creative_effects_render_generic`, effect_programs.rs), and
+on every Android and iOS GPU, whose other drivers (Mali among them) were not
+measured.
 
 ### P2
 
@@ -423,17 +424,23 @@ measured and now compiles the set's program too.
    a collecting `WorkEncoder`, which notes the program each pass would use, then
    compiles the missing ones on its own thread and up to two
    `calibraw-program-compile-N` threads (half the cores, at most three in all;
-   one under the `serial` probe). The existing discarded warm-up encode then
-   finds them compiled (`gpu/program_compile.rs`).
+   one under the `serial` probe, on Android and iOS, and on Direct3D 12 and GL).
+   wgpu-hal shares one DXC compiler among threads, which DXC does not support,
+   so `compile_compute_pipeline` also serializes every compile on Direct3D 12
+   and GL (`backend_compiles_concurrently`). The existing discarded warm-up
+   encode then finds them compiled (`gpu/program_compile.rs`).
 2. **With the decode.** The open starts `calibraw-open-program-compile` once the
    sidecar's edit is resolved, which is after the decode: the programs of the
    RAW stage depend on the proxy's layout and the sensor's, which only the
    decoded photo gives. It builds a proxy as the open does and compiles from a
    64 px tile of it into the template the open reuses, beside Lensfun, the
-   highlight analysis and the proxy (about 1.2 s of CPU on `UWU05122`).
+   highlight analysis and the proxy (about 1.2 s of CPU on `UWU05122`). Not on
+   constrained devices, where its second proxy and graph would compete with the
+   open's for memory.
 3. **Export programs at idle.** `program_warmup.rs` replaces the Export tab's
    compile-ahead: once the photo and edit revision have been still for a second
-   with nothing else pending. Its tile now has the smallest export halo, not the
+   with nothing else pending; on constrained devices only while the Export tab
+   is open, as before. Its tile now has the smallest export halo, not the
    edit's (up to 1208 px), which only sized the graph.
 4. **No compile on the UI thread.** Except on constrained devices, the warm-up
    then compiles every program of the preview template (`TemplatePrograms::Every`:

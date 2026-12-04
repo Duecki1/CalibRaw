@@ -5,11 +5,12 @@
 //! another. A pipeline's construction first encodes its stages into a
 //! collecting `WorkEncoder`, which encodes nothing and notes the program each
 //! pass would use ([`ProgramDemand`]), then compiles the missing ones side by
-//! side ([`compile_demands`]). Pipeline creation is thread-safe in Vulkan,
-//! Metal and Direct3D 12, and nearly all of a compile is the driver's
-//! compiler, so a few threads cut the wait to about the longest compile. The
-//! compile probe's `serial` option keeps one thread, and
-//! `compile_compute_pipeline` serializes the driver calls under it.
+//! side ([`compile_demands`]). Pipeline creation is thread-safe in Vulkan and
+//! Metal, and nearly all of a compile is the driver's compiler, so a few
+//! threads cut the wait to about the longest compile. Direct3D 12, GL, Android
+//! and iOS, and the compile probe's `serial` option keep one thread
+//! (`compile_threads`); `compile_compute_pipeline` serializes the driver
+//! calls of other threads where the backend's compiler is not thread-safe.
 //!
 //! [`RawGpuProgramTemplate::compile_programs`](super::RawGpuProgramTemplate::compile_programs)
 //! compiles programs no edit has asked for yet, one at a time on a background
@@ -138,7 +139,7 @@ fn missing(demands: Vec<ProgramDemand>) -> Vec<ProgramDemand> {
 /// its own, whose first error is returned (error scopes belong to a thread).
 pub(super) fn compile_demands(device: &wgpu::Device, demands: Vec<ProgramDemand>) -> Result<()> {
     let missing = missing(demands);
-    let threads = compile_threads().min(missing.len());
+    let threads = compile_threads(device).min(missing.len());
     if threads <= 1 {
         missing.iter().for_each(ProgramDemand::compile);
         return Ok(());
@@ -216,9 +217,18 @@ pub(super) fn compile_in_order(
 /// How many threads [`compile_demands`] uses: half the cores, at most three.
 /// A graph's compiles are uneven (one often takes most of the wait), each
 /// holds a driver compiler's memory, and the decode and the UI keep the other
-/// cores. One under the compile probe's `serial` option.
-fn compile_threads() -> usize {
-    if super::diagnostics::compile_probe().serial {
+/// cores.
+///
+/// One under the compile probe's `serial` option, on a backend that compiles
+/// one program at a time (`backend_compiles_concurrently`), and on Android
+/// and iOS: their drivers' behaviour under parallel compiles has not been
+/// measured, and each compile holds a driver compiler's memory beside the
+/// open's on a device with little of it.
+fn compile_threads(device: &wgpu::Device) -> usize {
+    if cfg!(any(target_os = "android", target_os = "ios"))
+        || super::diagnostics::compile_probe().serial
+        || !super::resources::backend_compiles_concurrently(device.adapter_info().backend)
+    {
         return 1;
     }
     std::thread::available_parallelism().map_or(1, |cores| (cores.get() / 2).clamp(1, 3))

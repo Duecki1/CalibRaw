@@ -18,10 +18,11 @@
 //! the program that holds every effect: Adreno compiles such a set's loop far
 //! worse than the program with every effect (measured on an Adreno 830:
 //! Fog and Relight 20.5 s against 7.4 s per export, while Glow alone went
-//! from 6.9 s to 0.22 s and Glow with Relight from 10.9 s to 1.5 s). Other
-//! GPUs compile the set's program: on an Iris Xe (Mesa ANV) Fog and Relight
-//! compiled in 4.7 s against 15.6 s and ran in 3.0 s against 5.0 s per
-//! export, with byte-identical output.
+//! from 6.9 s to 0.22 s and Glow with Relight from 10.9 s to 1.5 s). So does
+//! every GPU on Android and iOS, whose other drivers (Mali, PowerVR, Xclipse,
+//! Apple) were not measured. Desktop GPUs compile the set's program: on an
+//! Iris Xe (Mesa ANV) Fog and Relight compiled in 4.7 s against 15.6 s and ran
+//! in 3.0 s against 5.0 s per export, with byte-identical output.
 //!
 //! [`EffectPrograms`] keeps a program per set for as long as the programs it
 //! belongs to live: pipelines built from one template share them. A preview
@@ -92,8 +93,8 @@ impl EffectSet {
     }
 
     /// Whether the set holds two or more per-slot creative effects, which
-    /// render with the program that holds every effect on Adreno (module
-    /// docs).
+    /// render with the program that holds every effect on Adreno, Android
+    /// and iOS (module docs).
     fn has_several_creative_slot_effects(self) -> bool {
         MaskEffect::ALL
             .into_iter()
@@ -278,7 +279,7 @@ struct ProgramVariants {
     /// The effects the program dispatches (`dispatched_effects`).
     dispatched: EffectSet,
     /// Whether a set with several per-slot creative effects renders with the
-    /// program that holds every effect ([`compiles_creative_loops_slowly`]).
+    /// program that holds every effect ([`several_creative_effects_render_generic`]).
     several_creative_effects_generic: bool,
     modules: Arc<EffectModules>,
     /// By the set's dispatched effects. A cell holds `None` for a set whose
@@ -303,7 +304,7 @@ impl EffectPrograms {
             entry: entry.to_owned(),
             cache,
             dispatched,
-            several_creative_effects_generic: compiles_creative_loops_slowly(
+            several_creative_effects_generic: several_creative_effects_render_generic(
                 &device.adapter_info(),
             ),
             modules: Arc::clone(modules),
@@ -412,15 +413,17 @@ impl EffectPrograms {
     }
 }
 
-/// Whether `adapter` is an Adreno GPU, whose compiler builds a set program's
-/// loop over several per-slot creative effects far worse than the program
-/// with every effect (module docs). Adreno reports Qualcomm's PCI vendor ID
-/// on Vulkan (Android) and `QCOM` on Direct3D 12 (Windows on Arm); the name
-/// covers drivers that report neither.
-fn compiles_creative_loops_slowly(adapter: &wgpu::AdapterInfo) -> bool {
+/// Whether a set with several per-slot creative effects renders with the
+/// program that holds every effect on `adapter` (module docs): on Android and
+/// iOS, where that is the path their drivers were tested with, and on Adreno,
+/// whose compiler builds such a set's loop far worse. Adreno reports
+/// Qualcomm's PCI vendor ID on Vulkan (Android) and `QCOM` on Direct3D 12
+/// (Windows on Arm); the name covers drivers that report neither.
+fn several_creative_effects_render_generic(adapter: &wgpu::AdapterInfo) -> bool {
     const QUALCOMM_PCI: u32 = 0x5143;
     const QUALCOMM_ACPI: u32 = 0x4d4f_4351;
-    adapter.vendor == QUALCOMM_PCI
+    cfg!(any(target_os = "android", target_os = "ios"))
+        || adapter.vendor == QUALCOMM_PCI
         || adapter.vendor == QUALCOMM_ACPI
         || adapter.name.to_ascii_lowercase().contains("adreno")
 }
