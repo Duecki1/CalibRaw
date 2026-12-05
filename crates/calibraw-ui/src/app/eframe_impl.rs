@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::ui::layout::PanelSide;
 
 fn set_develop_sidebar_panel_width(ctx: &egui::Context, panel_id: egui::Id, width: f32) {
     ctx.data_mut(|data| {
@@ -481,22 +482,24 @@ impl eframe::App for CalibRawApp {
                     dragged_develop_sidebar_width(ui.ctx(), panel_id, panel_min, panel_max)
                         .unwrap_or(panel_width);
                 set_develop_sidebar_panel_width(ui.ctx(), panel_id, panel_width);
-                egui::Panel::right(panel_id)
-                    .resizable(true)
-                    .show_separator_line(!surfaces.inset())
-                    .min_size(panel_min)
-                    // Keep the sidebar at the user's chosen width
-                    // even while it is being resized. This prevents
-                    // newly shown mask controls from widening the
-                    // panel through their layout.
-                    .max_size(panel_width)
-                    .default_size(panel_width)
-                    .frame(surfaces.panel_frame(ui))
-                    .show(ui, |ui| {
-                        crate::ui::layout::docked_panel_contents(ui, |ui| {
-                            Sidebar::show(ui, self, layout, frame)
-                        })
-                    });
+                let panel_frame = surfaces.panel_frame(ui);
+                surfaces.show_resizable_panel(
+                    ui,
+                    PanelSide::Right,
+                    panel_id,
+                    panel_frame,
+                    |panel| {
+                        panel
+                            .min_size(panel_min)
+                            // Keep the sidebar at the user's chosen width
+                            // even while it is being resized. This prevents
+                            // newly shown mask controls from widening the
+                            // panel through their layout.
+                            .max_size(panel_width)
+                            .default_size(panel_width)
+                    },
+                    |ui| Sidebar::show(ui, self, layout, frame),
+                );
             }
             if let Some(width) = Sidebar::mask_list_docked_width(self, ui) {
                 mask_list_docked = true;
@@ -519,20 +522,22 @@ impl eframe::App for CalibRawApp {
             );
             crate::ui::layout::remember_develop_side_panel_fits(ui.ctx(), side_panel_max.is_some());
             if let Some(max) = side_panel_max.filter(|_| self.develop_ui.side_panel_open) {
-                egui::Panel::left(crate::ui::layout::DEVELOP_SIDE_PANEL_ID)
-                    .resizable(true)
-                    .show_separator_line(!surfaces.inset())
-                    .min_size(crate::ui::layout::DEVELOP_SIDE_PANEL_MIN_WIDTH)
-                    .max_size(max)
-                    .default_size(
-                        crate::ui::layout::develop_side_panel_default_width(ui.ctx()).min(max),
-                    )
-                    .frame(surfaces.side_panel_frame(ui))
-                    .show(ui, |ui| {
-                        crate::ui::layout::docked_panel_contents(ui, |ui| {
-                            crate::ui::side_panel::show(ui, self)
-                        })
-                    });
+                let default_width =
+                    crate::ui::layout::develop_side_panel_default_width(ui.ctx()).min(max);
+                let panel_frame = surfaces.side_panel_frame(ui);
+                surfaces.show_resizable_panel(
+                    ui,
+                    PanelSide::Left,
+                    egui::Id::new(crate::ui::layout::DEVELOP_SIDE_PANEL_ID),
+                    panel_frame,
+                    |panel| {
+                        panel
+                            .min_size(crate::ui::layout::DEVELOP_SIDE_PANEL_MIN_WIDTH)
+                            .max_size(max)
+                            .default_size(default_width)
+                    },
+                    |ui| crate::ui::side_panel::show(ui, self),
+                );
             }
         }
 
@@ -564,23 +569,25 @@ impl eframe::App for CalibRawApp {
             } else {
                 280.0
             };
-            egui::Panel::left("library_folder_sidebar")
-                .resizable(true)
-                .show_separator_line(!surfaces.inset())
-                .min_size(244.0)
-                .max_size(panel_max)
-                .default_size(default_width.min(panel_max))
-                .frame(surfaces.destination_frame(ui).outer_margin(egui::Margin {
-                    left: gap,
-                    right: gap,
-                    bottom: gap,
-                    top: 0,
-                }))
-                .show(ui, |ui| {
-                    crate::ui::layout::docked_panel_contents(ui, |ui| {
-                        Library::show_folder_sidebar(ui, self)
-                    })
-                });
+            let panel_frame = surfaces.destination_frame(ui).outer_margin(egui::Margin {
+                left: gap,
+                right: gap,
+                bottom: gap,
+                top: 0,
+            });
+            surfaces.show_resizable_panel(
+                ui,
+                PanelSide::Left,
+                egui::Id::new("library_folder_sidebar"),
+                panel_frame,
+                |panel| {
+                    panel
+                        .min_size(244.0)
+                        .max_size(panel_max)
+                        .default_size(default_width.min(panel_max))
+                },
+                |ui| Library::show_folder_sidebar(ui, self),
+            );
         }
 
         self.flush_mask_geometry_interaction();

@@ -94,6 +94,14 @@ impl DevelopArrangement {
     }
 }
 
+/// The side of the window a resizable docked panel sits on
+/// ([`DockedSurfaces::show_resizable_panel`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PanelSide {
+    Left,
+    Right,
+}
+
 /// The docked Develop shell's surfaces. With a pointer the top bar and tool
 /// rail sit on the window colour, and the photo canvas (with the filmstrip
 /// below it), the left panel, the mask column and the adjustment panel are
@@ -148,6 +156,83 @@ impl DockedSurfaces {
     /// Whether the surfaces are inset, rather than flat panels.
     pub(crate) const fn inset(self) -> bool {
         self.gap > 0
+    }
+
+    /// Shows a resizable docked panel on `side`, with `id`, in `frame`:
+    /// `sizes` sets its size limits, and its contents run in
+    /// [`docked_panel_contents`]. Flat panels show egui's separator line.
+    ///
+    /// On inset surfaces egui would highlight the hovered or dragged edge
+    /// along the panel's whole height, through the gap below it and past its
+    /// rounded corners. Its highlight is hidden here, and the same line is
+    /// drawn along the straight part of the edge only, between the corners.
+    pub(crate) fn show_resizable_panel<R>(
+        self,
+        ui: &mut egui::Ui,
+        side: PanelSide,
+        id: egui::Id,
+        frame: egui::Frame,
+        sizes: impl FnOnce(egui::Panel) -> egui::Panel,
+        add_contents: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> R {
+        let panel = match side {
+            PanelSide::Left => egui::Panel::left(id),
+            PanelSide::Right => egui::Panel::right(id),
+        };
+        let panel = sizes(panel)
+            .resizable(true)
+            .show_separator_line(!self.inset())
+            .frame(frame);
+        if !self.inset() {
+            return panel
+                .show(ui, |ui| docked_panel_contents(ui, add_contents))
+                .inner;
+        }
+
+        // egui paints the highlight with the parent's hovered and active
+        // strokes, which are cleared for the panel only: its contents get the
+        // style back.
+        let style = ui.style().clone();
+        let widgets = &mut ui.style_mut().visuals.widgets;
+        widgets.hovered.fg_stroke.width = 0.0;
+        widgets.active.fg_stroke.width = 0.0;
+        let shown = panel.show(ui, |ui| {
+            ui.set_style(style.clone());
+            docked_panel_contents(ui, add_contents)
+        });
+        ui.set_style(style.clone());
+
+        // The resize handle's id, which egui keeps private.
+        let handle = ui.ctx().read_response(id.with("__resize"));
+        let stroke = match handle {
+            Some(handle) if handle.dragged() => style.visuals.widgets.active.fg_stroke,
+            Some(handle) if handle.hovered() => style.visuals.widgets.hovered.fg_stroke,
+            _ => return shown.inner,
+        };
+        // The panel's outer rect, margins included, as it is this frame.
+        let outer = shown.response.rect;
+        let margin = frame.outer_margin;
+        let surface = egui::Rect::from_min_max(
+            egui::pos2(
+                outer.left() + f32::from(margin.left),
+                outer.top() + f32::from(margin.top),
+            ),
+            egui::pos2(
+                outer.right() - f32::from(margin.right),
+                outer.bottom() - f32::from(margin.bottom),
+            ),
+        );
+        // Just outside the surface's edge, where egui puts its line.
+        let x = match side {
+            PanelSide::Left => surface.right() + 0.5 * stroke.width,
+            PanelSide::Right => surface.left() - 0.5 * stroke.width,
+        };
+        let radius = f32::from(self.radius);
+        let straight = egui::Rangef::new(surface.top() + radius, surface.bottom() - radius);
+        if straight.min < straight.max {
+            ui.painter().vline(x, straight, stroke);
+        }
+        shown.inner
     }
 
     /// An inset Library or Settings surface with the same padding and radius
