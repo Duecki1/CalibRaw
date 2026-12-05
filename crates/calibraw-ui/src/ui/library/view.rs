@@ -723,12 +723,58 @@ const HEADER_PROGRESS_MIN_WIDTH: f32 = 120.0;
 /// Space between a header title and the bar under it.
 const HEADER_PROGRESS_GAP: f32 = 4.0;
 
+/// How long thumbnails load before the header shows their progress, in
+/// seconds: a folder whose thumbnails are cached finishes sooner, and a bar
+/// that flashes for a moment says nothing.
+const HEADER_PROGRESS_DELAY: f64 = 1.5;
+
+/// The longest gap, in seconds, between two frames that see thumbnails
+/// loading for them to count as one load. Longer gaps (another tab, or no
+/// load in between) start the delay again.
+const HEADER_PROGRESS_FRAME_GAP: f64 = 0.5;
+
+/// When the loading the header sees began and when it last saw it, in
+/// `egui` input time (seconds).
+#[derive(Clone, Copy)]
+struct HeaderProgressSeen {
+    since: f64,
+    last: f64,
+}
+
+/// Whether thumbnails, loading this frame, have loaded long enough for the
+/// header to show their progress ([`HEADER_PROGRESS_DELAY`]). Called only
+/// while they load, every frame the header shows; it repaints often enough
+/// meanwhile that a slow load keeps counting as one.
+fn header_progress_due(ctx: &egui::Context) -> bool {
+    let id = egui::Id::new("library-header-progress-seen");
+    let now = ctx.input(|input| input.time);
+    let seen = ctx.data_mut(|data| {
+        let seen = data
+            .get_temp::<HeaderProgressSeen>(id)
+            .filter(|seen| now - seen.last <= HEADER_PROGRESS_FRAME_GAP)
+            .map_or(
+                HeaderProgressSeen {
+                    since: now,
+                    last: now,
+                },
+                |seen| HeaderProgressSeen { last: now, ..seen },
+            );
+        data.insert_temp(id, seen);
+        seen
+    });
+    ctx.request_repaint_after(std::time::Duration::from_secs_f64(
+        HEADER_PROGRESS_FRAME_GAP * 0.5,
+    ));
+    now - seen.since >= HEADER_PROGRESS_DELAY
+}
+
 /// The library's header title, `text` (plain `title`), ellipsized in what
 /// is left of a left-to-right row. While thumbnails load, a progress bar
 /// under it shows how far, within the row's height, so the grid below
 /// stays put; its phase and percent show on hover.
 fn show_header_title(ui: &mut Ui, app: &CalibRawApp, text: egui::RichText, title: &str) {
-    let Some((phase, fraction)) = thumbnail_progress(app) else {
+    let progress = thumbnail_progress(app);
+    let Some((phase, fraction)) = progress.filter(|_| header_progress_due(ui.ctx())) else {
         ui.add(egui::Label::new(text).truncate())
             .on_hover_text(title);
         return;
