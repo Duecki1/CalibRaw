@@ -219,6 +219,15 @@ const APPEARANCE: &[Setting] = &[
     Setting::form("preview-background", "Preview background",
         "Changes only the canvas around the photo. Toolbars, sidebars, and panels keep the selected design.",
         Settings::show_backdrop).in_setup(OnboardingStep::Appearance),
+    Setting::switch("transparency", "Transparency",
+        "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.",
+        |app| app.preferences.portrait_transparency, |app, value| {
+            app.preferences.portrait_transparency = value;
+            app.persist_performance_settings();
+        })
+        // Portrait is how phones and tablets are held to edit; a desktop
+        // window that turns tall keeps the default.
+        .when(|app| app.caps().is_mobile()),
 ];
 
 const LIBRARY: &[Setting] = &[

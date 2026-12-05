@@ -140,6 +140,7 @@ impl CalibRawApp {
                 let pixels = canvas.physical_pixels(ui.ctx());
                 self.set_preview_viewport_pixels(pixels, pixels);
             }
+            crate::ui::preview::remember_painted_photo(ui.ctx(), None);
             Preview::show_placeholder(ui, canvas, &PreviewPlaceholder::of(self), unobscured);
             return;
         };
@@ -259,7 +260,7 @@ impl CalibRawApp {
 
     /// The displayed photo's width over its height, after its crop and
     /// turns, which Compare's automatic orientation follows.
-    fn preview_photo_aspect(&self) -> f32 {
+    pub(crate) fn preview_photo_aspect(&self) -> f32 {
         let Some(raw) = self.develop.loaded_raw.as_ref() else {
             return 1.5;
         };

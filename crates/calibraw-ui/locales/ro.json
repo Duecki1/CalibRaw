@@ -2232,5 +2232,7 @@
   "{format} · rendered photo": "{format} · fotografie randată",
   "{format} · rendered image": "{format} · imagine randată",
   "{format} · linear RAW": "{format} · RAW liniar",
-  "{format} · camera RAW": "{format} · RAW de cameră"
+  "{format} · camera RAW": "{format} · RAW de cameră",
+  "Transparency": "Transparență",
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Lasă fotografia să se vadă prin bara de sus și partea de sus a panoului de instrumente în timp ce editezi. Dezactiveaz-o pentru bare opace."
 }

@@ -2232,5 +2232,7 @@
   "{format} · rendered photo": "{format} · işlenmiş fotoğraf",
   "{format} · rendered image": "{format} · işlenmiş görüntü",
   "{format} · linear RAW": "{format} · doğrusal RAW",
-  "{format} · camera RAW": "{format} · kamera RAW"
+  "{format} · camera RAW": "{format} · kamera RAW",
+  "Transparency": "Saydamlık",
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Düzenleme sırasında fotoğrafın üst çubuğun ve araç panelinin üst kısmının arkasından görünmesini sağlar. Opak çubuklar için kapatın."
 }

@@ -2225,5 +2225,7 @@
   "{format} · rendered photo": "{format} · rendered photograph",
   "{format} · rendered image": "{format} · rendered image",
   "{format} · linear RAW": "{format} · linear RAW",
-  "{format} · camera RAW": "{format} · camera RAW"
+  "{format} · camera RAW": "{format} · camera RAW",
+  "Transparency": "Translucence",
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Permits the photograph to show through the top bar and the upper part of the tool panel whilst you edit. Kindly switch it off for solid bars."
 }

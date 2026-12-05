@@ -124,6 +124,31 @@ pub(crate) fn exposed_canvas(ctx: &egui::Context) -> Option<Rect> {
     ctx.data(|data| data.get_temp(exposed_canvas_id()))
 }
 
+fn painted_photo_id() -> egui::Id {
+    egui::Id::new("preview-painted-photo")
+}
+
+/// Records where the photo shows on screen this frame, or that none does, so
+/// surfaces drawn before the preview in later frames, such as the Portrait
+/// sheet, know what lies under them. A change asks for another frame, which
+/// they then follow.
+pub(crate) fn remember_painted_photo(ctx: &egui::Context, rect: Option<Rect>) {
+    let changed = ctx.data_mut(|data| {
+        let last = data.get_temp::<Option<Rect>>(painted_photo_id());
+        data.insert_temp(painted_photo_id(), rect);
+        last != Some(rect)
+    });
+    if changed {
+        ctx.request_repaint();
+    }
+}
+
+/// Where the photo showed on screen, as last painted.
+pub(crate) fn painted_photo(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data(|data| data.get_temp::<Option<Rect>>(painted_photo_id()))
+        .flatten()
+}
+
 fn photo_control_id() -> egui::Id {
     egui::Id::new("develop-photo-control")
 }

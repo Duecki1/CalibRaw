@@ -500,9 +500,15 @@ canvases, mask cards, and colour controls in their existing components.
   the slider widgets report themselves). The sheet animates between them; the
   photo stays placed above Edit's automatic height, and a taller sheet covers
   its lower edge. Crop instead fits the
-  whole photo, its handles clear, above the sheet and Compare. The top bar is a shade over the photo, which is placed under it too
-  (`photo_under_top_bar`) except while something on the photo is touched or
-  compared; labels, the histogram and controls stay below the bar. A
+  whole photo, its handles clear, above the sheet and Compare. The top bar is a shade over the photo, which is placed under it too,
+  and under the sheet's top half, which fades from 75 % to full opacity, and
+  sooner where the photo under it ends. The sheet's controls are cut off at
+  its top instead of fading there. A photo taller than its room keeps its top
+  edge and reaches under that half. The photo goes under the bar and the sheet
+  (`photo_under_surfaces`) except while something on the photo is touched or
+  compared; labels, the histogram and controls stay below the bar. The
+  Transparency setting (phones and tablets) turns all of this off: solid bars,
+  the photo clear of them, and the controls fading at both ends. A
   section's header (title, reset, switch) scrolls with its controls below the
   handle. Other tools keep their selectors at the
   top of the sheet. Sideways phones keep context choices at the top of the

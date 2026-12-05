@@ -2232,5 +2232,7 @@
   "{format} · rendered photo": "{format} · gerendertes Foto",
   "{format} · rendered image": "{format} · gerendertes Bild",
   "{format} · linear RAW": "{format} · lineares RAW",
-  "{format} · camera RAW": "{format} · Kamera-RAW"
+  "{format} · camera RAW": "{format} · Kamera-RAW",
+  "Transparency": "Transparenz",
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Lässt das Foto beim Bearbeiten durch die obere Leiste und den oberen Teil des Werkzeugbereichs scheinen. Schalte es aus, um deckende Leisten zu erhalten."
 }

@@ -660,6 +660,7 @@ impl CalibRawApp {
             show_performance_stats: self.preferences.show_performance_stats,
             image_relative_brush_size: self.preferences.image_relative_brush_size,
             show_develop_navigation_labels: self.preferences.show_develop_navigation_labels,
+            portrait_transparency: self.preferences.portrait_transparency,
             close_other_cards: self.preferences.close_other_cards,
             develop_card_order: self.preferences.develop_card_order.clone(),
             keyboard_shortcuts: self.preferences.shortcuts.clone(),

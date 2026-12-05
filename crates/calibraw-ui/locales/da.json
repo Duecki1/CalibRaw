@@ -2232,5 +2232,7 @@
   "{format} · rendered photo": "{format} · fremkaldt foto",
   "{format} · rendered image": "{format} · fremkaldt billede",
   "{format} · linear RAW": "{format} · lineær RAW",
-  "{format} · camera RAW": "{format} · kamera-RAW"
+  "{format} · camera RAW": "{format} · kamera-RAW",
+  "Transparency": "Transparens",
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Lader fotoet skinne igennem den øverste bjælke og toppen af værktøjspanelet, mens du redigerer. Slå det fra for faste bjælker."
 }

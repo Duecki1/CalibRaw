@@ -5,7 +5,7 @@ use crate::app::{CalibRawApp, SidebarTab};
 use crate::i18n::tr;
 use crate::ui::sidebar::{ContextBar, MaskListOnPhoto, Sidebar};
 use crate::ui::top_bar::TopBar;
-use eframe::egui::{self, Rect, Sense, Ui};
+use eframe::egui::{self, Color32, ColorImage, Rect, Sense, TextureHandle, TextureOptions, Ui};
 use moduwu_design::ScreenLayout;
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +32,14 @@ const FLING_LOOKAHEAD: f32 = 0.15;
 const AUTO_CATCH: f32 = 16.0;
 /// How far below the Portrait top bar its shade reaches, in points.
 const SHADE_TAIL: f32 = 32.0;
+/// The sheet's opacity at its top edge. Over its see-through depth
+/// ([`see_through_depth`]) it becomes opaque, so a photo placed under that
+/// part shows through.
+const SHEET_TOP_OPACITY: f32 = 0.75;
+/// The share of the sheet's height its fade to opaque takes.
+const SEE_THROUGH_SHARE: f32 = 0.5;
+/// Texels in the texture of the sheet's fill ([`sheet_fill_texture`]).
+const SHEET_FILL_TEXELS: usize = 32;
 /// Compare's size over the photo, and its inset from the photo's corner.
 const COMPARE_SIZE: egui::Vec2 = egui::vec2(104.0, 34.0);
 const COMPARE_INSET: f32 = 12.0;
@@ -228,7 +236,7 @@ enum TopBackground {
 /// The photo shows above the sheet, with Compare at its lower left, and stays
 /// where it is when a tab's automatic height differs ([`PhotoPlacement`]). It reaches under the
 /// see-through top bar where nothing on it needs touching
-/// ([`photo_under_top_bar`]).
+/// and under the sheet's see-through top ([`photo_under_surfaces`]).
 pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     // A phone held sideways puts the tools in a rail beside the photo.
     if app.caps().is_mobile() && ui.available_width() >= ui.available_height() {
@@ -316,7 +324,12 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     }
     Sidebar::show_ai_update_on_photo(&context, app, frame, exposed);
 
-    show_top_controls(&context, top, TopBackground::Shade, app, frame);
+    let top_background = if transparency(app) {
+        TopBackground::Shade
+    } else {
+        TopBackground::Solid
+    };
+    show_top_controls(&context, top, top_background, app, frame);
     show_sheet(
         &context,
         app,
@@ -340,7 +353,8 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
             Sidebar::show_portrait_bars(ui, app);
         });
 
-    let photo_top = if photo_under_top_bar(&context, app) {
+    let under_surfaces = transparency(app) && photo_under_surfaces(&context, app);
+    let photo_top = if under_surfaces {
         canvas.top()
     } else {
         top.bottom()
@@ -350,19 +364,26 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         // Crop's corner handles stay clear of Compare, which takes taps.
         photo_bottom = photo_bottom.min(compare.top());
     }
-    let photo = placed_photo(exposed, list, egui::Rangef::new(photo_top, photo_bottom));
+    let mut photo = placed_photo(exposed, list, egui::Rangef::new(photo_top, photo_bottom));
+    if under_surfaces {
+        // A photo taller than its room keeps its top edge there and takes
+        // the room's width, its lower end reaching under the sheet's
+        // see-through top; one that fits keeps its place.
+        let overflow = photo.width() / app.preview_photo_aspect() - photo.height();
+        photo.max.y += overflow.clamp(0.0, see_through_depth(height));
+    }
     app.show_preview(ui, frame, Some(photo_area(exposed, list)), Some(photo));
     if let Some(compare) = compare {
         show_compare(&context, app, compare);
     }
 }
 
-/// Whether the photo is placed under the Portrait top bar as well. Only while
-/// nothing on it is touched: a photo that fits that taller area cannot be
-/// panned, so whatever lies under the bar would be out of reach. Compare
-/// keeps the placement, so the original shows where the edit did; its labels
-/// stay below the bar.
-fn photo_under_top_bar(context: &egui::Context, app: &CalibRawApp) -> bool {
+/// Whether the photo is placed under the Portrait top bar and the sheet's
+/// see-through top as well. Only while nothing on it is touched: a photo that
+/// fits that taller area cannot be panned, so whatever lies under them would
+/// be out of reach. Compare keeps the placement, so the original shows where
+/// the edit did; its labels stay below the bar.
+fn photo_under_surfaces(context: &egui::Context, app: &CalibRawApp) -> bool {
     matches!(
         app.ui.sidebar_tab,
         SidebarTab::Adjustments | SidebarTab::Presets | SidebarTab::Info
@@ -412,17 +433,9 @@ fn show_sheet(
             ui.set_min_size(sheet.size());
             ui.set_max_size(sheet.size());
             ui.set_clip_rect(sheet);
-            let radius = moduwu_design::Metrics::of(context).card_radius;
-            ui.painter().rect_filled(
-                sheet,
-                egui::CornerRadius {
-                    nw: radius as u8,
-                    ne: radius as u8,
-                    sw: 0,
-                    se: 0,
-                },
-                ui.visuals().panel_fill,
-            );
+            let photo = crate::ui::preview::painted_photo(context);
+            ui.painter()
+                .add(sheet_fill(ui, sheet, photo, transparency(app)));
             let handle =
                 Rect::from_min_size(sheet.min, egui::vec2(sheet.width(), HANDLE_STRIP_HEIGHT));
             let response = ui
@@ -473,6 +486,111 @@ fn show_sheet(
             crate::ui::sheet_reveal::finish(context);
             drag_sheet(context, app, &response, layout, height_id);
         });
+}
+
+/// How far down a sheet `height` points tall fades to opaque: half of
+/// it, and at least its handle strip.
+fn see_through_depth(height: f32) -> f32 {
+    (height * SEE_THROUGH_SHARE).max(HANDLE_STRIP_HEIGHT)
+}
+
+/// The sheet's fill: the panel colour with rounded upper corners. While the
+/// sheet is see-through ([`transparency`]), it is at [`SHEET_TOP_OPACITY`]
+/// along its top edge and opaque from its see-through depth down, or from
+/// where the `photo` under it ends, whose edge would otherwise show through
+/// as a line with the empty canvas below it. One rounded rect sampled from
+/// [`sheet_fill_texture`], whose last texel repeats below the fade (the
+/// texture clamps), so the corners keep their antialiased curve through it.
+fn sheet_fill(ui: &Ui, sheet: Rect, photo: Option<Rect>, see_through: bool) -> egui::Shape {
+    let radius = moduwu_design::Metrics::of(ui.ctx()).card_radius as u8;
+    let corners = egui::CornerRadius {
+        nw: radius,
+        ne: radius,
+        sw: 0,
+        se: 0,
+    };
+    let fill = egui::epaint::RectShape::filled(sheet, corners, ui.visuals().panel_fill);
+    if !see_through {
+        return fill.into();
+    }
+    let mut depth = see_through_depth(sheet.height());
+    if let Some(photo) = photo.filter(|photo| photo.bottom() > sheet.top()) {
+        depth = depth.min(photo.bottom() - sheet.top());
+    }
+    let uv = Rect::from_min_max(
+        egui::pos2(0.0, 0.0),
+        egui::pos2(1.0, sheet.height() / depth),
+    );
+    fill.with_texture(sheet_fill_texture(ui.ctx()).id(), uv)
+        .into()
+}
+
+/// Whether Portrait's surfaces let the photo show through: the top bar's
+/// shade and the sheet's top, which the photo is placed under where it can
+/// be ([`photo_under_surfaces`]). The Transparency setting; without it the
+/// bars are solid and the photo stays clear of them.
+pub(crate) fn transparency(app: &CalibRawApp) -> bool {
+    app.preferences.portrait_transparency
+}
+
+/// [`moduwu_design::ScrollFade::show_faded`] for the sheet's controls over
+/// its see-through top: their lower edge fades into the colour behind them
+/// as usual, but controls scrolled up are cut off at the top, where a fade in
+/// the panel colour would cover what shows through.
+pub(crate) fn show_without_top_fade<R>(
+    area: egui::ScrollArea,
+    ui: &mut Ui,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::scroll_area::ScrollAreaOutput<R> {
+    // A slot after the content, under the bars the area paints as it ends,
+    // filled in once the content's size is known, as Moduwu's fades are.
+    let mut slot = None;
+    let output = area.show(ui, |ui| {
+        let inner = add_contents(ui);
+        let painter = ui.painter().clone();
+        slot = Some((
+            painter.add(egui::Shape::Noop),
+            painter,
+            ui.stack().bg_color(),
+        ));
+        inner
+    });
+    if let Some((index, painter, background)) = slot {
+        let rect = output.inner_rect;
+        let hidden = output.content_size.y - rect.height() - output.state.offset.y;
+        if hidden > 0.0 && background != Color32::TRANSPARENT {
+            let band =
+                rect.with_min_y(rect.bottom() - hidden.min(moduwu_design::SCROLL_FADE_REACH));
+            painter.set(
+                index,
+                moduwu_design::edge_shade(band, egui::Direction::BottomUp, background),
+            );
+        }
+    }
+    output
+}
+
+/// A column of white texels whose alpha eases from [`SHEET_TOP_OPACITY`] to
+/// opaque along smoothstep, which meets the opaque part without a visible
+/// edge. Uploaded once per context and kept in temporary memory.
+fn sheet_fill_texture(ctx: &egui::Context) -> TextureHandle {
+    let id = egui::Id::new("calibraw-portrait-sheet-fill");
+    if let Some(texture) = ctx.data(|data| data.get_temp::<TextureHandle>(id)) {
+        return texture;
+    }
+    let pixels = (0..SHEET_FILL_TEXELS)
+        .map(|texel| {
+            // At the texel's centre, which linear sampling interpolates from.
+            let t = (texel as f32 + 0.5) / SHEET_FILL_TEXELS as f32;
+            let eased = t * t * (3.0 - 2.0 * t);
+            let opacity = SHEET_TOP_OPACITY + (1.0 - SHEET_TOP_OPACITY) * eased;
+            Color32::from_white_alpha((opacity * 255.0).round() as u8)
+        })
+        .collect();
+    let image = ColorImage::new([1, SHEET_FILL_TEXELS], pixels);
+    let texture = ctx.load_texture("portrait-sheet-fill", image, TextureOptions::LINEAR);
+    ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+    texture
 }
 
 /// A child `Ui` in `rect` on a surface already painted in `fill`. egui takes

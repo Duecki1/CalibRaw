@@ -2226,5 +2226,7 @@
   "{format} · rendered photo": "{format} · 렌더링된 사진",
   "{format} · rendered image": "{format} · 렌더링된 이미지",
   "{format} · linear RAW": "{format} · 선형 RAW",
-  "{format} · camera RAW": "{format} · 카메라 RAW"
+  "{format} · camera RAW": "{format} · 카메라 RAW",
+  "Transparency": "투명 효과",
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "편집하는 동안 상단 바와 도구 패널 위쪽으로 사진이 비쳐 보입니다. 끄면 불투명한 바가 됩니다."
 }

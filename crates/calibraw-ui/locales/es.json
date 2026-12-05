@@ -2232,5 +2232,7 @@
   "{format} · rendered photo": "{format} · foto renderizada",
   "{format} · rendered image": "{format} · imagen renderizada",
   "{format} · linear RAW": "{format} · RAW lineal",
-  "{format} · camera RAW": "{format} · RAW de cámara"
+  "{format} · camera RAW": "{format} · RAW de cámara",
+  "Transparency": "Transparencia",
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Deja que la foto se vea a través de la barra superior y la parte superior del panel de herramientas mientras editas. Desactívala para tener barras opacas."
 }

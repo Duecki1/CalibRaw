@@ -285,60 +285,67 @@ impl Sidebar {
 
             // What the pinned row keeps below the scrolling controls.
             let below = ui.max_rect().bottom() - ui.available_rect_before_wrap().bottom();
-            let scroll_output = egui::ScrollArea::vertical()
+            // Over the Portrait sheet's see-through top, controls are cut off
+            // at the top rather than faded into a colour that would cover it.
+            let see_through =
+                layout == ScreenLayout::Vertical && crate::ui::develop_viewport::transparency(app);
+            let area = egui::ScrollArea::vertical()
                 .id_salt("develop-sidebar-content")
                 .animated(!single_open_cards::settling(ui.ctx()))
                 .scroll_source(sidebar_scroll_source)
-                .auto_shrink([false, false])
-                .show_faded(ui, |ui| {
-                    if layout == ScreenLayout::Vertical {
-                        crate::ui::sheet_reveal::begin(ui, below);
-                    }
-                    // Panels lay out like the design mock: no vertical item
-                    // spacing, each control leaving its own space.
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    // The portrait sheet spans the screen, so it pads its flat
-                    // sections itself; the docked panel's frame pads them there.
-                    let padding = if layout == ScreenLayout::Vertical {
-                        moduwu_design::content_margin(ui)
-                    } else {
-                        crate::ui::layout::panel_padding(ui.ctx()).round() as i8
-                    };
-                    egui::Frame::new()
-                        .inner_margin(egui::Margin::symmetric(padding, 2))
-                        .show(ui, |ui| {
-                            let content_width = ui.available_width().max(1.0);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(content_width, 0.0),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    ui.set_width(content_width);
-                                    ui.set_max_width(content_width);
-                                    if histogram_in_scroll {
-                                        Self::show_histogram(ui, app);
+                .auto_shrink([false, false]);
+            let contents = |ui: &mut Ui| {
+                if layout == ScreenLayout::Vertical {
+                    crate::ui::sheet_reveal::begin(ui, below);
+                }
+                // Panels lay out like the design mock: no vertical item
+                // spacing, each control leaving its own space.
+                ui.spacing_mut().item_spacing.y = 0.0;
+                // The portrait sheet spans the screen, so it pads its flat
+                // sections itself; the docked panel's frame pads them there.
+                let padding = if layout == ScreenLayout::Vertical {
+                    moduwu_design::content_margin(ui)
+                } else {
+                    crate::ui::layout::panel_padding(ui.ctx()).round() as i8
+                };
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(padding, 2))
+                    .show(ui, |ui| {
+                        let content_width = ui.available_width().max(1.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(content_width, 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(content_width);
+                                ui.set_max_width(content_width);
+                                if histogram_in_scroll {
+                                    Self::show_histogram(ui, app);
+                                }
+                                match app.ui.sidebar_tab {
+                                    SidebarTab::Adjustments => {
+                                        Self::show_adjustments(ui, app, layout, frame)
                                     }
-                                    match app.ui.sidebar_tab {
-                                        SidebarTab::Adjustments => {
-                                            Self::show_adjustments(ui, app, layout, frame)
-                                        }
-                                        SidebarTab::Presets => {
-                                            crate::ui::presets::show_panel(ui, app, frame)
-                                        }
-                                        SidebarTab::Crop => Self::show_crop(ui, app, layout),
-                                        SidebarTab::Masks => {
-                                            Self::show_masks(ui, app, layout, frame)
-                                        }
-                                        SidebarTab::Inpainting => {
-                                            Self::show_inpainting(ui, app, layout, frame)
-                                        }
-                                        SidebarTab::Export => Self::show_export(ui, app, frame),
-                                        SidebarTab::Info => Self::show_info(ui, app),
+                                    SidebarTab::Presets => {
+                                        crate::ui::presets::show_panel(ui, app, frame)
                                     }
-                                    ui.add_space(moduwu_design::SPACE_SM);
-                                },
-                            );
-                        });
-                });
+                                    SidebarTab::Crop => Self::show_crop(ui, app, layout),
+                                    SidebarTab::Masks => Self::show_masks(ui, app, layout, frame),
+                                    SidebarTab::Inpainting => {
+                                        Self::show_inpainting(ui, app, layout, frame)
+                                    }
+                                    SidebarTab::Export => Self::show_export(ui, app, frame),
+                                    SidebarTab::Info => Self::show_info(ui, app),
+                                }
+                                ui.add_space(moduwu_design::SPACE_SM);
+                            },
+                        );
+                    });
+            };
+            let scroll_output = if see_through {
+                crate::ui::develop_viewport::show_without_top_fade(area, ui, contents)
+            } else {
+                area.show_faded(ui, contents)
+            };
             Self::settle_portrait_fill(
                 ui.ctx(),
                 scroll_output.content_size.y - scroll_output.inner_rect.height(),

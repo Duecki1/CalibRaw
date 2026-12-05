@@ -2230,5 +2230,7 @@
   "{format} · rendered photo": "{format} · wyrenderowane zdjęcie",
   "{format} · rendered image": "{format} · wyrenderowany obraz",
   "{format} · linear RAW": "{format} · liniowy RAW",
-  "{format} · camera RAW": "{format} · RAW z aparatu"
+  "{format} · camera RAW": "{format} · RAW z aparatu",
+  "Transparency": "Przezroczystość",
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Podczas edycji zdjęcie prześwituje przez górny pasek i górną część panelu narzędzi. Wyłącz, aby paski były nieprzezroczyste."
 }

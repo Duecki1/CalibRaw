@@ -28,6 +28,9 @@ pub(crate) struct PreferencesState {
     pub(crate) show_performance_stats: bool,
     pub(crate) image_relative_brush_size: bool,
     pub(crate) show_develop_navigation_labels: bool,
+    /// Portrait's see-through top bar and sheet top
+    /// ([`crate::ui::develop_viewport::transparency`]).
+    pub(crate) portrait_transparency: bool,
     pub(crate) mask_list_placement: crate::performance_settings::MaskListPlacement,
     pub(crate) mask_list_collapsed: bool,
     pub(crate) mask_overlay_tint: crate::performance_settings::MaskOverlayTint,

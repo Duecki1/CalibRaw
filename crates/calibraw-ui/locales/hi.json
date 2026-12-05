@@ -2232,5 +2232,7 @@
   "{format} · rendered photo": "{format} · रेंडर की गई फ़ोटो",
   "{format} · rendered image": "{format} · रेंडर की गई छवि",
   "{format} · linear RAW": "{format} · लीनियर RAW",
-  "{format} · camera RAW": "{format} · कैमरा RAW"
+  "{format} · camera RAW": "{format} · कैमरा RAW",
+  "Transparency": "पारदर्शिता",
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "संपादन के दौरान फ़ोटो को ऊपरी बार और टूल पैनल के ऊपरी हिस्से के पीछे से दिखने देता है। ठोस बार के लिए इसे बंद करें।"
 }

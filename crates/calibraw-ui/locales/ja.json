@@ -2232,5 +2232,7 @@
   "{format} · rendered photo": "{format} · 現像済み写真",
   "{format} · rendered image": "{format} · 現像済み画像",
   "{format} · linear RAW": "{format} · リニアRAW",
-  "{format} · camera RAW": "{format} · カメラRAW"
+  "{format} · camera RAW": "{format} · カメラRAW",
+  "Transparency": "透明効果",
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "編集中、上部バーとツールパネルの上部から写真が透けて見えます。オフにすると不透明なバーになります。"
 }

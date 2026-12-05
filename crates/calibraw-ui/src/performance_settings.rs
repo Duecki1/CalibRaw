@@ -103,6 +103,10 @@ pub(crate) struct PerformanceSettings {
     pub show_performance_stats: bool,
     pub image_relative_brush_size: bool,
     pub show_develop_navigation_labels: bool,
+    /// Let the photo show through Portrait's top bar and the top of its tool
+    /// sheet. Missing in files written before it existed, which therefore
+    /// turn it on, as it was then.
+    pub portrait_transparency: bool,
     /// How tall the Portrait tool sheet opens. Missing in files written
     /// before it existed, which therefore size it automatically as they did.
     #[serde(deserialize_with = "lenient")]
@@ -487,6 +491,7 @@ impl PerformanceSettings {
             show_performance_stats: false,
             image_relative_brush_size: false,
             show_develop_navigation_labels: true,
+            portrait_transparency: true,
             develop_sheet_size: crate::ui::develop_viewport::SheetSize::Auto,
             compare_layout: crate::app::CompareLayout::default(),
             compare_orientation: crate::app::CompareOrientation::default(),

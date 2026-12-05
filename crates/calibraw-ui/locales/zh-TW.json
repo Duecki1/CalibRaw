@@ -2232,5 +2232,7 @@
   "{format} · rendered photo": "{format} · 已渲染照片",
   "{format} · rendered image": "{format} · 已渲染影像",
   "{format} · linear RAW": "{format} · 線性 RAW",
-  "{format} · camera RAW": "{format} · 相機 RAW"
+  "{format} · camera RAW": "{format} · 相機 RAW",
+  "Transparency": "透明效果",
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "編輯時，讓相片透過頂部列和工具面板上方顯示出來。關閉後將使用不透明的列。"
 }

@@ -2232,5 +2232,7 @@
   "{format} · rendered photo": "{format} · готовое фото",
   "{format} · rendered image": "{format} · готовое изображение",
   "{format} · linear RAW": "{format} · линейный RAW",
-  "{format} · camera RAW": "{format} · RAW камеры"
+  "{format} · camera RAW": "{format} · RAW камеры",
+  "Transparency": "Прозрачность",
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Во время обработки фото просвечивает сквозь верхнюю панель и верхнюю часть панели инструментов. Отключите, чтобы панели были непрозрачными."
 }
