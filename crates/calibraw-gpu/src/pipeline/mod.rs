@@ -32,6 +32,6 @@ pub use gpu::{
     MobilePreviewRole, PipelineOptions, PipelineSetupTimes, PreviewClippingGpu,
     PreviewClippingProgram, PreviewHistogram, PreviewHistogramGpu, PreviewResourceShape,
     ProcessingQuality, RawGpuPipeline, RawGpuProgramTemplate, RemoveSceneContext, RenderTier,
-    TemplatePrograms, UnrenderedEffect, PREVIEWED_PROFILE_BYTES,
+    UnrenderedEffect, PREVIEWED_PROFILE_BYTES,
 };
 pub use gpu_cache::PersistentGpuPipelineCache;

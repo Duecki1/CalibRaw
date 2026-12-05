@@ -1,33 +1,20 @@
-//! Compiling GPU programs while the editor is idle, so that neither an export
-//! nor a newly enabled effect waits for the driver's compiler.
+//! Compiling the programs of the open edit's export while the editor is idle,
+//! so that the export does not wait for the driver's compiler.
 //!
 //! Once the open photo and its edit have been still for [`IDLE_BEFORE_WARMUP`]
 //! and no open, preview or export work is pending, one background thread
-//! compiles, in turn:
-//!
-//! 1. the programs exporting the photo with its edit uses
-//!    (`compile_export_programs`);
-//! 2. where the fitted preview renders on the UI thread (all but constrained
-//!    devices, which render it on a worker), every program of the preview's
-//!    template (`TemplatePrograms::Every`). Until then the fitted preview
-//!    renders a change that would compile on its worker
-//!    (`delegate_fitted_render`);
-//! 3. after an update, when the driver compiles every program anew, the
-//!    programs most edits use for previews and exports
-//!    (`TemplatePrograms::Common`, both work formats).
+//! compiles the programs exporting the photo with that edit uses
+//! (`compile_export_programs`). Programs the edit does not use are never
+//! compiled ahead: an optional effect's compile has crashed native drivers.
 //!
 //! Constrained devices start it only while the Export tab is open.
 //!
-//! The job runs at the OS's normal priority: it runs only at idle, one program
-//! at a time on one thread, and stops between programs when another photo
-//! opens. Each photo and edit revision starts it once.
+//! The job runs at the OS's normal priority, as it runs only at idle. Each
+//! photo and edit revision starts it once.
 
 use super::*;
 use crate::luts::ResolvedLook;
-use crate::pipeline::{
-    compile_export_programs, GpuProgramPrewarm, ProgramEdits, RawGpuProgramTemplate,
-    TemplatePrograms,
-};
+use crate::pipeline::{compile_export_programs, GpuProgramPrewarm, ProgramEdits};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// How long the photo and its edit stay unchanged before programs compile.
@@ -43,15 +30,8 @@ pub(crate) struct ProgramWarmup {
     compiled_for: Option<WarmupKey>,
     /// The photo and edit revision waiting for the idle time, and since when.
     waiting: Option<(WarmupKey, Instant)>,
-    running: Option<RunningWarmup>,
-}
-
-struct RunningWarmup {
-    photo: usize,
-    /// Set by the thread when it ends.
-    finished: Arc<AtomicBool>,
-    /// Stops the thread between programs.
-    cancelled: Arc<AtomicBool>,
+    /// While a warm-up thread runs; the thread sets it when it ends.
+    running: Option<Arc<AtomicBool>>,
 }
 
 /// What the warm-up thread compiles, captured on the UI thread.
@@ -64,9 +44,6 @@ struct WarmupJob {
     geometry: GeometryTransform,
     masks: MaskStack,
     look: Option<ResolvedLook>,
-    /// The fitted preview's programs, where it renders on the UI thread.
-    preview: Option<RawGpuProgramTemplate>,
-    cancelled: Arc<AtomicBool>,
 }
 
 impl CalibRawApp {
@@ -83,12 +60,9 @@ impl CalibRawApp {
         };
         let key = (Arc::as_ptr(raw) as usize, self.edit_commit_revision());
         let warmup = &mut self.export.program_warmup;
-        if let Some(running) = &warmup.running {
-            if running.photo != key.0 {
-                running.cancelled.store(true, Ordering::Release);
-            }
+        if let Some(finished) = &warmup.running {
             // The thread requests a frame when it ends.
-            if !running.finished.load(Ordering::Acquire) {
+            if !finished.load(Ordering::Acquire) {
                 return;
             }
             warmup.running = None;
@@ -132,7 +106,6 @@ impl CalibRawApp {
                 .request_repaint_after(IDLE_BEFORE_WARMUP.saturating_sub(idle));
             return;
         }
-        let cancelled = Arc::new(AtomicBool::new(false));
         let job = WarmupJob {
             device: render_state.device.clone(),
             queue: render_state.queue.clone(),
@@ -142,12 +115,6 @@ impl CalibRawApp {
             geometry: self.develop.geometry,
             masks: self.masks.stack.clone(),
             look: self.look_for_export().ok().flatten(),
-            preview: self
-                .preview
-                .program_template
-                .clone()
-                .filter(|_| !self.caps().constrained_memory()),
-            cancelled: Arc::clone(&cancelled),
         };
         let finished = Arc::new(AtomicBool::new(false));
         let thread_finished = Arc::clone(&finished);
@@ -166,13 +133,7 @@ impl CalibRawApp {
         warmup.compiled_for = Some(key);
         warmup.waiting = None;
         match spawned {
-            Ok(_) => {
-                warmup.running = Some(RunningWarmup {
-                    photo: key.0,
-                    finished,
-                    cancelled,
-                });
-            }
+            Ok(_) => warmup.running = Some(finished),
             Err(error) => calibraw_core::diagnostics::record(format!(
                 "GPU program warm-up thread could not start: {error}"
             )),
@@ -191,10 +152,7 @@ impl WarmupJob {
             geometry,
             masks,
             look,
-            preview,
-            cancelled,
         } = self;
-        let cancelled = || cancelled.load(Ordering::Acquire);
         let started = Instant::now();
         let result = compile_export_programs(
             &device,
@@ -215,36 +173,5 @@ impl WarmupJob {
             ),
             Err(error) => format!("Export programs could not be compiled ahead: {error:#}"),
         });
-        // The photo is not needed further; another may be opening.
-        drop((raw, masks, look));
-        if let Some(preview) = &preview {
-            compile_template(preview, TemplatePrograms::Every, &cancelled, "preview");
-        }
-        if cancelled() || !prewarm.common_programs_due() {
-            return;
-        }
-        for template in prewarm.templates() {
-            compile_template(&template, TemplatePrograms::Common, &cancelled, "common");
-        }
-        if !cancelled() {
-            prewarm.note_common_programs_compiled();
-        }
-    }
-}
-
-/// Compiles `which` programs of `template` and records what it did.
-fn compile_template(
-    template: &RawGpuProgramTemplate,
-    which: TemplatePrograms,
-    cancelled: &dyn Fn() -> bool,
-    name: &str,
-) {
-    let started = Instant::now();
-    let compiled = template.compile_programs(which, cancelled);
-    if compiled > 0 {
-        calibraw_core::diagnostics::record(format!(
-            "{compiled} {name} GPU programs compiled ahead in {:.3}s",
-            started.elapsed().as_secs_f64()
-        ));
     }
 }

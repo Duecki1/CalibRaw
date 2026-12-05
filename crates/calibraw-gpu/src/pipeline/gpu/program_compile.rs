@@ -11,10 +11,6 @@
 //! and iOS, and the compile probe's `serial` option keep one thread
 //! (`compile_threads`); `compile_compute_pipeline` serializes the driver
 //! calls of other threads where the backend's compiler is not thread-safe.
-//!
-//! [`RawGpuProgramTemplate::compile_programs`](super::RawGpuProgramTemplate::compile_programs)
-//! compiles programs no edit has asked for yet, one at a time on a background
-//! thread ([`compile_in_order`]).
 
 use super::effect_programs::{EffectProgramNeed, EffectSet, Readiness};
 use super::ComputeProgram;
@@ -181,37 +177,6 @@ pub(super) fn compile_demands(device: &wgpu::Device, demands: Vec<ProgramDemand>
         }
         result
     })
-}
-
-/// Compiles the missing programs among `demands` one at a time on the calling
-/// thread, each within its own error scopes. A program that fails is logged
-/// and left as the driver returned it, as a render's own compile would leave
-/// it; the rest still compile. Returns how many compiled.
-pub(super) fn compile_in_order(
-    device: &wgpu::Device,
-    demands: Vec<ProgramDemand>,
-    cancelled: &dyn Fn() -> bool,
-) -> usize {
-    let mut compiled = 0;
-    for demand in missing(demands) {
-        if cancelled() {
-            break;
-        }
-        // Another thread may have compiled it since.
-        if demand.is_compiled() {
-            continue;
-        }
-        let scopes = GpuErrorScopes::push(device);
-        demand.compile();
-        match scopes.finish("compile a GPU program ahead") {
-            Ok(()) => compiled += 1,
-            Err(error) => log::error!(
-                "GPU program {} could not be compiled ahead: {error:#}",
-                demand.program.entry
-            ),
-        }
-    }
-    compiled
 }
 
 /// How many threads [`compile_demands`] uses: half the cores, at most three.

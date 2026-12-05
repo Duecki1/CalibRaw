@@ -406,11 +406,6 @@ impl EffectPrograms {
             }
         }
     }
-
-    /// The effects among `effects` that this program dispatches.
-    pub(super) fn dispatched_among(&self, effects: EffectSet) -> EffectSet {
-        effects.intersection(self.0.dispatched)
-    }
 }
 
 /// Whether a set with several per-slot creative effects renders with the

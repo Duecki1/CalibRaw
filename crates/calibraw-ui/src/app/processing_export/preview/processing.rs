@@ -621,7 +621,7 @@ impl CalibRawApp {
                 .preview
                 .program_template
                 .as_ref()
-                .is_some_and(|template| !template.renders_without_compiling(params))
+                .is_some_and(|template| !template.effect_programs_ready(params))
     }
 }
 
