@@ -34,31 +34,48 @@ pub(super) fn corrected_region_uv(
     ];
     let last = full.map(|value| value.saturating_sub(1) as f32);
     let corrected_positions = lens.corrected_positions(full[0], full[1]);
-    (0..extent[0] as usize * extent[1] as usize)
-        .into_par_iter()
-        .map(|index| {
-            let x = index % extent[0] as usize;
-            let y = index / extent[0] as usize;
-            let native_uv = [
-                (region[0] as f32 + (x as f32 + 0.5) * region[2].max(1) as f32 / extent[0] as f32)
-                    / full[0] as f32,
-                (region[1] as f32 + (y as f32 + 0.5) * region[3].max(1) as f32 / extent[1] as f32)
-                    / full[1] as f32,
-            ];
+    let [width, height] = extent.map(|value| value as usize);
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
+    // A pixel's native coordinate on each axis depends on that axis alone, so
+    // each column and row is placed on the grid once.
+    let columns: Vec<_> = (0..width)
+        .map(|x| {
+            let u = (region[0] as f32
+                + (x as f32 + 0.5) * region[2].max(1) as f32 / extent[0] as f32)
+                / full[0] as f32;
             // Match the UI's UV-to-lens convention, which uses the last pixel
             // coordinate rather than full extent or a half-pixel offset.
-            let corrected =
-                corrected_positions.position(native_uv[0] * last[0], native_uv[1] * last[1]);
-            std::array::from_fn(|axis| {
-                let uv = if last[axis] > 0.0 {
-                    corrected[axis] / last[axis]
-                } else {
-                    native_uv[axis]
-                };
-                (uv - origin[axis]) / scale[axis].max(f32::EPSILON)
-            })
+            (u, corrected_positions.column(u * last[0]))
         })
-        .collect()
+        .collect();
+    let rows: Vec<_> = (0..height)
+        .map(|y| {
+            let v = (region[1] as f32
+                + (y as f32 + 0.5) * region[3].max(1) as f32 / extent[1] as f32)
+                / full[1] as f32;
+            (v, corrected_positions.row(v * last[1]))
+        })
+        .collect();
+    let mut uv = vec![[0.0f32; 2]; width * height];
+    uv.par_chunks_mut(width)
+        .zip(rows.par_iter())
+        .for_each(|(line, &(v, row))| {
+            for (out, &(u, column)) in line.iter_mut().zip(&columns) {
+                let native_uv = [u, v];
+                let corrected = corrected_positions.at(column, row);
+                *out = std::array::from_fn(|axis| {
+                    let uv = if last[axis] > 0.0 {
+                        corrected[axis] / last[axis]
+                    } else {
+                        native_uv[axis]
+                    };
+                    (uv - origin[axis]) / scale[axis].max(f32::EPSILON)
+                });
+            }
+        });
+    uv
 }
 
 pub(super) fn crop_mask_image(source: &MaskImage, u0: f32, v0: f32, du: f32, dv: f32) -> MaskImage {

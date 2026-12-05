@@ -29,25 +29,55 @@ pub struct CorrectedPositions {
     positions: Vec<[f32; 2]>,
 }
 
+/// Where one raster coordinate falls between a [`CorrectedPositions`] grid's
+/// points on one axis. A raster's positions share their column's and row's,
+/// so [`CorrectedPositions::column`] and [`CorrectedPositions::row`] run once
+/// per column and row, and [`CorrectedPositions::at`] once per position.
+#[derive(Clone, Copy, Debug)]
+pub struct GridAxisSample {
+    /// The raster coordinate, returned unchanged when it is not finite.
+    source: f32,
+    /// The grid points either side and the weight of the upper one; `None`
+    /// for a coordinate that is not finite.
+    cell: Option<(usize, usize, f32)>,
+}
+
 impl CorrectedPositions {
-    /// The corrected position of raster position `(source_x, source_y)`,
-    /// bilinear between the grid's exact inversions.
-    pub fn position(&self, source_x: f32, source_y: f32) -> [f32; 2] {
-        if !source_x.is_finite() || !source_y.is_finite() {
-            return [source_x, source_y];
-        }
-        let max = self.raster.map(|extent| extent.saturating_sub(1) as f32);
-        // The exact inversion clamps its target to the raster as well.
-        let axis = |value: f32, max: f32, points: usize| {
+    /// Raster column `source_x` on the grid, for [`Self::at`].
+    pub fn column(&self, source_x: f32) -> GridAxisSample {
+        self.axis_sample(source_x, 0, self.columns)
+    }
+
+    /// Raster row `source_y` on the grid, for [`Self::at`].
+    pub fn row(&self, source_y: f32) -> GridAxisSample {
+        self.axis_sample(source_y, 1, self.rows)
+    }
+
+    fn axis_sample(&self, value: f32, axis: usize, points: usize) -> GridAxisSample {
+        let cell = value.is_finite().then(|| {
+            let max = self.raster[axis].saturating_sub(1) as f32;
             if points <= 1 || max <= 0.0 {
                 return (0, 0, 0.0);
             }
+            // The exact inversion clamps its target to the raster as well.
             let position = value.clamp(0.0, max) / max * (points - 1) as f32;
             let lower = (position.floor() as usize).min(points - 2);
             (lower, lower + 1, position - lower as f32)
+        });
+        GridAxisSample {
+            source: value,
+            cell,
+        }
+    }
+
+    /// The corrected position of the raster position at `column` and `row`,
+    /// bilinear between the grid's exact inversions. A coordinate that is not
+    /// finite returns both unchanged.
+    pub fn at(&self, column: GridAxisSample, row: GridAxisSample) -> [f32; 2] {
+        let (Some((x0, x1, tx)), Some((y0, y1, ty))) = (column.cell, row.cell) else {
+            return [column.source, row.source];
         };
-        let (x0, x1, tx) = axis(source_x, max[0], self.columns);
-        let (y0, y1, ty) = axis(source_y, max[1], self.rows);
+        let max = self.raster.map(|extent| extent.saturating_sub(1) as f32);
         let load = |x: usize, y: usize| self.positions[y * self.columns + x];
         let (a, b, c, d) = (load(x0, y0), load(x1, y0), load(x0, y1), load(x1, y1));
         std::array::from_fn(|axis| {
@@ -234,7 +264,7 @@ impl LensGeometryMap {
 
     /// [`Self::corrected_position_for_raster`] for a `raster_width` ×
     /// `raster_height` raster, interpolated between exact inversions on a grid
-    /// ([`CorrectedPositions::position`]): many times cheaper per position,
+    /// ([`CorrectedPositions::at`]): many times cheaper per position,
     /// for callers that invert every pixel of a raster, such as lens-corrected
     /// mask shapes. Built once per raster size and shared by every clone.
     pub fn corrected_positions(

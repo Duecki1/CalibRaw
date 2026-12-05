@@ -68,7 +68,7 @@ impl ExportProbe {
         let index = plan.tiles.len() - 1;
         // TilePlan is known non-empty before any export pipeline is built.
         let tile = plan.tiles[index];
-        let params: GpuParams = inputs.upload(tile, index, scratch)?;
+        let params: GpuParams = inputs.upload(tile, index, None, scratch)?;
         std::fs::write(
             self.directory.join("parameters.txt"),
             format!(

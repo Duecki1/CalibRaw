@@ -1,4 +1,5 @@
 use super::*;
+use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
 pub(super) struct TextureReadbackRegion {
@@ -212,25 +213,35 @@ impl PendingRgba32Readback {
             .ok_or_else(|| anyhow!("GPU RGBA32F mapped row byte count overflows"))?;
         let row_count = usize::try_from(self.height)
             .map_err(|_| anyhow!("GPU RGBA32F row count does not fit in usize"))?;
-        let mut rgb = Vec::with_capacity(capacity);
-        for row in 0..row_count {
-            let row_start = row
+        if row_count > 0 {
+            let mapped_end = (row_count - 1)
                 .checked_mul(padded_row)
-                .ok_or_else(|| anyhow!("GPU RGBA32F mapped row offset overflows"))?;
-            let row_end = row_start
-                .checked_add(row_bytes)
+                .and_then(|start| start.checked_add(row_bytes))
                 .ok_or_else(|| anyhow!("GPU RGBA32F mapped row end overflows"))?;
-            let row_slice = mapped
-                .get(row_start..row_end)
-                .ok_or_else(|| anyhow!("GPU RGBA32F mapped row is shorter than requested"))?;
-            for pixel in row_slice.chunks_exact(16) {
-                for channel in 0..3 {
-                    let offset = channel * 4;
-                    let bytes = <[u8; 4]>::try_from(&pixel[offset..offset + 4])
-                        .map_err(|_| anyhow!("GPU RGBA32F channel has an invalid width"))?;
-                    rgb.push(f32::from_le_bytes(bytes));
-                }
+            if mapped.len() < mapped_end {
+                return Err(anyhow!("GPU RGBA32F mapped row is shorter than requested"));
             }
+        }
+        // Rows are read on every core: the mapped memory may be uncached, as
+        // on a Pixel 7 Pro (Mali-G710), where one core reads it at only a few
+        // hundred MB/s.
+        let bytes: &[u8] = &mapped;
+        let mut rgb = vec![0.0f32; capacity];
+        if capacity > 0 {
+            rgb.par_chunks_mut(capacity / row_count)
+                .enumerate()
+                .for_each(|(row, rgb)| {
+                    let start = row * padded_row;
+                    let texels = &bytes[start..start + row_bytes];
+                    for (rgb, texel) in rgb.chunks_exact_mut(3).zip(texels.chunks_exact(16)) {
+                        for (channel, value) in rgb.iter_mut().enumerate() {
+                            let offset = channel * 4;
+                            *value = f32::from_le_bytes(std::array::from_fn(|byte| {
+                                texel[offset + byte]
+                            }));
+                        }
+                    }
+                });
         }
         drop(mapped);
         self.readback.unmap();
@@ -250,14 +261,13 @@ pub struct PendingSceneReadback {
 }
 
 impl PendingSceneReadback {
-    /// Waits for the texels, then hands `row` each row's bytes, top first,
-    /// with its index in the region.
-    pub fn finish(
+    /// Waits for the texels, then hands `read` the region's rows.
+    pub fn finish<R>(
         self,
         device: &wgpu::Device,
         wait: GpuWait<'_>,
-        mut row: impl FnMut(u32, &[u8]),
-    ) -> Result<()> {
+        read: impl FnOnce(SceneRows<'_>) -> R,
+    ) -> Result<R> {
         wait_for_mapping(
             device,
             self.submission,
@@ -271,16 +281,70 @@ impl PendingSceneReadback {
             .get_mapped_range(..)
             .map_err(|error| anyhow!("read GPU scene readback: {error}"))?;
         let padded = self.padded_bytes_per_row as usize;
-        let unpadded = self.unpadded_bytes_per_row as usize;
-        for index in 0..self.height {
-            let start = index as usize * padded;
-            let texels = mapped
-                .get(start..start + unpadded)
-                .ok_or_else(|| anyhow!("GPU scene readback row is shorter than requested"))?;
-            row(index, texels);
+        let row_bytes = self.unpadded_bytes_per_row as usize;
+        let height = self.height as usize;
+        if height > 0 && mapped.len() < (height - 1) * padded + row_bytes {
+            return Err(anyhow!("GPU scene readback row is shorter than requested"));
         }
+        let read = read(SceneRows {
+            mapped: &mapped,
+            padded,
+            row_bytes,
+            height,
+        });
         drop(mapped);
         self.readback.unmap();
+        Ok(read)
+    }
+}
+
+/// The rows of a finished [`PendingSceneReadback`], in its mapped buffer.
+/// That memory may be uncached, as on a Pixel 7 Pro (Mali-G710), where one
+/// core reads it at only a few hundred MB/s: [`Self::copy_into`] reads it on
+/// every core.
+pub struct SceneRows<'a> {
+    mapped: &'a [u8],
+    padded: usize,
+    row_bytes: usize,
+    height: usize,
+}
+
+impl SceneRows<'_> {
+    /// The number of rows.
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    /// The bytes of each row.
+    pub fn row_bytes(&self) -> usize {
+        self.row_bytes
+    }
+
+    /// Row `index` of [`Self::height`], top first.
+    pub fn row(&self, index: usize) -> &[u8] {
+        // `finish` checked that the mapping holds every row.
+        let start = index * self.padded;
+        &self.mapped[start..start + self.row_bytes]
+    }
+
+    /// Copies row `i` to `destination[i * stride..]`, on every core. Fails
+    /// when `destination` cannot hold the rows at that stride.
+    pub fn copy_into(&self, destination: &mut [u8], stride: usize) -> Result<()> {
+        if self.height == 0 {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            stride >= self.row_bytes
+                && destination.len() >= (self.height - 1) * stride + self.row_bytes,
+            "the scene rows do not fit their destination"
+        );
+        destination
+            .par_chunks_mut(stride)
+            .take(self.height)
+            .enumerate()
+            .for_each(|(index, destination)| {
+                destination[..self.row_bytes].copy_from_slice(self.row(index));
+            });
         Ok(())
     }
 }

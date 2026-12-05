@@ -77,8 +77,8 @@ pub(crate) use preview_budget::{
 pub use preview_budget::{preview_mask_layer_capacity, MobilePreviewRole, PreviewResourceShape};
 use program_compile::{compile_demands, compile_in_order, ProgramDemand};
 pub(crate) use readback::NonFiniteReadback;
-pub(crate) use readback::PendingSceneReadback;
 use readback::*;
+pub(crate) use readback::{PendingSceneReadback, SceneRows};
 use resources::*;
 use shader_manager::ShaderManager;
 pub use unrendered::UnrenderedEffect;

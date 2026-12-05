@@ -18,11 +18,16 @@
 //! M11's Mali-G52 MC2) than reading the tile's texels back from storage. A
 //! `calibraw-export-scene-read` thread reads the next tile's texels from the file while the GPU
 //! renders the current tile, so the export waits for storage only where it is slower than the GPU.
+//! Likewise a `calibraw-export-scene-write` thread writes a tile's texels while the tone prepass
+//! renders the next: on the export thread, the writes took about 2.4 s of a Pixel 7 Pro's 10.5 s
+//! prepass, during which the paced prepass submitted no GPU work.
 
 use super::*;
-use crate::pipeline::ExportTile;
+use crate::pipeline::{ExportTile, SceneRows};
 use std::cell::RefCell;
+use std::sync::mpsc;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// The RAW stage's scene of an export's tiles, in the scene texture's format.
 pub(super) struct RawStageStore<'a> {
@@ -41,9 +46,13 @@ enum Canvas<'a> {
         texels: Vec<u8>,
         _reservation: MemoryReservation<'a>,
     },
-    // Fields drop in order: the read ends and the file is closed before the staged file is
-    // removed.
+    // Fields drop in order: the write and the read end and the file is closed before the
+    // staged file is removed.
     File {
+        /// Writes the tiles the tone prepass stores; `None` once their writes are finished
+        /// ([`RawStageStore::finish_writes`]) or where no thread could be started, which then
+        /// writes on the caller's.
+        writer: Option<SceneWriter>,
         /// The read of the tile expected next, started when the previous tile was uploaded.
         next: RefCell<Option<RegionRead>>,
         file: Arc<fs::File>,
@@ -105,6 +114,106 @@ impl RegionRead {
 
 impl Drop for RegionRead {
     fn drop(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The rows of one tile's owned region, copied for [`SceneWriter`].
+#[derive(Default)]
+struct TileWrite {
+    /// The rows, one after another.
+    texels: Vec<u8>,
+    row_bytes: usize,
+    /// The canvas offset of the first row.
+    offset: u64,
+    /// Bytes from one row of the canvas to the next.
+    stride: u64,
+}
+
+/// Writes the canvas file's tiles on its own thread: a tile's rows are copied from its readback
+/// and handed over whole, waiting while the previous tile is still written, so at most two
+/// tiles' rows are held. Their buffers come back for later tiles: a new buffer of a tile's size
+/// costs a phone its page faults. Dropping it waits for the write, so the thread never outlives
+/// the staged file.
+struct SceneWriter {
+    tiles: Option<mpsc::SyncSender<TileWrite>>,
+    spare: mpsc::Receiver<TileWrite>,
+    /// The time the thread spent writing, or its first failure.
+    thread: Option<JoinHandle<std::io::Result<Duration>>>,
+}
+
+impl SceneWriter {
+    /// A writer to `file`; `None` when no thread can be started.
+    fn start(file: &Arc<fs::File>) -> Option<Self> {
+        let file = Arc::clone(file);
+        let (tiles, received) = mpsc::sync_channel::<TileWrite>(0);
+        let (returned, spare) = mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("calibraw-export-scene-write".to_owned())
+            .spawn(move || {
+                let mut writing = Duration::ZERO;
+                for tile in received {
+                    let started = Instant::now();
+                    if tile.row_bytes > 0 {
+                        for (row, texels) in (0u64..).zip(tile.texels.chunks_exact(tile.row_bytes))
+                        {
+                            write_all_at(&file, texels, tile.offset + row * tile.stride)?;
+                        }
+                    }
+                    writing += started.elapsed();
+                    // The store may already have finished with its spare buffers.
+                    let _ = returned.send(tile);
+                }
+                Ok(writing)
+            })
+            .ok()?;
+        Some(Self {
+            tiles: Some(tiles),
+            spare,
+            thread: Some(thread),
+        })
+    }
+
+    /// Copies `rows`, whose first goes to canvas offset `offset` and each next `stride` bytes
+    /// later, and hands them to the thread. Fails with the thread's error once it has failed to
+    /// write.
+    fn send_tile(&mut self, offset: u64, stride: u64, rows: &SceneRows<'_>) -> Result<()> {
+        let mut tile = self.spare.try_recv().unwrap_or_default();
+        // A recycled buffer keeps its length, so a tile of the same size is not zeroed again.
+        tile.texels.resize(rows.row_bytes() * rows.height(), 0);
+        rows.copy_into(&mut tile.texels, rows.row_bytes())?;
+        tile.row_bytes = rows.row_bytes();
+        tile.offset = offset;
+        tile.stride = stride;
+        match self.tiles.as_ref().map(|tiles| tiles.send(tile)) {
+            Some(Ok(())) => Ok(()),
+            // The thread ended, which it does only on a failed write.
+            _ => Err(self
+                .finish()
+                .err()
+                .unwrap_or_else(|| std::io::Error::other("the staged scene writer ended"))
+                .into()),
+        }
+    }
+
+    /// Waits for every tile handed over to be written and returns the time spent writing.
+    fn finish(&mut self) -> std::io::Result<Duration> {
+        self.tiles = None;
+        match self.thread.take().map(JoinHandle::join) {
+            Some(Ok(result)) => result,
+            Some(Err(_)) => Err(std::io::Error::other("the staged scene write panicked")),
+            None => Err(std::io::Error::other(
+                "the staged scene writes were finished",
+            )),
+        }
+    }
+}
+
+impl Drop for SceneWriter {
+    fn drop(&mut self) {
+        self.tiles = None;
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -238,23 +347,37 @@ impl<'a> RawStageStore<'a> {
         }
     }
 
-    /// Stores row `row` of `tile`'s owned region ([`Self::owned_region`]). Fails only when the
-    /// staging file cannot be written.
-    pub(super) fn store_row(
-        &mut self,
-        tile: ExportTile,
-        row: u32,
-        texels: &[u8],
-    ) -> std::io::Result<()> {
+    /// Stores `rows`, `tile`'s owned region ([`Self::owned_region`]). A staged canvas writes
+    /// them beside the next tile's work. Fails when the staging file cannot be written, which
+    /// may surface only with a later tile or [`Self::finish_writes`].
+    pub(super) fn store_tile(&mut self, tile: ExportTile, rows: &SceneRows<'_>) -> Result<()> {
         let region = self.owned_region(tile);
         let [x, y] = self.canvas_position(tile, region.origin);
-        let start = self.texel_offset(x, y + row);
+        let start = self.texel_offset(x, y);
+        let stride = self.width as usize * self.texel_bytes as usize;
         match &mut self.texels {
-            Canvas::Memory { texels: canvas, .. } => {
-                canvas[start..start + texels.len()].copy_from_slice(texels);
+            Canvas::Memory { texels: canvas, .. } => rows.copy_into(&mut canvas[start..], stride),
+            Canvas::File {
+                writer: Some(writer),
+                ..
+            } => writer.send_tile(start as u64, stride as u64, rows),
+            Canvas::File { file, .. } => {
+                for row in 0..rows.height() {
+                    write_all_at(file, rows.row(row), (start + row * stride) as u64)?;
+                }
                 Ok(())
             }
-            Canvas::File { file, .. } => write_all_at(file, texels, start as u64),
+        }
+    }
+
+    /// Waits until every stored tile is written, before the first is read. Returns the time a
+    /// staged canvas's thread spent writing them.
+    pub(super) fn finish_writes(&mut self) -> std::io::Result<Option<Duration>> {
+        match &mut self.texels {
+            Canvas::File { writer, .. } => {
+                writer.take().map(|mut writer| writer.finish()).transpose()
+            }
+            Canvas::Memory { .. } => Ok(None),
         }
     }
 
@@ -357,9 +480,11 @@ fn staged_canvas<'a>(output: ExportOutput<'_>, bytes: u64) -> Result<Canvas<'a>>
         .with_context(|| format!("create {}", staged.path().display()))?;
     file.set_len(bytes)
         .with_context(|| format!("size {}", staged.path().display()))?;
+    let file = Arc::new(file);
     Ok(Canvas::File {
+        writer: SceneWriter::start(&file),
         next: RefCell::new(None),
-        file: Arc::new(file),
+        file,
         _staged: staged,
     })
 }

@@ -18,6 +18,7 @@
 use super::*;
 use crate::pipeline::geometry::{GeometryInverseMap, Homography};
 use crate::pipeline::NativeRect;
+use rayon::prelude::*;
 
 /// Output pixels per footprint-cell edge, and rows per band. A multiple of the shader's
 /// workgroup edge, so each footprint workgroup lies in one cell.
@@ -866,8 +867,10 @@ impl<'a> Resampler<'a> {
                 .map_err(|error| anyhow!("read export geometry band: {error}"))?;
             let values: &[f32] = bytemuck::try_cast_slice(&mapped)
                 .map_err(|error| anyhow!("read export geometry band: {error}"))?;
+            // Read on every core: the mapped memory may be uncached
+            // (`SceneRows`).
             values[..row_values * band.rows as usize]
-                .chunks_exact(row_values)
+                .par_chunks_exact(row_values)
                 .map(<[f32]>::to_vec)
                 .collect()
         };
