@@ -636,9 +636,17 @@ Lens, perspective, rotation and crop resampling runs on the GPU
 (`pipeline/gpu/geometry_resample.rs`), which uploads only the source rows each
 band of output reads. Final sharpening and color conversion use ordered batches
 of 32 rows across CPU cores, and each pixel retains the serial calculation
-order. The linear raster the resampler reads and the raster an encoder
-compresses stay in memory up to an eighth of the device's RAM and are staged
-beside the output beyond that. Where the export keeps the RAW-stage scene from
+order. They run on their own thread while the GPU renders the next band of
+tiles, or resamples the next band of output; without geometry this holds a
+second band of tiles when the memory allowance has room for it. A single JPEG
+is compressed on another thread as its rows arrive. The linear raster the
+resampler reads and the raster a JPEG XL or carousel slide encoder compresses
+stay in memory up to an eighth of the device's RAM and are staged beside the
+output beyond that. An export whose edit has no tone consumer neither renders
+the tone guide nor reserves its halo, and tiles of the default size are
+shrunk to the smallest square core that covers the photo in as many tiles,
+except for an edit with a Lens Blur or Glow map, whose cell sums depend on
+where tiles meet. Where the export keeps the RAW-stage scene from
 the tone prepass (phones and tablets, and integrated GPUs for an edit with a
 full-image map such as Glow's), it holds it in memory
 up to an eighth of the memory available and otherwise stages it beside the

@@ -1,6 +1,7 @@
 //! PNG, JPEG and JPEG XL writers.
 
 use super::*;
+use std::cell::{Cell, RefCell};
 
 /// The keyword of the iTXt chunk that holds a PNG's XMP packet.
 const PNG_XMP_KEYWORD: &str = "XML:com.adobe.xmp";
@@ -124,25 +125,44 @@ fn render_slide_rasters(
     Ok(())
 }
 
+/// Rows of the output picture queued for the JPEG compressor, about 0.9 MB for a 4,688 px wide
+/// picture.
+const JPEG_QUEUE_ROWS: usize = 64;
+
 pub(super) fn export_tiled_jpeg(
     context: ExportContext<'_>,
     request: ExportRequest<'_>,
     quality: u8,
 ) -> Result<()> {
-    let quality = quality.clamp(1, 100);
-    render_slide_rasters(context, request, ExportRowFormat::Rgb8, |output, rgb| {
-        encode_jpeg_rgb(JpegEncodeRequest {
-            rgb,
-            output,
-            width: request.slide_width(),
-            height: request.window.height,
-            quality,
-            keep_metadata: request.keep_metadata,
-            metadata: request.metadata,
-            xmp_packet: request.xmp_packet,
-            color: request.color,
-        })
-    })
+    let jpeg = JpegEncodeRequest {
+        width: request.slide_width(),
+        height: request.window.height,
+        quality: quality.clamp(1, 100),
+        keep_metadata: request.keep_metadata,
+        metadata: request.metadata,
+        xmp_packet: request.xmp_packet,
+        color: request.color,
+    };
+    // Each slide of a carousel would need its own compressor fed at the same time, so the
+    // slides are compressed from whole rasters.
+    let &[output] = request.outputs else {
+        return render_slide_rasters(context, request, ExportRowFormat::Rgb8, |output, rgb| {
+            encode_jpeg(&jpeg, output, JpegPixels::Raster(rgb))
+        });
+    };
+    // The picture is compressed on its own thread as its rows arrive, so it is never held
+    // whole.
+    let row_bytes = request.window.width as usize * ExportRowFormat::Rgb8.bytes_per_pixel();
+    hand_off(
+        "jpeg",
+        JPEG_QUEUE_ROWS,
+        |rows| {
+            let mut writer = RowSender::new(rows, row_bytes);
+            render_export_output(context, request, &mut writer, ExportRowFormat::Rgb8)?;
+            writer.finish()
+        },
+        |rows| encode_jpeg(&jpeg, output, JpegPixels::Streamed(rows)),
+    )
 }
 
 pub(super) fn export_tiled_jxl(
@@ -294,9 +314,8 @@ pub(super) fn write_jxl_container<W: Write>(
     Ok(())
 }
 
+/// What every file of a JPEG export is encoded with.
 pub(super) struct JpegEncodeRequest<'a> {
-    pub(super) rgb: &'a [u8],
-    pub(super) output: ExportOutput<'a>,
     pub(super) width: u32,
     pub(super) height: u32,
     pub(super) quality: u8,
@@ -306,10 +325,19 @@ pub(super) struct JpegEncodeRequest<'a> {
     pub(super) color: &'a ResolvedExportColor,
 }
 
-pub(super) fn encode_jpeg_rgb(request: JpegEncodeRequest<'_>) -> Result<()> {
-    let JpegEncodeRequest {
-        rgb,
-        output,
+/// The RGB8 pixels of a JPEG: a whole raster, or the rows of a [`RowSender`], which arrive
+/// while the picture is compressed.
+pub(super) enum JpegPixels<'a> {
+    Raster(&'a [u8]),
+    Streamed(mpsc::IntoIter<Vec<u8>>),
+}
+
+pub(super) fn encode_jpeg(
+    request: &JpegEncodeRequest<'_>,
+    output: ExportOutput<'_>,
+    pixels: JpegPixels<'_>,
+) -> Result<()> {
+    let &JpegEncodeRequest {
         width: output_width,
         height: output_height,
         quality,
@@ -318,12 +346,21 @@ pub(super) fn encode_jpeg_rgb(request: JpegEncodeRequest<'_>) -> Result<()> {
         xmp_packet,
         color,
     } = request;
-    validate_rgb_raster_len(rgb, output_width, output_height)?;
     let width = u16::try_from(output_width).context("JPEG width exceeds baseline limit")?;
     let height = u16::try_from(output_height).context("JPEG height exceeds baseline limit")?;
+    if let JpegPixels::Raster(rgb) = pixels {
+        validate_rgb_raster_len(rgb, output_width, output_height)?;
+    }
     let file = open_export_destination(output)
         .with_context(|| format!("create JPEG {}", output.path.display()))?;
-    let mut writer = BufWriter::with_capacity(256 * 1024, file);
+    let rows_ended = Cell::new(false);
+    let mut writer = BufWriter::with_capacity(
+        256 * 1024,
+        UntilRowsEnd {
+            file,
+            rows_ended: &rows_ended,
+        },
+    );
     let encode_started = Instant::now();
     let mut encoder = jpeg_encoder::Encoder::new(&mut writer, quality.clamp(1, 100));
     encoder.set_sampling_factor(jpeg_encoder::SamplingFactor::F_1_1);
@@ -347,16 +384,167 @@ pub(super) fn encode_jpeg_rgb(request: JpegEncodeRequest<'_>) -> Result<()> {
             .add_app_segment(1, [JPEG_XMP_SIGNATURE, packet.as_bytes()].concat())
             .context("embed JPEG XMP metadata")?;
     }
-    encoder
-        .encode(rgb, width, height, jpeg_encoder::ColorType::Rgb)
-        .with_context(|| format!("encode JPEG {}", output.path.display()))?;
+    let (encoded, waited) = match pixels {
+        JpegPixels::Raster(rgb) => (
+            encoder.encode(rgb, width, height, jpeg_encoder::ColorType::Rgb),
+            None,
+        ),
+        JpegPixels::Streamed(rows) => {
+            let image = StreamedRgb::new(rows, width, height, &rows_ended);
+            let encoded = encoder.encode_image(&image);
+            (encoded, Some(image.waited()))
+        }
+    };
+    anyhow::ensure!(
+        !rows_ended.get(),
+        "the output rows ended before the JPEG was complete"
+    );
+    encoded.with_context(|| format!("encode JPEG {}", output.path.display()))?;
     writer.flush().context("flush JPEG export")?;
-    calibraw_core::diagnostics::record(format!(
-        "JPEG compression finished in {:.3}s: {}x{} quality={}",
-        encode_started.elapsed().as_secs_f64(),
-        output_width,
-        output_height,
-        quality,
-    ));
+    let elapsed = encode_started.elapsed().as_secs_f64();
+    calibraw_core::diagnostics::record(match waited {
+        None => format!(
+            "JPEG compression finished in {elapsed:.3}s: {output_width}x{output_height} quality={quality}"
+        ),
+        Some(waited) => format!(
+            "JPEG compression finished in {:.3}s beside the rows ({elapsed:.3}s with waiting for them): {output_width}x{output_height} quality={quality}",
+            elapsed - waited.as_secs_f64(),
+        ),
+    });
     Ok(())
+}
+
+/// Writes encoded output rows into a [`Handoff`], one row per item.
+pub(super) struct RowSender<'a> {
+    rows: &'a Handoff<Vec<u8>>,
+    row: Vec<u8>,
+    row_bytes: usize,
+}
+
+impl<'a> RowSender<'a> {
+    pub(super) fn new(rows: &'a Handoff<Vec<u8>>, row_bytes: usize) -> Self {
+        Self {
+            rows,
+            row: Vec::with_capacity(row_bytes),
+            row_bytes,
+        }
+    }
+
+    /// Checks that every row was sent whole.
+    pub(super) fn finish(self) -> Result<()> {
+        anyhow::ensure!(self.row.is_empty(), "the last output row is incomplete");
+        Ok(())
+    }
+}
+
+impl Write for RowSender<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let taken = bytes.len().min(self.row_bytes - self.row.len());
+        self.row.extend_from_slice(&bytes[..taken]);
+        if self.row.len() == self.row_bytes {
+            let row = std::mem::replace(&mut self.row, Vec::with_capacity(self.row_bytes));
+            self.rows.send(row).map_err(std::io::Error::other)?;
+        }
+        Ok(taken)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// An RGB8 picture whose rows the JPEG encoder takes as they arrive. The encoder asks for the
+/// rows in order, and for the last one again to fill its last row of blocks. Rows that never
+/// arrive are black and set `rows_ended`.
+struct StreamedRgb<'a, I> {
+    width: u16,
+    height: u16,
+    source: RefCell<RowSource<I>>,
+    rows_ended: &'a Cell<bool>,
+}
+
+struct RowSource<I> {
+    rows: I,
+    /// The row last received and the number of the next.
+    row: Vec<u8>,
+    next_y: u16,
+    waited: Duration,
+}
+
+impl<'a, I: Iterator<Item = Vec<u8>>> StreamedRgb<'a, I> {
+    fn new(rows: I, width: u16, height: u16, rows_ended: &'a Cell<bool>) -> Self {
+        Self {
+            width,
+            height,
+            source: RefCell::new(RowSource {
+                rows,
+                row: Vec::new(),
+                next_y: 0,
+                waited: Duration::ZERO,
+            }),
+            rows_ended,
+        }
+    }
+
+    /// How long the encoder waited for rows.
+    fn waited(&self) -> Duration {
+        self.source.borrow().waited
+    }
+}
+
+impl<I: Iterator<Item = Vec<u8>>> jpeg_encoder::ImageBuffer for &StreamedRgb<'_, I> {
+    fn get_jpeg_color_type(&self) -> jpeg_encoder::JpegColorType {
+        jpeg_encoder::JpegColorType::Ycbcr
+    }
+
+    fn width(&self) -> u16 {
+        self.width
+    }
+
+    fn height(&self) -> u16 {
+        self.height
+    }
+
+    fn fill_buffers(&self, y: u16, buffers: &mut [Vec<u8>; 4]) {
+        let row_bytes = usize::from(self.width) * 3;
+        let mut source = self.source.borrow_mut();
+        while source.next_y <= y {
+            let started = Instant::now();
+            let row = source.rows.next().filter(|row| row.len() == row_bytes);
+            source.waited += started.elapsed();
+            source.row = row.unwrap_or_else(|| {
+                self.rows_ended.set(true);
+                vec![0; row_bytes]
+            });
+            source.next_y += 1;
+        }
+        // The arithmetic `Encoder::encode` converts RGB with, on every architecture.
+        let [luma, blue, red, _] = buffers;
+        for rgb in source.row.chunks_exact(3) {
+            let (y, cb, cr) = jpeg_encoder::rgb_to_ycbcr(rgb[0], rgb[1], rgb[2]);
+            luma.push(y);
+            blue.push(cb);
+            red.push(cr);
+        }
+    }
+}
+
+/// The JPEG file, which refuses further bytes once the rows ended early, so the encoder stops
+/// soon after.
+struct UntilRowsEnd<'a> {
+    file: fs::File,
+    rows_ended: &'a Cell<bool>,
+}
+
+impl Write for UntilRowsEnd<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.rows_ended.get() {
+            return Err(std::io::Error::other("the output rows ended early"));
+        }
+        self.file.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
 }

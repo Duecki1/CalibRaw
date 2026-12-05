@@ -109,9 +109,10 @@ pub use processing::{
     affected_stage, build_proxy, build_region_proxy, build_region_proxy_until, crop_raw,
     downscale_display_rgba8, extract_padded_tile, extract_padded_tile_into,
     required_export_tile_halo, ExportTile, ProcessingStage, ProxySpec, TilePlan, TileSpec,
-    CA_WINDOW_RADIUS, CHROMATIC_ABERRATION_SUPPORT, COLOR_MIXER_SUPPORT, DETAIL_CLARITY_SUPPORT,
-    DETAIL_TEXTURE_SUPPORT, EXPORT_TILE_HALO, HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT,
-    MAX_RESOLUTION_SCALE, MIN_EXPORT_TILE_HALO, TONE_GUIDE_CELL_SIZE, TONE_GUIDE_RADIUS_CELLS,
+    ToneGuide, CA_WINDOW_RADIUS, CHROMATIC_ABERRATION_SUPPORT, COLOR_MIXER_SUPPORT,
+    DETAIL_CLARITY_SUPPORT, DETAIL_TEXTURE_SUPPORT, EXPORT_TILE_HALO, HAZE_BOX_SUPPORT,
+    HAZE_GUIDE_SUPPORT, MAX_RESOLUTION_SCALE, MIN_EXPORT_TILE_HALO, TONE_GUIDE_CELL_SIZE,
+    TONE_GUIDE_RADIUS_CELLS,
 };
 pub use raw_loader::{
     decodes_as_raster, is_supported_raw_path, is_unsupported_raw_error,

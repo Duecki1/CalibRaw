@@ -182,25 +182,57 @@ pub(super) fn resolved_export_tile_spec(
     masks: &MaskStack,
     raw: &LoadedRaw,
 ) -> Result<TileSpec> {
-    let required_halo = required_export_tile_halo(exposure, masks);
+    // The parameters decide these from the edit alone, so the whole photo's
+    // stand for every tile's.
+    let params = GpuParams::new(exposure, masks, raw);
+    // The guide's support only where the export runs the guide.
+    let required_halo = required_export_tile_halo(exposure, masks, params.export_tone_guide());
     tile_spec.halo = if tile_spec.halo == EXPORT_TILE_HALO {
         required_halo
     } else {
         tile_spec.halo.max(required_halo)
     };
-    if tile_spec.core_edge == TileSpec::default().core_edge {
+    let default_core = TileSpec::default().core_edge;
+    let device_sized = tile_spec.core_edge == default_core;
+    if device_sized {
         tile_spec.core_edge = device_export_core_edge(tile_spec, exposure, masks, raw)?;
     }
-    bounded_tile_spec(tile_spec, raw.width)
+    let mut tile_spec = bounded_tile_spec(tile_spec, raw.width)?;
+    // A Lens Blur or Glow map sums each of its cells over the tile cores that
+    // share it, so moving the cores' edges rounds those sums differently. Such
+    // an edit keeps the default tiles, as it always has.
+    if device_sized && (tile_spec.core_edge > default_core || !params.has_export_map_prepass()) {
+        let largest = tile_spec.core_edge;
+        tile_spec.core_edge = covering_core_edge(largest, raw.width, raw.height);
+        calibraw_core::diagnostics::record(format!(
+            "Export tile core {} px covers the photo in as many tiles as {largest} px (halo {})",
+            tile_spec.core_edge, tile_spec.halo
+        ));
+    }
+    Ok(tile_spec)
 }
 
-/// The core of an export tile of the default size, `spec.core_edge`. A phone
-/// or tablet, whose GPU working set is limited, takes the largest core whose
-/// graph fits the share of the limit previews leave for an export tile,
+/// The smallest core, aligned to the tone-guide grid, that covers a `width` ×
+/// `height` photo in as many square tiles as a `largest` px core does. The
+/// last tiles of `largest` overhang the photo, and every pass runs over the
+/// whole padded tile, so the smaller core dispatches less. `largest` is a
+/// valid core (`bounded_tile_spec`), which the result never exceeds.
+fn covering_core_edge(largest: u32, width: u32, height: u32) -> u32 {
+    let columns = width.div_ceil(largest).max(1);
+    let rows = height.div_ceil(largest).max(1);
+    width
+        .div_ceil(columns)
+        .max(height.div_ceil(rows))
+        .next_multiple_of(TONE_GUIDE_CELL_SIZE)
+        .clamp(64, largest)
+}
+
+/// The largest core of an export tile of the default size, `spec.core_edge`.
+/// A phone or tablet, whose GPU working set is limited, takes the largest core
+/// whose graph fits the share of the limit previews leave for an export tile,
 /// capped by the memory the system has available
-/// (`mobile_export_padded_edge`), never less than the default, and then the
-/// smallest core that covers the photo in as many tiles. A computer keeps the
-/// default.
+/// (`mobile_export_padded_edge`), never less than the default. A computer
+/// keeps the default.
 fn device_export_core_edge(
     spec: TileSpec,
     exposure: &ExposureParams,
@@ -235,21 +267,11 @@ fn device_export_core_edge(
     if fitted <= default_core {
         return Ok(default_core);
     }
-    // Tiles are square and the last ones overhang the photo, so the fewest
-    // tiles of `fitted` are as well covered by a smaller core.
-    let columns = raw.width.div_ceil(fitted).max(1);
-    let rows = raw.height.div_ceil(fitted).max(1);
-    let covering = raw
-        .width
-        .div_ceil(columns)
-        .max(raw.height.div_ceil(rows))
-        .next_multiple_of(TONE_GUIDE_CELL_SIZE)
-        .clamp(64, fitted);
     calibraw_core::diagnostics::record(format!(
-        "Export tile core {covering} px sized for the GPU working set (largest fitting {fitted} px, halo {})",
+        "Export tile core of up to {fitted} px fits the GPU working set (halo {})",
         spec.halo
     ));
-    Ok(covering)
+    Ok(fitted)
 }
 
 pub(super) fn ensure_export_not_cancelled(cancellation: &AtomicBool) -> Result<()> {

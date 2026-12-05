@@ -83,7 +83,7 @@ pub fn render_remove_scene_crop_resized(
 pub fn render_remove_scene_crop(job: DevelopedCropJob, wait: GpuWait<'_>) -> Result<Vec<f32>> {
     prepare_crop_source(&job)?;
     let empty_masks = MaskStack::default();
-    let halo = required_export_tile_halo(&job.exposure, &empty_masks);
+    let halo = required_export_tile_halo(&job.exposure, &empty_masks, ToneGuide::Runs);
     let tile = crate::pipeline::ExportTile {
         core_x: job.crop.x,
         core_y: job.crop.y,
@@ -181,7 +181,7 @@ fn create_crop_pipeline(
 
 pub fn render_developed_linear_crop(job: DevelopedCropJob) -> Result<Vec<f32>> {
     prepare_crop_source(&job)?;
-    let halo = required_export_tile_halo(&job.exposure, &job.masks);
+    let halo = required_export_tile_halo(&job.exposure, &job.masks, ToneGuide::Runs);
     let tile = tone_grid_aligned_crop_tile(job.crop, halo)?;
     let tile_raw = extract_padded_tile(&job.raw, tile);
     let mask_region = tile_mask_source_region(

@@ -94,14 +94,31 @@ const EXPORT_CUMULATIVE_SUPPORT: u32 = HIGHLIGHT_RECONSTRUCTION_SUPPORT
 
 pub const EXPORT_TILE_HALO: u32 = EXPORT_CUMULATIVE_SUPPORT.div_ceil(8) * 8;
 
-pub const MIN_EXPORT_TILE_HALO: u32 = (HIGHLIGHT_RECONSTRUCTION_SUPPORT
-    + DEMOSAIC_CHAIN_SUPPORT
-    + TONE_GUIDE_SUPPORT
-    + COLOR_MIXER_SUPPORT)
-    .div_ceil(8)
-    * 8;
+/// The smallest halo [`required_export_tile_halo`] gives: that of a render
+/// that skips the tone guide and has no optional neighbourhood pass.
+pub const MIN_EXPORT_TILE_HALO: u32 =
+    (HIGHLIGHT_RECONSTRUCTION_SUPPORT + DEMOSAIC_CHAIN_SUPPORT + COLOR_MIXER_SUPPORT).div_ceil(8)
+        * 8;
 
-pub fn required_export_tile_halo(exposure: &ExposureParams, masks: &MaskStack) -> u32 {
+/// Whether a tiled render runs the adaptive tone guide, whose blur reads
+/// `TONE_GUIDE_SUPPORT` pixels past a tile core. That support also covers the
+/// haze analysis and Dehaze, which run only with the guide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToneGuide {
+    Runs,
+    /// No pass reads the guide, so it is not rendered (an export whose edit
+    /// has no tone consumer) and its support is not reserved.
+    Skipped,
+}
+
+/// The halo a tile needs around its core so that every pass `exposure` and
+/// `masks` enable, and the tone guide where it `runs`, reads the same pixels
+/// it would in a whole-image render.
+pub fn required_export_tile_halo(
+    exposure: &ExposureParams,
+    masks: &MaskStack,
+    tone_guide: ToneGuide,
+) -> u32 {
     // Global components, mask components, and legacy mask effects all feed the
     // same spatial passes and must contribute identical sampling support.
     let effect_active = |effect| {
@@ -120,10 +137,11 @@ pub fn required_export_tile_halo(exposure: &ExposureParams, masks: &MaskStack) -
                         }))
             })
     };
-    let mut support = HIGHLIGHT_RECONSTRUCTION_SUPPORT
-        + DEMOSAIC_CHAIN_SUPPORT
-        + TONE_GUIDE_SUPPORT
-        + COLOR_MIXER_SUPPORT;
+    let mut support =
+        HIGHLIGHT_RECONSTRUCTION_SUPPORT + DEMOSAIC_CHAIN_SUPPORT + COLOR_MIXER_SUPPORT;
+    if tone_guide == ToneGuide::Runs {
+        support += TONE_GUIDE_SUPPORT;
+    }
 
     if exposure.chromatic_aberration > 0.0 {
         support += CHROMATIC_ABERRATION_SUPPORT;

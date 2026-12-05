@@ -6,7 +6,8 @@ use super::{
     LensGeometryMap, LoadedRaw, MaskStack, NativeRect, OutputColorSpace, OutputTransfer,
     OutputTransform, PipelineOptions, ProcessingQuality, ProcessingStage, ProxySpec,
     RawGpuPipeline, RawGpuProgramTemplate, RemoveEditState, RemoveSceneContext, TilePlan, TileSpec,
-    EXPORT_TILE_HALO, MAX_LOCAL_MASKS, MIN_EXPORT_TILE_HALO, SLOW_GPU_WAIT, TONE_GUIDE_CELL_SIZE,
+    ToneGuide, EXPORT_TILE_HALO, MAX_LOCAL_MASKS, MIN_EXPORT_TILE_HALO, SLOW_GPU_WAIT,
+    TONE_GUIDE_CELL_SIZE,
 };
 use super::{
     export_mask_atlas_edge_limit, resample_geometry, ExportTileShape, GeometryFootprint,
@@ -32,6 +33,7 @@ mod destination;
 mod diagnostics;
 mod encoders;
 mod geometry_output;
+mod handoff;
 mod intermediate;
 mod mask_ahead;
 mod raw_stage_store;
@@ -42,6 +44,7 @@ pub use crop::*;
 use destination::*;
 use encoders::*;
 use geometry_output::*;
+use handoff::*;
 pub(super) use intermediate::intermediate_allowance;
 use intermediate::*;
 use mask_ahead::*;

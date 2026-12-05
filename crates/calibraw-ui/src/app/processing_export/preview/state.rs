@@ -152,17 +152,21 @@ impl CalibRawApp {
         }
     }
 
+    /// The halo of the preview's detail tiles, which render the tone guide.
     pub(in crate::app) fn preview_detail_halo(&self) -> u32 {
         let preview_masks = self.preview_mask_stack();
+        let guide = crate::pipeline::ToneGuide::Runs;
         if self.preview.original_requested {
             crate::pipeline::required_export_tile_halo(
                 &self.preview.original_exposure,
                 &MaskStack::default(),
+                guide,
             )
         } else {
             crate::pipeline::required_export_tile_halo(
                 &self.develop.target_exposure,
                 &preview_masks,
+                guide,
             )
         }
     }

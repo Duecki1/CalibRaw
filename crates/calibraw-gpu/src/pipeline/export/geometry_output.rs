@@ -45,10 +45,10 @@ pub(super) fn render_geometry_output<W: Write + Send>(
                 context.memory,
                 "linear raster",
             )?;
-            stream_tiled_linear_rows(context, request, region, |_source_y, row| {
+            stream_tiled_linear_bands(context, request, region, |band| {
                 linear
-                    .write_all(bytemuck::cast_slice(row))
-                    .context("write geometry linear source row")
+                    .write_all(bytemuck::cast_slice(band.pixels()))
+                    .context("write geometry linear source rows")
             })?;
             Some((region, linear.finish()?))
         }
@@ -86,66 +86,49 @@ pub(super) fn render_geometry_output<W: Write + Send>(
     report_export_step(context.events, ExportStep::Finalizing, 0, total_rows);
     // The GPU resamples a band while the rows before it are sharpened and encoded on their own
     // thread: on one thread a Pixel 7 Pro spent about 3 s on each, one after the other.
-    let (rows, received) = mpsc::sync_channel::<Vec<f32>>(ENCODE_QUEUE_ROWS);
-    let (resampled, encoded, encoder_stopped) = std::thread::scope(|scope| {
-        let encoder = std::thread::Builder::new()
-            .name("calibraw-export-encode".to_owned())
-            .spawn_scoped(scope, move || -> Result<Duration> {
-                // Rows are reported once per whole percent: encoding the finished file adds
-                // nothing to measure.
-                let mut encoding = Duration::ZERO;
-                let mut finished_rows = 0;
-                let mut reported_percent = 0;
-                for row in received {
-                    let started = Instant::now();
-                    output_sharpen.push_row(row, output_transform, row_format, output)?;
-                    encoding += started.elapsed();
-                    finished_rows = (finished_rows + 1).min(total_rows);
-                    let percent = finished_rows * 100 / total_rows.max(1);
-                    if percent > reported_percent {
-                        reported_percent = percent;
-                        report_export_step(
-                            context.events,
-                            ExportStep::Finalizing,
-                            finished_rows,
-                            total_rows,
-                        );
-                    }
-                }
+    let encoding = hand_off(
+        "encode",
+        ENCODE_QUEUE_ROWS,
+        |rows| {
+            resample_geometry(
+                context.device,
+                context.queue,
+                &footprint,
+                source,
+                GpuWait::Watched(&mut watch_gpu),
+                |row| {
+                    ensure_export_not_cancelled(context.cancellation)?;
+                    rows.send(row)
+                },
+            )
+        },
+        |rows| {
+            // Rows are reported once per whole percent: encoding the finished file adds
+            // nothing to measure.
+            let mut encoding = Duration::ZERO;
+            let mut finished_rows = 0;
+            let mut reported_percent = 0;
+            for row in rows {
                 let started = Instant::now();
-                output_sharpen.finish(output_transform, row_format, output)?;
-                Ok(encoding + started.elapsed())
-            })
-            .context("start the export's row encoder")?;
-        let mut encoder_stopped = false;
-        let resampled = resample_geometry(
-            context.device,
-            context.queue,
-            &footprint,
-            source,
-            GpuWait::Watched(&mut watch_gpu),
-            |row| {
-                ensure_export_not_cancelled(context.cancellation)?;
-                rows.send(row).map_err(|_| {
-                    encoder_stopped = true;
-                    anyhow::anyhow!("the export's row encoder stopped")
-                })
-            },
-        );
-        // Ends the encoder's rows; after a failed resample it encodes only those it was sent.
-        drop(rows);
-        let encoded = encoder
-            .join()
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("the export's row encoder panicked")));
-        anyhow::Ok((resampled, encoded, encoder_stopped))
-    })?;
-    let encoding = match (resampled, encoded) {
-        // The encoder stops only on its own failure, which the resampler then reports in its
-        // place.
-        (Err(_), Err(error)) if encoder_stopped => return Err(error),
-        (Err(error), _) => return Err(error),
-        (Ok(()), encoded) => encoded?,
-    };
+                output_sharpen.push_row(row, output_transform, row_format, output)?;
+                encoding += started.elapsed();
+                finished_rows = (finished_rows + 1).min(total_rows);
+                let percent = finished_rows * 100 / total_rows.max(1);
+                if percent > reported_percent {
+                    reported_percent = percent;
+                    report_export_step(
+                        context.events,
+                        ExportStep::Finalizing,
+                        finished_rows,
+                        total_rows,
+                    );
+                }
+            }
+            let started = Instant::now();
+            output_sharpen.finish(output_transform, row_format, output)?;
+            Ok(encoding + started.elapsed())
+        },
+    )?;
     calibraw_core::diagnostics::record(format!(
         "Export geometry, final sharpening and output encoding finished in {:.3}s ({:.3}s sharpening and encoding rows on their own thread): {}x{}",
         finalize_started.elapsed().as_secs_f64(),

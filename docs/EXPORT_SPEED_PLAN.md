@@ -6,6 +6,21 @@ A same-size JPEG export of a 33 MP RAW takes **21–24 s on a Pixel 7 Pro** whet
 
 This builds on the [Pixel 7 Pro report](PIXEL7PRO_EXPORT_PERFORMANCE.md), whose changes are in the code: scene writer thread, parallel readback copies, the geometry row encoder thread and mask rasterization one tile ahead. It also builds on the M11 report's remaining plan, which items 7–10 below absorb.
 
+## Status
+
+Items 1–4 and 16 are implemented. Every JPEG of the default, full, Glow-without-lens and Highlights/Shadows edits stayed byte-identical on the Pixel and the desktop, and render parity passes at normal and forced-short chunks.
+
+| Pixel 7 Pro, export worker time | Before | After |
+| --- | ---: | ---: |
+| Default edit, CLI, median of 3 | 21.4 s | **12.0 s** |
+| Highlights/Shadows only, CLI, 1 run | 15.2 s | 12.7 s |
+| Full edit, in-app, median of 3 | 19.1 s | 20.1 s (within run-to-run spread) |
+
+- **Full edit:** none of these items reach it. It takes the geometry path and reads the tone guide, and its Glow map keeps the default tiles (below). Only the JPEG change applies, and it is hidden by GPU time.
+- **Item 3 exception:** square covering cores are not applied to an edit with a Lens Blur or Glow map. Each map cell's sum is split across the tile cores that share the cell, so moving tile edges changed 871 pixels by one 8-bit level in a Glow edit. Such edits keep the default tiles unless that rounding is accepted.
+- **Item 16:** during an in-app export, the app presented about 23 frames a second on the 120 Hz display.
+- **Desktop:** the default edit went from 1.89 s to 1.30 s, the full edit from 3.16 s to 2.63 s.
+
 ## How it was measured
 
 - **Device:** Pixel 7 Pro (Mali-G710, Vulkan) over adb, running `calibraw-develop-export` built for arm64 at `611e45ae`.

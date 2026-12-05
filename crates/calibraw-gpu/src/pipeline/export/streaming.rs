@@ -33,14 +33,61 @@ pub(super) fn render_export_output<W: Write + Send>(
         width: request.raw.width,
         height: request.raw.height,
     };
-    stream_tiled_linear_rows(context, request, whole, |source_y, source| {
-        resizer.push_source_row(source_y, source, output_transform, output)
-    })?;
+    let mut encoding = Duration::ZERO;
+    let mut encode_band = |band: SourceBand| -> Result<()> {
+        let started = Instant::now();
+        for (source_y, source) in band.rows() {
+            ensure_export_not_cancelled(context.cancellation)?;
+            resizer.push_source_row(source_y, source, output_transform, output)?;
+        }
+        encoding += started.elapsed();
+        Ok(())
+    };
+    // The rows are resized, sharpened and encoded on their own thread while the GPU renders the
+    // next band, which takes the memory of a second band. Without it, they are encoded here.
+    let band_bytes = checked_rgb_len(whole.width, request.tile_spec.core_edge)? as u64 * 4;
+    match context.memory.reserve(band_bytes) {
+        Some(_second_band) => hand_off(
+            "encode",
+            0,
+            |bands| stream_tiled_linear_bands(context, request, whole, |band| bands.send(band)),
+            |bands| bands.into_iter().try_for_each(&mut encode_band),
+        )?,
+        None => {
+            calibraw_core::diagnostics::record(
+                "Export rows are encoded between bands: the memory of a second band is not available",
+            );
+            stream_tiled_linear_bands(context, request, whole, &mut encode_band)?;
+        }
+    }
+    calibraw_core::diagnostics::record(format!(
+        "Export rows resized, sharpened and encoded in {:.3}s",
+        encoding.as_secs_f64()
+    ));
     // The rows were resized and written as the tiles arrived; what remains is
     // the encoder's, which reports nothing to measure.
     report_export_step(context.events, ExportStep::Finalizing, 0, 0);
     resizer.finish(output_transform, output)?;
     Ok(())
+}
+
+/// Developed rows of a source region, top to bottom: display-linear RGB, `rect.width` pixels
+/// a row.
+pub(super) struct SourceBand {
+    rect: NativeRect,
+    pixels: Vec<f32>,
+}
+
+impl SourceBand {
+    /// Each row with its source row number.
+    pub(super) fn rows(&self) -> impl Iterator<Item = (u32, &[f32])> {
+        (self.rect.y..).zip(self.pixels.chunks_exact(self.rect.width as usize * 3))
+    }
+
+    /// The rows, one after another.
+    pub(super) fn pixels(&self) -> &[f32] {
+        &self.pixels
+    }
 }
 
 /// The core of `tile`, in source pixels.
@@ -53,18 +100,18 @@ fn core_rect(tile: ExportTile) -> NativeRect {
     }
 }
 
-/// Develops the photo of `request` and hands `row_sink` each row of `region` (source
-/// pixels), top to bottom, as display-linear RGB with its source row. The prepasses cover the
-/// whole photo, as its tone statistics and effect maps do; only the final tiles whose core
-/// meets `region` render, and only that part of them is read back.
-pub(super) fn stream_tiled_linear_rows<F>(
+/// Develops the photo of `request` and hands `band_sink` the rows of `region` (source
+/// pixels), top to bottom, one band of tiles at a time. The prepasses cover the whole photo,
+/// as its tone statistics and effect maps do; only the final tiles whose core meets `region`
+/// render, and only that part of them is read back.
+pub(super) fn stream_tiled_linear_bands<F>(
     context: ExportContext<'_>,
     request: ExportRequest<'_>,
     region: NativeRect,
-    mut row_sink: F,
+    mut band_sink: F,
 ) -> Result<()>
 where
-    F: FnMut(u32, &[f32]) -> Result<()>,
+    F: FnMut(SourceBand) -> Result<()>,
 {
     let ExportContext {
         device,
@@ -516,19 +563,11 @@ where
             );
         }
 
-        let row_values = checked_rgb_len(band_rect.width, 1)?;
-        for local_y in 0..band_rect.height {
-            ensure_export_not_cancelled(cancellation)?;
-            let start = usize::try_from(local_y)
-                .ok()
-                .and_then(|row| row.checked_mul(row_values))
-                .context("source export row offset overflow")?;
-            let end = start
-                .checked_add(row_values)
-                .context("source export row end overflow")?;
-            let source_y = band_rect.y + local_y;
-            clock.time("output rows", || row_sink(source_y, &band[start..end]))?;
-        }
+        let band = SourceBand {
+            rect: band_rect,
+            pixels: band,
+        };
+        clock.time("output rows", || band_sink(band))?;
     }
     clock.record();
     if let Some(timing) = gpu_timing {

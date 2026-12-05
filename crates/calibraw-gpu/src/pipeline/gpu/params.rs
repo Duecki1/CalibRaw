@@ -9,7 +9,9 @@ use super::*;
 use crate::pipeline::effect_lanes::{
     glow, light_rays, light_shafts, neon, options, pixelate, relight, styled_glow,
 };
-use crate::pipeline::{CaptureDeconvolution, EffectOption, EffectPass, Lane, SceneNeeds};
+use crate::pipeline::{
+    CaptureDeconvolution, EffectOption, EffectPass, Lane, SceneNeeds, ToneGuide,
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -1189,6 +1191,18 @@ impl GpuParams {
                         || slot.adjust_0[1..].iter().any(|&v| v != 0.0)
                         || slot.adjust_1[0] != 0.0)
             })
+    }
+
+    /// Whether a tiled export of these parameters runs the tone guide: its
+    /// tone prepass and final tiles do when [`Self::needs_export_tone_prepass`],
+    /// and a Lens Blur or Glow map prepass always does. The export's halo
+    /// reserves the guide's support only then.
+    pub(crate) fn export_tone_guide(&self) -> ToneGuide {
+        if self.needs_export_tone_prepass() || self.has_export_map_prepass() {
+            ToneGuide::Runs
+        } else {
+            ToneGuide::Skipped
+        }
     }
 
     /// Whether global or mask Dehaze applies (`dehaze_amount_at` in
