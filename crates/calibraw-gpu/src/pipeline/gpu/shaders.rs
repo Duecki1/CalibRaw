@@ -181,6 +181,8 @@ pub(super) const VIEW_TRANSFORM: ShaderSource = wgsl!("view_transform.wgsl");
 pub(super) const REMOVE_COMPOSITE: ShaderSource = wgsl!("remove_composite.wgsl");
 /// Export geometry, compiled outside the processing pipeline (geometry_resample.rs).
 pub(super) const GEOMETRY_RESAMPLE: ShaderSource = wgsl!("geometry_resample.wgsl");
+/// Export output finishing, compiled outside the processing pipeline (output_finish.rs).
+pub(super) const OUTPUT_FINISH: ShaderSource = wgsl!("output_finish.wgsl");
 pub(super) const PREVIEW_HISTOGRAM: ShaderSource = wgsl!("preview_histogram.wgsl");
 pub(super) const PREVIEW_CLIPPING: ShaderSource = wgsl!("preview_clipping.wgsl");
 /// The scene bake's accumulation, a pass of the processing pipeline, and its
@@ -384,6 +386,14 @@ pub(super) const GEOMETRY_RESAMPLE_ENTRY: EntryShader = entry(
     None,
 );
 
+/// Composed from `COMMON`, `COLOR` and `PROFILE` alone (output_finish.rs).
+pub(super) const OUTPUT_FINISH_ENTRY: EntryShader = entry(
+    "calibraw export output finishing shader",
+    OUTPUT_FINISH,
+    false,
+    None,
+);
+
 pub(super) const SCENE_BAKE_ACCUMULATE_ENTRY: EntryShader = entry(
     "calibraw scene bake accumulation",
     SCENE_BAKE_ACCUMULATE,
@@ -392,10 +402,11 @@ pub(super) const SCENE_BAKE_ACCUMULATE_ENTRY: EntryShader = entry(
 );
 
 /// Every entry shader, for validation and layout tests. The scene bake's own
-/// passes and export geometry compile outside the processing pipeline
-/// (scene/bake.rs, geometry_resample.rs) but are validated with the rest.
+/// passes, export geometry and output finishing compile outside the processing
+/// pipeline (scene/bake.rs, geometry_resample.rs, output_finish.rs) but are
+/// validated with the rest.
 #[cfg(test)]
-pub(super) const ALL_ENTRY_SHADERS: [EntryShader; 30] = [
+pub(super) const ALL_ENTRY_SHADERS: [EntryShader; 31] = [
     HIGHLIGHTS_ENTRY,
     BAYER_RCD_P1_ENTRY,
     BAYER_RCD_P2_ENTRY,
@@ -415,6 +426,7 @@ pub(super) const ALL_ENTRY_SHADERS: [EntryShader; 30] = [
     VIEW_TRANSFORM_ENTRY,
     REMOVE_COMPOSITE_ENTRY,
     GEOMETRY_RESAMPLE_ENTRY,
+    OUTPUT_FINISH_ENTRY,
     SCENE_BAKE_ACCUMULATE_ENTRY,
     entry("preview histogram", PREVIEW_HISTOGRAM, false, None),
     entry("preview clipping", PREVIEW_CLIPPING, false, None),

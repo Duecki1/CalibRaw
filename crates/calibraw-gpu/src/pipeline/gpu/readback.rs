@@ -635,6 +635,86 @@ pub(super) fn map_read_async(
     receiver
 }
 
+/// Two readback buffers used in turn, so the CPU reads one while the GPU fills the other.
+pub(super) struct ReadbackPair {
+    buffers: [wgpu::Buffer; 2],
+    next: usize,
+}
+
+/// A readback of a [`ReadbackPair`] on its way: the copy into it was submitted.
+pub(super) struct PendingRead {
+    buffer: usize,
+    submission: wgpu::SubmissionIndex,
+    receiver: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+}
+
+impl ReadbackPair {
+    /// Two readbacks of `bytes` each. Create inside the caller's error scopes, after reserving
+    /// twice `bytes`.
+    pub(super) fn new(device: &wgpu::Device, label: &str, bytes: u64) -> Self {
+        let buffer = || {
+            create_gpu_buffer(
+                device,
+                label,
+                bytes,
+                wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            )
+        };
+        Self {
+            buffers: [buffer(), buffer()],
+            next: 0,
+        }
+    }
+
+    /// The buffer the next readback copies into, which `encoder` copies to before
+    /// [`Self::start`] is given its submission.
+    pub(super) fn target(&self) -> &wgpu::Buffer {
+        &self.buffers[self.next]
+    }
+
+    /// Maps [`Self::target`] once `submission`, which holds the copies into it, completes, and
+    /// makes the other buffer the target. A buffer is read ([`Self::read`]) before it is the
+    /// target again.
+    pub(super) fn start(&mut self, submission: wgpu::SubmissionIndex) -> PendingRead {
+        let buffer = self.next;
+        self.next = (self.next + 1) % self.buffers.len();
+        PendingRead {
+            buffer,
+            submission,
+            receiver: map_read_async(&self.buffers[buffer]),
+        }
+    }
+
+    /// Waits for `pending` and hands `read` the mapped bytes. `operation` names the readback
+    /// in errors.
+    pub(super) fn read<R>(
+        &self,
+        device: &wgpu::Device,
+        pending: PendingRead,
+        operation: &str,
+        wait: GpuWait<'_>,
+        read: impl FnOnce(&[u8]) -> Result<R>,
+    ) -> Result<R> {
+        wait_for_mapping(
+            device,
+            pending.submission,
+            pending.receiver,
+            operation,
+            operation,
+            wait,
+        )?;
+        let buffer = &self.buffers[pending.buffer];
+        let result = {
+            let mapped = buffer
+                .get_mapped_range(..)
+                .map_err(|error| anyhow!("read {operation}: {error}"))?;
+            read(&mapped)
+        };
+        buffer.unmap();
+        result
+    }
+}
+
 pub(super) fn wait_for_mapping(
     device: &wgpu::Device,
     submission: wgpu::SubmissionIndex,

@@ -833,6 +833,52 @@ fn geometry_resample_matches_its_wgsl_declarations() {
     }
 }
 
+/// The export output finishing pass's parameters, flags and workgroup edge match its WGSL.
+#[test]
+fn output_finish_matches_its_wgsl_declarations() {
+    use super::output_finish::{
+        OutputFinishParams, FINISH_OVERLAY, FINISH_SIXTEEN_BIT, OUTPUT_FINISH_WORKGROUP_EDGE,
+    };
+    let rust = rust_layout!(OutputFinishParams {
+        size,
+        band,
+        rows,
+        region,
+        strength,
+        flags,
+        padding
+    });
+    let modules = production_modules();
+    let finishing: Vec<_> = modules
+        .iter()
+        .filter(|(name, _)| name.starts_with(shaders::OUTPUT_FINISH_ENTRY.label))
+        .collect();
+    assert!(!finishing.is_empty(), "export output finishing is composed");
+    for (context, module) in finishing {
+        assert!(
+            check_struct_layout(module, "OutputFinishParams", &rust, context),
+            "{context} declares OutputFinishParams"
+        );
+        assert_eq!(u32_constant(module, "FINISH_OVERLAY"), Some(FINISH_OVERLAY));
+        assert_eq!(
+            u32_constant(module, "FINISH_SIXTEEN_BIT"),
+            Some(FINISH_SIXTEEN_BIT)
+        );
+        for entry in &module.entry_points {
+            assert_eq!(
+                entry.workgroup_size,
+                [
+                    OUTPUT_FINISH_WORKGROUP_EDGE,
+                    OUTPUT_FINISH_WORKGROUP_EDGE,
+                    1
+                ],
+                "{context}: {}",
+                entry.name
+            );
+        }
+    }
+}
+
 /// Lens Blur's pass uniforms match `DefocusPass` in every module that declares it.
 #[test]
 fn defocus_pass_uniform_matches_its_wgsl_declaration() {

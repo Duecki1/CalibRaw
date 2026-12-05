@@ -25,6 +25,22 @@ pub(super) struct FinalSizeOutputSharpen {
     watermark: Option<PreparedWatermark>,
 }
 
+/// How strongly the final output is sharpened when `source` pixels (width, height) become
+/// `output` pixels: more after a reduction, less after an enlargement.
+pub(super) fn output_sharpen_strength(source: [u32; 2], output: [u32; 2]) -> f32 {
+    let [source_width, source_height] = source;
+    let [output_width, output_height] = output;
+    let scale_x = source_width as f32 / output_width.max(1) as f32;
+    let scale_y = source_height as f32 / output_height.max(1) as f32;
+    let downsample = scale_x.max(scale_y).max(1.0);
+    let upscale = (output_width as f32 / source_width.max(1) as f32)
+        .max(output_height as f32 / source_height.max(1) as f32)
+        .max(1.0);
+    let downsample_boost = (downsample.log2() / 3.0).clamp(0.0, 1.0);
+    let upscale_reduction = ((upscale - 1.0) / 2.0).clamp(0.0, 1.0);
+    (0.44 + 0.22 * downsample_boost) * (1.0 - 0.28 * upscale_reduction)
+}
+
 impl FinalSizeOutputSharpen {
     pub(super) fn new(
         source_width: u32,
@@ -32,18 +48,12 @@ impl FinalSizeOutputSharpen {
         output_width: u32,
         output_height: u32,
     ) -> Self {
-        let scale_x = source_width as f32 / output_width.max(1) as f32;
-        let scale_y = source_height as f32 / output_height.max(1) as f32;
-        let downsample = scale_x.max(scale_y).max(1.0);
-        let upscale = (output_width as f32 / source_width.max(1) as f32)
-            .max(output_height as f32 / source_height.max(1) as f32)
-            .max(1.0);
-        let downsample_boost = (downsample.log2() / 3.0).clamp(0.0, 1.0);
-        let upscale_reduction = ((upscale - 1.0) / 2.0).clamp(0.0, 1.0);
-        let strength = (0.44 + 0.22 * downsample_boost) * (1.0 - 0.28 * upscale_reduction);
         Self {
             width: output_width,
-            strength,
+            strength: output_sharpen_strength(
+                [source_width, source_height],
+                [output_width, output_height],
+            ),
             previous: None,
             current: None,
             pending: Vec::new(),
@@ -173,6 +183,9 @@ fn rec2020_luminance(pixel: &[f32]) -> f32 {
     (pixel[0] * 0.2627 + pixel[1] * 0.6780 + pixel[2] * 0.0593).max(1e-8)
 }
 
+/// Sharpens row `center` of display-linear RGB with the rows above and below it, which repeat
+/// it at the image's edges. `finish_rows` in output_finish.wgsl mirrors it for the rows of an
+/// sRGB export finished on the GPU.
 pub(super) fn output_sharpen_linear_row(
     top: &[f32],
     center: &[f32],

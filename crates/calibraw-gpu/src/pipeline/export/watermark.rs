@@ -327,22 +327,38 @@ impl PreparedWatermark {
     /// Blends the watermark over output row `y` on every slide, each clipped
     /// to its own slide.
     pub(super) fn blend_row(&self, y: u32, row: &mut [f32]) {
-        for slide_row in row.chunks_exact_mut(self.slide_row_values) {
-            self.blend_slide_row(y, slide_row);
+        self.visit_row(y, row.len() / 3, |x, color, alpha| {
+            let start = x * 3;
+            for channel in 0..3 {
+                row[start + channel] = color[channel] + row[start + channel] * (1.0 - alpha);
+            }
+        });
+    }
+
+    /// Hands `pixel` each pixel of output row `y` (`width` pixels, every slide) the watermark
+    /// covers: its column, its premultiplied linear Rec.2020 colour and its alpha. The pixel
+    /// under it is blended as `colour + pixel * (1 - alpha)`.
+    fn visit_row(&self, y: u32, width: usize, mut pixel: impl FnMut(usize, [f32; 3], f32)) {
+        let slide_width = self.slide_row_values / 3;
+        for slide in 0..width / slide_width {
+            let left = slide * slide_width;
+            self.visit_slide_row(y, slide_width, |x, color, alpha| {
+                pixel(left + x, color, alpha);
+            });
         }
     }
 
-    /// Blends the watermark over row `y` of one slide, linear Rec.2020 RGB,
-    /// with premultiplied "over" compositing in linear light. The opacity
-    /// scales the resampled premultiplied pixel, colour and alpha alike.
-    fn blend_slide_row(&self, y: u32, row: &mut [f32]) {
+    /// [`Self::visit_row`] over row `y` of one slide, `width` pixels: the watermark resampled
+    /// in premultiplied linear light. The opacity scales the resampled premultiplied pixel,
+    /// colour and alpha alike.
+    fn visit_slide_row(&self, y: u32, width: usize, mut pixel: impl FnMut(usize, [f32; 3], f32)) {
         let Some(weights) = usize::try_from(i64::from(y) - self.top)
             .ok()
             .and_then(|local_y| self.rows.get(local_y))
         else {
             return;
         };
-        let output_width = (row.len() / 3) as i64;
+        let output_width = width as i64;
         // Watermark columns that land inside the output.
         let first = (-self.left).clamp(0, self.columns.len() as i64) as usize;
         let last = (output_width - self.left).clamp(0, self.columns.len() as i64) as usize;
@@ -375,30 +391,39 @@ impl PreparedWatermark {
         }
 
         for (column, samples) in (first..).zip(visible) {
-            let mut pixel = [0.0f32; 4];
+            let mut sums = [0.0f32; 4];
             for sample in samples {
                 let value = vertical[sample.index as usize - source_first];
                 for channel in 0..4 {
-                    pixel[channel] += value[channel] * sample.weight;
+                    sums[channel] += value[channel] * sample.weight;
                 }
             }
             // Lanczos rings at hard edges; keep a valid premultiplied pixel.
             // The opacity is applied after the clamps, so scaling a valid
             // pixel keeps it valid.
-            let coverage = pixel[3].clamp(0.0, 1.0);
+            let coverage = sums[3].clamp(0.0, 1.0);
             let alpha = coverage * self.opacity;
             if alpha <= 0.0 {
                 continue;
             }
             let color = linear_srgb_to_rec2020([
-                pixel[0].clamp(0.0, coverage) * self.opacity,
-                pixel[1].clamp(0.0, coverage) * self.opacity,
-                pixel[2].clamp(0.0, coverage) * self.opacity,
+                sums[0].clamp(0.0, coverage) * self.opacity,
+                sums[1].clamp(0.0, coverage) * self.opacity,
+                sums[2].clamp(0.0, coverage) * self.opacity,
             ]);
-            let start = (self.left + column as i64) as usize * 3;
-            for channel in 0..3 {
-                row[start + channel] = color[channel] + row[start + channel] * (1.0 - alpha);
-            }
+            pixel((self.left + column as i64) as usize, color, alpha);
         }
+    }
+}
+
+/// What [`PreparedWatermark::blend_row`] blends, for the GPU to blend the same way.
+impl FinishOverlay for PreparedWatermark {
+    fn overlay_row(&self, y: u32, overlay: &mut [[f32; 4]]) -> bool {
+        let mut covered = false;
+        self.visit_row(y, overlay.len(), |x, color, alpha| {
+            overlay[x] = [color[0], color[1], color[2], alpha];
+            covered = true;
+        });
+        covered
     }
 }

@@ -634,11 +634,18 @@ finalization and JPEG compression separately.
 
 Lens, perspective, rotation and crop resampling runs on the GPU
 (`pipeline/gpu/geometry_resample.rs`), which uploads only the source rows each
-band of output reads. Final sharpening and color conversion use ordered batches
-of 32 rows across CPU cores, and each pixel retains the serial calculation
-order. They run on their own thread while the GPU renders the next band of
-tiles, or resamples the next band of output; without geometry this holds a
-second band of tiles when the memory allowance has room for it. A single JPEG
+band of output reads. An 8- or 16-bit sRGB export with geometry is also
+sharpened, watermarked and encoded there (`pipeline/gpu/output_finish.rs`,
+`output_finish.wgsl`), which mirrors `output_sharpen_linear_row` and reads back
+packed RGBA. GPU `exp`, `log2` and `pow` differ from the CPU's by a few ULP, so a
+sample can differ from the CPU path by one 8-bit level, or a few 16-bit levels.
+A finishing pipeline that cannot be created falls back to the CPU and records
+why. Other output spaces, float masters and exports without geometry finish on
+the CPU: ordered batches of 32 rows across CPU cores, each pixel retaining the
+serial calculation order. Rows are finished on their own thread while the GPU
+renders the next band of tiles, or resamples the next band of output; without
+geometry this holds a second band of tiles when the memory allowance has room
+for it. A single JPEG
 is compressed on another thread as its rows arrive. The linear raster the
 resampler reads and the raster a JPEG XL or carousel slide encoder compresses
 stay in memory up to an eighth of the device's RAM and are staged beside the

@@ -32,6 +32,7 @@ mod effect_programs;
 mod geometry_resample;
 mod histogram;
 mod mask_layers;
+mod output_finish;
 mod output_parts;
 mod preview_budget;
 mod program_compile;
@@ -65,8 +66,11 @@ use effect_inputs::{
     SCENE_EMISSION_PASSES,
 };
 use effect_programs::{EffectModules, EffectPrograms, EffectSet, Readiness};
-pub(crate) use geometry_resample::{resample_geometry, GeometryFootprint, GeometrySource};
+pub(crate) use geometry_resample::{
+    resample_geometry, GeometryFootprint, GeometrySource, LinearRows, ResampledBands,
+};
 pub use histogram::{PreviewHistogram, PreviewHistogramGpu};
+pub(crate) use output_finish::{FinishOverlay, FinishedSamples, OutputFinish, OutputFinishSpec};
 use output_parts::{
     BuildRevision, OutputInputs, OutputPart, OutputResume, OutputStart, OutputTextures,
     SharedMapBuilds,

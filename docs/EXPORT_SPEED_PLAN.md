@@ -8,7 +8,7 @@ This builds on the [Pixel 7 Pro report](PIXEL7PRO_EXPORT_PERFORMANCE.md), whose 
 
 ## Status
 
-Items 1–4 and 16 are implemented. Every JPEG of the default, full, Glow-without-lens and Highlights/Shadows edits stayed byte-identical on the Pixel and the desktop, and render parity passes at normal and forced-short chunks.
+Items 1–4, 13 (in part) and 16 are implemented. Every JPEG of the default, full, Glow-without-lens and Highlights/Shadows edits stayed byte-identical on the Pixel and the desktop, and render parity passes at normal and forced-short chunks.
 
 | Pixel 7 Pro, export worker time | Before | After |
 | --- | ---: | ---: |
@@ -20,6 +20,18 @@ Items 1–4 and 16 are implemented. Every JPEG of the default, full, Glow-withou
 - **Item 3 exception:** square covering cores are not applied to an edit with a Lens Blur or Glow map. Each map cell's sum is split across the tile cores that share the cell, so moving tile edges changed 871 pixels by one 8-bit level in a Glow edit. Such edits keep the default tiles unless that rounding is accepted.
 - **Item 16:** during an in-app export, the app presented about 23 frames a second on the 120 Hz display.
 - **Desktop:** the default edit went from 1.89 s to 1.30 s, the full edit from 3.16 s to 2.63 s.
+
+Item 13 is implemented for 8- and 16-bit sRGB exports with geometry. Other output spaces, float masters and exports without geometry still finish on the CPU: without geometry the encode thread already overlaps the GPU, and moving it would add a GPU round trip to every band. Render parity passes without a re-bless: 126 of 128 renders are identical, and two differ by one 16-bit level. A scratch export matrix with crop and rotation gave identical float and Display P3 files, three 8-bit samples off by one, and about 0.2% of 16-bit samples off by at most 8/65535.
+
+| Full edit, CLI, interleaved | Before | After |
+| --- | ---: | ---: |
+| Pixel 7 Pro, geometry tail, 3 runs | 3.30–3.33 s | 2.41–3.02 s |
+| Pixel 7 Pro, export worker, 3 runs | 21.1–25.1 s | 21.8–25.4 s (develop-stage noise) |
+| Desktop, JPEG | 2.48 s | 2.22 s |
+| Desktop, 8-bit TIFF | 2.38 s | 1.78 s |
+
+- **Pixel tail:** it is now held by JPEG compression (1.4–1.8 s beside the rows, against 0.8 s before), which runs slower while the CPU idles more. Reading the mapped rows on one thread took a third of the time rayon took.
+- **Low-end GPUs:** the finishing dispatches keep `driver_workgroup_limit` and are awaited one at a time. Only the band's last one shares a submission with its readback copies. This was not run on the Samsung, Xiaomi or Redmi devices whose crashes those limits fixed.
 
 ## How it was measured
 
@@ -208,7 +220,7 @@ Not now: both items raise memory use, which risks out-of-memory crashes. Revisit
 
 ### Changes output numerics: needs a decision and a re-bless
 
-13. **Final sharpening and colour encoding on the GPU.**
+13. **Final sharpening and colour encoding on the GPU.** Implemented for sRGB with geometry (Status).
     - **What it removes:**
       - the 3.1–3.4 s geometry tail on the Pixel, about 20% of the optimized full export;
       - about 25 CPU-seconds per export;

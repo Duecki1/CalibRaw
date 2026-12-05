@@ -24,7 +24,8 @@ pub use export::{
 };
 pub(crate) use gpu::{
     gpu_working_set_is_limited, resample_geometry, scale_with_mobile_export_tile, ExportTileShape,
-    GeometryFootprint, GeometrySource, PendingSceneReadback, SceneRows, SLOW_GPU_WAIT,
+    FinishOverlay, FinishedSamples, GeometryFootprint, GeometrySource, LinearRows, OutputFinish,
+    OutputFinishSpec, PendingSceneReadback, ResampledBands, SceneRows, SLOW_GPU_WAIT,
 };
 pub use gpu::{
     preview_mask_layer_capacity, GpuOutputSnapshot, GpuParams, GpuProgramPrewarm, GpuWait,

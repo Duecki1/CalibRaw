@@ -106,6 +106,52 @@ pub(super) fn driver_workgroup_limit(adapter: &wgpu::AdapterInfo) -> Option<u64>
     limited.then_some(PROBE_WORKGROUPS)
 }
 
+/// Workgroups in one dispatch of a pass that submits outside `WorkEncoder` and bounds its own
+/// rectangles (export geometry and output finishing): [`driver_workgroup_limit`] where it
+/// applies, one megapixel of 8x8 workgroups otherwise.
+pub(super) fn separate_dispatch_workgroups(adapter: &wgpu::AdapterInfo) -> u32 {
+    driver_workgroup_limit(adapter).map_or(16_384, |limit| limit as u32)
+}
+
+/// Submits `encoder`, one bounded dispatch of a pass outside `WorkEncoder`, records it as
+/// `description` for device-loss diagnostics and waits for it, so the next dispatch may reuse
+/// its parameters and the GPU never holds more than one. `operation` names it in errors.
+pub(super) fn submit_and_wait(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    encoder: wgpu::CommandEncoder,
+    operation: &str,
+    description: String,
+    wait: GpuWait<'_>,
+) -> anyhow::Result<()> {
+    use super::wait::GpuWaitError;
+    let submission = submit_tracked(queue, encoder, description);
+    wait_for_submission(device, &submission, operation, wait).map_err(|error| match error {
+        GpuWaitError::Poll(error) => anyhow::anyhow!("GPU poll failed during {operation}: {error}"),
+        GpuWaitError::Stopped { waited } => {
+            anyhow::anyhow!("{operation} stopped after {} s", waited.as_secs())
+        }
+        GpuWaitError::LimitReached { waited } => {
+            anyhow::anyhow!("{operation} did not finish within {} s", waited.as_secs())
+        }
+    })
+}
+
+/// Submits `encoder`, one bounded dispatch of a pass outside `WorkEncoder`, and records it as
+/// `description` for device-loss diagnostics until the GPU reports it done. The caller waits
+/// for the returned submission before it submits another dispatch of the pass.
+pub(super) fn submit_tracked(
+    queue: &wgpu::Queue,
+    encoder: wgpu::CommandEncoder,
+    description: String,
+) -> wgpu::SubmissionIndex {
+    let submitted = Instant::now();
+    let tracked = InFlight::begin(description, submitted);
+    let submission = queue.submit(Some(encoder.finish()));
+    queue.on_submitted_work_done(move || tracked.finish(submitted.elapsed()));
+    submission
+}
+
 impl PassWork {
     /// The work of entry point `entry`, banded when its shader says so
     /// ([`super::shaders::entry_reads_dispatch_band`]).

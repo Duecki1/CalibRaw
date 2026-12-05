@@ -21,6 +21,39 @@ impl ExportRowFormat {
             Self::RgbF32Le => 12,
         }
     }
+
+    /// The samples `OutputFinish` packs rows of this format into; `None` for a float master,
+    /// whose rows are neither sharpened nor encoded.
+    pub(super) const fn finished_samples(self) -> Option<FinishedSamples> {
+        match self {
+            Self::Rgb8 | Self::Rgba8 => Some(FinishedSamples::Eight),
+            Self::Rgb16Le | Self::Rgba16Be => Some(FinishedSamples::Sixteen),
+            Self::RgbF32Le => None,
+        }
+    }
+
+    /// A row of this format from `packed`, a row `OutputFinish` finished into
+    /// [`Self::finished_samples`]: opaque RGBA, 8-bit or little-endian 16-bit.
+    pub(super) fn unpack_finished(self, mut packed: Vec<u8>) -> Vec<u8> {
+        match self {
+            Self::Rgba8 => packed,
+            Self::Rgb8 => packed
+                .chunks_exact(4)
+                .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+                .collect(),
+            Self::Rgb16Le => packed
+                .chunks_exact(8)
+                .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], pixel[3], pixel[4], pixel[5]])
+                .collect(),
+            Self::Rgba16Be => {
+                packed
+                    .chunks_exact_mut(2)
+                    .for_each(|sample| sample.swap(0, 1));
+                packed
+            }
+            Self::RgbF32Le => unreachable!("float rows are not finished on the GPU"),
+        }
+    }
 }
 
 /// Writes encoded output rows to one writer per slide, cutting each row into equal slides from

@@ -8,8 +8,8 @@
 
 use super::*;
 
-/// Rows resampled ahead of the encoder: two of the resampler's bands, about 7 MB for a
-/// 4,688 px wide output.
+/// Rows resampled ahead of the encoder: two of the resampler's bands, about 7 MB of linear rows
+/// or 2.4 MB of finished 8-bit rows for a 4,688 px wide output.
 const ENCODE_QUEUE_ROWS: usize = 128;
 
 pub(super) fn render_geometry_output<W: Write + Send>(
@@ -71,31 +71,128 @@ pub(super) fn render_geometry_output<W: Write + Send>(
     let (geometry_width, geometry_height) = request
         .geometry
         .crop_pixel_dimensions(source_width, source_height);
-    let mut output_sharpen = FinalSizeOutputSharpen::new(
-        geometry_width,
-        geometry_height,
-        window.raster_width,
-        window.raster_height,
-    )
-    .with_row_width(window.width)
-    .with_passthrough(row_format == ExportRowFormat::RgbF32Le)
-    .with_watermark(PreparedWatermark::for_request(&request)?);
-    let output_transform = request.color.transform.as_ref();
+    let sharpen_strength = output_sharpen_strength(
+        [geometry_width, geometry_height],
+        [window.raster_width, window.raster_height],
+    );
+    let watermark = PreparedWatermark::for_request(&request)?;
     let finalize_started = Instant::now();
-    let total_rows = window.height as usize;
-    report_export_step(context.events, ExportStep::Finalizing, 0, total_rows);
-    // The GPU resamples a band while the rows before it are sharpened and encoded on their own
-    // thread: on one thread a Pixel 7 Pro spent about 3 s on each, one after the other.
-    let encoding = hand_off(
+    report_export_step(
+        context.events,
+        ExportStep::Finalizing,
+        0,
+        window.height as usize,
+    );
+    let wait = GpuWait::Watched(&mut watch_gpu);
+    let gpu_finish = gpu_output_finish(
+        context.device,
+        &request,
+        &footprint,
+        row_format,
+        sharpen_strength,
+        watermark.as_ref(),
+    );
+    let (encoding, finishing) = match gpu_finish {
+        Some(mut finish) => {
+            let writing =
+                resample_and_encode(context, &footprint, source, &mut finish, wait, |row| {
+                    output
+                        .write_all(&row_format.unpack_finished(row))
+                        .context("write output row")
+                })?;
+            (writing, "finished on the GPU, written")
+        }
+        None => {
+            let mut output_sharpen = FinalSizeOutputSharpen::new(
+                geometry_width,
+                geometry_height,
+                window.raster_width,
+                window.raster_height,
+            )
+            .with_row_width(window.width)
+            .with_passthrough(row_format == ExportRowFormat::RgbF32Le)
+            .with_watermark(watermark);
+            let output_transform = request.color.transform.as_ref();
+            let mut rows = LinearRows::new(context.device, &footprint)?;
+            let encoding =
+                resample_and_encode(context, &footprint, source, &mut rows, wait, |row| {
+                    output_sharpen.push_row(row, output_transform, row_format, output)
+                })?;
+            let started = Instant::now();
+            output_sharpen.finish(output_transform, row_format, output)?;
+            (encoding + started.elapsed(), "sharpened and encoded")
+        }
+    };
+    calibraw_core::diagnostics::record(format!(
+        "Export geometry and output finishing finished in {:.3}s ({:.3}s with rows {finishing} on their own thread): {}x{}",
+        finalize_started.elapsed().as_secs_f64(),
+        encoding.as_secs_f64(),
+        window.width,
+        window.height,
+    ));
+    Ok(())
+}
+
+/// The finishing of the rows of `request`'s window on the GPU: an sRGB 8- or 16-bit export's.
+/// `None`, with the reason recorded, when the CPU finishes them: other output spaces have no
+/// GPU encoding, a float master is neither sharpened nor encoded, and a device without room
+/// for the pass still exports.
+fn gpu_output_finish<'a>(
+    device: &wgpu::Device,
+    request: &ExportRequest<'_>,
+    footprint: &GeometryFootprint<'_>,
+    row_format: ExportRowFormat,
+    sharpen_strength: f32,
+    watermark: Option<&'a PreparedWatermark>,
+) -> Option<OutputFinish<'a>> {
+    let samples = row_format.finished_samples()?;
+    if !request.color.is_srgb() {
+        calibraw_core::diagnostics::record(
+            "Export rows are finished on the CPU: the GPU encodes sRGB only",
+        );
+        return None;
+    }
+    let spec = OutputFinishSpec {
+        height: request.window.height,
+        sharpen_strength,
+        samples,
+        watermark: watermark.map(|watermark| watermark as &dyn FinishOverlay),
+    };
+    OutputFinish::new(device, footprint, spec)
+        .inspect_err(|error| {
+            calibraw_core::diagnostics::record(format!(
+                "Export rows are finished on the CPU: the GPU pass could not be set up: {error:#}"
+            ));
+        })
+        .ok()
+}
+
+/// Resamples the window of `footprint` from `source` into `bands` and hands each row to
+/// `encode` on a thread of its own, while the GPU resamples the next band: on one thread a
+/// Pixel 7 Pro spent about 3 s on each, one after the other. Returns the time `encode` took.
+fn resample_and_encode<B: ResampledBands>(
+    context: ExportContext<'_>,
+    footprint: &GeometryFootprint<'_>,
+    source: GeometrySource<'_>,
+    bands: &mut B,
+    wait: GpuWait<'_>,
+    mut encode: impl FnMut(B::Row) -> Result<()> + Send,
+) -> Result<Duration>
+where
+    B::Row: Send,
+{
+    let total_rows = footprint.window_height() as usize;
+    hand_off(
         "encode",
         ENCODE_QUEUE_ROWS,
         |rows| {
             resample_geometry(
                 context.device,
                 context.queue,
-                &footprint,
+                footprint,
                 source,
-                GpuWait::Watched(&mut watch_gpu),
+                bands,
+                wait,
                 |row| {
                     ensure_export_not_cancelled(context.cancellation)?;
                     rows.send(row)
@@ -110,7 +207,7 @@ pub(super) fn render_geometry_output<W: Write + Send>(
             let mut reported_percent = 0;
             for row in rows {
                 let started = Instant::now();
-                output_sharpen.push_row(row, output_transform, row_format, output)?;
+                encode(row)?;
                 encoding += started.elapsed();
                 finished_rows = (finished_rows + 1).min(total_rows);
                 let percent = finished_rows * 100 / total_rows.max(1);
@@ -124,17 +221,7 @@ pub(super) fn render_geometry_output<W: Write + Send>(
                     );
                 }
             }
-            let started = Instant::now();
-            output_sharpen.finish(output_transform, row_format, output)?;
-            Ok(encoding + started.elapsed())
+            Ok(encoding)
         },
-    )?;
-    calibraw_core::diagnostics::record(format!(
-        "Export geometry, final sharpening and output encoding finished in {:.3}s ({:.3}s sharpening and encoding rows on their own thread): {}x{}",
-        finalize_started.elapsed().as_secs_f64(),
-        encoding.as_secs_f64(),
-        window.width,
-        window.height,
-    ));
-    Ok(())
+    )
 }

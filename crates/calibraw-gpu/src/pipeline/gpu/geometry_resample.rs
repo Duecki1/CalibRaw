@@ -10,7 +10,9 @@
 //! rectangle fits [`CHUNK_BYTES`], and a tile whose rectangle alone is larger (a strong
 //! reduction) is uploaded in runs of rows. Taps are added in source-row order however a
 //! rectangle is split, so the split never changes a pixel. Each dispatch is bounded and
-//! awaited; two readbacks keep a pending mapping separate from the next band's output.
+//! awaited. Each band is left in the buffer of a [`ResampledBands`], which reads it back as
+//! display-linear rows ([`LinearRows`]) or finishes it on the GPU first
+//! (`super::output_finish::OutputFinish`), and is read while the next band renders.
 //!
 //! The source stays in CPU memory and the GPU holds a bounded part of it. Neither step holds
 //! the other's buffers: the footprints are read back before the photo is developed.
@@ -112,6 +114,17 @@ impl<'a> GeometryFootprint<'a> {
             height: rect.max[1] - rect.min[1] + 1,
         })
     }
+
+    /// The window's height: the rows [`resample_geometry`] hands on.
+    pub(crate) fn window_height(&self) -> u32 {
+        self.window[3]
+    }
+
+    /// The window's width and the most rows a band of [`resample_geometry`] has.
+    pub(crate) fn band_size(&self) -> [u32; 2] {
+        let [_, _, width, height] = self.window;
+        [width, CELL_EDGE.min(height)]
+    }
 }
 
 /// Display-linear interleaved RGB rows of a region of the source.
@@ -147,29 +160,157 @@ impl GeometrySource<'_> {
     }
 }
 
-/// Resamples the window `footprint` describes from `source` on the GPU and hands `row` each
-/// row of the window, top to bottom, as interleaved display-linear RGB. Readbacks wait as
-/// `wait` allows.
-pub(crate) fn resample_geometry(
+/// Resamples the window `footprint` describes from `source` on the GPU into `bands`, which
+/// hands `row` each row of the window, top to bottom. Readbacks wait as `wait` allows.
+pub(crate) fn resample_geometry<B: ResampledBands>(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     footprint: &GeometryFootprint<'_>,
     source: GeometrySource<'_>,
+    bands: &mut B,
     mut wait: GpuWait<'_>,
-    mut row: impl FnMut(Vec<f32>) -> Result<()>,
+    mut row: impl FnMut(B::Row) -> Result<()>,
 ) -> Result<()> {
-    let resampler = Resampler::new(device, footprint, source)?;
-    let mut pending: Option<PendingBand> = None;
+    let resampler = Resampler::new(device, footprint, source, bands.band_buffer())?;
+    let mut pending: Option<B::Pending> = None;
     for band in 0..footprint.cells.rows {
-        let submitted = resampler.render_band(device, queue, band, wait.reborrow())?;
+        let [first_row, rows] = resampler.render_band(device, queue, band, wait.reborrow())?;
+        let submitted = bands.submit(device, queue, first_row, rows, wait.reborrow())?;
         if let Some(previous) = pending.replace(submitted) {
-            resampler.finish_band(device, previous, wait.reborrow(), &mut row)?;
+            bands.receive(device, previous, wait.reborrow(), &mut row)?;
         }
     }
     if let Some(last) = pending {
-        resampler.finish_band(device, last, wait, &mut row)?;
+        bands.receive(device, last, wait, &mut row)?;
     }
     Ok(())
+}
+
+/// Where [`resample_geometry`] leaves each band of the window, and what reads it.
+pub(crate) trait ResampledBands {
+    /// What each row of the window is handed on as.
+    type Row;
+    /// A band on its way to the CPU.
+    type Pending;
+
+    /// The buffer each band is resampled into: interleaved display-linear RGB, the window's
+    /// width by [`GeometryFootprint::band_size`] rows, bindable as storage.
+    fn band_buffer(&self) -> &wgpu::Buffer;
+
+    /// Submits the work that reads the band of `rows` window rows from `first_row`, now in
+    /// [`Self::band_buffer`]. Bands arrive in order; the next one may overwrite the buffer.
+    fn submit(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        first_row: u32,
+        rows: u32,
+        wait: GpuWait<'_>,
+    ) -> Result<Self::Pending>;
+
+    /// Waits for `pending` and hands its rows to `row`, top to bottom.
+    fn receive(
+        &mut self,
+        device: &wgpu::Device,
+        pending: Self::Pending,
+        wait: GpuWait<'_>,
+        row: &mut dyn FnMut(Self::Row) -> Result<()>,
+    ) -> Result<()>;
+}
+
+/// Bands read back as they were resampled: rows of interleaved display-linear RGB.
+pub(crate) struct LinearRows {
+    band: wgpu::Buffer,
+    readbacks: ReadbackPair,
+    /// Values in one window row.
+    row_values: usize,
+    _budget: GpuBudgetReservation,
+}
+
+impl LinearRows {
+    pub(crate) fn new(device: &wgpu::Device, footprint: &GeometryFootprint<'_>) -> Result<Self> {
+        let [width, rows] = footprint.band_size();
+        let band_bytes = u64::from(width) * u64::from(rows) * RGB_BYTES;
+        let budget =
+            GpuBudgetReservation::acquire_bytes(device, "export geometry rows", band_bytes * 3)?;
+        let scopes = GpuErrorScopes::push(device);
+        let band = create_gpu_buffer(
+            device,
+            "calibraw export geometry band",
+            band_bytes,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        );
+        let readbacks =
+            ReadbackPair::new(device, "calibraw export geometry band readback", band_bytes);
+        scopes.finish("create the export geometry rows")?;
+        Ok(Self {
+            band,
+            readbacks,
+            row_values: width as usize * 3,
+            _budget: budget,
+        })
+    }
+}
+
+/// A band of [`LinearRows`] on its way to the CPU.
+pub(crate) struct PendingRows {
+    read: PendingRead,
+    rows: u32,
+}
+
+impl ResampledBands for LinearRows {
+    type Row = Vec<f32>;
+    type Pending = PendingRows;
+
+    fn band_buffer(&self) -> &wgpu::Buffer {
+        &self.band
+    }
+
+    fn submit(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        _first_row: u32,
+        rows: u32,
+        _wait: GpuWait<'_>,
+    ) -> Result<Self::Pending> {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("calibraw export geometry band readback"),
+        });
+        let bytes = self.row_values as u64 * u64::from(rows) * 4;
+        encoder.copy_buffer_to_buffer(&self.band, 0, self.readbacks.target(), 0, bytes);
+        let submission = queue.submit(Some(encoder.finish()));
+        Ok(PendingRows {
+            read: self.readbacks.start(submission),
+            rows,
+        })
+    }
+
+    fn receive(
+        &mut self,
+        device: &wgpu::Device,
+        pending: PendingRows,
+        wait: GpuWait<'_>,
+        row: &mut dyn FnMut(Vec<f32>) -> Result<()>,
+    ) -> Result<()> {
+        let row_values = self.row_values;
+        let rows = self.readbacks.read(
+            device,
+            pending.read,
+            "export geometry band",
+            wait,
+            |bytes| {
+                let values: &[f32] = bytemuck::try_cast_slice(bytes)
+                    .map_err(|error| anyhow!("read export geometry band: {error}"))?;
+                // Read on every core: the mapped memory may be uncached (`SceneRows`).
+                Ok(values[..row_values * pending.rows as usize]
+                    .par_chunks_exact(row_values)
+                    .map(<[f32]>::to_vec)
+                    .collect::<Vec<_>>())
+            },
+        )?;
+        rows.into_iter().try_for_each(row)
+    }
 }
 
 /// An inclusive rectangle of source pixels.
@@ -245,14 +386,6 @@ fn band_tiles(cells: &[Option<SourceRect>], window_width: u32) -> Vec<Tile> {
         close(group);
     }
     tiles
-}
-
-/// A band whose rows are on their way to a readback buffer.
-struct PendingBand {
-    readback: usize,
-    rows: u32,
-    submission: wgpu::SubmissionIndex,
-    receiver: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
 }
 
 /// The lens grid of `map`, its size and the map's: one element without a lens map, as the
@@ -338,10 +471,9 @@ impl Passes {
             params,
             lens,
             module,
-            // One megapixel at most on other adapters. The affected Samsung needs
-            // the same smaller bound as RAW processing, including in this separate path.
-            workgroup_limit: work::driver_workgroup_limit(&device.adapter_info())
-                .map_or(16_384, |limit| limit as u32),
+            // The affected Samsung needs the same smaller bound as RAW processing, including
+            // in this separate path.
+            workgroup_limit: work::separate_dispatch_workgroups(&device.adapter_info()),
         }
     }
 
@@ -422,25 +554,17 @@ impl Passes {
                 1,
             ],
         );
-        let submitted = std::time::Instant::now();
-        let tracked = work::InFlight::begin(
+        work::submit_and_wait(
+            device,
+            queue,
+            encoder,
+            operation,
             format!(
                 "{operation} region={:?} band={:?} chunk={:?}",
                 params.region, params.band, params.chunk
             ),
-            submitted,
-        );
-        let submission = queue.submit(Some(encoder.finish()));
-        queue.on_submitted_work_done(move || tracked.finish(submitted.elapsed()));
-        wait_for_submission(device, &submission, operation, wait).map_err(|error| match error {
-            GpuWaitError::Poll(error) => anyhow!("GPU poll failed during {operation}: {error}"),
-            GpuWaitError::Stopped { waited } => {
-                anyhow!("{operation} stopped after {} s", waited.as_secs())
-            }
-            GpuWaitError::LimitReached { waited } => {
-                anyhow!("{operation} did not finish within {} s", waited.as_secs())
-            }
-        })
+            wait,
+        )
     }
 
     /// Largest workgroup-aligned column count for a dispatch with `rows` rows.
@@ -604,9 +728,6 @@ struct Resampler<'a> {
     chunk: wgpu::Buffer,
     chunk_bytes: u64,
     accumulator: wgpu::Buffer,
-    output: wgpu::Buffer,
-    /// Two, so one band can be read while the next renders.
-    readbacks: [wgpu::Buffer; 2],
     bind_group: wgpu::BindGroup,
     accumulate: wgpu::ComputePipeline,
     resolve: wgpu::ComputePipeline,
@@ -614,10 +735,13 @@ struct Resampler<'a> {
 }
 
 impl<'a> Resampler<'a> {
+    /// The resampler of `footprint`'s window, which writes each band into `band`
+    /// ([`ResampledBands::band_buffer`]).
     fn new(
         device: &wgpu::Device,
         footprint: &'a GeometryFootprint<'a>,
         source: GeometrySource<'a>,
+        band: &wgpu::Buffer,
     ) -> Result<Self> {
         anyhow::ensure!(
             source.pixels.len() as u64 * 4 == source.bytes(),
@@ -632,16 +756,18 @@ impl<'a> Resampler<'a> {
                 .all(|&cell| source.covers(cell)),
             "export geometry source does not cover what the window reads"
         );
-        let [_, _, width, height] = footprint.window;
-        let band_pixels = u64::from(width) * u64::from(CELL_EDGE.min(height));
+        let [width, rows] = footprint.band_size();
+        let band_pixels = u64::from(width) * u64::from(rows);
+        anyhow::ensure!(
+            band.size() >= band_pixels * RGB_BYTES,
+            "export geometry band buffer is smaller than a band"
+        );
         // A window that reads nothing uploads nothing, but binds a chunk.
         let chunk_bytes = CHUNK_BYTES.min(source.bytes()).max(RGB_BYTES);
         let budget = GpuBudgetReservation::acquire_bytes(
             device,
             "export geometry resampler",
-            chunk_bytes
-                + band_pixels * (ACCUMULATOR_BYTES + RGB_BYTES * 3)
-                + Passes::lens_bytes(&footprint.map),
+            chunk_bytes + band_pixels * ACCUMULATOR_BYTES + Passes::lens_bytes(&footprint.map),
         )?;
 
         let scopes = GpuErrorScopes::push(device);
@@ -656,37 +782,18 @@ impl<'a> Resampler<'a> {
                     | wgpu::BufferUsages::COPY_SRC,
             )
         };
-        let readback = |label, size| {
-            create_gpu_buffer(
-                device,
-                label,
-                size,
-                wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            )
-        };
         let chunk = storage("calibraw export geometry source chunk", chunk_bytes);
         let accumulator = storage(
             "calibraw export geometry accumulator",
             band_pixels * ACCUMULATOR_BYTES,
         );
-        let output = storage("calibraw export geometry band", band_pixels * RGB_BYTES);
-        let readbacks = [
-            readback(
-                "calibraw export geometry band readback",
-                band_pixels * RGB_BYTES,
-            ),
-            readback(
-                "calibraw export geometry band readback",
-                band_pixels * RGB_BYTES,
-            ),
-        ];
         let (bind_group, [accumulate, resolve]) = passes.programs(
             device,
             "calibraw export geometry",
             &[
                 (storage_buffer_entry(2, true), &chunk),
                 (storage_buffer_entry(4, false), &accumulator),
-                (storage_buffer_entry(5, false), &output),
+                (storage_buffer_entry(5, false), band),
             ],
             ["geometry_accumulate", "geometry_resolve"],
         );
@@ -698,8 +805,6 @@ impl<'a> Resampler<'a> {
             chunk,
             chunk_bytes,
             accumulator,
-            output,
-            readbacks,
             bind_group,
             accumulate,
             resolve,
@@ -727,26 +832,27 @@ impl<'a> Resampler<'a> {
         )
     }
 
-    /// Accumulates and resolves band `band` and starts reading it back.
+    /// Accumulates and resolves band `band` into the band buffer. Returns its first window row
+    /// and row count.
     fn render_band(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         band: u32,
         mut wait: GpuWait<'_>,
-    ) -> Result<PendingBand> {
+    ) -> Result<[u32; 2]> {
         let base = self.passes.base;
         let cells = &self.footprint.cells;
         let [_, _, width, height] = self.footprint.window;
         let first_row = band * CELL_EDGE;
         let rows = CELL_EDGE.min(height - first_row);
         let band_rows = [first_row, rows];
-        let band_bytes = u64::from(width) * u64::from(rows);
+        let band_pixels = u64::from(width) * u64::from(rows);
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("calibraw export geometry band clear"),
         });
-        encoder.clear_buffer(&self.accumulator, 0, Some(band_bytes * ACCUMULATOR_BYTES));
+        encoder.clear_buffer(&self.accumulator, 0, Some(band_pixels * ACCUMULATOR_BYTES));
         queue.submit(Some(encoder.finish()));
 
         let first_cell = (band * cells.columns) as usize;
@@ -800,24 +906,7 @@ impl<'a> Resampler<'a> {
                 },
             )?;
         }
-        let readback = band as usize % self.readbacks.len();
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("calibraw export geometry resolve"),
-        });
-        encoder.copy_buffer_to_buffer(
-            &self.output,
-            0,
-            &self.readbacks[readback],
-            0,
-            band_bytes * RGB_BYTES,
-        );
-        let submission = queue.submit(Some(encoder.finish()));
-        Ok(PendingBand {
-            readback,
-            rows,
-            submission,
-            receiver: map_read_async(&self.readbacks[readback]),
-        })
+        Ok(band_rows)
     }
 
     /// Uploads the source pixels `[x, y, width, height]` to the chunk buffer, row by row.
@@ -841,40 +930,5 @@ impl<'a> Resampler<'a> {
                 ));
         }
         Ok(())
-    }
-
-    /// Waits for `band`'s readback and hands its rows to `row`.
-    fn finish_band(
-        &self,
-        device: &wgpu::Device,
-        band: PendingBand,
-        wait: GpuWait<'_>,
-        row: &mut impl FnMut(Vec<f32>) -> Result<()>,
-    ) -> Result<()> {
-        wait_for_mapping(
-            device,
-            band.submission,
-            band.receiver,
-            "export geometry band",
-            "export geometry band",
-            wait,
-        )?;
-        let readback = &self.readbacks[band.readback];
-        let row_values = self.footprint.window[2] as usize * 3;
-        let rows: Vec<Vec<f32>> = {
-            let mapped = readback
-                .get_mapped_range(..)
-                .map_err(|error| anyhow!("read export geometry band: {error}"))?;
-            let values: &[f32] = bytemuck::try_cast_slice(&mapped)
-                .map_err(|error| anyhow!("read export geometry band: {error}"))?;
-            // Read on every core: the mapped memory may be uncached
-            // (`SceneRows`).
-            values[..row_values * band.rows as usize]
-                .par_chunks_exact(row_values)
-                .map(<[f32]>::to_vec)
-                .collect()
-        };
-        readback.unmap();
-        rows.into_iter().try_for_each(row)
     }
 }
