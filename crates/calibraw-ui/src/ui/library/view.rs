@@ -456,8 +456,7 @@ impl Library {
         show_folder_sidebar_toggle(ui, app, icon_edge);
         let title = library_header_title(app);
         // Strong body text, like Develop's photo name in the same bar.
-        ui.add(egui::Label::new(egui::RichText::new(&title).strong()).truncate())
-            .on_hover_text(&title);
+        show_header_title(ui, app, egui::RichText::new(&title).strong(), &title);
     }
 
     /// The library's controls at the end of the desktop shell's top bar, a
@@ -616,27 +615,9 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool, bottom_bar
             });
         });
     }
-    let progress = app.library.thumbnail_background_progress();
-    if let Some(progress) = progress {
-        let counts: [(&str, &dyn std::fmt::Display); 2] = [
-            ("completed", &progress.completed),
-            ("total", &progress.total),
-        ];
-        let label = match progress.stage {
-            ThumbnailStage::Previews => tr_fmt("Previews {completed}/{total}", &counts),
-            ThumbnailStage::Edits => tr_fmt("Edits {completed}/{total}", &counts),
-        };
-        crate::ui::progress_dialog::progress_rows(
-            ui,
-            &label,
-            Some(progress.completed as f32 / progress.total.max(1) as f32),
-            &label,
-            false,
-        );
-    }
     // The desktop shell's grid starts at the top of its surface unless a
     // row sits above it.
-    if phone || search_row || progress.is_some() {
+    if phone || search_row {
         moduwu_design::section_divider(ui);
     }
 }
@@ -680,15 +661,10 @@ fn show_phone_header_row(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool) {
             });
             show_header_controls(ui, app, toolbar_size, narrow, 0.0);
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&title)
-                            .strong()
-                            .size(moduwu_design::PANEL_TITLE_TEXT_SIZE),
-                    )
-                    .truncate(),
-                )
-                .on_hover_text(&title);
+                let text = egui::RichText::new(&title)
+                    .strong()
+                    .size(moduwu_design::PANEL_TITLE_TEXT_SIZE);
+                show_header_title(ui, app, text, &title);
             });
         });
     });
@@ -739,6 +715,63 @@ fn show_filename_search(ui: &mut Ui, app: &mut CalibRawApp, width: f32) {
         app.library.clear_search();
         response.surrender_focus();
     }
+}
+
+/// Narrowest the bar under a short header title gets while thumbnails load.
+const HEADER_PROGRESS_MIN_WIDTH: f32 = 120.0;
+
+/// Space between a header title and the bar under it.
+const HEADER_PROGRESS_GAP: f32 = 4.0;
+
+/// The library's header title, `text` (plain `title`), ellipsized in what
+/// is left of a left-to-right row. While thumbnails load, a progress bar
+/// under it shows how far, within the row's height, so the grid below
+/// stays put; its phase and percent show on hover.
+fn show_header_title(ui: &mut Ui, app: &CalibRawApp, text: egui::RichText, title: &str) {
+    let Some((phase, fraction)) = thumbnail_progress(app) else {
+        ui.add(egui::Label::new(text).truncate())
+            .on_hover_text(title);
+        return;
+    };
+    let detail = format!("{phase} · {:.0}%", fraction * 100.0);
+    let galley = egui::WidgetText::from(text.clone()).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        f32::INFINITY,
+        egui::TextStyle::Body,
+    );
+    let room = ui.available_width().max(1.0);
+    let width = galley.size().x.max(HEADER_PROGRESS_MIN_WIDTH).min(room);
+    let height = galley.size().y + HEADER_PROGRESS_GAP + moduwu_design::PROGRESS_BAR_HEIGHT;
+    let block = ui
+        .allocate_ui_with_layout(
+            egui::vec2(width, height),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = HEADER_PROGRESS_GAP;
+                let label = ui.add(egui::Label::new(text).truncate());
+                let bar = moduwu_design::progress_bar(ui, Some(fraction), &phase);
+                label.union(bar)
+            },
+        )
+        .inner;
+    block.on_hover_text(format!("{title}\n{detail}"));
+}
+
+/// The background thumbnail work's phase ("Previews 12/113") and completed
+/// fraction in `0..=1`, while there is some.
+fn thumbnail_progress(app: &CalibRawApp) -> Option<(String, f32)> {
+    let progress = app.library.thumbnail_background_progress()?;
+    let counts: [(&str, &dyn std::fmt::Display); 2] = [
+        ("completed", &progress.completed),
+        ("total", &progress.total),
+    ];
+    let phase = match progress.stage {
+        ThumbnailStage::Previews => tr_fmt("Previews {completed}/{total}", &counts),
+        ThumbnailStage::Edits => tr_fmt("Edits {completed}/{total}", &counts),
+    };
+    let fraction = (progress.completed as f32 / progress.total.max(1) as f32).clamp(0.0, 1.0);
+    Some((phase, fraction))
 }
 
 fn library_header_title(app: &CalibRawApp) -> String {
