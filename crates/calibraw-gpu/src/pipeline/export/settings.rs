@@ -271,11 +271,40 @@ pub enum ExportEvent {
         completed_tiles: usize,
         total_tiles: usize,
     },
+    /// A step before or after the final tiles began or advanced. Each step is
+    /// sent first with nothing completed, before its first unit.
+    Step(ExportStepProgress),
     /// The next tile has been waiting for the GPU for `waited`, at least
     /// `SLOW_GPU_WAIT`. Sent once a second until the tile arrives.
     WaitingForGpu { waited: Duration },
     /// The finished file, or a carousel's first slide.
     Finished(Result<PathBuf, String>),
+}
+
+/// A step of a tiled export other than rendering its final tiles
+/// ([`ExportEvent::Progress`]). The prepasses run in this order, each only when
+/// the edit reads it, and cover the whole photo even when the export is cropped;
+/// finalizing follows the last final tile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportStep {
+    /// The whole photo's tone statistics, which develops the RAW of every tile.
+    ToneAnalysis,
+    /// Lens Blur's full-image map.
+    LensBlurMap,
+    /// The Glow's full-image map.
+    GlowMap,
+    /// Geometry, final sharpening and encoding, after the last final tile.
+    Finalizing,
+}
+
+/// How far an [`ExportStep`] is: `completed` of `total` units, which are tiles
+/// for the prepasses and output rows for [`ExportStep::Finalizing`]. A `total`
+/// of 0 means the step cannot be measured, as when finalizing only encodes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExportStepProgress {
+    pub step: ExportStep,
+    pub completed: usize,
+    pub total: usize,
 }
 
 /// What an export writes.

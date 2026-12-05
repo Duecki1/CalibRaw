@@ -36,6 +36,9 @@ pub(super) fn render_export_output<W: Write>(
     stream_tiled_linear_rows(context, request, whole, |source_y, source| {
         resizer.push_source_row(source_y, source, output_transform, output)
     })?;
+    // The rows were resized and written as the tiles arrived; what remains is
+    // the encoder's, which reports nothing to measure.
+    report_export_step(context.events, ExportStep::Finalizing, 0, 0);
     resizer.finish(output_transform, output)?;
     Ok(())
 }
@@ -252,6 +255,7 @@ where
             &plan,
             &mut tile_scratch,
             store,
+            events,
             cancellation,
             &mut watch_gpu,
         )?
@@ -278,6 +282,7 @@ where
             timing.phase("Lens Blur map prepass");
         }
         let defocus_started = Instant::now();
+        report_export_step(events, ExportStep::LensBlurMap, 0, plan.tile_count());
         for (index, tile) in plan.tiles.iter().copied().enumerate() {
             ensure_export_not_cancelled(cancellation)?;
             trace_export_tile("Lens Blur map", index, &plan, tile);
@@ -294,6 +299,12 @@ where
             clock.time("Lens Blur map passes", || {
                 tile_pipeline.accumulate_export_defocus_tile(queue, device, &params);
             });
+            report_export_step(
+                events,
+                ExportStep::LensBlurMap,
+                index + 1,
+                plan.tile_count(),
+            );
         }
         tile_pipeline.finish_export_defocus(queue, device, &first_params);
         calibraw_core::diagnostics::record(format!(
@@ -314,6 +325,7 @@ where
             timing.phase("Glow map prepass");
         }
         let glow_started = Instant::now();
+        report_export_step(events, ExportStep::GlowMap, 0, plan.tile_count());
         for (index, tile) in plan.tiles.iter().copied().enumerate() {
             ensure_export_not_cancelled(cancellation)?;
             trace_export_tile("Glow map", index, &plan, tile);
@@ -330,6 +342,7 @@ where
             clock.time("Glow map passes", || {
                 tile_pipeline.accumulate_export_styled_glow_tile(queue, device, &params);
             });
+            report_export_step(events, ExportStep::GlowMap, index + 1, plan.tile_count());
         }
         tile_pipeline.finish_export_styled_glow(queue, device, &first_params);
         calibraw_core::diagnostics::record(format!(
@@ -586,6 +599,7 @@ impl ExportTileInputs<'_> {
         plan: &TilePlan,
         tile_scratch: &mut LoadedRaw,
         mut raw_stage_store: Option<RawStageStore<'m>>,
+        events: &mpsc::Sender<ExportEvent>,
         cancellation: &AtomicBool,
         watch_gpu: &mut impl FnMut(Duration) -> bool,
     ) -> Result<Option<RawStageStore<'m>>> {
@@ -610,6 +624,8 @@ impl ExportTileInputs<'_> {
         }
         let mut pending_scene = None;
         tile_pipeline.begin_export_tone_analysis(queue, device);
+        let total_tiles = plan.tile_count();
+        report_export_step(events, ExportStep::ToneAnalysis, 0, total_tiles);
         for (index, tile) in plan.tiles.iter().copied().enumerate() {
             ensure_export_not_cancelled(cancellation)?;
             trace_export_tile("tone prepass", index, plan, tile);
@@ -681,6 +697,7 @@ impl ExportTileInputs<'_> {
                     }
                 }
             }
+            report_export_step(events, ExportStep::ToneAnalysis, index + 1, total_tiles);
         }
         if let (Some(store), Some((tile, index, readback))) =
             (&mut raw_stage_store, pending_scene.take())
@@ -948,6 +965,20 @@ pub(super) fn export_gpu_watcher<'a>(
         }
         !cancellation.load(Ordering::Acquire)
     }
+}
+
+/// Tells the export's owner that `step` has `completed` of `total` units done.
+pub(super) fn report_export_step(
+    events: &mpsc::Sender<ExportEvent>,
+    step: ExportStep,
+    completed: usize,
+    total: usize,
+) {
+    let _ = events.send(ExportEvent::Step(ExportStepProgress {
+        step,
+        completed,
+        total,
+    }));
 }
 
 fn report_completed_export_tile(

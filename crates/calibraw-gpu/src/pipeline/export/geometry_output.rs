@@ -78,6 +78,12 @@ pub(super) fn render_geometry_output<W: Write>(
     .with_watermark(PreparedWatermark::for_request(&request)?);
     let output_transform = request.color.transform.as_ref();
     let finalize_started = Instant::now();
+    // Rows are counted as the resampler hands them over, and reported once per
+    // whole percent: encoding the finished file adds nothing to measure.
+    let total_rows = window.height as usize;
+    let mut finished_rows = 0;
+    let mut reported_percent = 0;
+    report_export_step(context.events, ExportStep::Finalizing, 0, total_rows);
     resample_geometry(
         context.device,
         context.queue,
@@ -86,7 +92,19 @@ pub(super) fn render_geometry_output<W: Write>(
         GpuWait::Watched(&mut watch_gpu),
         |row| {
             ensure_export_not_cancelled(context.cancellation)?;
-            output_sharpen.push_row(row, output_transform, row_format, output)
+            output_sharpen.push_row(row, output_transform, row_format, output)?;
+            finished_rows = (finished_rows + 1).min(total_rows);
+            let percent = finished_rows * 100 / total_rows.max(1);
+            if percent > reported_percent {
+                reported_percent = percent;
+                report_export_step(
+                    context.events,
+                    ExportStep::Finalizing,
+                    finished_rows,
+                    total_rows,
+                );
+            }
+            Ok(())
         },
     )?;
     output_sharpen.finish(output_transform, row_format, output)?;

@@ -275,6 +275,10 @@ impl ExportHarness<'_> {
                     completed_tiles,
                     total_tiles,
                 } => eprintln!("rendered {completed_tiles}/{total_tiles} tiles"),
+                ExportEvent::Step(progress) => eprintln!(
+                    "{:?}: {}/{}",
+                    progress.step, progress.completed, progress.total
+                ),
                 ExportEvent::WaitingForGpu { waited } => {
                     eprintln!("waiting for the GPU ({} s)", waited.as_secs())
                 }

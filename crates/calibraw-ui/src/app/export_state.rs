@@ -209,6 +209,8 @@ pub(super) enum LibraryBatchExportEvent {
         completed_tiles: usize,
         total_tiles: usize,
     },
+    /// See [`ExportEvent::Step`].
+    Step(ExportStepProgress),
     /// See [`ExportItemEvent::Denoising`].
     Denoising {
         completed: usize,
@@ -344,12 +346,20 @@ pub(crate) struct ExportTask {
     pub(super) cancellation: Arc<std::sync::atomic::AtomicBool>,
     pub(super) receiver: Option<ExportTaskReceiver>,
     pub(super) output: Option<ExportItemOutput>,
+    /// The bar: for a single export, the share of its running step done; for a
+    /// batch or replay, the share of the whole task.
     pub(super) progress: f32,
     pub(super) phase: String,
     pub(super) completed: usize,
     pub(super) total: usize,
+    /// Units of the running step that `progress` measures: tiles while they
+    /// render and, for a single export, also the units of its `step`. A
+    /// `total_tiles` of 0 leaves the bar indeterminate until `progress` moves.
     pub(super) completed_tiles: usize,
     pub(super) total_tiles: usize,
+    /// The step before or after the final tiles that is running, which
+    /// `phase` names; `None` while preparing or rendering tiles.
+    pub(super) step: Option<ExportStepProgress>,
     pub(super) cancelling: bool,
 }
 

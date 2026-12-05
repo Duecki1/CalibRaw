@@ -113,6 +113,12 @@ fn spawn_desktop_library_batch_export(
                                 completed_tiles,
                                 total_tiles,
                             },
+                            // Steps change only the phase, which the export's
+                            // own repaint tick shows, so they request no repaint.
+                            ExportItemEvent::Render(ExportEvent::Step(progress)) => {
+                                let _ = worker_sender.send(LibraryBatchExportEvent::Step(progress));
+                                return;
+                            }
                             ExportItemEvent::Render(_) => return,
                         };
                         let _ = worker_sender.send(event);
@@ -997,6 +1003,7 @@ impl CalibRawApp {
                     if let Some(task) = self.export.task.as_mut() {
                         task.completed_tiles = 0;
                         task.total_tiles = 0;
+                        task.step = None;
                         task.phase = tr("Rendering image…").to_owned();
                     }
                     self.update_library_batch_export_progress();
@@ -1008,9 +1015,15 @@ impl CalibRawApp {
                     if let Some(task) = self.export.task.as_mut() {
                         task.completed_tiles = completed_tiles;
                         task.total_tiles = total_tiles;
+                        task.step = None;
                         task.phase = tr("Rendering image…").to_owned();
                     }
                     self.update_library_batch_export_progress();
+                }
+                LibraryBatchExportEvent::Step(progress) => {
+                    if let Some(task) = self.export.task.as_mut() {
+                        task.show_step(progress);
+                    }
                 }
                 LibraryBatchExportEvent::Denoising { completed, total } => {
                     if let Some(task) = self.export.task.as_mut() {

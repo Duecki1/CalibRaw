@@ -34,6 +34,7 @@ impl ExportTask {
             total,
             completed_tiles: 0,
             total_tiles: 0,
+            step: None,
             cancelling: false,
         }
     }
@@ -43,7 +44,29 @@ impl ExportTask {
         self.output = Some(output);
         self.completed_tiles = 0;
         self.total_tiles = 0;
+        self.step = None;
         self.phase = tr("Preparing tiled export…").to_owned();
+    }
+
+    /// Shows that `progress`'s step began or advanced. A single export's bar
+    /// measures the step; a batch's keeps measuring the batch, which the step
+    /// does not move.
+    pub(super) fn show_step(&mut self, progress: ExportStepProgress) {
+        // A cancelled export keeps saying so until it stops.
+        if self.cancelling {
+            return;
+        }
+        self.step = Some(progress);
+        self.phase = export_step_phase(progress);
+        if self.kind == ExportTaskKind::Single {
+            self.completed_tiles = progress.completed;
+            self.total_tiles = progress.total;
+            self.progress = if progress.total == 0 {
+                0.0
+            } else {
+                (progress.completed as f32 / progress.total as f32).clamp(0.0, 1.0)
+            };
+        }
     }
 
     pub(super) fn request_cancel(&mut self) {
@@ -171,6 +194,28 @@ pub(in crate::app) fn spawn_export_item(
         )))));
     }
     receiver
+}
+
+/// The export phase while `progress`'s step runs.
+pub(super) fn export_step_phase(progress: ExportStepProgress) -> String {
+    let ExportStepProgress {
+        step,
+        completed,
+        total,
+    } = progress;
+    let tiles = [
+        ("completed", &completed as &dyn std::fmt::Display),
+        ("total", &total),
+    ];
+    match step {
+        ExportStep::ToneAnalysis => tr_fmt("Analyzing tone: tile {completed}/{total}", &tiles),
+        ExportStep::LensBlurMap => {
+            tr_fmt("Building Lens Blur map: tile {completed}/{total}", &tiles)
+        }
+        ExportStep::GlowMap => tr_fmt("Building Glow map: tile {completed}/{total}", &tiles),
+        // The bar shows how far the rows are; the encoder's part is not measured.
+        ExportStep::Finalizing => tr("Finalizing export…").to_owned(),
+    }
 }
 
 /// The export phase while [`ExportItemEvent::Denoising`] reports progress.
@@ -666,6 +711,7 @@ impl CalibRawApp {
                         .as_ref()
                         .is_some_and(|batch| batch.current.is_some());
                     if let Some(task) = self.export.task.as_mut() {
+                        task.step = None;
                         task.completed_tiles = completed_tiles;
                         task.total_tiles = total_tiles;
                         let tile_fraction = if total_tiles == 0 {
@@ -681,8 +727,8 @@ impl CalibRawApp {
                                 Some((completed_tiles, total_tiles)),
                             );
                         } else {
-                            task.progress = (tile_fraction * EXPORT_TILE_PHASE_WEIGHT)
-                                .min(EXPORT_MAX_INCOMPLETE_FRACTION);
+                            // Rendering the tiles is a step of its own.
+                            task.progress = tile_fraction;
                         }
                         task.phase = if total_tiles == 0 {
                             tr("Preparing tiled export…").to_owned()
@@ -699,13 +745,23 @@ impl CalibRawApp {
                         };
                     }
                 }
+                ExportItemEvent::Render(ExportEvent::Step(progress)) => {
+                    if let Some(task) = self.export.task.as_mut() {
+                        task.show_step(progress);
+                    }
+                }
                 ExportItemEvent::Render(ExportEvent::WaitingForGpu { waited }) => {
                     if let Some(task) = self.export.task.as_mut() {
                         let waiting = tr_fmt(
                             "waiting for the GPU ({seconds} s)",
                             &[("seconds", &waited.as_secs())],
                         );
-                        task.phase = if task.total_tiles == 0 {
+                        task.phase = if let Some(step) = task.step {
+                            tr_fmt(
+                                "{phase}: {waiting}",
+                                &[("phase", &export_step_phase(step)), ("waiting", &waiting)],
+                            )
+                        } else if task.total_tiles == 0 {
                             tr_fmt(
                                 "Preparing tiled export: {waiting}",
                                 &[("waiting", &waiting)],
@@ -728,7 +784,14 @@ impl CalibRawApp {
                         task.receiver = None;
                         task.completed_tiles = 0;
                         task.total_tiles = 0;
-                        task.progress = task.progress.min(EXPORT_MAX_INCOMPLETE_FRACTION);
+                        task.step = None;
+                        // Publishing, if any, cannot be measured; a batch's bar
+                        // still measures the batch.
+                        task.progress = if task.kind == ExportTaskKind::Single {
+                            0.0
+                        } else {
+                            task.progress.min(EXPORT_MAX_INCOMPLETE_FRACTION)
+                        };
                         task.phase = tr("Finalizing export…").to_owned();
                     }
                     let is_batch = self.export.batch.is_some();

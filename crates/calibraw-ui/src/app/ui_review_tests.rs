@@ -953,6 +953,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             total: 1,
                             completed_tiles: 35,
                             total_tiles: 63,
+                            step: None,
                             cancelling: false,
                         });
                     }

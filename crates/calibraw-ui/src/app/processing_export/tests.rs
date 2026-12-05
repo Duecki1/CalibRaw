@@ -29,6 +29,7 @@ fn test_export_task() -> ExportTask {
         total: 1,
         completed_tiles: 4,
         total_tiles: 10,
+        step: None,
         cancelling: false,
     }
 }
