@@ -487,9 +487,8 @@ canvases, mask cards, and colour controls in their existing components.
   photo; the photo is fitted above it. The sheet has no fixed stops: a drag
   leaves it at any height, kept for every tool (`SheetSize::Custom`), and a
   release near the tab's automatic height, where the handle brightens, or a
-  long press on the handle or the pinned header's title area returns it to
-  sizing itself (`SheetSize::Auto`, the default). A pinned header reports its
-  controls' rects (`HeaderRow`), so holds on them stay theirs. Each tab and
+  long press on the handle returns it to sizing itself (`SheetSize::Auto`,
+  the default). Each tab and
   section has its own automatic height: at least Edit's (the section header
   and three slider rows, which every tool reaches, adding the height of the
   context tabs it lacks), and higher
@@ -503,12 +502,9 @@ canvases, mask cards, and colour controls in their existing components.
   its lower edge. Crop instead fits the
   whole photo, its handles clear, above the sheet and Compare. The top bar is a shade over the photo, which is placed under it too
   (`photo_under_top_bar`) except while something on the photo is touched or
-  compared; labels, the histogram and controls stay below the bar. The sheet
-  pins its section's header
-  below the handle (`ui/sidebar/sheet_header.rs`): a section draws its header
-  with `Sidebar::section_header`. It shows the title where it fits whole beside
-  the header's controls (`Sidebar::header_title_fits`), and always while the tab
-  labels are hidden. Other tools keep their selectors at the
+  compared; labels, the histogram and controls stay below the bar. A
+  section's header (title, reset, switch) scrolls with its controls below the
+  handle. Other tools keep their selectors at the
   top of the sheet. Sideways phones keep context choices at the top of the
   side sheet. Keep drawing controls inside `Sidebar::photo_overlay_region`,
   which leaves out the floating histogram and Compare. The top bar holds Back,

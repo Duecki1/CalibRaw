@@ -133,6 +133,18 @@ impl DockedSurfaces {
         self.radius
     }
 
+    /// The inner margin that keeps a docked panel's contents above its lower
+    /// rounded corners: the full radius, where the curve meets the straight
+    /// sides. Anything drawn across the panel's width there (a scroll fade,
+    /// a filled row) would otherwise square off the corners, and the scroll
+    /// bar, which runs along the side, now ends where the curve begins.
+    fn corner_clearance(self) -> egui::Margin {
+        egui::Margin {
+            bottom: i8::try_from(self.radius).unwrap_or(i8::MAX),
+            ..egui::Margin::ZERO
+        }
+    }
+
     /// Whether the surfaces are inset, rather than flat panels.
     pub(crate) const fn inset(self) -> bool {
         self.gap > 0
@@ -161,12 +173,10 @@ impl DockedSurfaces {
 
     /// The adjustment panel, next to the rail with the gap below it. Its
     /// contents pad themselves ([`panel_padding`]), so the scroll bar runs
-    /// along the panel's edge; the bottom keeps clear of the rounded corners.
+    /// along the panel's edge; the bottom keeps clear of the rounded corners
+    /// ([`Self::corner_clearance`]).
     pub(crate) fn panel_frame(self, ui: &egui::Ui) -> egui::Frame {
-        let inner = egui::Margin {
-            bottom: (f32::from(self.radius) * 0.4).round() as i8,
-            ..egui::Margin::ZERO
-        };
+        let inner = self.corner_clearance();
         if !self.inset() {
             return moduwu_design::panel_frame(ui).inner_margin(inner);
         }
@@ -182,10 +192,7 @@ impl DockedSurfaces {
     /// gap beside and below it; the canvas keeps its own gap from it. Like
     /// the adjustment panel, its contents pad themselves.
     pub(crate) fn side_panel_frame(self, ui: &egui::Ui) -> egui::Frame {
-        let inner = egui::Margin {
-            bottom: (f32::from(self.radius) * 0.4).round() as i8,
-            ..egui::Margin::ZERO
-        };
+        let inner = self.corner_clearance();
         if !self.inset() {
             return moduwu_design::panel_frame(ui).inner_margin(inner);
         }
@@ -355,7 +362,7 @@ pub(crate) fn develop_sidebar_user_width(
 ///
 /// A row pinned to the bottom of the docked panel, below its scrolling
 /// sections: `contents`, `height` tall, the panel padding from the sides and
-/// above, on the panel's fill. Draw it before the scroll area, which then
+/// above, on the panel's surface. Draw it before the scroll area, which then
 /// ends above it. `id` names the panel.
 pub(crate) fn pinned_panel_row<R>(
     ui: &mut egui::Ui,
@@ -365,23 +372,22 @@ pub(crate) fn pinned_panel_row<R>(
 ) -> egui::InnerResponse<R> {
     let padding = panel_padding(ui.ctx());
     // The panel frame already keeps its contents clear of the rounded
-    // corners; the row sits the panel padding above the panel's edge.
-    let corner_inset = f32::from(DockedSurfaces::of(ui.ctx()).radius()) * 0.4;
-    let bottom = (padding - corner_inset.round()).max(0.0);
+    // corners ([`DockedSurfaces::corner_clearance`]); the row sits the panel
+    // padding above the panel's edge, or that clearance where it is larger.
+    let corner_clearance = f32::from(DockedSurfaces::of(ui.ctx()).corner_clearance().bottom);
+    let bottom = (padding - corner_clearance).max(0.0);
     egui::Panel::bottom(id)
         .resizable(false)
         .show_separator_line(false)
         .exact_size(height + padding + bottom)
-        .frame(
-            egui::Frame::new()
-                .fill(ui.visuals().panel_fill)
-                .inner_margin(egui::Margin {
-                    left: padding.round() as i8,
-                    right: padding.round() as i8,
-                    top: padding.round() as i8,
-                    bottom: bottom as i8,
-                }),
-        )
+        // Unfilled: the panel's own frame paints its rounded surface, which
+        // a filled row would square off at the lower corners.
+        .frame(egui::Frame::new().inner_margin(egui::Margin {
+            left: padding.round() as i8,
+            right: padding.round() as i8,
+            top: padding.round() as i8,
+            bottom: bottom as i8,
+        }))
         .show(ui, |ui| docked_panel_contents(ui, contents))
 }
 

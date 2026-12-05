@@ -113,7 +113,6 @@ mod look_lut;
 mod masks;
 mod navigation;
 mod portrait_fill;
-mod sheet_header;
 mod single_open_cards;
 mod watermark;
 
@@ -121,4 +120,3 @@ pub(crate) use context_bar::ContextBar;
 pub(crate) use export::{export_settings_controls, ExportControlsChange};
 pub(crate) use mask_effects::{effect_card_open, focus_range_adjusting};
 pub(crate) use masks::MaskListOnPhoto;
-pub(crate) use sheet_header::PinnedHeader;

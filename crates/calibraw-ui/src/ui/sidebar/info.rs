@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::CfaKind;
 use crate::ui::capture_format::{
     format_aperture, format_focal_length, format_iso, format_shutter_speed,
@@ -12,7 +13,7 @@ impl Sidebar {
             .as_deref()
             .or(app.develop.loaded_raw.as_deref())
         else {
-            ui.weak("Open a photo to view its metadata.");
+            ui.weak(tr("Open a photo to view its metadata."));
             return;
         };
 
@@ -21,7 +22,7 @@ impl Sidebar {
             app.develop.current_path.as_deref(),
         );
 
-        moduwu_design::titled_section(ui, "File", |ui| {
+        moduwu_design::titled_section(ui, tr("File"), |ui| {
             metadata_row(ui, "Name", &file_name);
             metadata_row(
                 ui,
@@ -51,7 +52,7 @@ impl Sidebar {
             }
         });
 
-        moduwu_design::titled_section(ui, "Capture", |ui| {
+        moduwu_design::titled_section(ui, tr("Capture"), |ui| {
             optional_metadata_row(ui, "ISO", format_iso(raw.capture_metadata.iso_speed));
             optional_metadata_row(
                 ui,
@@ -68,7 +69,7 @@ impl Sidebar {
             optional_metadata_row(ui, "Flash", raw.capture_metadata.flash.map(format_flash));
         });
 
-        moduwu_design::titled_section(ui, "Equipment", |ui| {
+        moduwu_design::titled_section(ui, tr("Equipment"), |ui| {
             optional_metadata_row(
                 ui,
                 "Camera",
@@ -77,7 +78,7 @@ impl Sidebar {
             optional_metadata_row(ui, "Lens", equipment_name(&raw.lens_make, &raw.lens_model));
         });
 
-        moduwu_design::titled_section(ui, "Image", |ui| {
+        moduwu_design::titled_section(ui, tr("Image"), |ui| {
             metadata_row(
                 ui,
                 "Dimensions",
@@ -91,7 +92,7 @@ impl Sidebar {
                     "Sensor pattern",
                     match raw.cfa_kind {
                         // A linear DNG was demosaiced before it was saved.
-                        _ if raw.is_camera_linear_raster() => "Demosaiced in camera",
+                        _ if raw.is_camera_linear_raster() => tr("Demosaiced in camera"),
                         CfaKind::Bayer => "Bayer",
                         CfaKind::XTrans => "X-Trans",
                     },
@@ -114,7 +115,7 @@ impl Sidebar {
         if !raw.capture_metadata.artist.trim().is_empty()
             || !raw.capture_metadata.description.trim().is_empty()
         {
-            moduwu_design::titled_section(ui, "Description", |ui| {
+            moduwu_design::titled_section(ui, tr("Description"), |ui| {
                 if !raw.capture_metadata.artist.trim().is_empty() {
                     metadata_row(ui, "Creator", raw.capture_metadata.artist.trim());
                 }
@@ -126,9 +127,9 @@ impl Sidebar {
     }
 }
 
-/// A row of the table: `label` in weak caption text, centred on the first
-/// line of `value` in body text, as the type scale pairs them.
-fn metadata_row(ui: &mut Ui, label: &str, value: &str) {
+/// A row of the table: `label`, translated, in weak caption text, centred on
+/// the first line of `value` in body text, as the type scale pairs them.
+fn metadata_row(ui: &mut Ui, label: &'static str, value: &str) {
     let label_width = (ui.available_width() * 0.36).clamp(92.0, 132.0);
     let line_gap = ui.text_style_height(&egui::TextStyle::Body)
         - ui.text_style_height(&egui::TextStyle::Small);
@@ -141,7 +142,7 @@ fn metadata_row(ui: &mut Ui, label: &str, value: &str) {
                 ui.add_space((line_gap * 0.5).max(0.0));
                 ui.add(
                     egui::Label::new(
-                        egui::RichText::new(label)
+                        egui::RichText::new(tr(label))
                             .small()
                             .color(ui.visuals().weak_text_color()),
                     )
@@ -154,11 +155,11 @@ fn metadata_row(ui: &mut Ui, label: &str, value: &str) {
     ui.add_space(moduwu_design::SPACE_XXS);
 }
 
-fn optional_metadata_row(ui: &mut Ui, label: &str, value: Option<String>) {
+fn optional_metadata_row(ui: &mut Ui, label: &'static str, value: Option<String>) {
     if let Some(value) = value {
         metadata_row(ui, label, &value);
     } else {
-        metadata_row(ui, label, "Not recorded");
+        metadata_row(ui, label, tr("Not recorded"));
     }
 }
 
@@ -174,20 +175,21 @@ fn source_format_description(
     raw: &crate::pipeline::LoadedRaw,
 ) -> String {
     if let Some(format) = rendered {
-        return format!("{} · rendered photo", format.label());
+        return tr_fmt("{format} · rendered photo", &[("format", &format.label())]);
     }
     let extension = std::path::Path::new(file_name)
         .extension()
         .and_then(|extension| extension.to_str())
         .map(str::to_uppercase)
         .unwrap_or_else(|| "RAW".to_owned());
-    if raw.is_display_referred_raster() {
-        format!("{extension} · rendered image")
+    let description = if raw.is_display_referred_raster() {
+        "{format} · rendered image"
     } else if raw.is_camera_linear_raster() {
-        format!("{extension} · linear RAW")
+        "{format} · linear RAW"
     } else {
-        format!("{extension} · camera RAW")
-    }
+        "{format} · camera RAW"
+    };
+    tr_fmt(description, &[("format", &extension)])
 }
 
 impl Sidebar {
@@ -207,33 +209,33 @@ fn display_file_name(label: Option<&str>, path: Option<&std::path::Path>) -> Str
         .or_else(|| path.and_then(std::path::Path::file_name))
         .and_then(std::ffi::OsStr::to_str)
         .or_else(|| label.filter(|label| !label.trim().is_empty()))
-        .unwrap_or("Not available")
+        .unwrap_or_else(|| tr("Not available"))
         .to_owned()
 }
 
 fn format_flash(value: u16) -> String {
     let mut details = Vec::with_capacity(4);
     if value & 0x20 != 0 {
-        details.push("No flash function");
+        details.push(tr("No flash function"));
     } else if value & 0x01 != 0 {
-        details.push("Fired");
+        details.push(tr("Fired"));
     } else {
-        details.push("Did not fire");
+        details.push(tr("Did not fire"));
     }
 
     match value & 0x18 {
-        0x08 => details.push("compulsory mode"),
-        0x10 => details.push("suppressed"),
-        0x18 => details.push("auto mode"),
+        0x08 => details.push(tr("compulsory mode")),
+        0x10 => details.push(tr("suppressed")),
+        0x18 => details.push(tr("auto mode")),
         _ => {}
     }
     match value & 0x06 {
-        0x02 => details.push("return not detected"),
-        0x06 => details.push("return detected"),
+        0x02 => details.push(tr("return not detected")),
+        0x06 => details.push(tr("return detected")),
         _ => {}
     }
     if value & 0x40 != 0 {
-        details.push("red-eye reduction");
+        details.push(tr("red-eye reduction"));
     }
     details.join(", ")
 }

@@ -1,4 +1,3 @@
-use super::super::sheet_header::HeaderRow;
 use super::quick_controls::{QuickControl, QuickValue};
 use super::*;
 use crate::app::{MaskPropertiesControls, MaskPropertyAction, PeopleChoices, PersonThumbnail};
@@ -402,9 +401,8 @@ impl Sidebar {
 
     /// The heading of the panel's component or mask section, scoped by
     /// `id_salt`: its `name`, truncated before the controls, with `hint` as
-    /// its tooltip, then its ⋯ `menu` and enable eye at the row's end. In
-    /// the Portrait sheet the first heading drawn is pinned below the
-    /// handle. Returns whether the eye was clicked.
+    /// its tooltip, then its ⋯ `menu` and enable eye at the row's end.
+    /// Returns whether the eye was clicked.
     pub(super) fn mask_section_heading(
         ui: &mut Ui,
         id_salt: &str,
@@ -414,20 +412,13 @@ impl Sidebar {
         menu: impl FnOnce(&mut Ui),
     ) -> bool {
         ui.push_id(id_salt, |ui| {
-            Self::section_header(ui, |ui, _| {
+            ui.horizontal(|ui| {
                 let metrics = moduwu_design::Metrics::of(ui.ctx());
                 let height = moduwu_design::section_header_height(metrics);
-                let row = egui::Rect::from_min_size(
-                    ui.cursor().min,
-                    egui::vec2(ui.available_width().max(1.0), height),
-                );
-                // A tap beside the controls; they are added later and win
-                // their own.
-                let background = ui.interact(row, ui.id().with("background"), egui::Sense::click());
+                let row = egui::vec2(ui.available_width().max(1.0), height);
                 let mut eye_clicked = false;
-                let mut controls = Vec::new();
                 ui.allocate_ui_with_layout(
-                    row.size(),
+                    row,
                     egui::Layout::right_to_left(egui::Align::Center),
                     |ui| {
                         let edge = metrics.toolbar_icon_edge;
@@ -439,13 +430,12 @@ impl Sidebar {
                             edge,
                         );
                         eye_clicked = eye.clicked();
-                        let menu = moduwu_design::section_menu_button(
+                        moduwu_design::section_menu_button(
                             ui,
                             moduwu_design::Icon::More,
                             tr("More actions"),
                             menu,
                         );
-                        controls = vec![eye.rect, menu.rect];
                         // The name goes after the controls, so it truncates
                         // in the room they leave.
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -456,14 +446,9 @@ impl Sidebar {
                         });
                     },
                 );
-                (
-                    eye_clicked,
-                    HeaderRow {
-                        tapped: background.clicked(),
-                        controls,
-                    },
-                )
+                eye_clicked
             })
+            .inner
         })
         .inner
     }

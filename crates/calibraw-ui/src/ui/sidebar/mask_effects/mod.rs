@@ -21,7 +21,6 @@ pub(super) use picker::{
     add_effect_button, add_effect_controls, effect_picker_menu, EffectPick, PhotoTiles,
 };
 
-use super::sheet_header::HeaderRow;
 use super::{egui, MaskEffect, Sidebar, Ui};
 use crate::pipeline::effect_params::{ColorParamSpec, ToggleSpec};
 use crate::pipeline::{
@@ -191,12 +190,11 @@ fn effect_card_frame(
                 moduwu_design::section_header_height(moduwu_design::Metrics::of(ui.ctx()));
             // The switch, which the header sets and the body reads.
             let on = std::cell::Cell::new(*enabled);
-            let mut header_row = |ui: &mut Ui, titled: bool| {
+            // Returns whether the row was tapped beside its controls.
+            let mut header_row = |ui: &mut Ui| {
                 let name = effect_card_name(effect);
                 let edited = reset.as_ref().is_some_and(|reset| reset.edited);
-                let shown = if titled { name } else { "" };
-                let mut controls = Vec::new();
-                let row = moduwu_design::section_header_row(ui, shown, titled && edited, |ui| {
+                let row = moduwu_design::section_header_row(ui, name, edited, |ui| {
                     // Right to left: the switch in line with the adjustment
                     // cards', the menu, then reset while there are edits.
                     let mut value = on.get();
@@ -228,16 +226,12 @@ fn effect_card_frame(
                             rects.push(button.rect);
                         }
                     }
-                    controls.clone_from(&rects);
                     rects
                 });
                 if let Some(help) = effect_description(effect) {
                     row.title.on_hover_text(help);
                 }
-                HeaderRow {
-                    tapped: row.background_clicked,
-                    controls,
-                }
+                row.background_clicked
             };
             // Off greys out the body, and it ends with the same space as an
             // adjustment card's.
@@ -249,12 +243,7 @@ fn effect_card_frame(
             // The Portrait sheet shows one section at a time: its header
             // does not fold.
             if Sidebar::cards_use_footer(ui.ctx()) {
-                Sidebar::section_header(ui, |ui, titled| {
-                    // Reset, the menu and the switch.
-                    let name = effect_card_name(effect);
-                    let titled = titled || Sidebar::header_title_fits(ui, name, 3);
-                    ((), header_row(ui, titled))
-                });
+                ui.horizontal(|ui| header_row(ui));
                 if !*remove {
                     changed |= controls(ui);
                 }
@@ -265,7 +254,7 @@ fn effect_card_frame(
                     true,
                     revealed,
                     Some(effect_card_scroll_target(effect)),
-                    |ui, _open| header_row(ui, true).tapped,
+                    |ui, _open| header_row(ui),
                     |ui| body_changed = controls(ui),
                 );
                 changed |= body_changed;
