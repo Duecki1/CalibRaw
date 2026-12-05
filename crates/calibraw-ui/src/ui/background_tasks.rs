@@ -30,6 +30,8 @@ pub(crate) struct BackgroundTaskView {
     pub(crate) detail: String,
     /// Completed fraction in `0..=1`; `None` while it cannot be measured.
     pub(crate) progress: Option<f32>,
+    /// How many of the task's steps are done, below the bar: "Steps 1/4".
+    pub(crate) steps: Option<String>,
     pub(crate) cancelling: bool,
 }
 
@@ -100,5 +102,13 @@ fn task_row(ui: &mut Ui, task: &BackgroundTaskView) -> bool {
         &task.title,
         task.cancelling,
     );
+    if let Some(steps) = task.steps.as_deref().filter(|_| !task.cancelling) {
+        ui.add_space(moduwu_design::SPACE_XS);
+        ui.label(
+            egui::RichText::new(steps)
+                .small()
+                .color(ui.visuals().weak_text_color()),
+        );
+    }
     cancel
 }

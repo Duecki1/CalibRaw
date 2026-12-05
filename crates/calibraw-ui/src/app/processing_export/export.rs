@@ -35,6 +35,7 @@ impl ExportTask {
             completed_tiles: 0,
             total_tiles: 0,
             step: None,
+            steps: None,
             cancelling: false,
         }
     }
@@ -45,7 +46,25 @@ impl ExportTask {
         self.completed_tiles = 0;
         self.total_tiles = 0;
         self.step = None;
+        self.steps = None;
         self.phase = tr("Preparing tiled export…").to_owned();
+    }
+
+    /// Notes that `stage` of the rendering export began.
+    pub(super) fn begin_stage(&mut self, stage: ExportStage) {
+        if let Some(steps) = self.steps.as_mut() {
+            steps.begin(stage);
+        }
+    }
+
+    /// How many of the rendering export's steps are done, as views show it
+    /// below the bar; `None` before they are planned and while cancelling.
+    pub(in crate::app) fn steps_text(&self) -> Option<String> {
+        let steps = self.steps.filter(|_| !self.cancelling)?;
+        Some(tr_fmt(
+            "Steps {completed}/{total}",
+            &[("completed", &steps.completed()), ("total", &steps.total())],
+        ))
     }
 
     /// Shows that `progress`'s step began or advanced. A single export's bar
@@ -57,6 +76,7 @@ impl ExportTask {
             return;
         }
         self.step = Some(progress);
+        self.begin_stage(ExportStage::Step(progress.step));
         self.phase = export_step_phase(progress);
         if self.kind == ExportTaskKind::Single {
             self.completed_tiles = progress.completed;
@@ -136,7 +156,10 @@ pub(in crate::app) fn spawn_export_item(
     let spawn_result = std::thread::Builder::new()
         .name("calibraw-export-item".to_owned())
         .spawn(move || {
-            if export_needs_ai_denoise(&raw, &exposure) {
+            let denoise = export_needs_ai_denoise(&raw, &exposure);
+            let plan = ExportPlan::for_edit(&raw, &exposure, &masks);
+            let _ = worker_sender.send(ExportItemEvent::Planned(ExportSteps::new(denoise, plan)));
+            if denoise {
                 let _ = worker_sender.send(ExportItemEvent::Denoising {
                     completed: 0,
                     total: 0,
@@ -696,8 +719,14 @@ impl CalibRawApp {
         let mut android_batch_result: Option<Result<(), String>> = None;
         for event in events {
             match event {
+                ExportItemEvent::Planned(steps) => {
+                    if let Some(task) = self.export.task.as_mut() {
+                        task.steps = Some(steps);
+                    }
+                }
                 ExportItemEvent::Denoising { completed, total } => {
                     if let Some(task) = self.export.task.as_mut() {
+                        task.begin_stage(ExportStage::Denoise);
                         task.phase = ai_denoise_phase(completed, total);
                     }
                 }
@@ -712,6 +741,7 @@ impl CalibRawApp {
                         .is_some_and(|batch| batch.current.is_some());
                     if let Some(task) = self.export.task.as_mut() {
                         task.step = None;
+                        task.begin_stage(ExportStage::Tiles);
                         task.completed_tiles = completed_tiles;
                         task.total_tiles = total_tiles;
                         let tile_fraction = if total_tiles == 0 {
@@ -785,6 +815,7 @@ impl CalibRawApp {
                         task.completed_tiles = 0;
                         task.total_tiles = 0;
                         task.step = None;
+                        task.steps = None;
                         // Publishing, if any, cannot be measured; a batch's bar
                         // still measures the batch.
                         task.progress = if task.kind == ExportTaskKind::Single {

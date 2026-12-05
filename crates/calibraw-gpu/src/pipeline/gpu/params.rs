@@ -1177,6 +1177,12 @@ impl GpuParams {
         self.needs_defocus_map() || self.needs_styled_glow_map()
     }
 
+    /// Whether a tiled export builds Lens Blur's and the Glow's full-image
+    /// maps, as `begin_export_defocus` and `begin_export_styled_glow` decide.
+    pub(crate) fn export_map_prepasses(&self) -> (bool, bool) {
+        (self.needs_defocus_map(), self.needs_styled_glow_map())
+    }
+
     /// Whether a tiled export needs the whole-photo tone prepass. The view
     /// transform handles Blacks and global Contrast without it. Highlights,
     /// Shadows and Whites use the guide and histogram; mask Contrast also

@@ -582,6 +582,7 @@
   "Delete permanently": "Kalıcı olarak sil",
   "Delete permanently?": "Kalıcı olarak silinsin mi?",
   "Delete {count} originals permanently?": "{count} özgün dosya kalıcı olarak silinsin mi?",
+  "Steps {completed}/{total}": "Adımlar {completed}/{total}",
   "{display_name} could not be moved to the {trash_name}.": "{display_name}, {trash_name} konumuna taşınamadı.",
   "{count} originals could not be moved to the {trash_name}.": "{count} özgün dosya {trash_name} konumuna taşınamadı.",
   "The original and its saved adjustments will be deleted permanently. This cannot be undone.": "Özgün dosya ve kayıtlı ayarları kalıcı olarak silinecek. Bu işlem geri alınamaz.",

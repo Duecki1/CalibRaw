@@ -581,6 +581,7 @@
   "Delete permanently": "完全に削除",
   "Delete permanently?": "完全に削除しますか？",
   "Delete {count} originals permanently?": "{count}件の元ファイルを完全に削除しますか？",
+  "Steps {completed}/{total}": "ステップ {completed}/{total}",
   "{display_name} could not be moved to the {trash_name}.": "{display_name}を{trash_name}に移動できませんでした。",
   "{count} originals could not be moved to the {trash_name}.": "{count}件の元ファイルを{trash_name}に移動できませんでした。",
   "The original and its saved adjustments will be deleted permanently. This cannot be undone.": "元ファイルと保存された調整は完全に削除されます。この操作は元に戻せません。",

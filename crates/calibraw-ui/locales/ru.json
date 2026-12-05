@@ -582,6 +582,7 @@
   "Delete permanently": "Удалить без возможности восстановления",
   "Delete permanently?": "Удалить без возможности восстановления?",
   "Delete {count} originals permanently?": "Удалить оригиналы без возможности восстановления: {count}?",
+  "Steps {completed}/{total}": "Этапы {completed}/{total}",
   "{display_name} could not be moved to the {trash_name}.": "Не удалось переместить {display_name} в {trash_name}.",
   "{count} originals could not be moved to the {trash_name}.": "Не удалось переместить оригиналы в {trash_name}: {count}.",
   "The original and its saved adjustments will be deleted permanently. This cannot be undone.": "Оригинал и его сохранённые настройки будут удалены без возможности восстановления. Это действие нельзя отменить.",

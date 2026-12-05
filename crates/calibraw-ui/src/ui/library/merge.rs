@@ -647,6 +647,7 @@ impl LibraryState {
             title: task.kind.title().to_owned(),
             detail,
             progress: None,
+            steps: None,
             cancelling: task.cancelled.load(Ordering::Relaxed),
         })
     }

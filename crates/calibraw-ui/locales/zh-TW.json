@@ -581,6 +581,7 @@
   "Delete permanently": "永久刪除",
   "Delete permanently?": "永久刪除？",
   "Delete {count} originals permanently?": "永久刪除 {count} 個原件？",
+  "Steps {completed}/{total}": "步驟 {completed}/{total}",
   "{display_name} could not be moved to the {trash_name}.": "無法將 {display_name} 移至{trash_name}。",
   "{count} originals could not be moved to the {trash_name}.": "無法將 {count} 個原件移至{trash_name}。",
   "The original and its saved adjustments will be deleted permanently. This cannot be undone.": "原件及其儲存的調整將被永久刪除。此操作無法復原。",

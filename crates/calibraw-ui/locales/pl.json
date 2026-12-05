@@ -581,6 +581,7 @@
   "Delete permanently": "Usuń na stałe",
   "Delete permanently?": "Usunąć na stałe?",
   "Delete {count} originals permanently?": "Usunąć na stałe oryginały ({count})?",
+  "Steps {completed}/{total}": "Kroki {completed}/{total}",
   "{display_name} could not be moved to the {trash_name}.": "Nie udało się przenieść {display_name} do kosza ({trash_name}).",
   "{count} originals could not be moved to the {trash_name}.": "Nie udało się przenieść oryginałów ({count}) do kosza ({trash_name}).",
   "The original and its saved adjustments will be deleted permanently. This cannot be undone.": "Oryginał i jego zapisane korekty zostaną usunięte na stałe. Tej operacji nie można cofnąć.",

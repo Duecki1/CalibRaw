@@ -158,6 +158,7 @@
   "Soft": "Moale",
   "Spherical": "Sferică",
   "Square": "Pătrată",
+  "Steps {completed}/{total}": "Pași {completed}/{total}",
   "Style": "Stil",
   "The camera's look could not be matched closely enough for this photo.": "Aspectul camerei nu a putut fi reprodus suficient de precis pentru această fotografie.",
   "The graphics API CalibRaw draws its window and processes photos with. Automatic picks the best one for this device. Try another if the preview shows errors or CalibRaw is unstable. Takes effect after a restart.": "API-ul grafic cu care CalibRaw își desenează fereastra și procesează fotografiile. Automat îl alege pe cel mai bun pentru acest dispozitiv. Încearcă altul dacă previzualizarea afișează erori sau CalibRaw este instabil. Se aplică după o repornire.",

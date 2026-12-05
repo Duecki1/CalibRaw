@@ -103,6 +103,9 @@ fn spawn_desktop_library_batch_export(
                 let item_result =
                     run_export_item(request, Arc::clone(&context.cancellation), |event| {
                         let event = match event {
+                            ExportItemEvent::Planned(steps) => {
+                                LibraryBatchExportEvent::Planned(steps)
+                            }
                             ExportItemEvent::Denoising { completed, total } => {
                                 LibraryBatchExportEvent::Denoising { completed, total }
                             }
@@ -1004,9 +1007,15 @@ impl CalibRawApp {
                         task.completed_tiles = 0;
                         task.total_tiles = 0;
                         task.step = None;
+                        task.steps = None;
                         task.phase = tr("Rendering image…").to_owned();
                     }
                     self.update_library_batch_export_progress();
+                }
+                LibraryBatchExportEvent::Planned(steps) => {
+                    if let Some(task) = self.export.task.as_mut() {
+                        task.steps = Some(steps);
+                    }
                 }
                 LibraryBatchExportEvent::Progress {
                     completed_tiles,
@@ -1016,6 +1025,7 @@ impl CalibRawApp {
                         task.completed_tiles = completed_tiles;
                         task.total_tiles = total_tiles;
                         task.step = None;
+                        task.begin_stage(ExportStage::Tiles);
                         task.phase = tr("Rendering image…").to_owned();
                     }
                     self.update_library_batch_export_progress();
@@ -1027,6 +1037,7 @@ impl CalibRawApp {
                 }
                 LibraryBatchExportEvent::Denoising { completed, total } => {
                     if let Some(task) = self.export.task.as_mut() {
+                        task.begin_stage(ExportStage::Denoise);
                         task.phase = ai_denoise_phase(completed, total);
                     }
                 }
@@ -1044,6 +1055,7 @@ impl CalibRawApp {
                     if let Some(task) = self.export.task.as_mut() {
                         task.completed_tiles = 0;
                         task.total_tiles = 0;
+                        task.steps = None;
                         task.phase = tr("Preparing next image…").to_owned();
                     }
                     self.update_library_batch_export_progress();

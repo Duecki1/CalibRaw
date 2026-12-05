@@ -158,6 +158,7 @@
   "Soft": "Morbido",
   "Spherical": "Sferica",
   "Square": "Quadrata",
+  "Steps {completed}/{total}": "Passaggi {completed}/{total}",
   "Style": "Stile",
   "The camera's look could not be matched closely enough for this photo.": "Non è stato possibile riprodurre con sufficiente precisione il look della fotocamera per questa foto.",
   "The graphics API CalibRaw draws its window and processes photos with. Automatic picks the best one for this device. Try another if the preview shows errors or CalibRaw is unstable. Takes effect after a restart.": "L'API grafica con cui CalibRaw disegna la finestra ed elabora le foto. Automatico sceglie la migliore per questo dispositivo. Provane un'altra se l'anteprima mostra errori o CalibRaw è instabile. Ha effetto dopo il riavvio.",

@@ -582,6 +582,7 @@
   "Delete permanently": "Видалити назавжди",
   "Delete permanently?": "Видалити назавжди?",
   "Delete {count} originals permanently?": "Видалити назавжди оригінали ({count})?",
+  "Steps {completed}/{total}": "Етапи {completed}/{total}",
   "{display_name} could not be moved to the {trash_name}.": "Не вдалося перемістити {display_name} до {trash_name}.",
   "{count} originals could not be moved to the {trash_name}.": "Не вдалося перемістити оригінали ({count}) до {trash_name}.",
   "The original and its saved adjustments will be deleted permanently. This cannot be undone.": "Оригінал і його збережені налаштування буде видалено назавжди. Цю дію не можна скасувати.",

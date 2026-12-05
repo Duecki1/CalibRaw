@@ -3,8 +3,8 @@ use crate::pipeline::RawThumbnail;
 use crate::pipeline::{
     affected_stage, build_proxy, build_region_proxy_until, is_unsupported_raw_error,
     load_raw_file_with_profile_selection, preview_mask_layer_capacity, spawn_tiled_export,
-    BrushMode, CameraProfileMode, ExportEvent, ExportFormat, ExportMetadata, ExportSettings,
-    ExportStep, ExportStepProgress, ExposureParams, GeometryTransform, GpuParams,
+    BrushMode, CameraProfileMode, ExportEvent, ExportFormat, ExportMetadata, ExportPlan,
+    ExportSettings, ExportStep, ExportStepProgress, ExposureParams, GeometryTransform, GpuParams,
     GpuProgramPrewarm, LensCorrection, LensfunCatalog, LensfunCorrections, LensfunLens, LoadedRaw,
     ManualLensCorrection, MaskGeometry, MaskImage, MaskKind, MaskRgbImage, MaskStack,
     MobilePreviewRole, NativeRect, PerspectiveGuide, PipelineOptions, PreviewResourceShape,

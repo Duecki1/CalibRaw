@@ -154,6 +154,7 @@ fn export_task_view(task: &ExportTask) -> BackgroundTaskView {
         title,
         detail: task.phase.clone(),
         progress: measurable.then_some(task.progress.clamp(0.0, 1.0)),
+        steps: task.steps_text(),
         cancelling: task.cancelling,
     }
 }
@@ -162,8 +163,12 @@ fn export_task_view(task: &ExportTask) -> BackgroundTaskView {
 /// the whole task with the running phase beside it, since images and tiles
 /// mix while it advances.
 fn background_task_progress(task: &BackgroundTaskView) -> ForegroundProgress {
-    match task.progress {
+    let progress = match task.progress {
         Some(fraction) => ForegroundProgress::fraction(fraction, task.detail.as_str()),
         None => ForegroundProgress::indeterminate(task.detail.as_str()),
+    };
+    match &task.steps {
+        Some(steps) => progress.with_detail(steps.as_str()),
+        None => progress,
     }
 }

@@ -158,6 +158,7 @@
   "Soft": "Blød",
   "Spherical": "Sfærisk",
   "Square": "Kvadratisk",
+  "Steps {completed}/{total}": "Trin {completed}/{total}",
   "Style": "Stil",
   "The camera's look could not be matched closely enough for this photo.": "Kameraets look kunne ikke efterlignes præcist nok for dette foto.",
   "The graphics API CalibRaw draws its window and processes photos with. Automatic picks the best one for this device. Try another if the preview shows errors or CalibRaw is unstable. Takes effect after a restart.": "Den grafik-API, CalibRaw tegner sit vindue og behandler fotos med. Automatisk vælger den bedste til denne enhed. Prøv en anden, hvis forhåndsvisningen viser fejl, eller CalibRaw er ustabil. Træder i kraft efter en genstart.",

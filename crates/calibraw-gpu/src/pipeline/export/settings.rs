@@ -307,6 +307,57 @@ pub struct ExportStepProgress {
     pub total: usize,
 }
 
+/// The steps a tiled export runs, in order: the prepasses its edit reads
+/// ([`ExportStep`]), rendering the final tiles ([`ExportEvent::Progress`]),
+/// then [`ExportStep::Finalizing`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExportPlan {
+    tone_analysis: bool,
+    lens_blur_map: bool,
+    glow_map: bool,
+}
+
+impl ExportPlan {
+    /// The steps of exporting `raw` with `exposure` and `masks`. The export
+    /// decides its prepasses from the parameters of its first tile, which
+    /// depend on the edit and the photo's size, not on the tile, so they
+    /// match these. An export probe (`export-probe` in the diagnostics
+    /// directory) also runs the tone analysis, which this does not count.
+    pub fn for_edit(raw: &LoadedRaw, exposure: &ExposureParams, masks: &MaskStack) -> Self {
+        let params = GpuParams::new(exposure, masks, raw);
+        let (lens_blur_map, glow_map) = params.export_map_prepasses();
+        Self {
+            tone_analysis: params.needs_export_tone_prepass(),
+            lens_blur_map,
+            glow_map,
+        }
+    }
+
+    /// Every step: the prepasses, rendering the tiles and finalizing.
+    pub fn step_count(self) -> usize {
+        self.steps_before_tiles() + 2
+    }
+
+    /// The steps that finish before the final tiles render: the prepasses.
+    pub fn steps_before_tiles(self) -> usize {
+        usize::from(self.tone_analysis)
+            + usize::from(self.lens_blur_map)
+            + usize::from(self.glow_map)
+    }
+
+    /// The steps that finish before `step` begins.
+    pub fn steps_before(self, step: ExportStep) -> usize {
+        match step {
+            ExportStep::ToneAnalysis => 0,
+            ExportStep::LensBlurMap => usize::from(self.tone_analysis),
+            ExportStep::GlowMap => {
+                usize::from(self.tone_analysis) + usize::from(self.lens_blur_map)
+            }
+            ExportStep::Finalizing => self.steps_before_tiles() + 1,
+        }
+    }
+}
+
 /// What an export writes.
 #[derive(Clone, Debug)]
 pub enum ExportFiles {

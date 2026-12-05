@@ -32,7 +32,7 @@ impl CalibRawApp {
         } else {
             tr("CalibRaw export")
         };
-        let detail = (task.total > 1).then(|| {
+        let images = (task.total > 1).then(|| {
             tr_fmt(
                 "{completed} / {total} images complete",
                 &[
@@ -41,6 +41,10 @@ impl CalibRawApp {
                 ],
             )
         });
+        let detail = match (images, task.steps_text()) {
+            (Some(images), Some(steps)) => Some(format!("{images} · {steps}")),
+            (images, steps) => images.or(steps),
+        };
         let percent = (task.progress.clamp(0.0, 1.0) * 100.0).round() as i32;
         if let Err(error) =
             self.platform

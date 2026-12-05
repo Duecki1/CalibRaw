@@ -209,6 +209,8 @@ pub(super) enum LibraryBatchExportEvent {
         completed_tiles: usize,
         total_tiles: usize,
     },
+    /// See [`ExportItemEvent::Planned`].
+    Planned(ExportSteps),
     /// See [`ExportEvent::Step`].
     Step(ExportStepProgress),
     /// See [`ExportItemEvent::Denoising`].
@@ -234,8 +236,58 @@ pub(super) enum ExportTaskKind {
     Replay,
 }
 
+/// The steps of one export, in order: the AI denoise its edit needs, then
+/// those of the tiled export ([`ExportPlan`]).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ExportSteps {
+    denoise: bool,
+    plan: ExportPlan,
+    /// The steps finished, those before the running one.
+    completed: usize,
+}
+
+/// A step of one export as [`ExportSteps`] counts it.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ExportStage {
+    Denoise,
+    /// A prepass or finalizing.
+    Step(ExportStep),
+    /// Rendering the final tiles.
+    Tiles,
+}
+
+impl ExportSteps {
+    pub(super) fn new(denoise: bool, plan: ExportPlan) -> Self {
+        Self {
+            denoise,
+            plan,
+            completed: 0,
+        }
+    }
+
+    /// Notes that `stage` began.
+    pub(super) fn begin(&mut self, stage: ExportStage) {
+        let denoise = usize::from(self.denoise);
+        self.completed = match stage {
+            ExportStage::Denoise => 0,
+            ExportStage::Step(step) => denoise + self.plan.steps_before(step),
+            ExportStage::Tiles => denoise + self.plan.steps_before_tiles(),
+        };
+    }
+
+    pub(super) fn completed(self) -> usize {
+        self.completed
+    }
+
+    pub(super) fn total(self) -> usize {
+        usize::from(self.denoise) + self.plan.step_count()
+    }
+}
+
 /// What the worker of one export reports.
 pub(super) enum ExportItemEvent {
+    /// The steps the export runs, sent before the first.
+    Planned(ExportSteps),
     /// The AI denoise the edit needs is being restored or run; rendering
     /// starts after it. `total` is 0 while no tile count is known.
     Denoising {
@@ -360,6 +412,9 @@ pub(crate) struct ExportTask {
     /// The step before or after the final tiles that is running, which
     /// `phase` names; `None` while preparing or rendering tiles.
     pub(super) step: Option<ExportStepProgress>,
+    /// The steps of the export rendering now and how many are done; `None`
+    /// until its worker plans them, and between a batch's images.
+    pub(super) steps: Option<ExportSteps>,
     pub(super) cancelling: bool,
 }
 

@@ -581,6 +581,7 @@
   "Delete permanently": "Expunge permanently",
   "Delete permanently?": "Expunge permanently?",
   "Delete {count} originals permanently?": "Expunge {count} originals permanently?",
+  "Steps {completed}/{total}": "Steps {completed}/{total}",
   "{display_name} could not be moved to the {trash_name}.": "{display_name} could not be conveyed to the {trash_name}.",
   "{count} originals could not be moved to the {trash_name}.": "{count} originals could not be conveyed to the {trash_name}.",
   "The original and its saved adjustments will be deleted permanently. This cannot be undone.": "The original and its saved adjustments shall be expunged permanently. This decision is irrevocable, so pray choose with care.",

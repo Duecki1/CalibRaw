@@ -158,6 +158,7 @@
   "Soft": "Doux",
   "Spherical": "Sphérique",
   "Square": "Carrée",
+  "Steps {completed}/{total}": "Étapes {completed}/{total}",
   "Style": "Style",
   "The camera's look could not be matched closely enough for this photo.": "Le rendu du boîtier n’a pas pu être reproduit assez fidèlement pour cette photo.",
   "The graphics API CalibRaw draws its window and processes photos with. Automatic picks the best one for this device. Try another if the preview shows errors or CalibRaw is unstable. Takes effect after a restart.": "L'API graphique avec laquelle CalibRaw dessine sa fenêtre et traite les photos. Automatique choisit la meilleure pour cet appareil. Essayez-en une autre si l'aperçu affiche des erreurs ou si CalibRaw est instable. Prend effet après un redémarrage.",

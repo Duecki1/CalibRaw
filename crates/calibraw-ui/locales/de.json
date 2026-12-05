@@ -581,6 +581,7 @@
   "Delete permanently": "Endgültig löschen",
   "Delete permanently?": "Endgültig löschen?",
   "Delete {count} originals permanently?": "{count} Originale endgültig löschen?",
+  "Steps {completed}/{total}": "Schritte {completed}/{total}",
   "{display_name} could not be moved to the {trash_name}.": "{display_name} konnte nicht in den {trash_name} verschoben werden.",
   "{count} originals could not be moved to the {trash_name}.": "{count} Originale konnten nicht in den {trash_name} verschoben werden.",
   "The original and its saved adjustments will be deleted permanently. This cannot be undone.": "Das Original und seine gespeicherten Anpassungen werden endgültig gelöscht. Dies kann nicht rückgängig gemacht werden.",

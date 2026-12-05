@@ -158,6 +158,7 @@
   "Soft": "Suave",
   "Spherical": "Esférica",
   "Square": "Cuadrada",
+  "Steps {completed}/{total}": "Pasos {completed}/{total}",
   "Style": "Estilo",
   "The camera's look could not be matched closely enough for this photo.": "No se pudo reproducir con suficiente precisión el aspecto de la cámara en esta foto.",
   "The graphics API CalibRaw draws its window and processes photos with. Automatic picks the best one for this device. Try another if the preview shows errors or CalibRaw is unstable. Takes effect after a restart.": "La API gráfica con la que CalibRaw dibuja su ventana y procesa las fotos. Automático elige la mejor para este dispositivo. Prueba otra si la vista previa muestra errores o CalibRaw es inestable. Se aplica tras reiniciar.",

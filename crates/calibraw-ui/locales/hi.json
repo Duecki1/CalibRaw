@@ -581,6 +581,7 @@
   "Delete permanently": "स्थायी रूप से हटाएँ",
   "Delete permanently?": "स्थायी रूप से हटाएँ?",
   "Delete {count} originals permanently?": "{count} मूल फ़ाइलें स्थायी रूप से हटाएँ?",
+  "Steps {completed}/{total}": "चरण {completed}/{total}",
   "{display_name} could not be moved to the {trash_name}.": "{display_name} को {trash_name} में नहीं ले जाया जा सका।",
   "{count} originals could not be moved to the {trash_name}.": "{count} मूल फ़ाइलों को {trash_name} में नहीं ले जाया जा सका।",
   "The original and its saved adjustments will be deleted permanently. This cannot be undone.": "मूल फ़ाइल और उसके सहेजे गए समायोजन स्थायी रूप से हटा दिए जाएँगे। इसे पूर्ववत नहीं किया जा सकता।",

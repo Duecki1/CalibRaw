@@ -938,6 +938,17 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         // The tips start from the clock; the capture shows a
                         // fixed one.
                         app.ui.progress_tips.next = 1;
+                        // Rendering the tiles after the AI denoise.
+                        let steps = app.develop.loaded_raw.as_deref().map(|raw| {
+                            let plan = ExportPlan::for_edit(
+                                raw,
+                                &ExposureParams::default(),
+                                &MaskStack::default(),
+                            );
+                            let mut steps = ExportSteps::new(true, plan);
+                            steps.begin(ExportStage::Tiles);
+                            steps
+                        });
                         // No worker: the task stays where it is set.
                         app.export.task = Some(ExportTask {
                             kind: ExportTaskKind::Single,
@@ -954,6 +965,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             completed_tiles: 35,
                             total_tiles: 63,
                             step: None,
+                            steps,
                             cancelling: false,
                         });
                     }
