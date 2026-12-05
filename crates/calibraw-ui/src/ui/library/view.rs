@@ -124,11 +124,16 @@ impl Library {
         let mut library_action = None;
 
         let in_linked_folder = app.library.linked_folder_label().is_some();
-        let narrow = narrow_library(ui.available_width());
+        let phone = app.shell() == crate::ui::layout::Shell::Phone;
+        // The desktop shell's top bar has the header and chose this frame.
+        let narrow = if phone {
+            narrow_library(ui.available_width())
+        } else {
+            library_toolbar_narrow(ui.ctx())
+        };
         // A phone's narrow library moves search and Sort & filter from the
         // header into a bar at the bottom, beside Add photos.
-        let bottom_bar =
-            caps.has_media_library() && narrow && app.shell() == crate::ui::layout::Shell::Phone;
+        let bottom_bar = caps.has_media_library() && narrow && phone;
         show_grid_header(ui, app, narrow, bottom_bar);
         app.library
             .follow_document(super::review::current_document_id(app));
@@ -291,8 +296,8 @@ fn add_photos_button(ui: &mut Ui, kind: ButtonKind, labelled: bool) -> egui::Res
 /// label for it.
 const MIN_BOTTOM_BAR_SEARCH_WIDTH: f32 = 100.0;
 
-/// Width below which the library header has no room for search and the
-/// View and Sort & filter menus beside the title.
+/// Width below which a phone's library header has no room for search and
+/// the View and Sort & filter menus beside the title.
 const NARROW_LIBRARY_WIDTH: f32 = 660.0;
 
 fn narrow_library(width: f32) -> bool {
@@ -434,142 +439,175 @@ fn add_photos_menu(response: &egui::Response, app: &mut CalibRawApp, frame: &efr
     });
 }
 
-/// The library's header: the folder sidebar toggle, the title, Select and
-/// More, then search and the View and Sort & filter menus where the library
-/// is wide enough. A `narrow` library puts search and Sort & filter in a
-/// second row, or leaves them to the `bottom_bar`.
-fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool, bottom_bar: bool) {
+/// Narrowest desktop-shell top bar that holds the library's search and its
+/// Size and Sort & filter menus beside the tabs and the title; a narrower
+/// one leaves search and Sort & filter to a row above the grid.
+const NARROW_LIBRARY_TOOLBAR_WIDTH: f32 = 900.0;
+
+fn library_toolbar_narrow_id() -> egui::Id {
+    egui::Id::new("library-toolbar-narrow")
+}
+
+impl Library {
+    /// The library's start of the desktop shell's top bar, after the tabs in
+    /// a left-to-right row: the folder sidebar toggle while the column is
+    /// closed, then the folder's title, which ellipsizes in what is left.
+    pub(crate) fn show_toolbar_title(ui: &mut Ui, app: &mut CalibRawApp, icon_edge: egui::Vec2) {
+        show_folder_sidebar_toggle(ui, app, icon_edge);
+        let title = library_header_title(app);
+        // Strong body text, like Develop's photo name in the same bar.
+        ui.add(egui::Label::new(egui::RichText::new(&title).strong()).truncate())
+            .on_hover_text(&title);
+    }
+
+    /// The library's controls at the end of the desktop shell's top bar, a
+    /// right-to-left row, rightmost first: Refresh, Select, then the Sort &
+    /// filter and Size menus and search where the bar is `toolbar_width`
+    /// wide enough ([`NARROW_LIBRARY_TOOLBAR_WIDTH`]). `title_room` is what
+    /// the row keeps free for the tabs before the title.
+    pub(crate) fn show_toolbar_controls(
+        ui: &mut Ui,
+        app: &mut CalibRawApp,
+        toolbar_width: f32,
+        icon_edge: egui::Vec2,
+        title_room: f32,
+    ) {
+        let narrow = toolbar_width < NARROW_LIBRARY_TOOLBAR_WIDTH;
+        // The grid, drawn after the bar this frame, puts what the bar leaves
+        // out in a row of its own.
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(library_toolbar_narrow_id(), narrow));
+        // The desktop shell has Settings in the bar, which leaves Refresh as
+        // More's only item: a button of its own.
+        let refresh = ui
+            .add_enabled_ui(
+                app.library.location.is_some() && !app.library.scanning,
+                |ui| {
+                    moduwu_design::ghost_icon_button(
+                        ui,
+                        egui_phosphor::bold::ARROW_CLOCKWISE,
+                        icon_edge,
+                        tr("Refresh library"),
+                    )
+                },
+            )
+            .inner;
+        if refresh.clicked() {
+            app.library.refresh(ui.ctx());
+        }
+        show_header_controls(ui, app, icon_edge, narrow, title_room);
+    }
+}
+
+/// Whether the desktop shell's top bar left search and Sort & filter out
+/// this frame ([`Library::show_toolbar_controls`]).
+fn library_toolbar_narrow(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp(library_toolbar_narrow_id()))
+        .unwrap_or(false)
+}
+
+/// Opens the folder sidebar, shown while it is closed.
+fn show_folder_sidebar_toggle(ui: &mut Ui, app: &mut CalibRawApp, size: egui::Vec2) {
+    if !app.library.folder_sidebar_open()
+        && moduwu_design::ghost_icon_button(ui, Icon::Panel, size, tr("Open folder sidebar"))
+            .clicked()
+    {
+        app.set_library_folder_sidebar_open(true);
+    }
+}
+
+/// Select, then search and the View and Sort & filter menus unless the
+/// header is `narrow`, in a right-to-left row whose start keeps
+/// `title_room` free. Buttons without a label are `toolbar_size`.
+fn show_header_controls(
+    ui: &mut Ui,
+    app: &mut CalibRawApp,
+    toolbar_size: egui::Vec2,
+    narrow: bool,
+    title_room: f32,
+) {
     let has_location = app.library.location.is_some();
     let mobile = app.caps().is_mobile();
-    // A phone's header stands in for the desktop shell's top bar, with
-    // background tasks and Settings.
-    let phone = app.shell() == crate::ui::layout::Shell::Phone;
-    let title = library_header_title(app);
-    let toolbar_size = egui::Vec2::splat(if mobile {
-        48.0
-    } else {
-        Metrics::of(ui.ctx()).control_height
-    });
-    moduwu_design::toolbar_row(ui, |ui| {
-        if !app.library.folder_sidebar_open()
-            && moduwu_design::ghost_icon_button(
-                ui,
-                Icon::Panel,
-                toolbar_size,
-                tr("Open folder sidebar"),
-            )
+    if has_location {
+        let selecting = app.library.is_selecting();
+        if ui
+            .add_enabled_ui(!app.library.entries.is_empty(), |ui| {
+                if mobile {
+                    // Beside Size and Sort & filter it is as large as
+                    // they are; a narrow header holds icons only.
+                    let button = if narrow {
+                        moduwu_design::labelled_icon_button
+                    } else {
+                        moduwu_design::large_labelled_icon_button
+                    };
+                    button(
+                        ui,
+                        if selecting {
+                            ButtonKind::Selected
+                        } else {
+                            ButtonKind::Ghost
+                        },
+                        Some(Icon::Check),
+                        tr("Select"),
+                        None,
+                    )
+                } else {
+                    moduwu_design::ghost_icon_toggle_button(
+                        ui,
+                        egui_phosphor::bold::CHECK_SQUARE_OFFSET,
+                        selecting,
+                        toolbar_size,
+                        tr("Select photos"),
+                    )
+                }
+            })
+            .inner
             .clicked()
         {
-            app.set_library_folder_sidebar_open(true);
+            if selecting {
+                app.library.clear_selection();
+            } else {
+                app.library.begin_selection();
+            }
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if phone {
-                app.show_background_tasks(ui);
-            }
-            let more =
-                moduwu_design::ghost_icon_button(ui, Icon::More, toolbar_size, tr("More actions"));
-            moduwu_design::dropdown_menu(&more, |ui| {
-                use egui_phosphor::bold;
-                use moduwu_design::MenuItem;
-                moduwu_design::menu_title(ui, tr("Library"));
-                if ui
-                    .add_enabled(
-                        app.library.location.is_some() && !app.library.scanning,
-                        MenuItem::new(tr("Refresh library")).icon(bold::ARROW_CLOCKWISE),
-                    )
-                    .clicked()
-                {
-                    app.library.refresh(ui.ctx());
-                    ui.close();
-                }
-                if phone
-                    && ui
-                        .add(MenuItem::new(tr("Settings")).icon(Icon::Gear))
-                        .clicked()
-                {
-                    app.activate_tab(AppTab::Settings);
-                    ui.close();
-                }
-            });
+    }
 
-            if has_location {
-                let selecting = app.library.is_selecting();
-                if ui
-                    .add_enabled_ui(!app.library.entries.is_empty(), |ui| {
-                        if mobile {
-                            // Beside Size and Sort & filter it is as large as
-                            // they are; a narrow header holds icons only.
-                            let button = if narrow {
-                                moduwu_design::labelled_icon_button
-                            } else {
-                                moduwu_design::large_labelled_icon_button
-                            };
-                            button(
-                                ui,
-                                if selecting {
-                                    ButtonKind::Selected
-                                } else {
-                                    ButtonKind::Ghost
-                                },
-                                Some(Icon::Check),
-                                tr("Select"),
-                                None,
-                            )
-                        } else {
-                            moduwu_design::ghost_icon_toggle_button(
-                                ui,
-                                egui_phosphor::bold::CHECK_SQUARE_OFFSET,
-                                selecting,
-                                toolbar_size,
-                                tr("Select photos"),
-                            )
-                        }
-                    })
-                    .inner
-                    .clicked()
-                {
-                    if selecting {
-                        app.library.clear_selection();
-                    } else {
-                        app.library.begin_selection();
-                    }
-                }
-            }
+    if has_location && !narrow {
+        let mut sort = app.library.sort_order();
+        let mut view = app.library.view();
+        let mut filter = app.library.photo_filter;
+        let mut stack = app.library.stacks_raw_companions();
+        sort_filter_popup(
+            ui,
+            &mut sort,
+            &mut filter,
+            &mut stack,
+            SortFilterButton::Labelled,
+        );
+        view_popup(ui, &mut view);
+        app.set_library_sort_order(sort);
+        app.set_library_view(view);
+        app.library.photo_filter = filter;
+        app.set_library_stack_raw_companions(stack);
+        let width = ((ui.available_width() - title_room) * 0.52).clamp(128.0, 230.0);
+        show_filename_search(ui, app, width);
+    }
+}
 
-            if has_location && !narrow {
-                let mut sort = app.library.sort_order();
-                let mut view = app.library.view();
-                let mut filter = app.library.photo_filter;
-                let mut stack = app.library.stacks_raw_companions();
-                sort_filter_popup(
-                    ui,
-                    &mut sort,
-                    &mut filter,
-                    &mut stack,
-                    SortFilterButton::Labelled,
-                );
-                view_popup(ui, &mut view);
-                app.set_library_sort_order(sort);
-                app.set_library_view(view);
-                app.library.photo_filter = filter;
-                app.set_library_stack_raw_companions(stack);
-                let width = (ui.available_width() * 0.52).clamp(128.0, 230.0);
-                show_filename_search(ui, app, width);
-            }
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&title)
-                            .strong()
-                            .size(moduwu_design::PANEL_TITLE_TEXT_SIZE),
-                    )
-                    .truncate(),
-                )
-                .on_hover_text(&title);
-            });
-        });
-    });
-    if has_location && narrow && !bottom_bar {
+/// The library's header on a phone, where it stands in for the desktop
+/// shell's top bar: the folder sidebar toggle, the title, Select and More,
+/// then search and the View and Sort & filter menus where the library is
+/// wide enough. A `narrow` library puts search and Sort & filter in a
+/// second row, or leaves them to the `bottom_bar`. The desktop shell has
+/// these in its top bar and shows only the rows below them here.
+fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool, bottom_bar: bool) {
+    let has_location = app.library.location.is_some();
+    let phone = app.shell() == crate::ui::layout::Shell::Phone;
+    if phone {
+        show_phone_header_row(ui, app, narrow);
+    }
+    let search_row = has_location && narrow && !bottom_bar;
+    if search_row {
         moduwu_design::toolbar_row(ui, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 show_sort_filter_button(ui, app);
@@ -578,7 +616,8 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool, bottom_bar
             });
         });
     }
-    if let Some(progress) = app.library.thumbnail_background_progress() {
+    let progress = app.library.thumbnail_background_progress();
+    if let Some(progress) = progress {
         let counts: [(&str, &dyn std::fmt::Display); 2] = [
             ("completed", &progress.completed),
             ("total", &progress.total),
@@ -595,7 +634,64 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool, bottom_bar
             false,
         );
     }
-    moduwu_design::section_divider(ui);
+    // The desktop shell's grid starts at the top of its surface unless a
+    // row sits above it.
+    if phone || search_row || progress.is_some() {
+        moduwu_design::section_divider(ui);
+    }
+}
+
+/// The first row of a phone's library header, with background tasks, and
+/// Settings in More.
+fn show_phone_header_row(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool) {
+    let title = library_header_title(app);
+    let toolbar_size = egui::Vec2::splat(if app.caps().is_mobile() {
+        48.0
+    } else {
+        Metrics::of(ui.ctx()).control_height
+    });
+    moduwu_design::toolbar_row(ui, |ui| {
+        show_folder_sidebar_toggle(ui, app, toolbar_size);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            app.show_background_tasks(ui);
+            let more =
+                moduwu_design::ghost_icon_button(ui, Icon::More, toolbar_size, tr("More actions"));
+            moduwu_design::dropdown_menu(&more, |ui| {
+                use egui_phosphor::bold;
+                use moduwu_design::MenuItem;
+                moduwu_design::menu_title(ui, tr("Library"));
+                if ui
+                    .add_enabled(
+                        app.library.location.is_some() && !app.library.scanning,
+                        MenuItem::new(tr("Refresh library")).icon(bold::ARROW_CLOCKWISE),
+                    )
+                    .clicked()
+                {
+                    app.library.refresh(ui.ctx());
+                    ui.close();
+                }
+                if ui
+                    .add(MenuItem::new(tr("Settings")).icon(Icon::Gear))
+                    .clicked()
+                {
+                    app.activate_tab(AppTab::Settings);
+                    ui.close();
+                }
+            });
+            show_header_controls(ui, app, toolbar_size, narrow, 0.0);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&title)
+                            .strong()
+                            .size(moduwu_design::PANEL_TITLE_TEXT_SIZE),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(&title);
+            });
+        });
+    });
 }
 
 fn show_filename_search(ui: &mut Ui, app: &mut CalibRawApp, width: f32) {

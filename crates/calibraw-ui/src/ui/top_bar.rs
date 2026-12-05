@@ -162,6 +162,16 @@ impl TopBar {
             }
 
             app.show_background_tasks(ui);
+            if app.ui.active_tab == AppTab::Library {
+                let title_room = tabs_width + Self::group_gap(ui);
+                crate::ui::library::Library::show_toolbar_controls(
+                    ui,
+                    app,
+                    toolbar_width,
+                    Self::icon_edge(ui),
+                    title_room,
+                );
+            }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let mut tab = app.ui.active_tab;
                 if moduwu_design::segmented_control(
@@ -177,9 +187,17 @@ impl TopBar {
                 {
                     app.activate_tab(tab);
                 }
-                if app.ui.active_tab == AppTab::Develop {
-                    ui.add_space(Self::group_gap(ui));
-                    Self::show_photo_title(ui, app);
+                match app.ui.active_tab {
+                    AppTab::Develop => {
+                        ui.add_space(Self::group_gap(ui));
+                        Self::show_photo_title(ui, app);
+                    }
+                    AppTab::Library => {
+                        ui.add_space(Self::group_gap(ui));
+                        let icon_edge = Self::icon_edge(ui);
+                        crate::ui::library::Library::show_toolbar_title(ui, app, icon_edge);
+                    }
+                    AppTab::Settings => {}
                 }
             });
         });
