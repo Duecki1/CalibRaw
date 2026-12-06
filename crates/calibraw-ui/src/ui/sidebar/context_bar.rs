@@ -10,8 +10,8 @@ use super::*;
 pub(crate) enum ContextBar {
     /// The retouch tools.
     RetouchTools,
-    /// New, the masks and the open mask's components, with the button that
-    /// adds a component pinned at the end.
+    /// New, the masks and the open mask's components, followed by Add,
+    /// Subtract and Intersect.
     MaskSelector,
 }
 

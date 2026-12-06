@@ -3,7 +3,8 @@
 Status: implemented, not yet tried on a phone. Changed after use: the desktop
 list keeps its thumbnail sizes from before, and so does the phone selector for
 vertical photos, with lower thumbnails for wider ones; the selector's Add,
-Subtract and Intersect are one button whose picker chooses between them.
+Subtract and Intersect are not pinned but follow the open mask's components: a
+full-height Add, with Subtract over Intersect at its right, all one width.
 Captures of the state before
 (revision `0846da203`):
 `~/calibraw-baselines/2026-12-06-0846da203-mask-rework-plan`.

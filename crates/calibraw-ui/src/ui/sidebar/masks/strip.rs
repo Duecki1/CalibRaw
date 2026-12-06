@@ -134,8 +134,7 @@ impl Sidebar {
 
     /// Draw the group and sub-mask cards and return what the user changed,
     /// the height the cards took, and whether a tap on the selected component
-    /// asks for its settings. The mask selector ends with the button that adds
-    /// a component, which stays in view while the cards scroll.
+    /// asks for its settings.
     fn show_mask_strip_contents(
         ui: &mut Ui,
         input: &MaskStripInput<'_>,
@@ -159,12 +158,8 @@ impl Sidebar {
         let height = match orientation {
             MaskStripOrientation::Horizontal => {
                 let full = ui.available_rect_before_wrap();
-                let mut cards = full;
-                if input.selected_mask.is_some() {
-                    cards.max.x -= kind_picker::ADD_BUTTON_WIDTH + moduwu_design::SPACE_XS;
-                }
-                let mut row = ui.new_child(egui::UiBuilder::new().max_rect(cards));
-                row.shrink_clip_rect(cards);
+                let mut row = ui.new_child(egui::UiBuilder::new().max_rect(full));
+                row.shrink_clip_rect(full);
                 egui::ScrollArea::horizontal()
                     .id_salt("vertical-mask-card-strip")
                     .scroll_source(scroll_source)
@@ -175,22 +170,6 @@ impl Sidebar {
                             show_cards(ui)
                         });
                     });
-                if let Some(index) = input.selected_mask {
-                    let pinned = egui::Rect::from_min_max(
-                        egui::pos2(cards.right() + moduwu_design::SPACE_XS, full.top()),
-                        full.max,
-                    );
-                    let mut end = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(pinned)
-                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                    );
-                    requests.add_component = kind_picker::add_component_button(
-                        &mut end,
-                        input.masks[index].components.len() < MAX_MASK_COMPONENTS,
-                        input.strip_tiles,
-                    );
-                }
                 ui.advance_cursor_after_rect(full);
                 full.height()
             }
@@ -285,14 +264,11 @@ impl Sidebar {
                             drag,
                             requests,
                         );
-                        // The mask selector pins its own button at its end.
-                        if input.strip_tiles.orientation == MaskStripOrientation::Vertical {
-                            requests.add_component = kind_picker::add_component_buttons(
-                                ui,
-                                input.masks[index].components.len() < MAX_MASK_COMPONENTS,
-                                kind_picker::AddComponentStyle::Tiles(input.strip_tiles),
-                            );
-                        }
+                        requests.add_component = kind_picker::add_component_buttons(
+                            ui,
+                            input.masks[index].components.len() < MAX_MASK_COMPONENTS,
+                            kind_picker::AddComponentStyle::Tiles(input.strip_tiles),
+                        );
                     });
                     return;
                 }
@@ -974,8 +950,8 @@ fn paint_drop_highlight(ui: &Ui, rect: egui::Rect) {
     );
 }
 
-/// Lays out the selected mask's card, its component cards and, in the side
-/// strip, Add, Subtract and Intersect on one surface in a mask strip (`strip`), tinted like a selected row, so the
+/// Lays out the selected mask's card, its component cards and Add, Subtract
+/// and Intersect on one surface in a mask strip (`strip`), tinted like a selected row, so the
 /// components read as that mask's parts.
 fn open_mask_frame(
     ui: &mut Ui,

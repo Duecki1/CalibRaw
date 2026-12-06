@@ -44,13 +44,18 @@ const GROUPS: [(&str, &[MaskKind]); 3] = [
 /// selector across it, the side strip down the canvas's right edge. Its
 /// cards are `card_depth` points across the strip and at least `min_along`
 /// along it, around a mask's thumbnail `thumbnail` points across and a
-/// component's `component_thumbnail`. With them is New mask's tile.
+/// component's `component_thumbnail`. With them are New mask's tile and the
+/// buttons that add a component, after the open mask's components: in the
+/// selector a full-height Add with Subtract over Intersect at its right, each
+/// `combine_extent` points wide; in the side strip a column of rows
+/// `combine_extent` tall each.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct StripTiles {
     pub(super) orientation: MaskStripOrientation,
     pub(super) thumbnail: f32,
     pub(super) component_thumbnail: f32,
     pub(super) new_mask: egui::Vec2,
+    pub(super) combine_extent: f32,
     pub(super) card_depth: f32,
     pub(super) min_along: f32,
 }
@@ -189,9 +194,10 @@ pub(super) enum AddComponentStyle {
     /// glyph or, where that does not fit, under it, and a row each where
     /// neither fits. The mask list.
     Row(f32),
-    /// Three buttons stacked in the side strip (`StripTiles`), as wide as its
-    /// cards. Each name shows beside its glyph where all three fit, and
-    /// glyphs alone otherwise.
+    /// Three buttons of a mask strip (`StripTiles`): in the mask selector
+    /// as tall as its cards ([`selector_combine_buttons`]), in the side strip
+    /// stacked and as wide as its cards. Each name shows beside its glyph
+    /// where all three fit, and glyphs alone otherwise.
     Tiles(StripTiles),
 }
 
@@ -216,6 +222,11 @@ pub(super) fn add_component_buttons(
     enabled: bool,
     style: AddComponentStyle,
 ) -> Option<(MaskKind, MaskCombineMode)> {
+    if let AddComponentStyle::Tiles(strip) = style {
+        if strip.orientation == MaskStripOrientation::Horizontal {
+            return selector_combine_buttons(ui, enabled, strip);
+        }
+    }
     let mut picker_edge = None;
     let (size, label, height, stacked_rows) = match style {
         AddComponentStyle::Row(height) => {
@@ -252,9 +263,10 @@ pub(super) fn add_component_buttons(
                 )
             }
         }
+        // The side strip's.
         AddComponentStyle::Tiles(strip) => {
             picker_edge = strip.picker_edge(ui);
-            let size = egui::vec2(strip.card_depth, super::thumbnails::SIDE_COMBINE_EXTENT);
+            let size = egui::vec2(strip.card_depth, strip.combine_extent);
             let fits = COMBINE_MODES
                 .iter()
                 .all(|&combine| combine_button_width(ui, combine, CombineLabel::Beside) <= size.x);
@@ -281,96 +293,70 @@ pub(super) fn add_component_buttons(
         ui.spacing_mut().item_spacing = egui::vec2(COMBINE_GAP, COMBINE_GAP);
         let mut picked = None;
         for combine in COMBINE_MODES {
-            let response = ui
-                .add_enabled_ui(enabled, |ui| combine_button(ui, combine, size, label))
-                .inner;
-            if let Some(kind) = kind_picker(picker_edge)
-                .title(add_component_title(combine))
-                .show_menu(&response, mask_kind_tiles)
-            {
-                picked = Some((kind, combine));
-            }
+            let button = (combine, size, label);
+            picked = add_component_button(ui, enabled, button, picker_edge).or(picked);
         }
         picked
     })
     .inner
 }
 
-/// Width of the mask selector's button that adds a component, in points.
-pub(super) const ADD_BUTTON_WIDTH: f32 = 40.0;
-/// Size of each of the three glyphs on it, and the space between them.
-const ADD_BUTTON_GLYPH: f32 = 14.0;
-const ADD_BUTTON_GLYPH_GAP: f32 = 1.0;
-
-/// The mask selector's one button that adds a component, as deep as the
-/// strip's cards: the three combine glyphs stacked. Its picker starts with
-/// the choice of Add, Subtract or Intersect, Add each time it opens. Returns
-/// the picked kind and mode.
-pub(super) fn add_component_button(
+/// The mask selector's three, as tall as its cards (`strip`): a full-height
+/// Add, named under its glyph where the name fits, and at its right Subtract
+/// over Intersect as glyphs, as wide as Add.
+fn selector_combine_buttons(
     ui: &mut Ui,
     enabled: bool,
     strip: StripTiles,
 ) -> Option<(MaskKind, MaskCombineMode)> {
-    let size = egui::vec2(ADD_BUTTON_WIDTH, strip.card_depth);
-    let response = ui
-        .add_enabled_ui(enabled, |ui| {
-            let title = add_component_title(MaskCombineMode::Add);
-            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), title)
-            });
-            if ui.is_rect_visible(rect) {
-                paint_button_surface(ui, rect, &response);
-                let step = ADD_BUTTON_GLYPH + ADD_BUTTON_GLYPH_GAP;
-                for (combine, offset) in COMBINE_MODES.into_iter().zip([-step, 0.0, step]) {
-                    super::paint_combine_glyph(
-                        ui.painter(),
-                        ui.visuals(),
-                        rect.center() + egui::vec2(0.0, offset),
-                        ADD_BUTTON_GLYPH,
-                        combine,
-                        ui.is_enabled(),
-                    );
-                }
-            }
-            response.on_hover_text(title)
-        })
-        .inner;
-    let mode_id = response.id.with("combine");
-    if response.clicked() {
-        ui.data_mut(|data| data.remove::<MaskCombineMode>(mode_id));
-    }
-    let mut combine = ui
-        .data(|data| data.get_temp(mode_id))
-        .unwrap_or(MaskCombineMode::Add);
-    kind_picker(None)
-        .title(add_component_title(combine))
-        .show_menu(&response, |ui| {
-            let options = COMBINE_MODES.map(|mode| (mode, tr(mode.label())));
-            let width = ui.available_width();
-            if moduwu_design::segmented_control(ui, &mut combine, &options, width).changed() {
-                ui.data_mut(|data| data.insert_temp(mode_id, combine));
-                // The title above has the previous mode's name.
-                ui.ctx().request_repaint();
-            }
-            mask_kind_tiles(ui).map(|kind| (kind, combine))
-        })
+    let add = egui::vec2(strip.combine_extent, strip.card_depth);
+    let half = egui::vec2(strip.combine_extent, (strip.card_depth - COMBINE_GAP) * 0.5);
+    let named = combine_button_width(ui, MaskCombineMode::Add, CombineLabel::Under) <= add.x
+        && stacked_height(ui) <= add.y;
+    let add_label = if named {
+        CombineLabel::Under
+    } else {
+        CombineLabel::Hidden
+    };
+    let extent = egui::vec2(add.x + COMBINE_GAP + half.x, strip.card_depth);
+    ui.allocate_ui_with_layout(
+        extent,
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(COMBINE_GAP, COMBINE_GAP);
+            let button = (MaskCombineMode::Add, add, add_label);
+            let mut picked = add_component_button(ui, enabled, button, None);
+            ui.allocate_ui_with_layout(
+                egui::vec2(half.x, strip.card_depth),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    for combine in [MaskCombineMode::Subtract, MaskCombineMode::Intersect] {
+                        let button = (combine, half, CombineLabel::Hidden);
+                        picked = add_component_button(ui, enabled, button, None).or(picked);
+                    }
+                },
+            );
+            picked
+        },
+    )
+    .inner
 }
 
-/// A combine button's surface: filled without an outline, like Moduwu's
-/// secondary buttons, and outlined while it has focus.
-fn paint_button_surface(ui: &Ui, rect: egui::Rect, response: &egui::Response) {
-    let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
-    ui.painter()
-        .rect_filled(rect, radius, ui.style().interact(response).weak_bg_fill);
-    if response.has_focus() {
-        ui.painter().rect_stroke(
-            rect,
-            radius,
-            ui.visuals().selection.stroke,
-            egui::StrokeKind::Inside,
-        );
-    }
+/// One combine button and the kind picker it opens, left of `picker_edge`
+/// where that is given. Returns the picked kind and the button's mode.
+fn add_component_button(
+    ui: &mut Ui,
+    enabled: bool,
+    (combine, size, label): (MaskCombineMode, egui::Vec2, CombineLabel),
+    picker_edge: Option<f32>,
+) -> Option<(MaskKind, MaskCombineMode)> {
+    let response = ui
+        .add_enabled_ui(enabled, |ui| combine_button(ui, combine, size, label))
+        .inner;
+    kind_picker(picker_edge)
+        .title(add_component_title(combine))
+        .show_menu(&response, mask_kind_tiles)
+        .map(|kind| (kind, combine))
 }
 
 /// The name of the button, and title of the picker, that adds a component
@@ -463,7 +449,17 @@ fn combine_button(
         let style = ui.style().interact(&response);
         let visuals = ui.visuals();
         let painter = ui.painter();
-        paint_button_surface(ui, rect, &response);
+        let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
+        // Filled without an outline, like Moduwu's secondary buttons.
+        painter.rect_filled(rect, radius, style.weak_bg_fill);
+        if response.has_focus() {
+            painter.rect_stroke(
+                rect,
+                radius,
+                visuals.selection.stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
         let text_color = if enabled {
             style.text_color()
         } else {

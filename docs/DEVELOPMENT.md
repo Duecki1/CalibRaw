@@ -499,8 +499,9 @@ canvases, mask cards, and colour controls in their existing components.
   Masks: its mask selector (New, the masks, the open mask's components) is the
   sheet's context bar (`ContextBar::MaskSelector`), which stays when the sheet
   folds. It adds its height, lower for wide photos than for vertical ones, to
-  Edit's automatic height and to the photo's reserve. One button pinned at its
-  end adds a component; its picker chooses Add, Subtract or Intersect. The sheet has
+  Edit's automatic height and to the photo's reserve. A full-height Add button,
+  with Subtract over Intersect at its right, follows the open mask's components and
+  scrolls with them; nothing is pinned. The sheet has
   no fixed stops: a drag
   leaves it at any height, kept for every tool (`SheetSize::Custom`), and a
   release near the tab's automatic height, where the handle brightens, or a

@@ -12,9 +12,12 @@ const STRIP_FULL_DEPTH_ASPECT: f32 = 2.0 / 3.0;
 /// ratio: a 3:2 photo's are 48×32 and 36×24, a 2:3 photo's 48×72 and 36×54.
 const SIDE_THUMBNAIL_DEPTH: f32 = 48.0;
 const SIDE_COMPONENT_THUMBNAIL_DEPTH: f32 = 36.0;
-/// Height of each of Add, Subtract and Intersect in the side strip, where
-/// they stack across the cards' width.
-pub(super) const SIDE_COMBINE_EXTENT: f32 = 30.0;
+/// Width of Add, and of Subtract and Intersect stacked at its right, after
+/// the open mask's components in the selector.
+const STRIP_COMBINE_EXTENT: f32 = 36.0;
+/// Height of each of the three in the side strip, where they stack across
+/// the cards' width.
+const SIDE_COMBINE_EXTENT: f32 = 30.0;
 /// Height of New mask's tile in the side strip, across the cards' width.
 const SIDE_NEW_MASK_HEIGHT: f32 = 36.0;
 /// The shortest a card is along a strip on touch layouts, where a vertical
@@ -63,6 +66,7 @@ impl Sidebar {
                 thumbnail,
                 component_thumbnail,
                 new_mask: egui::Vec2::splat(thumbnail),
+                combine_extent: STRIP_COMBINE_EXTENT,
                 card_depth: thumbnail + 2.0 * SELECTION_RING_OFFSET,
                 min_along,
             },
@@ -71,6 +75,7 @@ impl Sidebar {
                 thumbnail: SIDE_THUMBNAIL_DEPTH,
                 component_thumbnail: SIDE_COMPONENT_THUMBNAIL_DEPTH,
                 new_mask: egui::vec2(SIDE_THUMBNAIL_DEPTH, SIDE_NEW_MASK_HEIGHT.max(min_along)),
+                combine_extent: SIDE_COMBINE_EXTENT,
                 card_depth: Self::SIDE_STRIP_CARD_DEPTH,
                 min_along,
             },
