@@ -74,8 +74,8 @@ struct SheetTop {
 }
 
 impl SheetTop {
-    fn of(ctx: &egui::Context, bar: Option<ContextBar>) -> Self {
-        let selector = bar.map_or(0.0, |bar| bar.height(ctx));
+    fn of(ctx: &egui::Context, app: &CalibRawApp, bar: Option<ContextBar>) -> Self {
+        let selector = bar.map_or(0.0, |bar| bar.height(ctx, app));
         Self {
             selector,
             added: if bar.is_some_and(ContextBar::keeps_auto_rows) {
@@ -275,7 +275,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         canvas.max,
     );
     let bar = ContextBar::of(app);
-    let sheet_top = SheetTop::of(&context, bar);
+    let sheet_top = SheetTop::of(&context, app, bar);
     let heights = SheetHeights::new(
         bars.top() - top.bottom(),
         canvas.height(),
@@ -484,7 +484,7 @@ fn show_sheet(
             if let Some(bar) = bar {
                 let rect = Rect::from_min_size(
                     egui::pos2(sheet.left(), content_top),
-                    egui::vec2(sheet.width(), bar.height(context)),
+                    egui::vec2(sheet.width(), bar.height(context, app)),
                 )
                 .intersect(sheet);
                 let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -920,7 +920,7 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
                 if let Some(bar @ ContextBar::MaskSelector) = ContextBar::of(app) {
                     let rect = Rect::from_x_y_ranges(
                         tools.x_range(),
-                        body.top()..=(body.top() + bar.height(ui.ctx())).min(body.bottom()),
+                        body.top()..=(body.top() + bar.height(ui.ctx(), app)).min(body.bottom()),
                     );
                     let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                     bar_ui.set_clip_rect(rect);

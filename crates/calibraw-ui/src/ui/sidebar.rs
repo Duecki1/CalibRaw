@@ -87,10 +87,6 @@ impl Sidebar {
     /// Long edge, in pixels, of a mask's or component's coverage thumbnail
     /// in the mask list and strips, at most 60 points wide.
     const MASK_THUMBNAIL_EDGE: u32 = 128;
-    /// The sheet's mask selector: its cards ([`Self::STRIP_CARD_DEPTH`]) and
-    /// the open mask's surface around them. It is as tall for every photo;
-    /// the cards' widths follow the photo's ratio.
-    pub(crate) const MASK_SELECTOR_HEIGHT: f32 = Self::STRIP_CARD_DEPTH + 2.0;
     /// The side strip, the same turned upright around its larger cards
     /// ([`Self::SIDE_STRIP_CARD_DEPTH`]).
     pub(crate) const SIDE_MASK_STRIP_WIDTH: f32 = Self::SIDE_STRIP_CARD_DEPTH + 14.0;

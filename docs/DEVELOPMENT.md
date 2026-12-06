@@ -496,10 +496,11 @@ canvases, mask cards, and colour controls in their existing components.
 - In Portrait Develop, keep Edit and Masks context tabs directly above the tool
   navigation as sideways chips (`moduwu_design::rail_chip`), with Add pinned
   beside the scrolling tabs. Nothing but Compare floats over the photo in
-  Masks: its mask selector (New, the masks, the open mask's components, with
-  Add, Subtract and Intersect pinned at the end) is the sheet's context bar
-  (`ContextBar::MaskSelector`), which stays when the sheet folds. It adds its
-  height to Edit's automatic height and to the photo's reserve. The sheet has
+  Masks: its mask selector (New, the masks, the open mask's components) is the
+  sheet's context bar (`ContextBar::MaskSelector`), which stays when the sheet
+  folds. It adds its height, lower for wide photos than for vertical ones, to
+  Edit's automatic height and to the photo's reserve. One button pinned at its
+  end adds a component; its picker chooses Add, Subtract or Intersect. The sheet has
   no fixed stops: a drag
   leaves it at any height, kept for every tool (`SheetSize::Custom`), and a
   release near the tab's automatic height, where the handle brightens, or a

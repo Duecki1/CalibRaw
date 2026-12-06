@@ -1,21 +1,20 @@
 use super::*;
 
 /// Heights of a mask's and a component's thumbnail in the sheet's mask
-/// selector, the same for every photo: a vertical photo's. Their widths
-/// follow the photo's ratio ([`strip_thumbnail_size`]), so a 3:2 photo's are
-/// 90×60 and 66×44, a 2:3 photo's 40×60 and 29×44.
+/// selector for photos of [`STRIP_FULL_DEPTH_ASPECT`] or narrower, the tallest
+/// they get. A wider photo's are lower ([`selector_depths`]), so its
+/// thumbnails cover about the same area: a 2:3 photo's are 40×60 and 29×44, a
+/// 3:2 photo's 60×40 and 44×29.
 const STRIP_THUMBNAIL_DEPTH: f32 = 60.0;
 const COMPONENT_THUMBNAIL_DEPTH: f32 = 44.0;
+const STRIP_FULL_DEPTH_ASPECT: f32 = 2.0 / 3.0;
 /// Widths of the same in the side strip. Their heights follow the photo's
 /// ratio: a 3:2 photo's are 48×32 and 36×24, a 2:3 photo's 48×72 and 36×54.
 const SIDE_THUMBNAIL_DEPTH: f32 = 48.0;
 const SIDE_COMPONENT_THUMBNAIL_DEPTH: f32 = 36.0;
-/// Width of each of Add, Subtract and Intersect, side by side at the end of
-/// the selector and as tall as its cards.
-const STRIP_COMBINE_EXTENT: f32 = 34.0;
-/// Height of each of the three in the side strip, where they stack across
-/// the cards' width.
-const SIDE_COMBINE_EXTENT: f32 = 30.0;
+/// Height of each of Add, Subtract and Intersect in the side strip, where
+/// they stack across the cards' width.
+pub(super) const SIDE_COMBINE_EXTENT: f32 = 30.0;
 /// Height of New mask's tile in the side strip, across the cards' width.
 const SIDE_NEW_MASK_HEIGHT: f32 = 36.0;
 /// The shortest a card is along a strip on touch layouts, where a vertical
@@ -34,32 +33,37 @@ const SELECTION_RING_WIDTH: f32 = 3.0;
 impl Sidebar {
     /// Corner radius of a coverage thumbnail ([`Self::paint_mask_cover_thumbnail`]).
     pub(super) const COVER_RADIUS: f32 = 6.0;
-    /// Height of a mask selector card, and width of a side strip card: a
-    /// mask's thumbnail with room for the selection ring around it. Cards
-    /// show no name; it is their tooltip and accessible label.
-    pub(in crate::ui::sidebar) const STRIP_CARD_DEPTH: f32 =
-        STRIP_THUMBNAIL_DEPTH + 2.0 * SELECTION_RING_OFFSET;
+    /// Width of a side strip card: a mask's thumbnail with room for the
+    /// selection ring around it, as a mask selector card is high. Cards show
+    /// no name; it is their tooltip and accessible label.
     pub(in crate::ui::sidebar) const SIDE_STRIP_CARD_DEPTH: f32 =
         SIDE_THUMBNAIL_DEPTH + 2.0 * SELECTION_RING_OFFSET;
 
-    /// The tiles of a mask strip running `orientation`. In the mask selector
-    /// New mask is a square as tall as a mask's thumbnail; in the side strip
-    /// it is as wide as one and short. The combine buttons span the cards'
-    /// depth.
+    /// The mask selector's height in points: its cards and a point above and
+    /// below them. It follows the shape of the photo.
+    pub(in crate::ui::sidebar) fn mask_selector_height(app: &CalibRawApp) -> f32 {
+        let [mask, _] = selector_depths(Self::mask_photo(app));
+        mask + 2.0 * SELECTION_RING_OFFSET + 2.0
+    }
+
+    /// The tiles of a mask strip of `photo` running `orientation`. In the mask
+    /// selector New mask is a square as tall as a mask's thumbnail; in the
+    /// side strip it is as wide as one and short.
     pub(super) fn strip_tiles(
         ctx: &egui::Context,
         orientation: MaskStripOrientation,
+        photo: Option<(egui::TextureId, [u32; 2])>,
     ) -> super::kind_picker::StripTiles {
+        let [thumbnail, component_thumbnail] = selector_depths(photo);
         let touch = moduwu_design::Metrics::of(ctx).touch_layout;
         let min_along = if touch { TOUCH_CARD_ALONG } else { 0.0 };
         match orientation {
             MaskStripOrientation::Horizontal => super::kind_picker::StripTiles {
                 orientation,
-                thumbnail: STRIP_THUMBNAIL_DEPTH,
-                component_thumbnail: COMPONENT_THUMBNAIL_DEPTH,
-                new_mask: egui::Vec2::splat(STRIP_THUMBNAIL_DEPTH),
-                combine_extent: STRIP_COMBINE_EXTENT,
-                card_depth: Self::STRIP_CARD_DEPTH,
+                thumbnail,
+                component_thumbnail,
+                new_mask: egui::Vec2::splat(thumbnail),
+                card_depth: thumbnail + 2.0 * SELECTION_RING_OFFSET,
                 min_along,
             },
             MaskStripOrientation::Vertical => super::kind_picker::StripTiles {
@@ -67,7 +71,6 @@ impl Sidebar {
                 thumbnail: SIDE_THUMBNAIL_DEPTH,
                 component_thumbnail: SIDE_COMPONENT_THUMBNAIL_DEPTH,
                 new_mask: egui::vec2(SIDE_THUMBNAIL_DEPTH, SIDE_NEW_MASK_HEIGHT.max(min_along)),
-                combine_extent: SIDE_COMBINE_EXTENT,
                 card_depth: Self::SIDE_STRIP_CARD_DEPTH,
                 min_along,
             },
@@ -412,6 +415,16 @@ pub(super) fn strip_thumbnail_size(
         MaskStripOrientation::Horizontal => egui::vec2(depth * aspect, depth),
         MaskStripOrientation::Vertical => egui::vec2(depth, depth / aspect),
     }
+}
+
+/// The heights of a mask's and a component's thumbnail in the mask selector:
+/// full up to [`STRIP_FULL_DEPTH_ASPECT`], and beyond it lowered as the
+/// photo widens, keeping the thumbnail's area.
+fn selector_depths(photo: Option<(egui::TextureId, [u32; 2])>) -> [f32; 2] {
+    let scale = (STRIP_FULL_DEPTH_ASPECT / thumbnail_aspect(photo))
+        .sqrt()
+        .min(1.0);
+    [STRIP_THUMBNAIL_DEPTH, COMPONENT_THUMBNAIL_DEPTH].map(|depth| (depth * scale).round())
 }
 
 /// A strip card around `thumbnail`: room for the selection ring along the

@@ -416,9 +416,12 @@ impl Sidebar {
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 1.0;
+                // The four buttons are `edge` square with glyphs of one size:
+                // font glyphs, which Moduwu sizes by the button's height.
+                ui.spacing_mut().interact_size.y = edge.y;
                 if moduwu_design::ghost_icon_button(
                     ui,
-                    moduwu_design::Icon::Collapse,
+                    moduwu_design::Icon::Collapse.glyph(),
                     edge,
                     tr("Collapse mask list"),
                 )
@@ -429,13 +432,13 @@ impl Sidebar {
                 }
                 let (glyph, label, next) = if docked {
                     (
-                        moduwu_design::Icon::PopOut,
+                        moduwu_design::Icon::PopOut.glyph(),
                         tr("Float mask list"),
                         MaskListPlacement::Floating,
                     )
                 } else {
                     (
-                        moduwu_design::Icon::Dock,
+                        moduwu_design::Icon::Dock.glyph(),
                         tr("Dock mask list"),
                         MaskListPlacement::Docked,
                     )
@@ -476,7 +479,8 @@ impl Sidebar {
             paint_tint_dot(
                 painter,
                 rect.center(),
-                SWATCH_DOT_EDGE * 0.5,
+                // As wide as the glyphs beside it draw.
+                size.y * 0.22,
                 app.preferences.mask_overlay_tint,
                 visuals.weak_text_color(),
             );

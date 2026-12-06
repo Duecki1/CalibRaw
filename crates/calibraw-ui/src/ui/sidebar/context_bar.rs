@@ -10,8 +10,8 @@ use super::*;
 pub(crate) enum ContextBar {
     /// The retouch tools.
     RetouchTools,
-    /// New, the masks and the open mask's components, with Add, Subtract and
-    /// Intersect pinned at the end.
+    /// New, the masks and the open mask's components, with the button that
+    /// adds a component pinned at the end.
     MaskSelector,
 }
 
@@ -26,13 +26,13 @@ impl ContextBar {
     }
 
     /// The bar's height in points, including its margins, under the metrics
-    /// installed in `ctx`.
-    pub(crate) fn height(self, ctx: &egui::Context) -> f32 {
+    /// installed in `ctx`. The mask selector's follows the photo of `app`.
+    pub(crate) fn height(self, ctx: &egui::Context, app: &CalibRawApp) -> f32 {
         match self {
             Self::RetouchTools => {
                 moduwu_design::Metrics::of(ctx).control_height + 2.0 * moduwu_design::SPACE_SM
             }
-            Self::MaskSelector => Sidebar::MASK_SELECTOR_HEIGHT,
+            Self::MaskSelector => Sidebar::mask_selector_height(app),
         }
     }
 
