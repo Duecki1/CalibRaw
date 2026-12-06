@@ -95,6 +95,10 @@ projection, so what the overlay shows is what gets filled or refined.
   restores the draft as it was before the gesture.
 - Refine: `masks.refine_tool`, `refine_pointer` and `selected_refine_area`.
   Refine reaches the area tool through `MaskToolAction::Refine`.
+- An Object part adds nothing to its area until its selection arrives, so
+  the preview tints the prompt painted for it meanwhile
+  (`object_prompt_coverage`), in the mode's colour, for both owners. The
+  Remove draft tint and the prompt tint share one overlay painter.
 - `ui/preview/tools/area.rs` reads the pointer and draws the draft tint, the
   held part's handles (shared with masks through `shape_guides.rs`), the
   lasso and the brush ring. A Freeform part shows its outline only: a lasso

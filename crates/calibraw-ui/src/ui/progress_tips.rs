@@ -91,7 +91,7 @@ const fn did_you_know(text: TipText) -> ProgressTip {
 }
 
 /// Every tip, in the order they take turns.
-pub(crate) const PROGRESS_TIPS: [ProgressTip; 16] = [
+pub(crate) const PROGRESS_TIPS: [ProgressTip; 23] = [
     ProgressTip {
         heading: "Enjoying CalibRaw?",
         text: TipText::Any("Share it with your friends. CalibRaw is free and open source."),
@@ -129,6 +129,27 @@ pub(crate) const PROGRESS_TIPS: [ProgressTip; 16] = [
     )),
     did_you_know(TipText::Any(
         "Masks can select the subject, the sky or people for you with on-device AI.",
+    )),
+    did_you_know(TipText::Any(
+        "On a Subject mask, choose Refine to paint in missing parts of the subject or subtract what doesn't belong.",
+    )),
+    did_you_know(TipText::Any(
+        "Choose Compare with this photo in a filmstrip photo's menu to see your edit beside another photo at the same zoom, and match a look.",
+    )),
+    did_you_know(TipText::Any(
+        "Press J to mark blown highlights in red and crushed shadows in blue.",
+    )),
+    did_you_know(TipText::Any(
+        "Alt/Option-drag a point of a Freeform mask to pull out handles and curve its edge.",
+    )),
+    did_you_know(TipText::Any(
+        "Edit in…, in the Export panel, renders your edit and opens it in another editor. Add editors in Settings.",
+    )),
+    did_you_know(TipText::Any(
+        "Name your exports in Settings with placeholders such as {OriginalName}, {ISO}, {ShutterSpeed}, {FocalLength} and {EditedDate}.",
+    )),
+    did_you_know(TipText::Any(
+        "Refine is not only a brush: switch its tool to Object, Path, Radial or Linear to fix a Subject mask's edge with a shape.",
     )),
     did_you_know(TipText::Any(
         "Lens Blur in Effects blurs by distance like a fast lens, with scene depth generated automatically.",
