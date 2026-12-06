@@ -266,6 +266,7 @@ impl Preview {
         }
         if app.inpaint.tool.retouch().is_none() {
             Self::paint_remove_draft(ui, app, layout);
+            Self::paint_area_prompts(ui, app, AreaOwner::Remove, layout);
             Self::paint_area_tool(ui, app, AreaOwner::Remove, layout);
             return;
         }

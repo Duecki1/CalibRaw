@@ -11,9 +11,9 @@ use super::brush::{
     STANDARD_BRUSH_MINIMUM_SPACING_FRACTION,
 };
 use super::shape_guides::paint_shape_guides;
-use crate::app::{area_combine, AreaOwner, AreaPointer, AreaTool, AreaToolAction, DraftOverlay};
+use crate::app::{area_combine, AreaOverlay, AreaOwner, AreaPointer, AreaTool, AreaToolAction};
 use crate::i18n::tr;
-use crate::pipeline::{MaskCombineMode, MaskComponent};
+use crate::pipeline::{object_prompt_coverage, MaskCombineMode, MaskComponent};
 
 /// The tint of the Remove draft over the photo.
 const REMOVE_DRAFT_TINT: Color32 = Color32::from_rgb(255, 120, 84);
@@ -322,93 +322,221 @@ impl Preview {
         }
     }
 
-    /// Tints what the Remove draft selects. The coverage is drawn again
-    /// when the draft or the visible region changes, smaller while a
-    /// gesture changes it.
+    /// Tints what the Remove draft selects.
     pub(in crate::ui::preview) fn paint_remove_draft(
         ui: &Ui,
         app: &mut CalibRawApp,
         layout: PreviewLayout,
     ) {
-        let PreviewLayout {
-            visible_rect,
-            source_width,
-            source_height,
-            ..
-        } = layout;
         if !app.inpaint.draft.is_initialized() {
             app.inpaint.draft_overlay = None;
             return;
         }
         let lens_geometry = loaded_lens_geometry(app).cloned();
         let projection = layout.projection(app.develop.geometry, lens_geometry.as_deref());
-        let visible_uv = projection.visible_source_uv(visible_rect);
-        let gesture = app.inpaint.area_pointer.active;
-        let region = mask_overlay_raster_region(
-            overlay_raster_region(
-                visible_uv,
-                source_width,
-                source_height,
-                visible_rect,
-                physical_pixels_per_point(ui.ctx()),
-                0,
-            ),
-            gesture.then_some(0),
-            gesture,
+        let inpaint = &mut app.inpaint;
+        let draft = &inpaint.draft;
+        paint_area_overlay(
+            ui,
+            layout,
+            projection,
+            &mut inpaint.draft_overlay,
+            OverlayLook {
+                key: inpaint.draft_revision,
+                gesture: inpaint.area_pointer.active,
+                tint: REMOVE_DRAFT_TINT,
+                name: "remove-draft-coverage",
+            },
+            |extent, region, full| draft.coverage(extent, region, full),
         );
-        let revision = app.inpaint.draft_revision;
-        let current = app
-            .inpaint
-            .draft_overlay
-            .as_ref()
-            .is_some_and(|overlay| overlay.revision == revision && overlay.region == region);
-        if !current {
-            let coverage = app.inpaint.draft.coverage(
-                [region.texture_width, region.texture_height],
-                [
-                    region.source_x,
-                    region.source_y,
-                    region.source_width,
-                    region.source_height,
-                ],
-                [source_width, source_height],
-            );
-            let alpha = coverage
+    }
+
+    /// Tints the prompts painted for `owner`'s Object parts while their
+    /// selections run: the area leaves such parts out until their mask
+    /// arrives. The tint is the mode of the latest of them.
+    pub(in crate::ui::preview) fn paint_area_prompts(
+        ui: &Ui,
+        app: &mut CalibRawApp,
+        owner: AreaOwner,
+        layout: PreviewLayout,
+    ) {
+        let lens_geometry = loaded_lens_geometry(app).cloned();
+        let projection = layout.projection(app.develop.geometry, lens_geometry.as_deref());
+        let gesture = app.area_pointer(owner).active;
+        let (parts, cache) = match owner {
+            AreaOwner::Remove => (
+                app.inpaint.draft.parts().iter().collect::<Vec<_>>(),
+                &mut app.inpaint.prompt_overlay,
+            ),
+            AreaOwner::Refine => (
+                app.masks
+                    .stack
+                    .subject_refinement
+                    .areas
+                    .iter()
+                    .map(|area| &area.part)
+                    .collect(),
+                &mut app.masks.refine_prompt_overlay,
+            ),
+        };
+        let Some(latest) = parts
+            .iter()
+            .rev()
+            .find(|part| part.enabled && part.awaits_object_selection())
+        else {
+            *cache = None;
+            return;
+        };
+        let tint = match latest.combine {
+            MaskCombineMode::Add => crate::ui::theme::MASK_ADD,
+            MaskCombineMode::Subtract | MaskCombineMode::Intersect => {
+                crate::ui::theme::MASK_SUBTRACT
+            }
+        };
+        paint_area_overlay(
+            ui,
+            layout,
+            projection,
+            cache,
+            OverlayLook {
+                key: prompts_key(&parts, tint),
+                gesture,
+                tint,
+                name: "area-object-prompts",
+            },
+            |extent, region, full| {
+                object_prompt_coverage(parts.iter().copied(), extent, region, full)
+                    .unwrap_or_default()
+            },
+        );
+    }
+}
+
+/// How [`paint_area_overlay`] draws a coverage.
+struct OverlayLook {
+    /// Identifies the coverage; a new key rasterizes it again.
+    key: u64,
+    /// A gesture is changing it: rasterize it smaller.
+    gesture: bool,
+    tint: Color32,
+    /// The texture's debug name.
+    name: &'static str,
+}
+
+/// Tints the photo with a native coverage that `rasterize` gives for an
+/// extent, a native region `[x, y, width, height]` and the full source
+/// size. It is drawn again into `cache` when the key or the visible region
+/// changes.
+fn paint_area_overlay(
+    ui: &Ui,
+    layout: PreviewLayout,
+    projection: SourceProjection<'_>,
+    cache: &mut Option<AreaOverlay>,
+    look: OverlayLook,
+    rasterize: impl FnOnce([u32; 2], [u32; 4], [u32; 2]) -> Vec<f32>,
+) {
+    let PreviewLayout {
+        visible_rect,
+        source_width,
+        source_height,
+        ..
+    } = layout;
+    let visible_uv = projection.visible_source_uv(visible_rect);
+    let region = mask_overlay_raster_region(
+        overlay_raster_region(
+            visible_uv,
+            source_width,
+            source_height,
+            visible_rect,
+            physical_pixels_per_point(ui.ctx()),
+            0,
+        ),
+        look.gesture.then_some(0),
+        look.gesture,
+    );
+    let current = cache
+        .as_ref()
+        .is_some_and(|overlay| overlay.key == look.key && overlay.region == region);
+    if !current {
+        let extent = [region.texture_width, region.texture_height];
+        let len = extent[0] as usize * extent[1] as usize;
+        let coverage = rasterize(
+            extent,
+            [
+                region.source_x,
+                region.source_y,
+                region.source_width,
+                region.source_height,
+            ],
+            [source_width, source_height],
+        );
+        // An empty coverage leaves the texture fully clear.
+        let alpha = if coverage.len() == len {
+            coverage
                 .into_iter()
                 .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
-                .collect();
-            let image = egui::ColorImage::from_rgba_unmultiplied(
-                [
-                    region.texture_width as usize,
-                    region.texture_height as usize,
-                ],
-                &coverage_rgba(alpha, REMOVE_DRAFT_TINT),
-            );
-            let texture = match app.inpaint.draft_overlay.take() {
-                Some(DraftOverlay { mut texture, .. }) => {
-                    texture.set(image, egui::TextureOptions::LINEAR);
-                    texture
-                }
-                None => ui.ctx().load_texture(
-                    "remove-draft-coverage",
-                    image,
-                    egui::TextureOptions::LINEAR,
-                ),
-            };
-            app.inpaint.draft_overlay = Some(DraftOverlay {
-                revision,
-                region,
-                texture,
-            });
+                .collect()
+        } else {
+            vec![0; len]
+        };
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [extent[0] as usize, extent[1] as usize],
+            &coverage_rgba(alpha, look.tint),
+        );
+        let texture = match cache.take() {
+            Some(AreaOverlay { mut texture, .. }) => {
+                texture.set(image, egui::TextureOptions::LINEAR);
+                texture
+            }
+            None => ui
+                .ctx()
+                .load_texture(look.name, image, egui::TextureOptions::LINEAR),
+        };
+        *cache = Some(AreaOverlay {
+            key: look.key,
+            region,
+            texture,
+        });
+    }
+    if let Some(overlay) = cache.as_ref() {
+        paint_final_geometry_overlay_texture(
+            ui,
+            overlay.texture.id(),
+            projection,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            overlay_source_uv(overlay.region, source_width, source_height),
+        );
+    }
+}
+
+/// Identifies the object prompts among `parts` awaiting selections, and
+/// the `tint` they show in, to key their overlay.
+fn prompts_key(parts: &[&MaskComponent], tint: Color32) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    tint.to_array().hash(&mut hasher);
+    for (index, part) in parts.iter().enumerate() {
+        let MaskGeometry::Object {
+            mask: None,
+            strokes,
+            brush_size,
+            ..
+        } = &part.geometry
+        else {
+            continue;
+        };
+        if !part.enabled || !part.awaits_object_selection() {
+            continue;
         }
-        if let Some(overlay) = app.inpaint.draft_overlay.as_ref() {
-            paint_final_geometry_overlay_texture(
-                ui,
-                overlay.texture.id(),
-                projection,
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                overlay_source_uv(overlay.region, source_width, source_height),
-            );
+        index.hash(&mut hasher);
+        brush_size.to_bits().hash(&mut hasher);
+        for stroke in strokes {
+            stroke.brush_size.to_bits().hash(&mut hasher);
+            stroke.positive.hash(&mut hasher);
+            for point in &stroke.points {
+                point.map(f32::to_bits).hash(&mut hasher);
+            }
         }
     }
+    hasher.finish()
 }

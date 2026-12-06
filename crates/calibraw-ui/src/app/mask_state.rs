@@ -248,6 +248,8 @@ pub(crate) struct MaskState {
     /// The tool Refine picks its areas with.
     pub(crate) refine_tool: AreaTool,
     pub(crate) refine_pointer: AreaPointer,
+    /// Refine's object prompts awaiting selections, as last drawn.
+    pub(crate) refine_prompt_overlay: Option<AreaOverlay>,
     /// The refinement area whose handles the pointer can hold, as chosen in
     /// the Refine card or made last.
     pub(crate) selected_refine_area: Option<usize>,

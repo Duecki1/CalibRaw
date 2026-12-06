@@ -42,8 +42,8 @@ mod range_filters;
 mod raster;
 mod raster_buffers;
 mod shapes;
-pub use area::Area;
 use area::*;
+pub use area::{object_prompt_coverage, Area};
 pub use brush::*;
 pub use layers::MaskRegion;
 use probability::*;
@@ -251,6 +251,17 @@ impl MaskComponent {
 
     pub fn set_combine(&mut self, combine: MaskCombineMode) -> bool {
         set_if_changed(&mut self.combine, combine)
+    }
+
+    /// Whether this is an Object component with a painted prompt and no
+    /// selection yet.
+    pub fn awaits_object_selection(&self) -> bool {
+        self.kind == MaskKind::Object
+            && matches!(
+                &self.geometry,
+                MaskGeometry::Object { mask: None, strokes, .. }
+                    if strokes.iter().any(|stroke| !stroke.points.is_empty())
+            )
     }
 }
 

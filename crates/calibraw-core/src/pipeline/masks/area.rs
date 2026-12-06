@@ -143,26 +143,66 @@ impl Area {
         if len == 0 {
             return Vec::new();
         }
-        let cropped;
-        let parts = if region == [0, 0, full[0], full[1]] {
-            self.parts.as_slice()
-        } else {
-            let crop = RegionCrop::new(region, full);
-            cropped = self
-                .parts
-                .iter()
-                .cloned()
-                .map(|mut part| {
-                    part.geometry.crop(crop);
-                    part
-                })
-                .collect::<Vec<_>>();
-            cropped.as_slice()
-        };
+        let parts = cropped_parts(&self.parts, region, full);
         let image = [region[2].max(1), region[3].max(1)];
-        combine_components(parts, len, |part| rasterize_part(part, extent, image))
-            .unwrap_or_else(|| vec![0.0; len])
+        combine_components(parts.iter(), len, |part| {
+            rasterize_part(part, extent, image)
+        })
+        .unwrap_or_else(|| vec![0.0; len])
     }
+}
+
+/// `parts` placed in the native region `[x, y, width, height]` of an image
+/// of `full` pixels.
+fn cropped_parts(
+    parts: &[MaskComponent],
+    region: [u32; 4],
+    full: [u32; 2],
+) -> std::borrow::Cow<'_, [MaskComponent]> {
+    if region == [0, 0, full[0], full[1]] {
+        return std::borrow::Cow::Borrowed(parts);
+    }
+    let crop = RegionCrop::new(region, full);
+    parts
+        .iter()
+        .cloned()
+        .map(|mut part| {
+            part.geometry.crop(crop);
+            part
+        })
+        .collect()
+}
+
+/// The prompts painted for the Object parts among `parts` whose selection
+/// has not arrived, as the brush paints them, over the native region
+/// `[x, y, width, height]` of an image of `full` pixels at `extent` pixels;
+/// `None` when no part awaits its selection. Areas leave such parts out
+/// until their mask arrives, so this shows only what was painted, while the
+/// selection runs.
+pub fn object_prompt_coverage<'a>(
+    parts: impl IntoIterator<Item = &'a MaskComponent>,
+    extent: [u32; 2],
+    region: [u32; 4],
+    full: [u32; 2],
+) -> Option<Vec<f32>> {
+    let pending = parts
+        .into_iter()
+        .filter(|part| part.enabled && part.awaits_object_selection())
+        .cloned()
+        .collect::<Vec<_>>();
+    let len = extent[0] as usize * extent[1] as usize;
+    if pending.is_empty() || len == 0 {
+        return None;
+    }
+    let image = [region[2].max(1), region[3].max(1)];
+    let mut combined = vec![0.0f32; len];
+    for part in cropped_parts(&pending, region, full).iter() {
+        // Without a mask, an Object part rasterizes its prompt.
+        let coverage = rasterize_part(part, extent, image);
+        combine_into(&mut combined, &coverage, MaskCombineMode::Add, 1.0);
+        raster_buffers::recycle(coverage);
+    }
+    Some(combined)
 }
 
 /// Applies `refinement` to a subject `probability` raster of `space`: its

@@ -345,9 +345,11 @@ impl LatestStrokeSources {
     }
 }
 
-/// The Remove draft's coverage texture over the photo.
-pub(crate) struct DraftOverlay {
-    pub(crate) revision: u64,
+/// A coverage texture an area tool tints the photo with: the Remove draft,
+/// or the object prompts awaiting their selections.
+pub(crate) struct AreaOverlay {
+    /// Identifies what was rasterized; a new key draws it again.
+    pub(crate) key: u64,
     pub(crate) region: OverlayRasterKey,
     pub(crate) texture: egui::TextureHandle,
 }
@@ -378,7 +380,9 @@ pub(crate) struct InpaintState {
     pub(crate) draft_revision: u64,
     pub(crate) area_pointer: AreaPointer,
     /// The draft's coverage as last drawn over the photo.
-    pub(crate) draft_overlay: Option<DraftOverlay>,
+    pub(crate) draft_overlay: Option<AreaOverlay>,
+    /// The draft's object prompts awaiting selections, as last drawn.
+    pub(crate) prompt_overlay: Option<AreaOverlay>,
     /// The selection a staged or running Remove job fills.
     pub(crate) pending_remove: Option<RemoveSelection>,
     /// The stroke a staged or running Clone or Heal job paints.

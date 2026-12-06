@@ -149,7 +149,8 @@ impl Preview {
                         && component.enabled
                 });
         if refining_subject {
-            // Refine's area tool draws its own ring, guides and lasso.
+            // Refine's area tool draws its own prompts, ring and guides.
+            Self::paint_area_prompts(ui, app, crate::app::AreaOwner::Refine, layout);
             Self::paint_area_tool(ui, app, crate::app::AreaOwner::Refine, layout);
         } else if app
             .masks

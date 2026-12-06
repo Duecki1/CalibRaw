@@ -169,7 +169,7 @@ impl Preview {
                 // an object component awaits its mask.
                 let request_object = (primary_released
                     && input.last_brush_point.is_some()
-                    && object_strokes_await_selection(component))
+                    && component.awaits_object_selection())
                 .then_some((mask_index, component_index));
                 actions.push(MaskToolAction::EndGesture { request_object });
             }
@@ -268,14 +268,4 @@ impl Preview {
         editable_source_uv(source_uv)
             .map_or(MaskPointerSample::OutsideImage, MaskPointerSample::Point)
     }
-}
-
-/// An object component with painted strokes but no selection yet.
-fn object_strokes_await_selection(component: &MaskComponent) -> bool {
-    component.kind == MaskKind::Object
-        && matches!(
-            &component.geometry,
-            MaskGeometry::Object { mask: None, strokes, .. }
-                if strokes.iter().any(|stroke| !stroke.points.is_empty())
-        )
 }
