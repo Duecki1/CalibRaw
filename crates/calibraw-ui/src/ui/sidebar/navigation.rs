@@ -262,10 +262,7 @@ impl Sidebar {
         frame: &eframe::Frame,
         histogram_in_scroll: bool,
     ) {
-        let sidebar_scroll_source = if moduwu_design::slider_scroll_locked(ui.ctx())
-            || (app.ui.sidebar_tab == SidebarTab::Masks
-                && Self::portrait_component_drag_active(ui.ctx()))
-        {
+        let sidebar_scroll_source = if moduwu_design::slider_scroll_locked(ui.ctx()) {
             egui::scroll_area::ScrollSource::NONE
         } else {
             egui::scroll_area::ScrollSource::default()

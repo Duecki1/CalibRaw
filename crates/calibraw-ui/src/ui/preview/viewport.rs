@@ -174,8 +174,24 @@ impl PreviewViewport {
             image_rect: self.image_rect,
             visible_rect: self.outer_rect.intersect(self.image_rect),
             viewport_rect: self.outer_rect,
+            chip_rect: self.outer_rect,
             source_width: self.source_size.0,
             source_height: self.source_size.1,
+        }
+    }
+
+    /// The layout of the brush and shape tools: while a gesture clears the
+    /// overlay layout's surfaces, it reaches over the whole canvas, so a
+    /// stroke continues where they were.
+    fn drawing_layout(&self, ctx: &egui::Context) -> PreviewLayout {
+        let layout = self.layout();
+        if !crate::app::canvas_gesture::uncovers_canvas(ctx) {
+            return layout;
+        }
+        PreviewLayout {
+            visible_rect: self.canvas_rect.intersect(self.image_rect),
+            viewport_rect: self.canvas_rect,
+            ..layout
         }
     }
 
@@ -897,6 +913,7 @@ impl Preview {
         viewport: &PreviewViewport,
     ) {
         let layout = viewport.layout();
+        let drawing = viewport.drawing_layout(ui.ctx());
         let gesture_free = !viewport.touch_navigation
             && !viewport.space_pan
             && !viewport.fit_gesture
@@ -924,9 +941,9 @@ impl Preview {
 
         let response = &viewport.response;
         if app.ui.sidebar_tab == SidebarTab::Inpainting && gesture_free {
-            Self::handle_inpaint_interaction(ui, app, frame, layout, response);
+            Self::handle_inpaint_interaction(ui, app, frame, drawing, response);
         }
-        Self::paint_inpaint_overlay(ui, app, layout);
+        Self::paint_inpaint_overlay(ui, app, drawing);
 
         if viewport.area_picker_canvas {
             if !viewport.touch_navigation && !viewport.space_pan {
@@ -945,11 +962,11 @@ impl Preview {
         if app.ui.sidebar_tab == SidebarTab::Masks {
             if gesture_free && !viewport.point_color_canvas {
                 let actions =
-                    Self::mask_tool_actions(ui, &tools::MaskToolInput::of(app), layout, response);
+                    Self::mask_tool_actions(ui, &tools::MaskToolInput::of(app), drawing, response);
                 app.apply_mask_tool_actions(ui.ctx(), frame, actions);
             }
-            Self::paint_mask_overlay(ui, app, layout);
-            Self::paint_tool_hint(ui, app, layout);
+            Self::paint_mask_overlay(ui, app, drawing);
+            Self::paint_tool_hint(ui, app, drawing);
         }
 
         Self::paint_focus_depth_overlay(ui, app, layout);
@@ -967,6 +984,9 @@ impl Preview {
             let input = tools::EffectHandleInput::of(ui.ctx(), app, screen_layout);
             if !input.is_empty() {
                 let actions = Self::effect_handle_actions(ui, &input, layout);
+                if !actions.is_empty() && ui.input(|input| input.pointer.primary_down()) {
+                    crate::app::canvas_gesture::claim_photo(ui.ctx());
+                }
                 app.apply_effect_handle_actions(actions);
             }
         }

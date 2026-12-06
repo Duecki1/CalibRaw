@@ -59,6 +59,7 @@ impl Sidebar {
                 .movable(false)
                 .constrain(false)
                 .show(ctx, |ui| {
+                    crate::app::canvas_gesture::fade_surface(ui);
                     let surface = PhotoSurface::of(ui, true);
                     let margin = f32::from(CARD_MARGIN) + surface.edge.width;
                     egui::Frame::new()

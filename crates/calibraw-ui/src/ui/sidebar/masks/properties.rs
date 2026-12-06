@@ -10,6 +10,13 @@ use std::collections::BTreeSet;
 /// Edge of a person's chip in the properties panel, in points.
 const PERSON_CHIP_SIZE: f32 = 44.0;
 
+/// What was clicked in a section heading ([`Sidebar::mask_section_heading`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct HeadingClicks {
+    pub(super) eye: bool,
+    pub(super) invert: bool,
+}
+
 impl Sidebar {
     /// Reset the group's switches and opacity; its card's switch is a
     /// property action (`SetGroupEnabled`). Returns whether anything reset.
@@ -401,22 +408,24 @@ impl Sidebar {
 
     /// The heading of the panel's component or mask section, scoped by
     /// `id_salt`: its `name`, truncated before the controls, with `hint` as
-    /// its tooltip, then its ⋯ `menu` and enable eye at the row's end.
-    /// Returns whether the eye was clicked.
+    /// its tooltip, then its Invert toggle, on while `inverted`, its ⋯
+    /// `menu` and enable eye at the row's end. Invert is out of use while
+    /// the component or mask is not `enabled`.
     pub(super) fn mask_section_heading(
         ui: &mut Ui,
         id_salt: &str,
         name: &str,
         hint: Option<&str>,
         enabled: bool,
+        inverted: bool,
         menu: impl FnOnce(&mut Ui),
-    ) -> bool {
+    ) -> HeadingClicks {
         ui.push_id(id_salt, |ui| {
             ui.horizontal(|ui| {
                 let metrics = moduwu_design::Metrics::of(ui.ctx());
                 let height = moduwu_design::section_header_height(metrics);
                 let row = egui::vec2(ui.available_width().max(1.0), height);
-                let mut eye_clicked = false;
+                let mut clicks = HeadingClicks::default();
                 ui.allocate_ui_with_layout(
                     row,
                     egui::Layout::right_to_left(egui::Align::Center),
@@ -429,13 +438,25 @@ impl Sidebar {
                             egui::Vec2::splat(edge),
                             edge,
                         );
-                        eye_clicked = eye.clicked();
+                        clicks.eye = eye.clicked();
                         moduwu_design::section_menu_button(
                             ui,
                             moduwu_design::Icon::More,
                             tr("More actions"),
                             menu,
                         );
+                        clicks.invert = ui
+                            .add_enabled_ui(enabled, |ui| {
+                                moduwu_design::ghost_icon_toggle_button(
+                                    ui,
+                                    egui_phosphor::bold::CIRCLE_HALF,
+                                    inverted,
+                                    egui::Vec2::splat(edge),
+                                    tr("Invert"),
+                                )
+                            })
+                            .inner
+                            .clicked();
                         // The name goes after the controls, so it truncates
                         // in the room they leave.
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -446,24 +467,20 @@ impl Sidebar {
                         });
                     },
                 );
-                eye_clicked
+                clicks
             })
             .inner
         })
         .inner
     }
 
-    /// The mask's own controls under its heading: Invert and its opacity.
-    /// Returns the edits in the order they apply.
+    /// The mask's own control under its heading: its opacity. Returns the
+    /// edits in the order they apply.
     pub(super) fn show_mask_group_properties(
         ui: &mut Ui,
         mask: &LocalMask,
     ) -> Vec<MaskPropertyAction> {
         let mut actions = Vec::new();
-        let mut invert = mask.invert;
-        if moduwu_design::toggle_row(ui, &mut invert, tr("Invert")).changed() {
-            actions.push(MaskPropertyAction::ToggleMaskInvert);
-        }
         let mut opacity = mask.opacity;
         if fraction_percent_slider(
             ui,
@@ -479,7 +496,7 @@ impl Sidebar {
     }
 
     /// The selected component's controls under its heading: how it
-    /// combines, Invert and opacity, then its kind's properties except
+    /// combines and opacity, then its kind's properties except
     /// those `on_photo` shows. Returns the edits, in the order they apply;
     /// `controls` is the tool state at the start of the frame.
     pub(super) fn show_submask_properties(
@@ -614,10 +631,6 @@ impl Sidebar {
                 edits.push(MaskPropertyAction::SetCombine(combine));
             }
         }
-        let mut invert = component.invert;
-        if moduwu_design::toggle_row(ui, &mut invert, tr("Invert")).changed() {
-            edits.push(MaskPropertyAction::ToggleComponentInvert);
-        }
         let mut opacity = component.opacity;
         if fraction_percent_slider(
             ui,
@@ -648,17 +661,30 @@ impl Sidebar {
         }
         edits.value_slider(ui, QuickValue::BrushSize, *size);
         edits.value_slider(ui, QuickValue::BrushFeather, *feather);
-        // Toggling opacity enables the stroke opacity slider in the same frame.
+        // Switching stroke opacity on shows its slider in the same frame.
         let mut opacity_enabled = *opacity_enabled;
         if moduwu_design::toggle_with_help(
             ui,
             &mut opacity_enabled,
-            tr("Opacity"),
+            tr("Stroke opacity"),
             tr("Use the opacity setting for newly drawn brush and eraser strokes. Disabled strokes always use 100% opacity."),
         )
         .changed()
         {
             edits.push(MaskPropertyAction::ToggleBrushOpacity);
+        }
+        if opacity_enabled {
+            let mut opacity = *opacity;
+            if fraction_percent_slider(
+                ui,
+                tr("Stroke opacity"),
+                "Stroke opacity",
+                &mut opacity,
+                0.0..=1.0,
+                1.0,
+            ) {
+                edits.push(MaskPropertyAction::SetBrushStrokeOpacity(opacity));
+            }
         }
         let mut overlap = *overlap_enabled;
         if moduwu_design::toggle_with_help(
@@ -671,19 +697,6 @@ impl Sidebar {
         {
             edits.push(MaskPropertyAction::ToggleBrushOverlap);
         }
-        ui.add_enabled_ui(opacity_enabled, |ui| {
-            let mut opacity = *opacity;
-            if fraction_percent_slider(
-                ui,
-                tr("Stroke opacity"),
-                "Stroke opacity",
-                &mut opacity,
-                0.0..=1.0,
-                1.0,
-            ) {
-                edits.push(MaskPropertyAction::SetBrushStrokeOpacity(opacity));
-            }
-        });
         if moduwu_design::ghost_icon_button(
             ui,
             egui_phosphor::bold::ERASER,

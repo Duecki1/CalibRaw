@@ -3,14 +3,16 @@ use super::adjustments::{
 };
 use super::quick_controls::QuickControl;
 use super::*;
-use crate::app::{apply_mask_property_actions, MaskPropertiesControls, MaskPropertyChanges};
+use crate::app::{
+    apply_mask_property_actions, MaskPropertiesControls, MaskPropertyAction, MaskPropertyChanges,
+};
 use crate::i18n::tr;
 
 impl Sidebar {
-    pub(super) fn drop_placeholder(ui: &mut Ui, card_size: MaskCardSize) -> egui::Response {
+    pub(super) fn drop_placeholder(ui: &mut Ui, size: egui::Vec2) -> egui::Response {
         use eframe::egui::{Align2, FontId, Stroke, StrokeKind};
 
-        let (rect, response) = ui.allocate_exact_size(card_size.card_size(), egui::Sense::hover());
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
         let red = crate::ui::theme::DROP_TARGET;
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 5.0, red.gamma_multiply(0.18));
@@ -132,14 +134,19 @@ impl Sidebar {
                 };
                 let hint = matches!(&component.geometry, MaskGeometry::Fullscreen)
                     .then(|| tr("Covers the complete image with uniform mask strength."));
-                if Self::mask_section_heading(
+                let clicks = Self::mask_section_heading(
                     ui,
                     "component-heading",
                     &component.name,
                     hint,
                     component.enabled,
+                    component.invert,
                     |ui| Self::submask_context_menu(ui, component, menu, requests),
-                ) {
+                );
+                if clicks.invert {
+                    actions.push(MaskPropertyAction::ToggleComponentInvert);
+                }
+                if clicks.eye {
                     requests.edits.push(MaskStripEdit::SetComponentEnabled {
                         mask_index,
                         component_index,
@@ -165,16 +172,21 @@ impl Sidebar {
             // The component's section ends; the mask's begins.
             ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.5);
             moduwu_design::section_divider(ui);
-            if Self::mask_section_heading(
+            let clicks = Self::mask_section_heading(
                 ui,
                 "mask-heading",
                 &mask.name,
                 None,
                 mask.enabled,
+                mask.invert,
                 |ui| {
                     Self::mask_group_context_menu(ui, mask, can_add_group, mask_index, requests);
                 },
-            ) {
+            );
+            if clicks.invert {
+                actions.push(MaskPropertyAction::ToggleMaskInvert);
+            }
+            if clicks.eye {
                 requests.edits.push(MaskStripEdit::SetGroupEnabled {
                     mask_index,
                     enabled: !mask.enabled,
@@ -218,6 +230,7 @@ impl Sidebar {
 
         let mut geometry_changed = false;
         let mut adjustments_changed = false;
+        let mut outline_changed = false;
         let full_image_mask_changed;
         let selected_is_subject = app.masks.stack.masks[mask_index]
             .components
@@ -281,6 +294,7 @@ impl Sidebar {
                     let changes =
                         apply_mask_property_actions(mask, component_index, &mut controls, actions);
                     geometry_changed |= changes.geometry;
+                    outline_changed |= changes.outline;
                     adjustments_changed |= changes.adjustments;
                     on_photo
                 }
@@ -299,6 +313,7 @@ impl Sidebar {
                         &mut requests,
                     );
                     geometry_changed |= changes.geometry;
+                    outline_changed |= changes.outline;
                     adjustments_changed |= changes.adjustments;
 
                     for (section, label, default_open) in [
@@ -354,6 +369,7 @@ impl Sidebar {
                             );
                             crate::ui::sheet_reveal::end_count(ui, ui.min_rect().bottom());
                             geometry_changed |= changes.geometry;
+                            outline_changed |= changes.outline;
                             adjustments_changed |= changes.adjustments;
                         }
                         MaskSection::Effects if app.develop_ui.mask_effect_component.is_some() => {
@@ -436,6 +452,11 @@ impl Sidebar {
             app.edit_people_mask(mask_index, component_index, edit, frame);
         } else if controls.request_people {
             app.request_people_masks(vec![(mask_index, component_index)], frame);
+        }
+        // A dragged adjustment shows its effect without the shape guides over
+        // it; Feather and Grow keep them.
+        if (geometry_changed || adjustments_changed) && !outline_changed {
+            crate::app::canvas_gesture::claim_hide_guides(ui.ctx());
         }
         Self::apply_mask_geometry_change(ui, app, mask_index, geometry_changed);
         if full_image_mask_changed {

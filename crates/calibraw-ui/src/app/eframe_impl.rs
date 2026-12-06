@@ -419,6 +419,7 @@ impl eframe::App for CalibRawApp {
         let overlay_develop = self.ui.active_tab == AppTab::Develop
             && crate::ui::layout::DevelopArrangement::current(caps, ui.ctx())
                 == crate::ui::layout::DevelopArrangement::Overlay;
+        super::canvas_gesture::begin_frame(ui.ctx(), overlay_develop);
         self.refresh_status();
         let surfaces = crate::ui::layout::DockedSurfaces::of(ui.ctx());
         let docked_develop = self.ui.active_tab == AppTab::Develop && !overlay_develop;

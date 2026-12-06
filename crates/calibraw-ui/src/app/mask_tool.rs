@@ -112,9 +112,21 @@ impl CalibRawApp {
             } => self.begin_mask_touch_gesture(mask_index, component_index),
             MaskToolAction::BeginDrag(drag) => self.masks.drag = drag,
             MaskToolAction::PaintSubjectRefinement(stroke) => {
+                canvas_gesture::claim_photo(ctx);
                 self.paint_subject_refinement(ctx, &stroke);
             }
-            MaskToolAction::EditComponent(edit) => self.edit_mask_component(ctx, edit),
+            MaskToolAction::EditComponent(edit) => {
+                // A shape is in a gesture only once the press took hold of
+                // it; the other tools act wherever they are pressed.
+                let paints = matches!(
+                    edit.kind,
+                    MaskKind::Brush | MaskKind::Object | MaskKind::ColorRange
+                );
+                if paints || self.masks.drag.is_some() {
+                    canvas_gesture::claim_photo(ctx);
+                }
+                self.edit_mask_component(ctx, edit);
+            }
             MaskToolAction::PickPerson {
                 mask_index,
                 component_index,

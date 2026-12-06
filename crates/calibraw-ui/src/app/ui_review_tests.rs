@@ -188,12 +188,14 @@ enum Setup {
     MasksCollapsed,
     /// The selected mask shows the 2D Light Rays controls.
     LightRays,
-    /// New mask is open over the populated Portrait strip or desktop list.
+    /// New mask is open from the populated mask selector or desktop list.
     MaskPicker,
     /// A local curve takes the sheet when there is too little canvas.
     MaskCurve,
     /// Paint a stroke on the populated stack and verify thumbnail reuse.
     MaskBrush,
+    /// The same stroke, still being painted at the capture.
+    MaskStroke,
     /// Three edits, the last undone, listed in the History panel.
     EditHistory,
     /// The left panel on its Info tab.
@@ -225,7 +227,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 46] = [
+const CASES: [Case; 47] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -401,6 +403,11 @@ const CASES: [Case; 46] = [
         ..case("mask-brush", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::MaskStroke,
+        ..case("mask-stroke", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
         document: Document::VerticalEdited,
         setup: Setup::MaskCurve,
         ..case("mask-curve", AppTab::Develop, SidebarTab::Masks)
@@ -453,7 +460,7 @@ impl Case {
             Setup::PortraitMenu | Setup::CompareOn | Setup::MaskCurve | Setup::MaskBrush => {
                 caps.is_mobile()
             }
-            Setup::MaskPicker | Setup::LightRays | Setup::Compare(_) => true,
+            Setup::MaskPicker | Setup::MaskStroke | Setup::LightRays | Setup::Compare(_) => true,
             Setup::Adjustment(_) => caps.is_mobile(),
             Setup::MasksDocked
             | Setup::MasksCollapsed
@@ -917,7 +924,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             app.library.begin_selection();
                         }
                     }
-                    Setup::MaskBrush => {
+                    Setup::MaskBrush | Setup::MaskStroke => {
                         let (mask, component) = app
                             .masks
                             .stack
@@ -1009,9 +1016,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // state the frame before, its sizing pass: it settles in two
                 // more frames.
                 let settle_frames = match case.setup {
+                    Setup::MaskPicker if !docked => SETTLE_FRAMES + 5,
                     Setup::PortraitMenu | Setup::MaskPicker => SETTLE_FRAMES + 2,
                     Setup::MaskCurve | Setup::LightRays => SETTLE_FRAMES + 5,
-                    Setup::MaskBrush => SETTLE_FRAMES + 3,
+                    Setup::MaskBrush | Setup::MaskStroke => SETTLE_FRAMES + 3,
                     // A view of its own lays the photo out smaller, which
                     // may rebuild the preview before the original renders.
                     Setup::Compare(_) => SETTLE_FRAMES + 6,
@@ -1066,19 +1074,46 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 crate::ui::develop_viewport::portrait_top_bar_height(&context);
                             tap(egui::pos2(screen.x - 24.0, top_bar * 0.5))
                         }
-                        (Setup::MaskPicker, 2) => {
+                        // The overlay layout's New starts the mask selector,
+                        // below the sheet's handle or at the top of a sideways
+                        // phone's side sheet. The selector has scrolled to the
+                        // selected card, so it is scrolled back first.
+                        (Setup::MaskPicker, 1 | 4) if !docked => {
+                            let exposed = crate::ui::preview::exposed_canvas(&context)
+                                .expect("visible canvas");
+                            let new = if caps.is_mobile() && screen.x >= screen.y {
+                                egui::pos2(exposed.right() + 40.0, exposed.top() + 44.0)
+                            } else {
+                                egui::pos2(exposed.left() + 40.0, exposed.bottom() + 52.0)
+                            };
+                            if settle_frame == 4 {
+                                tap(new)
+                            } else {
+                                vec![
+                                    egui::Event::PointerMoved(new),
+                                    egui::Event::MouseWheel {
+                                        unit: egui::MouseWheelUnit::Point,
+                                        delta: egui::vec2(2400.0, 0.0),
+                                        phase: egui::TouchPhase::Move,
+                                        modifiers: egui::Modifiers::NONE,
+                                    },
+                                ]
+                            }
+                        }
+                        (Setup::MaskPicker, 5) if !docked => vec![egui::Event::PointerGone],
+                        (Setup::MaskPicker, 2) if docked => {
                             let list = crate::ui::preview::mask_list_rect(&context)
                                 .expect("visible mask list");
-                            // New starts the Portrait strip and the desktop
-                            // list's last row, before its placement and
-                            // collapse buttons.
-                            tap(if caps.is_mobile() {
-                                egui::pos2(list.left() + 30.0, list.center().y)
+                            // New starts the desktop list's last row, before
+                            // its overlay, placement and collapse buttons. In
+                            // the side strip it is the tile below Expand.
+                            tap(if list.width() < 100.0 {
+                                egui::pos2(list.center().x, list.top() + 62.0)
                             } else {
-                                egui::pos2(list.left() + 50.0, list.bottom() - 21.0)
+                                egui::pos2(list.left() + 30.0, list.bottom() - 21.0)
                             })
                         }
-                        (Setup::MaskBrush, 2) => {
+                        (Setup::MaskBrush | Setup::MaskStroke, 2) => {
                             let exposed = crate::ui::preview::exposed_canvas(&context)
                                 .expect("visible canvas");
                             let start = exposed.center();
@@ -1089,7 +1124,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 pointer_button(start, true),
                             ]
                         }
-                        (Setup::MaskBrush, 3) => {
+                        (Setup::MaskBrush | Setup::MaskStroke, 3) => {
                             let end = drag_start.expect("brush press") + egui::vec2(24.0, 12.0);
                             vec![egui::Event::PointerMoved(end)]
                         }
@@ -1126,9 +1161,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 vec![pointer_button(end, false), egui::Event::PointerGone]
                             }
                         }
-                        (Setup::PortraitMenu | Setup::MaskPicker, 3) => {
-                            vec![egui::Event::PointerGone]
-                        }
+                        (Setup::PortraitMenu, 3) => vec![egui::Event::PointerGone],
+                        (Setup::MaskPicker, 3) if docked => vec![egui::Event::PointerGone],
                         _ => Vec::new(),
                     };
                     let mut output = context.run_ui(
@@ -1140,6 +1174,12 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         },
                         |ui| eframe::App::ui(&mut app, ui, &mut frame),
                     );
+                    if case.setup == Setup::MaskStroke && settle_frame == settle_frames - 1 {
+                        assert!(
+                            crate::app::canvas_gesture::clears_surfaces(&context),
+                            "{name}: the stroke clears the screen"
+                        );
+                    }
                     if case.setup == Setup::MaskBrush && settle_frame == 3 {
                         assert!(
                             app.masks.interaction_dirty_layer.is_some(),
@@ -1177,6 +1217,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let mut output = final_output.unwrap();
                 // The next case starts without the menu or the original.
                 moduwu_design::dismiss_menu_sheet(&context);
+                eframe::egui::Popup::close_all(&context);
                 app.hide_original_preview();
                 if case.setup == Setup::MasksDocked {
                     crate::app::preview_visibility::PreviewVisibility::toggle_mask_overlay(
@@ -1221,6 +1262,30 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 );
                 for id in output.textures_delta.free.drain() {
                     renderer.free_texture(&id);
+                }
+                if case.setup == Setup::MaskStroke {
+                    // Ends the stroke, which the next case starts without.
+                    let mut released = context.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+                            time: Some(frame_number as f64 / 10.0),
+                            events: vec![
+                                pointer_button(egui::Pos2::ZERO, false),
+                                egui::Event::PointerGone,
+                            ],
+                            ..Default::default()
+                        },
+                        |ui| eframe::App::ui(&mut app, ui, &mut frame),
+                    );
+                    frame_number += 1;
+                    for (id, deltas) in released.textures_delta.set.drain() {
+                        for delta in &deltas {
+                            renderer.update_texture(&device, &queue, id, delta);
+                        }
+                    }
+                    for id in released.textures_delta.free.drain() {
+                        renderer.free_texture(&id);
+                    }
                 }
                 count += 1;
                 eprintln!("[{count}/{}] {}", filenames.len(), path.display());

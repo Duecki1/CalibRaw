@@ -420,6 +420,7 @@ pub(crate) fn tone_curve_channel_editor(
             // A switched-off card disables its panel controls; the curve too.
             .enabled(ui.is_enabled())
             .show(ui.ctx(), |ui| {
+                crate::app::canvas_gesture::fade_surface(ui);
                 changed |=
                     tone_curve_editor(ui, curve, color, touch, Surface::Overlay(square.width()));
             });

@@ -123,6 +123,9 @@ impl Preview {
                 app.inpaint.last_brush_uv = Some(stroke.uv);
                 ui.ctx().request_repaint();
             }
+            if !app.inpaint.active_points.is_empty() {
+                crate::app::canvas_gesture::claim_photo(ui.ctx());
+            }
             return;
         }
 
@@ -186,6 +189,7 @@ impl Preview {
         layout: PreviewLayout,
     ) {
         let PreviewLayout {
+            image_rect,
             visible_rect,
             source_width,
             source_height,
@@ -270,11 +274,15 @@ impl Preview {
             );
         }
 
-        let Some(pointer) = ui
-            .ctx()
-            .pointer_hover_pos()
-            .filter(|position| visible_rect.contains(*position))
-        else {
+        // While Size or Feather is dragged the ring shows at the photo's
+        // centre, wherever the pointer is.
+        let centred = crate::app::canvas_gesture::centres_brush_ring(ui.ctx());
+        let pointer = if centred {
+            Some(visible_rect.intersect(image_rect).center())
+        } else {
+            ui.ctx().pointer_hover_pos()
+        };
+        let Some(pointer) = pointer.filter(|position| visible_rect.contains(*position)) else {
             return;
         };
         let source_uv = projection.to_source(pointer);
@@ -301,7 +309,10 @@ impl Preview {
             ));
         }
 
-        let selected_source = app.inpaint.source_point.filter(|_| manual_source);
+        let selected_source = app
+            .inpaint
+            .source_point
+            .filter(|_| manual_source && !centred);
         if let Some(selected_source) = selected_source {
             let hover_native = [uv[0] * source_width as f32, uv[1] * source_height as f32];
             let stroke_origin = app

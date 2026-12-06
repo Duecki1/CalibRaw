@@ -116,10 +116,13 @@ impl Preview {
         // A shape is grabbed only within the bounds and off the controls over
         // the photo; once grabbed it follows the pointer anywhere, over the
         // tool panels too, until release. Brush strokes stay on the photo.
+        // A running stroke has cleared those controls, and goes on where
+        // they were.
+        let cleared = crate::app::canvas_gesture::clears_surfaces(ui.ctx());
         let pointer = response.interact_pointer_pos().filter(|position| {
             input.drag.is_some()
                 || (pointer_bounds.contains(*position)
-                    && !photo_control_contains(ui.ctx(), *position))
+                    && (cleared || !photo_control_contains(ui.ctx(), *position)))
         });
         let (primary_is_down, primary_released) = ui.input(|input| {
             (

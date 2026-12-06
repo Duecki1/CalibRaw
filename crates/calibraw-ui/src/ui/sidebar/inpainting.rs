@@ -183,6 +183,7 @@ impl Sidebar {
                     .show(ui)
                 {
                     app.inpaint.brush_size = size_percent / 100.0;
+                    crate::app::canvas_gesture::claim_brush_ring(ui.ctx());
                 }
                 if app.inpaint.tool.retouch().is_some() {
                     let mut feather_percent = (1.0 - app.inpaint.brush_hardness) * 100.0;
@@ -195,6 +196,7 @@ impl Sidebar {
                         .show(ui)
                     {
                         app.inpaint.brush_hardness = 1.0 - feather_percent / 100.0;
+                        crate::app::canvas_gesture::claim_brush_ring(ui.ctx());
                     }
                 }
                 let mut opacity_percent = app.inpaint.brush_opacity * 100.0;

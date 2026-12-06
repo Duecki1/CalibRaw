@@ -389,6 +389,18 @@ canvases, mask cards, and colour controls in their existing components.
   egui keeps a drag with the widget that took the press, so a preview tool
   tests bounds and photo controls only where the press lands, never while it
   drags. Brush strokes pause off the visible photo and resume on return.
+- A canvas gesture clears the screen (`app/canvas_gesture.rs`): once a press
+  that a tool paints or drags with has moved 12 pt (brush, refinement, object
+  and Retouch strokes, mask shapes, colour sampling, effect handles; not
+  Crop), whatever floats over the photo fades until it ends: in the overlay
+  layout the top bar, sheet, bottom bars, Compare, brush rail, histogram, AI
+  update card and status chip, and in every layout the mask list or side
+  strip. Docked panels stay. Only opacity changes, so the photo cannot move
+  under the finger, and a stroke goes on where a surface was. A new surface
+  over the photo calls `canvas_gesture::fade_surface`, and a new tool claims
+  its press with `claim_photo`. While a mask adjustment is dragged, other
+  than Feather and Grow, the shape guides hide; while a brush's Size or
+  Feather is dragged, the brush ring shows at the photo's centre.
 - Open menus with `moduwu_design::context_menu` or `dropdown_menu`:
   popups on desktop, bottom sheets on touch layouts, where a
   context menu opens on a long press. Pickers (`moduwu_design::Picker::show_menu`)
@@ -483,8 +495,12 @@ canvases, mask cards, and colour controls in their existing components.
   documented exceptions: interactive tab activation can cancel their AI work.
 - In Portrait Develop, keep Edit and Masks context tabs directly above the tool
   navigation as sideways chips (`moduwu_design::rail_chip`), with Add pinned
-  beside the scrolling tabs. Float the mask strip at the bottom of the exposed
-  photo; the photo is fitted above it. The sheet has no fixed stops: a drag
+  beside the scrolling tabs. Nothing but Compare floats over the photo in
+  Masks: its mask selector (New, the masks, the open mask's components, with
+  Add, Subtract and Intersect pinned at the end) is the sheet's context bar
+  (`ContextBar::MaskSelector`), which stays when the sheet folds. It adds its
+  height to Edit's automatic height and to the photo's reserve. The sheet has
+  no fixed stops: a drag
   leaves it at any height, kept for every tool (`SheetSize::Custom`), and a
   release near the tab's automatic height, where the handle brightens, or a
   long press on the handle returns it to sizing itself (`SheetSize::Auto`,
@@ -498,8 +514,8 @@ canvases, mask cards, and colour controls in their existing components.
   file). An added effect's or a mask component's card shows its first three
   sliders and the other controls above them (`sheet_reveal::count_sliders`;
   the slider widgets report themselves). The sheet animates between them; the
-  photo stays placed above Edit's automatic height, and a taller sheet covers
-  its lower edge. Crop instead fits the
+  photo stays placed above Edit's automatic height (with Masks' selector), and
+  a taller sheet covers its lower edge. Crop instead fits the
   whole photo, its handles clear, above the sheet and Compare. The top bar is a shade over the photo, which is placed under it too,
   and under the sheet's top half, which fades from 75 % to full opacity, and
   sooner where the photo under it ends. The sheet's controls are cut off at
@@ -510,9 +526,9 @@ canvases, mask cards, and colour controls in their existing components.
   Transparency setting (phones and tablets) turns all of this off: solid bars,
   the photo clear of them, and the controls fading at both ends. A
   section's header (title, reset, switch) scrolls with its controls below the
-  handle. Other tools keep their selectors at the
-  top of the sheet. Sideways phones keep context choices at the top of the
-  side sheet. Keep drawing controls inside `Sidebar::photo_overlay_region`,
+  handle. Retouch keeps its tools at the top of
+  the sheet. Sideways phones keep context choices, the mask selector included,
+  at the top of the side sheet. Keep drawing controls inside `Sidebar::photo_overlay_region`,
   which leaves out the floating histogram and Compare. The top bar holds Back,
   Undo, Redo, Export and ⋯; actions without a place of their own (Info, rating,
   zoom, the tool's resets, save status, Settings) go in the ⋯ menu, not in

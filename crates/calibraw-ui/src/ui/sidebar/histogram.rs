@@ -221,11 +221,7 @@ impl Sidebar {
             region.min.y = region.min.y.max(histogram.bottom());
         }
         if let Some(list) = crate::ui::preview::mask_list_rect(ctx) {
-            if list.center().y > region.center().y && list.width() > region.width() * 0.7 {
-                region.max.y = list.top().min(region.max.y).max(region.min.y);
-            } else {
-                region.max.x = list.left().min(region.max.x).max(region.min.x);
-            }
+            region.max.x = list.left().min(region.max.x).max(region.min.x);
         }
         // The AI update card takes the top of a narrow canvas, and the
         // right of a wide one.
@@ -289,6 +285,7 @@ impl Sidebar {
             .movable(false)
             .constrain(false)
             .show(ctx, |ui| {
+                crate::app::canvas_gesture::fade_surface(ui);
                 let rect = Self::show_histogram_plot(ui, app, size, true);
                 if controls {
                     Self::show_histogram_plot_controls(ui, app, rect);

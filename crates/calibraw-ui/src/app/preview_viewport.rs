@@ -308,9 +308,13 @@ impl CalibRawApp {
             PreviewViewportAction::EndAreaPickerDrag => {
                 self.develop_ui.area_picker_drag = None;
             }
-            PreviewViewportAction::CancelMaskGesture => self.cancel_mask_touch_gesture(),
+            PreviewViewportAction::CancelMaskGesture => {
+                super::canvas_gesture::release_photo(&self.egui_ctx);
+                self.cancel_mask_touch_gesture();
+            }
             PreviewViewportAction::CancelCropDrag => self.develop_ui.cancel_crop_drags(),
             PreviewViewportAction::CancelInpaintStroke => {
+                super::canvas_gesture::release_photo(&self.egui_ctx);
                 self.inpaint.active_points.clear();
                 self.inpaint.last_brush_uv = None;
             }

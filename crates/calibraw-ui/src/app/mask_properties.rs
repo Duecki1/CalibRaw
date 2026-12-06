@@ -126,6 +126,8 @@ pub(crate) struct MaskPropertyChanges {
     pub(crate) geometry: bool,
     /// Only whether the mask's adjustments apply.
     pub(crate) adjustments: bool,
+    /// Feather or Grow, which move what the shape guides show.
+    pub(crate) outline: bool,
 }
 
 /// Apply the panel's actions in order.
@@ -137,6 +139,10 @@ pub(crate) fn apply_mask_property_actions(
 ) -> MaskPropertyChanges {
     let mut changes = MaskPropertyChanges::default();
     for action in actions {
+        changes.outline |= matches!(
+            action,
+            MaskPropertyAction::SetFeather(_) | MaskPropertyAction::SetGrow(_)
+        );
         changes.geometry |= apply_mask_property_action(mask, component_index, controls, action);
     }
     changes

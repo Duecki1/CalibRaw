@@ -64,10 +64,12 @@ impl Preview {
         }
         // A dragged shape follows the pointer off the photo, and its overlay
         // stays with it.
+        let cleared = crate::app::canvas_gesture::clears_surfaces(ui.ctx());
         let pointer_editing = ui.input(|input| input.pointer.primary_down())
             && (app.masks.drag.is_some()
                 || ui.ctx().pointer_interact_pos().is_some_and(|position| {
-                    visible_rect.contains(position) && !photo_control_contains(ui.ctx(), position)
+                    visible_rect.contains(position)
+                        && (cleared || !photo_control_contains(ui.ctx(), position))
                 }));
         if pointer_editing {
             let editing_live_mask = selected_component.is_some_and(|index| {
@@ -106,7 +108,10 @@ impl Preview {
             }
         }
 
-        if let Some(component) = selected_component.and_then(|index| {
+        // A dragged adjustment puts the shape's outline and handles away.
+        let guides =
+            selected_component.filter(|_| !crate::app::canvas_gesture::hides_guides(ui.ctx()));
+        if let Some(component) = guides.and_then(|index| {
             app.masks
                 .stack
                 .masks
@@ -266,12 +271,17 @@ impl Preview {
                         && component.enabled
                 })
         {
-            if let Some(pointer) = ui
-                .ctx()
-                .pointer_hover_pos()
-                .or_else(|| ui.ctx().pointer_interact_pos())
-                .filter(|position| visible_rect.contains(*position))
-            {
+            // While Size or Feather is dragged the ring shows at the photo's
+            // centre, wherever the pointer is.
+            let centred = crate::app::canvas_gesture::centres_brush_ring(ui.ctx());
+            let pointer = if centred {
+                Some(visible_rect.intersect(image_rect).center())
+            } else {
+                ui.ctx()
+                    .pointer_hover_pos()
+                    .or_else(|| ui.ctx().pointer_interact_pos())
+            };
+            if let Some(pointer) = pointer.filter(|position| visible_rect.contains(*position)) {
                 let cursor_color = match app.masks.brush_mode {
                     BrushMode::Paint => Color32::WHITE,
                     BrushMode::Erase => subtract,
@@ -299,19 +309,26 @@ impl Preview {
                     }
                 } else if let Some(component) = app.masks.stack.selected_component() {
                     match &component.geometry {
-                        MaskGeometry::Brush { size, .. } => {
+                        MaskGeometry::Brush { size, feather, .. } => {
                             let source_uv = projection.to_source(pointer);
                             if let Some(uv) = editable_source_uv(source_uv) {
-                                let outline = projection.brush_outline(
-                                    uv,
-                                    zoom_scaled_brush_size(
-                                        *size,
-                                        app.preview.zoom,
-                                        app.preferences.image_relative_brush_size,
-                                    ),
-                                    64,
+                                let size = zoom_scaled_brush_size(
+                                    *size,
+                                    app.preview.zoom,
+                                    app.preferences.image_relative_brush_size,
                                 );
+                                let outline = projection.brush_outline(uv, size, 64);
                                 painter.add(Shape::line(outline, Stroke::new(1.5, cursor_color)));
+                                // The centred ring also shows the feather
+                                // being set.
+                                let inner_size = size * (1.0 - feather.clamp(0.0, 1.0));
+                                if centred && inner_size > size * 0.04 {
+                                    let inner = projection.brush_outline(uv, inner_size, 64);
+                                    painter.add(Shape::line(
+                                        inner,
+                                        Stroke::new(1.0, cursor_color.gamma_multiply(0.65)),
+                                    ));
+                                }
                             }
                         }
                         MaskGeometry::Object { brush_size, .. } => {
@@ -428,6 +445,12 @@ impl Preview {
         let visible_uv = if corrected_space {
             layout
                 .projection(app.develop.geometry, None)
+                .visible_source_uv(visible_rect)
+        } else if crate::app::canvas_gesture::uncovers_canvas(ui.ctx()) {
+            // The stroke may be on parts of the photo the tool surfaces
+            // covered, beyond the region the preview renders.
+            layout
+                .projection(app.develop.geometry, lens_geometry.as_deref())
                 .visible_source_uv(visible_rect)
         } else {
             app.preview.visible_uv

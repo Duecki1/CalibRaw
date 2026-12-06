@@ -225,6 +225,9 @@ pub(super) struct PreviewLayout {
     visible_rect: Rect,
     /// The whole preview viewport, including space around the image.
     viewport_rect: Rect,
+    /// Where status chips go: the viewport clear of the tool surfaces, even
+    /// while a gesture widens `viewport_rect` over them.
+    chip_rect: Rect,
     source_width: u32,
     source_height: u32,
 }
@@ -234,9 +237,10 @@ impl PreviewLayout {
     /// at the top of the visible photo, wrapping within the viewport. Every
     /// on-photo instruction uses it.
     fn paint_status_chip(self, ui: &Ui, label: &str) {
-        let viewport = self.viewport_rect;
-        let photo = self.visible_rect.intersect(viewport);
-        let painter = ui.painter_at(viewport);
+        let viewport = self.chip_rect;
+        let photo = self.image_rect.intersect(viewport);
+        let mut painter = ui.painter_at(viewport);
+        painter.multiply_opacity(crate::app::canvas_gesture::surface_opacity(ui.ctx()));
         let padding = egui::vec2(12.0, 6.0);
         let text = egui::WidgetText::from(egui::RichText::new(label).size(13.0)).into_galley(
             ui,

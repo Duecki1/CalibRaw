@@ -85,15 +85,12 @@ impl Sidebar {
     }
     pub(crate) const ANDROID_LANDSCAPE_TOOL_RAIL_WIDTH: f32 = 72.0;
     /// Long edge, in pixels, of a mask's or component's coverage thumbnail
-    /// on a mask card or in the Portrait strip, about 60 points wide.
+    /// in the mask list and strips, at most 60 points wide.
     const MASK_THUMBNAIL_EDGE: u32 = 128;
-    /// Long edge of the selected mask's coverage thumbnail, which its card
-    /// shows as a preview across the mask list's width (about 250 points).
-    const SELECTED_MASK_THUMBNAIL_EDGE: u32 = 512;
-    /// The Portrait strip: its cards ([`Self::STRIP_CARD_DEPTH`]), the open
-    /// mask's surface around them, and the strip's own margin. It is as tall
-    /// for every photo; the cards' widths follow the photo's ratio.
-    pub(crate) const PORTRAIT_MASK_STRIP_HEIGHT: f32 = Self::STRIP_CARD_DEPTH + 14.0;
+    /// The sheet's mask selector: its cards ([`Self::STRIP_CARD_DEPTH`]) and
+    /// the open mask's surface around them. It is as tall for every photo;
+    /// the cards' widths follow the photo's ratio.
+    pub(crate) const MASK_SELECTOR_HEIGHT: f32 = Self::STRIP_CARD_DEPTH + 2.0;
     /// The side strip, the same turned upright around its larger cards
     /// ([`Self::SIDE_STRIP_CARD_DEPTH`]).
     pub(crate) const SIDE_MASK_STRIP_WIDTH: f32 = Self::SIDE_STRIP_CARD_DEPTH + 14.0;
@@ -119,4 +116,3 @@ mod watermark;
 pub(crate) use context_bar::ContextBar;
 pub(crate) use export::{export_settings_controls, ExportControlsChange};
 pub(crate) use mask_effects::{effect_card_open, focus_range_adjusting};
-pub(crate) use masks::MaskListOnPhoto;

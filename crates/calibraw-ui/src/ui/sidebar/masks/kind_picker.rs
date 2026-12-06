@@ -40,13 +40,14 @@ const GROUPS: [(&str, &[MaskKind]); 3] = [
     ),
 ];
 
-/// The sizes in a mask strip, which runs `orientation`: the Portrait strip
-/// across the photo's bottom, the side strip down the canvas's right edge.
-/// Its cards are `card_depth` points across the strip, around a mask's
-/// thumbnail `thumbnail` points across and a component's
-/// `component_thumbnail`. Beside them sit New mask's tile and the buttons
-/// that add a component: in the Portrait strip a column `combine_extent`
-/// points wide, in the side strip a column of rows that tall each.
+/// The sizes in a mask strip, which runs `orientation`: the sheet's mask
+/// selector across it, the side strip down the canvas's right edge. Its
+/// cards are `card_depth` points across the strip and at least `min_along`
+/// along it, around a mask's thumbnail `thumbnail` points across and a
+/// component's `component_thumbnail`. With them are New mask's tile and the
+/// buttons that add a component: at the end of the selector side by side,
+/// each `combine_extent` points wide, in the side strip a column of rows
+/// that tall each.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct StripTiles {
     pub(super) orientation: MaskStripOrientation,
@@ -55,6 +56,7 @@ pub(super) struct StripTiles {
     pub(super) new_mask: egui::Vec2,
     pub(super) combine_extent: f32,
     pub(super) card_depth: f32,
+    pub(super) min_along: f32,
 }
 
 impl StripTiles {
@@ -75,8 +77,8 @@ impl StripTiles {
         }
     }
 
-    /// Where the kind pickers open: below or above a tile in the Portrait
-    /// strip, and left of `ui`'s visible area, over the canvas, in the side
+    /// Where the kind pickers open: below or above a tile in the mask
+    /// selector, and left of `ui`'s visible area, over the canvas, in the side
     /// strip.
     fn picker_edge(self, ui: &Ui) -> Option<f32> {
         (self.orientation == MaskStripOrientation::Vertical).then(|| ui.clip_rect().left())
@@ -108,7 +110,9 @@ pub(super) fn new_mask_row(
 ) -> Option<MaskKind> {
     let title = tr("New mask");
     let response = ui
-        .add_enabled_ui(enabled, |ui| super::list::action_row(ui, title, height))
+        .add_enabled_ui(enabled, |ui| {
+            super::list::action_row(ui, title, tr("New"), height)
+        })
         .inner;
     show_new_mask_picker(&response, title, Some(list_edge))
 }
@@ -187,12 +191,12 @@ pub(super) enum AddComponentStyle {
     /// Buttons at least `height` points tall, a little apart from the
     /// component rows above: one row of three with each name beside its
     /// glyph or, where that does not fit, under it, and a row each where
-    /// neither fits. The mask list and the Portrait Mask tab.
+    /// neither fits. The mask list.
     Row(f32),
-    /// Three buttons stacked in a column (`StripTiles`): as tall as the
-    /// cards and narrow in the Portrait strip, as wide as the cards in the
-    /// side strip. Each name shows beside its glyph where all three fit,
-    /// and glyphs alone otherwise.
+    /// Three buttons of a mask strip (`StripTiles`): side by side and as
+    /// tall as the cards at the end of the mask selector, stacked and as
+    /// wide as the cards in the side strip. Each name shows beside its glyph
+    /// where all three fit, and glyphs alone otherwise.
     Tiles(StripTiles),
 }
 
@@ -206,6 +210,14 @@ enum CombineLabel {
     Hidden,
 }
 
+/// The space between Add, Subtract and Intersect.
+const COMBINE_GAP: f32 = 2.0;
+
+/// The width of the mask selector's three side by side.
+pub(super) fn combine_row_width(strip: StripTiles) -> f32 {
+    3.0 * strip.combine_extent + 2.0 * COMBINE_GAP
+}
+
 /// Add, Subtract and Intersect, one button each, as main had them: each
 /// opens the kind picker for a component combined that way. Returns the
 /// picked kind and mode.
@@ -214,14 +226,12 @@ pub(super) fn add_component_buttons(
     enabled: bool,
     style: AddComponentStyle,
 ) -> Option<(MaskKind, MaskCombineMode)> {
-    /// The space between the buttons.
-    const GAP: f32 = 2.0;
     let mut picker_edge = None;
     let (size, label, height, stacked_rows) = match style {
         AddComponentStyle::Row(height) => {
             ui.add_space(moduwu_design::SPACE_XS);
             let full = ui.available_width();
-            let width = ((full - 2.0 * GAP) / 3.0).max(1.0);
+            let width = ((full - 2.0 * COMBINE_GAP) / 3.0).max(1.0);
             let fits = |label| {
                 COMBINE_MODES
                     .iter()
@@ -244,21 +254,25 @@ pub(super) fn add_component_buttons(
                 )
             } else {
                 let size = egui::vec2(full, height);
-                (size, CombineLabel::Beside, 3.0 * height + 2.0 * GAP, true)
+                (
+                    size,
+                    CombineLabel::Beside,
+                    3.0 * height + 2.0 * COMBINE_GAP,
+                    true,
+                )
             }
         }
         AddComponentStyle::Tiles(strip) => {
             picker_edge = strip.picker_edge(ui);
-            let share = ((strip.card_depth - 2.0 * GAP) / 3.0).max(1.0);
             let (size, height, stacked) = match strip.orientation {
                 MaskStripOrientation::Horizontal => (
-                    egui::vec2(strip.combine_extent, share),
+                    egui::vec2(strip.combine_extent, strip.card_depth),
                     strip.card_depth,
-                    true,
+                    false,
                 ),
                 MaskStripOrientation::Vertical => (
                     egui::vec2(strip.card_depth, strip.combine_extent),
-                    3.0 * strip.combine_extent + 2.0 * GAP,
+                    3.0 * strip.combine_extent + 2.0 * COMBINE_GAP,
                     true,
                 ),
             };
@@ -280,12 +294,12 @@ pub(super) fn add_component_buttons(
         )
     } else {
         (
-            egui::vec2(3.0 * size.x + 2.0 * GAP, height),
+            egui::vec2(3.0 * size.x + 2.0 * COMBINE_GAP, height),
             egui::Layout::left_to_right(egui::Align::Center),
         )
     };
     ui.allocate_ui_with_layout(extent, layout, |ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+        ui.spacing_mut().item_spacing = egui::vec2(COMBINE_GAP, COMBINE_GAP);
         let mut picked = None;
         for combine in COMBINE_MODES {
             let response = ui

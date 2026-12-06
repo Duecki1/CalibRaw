@@ -168,14 +168,24 @@ impl QuickValue {
     pub(super) fn slider(self, ui: &mut Ui, current: f32) -> Option<f32> {
         let spec = self.spec();
         let mut displayed = current * spec.scale;
-        AdjustmentSlider::new(tr(spec.label), &mut displayed, spec.range)
+        let changed = AdjustmentSlider::new(tr(spec.label), &mut displayed, spec.range)
             .id_salt(spec.id_salt)
             .decimals(spec.decimals)
             .step(spec.step)
             .reset_to(spec.reset)
             .suffix(if spec.scale == 100.0 { " %" } else { "" })
-            .show(ui)
-            .then_some(displayed / spec.scale)
+            .show(ui);
+        if changed {
+            self.preview_ring(ui.ctx());
+        }
+        changed.then_some(displayed / spec.scale)
+    }
+
+    /// While a brush's size or feather is dragged, the photo shows its ring.
+    fn preview_ring(self, ctx: &egui::Context) {
+        if self != Self::ColorTolerance {
+            crate::app::canvas_gesture::claim_brush_ring(ctx);
+        }
     }
 
     fn icon(self) -> &'static str {
@@ -350,6 +360,7 @@ impl Sidebar {
             .movable(false)
             .constrain(false)
             .show(ctx, |ui| {
+                crate::app::canvas_gesture::fade_surface(ui);
                 ui.allocate_exact_size(rail.size(), egui::Sense::hover());
                 let radius = if layout.labelled {
                     BUTTON * 0.5 + PADDING
@@ -408,6 +419,7 @@ impl Sidebar {
                     .movable(false)
                     .constrain(false)
                     .show(ctx, |ui| {
+                        crate::app::canvas_gesture::fade_surface(ui);
                         let spec = value.spec();
                         let mut edited = current * spec.scale;
                         if vertical_slider(
@@ -418,6 +430,7 @@ impl Sidebar {
                             &mut edited,
                             enabled,
                         ) {
+                            value.preview_ring(ui.ctx());
                             actions.push(value.action(edited / spec.scale));
                         }
                     });

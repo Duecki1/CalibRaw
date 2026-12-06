@@ -1,6 +1,7 @@
-//! The portrait layout's context bar: the current tab's selector, at the top
+//! The overlay layout's context bar: the current tab's selector, at the top
 //! of the tool sheet above its scrolling controls, so it stays in reach when
-//! the sheet collapses.
+//! the sheet collapses. Sideways phones put the mask selector at the top of
+//! the side sheet.
 
 use super::*;
 
@@ -9,6 +10,9 @@ use super::*;
 pub(crate) enum ContextBar {
     /// The retouch tools.
     RetouchTools,
+    /// New, the masks and the open mask's components, with Add, Subtract and
+    /// Intersect pinned at the end.
+    MaskSelector,
 }
 
 impl ContextBar {
@@ -16,6 +20,7 @@ impl ContextBar {
     pub(crate) fn of(app: &CalibRawApp) -> Option<Self> {
         match app.ui.sidebar_tab {
             SidebarTab::Inpainting => Some(Self::RetouchTools),
+            SidebarTab::Masks => Some(Self::MaskSelector),
             _ => None,
         }
     }
@@ -27,17 +32,31 @@ impl ContextBar {
             Self::RetouchTools => {
                 moduwu_design::Metrics::of(ctx).control_height + 2.0 * moduwu_design::SPACE_SM
             }
+            Self::MaskSelector => Sidebar::MASK_SELECTOR_HEIGHT,
         }
+    }
+
+    /// Whether the automatic sheet, and the photo above it, add the bar to
+    /// Edit's height, so its three slider rows still show under it. Retouch asks for its brush
+    /// instead ([`crate::ui::sheet_reveal`]).
+    pub(crate) fn keeps_auto_rows(self) -> bool {
+        self == Self::MaskSelector
     }
 }
 
 impl Sidebar {
     /// The contents of the context `bar`, laid out across `ui`.
-    pub(crate) fn show_context_bar(ui: &mut Ui, app: &mut CalibRawApp, bar: ContextBar) {
+    pub(crate) fn show_context_bar(
+        ui: &mut Ui,
+        app: &mut CalibRawApp,
+        frame: &eframe::Frame,
+        bar: ContextBar,
+    ) {
         match bar {
             ContextBar::RetouchTools => {
                 Self::padded_bar_row(ui, |ui| Self::show_inpaint_tool_row(ui, app));
             }
+            ContextBar::MaskSelector => Self::show_mask_selector(ui, app, frame),
         }
     }
 

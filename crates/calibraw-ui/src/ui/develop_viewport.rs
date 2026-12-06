@@ -1,9 +1,9 @@
 //! The overlay Develop layout of phones: the photo fills the screen and the
 //! tools are drawn over it.
 
-use crate::app::{CalibRawApp, SidebarTab};
+use crate::app::{canvas_gesture, CalibRawApp, SidebarTab};
 use crate::i18n::tr;
-use crate::ui::sidebar::{ContextBar, MaskListOnPhoto, Sidebar};
+use crate::ui::sidebar::{ContextBar, Sidebar};
 use crate::ui::top_bar::TopBar;
 use eframe::egui::{self, Color32, ColorImage, Rect, Sense, TextureHandle, TextureOptions, Ui};
 use moduwu_design::ScreenLayout;
@@ -68,12 +68,21 @@ pub(crate) enum SheetSize {
 struct SheetTop {
     /// The selector's height ([`ContextBar`]); 0 without one.
     selector: f32,
+    /// What the selector adds to Edit's automatic height
+    /// ([`ContextBar::keeps_auto_rows`]).
+    added: f32,
 }
 
 impl SheetTop {
     fn of(ctx: &egui::Context, bar: Option<ContextBar>) -> Self {
+        let selector = bar.map_or(0.0, |bar| bar.height(ctx));
         Self {
-            selector: bar.map_or(0.0, |bar| bar.height(ctx)),
+            selector,
+            added: if bar.is_some_and(ContextBar::keeps_auto_rows) {
+                selector
+            } else {
+                0.0
+            },
         }
     }
 }
@@ -89,7 +98,8 @@ struct SheetHeights {
     /// The open tab's automatic height; never below `photo_auto`.
     auto: f32,
     /// Edit's automatic height, at the same height on screen in every tool:
-    /// the photo is placed above it while the sheet sizes itself.
+    /// the photo is placed above it while the sheet sizes itself. Masks adds
+    /// its selector, which the photo stays clear of.
     photo_auto: f32,
     /// The highest the sheet rises, leaving [`MIN_PHOTO_HEIGHT`] of photo.
     max: f32,
@@ -102,9 +112,10 @@ struct SheetHeights {
 /// Where the photo is placed while the sheet moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PhotoPlacement {
-    /// Above Edit's automatic height while the sheet sizes itself, so
-    /// switching tabs does not move the photo; a taller tab's sheet covers
-    /// the photo's lower edge instead. Above a custom height.
+    /// Above Edit's automatic height ([`SheetHeights::photo_auto`]) while the
+    /// sheet sizes itself, so switching between tabs without a selector of
+    /// their own does not move the photo; a taller tab's sheet covers the
+    /// photo's lower edge instead. Above a custom height.
     AboveEditHeight,
     /// Above the sheet wherever it is: Crop fits the whole photo above it.
     AboveSheet,
@@ -118,7 +129,8 @@ impl SheetHeights {
     /// Edit's automatic height shows a `header` tall section header and
     /// [`AUTO_ROWS`] slider rows, at most [`AUTO_MAX_SHARE`] of the screen;
     /// a tool whose bars lack Edit's tabs adds their height, `missing_tabs`,
-    /// so its sheet's top stays where it is in Edit. A tab whose controls ask
+    /// so its sheet's top stays where it is in Edit, and a mask selector adds
+    /// its own, so those rows show under it. A tab whose controls ask
     /// for more (`revealed`, [`crate::ui::sheet_reveal`]) rises until they
     /// show, short of the tallest sheet.
     fn new(
@@ -134,7 +146,9 @@ impl SheetHeights {
         let max = (room - MIN_PHOTO_HEIGHT).max(collapsed);
         let edit = (HANDLE_STRIP_HEIGHT + header + AUTO_ROWS * SLIDER_ROW_HEIGHT)
             .min(screen_height * AUTO_MAX_SHARE);
-        let photo_auto = (edit + missing_tabs).round().clamp(collapsed, max);
+        let photo_auto = (edit + missing_tabs + top.added)
+            .round()
+            .clamp(collapsed, max);
         let auto = revealed.map_or(photo_auto, |controls| {
             (HANDLE_STRIP_HEIGHT + top.selector + controls)
                 .round()
@@ -314,14 +328,11 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         egui::pos2(canvas.left(), top.bottom().min(sheet.top())),
         egui::pos2(canvas.right(), sheet.top()),
     );
-    let list = Sidebar::portrait_mask_strip_rect(app, exposed);
     let compare = compare_rect(exposed, Sidebar::shows_mask_list(app));
     crate::ui::preview::remember_exposed_canvas(&context, exposed);
     crate::ui::preview::remember_photo_control(&context, compare);
-    crate::ui::preview::remember_mask_list(&context, list);
-    if let Some(rect) = list {
-        Sidebar::show_mask_list_on_photo(&context, app, frame, rect, MaskListOnPhoto::BottomStrip);
-    }
+    // Nothing floats over the photo here; forget the docked arrangement's.
+    crate::ui::preview::remember_mask_list(&context, None);
     Sidebar::show_ai_update_on_photo(&context, app, frame, exposed);
 
     let top_background = if transparency(app) {
@@ -347,6 +358,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         .movable(false)
         .constrain(false)
         .show(&context, |ui| {
+            canvas_gesture::fade_surface(ui);
             ui.set_min_size(bars.size());
             ui.set_max_size(bars.size());
             ui.set_clip_rect(bars);
@@ -364,7 +376,10 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         // Crop's corner handles stay clear of Compare, which takes taps.
         photo_bottom = photo_bottom.min(compare.top());
     }
-    let mut photo = placed_photo(exposed, list, egui::Rangef::new(photo_top, photo_bottom));
+    let mut photo = Rect::from_x_y_ranges(
+        exposed.x_range(),
+        photo_top.min(photo_bottom)..=photo_bottom,
+    );
     if under_surfaces {
         // A photo taller than its room keeps its top edge there and takes
         // the room's width, its lower end reaching under the sheet's
@@ -372,7 +387,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         let overflow = photo.width() / app.preview_photo_aspect() - photo.height();
         photo.max.y += overflow.clamp(0.0, see_through_depth(height));
     }
-    app.show_preview(ui, frame, Some(photo_area(exposed, list)), Some(photo));
+    app.show_preview(ui, frame, Some(exposed), Some(photo));
     if let Some(compare) = compare {
         show_compare(&context, app, compare);
     }
@@ -430,6 +445,7 @@ fn show_sheet(
         .movable(false)
         .constrain(false)
         .show(context, |ui| {
+            canvas_gesture::fade_surface(ui);
             ui.set_min_size(sheet.size());
             ui.set_max_size(sheet.size());
             ui.set_clip_rect(sheet);
@@ -473,7 +489,7 @@ fn show_sheet(
                 .intersect(sheet);
                 let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                 bar_ui.set_clip_rect(rect);
-                Sidebar::show_context_bar(&mut bar_ui, app, bar);
+                Sidebar::show_context_bar(&mut bar_ui, app, frame, bar);
                 content_top = rect.bottom();
             }
             // Shown folded too, with no height: the controls
@@ -678,28 +694,6 @@ fn settle(app: &mut CalibRawApp, size: Option<SheetSize>) {
     }
 }
 
-/// The part of `exposed` the photo is fitted into: above the mask `strip`,
-/// whose height is reserved as the sheet's is, so it covers none of the
-/// photo.
-fn photo_area(exposed: Rect, strip: Option<Rect>) -> Rect {
-    match strip {
-        Some(strip) => Rect::from_min_max(
-            exposed.min,
-            egui::pos2(exposed.right(), strip.top().max(exposed.top())),
-        ),
-        None => exposed,
-    }
-}
-
-/// Where the photo is placed: across `exposed` and over `rows` on screen,
-/// which may reach under the see-through top bar and the sheet, above the
-/// mask `strip` with the room it keeps below `exposed` reserved.
-fn placed_photo(exposed: Rect, strip: Option<Rect>, rows: egui::Rangef) -> Rect {
-    let strip_depth = strip.map_or(0.0, |strip| exposed.bottom() - strip.top());
-    let bottom = rows.max - strip_depth;
-    Rect::from_x_y_ranges(exposed.x_range(), rows.min.min(bottom)..=bottom)
-}
-
 /// Compare sits in the upper right in Masks and the lower left in other tools.
 fn compare_rect(exposed: Rect, masks: bool) -> Option<Rect> {
     let hit_height = 48.0;
@@ -718,7 +712,7 @@ fn compare_rect(exposed: Rect, masks: bool) -> Option<Rect> {
         egui::vec2(COMPARE_SIZE.x, hit_height),
     );
     let required_height = if masks {
-        Sidebar::PORTRAIT_MASK_STRIP_HEIGHT + hit_height + 12.0
+        hit_height + 12.0
     } else {
         2.0 * (COMPARE_SIZE.y + 2.0 * COMPARE_INSET)
     };
@@ -750,6 +744,7 @@ fn show_compare(context: &egui::Context, app: &mut CalibRawApp, rect: Rect) {
         .movable(false)
         .constrain(false)
         .show(context, |ui| {
+            canvas_gesture::fade_surface(ui);
             let response = compare_button(ui, rect, app.compare.is_on(), label);
             if response.clicked() {
                 app.toggle_compare();
@@ -823,6 +818,7 @@ fn show_top_controls(
         .movable(false)
         .constrain(false)
         .show(context, |ui| {
+            canvas_gesture::fade_surface(ui);
             ui.set_min_size(top.size());
             ui.set_max_size(top.size());
             let fill = match background {
@@ -891,6 +887,7 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         .movable(false)
         .constrain(false)
         .show(&context, |ui| {
+            canvas_gesture::fade_surface(ui);
             ui.set_min_size(rail.size());
             ui.set_max_size(rail.size());
             ui.set_clip_rect(rail);
@@ -898,14 +895,11 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
             Sidebar::show_android_landscape_primary_tabs(ui, app);
         });
     let exposed = Rect::from_min_max(egui::pos2(canvas.left(), top.bottom()), tools.left_bottom());
-    let list = Sidebar::portrait_mask_strip_rect(app, exposed);
     let compare = compare_rect(exposed, Sidebar::shows_mask_list(app));
     crate::ui::preview::remember_exposed_canvas(&context, exposed);
     crate::ui::preview::remember_photo_control(&context, compare);
-    crate::ui::preview::remember_mask_list(&context, list);
-    if let Some(rect) = list {
-        Sidebar::show_mask_list_on_photo(&context, app, frame, rect, MaskListOnPhoto::BottomStrip);
-    }
+    // Nothing floats over the photo here; forget the docked arrangement's.
+    crate::ui::preview::remember_mask_list(&context, None);
     Sidebar::show_ai_update_on_photo(&context, app, frame, exposed);
     if app.develop_ui.sidebar_open {
         egui::Area::new(egui::Id::new("landscape-overlay-tools"))
@@ -914,17 +908,31 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
             .movable(false)
             .constrain(false)
             .show(&context, |ui| {
+                canvas_gesture::fade_surface(ui);
                 ui.set_min_size(tools.size());
                 ui.set_max_size(tools.size());
                 ui.set_clip_rect(tools);
                 ui.painter()
                     .rect_filled(tools, 0.0, ui.visuals().panel_fill.gamma_multiply(0.97));
-                let surface = on_painted_surface(tools.shrink(8.0), ui.visuals().panel_fill);
+                let mut body = tools.shrink(8.0);
+                // The side sheet starts with the mask selector, which spans
+                // its width as it does the sheet's.
+                if let Some(bar @ ContextBar::MaskSelector) = ContextBar::of(app) {
+                    let rect = Rect::from_x_y_ranges(
+                        tools.x_range(),
+                        body.top()..=(body.top() + bar.height(ui.ctx())).min(body.bottom()),
+                    );
+                    let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                    bar_ui.set_clip_rect(rect);
+                    Sidebar::show_context_bar(&mut bar_ui, app, frame, bar);
+                    body.min.y = rect.bottom();
+                }
+                let surface = on_painted_surface(body, ui.visuals().panel_fill);
                 let mut content = ui.new_child(surface);
                 Sidebar::show(&mut content, app, ScreenLayout::Horizontal, frame);
             });
     }
-    app.show_preview(ui, frame, Some(photo_area(exposed, list)), None);
+    app.show_preview(ui, frame, Some(exposed), None);
     if let Some(compare) = compare {
         show_compare(&context, app, compare);
     }

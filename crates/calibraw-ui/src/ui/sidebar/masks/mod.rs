@@ -210,7 +210,7 @@ struct MaskStripRequests {
     paste_mask: Option<usize>,
     duplicate_component: Option<(usize, usize, bool)>,
     paste_component: Option<(usize, usize)>,
-    /// The selected component was tapped again in the Portrait strip: show
+    /// The selected component was tapped again in the mask selector: show
     /// its settings in the Mask tab.
     open_component_settings: bool,
 }
@@ -229,7 +229,6 @@ mod details;
 mod kind_picker;
 pub(in crate::ui::sidebar) use kind_picker::picker_columns;
 mod list;
-pub(crate) use list::MaskListOnPhoto;
 pub(in crate::ui::sidebar) use list::{PhotoSurface, LIST_INSET};
 mod menus;
 mod properties;
