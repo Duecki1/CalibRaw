@@ -26,6 +26,9 @@ pub(crate) enum AiModel {
     SceneGeometryMedium,
     SamEncoder,
     SamDecoder,
+    SamHqEncoder,
+    SamHqDecoder,
+    CascadePsp,
     BigLama,
     RawNindBayer,
     RawNindLinear,
@@ -46,6 +49,9 @@ impl AiModel {
             Self::SceneGeometryMedium => &SCENE_GEOMETRY_MEDIUM,
             Self::SamEncoder => &SAM_ENCODER,
             Self::SamDecoder => &SAM_DECODER,
+            Self::SamHqEncoder => &SAM_HQ_ENCODER,
+            Self::SamHqDecoder => &SAM_HQ_DECODER,
+            Self::CascadePsp => &CASCADE_PSP,
             Self::BigLama => &BIG_LAMA,
             Self::RawNindBayer => &RAWNIND_BAYER,
             Self::RawNindLinear => &RAWNIND_LINEAR,
@@ -492,6 +498,92 @@ const SAM_DECODER: ModelSpec = ModelSpec {
     // Measured 94 MiB.
     session: SessionOptions::new("SAM 2.1 decoder").with_gpu_memory(measured_peak(100)),
     retention: ModelRetention::WhileWarm,
+};
+
+/// HQ-SAM 2's image encoder: SAM 2.1 Hiera Large, whose weights HQ-SAM 2
+/// leaves unchanged, exported by CalibRaw (`packaging/models/sam2_hq_export.py`)
+/// with the interface of `SAM_ENCODER`, for the Medium and High object-mask
+/// qualities.
+const SAM_HQ_ENCODER: ModelSpec = ModelSpec {
+    id: AiModel::SamHqEncoder,
+    feature: AiFeature::Object,
+    artifact: ModelArtifact {
+        name: "HQ-SAM 2 encoder",
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/753f14c11fec6ef823dafdf28f072e0a3f66c759/models/sam2/sam2.1-hq-hiera-large.encoder.onnx"),
+        sha256: "2e7fe8ea2f31bf4d4c93a876686d1a55229db1b11b9c8a8b850b6e0d4f1861e8",
+        bytes: 852_451_121,
+        cache_filename: "sam2.1-hq-hiera-large.encoder.onnx",
+    },
+    source: ModelSource::Download {
+        options: MASK_MODEL_DOWNLOAD,
+        progress_label: "HQ-SAM 2 encoder",
+    },
+    input: InputShape::Square { edge: 1024 },
+    // Measured 3867 MiB.
+    session: SessionOptions::new("HQ-SAM 2 encoder")
+        .with_gpu_memory(measured_peak(3900))
+        .with_cpu_fallback_profile(CpuFallbackProfile::SamEncoder),
+    retention: ModelRetention::WhileWarm,
+};
+
+/// HQ-SAM 2's prompt encoder and HQ mask decoder, exported with
+/// `SAM_HQ_ENCODER`; the inputs and outputs of `SAM_DECODER`. Each of its
+/// three masks is SAM's multimask logits plus the HQ token's, HQ-SAM 2's
+/// default output.
+const SAM_HQ_DECODER: ModelSpec = ModelSpec {
+    id: AiModel::SamHqDecoder,
+    feature: AiFeature::Object,
+    artifact: ModelArtifact {
+        name: "HQ-SAM 2 decoder",
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/753f14c11fec6ef823dafdf28f072e0a3f66c759/models/sam2/sam2.1-hq-hiera-large.decoder.onnx"),
+        sha256: "74cfc6af9893e93c5bf922000a62ed206a5c26f3183c56dff74e1f1d62b0bf59",
+        bytes: 17_284_719,
+        cache_filename: "sam2.1-hq-hiera-large.decoder.onnx",
+    },
+    source: ModelSource::Download {
+        options: SAM_DOWNLOAD,
+        progress_label: "HQ-SAM 2 decoder",
+    },
+    input: InputShape::Prompted {
+        edge: SAM_HQ_ENCODER.input.edge(),
+        mask_edge: 256,
+    },
+    // Measured 160 MiB.
+    session: SessionOptions::new("HQ-SAM 2 decoder").with_gpu_memory(measured_peak(200)),
+    retention: ModelRetention::WhileWarm,
+};
+
+/// One pass of CascadePSP's refinement network, exported by CalibRaw
+/// (`packaging/models/cascadepsp_export.py`) for the High object-mask
+/// quality, which runs it three times for CascadePSP's fast mode. Inputs
+/// `image` (ImageNet-normalized RGB), `mask`, `guide_coarse` and
+/// `guide_medium` (in [-1, 1]); outputs `coarse` and `medium`, the next
+/// pass's guides, and `refined`, the object's probability. Each side may be
+/// any multiple of 48. The crop's long side is scaled to at most `edge`, less
+/// where the input would have more pixels than 720 x 720
+/// (`models/object/cascade.rs`).
+const CASCADE_PSP: ModelSpec = ModelSpec {
+    id: AiModel::CascadePsp,
+    feature: AiFeature::Object,
+    artifact: ModelArtifact {
+        name: "CascadePSP",
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/753f14c11fec6ef823dafdf28f072e0a3f66c759/models/cascadepsp/cascadepsp.onnx"),
+        sha256: "79f545988962b30cb7c6c472dc5140ad748774ff6c22edd894a90a05025ff0da",
+        bytes: 270_715_102,
+        cache_filename: "cascadepsp.onnx",
+    },
+    source: ModelSource::Download {
+        options: MASK_MODEL_DOWNLOAD,
+        progress_label: "CascadePSP",
+    },
+    input: InputShape::Fitted {
+        edge: 912,
+        multiple: 48,
+    },
+    // Measured at 720 x 720, the most pixels it is given, the three passes
+    // in one session: 6508 MiB.
+    session: SessionOptions::new("CascadePSP").with_gpu_memory(measured_peak(6600)),
+    retention: ModelRetention::OneShot,
 };
 
 /// Carve/LaMa-ONNX's port of the original PyTorch big-lama inpainting model.

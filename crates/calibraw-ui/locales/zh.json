@@ -2246,5 +2246,12 @@
   "{format} · linear RAW": "{format} · 线性 RAW",
   "{format} · camera RAW": "{format} · 相机 RAW",
   "Transparency": "透明效果",
-  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "编辑时，让照片透过顶栏和工具面板上方显示出来。关闭后将使用不透明的栏。"
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "编辑时，让照片透过顶栏和工具面板上方显示出来。关闭后将使用不透明的栏。",
+  "Object mask quality": "对象蒙版质量",
+  "Applies to newly generated object masks, also in Subject refinement.\nLow: fastest\nMedium: closer edges on fine detail · 870 MB download, takes longer\nHigh: Medium with refined edges · 1.1 GB download, for computers with a dedicated GPU": "应用于新生成的对象蒙版，也包括主体细化。\n低：最快\n中：细节处边缘更贴合 · 下载 870 MB，耗时较长\n高：在“中”的基础上细化边缘 · 下载 1.1 GB，适用于配备独立 GPU 的电脑",
+  "SAM 2.1 Hiera Tiny uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "SAM 2.1 Hiera Tiny 使用编码器和解码器，并进行兼顾边缘的本地清理。许可证：Apache-2.0。",
+  "HQ-SAM 2 (~{size} MB)": "HQ-SAM 2（约 {size} MB）",
+  "HQ-SAM 2, SAM 2.1 Hiera Large with a decoder for finer edges, uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "HQ-SAM 2 是带有更精细边缘解码器的 SAM 2.1 Hiera Large，使用编码器和解码器，并进行兼顾边缘的本地清理。许可证：Apache-2.0。",
+  "HQ-SAM 2 and CascadePSP (~{size} MB)": "HQ-SAM 2 和 CascadePSP（约 {size} MB）",
+  "HQ-SAM 2, SAM 2.1 Hiera Large with a decoder for finer edges, makes the mask (License: Apache-2.0). CascadePSP then refines its edges on a crop around the object (License: MIT).": "HQ-SAM 2（带有更精细边缘解码器的 SAM 2.1 Hiera Large）会创建蒙版（许可证：Apache-2.0）。随后 CascadePSP 会在对象周围的裁剪区域上细化边缘（许可证：MIT）。"
 }

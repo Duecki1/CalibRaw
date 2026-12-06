@@ -42,8 +42,8 @@
 use calibraw_ai::models::denoise::{spawn_rawnind_denoise, RawNindJob};
 use calibraw_ai::models::masks::{spawn_ai_mask, AiMaskModel, AiMaskResult, AiMaskWorkerRequest};
 use calibraw_ai::models::object::{
-    spawn_object_mask, ObjectInferenceCache, ObjectMaskRequest, ObjectMaskWorkerRequest,
-    DECODER_MODEL, ENCODER_MODEL,
+    spawn_object_mask, ObjectInferenceCache, ObjectMaskQuality, ObjectMaskRequest,
+    ObjectMaskWorkerRequest, ObjectModels,
 };
 use calibraw_ai::models::people::{
     content_fingerprint, spawn_people_mask, PeopleAnalysis, PeopleAnalysisFile, PeopleMaskProgress,
@@ -222,7 +222,7 @@ fn object() {
         positive: true,
         brush_size: 0.015,
     };
-    let (output, cache) = harness.object_job(vec![hull.clone()], None);
+    let (output, cache) = harness.object_job(ObjectMaskQuality::Low, vec![hull.clone()], None);
     harness.check("object", Tolerance::MaskIou(0.98), &output);
 
     let water = ObjectStroke {
@@ -230,8 +230,30 @@ fn object() {
         positive: false,
         brush_size: 0.015,
     };
-    let (output, _) = harness.object_job(vec![hull, water], Some(cache));
+    let (output, _) = harness.object_job(ObjectMaskQuality::Low, vec![hull, water], Some(cache));
     harness.check("object-decoder-only", Tolerance::MaskIou(0.98), &output);
+}
+
+/// HQ-SAM 2, and HQ-SAM 2 with CascadePSP's edge refinement: the ship's hull
+/// painted over in two passes, as the Object tool is used.
+#[test]
+#[ignore = "needs CALIBRAW_PARITY_PHOTOS, the HQ-SAM 2 and CascadePSP models and ONNX Runtime"]
+fn object_quality() {
+    let harness = Harness::lock();
+    let mut points = line([0.48, 0.89], [0.87, 0.89], 24);
+    points.extend(line([0.87, 0.91], [0.48, 0.91], 24));
+    let hull = ObjectStroke {
+        points,
+        positive: true,
+        brush_size: 0.012,
+    };
+    for (quality, name) in [
+        (ObjectMaskQuality::Medium, "object-medium"),
+        (ObjectMaskQuality::High, "object-high"),
+    ] {
+        let (output, _) = harness.object_job(quality, vec![hull.clone()], None);
+        harness.check(name, Tolerance::MaskIou(0.98), &output);
+    }
 }
 
 /// RF-DETR-Seg and Sapiens2: the face and hair of the most prominent person,
@@ -598,20 +620,20 @@ impl Harness {
 
     fn object_job(
         &self,
+        quality: ObjectMaskQuality,
         strokes: Vec<ObjectStroke>,
         cache: Option<ObjectInferenceCache>,
     ) -> (Output, ObjectInferenceCache) {
         let scene = self.scene();
         let events = spawn_object_mask(ObjectMaskWorkerRequest {
-            encoder_path: self.models.join(ENCODER_MODEL.cache_filename),
-            decoder_path: self.models.join(DECODER_MODEL.cache_filename),
+            models: ObjectModels::new(quality, &self.models),
             downloads: self.downloads(),
             inference: ObjectMaskRequest {
                 source_width: scene.width(),
                 source_height: scene.height(),
                 source_rgba: scene.as_raw().clone(),
+                brush_size: strokes[0].brush_size,
                 strokes,
-                brush_size: 0.015,
                 edge_refine: 0.0,
                 cache,
             },

@@ -183,6 +183,10 @@ pub(crate) struct PerformanceSettings {
     /// quality, so existing users are asked about it once where their device
     /// offers the choice; the choice itself is never reset by it.
     pub scene_depth_quality_chosen: bool,
+    /// Missing in files written before the setup step offered the object-mask
+    /// quality, so existing users are asked about it once where their device
+    /// offers the choice; the choice itself is never reset by it.
+    pub object_mask_quality_chosen: bool,
     /// Show a feature's tip the first time it is used.
     pub tips_enabled: bool,
     /// `Tip::key`s of the tips already shown, including keys of tips other
@@ -196,6 +200,7 @@ pub(crate) struct PerformanceSettings {
     pub ignored_update_version: Option<String>,
     pub subject_mask_quality: calibraw_ai::models::subject::SubjectMaskQuality,
     pub people_mask_quality: calibraw_ai::models::people::PeopleMaskQuality,
+    pub object_mask_quality: calibraw_ai::models::object::ObjectMaskQuality,
     /// The normal model that runs with the depth model.
     pub scene_depth_quality: calibraw_ai::models::scene_geometry::SceneDepthQuality,
     // The fields below are read only where the platform offers what they
@@ -525,6 +530,7 @@ impl PerformanceSettings {
             subject_mask_quality_chosen: false,
             people_mask_quality_chosen: false,
             scene_depth_quality_chosen: false,
+            object_mask_quality_chosen: false,
             tips_enabled: true,
             seen_tips: BTreeSet::new(),
             auto_check_updates: true,
@@ -532,6 +538,7 @@ impl PerformanceSettings {
             ignored_update_version: None,
             subject_mask_quality: calibraw_ai::models::subject::SubjectMaskQuality::default(),
             people_mask_quality: calibraw_ai::models::people::PeopleMaskQuality::default(),
+            object_mask_quality: calibraw_ai::models::object::ObjectMaskQuality::default(),
             scene_depth_quality: calibraw_ai::models::scene_geometry::SceneDepthQuality::default(),
             ai_gpu_acceleration: true,
             experimental_gpu_ai: false,
@@ -649,6 +656,11 @@ impl PerformanceSettings {
         {
             self.scene_depth_quality =
                 calibraw_ai::models::scene_geometry::SceneDepthQuality::default();
+        }
+        if !calibraw_ai::models::object::ObjectMaskQuality::AVAILABLE
+            .contains(&self.object_mask_quality)
+        {
+            self.object_mask_quality = calibraw_ai::models::object::ObjectMaskQuality::default();
         }
         self.ui_scale = self.ui_scale.nearest(PlatformCaps::CURRENT);
         self.raw_cache_files = self

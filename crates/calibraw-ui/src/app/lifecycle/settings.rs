@@ -688,6 +688,7 @@ impl CalibRawApp {
             subject_mask_quality_chosen: self.preferences.subject_mask_quality_chosen,
             people_mask_quality_chosen: self.preferences.people_mask_quality_chosen,
             scene_depth_quality_chosen: self.preferences.scene_depth_quality_chosen,
+            object_mask_quality_chosen: self.preferences.object_mask_quality_chosen,
             tips_enabled: self.preferences.tips.enabled,
             seen_tips: self.preferences.tips.seen.clone(),
             auto_check_updates: self.preferences.auto_check_updates,
@@ -695,6 +696,7 @@ impl CalibRawApp {
             ignored_update_version: self.preferences.ignored_update_version.clone(),
             subject_mask_quality: self.ai.subject_mask_quality,
             people_mask_quality: self.ai.people_mask_quality,
+            object_mask_quality: self.ai.object_mask_quality,
             scene_depth_quality: self.ai.scene_depth_quality,
             // The default where it is not read.
             ai_gpu_acceleration: self.caps().gpu_ai != GpuAi::Setting || self.ai.gpu_acceleration,

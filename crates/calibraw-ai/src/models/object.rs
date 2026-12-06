@@ -1,43 +1,159 @@
-//! Object masks from SAM 2.1 Hiera Tiny: the encoder runs once per crop, the
-//! decoder once per prompt change.
+//! Object masks from SAM 2.1: the encoder runs once per crop, the decoder
+//! once per prompt change. The quality picks Hiera Tiny or HQ-SAM 2, and for
+//! High refines the edges with CascadePSP.
 
 use super::masks::mask_model_retention;
 use super::normalized_rgb_input;
+use crate::config::{MemoryClass, CAPABILITIES};
 use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobKind};
-use crate::registry::{AiModel, InputShape, ModelInfo};
+use crate::registry::{AiModel, InputShape};
 use crate::runtime::initialize_runtime;
 use anyhow::{Context, Result};
 use image::{imageops::FilterType, ImageBuffer, Rgba};
+use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     sync::{atomic::AtomicBool, mpsc, Arc},
 };
 
 mod candidates;
+mod cascade;
 mod cleanup;
 mod prompts;
 mod sam;
 use candidates::*;
+use cascade::refine_object_edges;
 use cleanup::*;
 use prompts::*;
 use sam::*;
 
-pub const ENCODER_MODEL: ModelInfo = AiModel::SamEncoder.spec().info();
-pub const DECODER_MODEL: ModelInfo = AiModel::SamDecoder.spec().info();
-/// Both SAM 2.1 files together, as the download consent shows them.
-pub const SAM21_MODEL_BYTES_ESTIMATE: u64 = 125_500_000;
-const SAM21_MODEL_SIZE: u32 = ENCODER_MODEL.input.edge();
-const SAM21_MASK_INPUT_SIZE: u32 = match DECODER_MODEL.input {
-    InputShape::Prompted { mask_edge, .. } => mask_edge,
-    InputShape::Square { .. }
-    | InputShape::Tiled { .. }
-    | InputShape::Stretched { .. }
-    | InputShape::Fitted { .. } => {
-        panic!("the SAM 2.1 decoder takes prompts and a previous mask")
-    }
-};
+/// Every quality's SAM shares the Tiny files' input frame and mask size.
+const SAM21_MODEL_SIZE: u32 = AiModel::SamEncoder.spec().input.edge();
+const SAM21_MASK_INPUT_SIZE: u32 = prompted_mask_edge(AiModel::SamDecoder);
+const _: () = assert!(
+    AiModel::SamHqEncoder.spec().input.edge() == SAM21_MODEL_SIZE
+        && prompted_mask_edge(AiModel::SamHqDecoder) == SAM21_MASK_INPUT_SIZE,
+    "HQ-SAM 2 must take the Tiny files' inputs"
+);
 const SAM21_MAX_PROMPTS: usize = 32;
 const MAX_OBJECT_MASK_PIXELS: u64 = 17_000_000;
+
+const fn prompted_mask_edge(decoder: AiModel) -> u32 {
+    match decoder.spec().input {
+        InputShape::Prompted { mask_edge, .. } => mask_edge,
+        InputShape::Square { .. }
+        | InputShape::Tiled { .. }
+        | InputShape::Stretched { .. }
+        | InputShape::Fitted { .. } => {
+            panic!("the SAM 2.1 decoder takes prompts and a previous mask")
+        }
+    }
+}
+
+/// How much work an object mask may take. Serialized in the performance
+/// settings; keep the names stable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectMaskQuality {
+    /// SAM 2.1 Hiera Tiny.
+    #[default]
+    Low,
+    /// HQ-SAM 2: SAM 2.1 Hiera Large with the HQ mask decoder, whose masks
+    /// follow fine edges more closely; an 870 MB download and about five
+    /// times Tiny's encoder time. Needs `MemoryClass::Standard`.
+    Medium,
+    /// `Medium`, then CascadePSP refines the edges on the box around the
+    /// object; 271 MB more, and seconds more per mask without a GPU.
+    High,
+}
+
+impl ObjectMaskQuality {
+    /// The qualities this device offers.
+    pub const AVAILABLE: &'static [Self] = Self::available(CAPABILITIES.memory);
+
+    const fn available(memory: MemoryClass) -> &'static [Self] {
+        match memory {
+            MemoryClass::Constrained => &[Self::Low],
+            MemoryClass::Standard => &[Self::Low, Self::Medium, Self::High],
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::High => "High",
+        }
+    }
+
+    /// Bytes of every model this quality downloads.
+    pub const fn download_bytes(self) -> u64 {
+        let refiner = match self.refiner() {
+            Some(model) => model.spec().artifact.bytes,
+            None => 0,
+        };
+        self.encoder().spec().artifact.bytes + self.decoder().spec().artifact.bytes + refiner
+    }
+
+    const fn encoder(self) -> AiModel {
+        match self {
+            Self::Low => AiModel::SamEncoder,
+            Self::Medium | Self::High => AiModel::SamHqEncoder,
+        }
+    }
+
+    const fn decoder(self) -> AiModel {
+        match self {
+            Self::Low => AiModel::SamDecoder,
+            Self::Medium | Self::High => AiModel::SamHqDecoder,
+        }
+    }
+
+    const fn refiner(self) -> Option<AiModel> {
+        match self {
+            Self::Low | Self::Medium => None,
+            Self::High => Some(AiModel::CascadePsp),
+        }
+    }
+}
+
+/// The models an object job of one quality runs, and where they are.
+#[derive(Clone, Debug)]
+pub struct ObjectModels {
+    quality: ObjectMaskQuality,
+    encoder: PathBuf,
+    decoder: PathBuf,
+    refiner: Option<PathBuf>,
+}
+
+impl ObjectModels {
+    /// `quality`'s models in the model folder `root`.
+    pub fn new(quality: ObjectMaskQuality, root: &Path) -> Self {
+        let path = |model: AiModel| root.join(model.spec().artifact.cache_filename);
+        Self {
+            quality,
+            encoder: path(quality.encoder()),
+            decoder: path(quality.decoder()),
+            refiner: quality.refiner().map(path),
+        }
+    }
+
+    pub fn quality(&self) -> ObjectMaskQuality {
+        self.quality
+    }
+
+    /// Whether every model is on disk, without hashing them
+    /// (`ModelSpec::is_present`).
+    pub fn are_present(&self) -> bool {
+        self.quality.encoder().spec().is_present(&self.encoder)
+            && self.quality.decoder().spec().is_present(&self.decoder)
+            && self
+                .quality
+                .refiner()
+                .zip(self.refiner.as_deref())
+                .is_none_or(|(model, path)| model.spec().is_present(path))
+    }
+}
 
 const OBJECT_JOB: JobKind = JobKind {
     thread: "calibraw-onnx-object",
@@ -45,12 +161,6 @@ const OBJECT_JOB: JobKind = JobKind {
     panicked: "ONNX Runtime terminated object-mask inference",
     cancelled: "background task cancelled",
 };
-
-/// Whether both models are on disk, without hashing them
-/// (`ModelSpec::is_present`).
-pub fn object_models_are_present(encoder: &Path, decoder: &Path) -> bool {
-    AiModel::SamEncoder.spec().is_present(encoder) && AiModel::SamDecoder.spec().is_present(decoder)
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ObjectCropRect {
@@ -68,6 +178,8 @@ pub struct SamTensorData {
 
 #[derive(Clone, Debug)]
 pub struct ObjectInferenceCache {
+    /// The quality whose encoder made the features.
+    pub quality: ObjectMaskQuality,
     pub source_width: u32,
     pub source_height: u32,
     pub crop: ObjectCropRect,
@@ -107,8 +219,7 @@ pub enum ObjectMaskProgress {
 pub type ObjectMaskEvent = AiJobEvent<ObjectMaskResult, ObjectMaskProgress>;
 
 pub struct ObjectMaskWorkerRequest {
-    pub encoder_path: PathBuf,
-    pub decoder_path: PathBuf,
+    pub models: ObjectModels,
     pub downloads: AiDownloads,
     pub inference: ObjectMaskRequest,
     pub cancellation: Arc<AtomicBool>,
@@ -116,26 +227,31 @@ pub struct ObjectMaskWorkerRequest {
 
 pub fn spawn_object_mask(worker: ObjectMaskWorkerRequest) -> mpsc::Receiver<ObjectMaskEvent> {
     let ObjectMaskWorkerRequest {
-        encoder_path,
-        decoder_path,
+        models,
         downloads,
         inference,
         cancellation,
     } = worker;
     spawn_job(&OBJECT_JOB, cancellation, move |job| {
-        job.install(AiModel::SamEncoder.spec(), &encoder_path, downloads.model)?;
-        job.install(AiModel::SamDecoder.spec(), &decoder_path, downloads.model)?;
+        let quality = models.quality;
+        job.install(quality.encoder().spec(), &models.encoder, downloads.model)?;
+        job.install(quality.decoder().spec(), &models.decoder, downloads.model)?;
+        if let Some((model, path)) = quality.refiner().zip(models.refiner.as_deref()) {
+            job.install(model.spec(), path, downloads.model)?;
+        }
         job.ensure_not_cancelled()?;
-        let decoder_only = inference.cache.is_some();
+        let decoder_only = inference
+            .cache
+            .as_ref()
+            .is_some_and(|cache| cache.quality == quality);
         job.progress(ObjectMaskProgress::Inferencing { decoder_only });
-        infer_object_mask(&encoder_path, &decoder_path, inference, downloads.runtime)
+        infer_object_mask(&models, inference, downloads.runtime)
     })
 }
 
 /// `allow_runtime_download` as [`AiDownloads::runtime`].
 fn infer_object_mask(
-    encoder_path: &Path,
-    decoder_path: &Path,
+    models: &ObjectModels,
     request: ObjectMaskRequest,
     allow_runtime_download: bool,
 ) -> Result<ObjectMaskResult> {
@@ -198,7 +314,8 @@ fn infer_object_mask(
         let cached = supplied_cache
             .as_ref()
             .filter(|cache| {
-                cache.source_width == request.source_width
+                cache.quality == models.quality
+                    && cache.source_width == request.source_width
                     && cache.source_height == request.source_height
                     && cache.crop == crop
             })
@@ -219,7 +336,8 @@ fn infer_object_mask(
         } else {
             (
                 encode_sam_image(
-                    encoder_path,
+                    models.quality,
+                    &models.encoder,
                     &resized,
                     request.source_width,
                     request.source_height,
@@ -228,7 +346,13 @@ fn infer_object_mask(
                 false,
             )
         };
-        let decoded = decode_sam_mask(decoder_path, &features, &prompt_set, previous_logits)?;
+        let decoded = decode_sam_mask(
+            models.quality,
+            &models.decoder,
+            &features,
+            &prompt_set,
+            previous_logits,
+        )?;
         let touches_border =
             mask_touches_crop_border(&decoded.probabilities, decoded.width, decoded.height);
         last_result = Some((crop, resized, features, decoded));
@@ -283,6 +407,9 @@ fn infer_object_mask(
         let target_start = (crop.y as usize + y) * request.source_width as usize + crop.x as usize;
         full_mask[target_start..target_start + crop.width as usize]
             .copy_from_slice(&crop_mask[source_start..source_start + crop.width as usize]);
+    }
+    if let Some(refiner) = &models.refiner {
+        refine_object_edges(refiner, &source, &mut full_mask)?;
     }
     cache.low_res_logits = resize_f32(
         &decoded.selected_logits,

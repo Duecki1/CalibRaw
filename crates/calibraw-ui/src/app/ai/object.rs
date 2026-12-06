@@ -147,8 +147,7 @@ impl CalibRawApp {
     pub(in crate::app) fn start_object_worker(
         &mut self,
         target: ObjectTarget,
-        encoder_path: PathBuf,
-        decoder_path: PathBuf,
+        models: ObjectModels,
         downloads: AiDownloads,
     ) {
         if self.foreground_operation_active() {
@@ -236,8 +235,7 @@ impl CalibRawApp {
         let needs_download = downloads.model;
         let cancellation = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let receiver = spawn_object_mask(ObjectMaskWorkerRequest {
-            encoder_path,
-            decoder_path,
+            models,
             downloads,
             inference: request,
             cancellation: Arc::clone(&cancellation),

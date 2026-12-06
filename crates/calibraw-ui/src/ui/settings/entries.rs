@@ -1,8 +1,9 @@
 //! Settings that can be drawn on a page, in search results, or in setup.
 
 use super::{
-    export_name_template_controls, language_control, people_mask_quality_control,
-    scene_depth_quality_control, subject_mask_quality_control, Settings,
+    export_name_template_controls, language_control, object_mask_quality_control,
+    people_mask_quality_control, scene_depth_quality_control, subject_mask_quality_control,
+    Settings,
 };
 use crate::app::{CalibRawApp, OnboardingStep, SettingsPage, GITHUB_UPDATE_CHECKS_AVAILABLE};
 use crate::i18n::tr;
@@ -378,6 +379,9 @@ const AI: &[Setting] = &[
     Setting::view("people-quality", "People mask quality", "", |ui, app| {
         people_mask_quality_control(ui, app, "settings-people-mask-quality");
     }).when(|_| calibraw_ai::models::people::PeopleMaskQuality::available().len() >= 2).in_setup(OnboardingStep::AiQuality),
+    Setting::view("object-quality", "Object mask quality", "", |ui, app| {
+        object_mask_quality_control(ui, app, "settings-object-mask-quality");
+    }).when(|_| calibraw_ai::models::object::ObjectMaskQuality::AVAILABLE.len() >= 2).in_setup(OnboardingStep::AiQuality),
     Setting::view("depth-quality", "Scene depth quality", "", |ui, app| {
         scene_depth_quality_control(ui, app, "settings-scene-depth-quality");
     }).when(|_| calibraw_ai::models::scene_geometry::SceneDepthQuality::AVAILABLE.len() >= 2).in_setup(OnboardingStep::AiQuality),

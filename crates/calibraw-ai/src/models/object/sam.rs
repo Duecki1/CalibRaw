@@ -2,11 +2,10 @@
 
 use super::{
     mask_model_retention, normalized_rgb_input, select_sam_candidate, ObjectCropRect,
-    ObjectInferenceCache, ObjectPromptSet, SamTensorData, SAM21_MASK_INPUT_SIZE, SAM21_MAX_PROMPTS,
-    SAM21_MODEL_SIZE,
+    ObjectInferenceCache, ObjectMaskQuality, ObjectPromptSet, SamTensorData, SAM21_MASK_INPUT_SIZE,
+    SAM21_MAX_PROMPTS, SAM21_MODEL_SIZE,
 };
 use crate::placement::{quirks, FallbackSession};
-use crate::registry::AiModel;
 use crate::slot::with_model_session;
 use anyhow::{Context, Result};
 use image::{ImageBuffer, Rgba};
@@ -14,6 +13,7 @@ use ort::value::Tensor;
 use std::path::Path;
 
 pub(super) fn encode_sam_image(
+    quality: ObjectMaskQuality,
     encoder_path: &Path,
     resized: &ImageBuffer<Rgba<u8>, Vec<u8>>,
     source_width: u32,
@@ -31,15 +31,17 @@ pub(super) fn encode_sam_image(
     ))
     .context("create SAM 2.1 encoder input")?;
 
+    let encoder = quality.encoder();
     let tensors = with_model_session(
-        AiModel::SamEncoder,
+        encoder,
         encoder_path,
-        AiModel::SamEncoder.spec().session,
+        encoder.spec().session,
         mask_model_retention(quirks::sam_sessions_may_stay_warm()),
         |session| run_sam_encoder(session, input),
     )?;
 
     Ok(ObjectInferenceCache {
+        quality,
         source_width,
         source_height,
         crop,
@@ -166,6 +168,7 @@ pub(super) struct DecodedSamMask {
 }
 
 pub(super) fn decode_sam_mask(
+    quality: ObjectMaskQuality,
     decoder_path: &Path,
     cache: &ObjectInferenceCache,
     prompt_set: &ObjectPromptSet,
@@ -217,10 +220,11 @@ pub(super) fn decode_sam_mask(
     let has_mask = Tensor::from_array(([1usize], vec![if use_previous_mask { 1.0 } else { 0.0 }]))
         .context("create SAM previous-mask flag")?;
 
+    let decoder = quality.decoder();
     let (masks, scores) = with_model_session(
-        AiModel::SamDecoder,
+        decoder,
         decoder_path,
-        AiModel::SamDecoder.spec().session,
+        decoder.spec().session,
         mask_model_retention(quirks::sam_sessions_may_stay_warm()),
         |session| {
             run_sam_decoder(

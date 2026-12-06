@@ -217,12 +217,16 @@ impl CalibRawApp {
         self.platform.model_root()
     }
 
-    pub(in crate::app) fn sam21_model_paths(&self) -> (PathBuf, PathBuf) {
-        let root = self.ai_model_root();
-        (
-            root.join("sam2.1-hiera-tiny.encoder.onnx"),
-            root.join("sam2.1-hiera-tiny.decoder.onnx"),
-        )
+    /// The models the staged object job needs: the object-mask quality's,
+    /// except for Remove's parts, which only outline what to remove and
+    /// always use Low.
+    pub(in crate::app) fn object_models(&self) -> calibraw_ai::models::object::ObjectModels {
+        use calibraw_ai::models::object::{ObjectMaskQuality, ObjectModels};
+        let quality = match self.ai.object_pending_target {
+            Some(ObjectTarget::RemoveDraft { .. }) => ObjectMaskQuality::Low,
+            Some(ObjectTarget::Edit(_)) | None => self.ai.object_mask_quality,
+        };
+        ObjectModels::new(quality, &self.ai_model_root())
     }
 
     /// What people masks made now are made from: the people-mask quality on

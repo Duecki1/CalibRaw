@@ -115,10 +115,7 @@ impl CalibRawApp {
                     &self.generated_model_path(model, precision),
                 )
             }
-            AiFeature::Object => {
-                let (encoder, decoder) = self.sam21_model_paths();
-                !calibraw_ai::models::object::object_models_are_present(&encoder, &decoder)
-            }
+            AiFeature::Object => !self.object_models().are_present(),
             AiFeature::People => !self.people_models().are_present(),
             AiFeature::Remove => {
                 !calibraw_ai::models::remove::big_lama_model_is_present(&self.big_lama_model_path())
@@ -266,9 +263,11 @@ impl CalibRawApp {
             self.start_generated_mask_worker(model, downloads);
         } else if feature == AiFeature::People {
             self.start_people_worker(downloads);
-        } else if let Some(target) = self.ai.object_pending_target.take() {
-            let (encoder, decoder) = self.sam21_model_paths();
-            self.start_object_worker(target, encoder, decoder, downloads);
+        } else if self.ai.object_pending_target.is_some() {
+            let models = self.object_models();
+            if let Some(target) = self.ai.object_pending_target.take() {
+                self.start_object_worker(target, models, downloads);
+            }
         }
     }
 

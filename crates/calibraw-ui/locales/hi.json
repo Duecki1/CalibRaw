@@ -2246,5 +2246,12 @@
   "{format} · linear RAW": "{format} · लीनियर RAW",
   "{format} · camera RAW": "{format} · कैमरा RAW",
   "Transparency": "पारदर्शिता",
-  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "संपादन के दौरान फ़ोटो को ऊपरी बार और टूल पैनल के ऊपरी हिस्से के पीछे से दिखने देता है। ठोस बार के लिए इसे बंद करें।"
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "संपादन के दौरान फ़ोटो को ऊपरी बार और टूल पैनल के ऊपरी हिस्से के पीछे से दिखने देता है। ठोस बार के लिए इसे बंद करें।",
+  "Object mask quality": "ऑब्जेक्ट मास्क की गुणवत्ता",
+  "Applies to newly generated object masks, also in Subject refinement.\nLow: fastest\nMedium: closer edges on fine detail · 870 MB download, takes longer\nHigh: Medium with refined edges · 1.1 GB download, for computers with a dedicated GPU": "नए बनाए गए ऑब्जेक्ट मास्क पर लागू होता है, सब्जेक्ट परिष्करण में भी।\nकम: सबसे तेज़\nमध्यम: बारीक विवरणों पर अधिक सटीक किनारे · 870 MB डाउनलोड, अधिक समय लगता है\nउच्च: परिष्कृत किनारों के साथ मध्यम · 1.1 GB डाउनलोड, डेडिकेटेड GPU वाले कंप्यूटरों के लिए",
+  "SAM 2.1 Hiera Tiny uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "SAM 2.1 Hiera Tiny स्थानीय किनारा-सजग सफ़ाई के साथ एक एन्कोडर और डिकोडर का उपयोग करता है। लाइसेंस: Apache-2.0।",
+  "HQ-SAM 2 (~{size} MB)": "HQ-SAM 2 (~{size} MB)",
+  "HQ-SAM 2, SAM 2.1 Hiera Large with a decoder for finer edges, uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "HQ-SAM 2, बारीक किनारों के लिए डिकोडर वाला SAM 2.1 Hiera Large, स्थानीय किनारा-सजग सफ़ाई के साथ एक एन्कोडर और डिकोडर का उपयोग करता है। लाइसेंस: Apache-2.0।",
+  "HQ-SAM 2 and CascadePSP (~{size} MB)": "HQ-SAM 2 और CascadePSP (~{size} MB)",
+  "HQ-SAM 2, SAM 2.1 Hiera Large with a decoder for finer edges, makes the mask (License: Apache-2.0). CascadePSP then refines its edges on a crop around the object (License: MIT).": "HQ-SAM 2, बारीक किनारों के लिए डिकोडर वाला SAM 2.1 Hiera Large, मास्क बनाता है (लाइसेंस: Apache-2.0)। फिर CascadePSP ऑब्जेक्ट के आसपास के क्रॉप पर उसके किनारों को परिष्कृत करता है (लाइसेंस: MIT)।"
 }

@@ -2246,5 +2246,12 @@
   "{format} · linear RAW": "{format} · лінійний RAW",
   "{format} · camera RAW": "{format} · RAW камери",
   "Transparency": "Прозорість",
-  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Під час редагування фото просвічує крізь верхню панель і верхню частину панелі інструментів. Вимкніть, щоб панелі були непрозорими."
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Під час редагування фото просвічує крізь верхню панель і верхню частину панелі інструментів. Вимкніть, щоб панелі були непрозорими.",
+  "Object mask quality": "Якість маски об’єкта",
+  "Applies to newly generated object masks, also in Subject refinement.\nLow: fastest\nMedium: closer edges on fine detail · 870 MB download, takes longer\nHigh: Medium with refined edges · 1.1 GB download, for computers with a dedicated GPU": "Застосовується до нових масок об’єктів, також в уточненні об’єкта.\nНизька: найшвидше\nСередня: точніші краї на дрібних деталях · завантаження 870 МБ, довше\nВисока: Середня з уточненими краями · завантаження 1,1 ГБ, для комп’ютерів із дискретним GPU",
+  "SAM 2.1 Hiera Tiny uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "SAM 2.1 Hiera Tiny використовує кодувальник і декодер із локальним очищенням з урахуванням країв. Ліцензія: Apache-2.0.",
+  "HQ-SAM 2 (~{size} MB)": "HQ-SAM 2 (~{size} МБ)",
+  "HQ-SAM 2, SAM 2.1 Hiera Large with a decoder for finer edges, uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "HQ-SAM 2 — це SAM 2.1 Hiera Large з декодером для тонших країв; використовує кодувальник і декодер із локальним очищенням з урахуванням країв. Ліцензія: Apache-2.0.",
+  "HQ-SAM 2 and CascadePSP (~{size} MB)": "HQ-SAM 2 і CascadePSP (~{size} МБ)",
+  "HQ-SAM 2, SAM 2.1 Hiera Large with a decoder for finer edges, makes the mask (License: Apache-2.0). CascadePSP then refines its edges on a crop around the object (License: MIT).": "HQ-SAM 2 — SAM 2.1 Hiera Large з декодером для тонших країв — створює маску (ліцензія Apache-2.0). Потім CascadePSP уточнює її краї на кадрованій ділянці навколо об’єкта (ліцензія MIT)."
 }

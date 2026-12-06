@@ -26,7 +26,7 @@ use crate::ui::top_bar::TopBar;
 use calibraw_ai::models::masks::{spawn_ai_mask, AiMaskEvent, AiMaskWorkerRequest};
 use calibraw_ai::models::object::{
     spawn_object_mask, ObjectInferenceCache, ObjectMaskEvent, ObjectMaskRequest,
-    ObjectMaskWorkerRequest, SAM21_MODEL_BYTES_ESTIMATE,
+    ObjectMaskWorkerRequest, ObjectModels,
 };
 use calibraw_ai::models::people::{PeopleAnalysis, PeopleMaskEvent};
 use calibraw_ai::models::remove::{

@@ -38,6 +38,7 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut CalibRawApp) {
             app.preferences.subject_mask_quality_chosen = true;
             app.preferences.people_mask_quality_chosen = true;
             app.preferences.scene_depth_quality_chosen = true;
+            app.preferences.object_mask_quality_chosen = true;
             // Leaving the question as shown (on unless turned off) answers it.
             app.preferences.camera_match_new_photos = Some(app.camera_match_enabled());
             app.ui.onboarding_step = None;
@@ -257,11 +258,12 @@ impl OnboardingStep {
 
     /// The steps a user still has to go through, empty when none.
     pub(crate) fn pending(app: &CalibRawApp) -> &'static [Self] {
+        use calibraw_ai::models::object::ObjectMaskQuality;
         use calibraw_ai::models::people::PeopleMaskQuality;
         use calibraw_ai::models::scene_geometry::SceneDepthQuality;
         // The quality step asks for every AI quality this device offers: the
-        // subject-mask quality, the people-mask quality it gained and the
-        // scene-depth quality it gained. A user who finished an earlier setup
+        // subject-mask quality, the people-mask, scene-depth and object-mask
+        // qualities it gained. A user who finished an earlier setup
         // that had fewer still has those choices outstanding and is shown the
         // step once again. Where the device offers a single quality for a
         // model there is nothing left to ask.
@@ -269,7 +271,9 @@ impl OnboardingStep {
             || !(app.preferences.people_mask_quality_chosen
                 || PeopleMaskQuality::available().len() < 2)
             || !(app.preferences.scene_depth_quality_chosen
-                || SceneDepthQuality::AVAILABLE.len() < 2);
+                || SceneDepthQuality::AVAILABLE.len() < 2)
+            || !(app.preferences.object_mask_quality_chosen
+                || ObjectMaskQuality::AVAILABLE.len() < 2);
         Self::pending_with(
             app.preferences.onboarding_completed,
             quality_choices_outstanding,

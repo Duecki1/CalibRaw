@@ -223,6 +223,43 @@ pub(crate) fn people_mask_quality_control(
     app.set_people_mask_quality(quality);
 }
 
+/// Object-mask quality, below the people-mask quality where the device
+/// offers a choice. Locked while an AI mask is being generated.
+pub(crate) fn object_mask_quality_control(
+    ui: &mut Ui,
+    app: &mut CalibRawApp,
+    id_salt: &'static str,
+) {
+    use calibraw_ai::models::object::ObjectMaskQuality;
+    if ObjectMaskQuality::AVAILABLE.len() < 2 {
+        return;
+    }
+    let help = tr(
+        "Applies to newly generated object masks, also in Subject refinement.\n\
+                Low: fastest\n\
+                Medium: closer edges on fine detail · 870 MB download, takes longer\n\
+                High: Medium with refined edges · 1.1 GB download, for computers with \
+                a dedicated GPU",
+    );
+    let mut quality = app.ai.object_mask_quality;
+    ui.add_enabled_ui(app.ai_mask_generation_idle(), |ui| {
+        moduwu_design::form_combo_with_help(
+            ui,
+            tr("Object mask quality"),
+            id_salt,
+            tr(quality.label()),
+            160.0,
+            help,
+            |ui| {
+                for &option in ObjectMaskQuality::AVAILABLE {
+                    moduwu_design::combo_value(ui, &mut quality, option, tr(option.label()));
+                }
+            },
+        );
+    });
+    app.set_object_mask_quality(quality);
+}
+
 /// Scene-depth quality, below the people-mask quality where the device
 /// offers a choice. Locked while an AI mask is being generated.
 pub(crate) fn scene_depth_quality_control(

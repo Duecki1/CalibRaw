@@ -2246,5 +2246,12 @@
   "{format} · linear RAW": "{format} · lineares RAW",
   "{format} · camera RAW": "{format} · Kamera-RAW",
   "Transparency": "Transparenz",
-  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Lässt das Foto beim Bearbeiten durch die obere Leiste und den oberen Teil des Werkzeugbereichs scheinen. Schalte es aus, um deckende Leisten zu erhalten."
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Lässt das Foto beim Bearbeiten durch die obere Leiste und den oberen Teil des Werkzeugbereichs scheinen. Schalte es aus, um deckende Leisten zu erhalten.",
+  "Object mask quality": "Qualität der Objektmaske",
+  "Applies to newly generated object masks, also in Subject refinement.\nLow: fastest\nMedium: closer edges on fine detail · 870 MB download, takes longer\nHigh: Medium with refined edges · 1.1 GB download, for computers with a dedicated GPU": "Gilt für neu erzeugte Objektmasken, auch in der Motivverfeinerung.\nNiedrig: am schnellsten\nMittel: genauere Kanten bei feinen Details · 870 MB Download, dauert länger\nHoch: Mittel mit verfeinerten Kanten · 1,1 GB Download, für Computer mit dedizierter GPU",
+  "SAM 2.1 Hiera Tiny uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "SAM 2.1 Hiera Tiny nutzt einen Encoder und einen Decoder mit lokaler kantenbewusster Bereinigung. Lizenz: Apache-2.0.",
+  "HQ-SAM 2 (~{size} MB)": "HQ-SAM 2 (~{size} MB)",
+  "HQ-SAM 2, SAM 2.1 Hiera Large with a decoder for finer edges, uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "HQ-SAM 2, SAM 2.1 Hiera Large mit einem Decoder für feinere Kanten, nutzt einen Encoder und einen Decoder mit lokaler kantenbewusster Bereinigung. Lizenz: Apache-2.0.",
+  "HQ-SAM 2 and CascadePSP (~{size} MB)": "HQ-SAM 2 und CascadePSP (~{size} MB)",
+  "HQ-SAM 2, SAM 2.1 Hiera Large with a decoder for finer edges, makes the mask (License: Apache-2.0). CascadePSP then refines its edges on a crop around the object (License: MIT).": "HQ-SAM 2, SAM 2.1 Hiera Large mit einem Decoder für feinere Kanten, erstellt die Maske (Lizenz: Apache-2.0). CascadePSP verfeinert anschließend ihre Kanten in einem Ausschnitt um das Objekt (Lizenz: MIT)."
 }

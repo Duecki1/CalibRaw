@@ -251,6 +251,8 @@ from CalibRaw's GPL license; users must comply with the model terms for their us
 | Subject selection | [BiRefNet ONNX checkpoint](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/briefnet) | MIT |
 | Sky selection | [SkySeg U2Net FP32 ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/skyseg) | MIT; training image provenance is not published |
 | Object selection | [SAM 2.1 Hiera Tiny ONNX encoder and decoder](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/sam2) | Apache-2.0 |
+| Object selection, Medium and High quality | [HQ-SAM 2 ONNX encoder and decoder](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/sam2) | Apache-2.0 |
+| Object selection, High quality: edge refinement | [CascadePSP ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/cascadepsp) | MIT |
 | Depth masks, fog and Relight | [Distill-Any-Depth Small FP32 ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/distill) | Apache-2.0 (weights); MIT (code) |
 | Depth effects: surface normals and sky | [MoGe-2 ViT-S and ViT-L ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/moge), the authors' exports | MIT (Microsoft) |
 | RAW denoise | [RawNIND package](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/rawnind) | GPL-3.0 |
@@ -269,6 +271,16 @@ prohibits uses including surveillance, biometric processing and identifying
 people. The download consent names and links it. CalibRaw uses the model only
 to mask body parts of the person a mask selects, and finds that person again
 by position, never by appearance.
+
+The object-selection models for Medium and High quality are exported by
+`packaging/models/sam2_hq_export.py` from SysCV's
+[HQ-SAM 2](https://github.com/SysCV/sam-hq) SAM 2.1 Hiera Large checkpoint
+([lkeab/hq-sam](https://huggingface.co/lkeab/hq-sam), revision
+`09b02a333b37772133eff3997bdba997867374b7`), with wrappers following
+[samexporter](https://github.com/vietanhdev/samexporter) (MIT), and by
+`packaging/models/cascadepsp_export.py` from the
+[CascadePSP](https://github.com/hkchengrex/CascadePSP) release v1.0 model,
+Copyright (c) 2020 Ho Kei Cheng, Jihoon Chung.
 
 The Android depth model originates from the [ONNX Community FP32 ONNX export](https://huggingface.co/onnx-community/depth-anything-v2-small/tree/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx).
 

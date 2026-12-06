@@ -2246,5 +2246,12 @@
   "{format} · linear RAW": "{format} · lineær RAW",
   "{format} · camera RAW": "{format} · kamera-RAW",
   "Transparency": "Transparens",
-  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Lader fotoet skinne igennem den øverste bjælke og toppen af værktøjspanelet, mens du redigerer. Slå det fra for faste bjælker."
+  "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Lader fotoet skinne igennem den øverste bjælke og toppen af værktøjspanelet, mens du redigerer. Slå det fra for faste bjælker.",
+  "Object mask quality": "Kvalitet af objektmaske",
+  "Applies to newly generated object masks, also in Subject refinement.\nLow: fastest\nMedium: closer edges on fine detail · 870 MB download, takes longer\nHigh: Medium with refined edges · 1.1 GB download, for computers with a dedicated GPU": "Gælder for nye objektmasker, også i motivforfining.\nLav: hurtigst\nMellem: tættere kanter ved fine detaljer · 870 MB download, tager længere tid\nHøj: Mellem med forfinede kanter · 1,1 GB download, til computere med dedikeret GPU",
+  "SAM 2.1 Hiera Tiny uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "SAM 2.1 Hiera Tiny bruger en encoder og en decoder med lokal kantbevidst oprydning. Licens: Apache-2.0.",
+  "HQ-SAM 2 (~{size} MB)": "HQ-SAM 2 (~{size} MB)",
+  "HQ-SAM 2, SAM 2.1 Hiera Large with a decoder for finer edges, uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "HQ-SAM 2, SAM 2.1 Hiera Large med en decoder til finere kanter, bruger en encoder og en decoder med lokal kantbevidst oprydning. Licens: Apache-2.0.",
+  "HQ-SAM 2 and CascadePSP (~{size} MB)": "HQ-SAM 2 og CascadePSP (~{size} MB)",
+  "HQ-SAM 2, SAM 2.1 Hiera Large with a decoder for finer edges, makes the mask (License: Apache-2.0). CascadePSP then refines its edges on a crop around the object (License: MIT).": "HQ-SAM 2, SAM 2.1 Hiera Large med en decoder til finere kanter, laver masken (licens: Apache-2.0). CascadePSP forfiner derefter kanterne i et udsnit omkring objektet (licens: MIT)."
 }

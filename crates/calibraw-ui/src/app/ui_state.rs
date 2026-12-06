@@ -68,6 +68,7 @@ pub(crate) struct PreferencesState {
     pub(crate) subject_mask_quality_chosen: bool,
     pub(crate) people_mask_quality_chosen: bool,
     pub(crate) scene_depth_quality_chosen: bool,
+    pub(crate) object_mask_quality_chosen: bool,
     pub(crate) tips: TipPreferences,
     pub(crate) auto_check_updates: bool,
     pub(crate) github_update_check_allowed: Option<bool>,

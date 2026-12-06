@@ -15,6 +15,19 @@ impl CalibRawApp {
         self.persist_performance_settings();
     }
 
+    /// Object masks made from now on use `quality`'s models; existing masks
+    /// keep theirs until they are made again.
+    pub(crate) fn set_object_mask_quality(
+        &mut self,
+        quality: calibraw_ai::models::object::ObjectMaskQuality,
+    ) {
+        if self.ai.object_mask_quality == quality {
+            return;
+        }
+        self.ai.object_mask_quality = quality;
+        self.persist_performance_settings();
+    }
+
     /// Depth estimated from now on uses `quality`'s normal model; existing
     /// depth keeps its normals.
     pub(crate) fn set_scene_depth_quality(

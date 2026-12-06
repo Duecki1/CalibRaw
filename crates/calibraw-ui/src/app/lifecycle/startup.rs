@@ -259,6 +259,7 @@ impl CalibRawApp {
             ai: AiState {
                 subject_mask_quality: performance.subject_mask_quality,
                 people_mask_quality: performance.people_mask_quality,
+                object_mask_quality: performance.object_mask_quality,
                 scene_depth_quality: performance.scene_depth_quality,
                 gpu_acceleration: match caps.gpu_ai {
                     GpuAi::Setting => performance.ai_gpu_acceleration,
@@ -418,6 +419,7 @@ impl CalibRawApp {
                 subject_mask_quality_chosen: performance.subject_mask_quality_chosen,
                 people_mask_quality_chosen: performance.people_mask_quality_chosen,
                 scene_depth_quality_chosen: performance.scene_depth_quality_chosen,
+                object_mask_quality_chosen: performance.object_mask_quality_chosen,
                 tips: TipPreferences {
                     enabled: performance.tips_enabled,
                     seen: performance.seen_tips.clone(),

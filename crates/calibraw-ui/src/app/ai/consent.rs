@@ -109,18 +109,43 @@ impl CalibRawApp {
                     restore: None,
                 }
             }
-            AiFeature::Object => AiJobDescription {
-                label: tr("object selection"),
-                model: tr_fmt("SAM 2.1 (~{size} MB)", &[("size", &format!("{:.0}", megabytes(SAM21_MODEL_BYTES_ESTIMATE)))]),
-                purpose: tr("create object masks"),
-                details_id: "object-download-details",
-                artifact: (tr("Object model artifacts"), format!("{ARTIFACTS_URL}/sam2")),
-                details: "SAM 2.1 Hiera Tiny uses an encoder and decoder with local \
-                          edge-aware cleanup. License: Apache-2.0."
-                    .to_owned(),
-                terms: None,
-                restore: None,
-            },
+            AiFeature::Object => {
+                use calibraw_ai::models::object::ObjectMaskQuality;
+                let quality = self.object_models().quality();
+                let size = format!("{:.0}", megabytes(quality.download_bytes()));
+                let (model, details) = match quality {
+                    ObjectMaskQuality::Low => (
+                        tr_fmt("SAM 2.1 (~{size} MB)", &[("size", &size)]),
+                        tr("SAM 2.1 Hiera Tiny uses an encoder and decoder with local \
+                            edge-aware cleanup. License: Apache-2.0.")
+                            .to_owned(),
+                    ),
+                    ObjectMaskQuality::Medium => (
+                        tr_fmt("HQ-SAM 2 (~{size} MB)", &[("size", &size)]),
+                        tr("HQ-SAM 2, SAM 2.1 Hiera Large with a decoder for finer edges, \
+                            uses an encoder and decoder with local edge-aware cleanup. \
+                            License: Apache-2.0.")
+                            .to_owned(),
+                    ),
+                    ObjectMaskQuality::High => (
+                        tr_fmt("HQ-SAM 2 and CascadePSP (~{size} MB)", &[("size", &size)]),
+                        tr("HQ-SAM 2, SAM 2.1 Hiera Large with a decoder for finer edges, \
+                            makes the mask (License: Apache-2.0). CascadePSP then refines its \
+                            edges on a crop around the object (License: MIT).")
+                            .to_owned(),
+                    ),
+                };
+                AiJobDescription {
+                    label: tr("object selection"),
+                    model,
+                    purpose: tr("create object masks"),
+                    details_id: "object-download-details",
+                    artifact: (tr("Object model artifacts"), ARTIFACTS_URL.to_owned()),
+                    details,
+                    terms: None,
+                    restore: None,
+                }
+            }
             AiFeature::People => {
                 use calibraw_ai::models::people::{
                     foreground_model, PeopleModels, BODY_PARTS_LICENSE, BODY_PARTS_MODEL,
