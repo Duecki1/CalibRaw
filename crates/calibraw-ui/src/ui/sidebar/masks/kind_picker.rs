@@ -342,8 +342,12 @@ fn selector_combine_buttons(
     .inner
 }
 
+/// How far the picker's fill leans towards its mode's colour.
+const PICKER_TINT: f32 = 0.1;
+
 /// One combine button and the kind picker it opens, left of `picker_edge`
-/// where that is given. Returns the picked kind and the button's mode.
+/// where that is given, tinted in the mode's colour. Returns the picked kind
+/// and the button's mode.
 fn add_component_button(
     ui: &mut Ui,
     enabled: bool,
@@ -353,8 +357,15 @@ fn add_component_button(
     let response = ui
         .add_enabled_ui(enabled, |ui| combine_button(ui, combine, size, label))
         .inner;
+    let visuals = ui.visuals();
+    let color = crate::ui::theme::mask_combine_color(combine, visuals.dark_mode);
+    let fill = visuals
+        .window_fill
+        .lerp_to_gamma(color, PICKER_TINT)
+        .to_opaque();
     kind_picker(picker_edge)
         .title(add_component_title(combine))
+        .fill(fill)
         .show_menu(&response, mask_kind_tiles)
         .map(|kind| (kind, combine))
 }
