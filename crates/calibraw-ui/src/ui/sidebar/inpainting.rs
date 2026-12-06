@@ -1,6 +1,6 @@
 use super::masks::{PhotoSurface, LIST_INSET};
 use super::*;
-use crate::app::{AreaOwner, AreaTool, RetouchSourceMode, ShortcutAction};
+use crate::app::{AreaOwner, RetouchSourceMode, ShortcutAction};
 use crate::i18n::{tr, tr_fmt};
 use crate::ui::components::area_tool_picker::area_tool_picker;
 use eframe::egui::Rect;
@@ -69,7 +69,9 @@ impl Sidebar {
     /// to the selection or takes from it.
     fn show_remove_area_tools(ui: &mut Ui, app: &mut CalibRawApp) {
         ui.add_enabled_ui(!app.inpaint_processing(), |ui| {
-            if let Some(tool) = area_tool_picker(ui, &AreaTool::REMOVE, app.inpaint.area_tool) {
+            if let Some(tool) =
+                area_tool_picker(ui, AreaOwner::Remove.tools(), app.inpaint.area_tool)
+            {
                 app.select_area_tool(AreaOwner::Remove, tool);
             }
             ui.add_space(moduwu_design::SPACE_SM);

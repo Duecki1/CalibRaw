@@ -1057,7 +1057,8 @@ impl Sidebar {
             super::super::adjustment_cards::CardState::untracked(edits.controls.refinement_enabled);
         let action = Self::adjustment_card(ui, "Subject refinement", true, false, state, |ui| {
             let tool = edits.controls.refine_tool;
-            if let Some(picked) = area_tool_picker(ui, &AreaTool::REFINE, tool) {
+            if let Some(picked) = area_tool_picker(ui, crate::app::AreaOwner::Refine.tools(), tool)
+            {
                 edits.controls.refine_tool = picked;
                 edits.push(MaskPropertyAction::SetRefineTool(picked));
             }

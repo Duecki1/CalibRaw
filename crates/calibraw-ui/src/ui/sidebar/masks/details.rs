@@ -276,7 +276,7 @@ impl Sidebar {
                 crate::pipeline::RefineItem::Area(index) => {
                     let part = &refinement.areas.get(index)?.part;
                     Some(crate::app::RefineRow {
-                        tool: crate::app::AreaTool::of_kind(part.kind)?,
+                        tool: crate::app::AreaOwner::Refine.tool_of(part.kind)?,
                         subtracts: part.combine != crate::pipeline::MaskCombineMode::Add,
                         area: Some(index),
                     })

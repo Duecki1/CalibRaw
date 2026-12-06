@@ -1,5 +1,6 @@
 //! The area tools: picking where a tool acts with a brush, an object
-//! selection, a freeform lasso or a radial or linear shape. Remove fills the
+//! selection, a freeform lasso, a path of points or a radial or linear
+//! shape. Remove fills the
 //! area it picks; Refine adds it to the subject or cuts it away. The preview
 //! reads the pointer (`ui::preview::tools::area`) and returns
 //! [`AreaToolAction`]s; [`CalibRawApp::apply_area_tool_actions`] applies them
@@ -9,7 +10,7 @@
 //! with the mask tool's geometry editors (`geometry_edit`).
 
 use super::geometry_edit::{
-    drag_linear, drag_radial, extend_object_strokes, paint_brush_dabs, MAX_STROKE_POINTS,
+    drag_linear, drag_path, drag_radial, extend_object_strokes, paint_brush_dabs, MAX_STROKE_POINTS,
 };
 use super::*;
 use crate::i18n::tr;
@@ -18,33 +19,28 @@ use crate::pipeline::{
 };
 
 /// A tool that picks an area on the photo.
+///
+/// Freeform and Path both make Path parts: Freeform from one drawn outline,
+/// closed on release, and Path from points placed one at a time, which keep
+/// their handles. An owner offers one of the two ([`AreaOwner::tools`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum AreaTool {
     #[default]
     Brush,
     Object,
     Freeform,
+    Path,
     Radial,
     Linear,
 }
 
 impl AreaTool {
-    /// Remove's tools ([`crate::pipeline::REMOVE_AREA_KINDS`]).
-    pub(crate) const REMOVE: [Self; 4] = [Self::Brush, Self::Object, Self::Freeform, Self::Radial];
-    /// Refine's tools: its brush and [`crate::pipeline::RefineArea::KINDS`].
-    pub(crate) const REFINE: [Self; 5] = [
-        Self::Brush,
-        Self::Object,
-        Self::Freeform,
-        Self::Radial,
-        Self::Linear,
-    ];
-
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Brush => tr("Brush"),
             Self::Object => tr("Object"),
             Self::Freeform => tr("Freeform"),
+            Self::Path => tr("Path"),
             Self::Radial => tr("Radial"),
             Self::Linear => tr("Linear"),
         }
@@ -55,6 +51,7 @@ impl AreaTool {
             Self::Brush => egui_phosphor::bold::PAINT_BRUSH,
             Self::Object => egui_phosphor::bold::CURSOR_CLICK,
             Self::Freeform => egui_phosphor::bold::LASSO,
+            Self::Path => egui_phosphor::bold::PEN_NIB,
             Self::Radial => egui_phosphor::bold::CIRCLE_DASHED,
             Self::Linear => egui_phosphor::bold::LINE_SEGMENT,
         }
@@ -64,14 +61,10 @@ impl AreaTool {
         match self {
             Self::Brush => MaskKind::Brush,
             Self::Object => MaskKind::Object,
-            Self::Freeform => MaskKind::Path,
+            Self::Freeform | Self::Path => MaskKind::Path,
             Self::Radial => MaskKind::Radial,
             Self::Linear => MaskKind::Linear,
         }
-    }
-
-    pub(crate) fn of_kind(kind: MaskKind) -> Option<Self> {
-        Self::REFINE.into_iter().find(|tool| tool.kind() == kind)
     }
 
     /// Whether the tool paints dabs along the pointer path.
@@ -113,6 +106,39 @@ pub(crate) enum AreaOwner {
     Remove,
     /// The subject refinement shared by Subject and Background masks.
     Refine,
+}
+
+impl AreaOwner {
+    /// The tools the owner offers, in its picker's order. Their kinds
+    /// differ, so a part's kind names the tool that made it
+    /// ([`Self::tool_of`]).
+    pub(crate) const fn tools(self) -> &'static [AreaTool] {
+        match self {
+            // `crate::pipeline::REMOVE_AREA_KINDS`.
+            Self::Remove => &[
+                AreaTool::Brush,
+                AreaTool::Object,
+                AreaTool::Freeform,
+                AreaTool::Radial,
+            ],
+            // Its brush and `crate::pipeline::RefineArea::KINDS`.
+            Self::Refine => &[
+                AreaTool::Brush,
+                AreaTool::Object,
+                AreaTool::Path,
+                AreaTool::Radial,
+                AreaTool::Linear,
+            ],
+        }
+    }
+
+    /// The tool of the owner's that makes parts of `kind`.
+    pub(crate) fn tool_of(self, kind: MaskKind) -> Option<AreaTool> {
+        self.tools()
+            .iter()
+            .copied()
+            .find(|tool| tool.kind() == kind)
+    }
 }
 
 /// How [`BrushMode`] reads as an area's combine mode: painting adds,
@@ -157,7 +183,7 @@ pub(crate) enum AreaToolAction {
     },
     /// The held shape follows the pointer, in a source of `source` pixels.
     Drag { uv: [f32; 2], source: (u32, u32) },
-    /// The freeform outline reaches a point.
+    /// The Freeform outline reaches a point.
     Lasso([f32; 2]),
     /// A touch starts the gesture: keep what it may have to restore.
     BeginTouchGesture,
@@ -420,6 +446,9 @@ impl CalibRawApp {
                         MaskGeometry::Linear { .. } => {
                             drag_linear(&mut component.geometry, Some(drag), uv, source)
                         }
+                        MaskGeometry::Path { ref mut points, .. } => {
+                            drag_path(points, Some(drag), uv, source)
+                        }
                         _ => false,
                     }
                 });
@@ -548,6 +577,8 @@ impl CalibRawApp {
                     self.egui_ctx.request_repaint();
                 }
             }
+            // A path stays held between presses, so each adds a point.
+            AreaTool::Path => {}
             AreaTool::Radial | AreaTool::Linear => {
                 // A tap creates no shape: drop the empty part it began.
                 if let Some(part) = pointer.part.filter(|&part| {

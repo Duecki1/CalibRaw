@@ -1,6 +1,6 @@
 //! The area tools over the photo: reading the pointer into
-//! [`AreaToolAction`]s, and painting the area being picked, its shape's
-//! handles, the lasso being drawn and the brush ring.
+//! [`AreaToolAction`]s, and painting the area being picked, its shape's or
+//! path's handles, the lasso being drawn and the brush ring.
 //!
 //! Area parts are in native normalized coordinates, so every projection
 //! here carries the lens correction, for radial and linear parts too.
@@ -11,9 +11,9 @@ use super::brush::{
     STANDARD_BRUSH_MINIMUM_SPACING_FRACTION,
 };
 use super::shape_guides::paint_shape_guides;
-use crate::app::{AreaOwner, AreaPointer, AreaTool, AreaToolAction, DraftOverlay};
+use crate::app::{area_combine, AreaOwner, AreaPointer, AreaTool, AreaToolAction, DraftOverlay};
 use crate::i18n::tr;
-use crate::pipeline::MaskComponent;
+use crate::pipeline::{MaskCombineMode, MaskComponent};
 
 /// The tint of the Remove draft over the photo.
 const REMOVE_DRAFT_TINT: Color32 = Color32::from_rgb(255, 120, 84);
@@ -21,6 +21,8 @@ const REMOVE_DRAFT_TINT: Color32 = Color32::from_rgb(255, 120, 84);
 /// What the area tool of one owner reads each frame.
 pub(in crate::ui::preview) struct AreaToolInput<'a> {
     tool: AreaTool,
+    /// How a new part combines, from the tool's Add/Subtract mode.
+    combine: MaskCombineMode,
     pointer: &'a AreaPointer,
     /// The part whose handles a press can take hold of.
     handle: Option<(usize, &'a MaskComponent)>,
@@ -37,8 +39,10 @@ impl<'a> AreaToolInput<'a> {
         let handle = app
             .area_handle_part(owner)
             .and_then(|index| Some((index, *parts.get(index)?)));
+        let (tool, mode) = app.area_tool_of(owner);
         Self {
-            tool: app.area_tool_of(owner).0,
+            tool,
+            combine: area_combine(mode),
             pointer: app.area_pointer(owner),
             handle,
             brush_size: match owner {
@@ -63,7 +67,10 @@ impl Preview {
         response: &egui::Response,
     ) -> Vec<AreaToolAction> {
         let mut actions = Vec::new();
-        let shape = matches!(input.tool, AreaTool::Radial | AreaTool::Linear);
+        let shape = matches!(
+            input.tool,
+            AreaTool::Radial | AreaTool::Linear | AreaTool::Path
+        );
         let dragging = input.pointer.drag.is_some();
         // A held shape follows the pointer anywhere until release; a stroke
         // or lasso stays over the photo, off the controls on it.
@@ -124,14 +131,21 @@ impl Preview {
                     uv[1].clamp(0.0, 1.0),
                 ]));
             }
-            AreaTool::Radial | AreaTool::Linear => {
+            AreaTool::Radial | AreaTool::Linear | AreaTool::Path => {
                 let uv = projection.to_source(pointer);
                 if !dragging {
+                    let curve = ui.input(|input| input.modifiers.alt);
                     let held = input
                         .handle
                         .filter(|(_, part)| part.kind == input.tool.kind())
                         .and_then(|(index, part)| {
-                            begin_mask_drag(&part.geometry, uv, pointer, projection, false)
+                            begin_mask_drag(&part.geometry, uv, pointer, projection, curve)
+                                .filter(|drag| {
+                                    // A point of the other mode starts a
+                                    // path of its own.
+                                    !matches!(drag, MaskDragState::AddPathPoint { .. })
+                                        || part.combine == input.combine
+                                })
                                 .map(|drag| (index, drag))
                         });
                     let begin = match held {
@@ -144,7 +158,14 @@ impl Preview {
                         None => match editable_source_uv(uv) {
                             Some(origin) => AreaToolAction::BeginDrag {
                                 part: None,
-                                drag: MaskDragState::Create(origin),
+                                drag: if input.tool == AreaTool::Path {
+                                    MaskDragState::AddPathPoint {
+                                        index: 0,
+                                        anchor: origin,
+                                    }
+                                } else {
+                                    MaskDragState::Create(origin)
+                                },
                             },
                             None => return actions,
                         },
@@ -188,12 +209,16 @@ impl Preview {
             {
                 match &part.geometry {
                     // A lasso has too many points to show each one.
-                    MaskGeometry::Path { points, .. } if points.len() >= 3 => {
-                        let outline = crate::pipeline::path_outline_points(points, 1)
-                            .into_iter()
-                            .map(|uv| projection.to_screen(uv))
-                            .collect::<Vec<_>>();
-                        painter.add(Shape::closed_line(outline, Stroke::new(2.0, color)));
+                    MaskGeometry::Path { points, .. }
+                        if owner.tool_of(part.kind) == Some(AreaTool::Freeform) =>
+                    {
+                        if points.len() >= 3 {
+                            let outline = crate::pipeline::path_outline_points(points, 1)
+                                .into_iter()
+                                .map(|uv| projection.to_screen(uv))
+                                .collect::<Vec<_>>();
+                            painter.add(Shape::closed_line(outline, Stroke::new(2.0, color)));
+                        }
                     }
                     geometry => paint_shape_guides(&painter, projection, geometry, color),
                 }
@@ -227,6 +252,9 @@ impl Preview {
             AreaTool::Brush => None,
             AreaTool::Object => Some(tr("Paint through the middle of the object part")),
             AreaTool::Freeform => Some(tr("Draw around the area")),
+            AreaTool::Path => Some(tr(
+                "Click to add points · drag to curve · Alt/Option-drag a point for handles",
+            )),
             AreaTool::Radial => Some(tr("Drag from the center to create a radial gradient")),
             AreaTool::Linear => Some(tr("Drag across the image to create a linear gradient")),
         }

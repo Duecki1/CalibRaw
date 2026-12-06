@@ -5,8 +5,9 @@ for selection strokes, and areas for Clone, Heal and skin retouch are later
 changes (see [Later](#later)).
 
 Remove and the Subject/Background **Refine** brush used to be paint-only.
-Both now pick their area with the tools masks already have: Brush, Object,
-Freeform, Radial, and for Refine also Linear. One reusable **area** engine
+Both now pick their area with Brush, Object and Radial. Remove adds
+**Freeform**, a lasso drawn in one stroke. Refine adds the mask tool's
+**Path**, placed point by point with handles, and Linear. One reusable **area** engine
 builds them, so later tools (skin retouch, Heal or Clone with shapes) use the
 same code instead of adding their own brush.
 
@@ -36,8 +37,8 @@ projection, so what the overlay shows is what gets filled or refined.
 
 | Consumer | Kinds | Reads the area as | Evaluated |
 | --- | --- | --- | --- |
-| Remove | `REMOVE_AREA_KINDS`: Brush, Object, Path (Freeform), Radial | A binary native-pixel `RemoveMask`: coverage ≥ 0.5, then dilated | Once, when the fill job starts |
-| Refine | Brush (its own dabs), `RefineArea::KINDS`: Object, Path, Radial, Linear | Combined into the subject probability, in stroke order | Live, every rasterization |
+| Remove | `REMOVE_AREA_KINDS`: Brush, Object, Path (drawn with Freeform), Radial | A binary native-pixel `RemoveMask`: coverage ≥ 0.5, then dilated | Once, when the fill job starts |
+| Refine | Brush (its own dabs), `RefineArea::KINDS`: Object, Path (drawn with Path), Radial, Linear | Combined into the subject probability, in stroke order | Live, every rasterization |
 
 ## Core (calibraw-core)
 
@@ -77,7 +78,12 @@ projection, so what the overlay shows is what gets filled or refined.
 
 - `app/area_tool.rs`: `AreaTool`, `AreaOwner { Remove, Refine }`,
   `AreaPointer` and `AreaToolAction`, applied by
-  `apply_area_tool_actions`. The geometry editors it shares with the mask
+  `apply_area_tool_actions`. `AreaOwner::tools` lists each owner's tools.
+  Their kinds differ, so `AreaOwner::tool_of` names the tool a part was made
+  with. Freeform and Path both make Path parts, and an owner offers one of
+  them. A new consumer gets the lasso by listing Freeform in its tools; the
+  lasso, its closing (`lasso_path`) and its drawing do not depend on the
+  owner. Masks keep their own Path tool. The geometry editors it shares with the mask
   tool moved to `app/geometry_edit.rs` (removes duplication).
 - Object selections address `ObjectTarget::Edit(ObjectSource)` or
   `ObjectTarget::RemoveDraft { part }`. If a running job's part changes, the
@@ -92,13 +98,16 @@ projection, so what the overlay shows is what gets filled or refined.
 - `ui/preview/tools/area.rs` reads the pointer and draws the draft tint, the
   held part's handles (shared with masks through `shape_guides.rs`), the
   lasso and the brush ring. A Freeform part shows its outline only: a lasso
-  has up to `MAX_PATH_POINTS` points, too many to edit one by one.
+  has up to `MAX_PATH_POINTS` points, too many to edit one by one. A Path
+  part shows its points and handles. A press adds a point to the selected
+  path (Alt/Option-drag a point for handles), or starts a new path when none
+  is selected or the selected one is of the other mode.
 
 ## UI
 
 The tool picker, `ui/components/area_tool_picker.rs`, shows labelled Phosphor
-icons across the row (`PAINT_BRUSH`, `CURSOR_CLICK`, `LASSO`,
-`CIRCLE_DASHED`, `LINE_SEGMENT`). Remove and Refine both use it.
+icons across the row (`PAINT_BRUSH`, `CURSOR_CLICK`, `LASSO` for Freeform,
+`PEN_NIB` for Path, `CIRCLE_DASHED`, `LINE_SEGMENT`). Remove and Refine both use it.
 
 - **Remove panel** (every layout): the picker, Add/Subtract, then a section
   named after the tool with Size (Brush and Object only) and Opacity, then
@@ -122,7 +131,7 @@ icons across the row (`PAINT_BRUSH`, `CURSOR_CLICK`, `LASSO`,
   selection stroke, and Refine areas including an Object area with its mask
   asset.
 - `data/render-parity/scene/subject-refine-areas.json`: a Radial, a Linear
-  subtraction and a Freeform area among refinement strokes. Every existing
+  subtraction and a Path area among refinement strokes. Every existing
   case is unchanged.
 
 ## Later

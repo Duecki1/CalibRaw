@@ -81,7 +81,7 @@ mod preview_state;
 mod progress_tips;
 mod ui_state;
 mod watermark;
-pub(crate) use area_tool::{AreaOwner, AreaPointer, AreaTool, AreaToolAction};
+pub(crate) use area_tool::{area_combine, AreaOwner, AreaPointer, AreaTool, AreaToolAction};
 pub(crate) use carousel::{CarouselAction, CarouselState, CarouselView};
 pub(crate) use compare::{
     CompareCanvas, CompareLayout, CompareOrientation, CompareOther, CompareState,
