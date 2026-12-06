@@ -12,8 +12,8 @@ const STRIP_FULL_DEPTH_ASPECT: f32 = 2.0 / 3.0;
 /// ratio: a 3:2 photo's are 48×32 and 36×24, a 2:3 photo's 48×72 and 36×54.
 const SIDE_THUMBNAIL_DEPTH: f32 = 48.0;
 const SIDE_COMPONENT_THUMBNAIL_DEPTH: f32 = 36.0;
-/// Width of Add, and of Subtract and Intersect stacked at its right, after
-/// the open mask's components in the selector.
+/// Width of New mask at the start of the selector, and of Add and of Subtract
+/// and Intersect stacked at its right, after the open mask's components.
 const STRIP_COMBINE_EXTENT: f32 = 36.0;
 /// Height of each of the three in the side strip, where they stack across
 /// the cards' width.
@@ -50,8 +50,8 @@ impl Sidebar {
     }
 
     /// The tiles of a mask strip of `photo` running `orientation`. In the mask
-    /// selector New mask is a square as tall as a mask's thumbnail; in the
-    /// side strip it is as wide as one and short.
+    /// selector New mask is as wide as Add and as tall as a mask's thumbnail;
+    /// in the side strip it is as wide as one and short.
     pub(super) fn strip_tiles(
         ctx: &egui::Context,
         orientation: MaskStripOrientation,
@@ -65,7 +65,7 @@ impl Sidebar {
                 orientation,
                 thumbnail,
                 component_thumbnail,
-                new_mask: egui::Vec2::splat(thumbnail),
+                new_mask: egui::vec2(STRIP_COMBINE_EXTENT, thumbnail),
                 combine_extent: STRIP_COMBINE_EXTENT,
                 card_depth: thumbnail + 2.0 * SELECTION_RING_OFFSET,
                 min_along,
