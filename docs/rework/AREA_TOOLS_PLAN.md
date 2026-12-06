@@ -109,9 +109,12 @@ icons across the row (`PAINT_BRUSH`, `CURSOR_CLICK`, `LASSO`,
   above Compare and fades during canvas gestures. Enter fills the draft and
   Escape drops it. How to start with a tool shows in the status chip.
 - **Refine card:** the picker, Add/Subtract subject, Size (Brush, Object),
-  Feather and Flow (Brush), and the list of areas (select to show handles,
-  delete). The quick controls rail follows the tool: mode always, size for
-  Brush and Object, feather for Brush.
+  Feather and Flow (Brush), and the list from `SubjectRefinement::items`,
+  newest first. An area row shows its handles when selected. Brush strokes
+  are listed as runs: a run ends where the mode changes or an area was made.
+  Selecting a run picks the Brush, and every row can be deleted. The quick
+  controls rail follows the tool: mode always, size for Brush and Object,
+  feather for Brush.
 
 ## Checks
 

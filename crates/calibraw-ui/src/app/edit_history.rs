@@ -428,6 +428,7 @@ impl EditHistory {
                 && self.current.masks.subject_refinement.dabs == masks.subject_refinement.dabs
                 && self.current.masks.subject_refinement.stroke_starts
                     == masks.subject_refinement.stroke_starts
+                && self.current.masks.subject_refinement.areas == masks.subject_refinement.areas
                 && self.current.masks.subject_refinement.enabled == masks.subject_refinement.enabled
                 && self.current.masks.scene_depth == masks.scene_depth
         } else {

@@ -197,21 +197,9 @@ pub(super) fn refine_subject_probability(
         apply_strokes(probability, 0..dabs.len());
         return;
     }
-    // The first dab of each recorded stroke, in order, as the brush groups
-    // them; dabs before the first stroke predate stroke grouping.
-    let mut starts = refinement
-        .stroke_starts
-        .iter()
-        .copied()
-        .filter(|&start| start < dabs.len())
-        .collect::<Vec<_>>();
-    starts.sort_unstable();
-    starts.dedup();
-    let end_of = |strokes: usize| starts.get(strokes).copied().unwrap_or(dabs.len());
     let image = space.image;
     let mut next = 0;
-    for area in &refinement.areas {
-        let end = end_of(area.after_stroke).max(next);
+    for (area, end) in refinement.areas.iter().zip(refinement.area_positions()) {
         apply_strokes(probability, next..end);
         next = end;
         let part = &area.part;

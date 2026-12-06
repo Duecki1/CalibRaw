@@ -13,7 +13,9 @@ use super::geometry_edit::{
 };
 use super::*;
 use crate::i18n::tr;
-use crate::pipeline::{MaskCombineMode, MaskComponent, ObjectSource, PathPoint, MAX_PATH_POINTS};
+use crate::pipeline::{
+    MaskCombineMode, MaskComponent, ObjectSource, PathPoint, RefineItem, MAX_PATH_POINTS,
+};
 
 /// A tool that picks an area on the photo.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -177,15 +179,16 @@ impl CalibRawApp {
         }
     }
 
-    /// Picks `owner`'s tool. A gesture in progress ends; the part whose
+    /// Picks `owner`'s tool. A gesture in progress stops; the part whose
     /// handles show stays only while it is of the new tool.
     pub(crate) fn select_area_tool(&mut self, owner: AreaOwner, tool: AreaTool) {
-        let (current, mode) = self.area_tool_of(owner);
+        let (current, _) = self.area_tool_of(owner);
         if current == tool {
             return;
         }
-        if self.area_pointer(owner).active {
-            self.end_area_gesture(owner, current, mode);
+        *self.area_pointer_mut(owner) = AreaPointer::default();
+        if owner == AreaOwner::Refine {
+            self.finish_mask_geometry_interaction();
         }
         match owner {
             AreaOwner::Remove => self.inpaint.area_tool = tool,
@@ -300,6 +303,22 @@ impl CalibRawApp {
         }
     }
 
+    /// Deletes row `row` of Refine's list (`SubjectRefinement::items`): a run
+    /// of brush strokes or an area. Deleting strokes keeps the areas'
+    /// indices, so their selection and object job stay valid.
+    pub(crate) fn delete_refine_item(&mut self, row: usize) {
+        let refinement = &mut self.masks.stack.subject_refinement;
+        match refinement.items().get(row).cloned() {
+            Some(RefineItem::Brush { dabs, .. }) => {
+                refinement.remove_brush_strokes(dabs);
+                self.masks.refine_pointer = AreaPointer::default();
+                self.mark_all_mask_layers_dirty();
+            }
+            Some(RefineItem::Area(index)) => self.remove_area_part(AreaOwner::Refine, index),
+            None => {}
+        }
+    }
+
     /// The object job's state for `target` no longer applies: its indices moved.
     pub(super) fn forget_object_target(&mut self, target: ObjectTarget) {
         if self.ai.object_cache.as_ref().is_some_and(|(cached, _)| {
@@ -337,17 +356,19 @@ impl CalibRawApp {
     pub(crate) fn apply_area_tool_actions(
         &mut self,
         ctx: &egui::Context,
+        frame: &eframe::Frame,
         owner: AreaOwner,
         actions: Vec<AreaToolAction>,
     ) {
         for action in actions {
-            self.apply_area_tool_action(ctx, owner, action);
+            self.apply_area_tool_action(ctx, frame, owner, action);
         }
     }
 
     fn apply_area_tool_action(
         &mut self,
         ctx: &egui::Context,
+        frame: &eframe::Frame,
         owner: AreaOwner,
         action: AreaToolAction,
     ) {
@@ -423,7 +444,7 @@ impl CalibRawApp {
                     self.inpaint.area_pointer.touch_backup = Some(self.inpaint.draft.clone());
                 }
             }
-            AreaToolAction::EndGesture => self.end_area_gesture(owner, tool, mode),
+            AreaToolAction::EndGesture => self.end_area_gesture(frame, owner, tool, mode),
         }
     }
 
@@ -505,7 +526,13 @@ impl CalibRawApp {
             })
     }
 
-    fn end_area_gesture(&mut self, owner: AreaOwner, tool: AreaTool, mode: BrushMode) {
+    fn end_area_gesture(
+        &mut self,
+        frame: &eframe::Frame,
+        owner: AreaOwner,
+        tool: AreaTool,
+        mode: BrushMode,
+    ) {
         let pointer = std::mem::take(self.area_pointer_mut(owner));
         match tool {
             AreaTool::Freeform => {
@@ -539,7 +566,13 @@ impl CalibRawApp {
                     }
                 });
                 if let Some(target) = target {
-                    self.request_object_mask(target);
+                    // SAM reads the canonical rendering of the photo, which
+                    // masks render when their first Object component is
+                    // made; an area may be the first to need it.
+                    match self.capture_mask_source(frame) {
+                        Ok(()) => self.request_object_mask(target),
+                        Err(error) => self.report_ai_mask_error(error),
+                    }
                 }
             }
             AreaTool::Brush => {}

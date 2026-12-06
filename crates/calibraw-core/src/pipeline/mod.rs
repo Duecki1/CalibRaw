@@ -93,12 +93,12 @@ pub use masks::{
     MaskEffectCategory, MaskEffectSettings, MaskGeometry, MaskImage, MaskKind, MaskRegion,
     MaskRgbImage, MaskStack, MotionBlurEffectSettings, NeonEffectSettings, ObjectSource,
     ObjectStroke, PackContext, PathPoint, PersonPart, PixelateEffectSettings,
-    RadialBlurEffectSettings, RadialBlurMode, ReachGroup, RefineArea, RelightEffectSettings,
-    RelightLight, SceneNeed, SceneNeeds, SceneNormals, SharpenEffectSettings, SmokeEffectSettings,
-    StarPoints, StyledGlowEffectSettings, SubjectRefinement, TiltShiftEffectSettings,
-    VignetteEffectSettings, DEFAULT_COLOR_TOLERANCE, LUMINANCE_FEATHER_MAX,
-    LUMINANCE_FEATHER_WIDTH, MAX_EFFECT_COMPONENTS, MAX_EFFECT_INSTANCES, MAX_LOCAL_MASKS,
-    MAX_MASK_COMPONENTS, MAX_MASK_PEOPLE, MAX_PATH_POINTS, OPTION_COUNT,
+    RadialBlurEffectSettings, RadialBlurMode, ReachGroup, RefineArea, RefineItem,
+    RelightEffectSettings, RelightLight, SceneNeed, SceneNeeds, SceneNormals,
+    SharpenEffectSettings, SmokeEffectSettings, StarPoints, StyledGlowEffectSettings,
+    SubjectRefinement, TiltShiftEffectSettings, VignetteEffectSettings, DEFAULT_COLOR_TOLERANCE,
+    LUMINANCE_FEATHER_MAX, LUMINANCE_FEATHER_WIDTH, MAX_EFFECT_COMPONENTS, MAX_EFFECT_INSTANCES,
+    MAX_LOCAL_MASKS, MAX_MASK_COMPONENTS, MAX_MASK_PEOPLE, MAX_PATH_POINTS, OPTION_COUNT,
 };
 pub use noise::{AdaptiveDetailDefaults, DenoiseQuality, NoiseProfile};
 pub use output_color::{

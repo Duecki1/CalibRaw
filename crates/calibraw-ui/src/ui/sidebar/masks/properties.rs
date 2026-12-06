@@ -1,8 +1,7 @@
 use super::quick_controls::{QuickControl, QuickValue};
 use super::*;
 use crate::app::{
-    AreaTool, MaskPropertiesControls, MaskPropertyAction, PeopleChoices, PersonThumbnail,
-    RefineAreaRow,
+    AreaTool, MaskPropertiesControls, MaskPropertyAction, PeopleChoices, PersonThumbnail, RefineRow,
 };
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::PersonPart;
@@ -509,7 +508,7 @@ impl Sidebar {
         component_index: usize,
         controls: &MaskPropertiesControls,
         people: &PeopleChoices,
-        refine_areas: &[RefineAreaRow],
+        refine_rows: &[RefineRow],
         on_photo: &[QuickControl],
     ) -> Vec<MaskPropertyAction> {
         let mut edits = PropertyEdits {
@@ -558,7 +557,7 @@ impl Sidebar {
                     feather,
                 } => {
                     if !is_sky {
-                        Self::subject_refinement_controls(ui, &mut edits, refine_areas);
+                        Self::subject_refinement_controls(ui, &mut edits, refine_rows);
                     }
                     if generated_mask.is_none() && edits.controls.generation_idle {
                         Self::generate_mask_row(ui, is_sky, &mut edits);
@@ -1038,11 +1037,7 @@ impl Sidebar {
     /// The Refine toggle and, while active, the tools and settings for
     /// editing the boundary shared by Subject and Background masks, and the
     /// areas picked so far.
-    fn subject_refinement_controls(
-        ui: &mut Ui,
-        edits: &mut PropertyEdits,
-        areas: &[RefineAreaRow],
-    ) {
+    fn subject_refinement_controls(ui: &mut Ui, edits: &mut PropertyEdits, areas: &[RefineRow]) {
         let active = edits.controls.refinement_active;
         let toggle_label = if active { tr("Done") } else { tr("Refine") };
         if moduwu_design::toggle_button(ui, toggle_label, active)
@@ -1091,7 +1086,7 @@ impl Sidebar {
                     edits.set_refinement_flow(flow);
                 }
             }
-            Self::refine_area_list(ui, edits, areas);
+            Self::refine_list(ui, edits, areas);
             if moduwu_design::ghost_icon_button(
                 ui,
                 egui_phosphor::bold::ERASER,
@@ -1119,16 +1114,18 @@ impl Sidebar {
         }
     }
 
-    /// The refinement's areas, newest first: selecting one shows its
-    /// handles, and its bin deletes it.
-    fn refine_area_list(ui: &mut Ui, edits: &mut PropertyEdits, areas: &[RefineAreaRow]) {
-        if areas.is_empty() {
+    /// The refinement's brush runs and areas, newest first: selecting an
+    /// area shows its handles, selecting a brush run picks the brush, and
+    /// the bin deletes the row.
+    fn refine_list(ui: &mut Ui, edits: &mut PropertyEdits, rows: &[RefineRow]) {
+        if rows.is_empty() {
             return;
         }
         moduwu_design::section_separator(ui);
-        for (index, row) in areas.iter().enumerate().rev() {
+        for (index, row) in rows.iter().enumerate().rev() {
             moduwu_design::toolbar_row(ui, |ui| {
-                let selected = edits.controls.selected_refine_area == Some(index);
+                let selected =
+                    row.area.is_some() && edits.controls.selected_refine_area == row.area;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if moduwu_design::ghost_icon_button(
                         ui,
@@ -1138,7 +1135,7 @@ impl Sidebar {
                     )
                     .clicked()
                     {
-                        edits.push(MaskPropertyAction::DeleteRefineArea(index));
+                        edits.push(MaskPropertyAction::DeleteRefineItem(index));
                     }
                     let mode = if row.subtracts {
                         tr("Subtract subject")
@@ -1149,11 +1146,12 @@ impl Sidebar {
                     if moduwu_design::navigation_row(ui, label, selected, egui::Sense::click())
                         .clicked()
                     {
-                        let index = (!selected).then_some(index);
-                        edits.controls.selected_refine_area = index;
-                        edits.push(MaskPropertyAction::SelectRefineArea(index));
-                        // Its handles take the pointer only with its tool.
-                        if index.is_some() && edits.controls.refine_tool != row.tool {
+                        let area = if selected { None } else { row.area };
+                        edits.controls.selected_refine_area = area;
+                        edits.push(MaskPropertyAction::SelectRefineArea(area));
+                        // An area's handles take the pointer only with its
+                        // tool; a brush run picks the brush.
+                        if !selected && edits.controls.refine_tool != row.tool {
                             edits.controls.refine_tool = row.tool;
                             edits.push(MaskPropertyAction::SetRefineTool(row.tool));
                         }

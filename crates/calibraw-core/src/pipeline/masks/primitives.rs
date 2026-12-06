@@ -181,6 +181,99 @@ impl SubjectRefinement {
         });
     }
 
+    /// The first dab of each recorded stroke, in order, as the brush groups
+    /// them. Dabs before the first one predate stroke grouping.
+    fn recorded_starts(&self) -> Vec<usize> {
+        let mut starts = self
+            .stroke_starts
+            .iter()
+            .copied()
+            .filter(|&start| start < self.dabs.len())
+            .collect::<Vec<_>>();
+        starts.sort_unstable();
+        starts.dedup();
+        starts
+    }
+
+    /// The dab each area applies before, in order: the dabs before it apply
+    /// first.
+    pub(super) fn area_positions(&self) -> Vec<usize> {
+        let starts = self.recorded_starts();
+        let mut next = 0;
+        self.areas
+            .iter()
+            .map(|area| {
+                let end = starts
+                    .get(area.after_stroke)
+                    .copied()
+                    .unwrap_or(self.dabs.len());
+                next = end.max(next);
+                next
+            })
+            .collect()
+    }
+
+    /// The refinement as its card lists it, in the order it applies: each
+    /// area, and between them the brush strokes, one item per run of dabs
+    /// that all add or all subtract. Dabs are signed by their opacity, so a
+    /// run also ends where a stroke of the other mode starts.
+    pub fn items(&self) -> Vec<RefineItem> {
+        let mut areas = self.area_positions().into_iter().enumerate().peekable();
+        let mut items = Vec::new();
+        for (index, dab) in self.dabs.iter().enumerate() {
+            while let Some((area, _)) = areas.next_if(|&(_, position)| position <= index) {
+                items.push(RefineItem::Area(area));
+            }
+            let subtracts = dab.opacity < 0.0;
+            match items.last_mut() {
+                Some(RefineItem::Brush {
+                    dabs,
+                    subtracts: run_subtracts,
+                }) if *run_subtracts == subtracts => dabs.end = index + 1,
+                _ => items.push(RefineItem::Brush {
+                    dabs: index..index + 1,
+                    subtracts,
+                }),
+            }
+        }
+        items.extend(areas.map(|(area, _)| RefineItem::Area(area)));
+        items
+    }
+
+    /// Removes the brush strokes whose dabs are `dabs`, as
+    /// [`RefineItem::Brush`] gives them; the areas keep their places among
+    /// the strokes that remain.
+    pub fn remove_brush_strokes(&mut self, dabs: std::ops::Range<usize>) {
+        let dabs = dabs.start.min(self.dabs.len())..dabs.end.min(self.dabs.len());
+        if dabs.is_empty() {
+            return;
+        }
+        let removed = dabs.len();
+        let shift = |position: usize| {
+            if position >= dabs.end {
+                position - removed
+            } else {
+                position.min(dabs.start)
+            }
+        };
+        let positions = self
+            .area_positions()
+            .into_iter()
+            .map(shift)
+            .collect::<Vec<_>>();
+        self.dabs.drain(dabs.clone());
+        self.stroke_starts = self
+            .stroke_starts
+            .iter()
+            .filter(|start| !dabs.contains(start))
+            .map(|&start| shift(start))
+            .collect();
+        let starts = self.recorded_starts();
+        for (area, position) in self.areas.iter_mut().zip(positions) {
+            area.after_stroke = starts.partition_point(|&start| start < position);
+        }
+    }
+
     /// Remaps the strokes and areas to `crop`.
     pub(super) fn crop(&mut self, crop: RegionCrop) {
         self.size *= crop.image_scale();
@@ -215,6 +308,19 @@ impl SubjectRefinement {
             .collect();
         MaskImage::new(raw_ai_mask.width, raw_ai_mask.height, pixels)
     }
+}
+
+/// One row of a subject refinement's list ([`SubjectRefinement::items`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefineItem {
+    /// Strokes made one after another that all add to the subject, or all
+    /// subtract from it: the dabs `dabs`.
+    Brush {
+        dabs: std::ops::Range<usize>,
+        subtracts: bool,
+    },
+    /// The area at this index of [`SubjectRefinement::areas`].
+    Area(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]

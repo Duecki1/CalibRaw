@@ -109,7 +109,7 @@ impl CalibRawApp {
             } => self.begin_mask_touch_gesture(mask_index, component_index),
             MaskToolAction::BeginDrag(drag) => self.masks.drag = drag,
             MaskToolAction::Refine(actions) => {
-                self.apply_area_tool_actions(ctx, AreaOwner::Refine, actions);
+                self.apply_area_tool_actions(ctx, frame, AreaOwner::Refine, actions);
             }
             MaskToolAction::EditComponent(edit) => {
                 // A shape is in a gesture only once the press took hold of

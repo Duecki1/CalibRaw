@@ -113,7 +113,7 @@ impl Sidebar {
         selection: (usize, usize),
         controls: &mut MaskPropertiesControls,
         people: &crate::app::PeopleChoices,
-        refine_areas: &[crate::app::RefineAreaRow],
+        refine_rows: &[crate::app::RefineRow],
         on_photo: &[QuickControl],
         can_add_group: bool,
         requests: &mut MaskStripRequests,
@@ -164,7 +164,7 @@ impl Sidebar {
                             component_index,
                             controls,
                             people,
-                            refine_areas,
+                            refine_rows,
                             on_photo,
                         )
                     })
@@ -247,7 +247,7 @@ impl Sidebar {
             refinement_active: app.masks.subject_refinement_active && selected_is_subject,
             refine_tool: app.masks.refine_tool,
             selected_refine_area: app.area_handle_part(crate::app::AreaOwner::Refine),
-            delete_refine_area: None,
+            delete_refine_item: None,
             refinement_size: refinement.size,
             refinement_feather: refinement.feather,
             refinement_flow: refinement.flow,
@@ -261,17 +261,26 @@ impl Sidebar {
             hovered_person: None,
         };
         let people = app.people_choices(mask_index, component_index, frame);
-        let refine_areas = app
-            .masks
-            .stack
-            .subject_refinement
-            .areas
-            .iter()
-            .filter_map(|area| {
-                Some(crate::app::RefineAreaRow {
-                    tool: crate::app::AreaTool::of_kind(area.part.kind)?,
-                    subtracts: area.part.combine != crate::pipeline::MaskCombineMode::Add,
-                })
+        let refinement = &app.masks.stack.subject_refinement;
+        let refine_rows = refinement
+            .items()
+            .into_iter()
+            .filter_map(|item| match item {
+                crate::pipeline::RefineItem::Brush { subtracts, .. } => {
+                    Some(crate::app::RefineRow {
+                        tool: crate::app::AreaTool::Brush,
+                        subtracts,
+                        area: None,
+                    })
+                }
+                crate::pipeline::RefineItem::Area(index) => {
+                    let part = &refinement.areas.get(index)?.part;
+                    Some(crate::app::RefineRow {
+                        tool: crate::app::AreaTool::of_kind(part.kind)?,
+                        subtracts: part.combine != crate::pipeline::MaskCombineMode::Add,
+                        area: Some(index),
+                    })
+                }
             })
             .collect::<Vec<_>>();
         let can_add_group = app.masks.stack.masks.len() < MAX_LOCAL_MASKS;
@@ -326,7 +335,7 @@ impl Sidebar {
                         (mask_index, component_index),
                         &mut controls,
                         &people,
-                        &refine_areas,
+                        &refine_rows,
                         &[],
                         can_add_group,
                         &mut requests,
@@ -382,7 +391,7 @@ impl Sidebar {
                                 (mask_index, component_index),
                                 &mut controls,
                                 &people,
-                                &refine_areas,
+                                &refine_rows,
                                 on_photo,
                                 can_add_group,
                                 &mut requests,
@@ -431,8 +440,8 @@ impl Sidebar {
         app.masks.subject_refinement_active = controls.refinement_active;
         app.masks.selected_refine_area = controls.selected_refine_area;
         app.select_area_tool(crate::app::AreaOwner::Refine, controls.refine_tool);
-        if let Some(index) = controls.delete_refine_area {
-            app.remove_area_part(crate::app::AreaOwner::Refine, index);
+        if let Some(row) = controls.delete_refine_item {
+            app.delete_refine_item(row);
         }
         let refinement = &mut app.masks.stack.subject_refinement;
         let refinement_settings_changed = refinement.size != controls.refinement_size

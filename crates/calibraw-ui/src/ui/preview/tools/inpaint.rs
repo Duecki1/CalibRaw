@@ -27,7 +27,7 @@ impl Preview {
         if app.inpaint.tool.retouch().is_none() {
             let input = AreaToolInput::of(app, AreaOwner::Remove);
             let actions = Self::area_tool_actions(ui, &input, layout, response);
-            app.apply_area_tool_actions(ui.ctx(), AreaOwner::Remove, actions);
+            app.apply_area_tool_actions(ui.ctx(), frame, AreaOwner::Remove, actions);
             return;
         }
         let lens_geometry = loaded_lens_geometry(app).cloned();

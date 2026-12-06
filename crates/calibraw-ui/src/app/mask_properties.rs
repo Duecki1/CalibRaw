@@ -19,7 +19,8 @@ pub(crate) struct MaskPropertiesControls {
     pub(crate) refine_tool: AreaTool,
     /// The refinement area whose handles show.
     pub(crate) selected_refine_area: Option<usize>,
-    pub(crate) delete_refine_area: Option<usize>,
+    /// The row of Refine's list to delete.
+    pub(crate) delete_refine_item: Option<usize>,
     pub(crate) refinement_size: f32,
     pub(crate) refinement_feather: f32,
     pub(crate) refinement_flow: f32,
@@ -37,12 +38,15 @@ pub(crate) struct MaskPropertiesControls {
     pub(crate) hovered_person: Option<usize>,
 }
 
-/// A subject refinement area, as Refine's card lists it.
+/// A row of Refine's list: a run of brush strokes or an area
+/// (`SubjectRefinement::items`).
 #[derive(Clone, Copy)]
-pub(crate) struct RefineAreaRow {
+pub(crate) struct RefineRow {
     pub(crate) tool: AreaTool,
     /// Whether it takes from the subject rather than adds to it.
     pub(crate) subtracts: bool,
+    /// The area's index; `None` for brush strokes, which have no handles.
+    pub(crate) area: Option<usize>,
 }
 
 /// A people mask's people and parts, for its properties.
@@ -126,7 +130,7 @@ pub(crate) enum MaskPropertyAction {
     SetRefineTool(AreaTool),
     /// Shows the handles of a refinement area, or of none.
     SelectRefineArea(Option<usize>),
-    DeleteRefineArea(usize),
+    DeleteRefineItem(usize),
     SetRefinementSize(f32),
     SetRefinementFeather(f32),
     SetRefinementFlow(f32),
@@ -197,8 +201,8 @@ fn apply_mask_property_action(
             controls.selected_refine_area = index;
             false
         }
-        MaskPropertyAction::DeleteRefineArea(index) => {
-            controls.delete_refine_area = Some(index);
+        MaskPropertyAction::DeleteRefineItem(index) => {
+            controls.delete_refine_item = Some(index);
             false
         }
         MaskPropertyAction::SetRefinementSize(size) => {

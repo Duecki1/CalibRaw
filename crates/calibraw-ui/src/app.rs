@@ -96,7 +96,7 @@ pub(crate) use export_state::*;
 pub(crate) use job_state::*;
 pub(crate) use mask_properties::{
     apply_mask_property_actions, MaskPropertiesControls, MaskPropertyAction, MaskPropertyChanges,
-    PeopleChoices, PeopleEdit, PersonThumbnail, RefineAreaRow,
+    PeopleChoices, PeopleEdit, PersonThumbnail, RefineRow,
 };
 pub(crate) use mask_state::*;
 pub(crate) use mask_strip::{MaskStripActions, MaskStripCommand, MaskStripEdit};
