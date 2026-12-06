@@ -57,7 +57,7 @@ use calibraw_ai::models::{depth, remove, sky};
 use calibraw_ai::pipeline::{
     crop_raw, load_raw_embedded_thumbnail, load_raw_file, CfaKind, ExposureParams,
     GeometryTransform, LoadedRaw, MaskImage, MaskStack, ObjectStroke, PersonPart, RemoveBrushPoint,
-    RemoveBrushStroke, RemoveEditState, SceneCamera, SceneDepth,
+    RemoveBrushStroke, RemoveEditState, RemoveSelection, SceneCamera, SceneDepth,
 };
 use calibraw_ai::{
     AiConfigChange, AiDownloads, AiJobEvent, AiSessionStatus, CpuReason, Placement, RuntimeSource,
@@ -329,7 +329,7 @@ fn remove() {
         exposure: ExposureParams::default(),
         masks: MaskStack::default(),
         existing: RemoveEditState::default(),
-        brush,
+        selection: RemoveSelection::Brush(brush),
         opacity: 1.0,
         model_path: harness.models.join(remove::MODEL.cache_filename),
         downloads: harness.downloads(),

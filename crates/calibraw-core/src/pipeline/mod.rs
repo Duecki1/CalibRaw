@@ -80,7 +80,7 @@ pub use mask_region::{mask_region_texture_extent, mask_source_region_uv};
 pub use masks::{
     effect_lanes, effect_params, effect_places, ellipse_outline_points, export_mask_atlas_edge,
     export_mask_atlas_edge_limit, lightness_to_luminance, luminance_range_weight,
-    luminance_to_lightness, mask_atlas_edge, path_outline_points, rasterize_brush_dabs,
+    luminance_to_lightness, mask_atlas_edge, path_outline_points, rasterize_brush_dabs, Area,
     BlurEffectSettings, BokehShape, BrushDab, BrushMode, ColorFringeEffectSettings,
     ColorFringeStyle, ColorLane, ContentDependencies, DefocusEffectSettings, DepthRangeSettings,
     EdgeGlowEffectSettings, EffectComponent, EffectControl, EffectControls, EffectDetails,
@@ -91,13 +91,14 @@ pub use masks::{
     LightRaysEffectSettings, LightShaftSource, LightShaftsEffectSettings, LightShaftsMode,
     LocalAdjustments, LocalMask, MaskCombineMode, MaskCommon, MaskComponent, MaskEffect,
     MaskEffectCategory, MaskEffectSettings, MaskGeometry, MaskImage, MaskKind, MaskRegion,
-    MaskRgbImage, MaskStack, MotionBlurEffectSettings, NeonEffectSettings, ObjectStroke,
-    PackContext, PathPoint, PersonPart, PixelateEffectSettings, RadialBlurEffectSettings,
-    RadialBlurMode, ReachGroup, RelightEffectSettings, RelightLight, SceneNeed, SceneNeeds,
-    SceneNormals, SharpenEffectSettings, SmokeEffectSettings, StarPoints, StyledGlowEffectSettings,
-    SubjectRefinement, TiltShiftEffectSettings, VignetteEffectSettings, DEFAULT_COLOR_TOLERANCE,
-    LUMINANCE_FEATHER_MAX, LUMINANCE_FEATHER_WIDTH, MAX_EFFECT_COMPONENTS, MAX_EFFECT_INSTANCES,
-    MAX_LOCAL_MASKS, MAX_MASK_COMPONENTS, MAX_MASK_PEOPLE, MAX_PATH_POINTS, OPTION_COUNT,
+    MaskRgbImage, MaskStack, MotionBlurEffectSettings, NeonEffectSettings, ObjectSource,
+    ObjectStroke, PackContext, PathPoint, PersonPart, PixelateEffectSettings,
+    RadialBlurEffectSettings, RadialBlurMode, ReachGroup, RefineArea, RelightEffectSettings,
+    RelightLight, SceneNeed, SceneNeeds, SceneNormals, SharpenEffectSettings, SmokeEffectSettings,
+    StarPoints, StyledGlowEffectSettings, SubjectRefinement, TiltShiftEffectSettings,
+    VignetteEffectSettings, DEFAULT_COLOR_TOLERANCE, LUMINANCE_FEATHER_MAX,
+    LUMINANCE_FEATHER_WIDTH, MAX_EFFECT_COMPONENTS, MAX_EFFECT_INSTANCES, MAX_LOCAL_MASKS,
+    MAX_MASK_COMPONENTS, MAX_MASK_PEOPLE, MAX_PATH_POINTS, OPTION_COUNT,
 };
 pub use noise::{AdaptiveDetailDefaults, DenoiseQuality, NoiseProfile};
 pub use output_color::{
@@ -137,10 +138,11 @@ pub use remove::{
     pipeline_scene_to_canonical_remove_scene, pipeline_scene_to_working_rec2020,
     plan_remove_passes, rasterize_remove_brush, remove_model_srgb_to_canonical_scene,
     remove_model_view_gain, remove_scene_to_model_srgb, remove_scene_white_balance,
-    working_rec2020_to_canonical_remove_scene, NativeRect, RemoveBrushPoint, RemoveBrushStroke,
-    RemoveEditState, RemoveMask, RemovePass, RemovePatch, RemoveStroke, RetouchAlignment,
-    RetouchStroke, RetouchTool, BIG_LAMA_INPUT_EDGE, REMOVE_MAX_PATCHES_PER_STROKE,
-    REMOVE_MAX_POINTS_PER_STROKE, REMOVE_MAX_STROKES,
+    working_rec2020_to_canonical_remove_scene, NativeRect, RemoveArea, RemoveBrushPoint,
+    RemoveBrushStroke, RemoveEditState, RemoveMask, RemovePass, RemovePatch, RemoveSelection,
+    RemoveStroke, RetouchAlignment, RetouchStroke, RetouchTool, BIG_LAMA_INPUT_EDGE,
+    REMOVE_AREA_KINDS, REMOVE_MAX_PATCHES_PER_STROKE, REMOVE_MAX_POINTS_PER_STROKE,
+    REMOVE_MAX_STROKES,
 };
 pub use sigmoid::{SigmoidColorProcessing, SigmoidParams};
 pub use source_format::{

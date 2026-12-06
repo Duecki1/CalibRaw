@@ -299,18 +299,20 @@ pub(super) fn rasterize_recorded_brush(
     out
 }
 
-pub(super) fn rasterize_subject_refinement_delta(
+/// The signed coverage of subject refinement strokes: `dabs`, grouped into
+/// strokes from `stroke_starts` (indices into `dabs`).
+pub(super) fn rasterize_refinement_delta(
     space: MaskRasterSpace,
-    refinement: &SubjectRefinement,
+    dabs: &[BrushDab],
+    stroke_starts: &[usize],
 ) -> Vec<f32> {
     let [width, height] = space.raster;
-    if width == 0 || height == 0 || refinement.dabs.is_empty() {
+    if width == 0 || height == 0 || dabs.is_empty() {
         return vec![0.0; width as usize * height as usize];
     }
 
-    let (ungrouped_end, groups) =
-        recorded_brush_groups(&refinement.dabs, &refinement.stroke_starts);
-    let specs = brush_raster_specs(space, &refinement.dabs);
+    let (ungrouped_end, groups) = recorded_brush_groups(dabs, stroke_starts);
+    let specs = brush_raster_specs(space, dabs);
     let row_stride = width as usize;
     let mut out = raster_buffers::coverage_buffer(row_stride * height as usize, 0.0);
 

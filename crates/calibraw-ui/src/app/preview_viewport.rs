@@ -317,6 +317,7 @@ impl CalibRawApp {
                 super::canvas_gesture::release_photo(&self.egui_ctx);
                 self.inpaint.active_points.clear();
                 self.inpaint.last_brush_uv = None;
+                self.cancel_area_touch_gesture();
             }
         }
     }

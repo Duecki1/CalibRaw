@@ -359,6 +359,10 @@ struct SidecarDocument {
     mask_assets: Vec<SidecarMaskAsset>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mask_asset_refs: Vec<SidecarMaskAssetRef>,
+    /// The generated masks of the subject refinement's areas, among
+    /// `mask_assets`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    refine_asset_refs: Vec<SidecarRefineAssetRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scene_depth: Option<SidecarSceneDepth>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -396,6 +400,13 @@ pub(crate) struct SidecarMaskAssetRef {
     pub(crate) asset_index: usize,
 }
 
+/// The generated mask of the subject refinement's area `area_index`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+struct SidecarRefineAssetRef {
+    area_index: usize,
+    asset_index: usize,
+}
+
 /// A `SceneDepth`: its images as mask assets and its camera.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 struct SidecarSceneDepth {
@@ -410,6 +421,7 @@ struct SidecarSceneDepth {
 struct MaskAssets {
     assets: Vec<SidecarMaskAsset>,
     references: Vec<SidecarMaskAssetRef>,
+    refine_references: Vec<SidecarRefineAssetRef>,
     scene_depth: Option<SidecarSceneDepth>,
 }
 
@@ -549,6 +561,7 @@ pub fn encode_with_review_and_editing_time(
         start_fingerprint: Some(start),
         mask_assets: mask_assets.assets,
         mask_asset_refs: mask_assets.references,
+        refine_asset_refs: mask_assets.refine_references,
         scene_depth: mask_assets.scene_depth,
         remove_assets,
         remove_asset_refs,
@@ -633,6 +646,7 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
         &mut document.edits,
         &document.mask_assets,
         &document.mask_asset_refs,
+        &document.refine_asset_refs,
         document.scene_depth.as_ref(),
     )?
     .or(legacy_depth);

@@ -244,12 +244,7 @@ fn rasterize_component_internal(
             if matches!(component.kind, MaskKind::Subject | MaskKind::Background)
                 && !subject_refinement.is_empty()
             {
-                let delta = rasterize_subject_refinement_delta(space, subject_refinement);
-                coverage.par_iter_mut().zip(delta.into_par_iter()).for_each(
-                    |(probability, delta)| {
-                        *probability = (*probability + delta).clamp(0.0, 1.0);
-                    },
-                );
+                refine_subject_probability(space, subject_refinement, &mut coverage);
             }
             let grow = if component.kind == MaskKind::Background {
                 -*grow

@@ -334,6 +334,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     // Nothing floats over the photo here; forget the docked arrangement's.
     crate::ui::preview::remember_mask_list(&context, None);
     Sidebar::show_ai_update_on_photo(&context, app, frame, exposed);
+    Sidebar::show_remove_draft_on_photo(&context, app, frame, exposed);
 
     let top_background = if transparency(app) {
         TopBackground::Shade
@@ -901,6 +902,7 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     // Nothing floats over the photo here; forget the docked arrangement's.
     crate::ui::preview::remember_mask_list(&context, None);
     Sidebar::show_ai_update_on_photo(&context, app, frame, exposed);
+    Sidebar::show_remove_draft_on_photo(&context, app, frame, exposed);
     if app.develop_ui.sidebar_open {
         egui::Area::new(egui::Id::new("landscape-overlay-tools"))
             .order(egui::Order::Middle)

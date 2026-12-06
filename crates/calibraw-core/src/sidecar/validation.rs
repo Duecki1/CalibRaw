@@ -1,5 +1,8 @@
 use super::*;
-use crate::pipeline::BrushDab;
+use crate::pipeline::{
+    BrushDab, MaskCombineMode, MaskComponent, RefineArea, RemoveArea, RemoveBrushStroke,
+    MAX_MASK_COMPONENTS, REMOVE_AREA_KINDS,
+};
 
 mod effects;
 use effects::*;
@@ -70,13 +73,22 @@ pub(super) fn validate_edit_state(edits: &EditState) -> Result<(), SidecarError>
     for stroke in &edits.remove.strokes {
         finite("Remove stroke opacity", &[stroke.opacity])?;
         bounded("Remove stroke opacity", stroke.opacity, 0.0, 1.0)?;
-        if stroke.brush.points.len() > crate::pipeline::REMOVE_MAX_POINTS_PER_STROKE {
+        let brush = match &stroke.area {
+            RemoveArea::Brush(brush) => brush,
+            RemoveArea::Selection { kind } => {
+                if stroke.retouch.is_some() || !REMOVE_AREA_KINDS.contains(kind) {
+                    return invalid("Remove selection has an unsupported kind");
+                }
+                &RemoveBrushStroke::default()
+            }
+        };
+        if brush.points.len() > crate::pipeline::REMOVE_MAX_POINTS_PER_STROKE {
             return invalid("Remove stroke contains too many brush points");
         }
         if stroke.patches.len() > crate::pipeline::REMOVE_MAX_PATCHES_PER_STROKE {
             return invalid("Remove stroke contains too many cached patches");
         }
-        if stroke.brush.dilation_radius > 64 {
+        if brush.dilation_radius > 64 {
             return invalid("Remove stroke dilation is unreasonably large");
         }
         if let Some(retouch) = stroke.retouch {
@@ -102,7 +114,7 @@ pub(super) fn validate_edit_state(edits: &EditState) -> Result<(), SidecarError>
             bounded("retouch hardness", retouch.hardness, 0.0, 1.0)?;
             bounded("retouch opacity", retouch.opacity, 0.0, 1.0)?;
         }
-        for point in &stroke.brush.points {
+        for point in &brush.points {
             finite("Remove brush point", &[point.x, point.y, point.radius])?;
             bounded("Remove brush x", point.x, -1.0, NATIVE_PIXEL_LIMIT)?;
             bounded("Remove brush y", point.y, -1.0, NATIVE_PIXEL_LIMIT)?;
@@ -156,6 +168,30 @@ pub(super) fn validate_edit_state(edits: &EditState) -> Result<(), SidecarError>
         &refinement.dabs,
         &refinement.stroke_starts,
     )?;
+    if refinement.areas.len() > MAX_MASK_COMPONENTS {
+        return invalid("subject refinement contains too many areas");
+    }
+    let mut previous_stroke = 0;
+    for area in &refinement.areas {
+        if !RefineArea::KINDS.contains(&area.part.kind)
+            || area.part.combine == MaskCombineMode::Intersect
+        {
+            return invalid("subject refinement area has an unsupported kind or mode");
+        }
+        if area.after_stroke < previous_stroke || area.after_stroke > refinement.stroke_starts.len()
+        {
+            return invalid("subject refinement areas are out of stroke order");
+        }
+        previous_stroke = area.after_stroke;
+        finite("subject refinement area opacity", &[area.part.opacity])?;
+        bounded(
+            "subject refinement area opacity",
+            area.part.opacity,
+            0.0,
+            1.0,
+        )?;
+        validate_component(&area.part)?;
+    }
 
     validate_effect_components(&stack.global_effects)?;
 
@@ -186,260 +222,265 @@ pub(super) fn validate_edit_state(edits: &EditState) -> Result<(), SidecarError>
             return invalid("selected mask component index is out of range");
         }
         for component in &mask.components {
-            if component.name.len() > MAX_EDIT_NAME_BYTES {
-                return invalid("mask component name is unreasonably long");
-            }
-            if !geometry_matches_kind(component.kind, &component.geometry) {
-                return invalid("mask component kind and geometry do not agree");
-            }
-            match &component.geometry {
-                MaskGeometry::Brush {
-                    size,
-                    feather,
-                    opacity,
-                    stroke_starts,
-                    dabs,
-                    ..
-                } => {
-                    finite("brush geometry", &[*size, *feather, *opacity])?;
-                    bounded("brush size", *size, 0.0, MASK_SPACE_LIMIT)?;
-                    bounded("brush feather", *feather, 0.0, 1.0)?;
-                    bounded("brush opacity", *opacity, 0.0, 1.0)?;
-                    validate_dabs("brush mask", dabs, stroke_starts)?;
-                }
-                MaskGeometry::Radial {
-                    center,
-                    radius,
-                    rotation,
-                    feather,
-                    ..
-                } => {
-                    finite(
-                        "radial geometry",
-                        &[
-                            center[0], center[1], radius[0], radius[1], *rotation, *feather,
-                        ],
-                    )?;
-                    for value in center {
-                        bounded("radial center", *value, -MASK_SPACE_LIMIT, MASK_SPACE_LIMIT)?;
-                    }
-                    for value in radius {
-                        bounded("radial radius", *value, 0.0, MASK_SPACE_LIMIT)?;
-                    }
-                    bounded(
-                        "radial rotation",
-                        *rotation,
-                        -MASK_ROTATION_LIMIT,
-                        MASK_ROTATION_LIMIT,
-                    )?;
-                    bounded("radial feather", *feather, 0.0, 1.0)?;
-                }
-                MaskGeometry::Linear {
-                    start,
-                    end,
-                    feather,
-                    ..
-                } => {
-                    finite(
-                        "linear geometry",
-                        &[start[0], start[1], end[0], end[1], *feather],
-                    )?;
-                    for value in start.iter().chain(end.iter()) {
-                        bounded("linear point", *value, -MASK_SPACE_LIMIT, MASK_SPACE_LIMIT)?;
-                    }
-                    bounded("linear feather", *feather, 0.0, MASK_SPACE_LIMIT)?;
-                }
-                MaskGeometry::Path {
-                    points,
-                    grow,
-                    feather,
-                } => {
-                    finite("path shape", &[*grow, *feather])?;
-                    bounded("path grow", *grow, -1.0, 1.0)?;
-                    bounded("path feather", *feather, 0.0, 1.0)?;
-                    if points.len() > MAX_PATH_POINTS {
-                        return invalid("path mask contains too many points");
-                    }
-                    for point in points {
-                        finite(
-                            "path point",
-                            &[
-                                point.position[0],
-                                point.position[1],
-                                point.handle_in[0],
-                                point.handle_in[1],
-                                point.handle_out[0],
-                                point.handle_out[1],
-                            ],
-                        )?;
-                        for value in point.position {
-                            bounded(
-                                "path point position",
-                                value,
-                                -MASK_SPACE_LIMIT,
-                                MASK_SPACE_LIMIT,
-                            )?;
-                        }
-                        for value in point.handle_in.into_iter().chain(point.handle_out) {
-                            bounded("path point handle", value, -32.0, 32.0)?;
-                        }
-                    }
-                }
-                MaskGeometry::Ai {
-                    mask,
-                    grow,
-                    feather,
-                } => {
-                    finite("AI mask settings", &[*grow, *feather])?;
-                    bounded("AI mask grow", *grow, -1.0, 1.0)?;
-                    bounded("AI mask feather", *feather, 0.0, 1.0)?;
-                    if let Some(image) = mask {
-                        validate_image(image.width, image.height, image.pixels.len(), 1)?;
-                    }
-                }
-                MaskGeometry::Object {
-                    mask,
-                    grow,
-                    feather,
-                    brush_size,
-                    edge_refine,
-                    strokes,
-                    ..
-                } => {
-                    finite(
-                        "object mask settings",
-                        &[*grow, *feather, *brush_size, *edge_refine],
-                    )?;
-                    bounded("object mask grow", *grow, -1.0, 1.0)?;
-                    bounded("object mask feather", *feather, 0.0, 1.0)?;
-                    bounded("object brush size", *brush_size, 0.0, MASK_SPACE_LIMIT)?;
-                    bounded("object edge refine", *edge_refine, 0.0, 1.0)?;
-                    if strokes.len() > MAX_OBJECT_STROKES {
-                        return invalid("object mask contains too many strokes");
-                    }
-                    let mut point_count = 0usize;
-                    for stroke in strokes {
-                        point_count =
-                            point_count
-                                .checked_add(stroke.points.len())
-                                .ok_or_else(|| {
-                                    SidecarError::Invalid("object prompt count overflow".to_owned())
-                                })?;
-                        if point_count > MAX_OBJECT_STROKE_POINTS {
-                            return invalid("object mask contains too many prompt points");
-                        }
-                        for point in &stroke.points {
-                            finite("object prompt", point)?;
-                            bounded(
-                                "object prompt x",
-                                point[0],
-                                -MASK_SPACE_LIMIT,
-                                MASK_SPACE_LIMIT,
-                            )?;
-                            bounded(
-                                "object prompt y",
-                                point[1],
-                                -MASK_SPACE_LIMIT,
-                                MASK_SPACE_LIMIT,
-                            )?;
-                        }
-                    }
-                    if let Some(image) = mask {
-                        validate_image(image.width, image.height, image.pixels.len(), 1)?;
-                    }
-                }
-                MaskGeometry::LuminanceRange {
-                    source,
-                    low,
-                    high,
-                    grow,
-                    feather,
-                    high_feather,
-                } => {
-                    finite("luminance range mask", &[*low, *high, *grow, *feather])?;
-                    if let Some(high_feather) = high_feather {
-                        finite("luminance range mask", &[*high_feather])?;
-                        bounded(
-                            "luminance high feather",
-                            *high_feather,
-                            0.0,
-                            MASK_SPACE_LIMIT,
-                        )?;
-                    }
-                    bounded("luminance low", *low, -MASK_SPACE_LIMIT, MASK_SPACE_LIMIT)?;
-                    bounded("luminance high", *high, -MASK_SPACE_LIMIT, MASK_SPACE_LIMIT)?;
-                    bounded("luminance grow", *grow, -1.0, 1.0)?;
-                    bounded("luminance feather", *feather, 0.0, MASK_SPACE_LIMIT)?;
-                    if let Some(image) = source {
-                        validate_image(image.width, image.height, image.rgba.len(), 4)?;
-                    }
-                }
-                MaskGeometry::ColorRange {
-                    source,
-                    sample,
-                    tolerance,
-                    grow,
-                    ..
-                } => {
-                    finite(
-                        "color range mask",
-                        &[sample[0], sample[1], sample[2], *tolerance, *grow],
-                    )?;
-                    for value in sample {
-                        bounded("color sample", *value, -MASK_SPACE_LIMIT, MASK_SPACE_LIMIT)?;
-                    }
-                    bounded("color tolerance", *tolerance, 0.0, MASK_SPACE_LIMIT)?;
-                    bounded("color grow", *grow, -1.0, 1.0)?;
-                    if let Some(image) = source {
-                        validate_image(image.width, image.height, image.rgba.len(), 4)?;
-                    }
-                }
-                MaskGeometry::DepthRange { depth, range } => {
-                    finite(
-                        "depth range mask",
-                        &[range.near, range.far, range.near_feather, range.far_feather],
-                    )?;
-                    bounded("depth near", range.near, 0.0, 1.0)?;
-                    bounded("depth far", range.far, 0.0, 1.0)?;
-                    bounded("depth near feather", range.near_feather, 0.0, 1.0)?;
-                    bounded("depth far feather", range.far_feather, 0.0, 1.0)?;
-                    if range.near > range.far {
-                        return invalid("depth near must not exceed depth far");
-                    }
-                    if let Some(image) = depth {
-                        validate_image(image.width, image.height, image.pixels.len(), 1)?;
-                    }
-                }
-                MaskGeometry::Person {
-                    anchors,
-                    mask,
-                    grow,
-                    feather,
-                    ..
-                } => {
-                    finite("people mask settings", &[*grow, *feather])?;
-                    bounded("people mask grow", *grow, -1.0, 1.0)?;
-                    bounded("people mask feather", *feather, 0.0, 1.0)?;
-                    if anchors.len() > crate::pipeline::MAX_MASK_PEOPLE {
-                        return invalid("too many people in a people mask");
-                    }
-                    for anchor in anchors {
-                        finite("person anchor", anchor)?;
-                        for value in anchor {
-                            bounded("person anchor", *value, 0.0, 1.0)?;
-                        }
-                    }
-                    if let Some(image) = mask {
-                        validate_image(image.width, image.height, image.pixels.len(), 1)?;
-                    }
-                }
-                // These variants carry no numeric fields to range-check.
-                MaskGeometry::Fullscreen | MaskGeometry::Placeholder => {}
-            }
+            validate_component(component)?;
         }
     }
     if stack.selected_mask.is_none() && stack.selected_component.is_some() {
         return invalid("a component is selected without a selected mask");
+    }
+    Ok(())
+}
+
+/// Checks one mask component, of a mask or of the subject refinement.
+fn validate_component(component: &MaskComponent) -> Result<(), SidecarError> {
+    if component.name.len() > MAX_EDIT_NAME_BYTES {
+        return invalid("mask component name is unreasonably long");
+    }
+    if !geometry_matches_kind(component.kind, &component.geometry) {
+        return invalid("mask component kind and geometry do not agree");
+    }
+    match &component.geometry {
+        MaskGeometry::Brush {
+            size,
+            feather,
+            opacity,
+            stroke_starts,
+            dabs,
+            ..
+        } => {
+            finite("brush geometry", &[*size, *feather, *opacity])?;
+            bounded("brush size", *size, 0.0, MASK_SPACE_LIMIT)?;
+            bounded("brush feather", *feather, 0.0, 1.0)?;
+            bounded("brush opacity", *opacity, 0.0, 1.0)?;
+            validate_dabs("brush mask", dabs, stroke_starts)?;
+        }
+        MaskGeometry::Radial {
+            center,
+            radius,
+            rotation,
+            feather,
+            ..
+        } => {
+            finite(
+                "radial geometry",
+                &[
+                    center[0], center[1], radius[0], radius[1], *rotation, *feather,
+                ],
+            )?;
+            for value in center {
+                bounded("radial center", *value, -MASK_SPACE_LIMIT, MASK_SPACE_LIMIT)?;
+            }
+            for value in radius {
+                bounded("radial radius", *value, 0.0, MASK_SPACE_LIMIT)?;
+            }
+            bounded(
+                "radial rotation",
+                *rotation,
+                -MASK_ROTATION_LIMIT,
+                MASK_ROTATION_LIMIT,
+            )?;
+            bounded("radial feather", *feather, 0.0, 1.0)?;
+        }
+        MaskGeometry::Linear {
+            start,
+            end,
+            feather,
+            ..
+        } => {
+            finite(
+                "linear geometry",
+                &[start[0], start[1], end[0], end[1], *feather],
+            )?;
+            for value in start.iter().chain(end.iter()) {
+                bounded("linear point", *value, -MASK_SPACE_LIMIT, MASK_SPACE_LIMIT)?;
+            }
+            bounded("linear feather", *feather, 0.0, MASK_SPACE_LIMIT)?;
+        }
+        MaskGeometry::Path {
+            points,
+            grow,
+            feather,
+        } => {
+            finite("path shape", &[*grow, *feather])?;
+            bounded("path grow", *grow, -1.0, 1.0)?;
+            bounded("path feather", *feather, 0.0, 1.0)?;
+            if points.len() > MAX_PATH_POINTS {
+                return invalid("path mask contains too many points");
+            }
+            for point in points {
+                finite(
+                    "path point",
+                    &[
+                        point.position[0],
+                        point.position[1],
+                        point.handle_in[0],
+                        point.handle_in[1],
+                        point.handle_out[0],
+                        point.handle_out[1],
+                    ],
+                )?;
+                for value in point.position {
+                    bounded(
+                        "path point position",
+                        value,
+                        -MASK_SPACE_LIMIT,
+                        MASK_SPACE_LIMIT,
+                    )?;
+                }
+                for value in point.handle_in.into_iter().chain(point.handle_out) {
+                    bounded("path point handle", value, -32.0, 32.0)?;
+                }
+            }
+        }
+        MaskGeometry::Ai {
+            mask,
+            grow,
+            feather,
+        } => {
+            finite("AI mask settings", &[*grow, *feather])?;
+            bounded("AI mask grow", *grow, -1.0, 1.0)?;
+            bounded("AI mask feather", *feather, 0.0, 1.0)?;
+            if let Some(image) = mask {
+                validate_image(image.width, image.height, image.pixels.len(), 1)?;
+            }
+        }
+        MaskGeometry::Object {
+            mask,
+            grow,
+            feather,
+            brush_size,
+            edge_refine,
+            strokes,
+            ..
+        } => {
+            finite(
+                "object mask settings",
+                &[*grow, *feather, *brush_size, *edge_refine],
+            )?;
+            bounded("object mask grow", *grow, -1.0, 1.0)?;
+            bounded("object mask feather", *feather, 0.0, 1.0)?;
+            bounded("object brush size", *brush_size, 0.0, MASK_SPACE_LIMIT)?;
+            bounded("object edge refine", *edge_refine, 0.0, 1.0)?;
+            if strokes.len() > MAX_OBJECT_STROKES {
+                return invalid("object mask contains too many strokes");
+            }
+            let mut point_count = 0usize;
+            for stroke in strokes {
+                point_count = point_count
+                    .checked_add(stroke.points.len())
+                    .ok_or_else(|| {
+                        SidecarError::Invalid("object prompt count overflow".to_owned())
+                    })?;
+                if point_count > MAX_OBJECT_STROKE_POINTS {
+                    return invalid("object mask contains too many prompt points");
+                }
+                for point in &stroke.points {
+                    finite("object prompt", point)?;
+                    bounded(
+                        "object prompt x",
+                        point[0],
+                        -MASK_SPACE_LIMIT,
+                        MASK_SPACE_LIMIT,
+                    )?;
+                    bounded(
+                        "object prompt y",
+                        point[1],
+                        -MASK_SPACE_LIMIT,
+                        MASK_SPACE_LIMIT,
+                    )?;
+                }
+            }
+            if let Some(image) = mask {
+                validate_image(image.width, image.height, image.pixels.len(), 1)?;
+            }
+        }
+        MaskGeometry::LuminanceRange {
+            source,
+            low,
+            high,
+            grow,
+            feather,
+            high_feather,
+        } => {
+            finite("luminance range mask", &[*low, *high, *grow, *feather])?;
+            if let Some(high_feather) = high_feather {
+                finite("luminance range mask", &[*high_feather])?;
+                bounded(
+                    "luminance high feather",
+                    *high_feather,
+                    0.0,
+                    MASK_SPACE_LIMIT,
+                )?;
+            }
+            bounded("luminance low", *low, -MASK_SPACE_LIMIT, MASK_SPACE_LIMIT)?;
+            bounded("luminance high", *high, -MASK_SPACE_LIMIT, MASK_SPACE_LIMIT)?;
+            bounded("luminance grow", *grow, -1.0, 1.0)?;
+            bounded("luminance feather", *feather, 0.0, MASK_SPACE_LIMIT)?;
+            if let Some(image) = source {
+                validate_image(image.width, image.height, image.rgba.len(), 4)?;
+            }
+        }
+        MaskGeometry::ColorRange {
+            source,
+            sample,
+            tolerance,
+            grow,
+            ..
+        } => {
+            finite(
+                "color range mask",
+                &[sample[0], sample[1], sample[2], *tolerance, *grow],
+            )?;
+            for value in sample {
+                bounded("color sample", *value, -MASK_SPACE_LIMIT, MASK_SPACE_LIMIT)?;
+            }
+            bounded("color tolerance", *tolerance, 0.0, MASK_SPACE_LIMIT)?;
+            bounded("color grow", *grow, -1.0, 1.0)?;
+            if let Some(image) = source {
+                validate_image(image.width, image.height, image.rgba.len(), 4)?;
+            }
+        }
+        MaskGeometry::DepthRange { depth, range } => {
+            finite(
+                "depth range mask",
+                &[range.near, range.far, range.near_feather, range.far_feather],
+            )?;
+            bounded("depth near", range.near, 0.0, 1.0)?;
+            bounded("depth far", range.far, 0.0, 1.0)?;
+            bounded("depth near feather", range.near_feather, 0.0, 1.0)?;
+            bounded("depth far feather", range.far_feather, 0.0, 1.0)?;
+            if range.near > range.far {
+                return invalid("depth near must not exceed depth far");
+            }
+            if let Some(image) = depth {
+                validate_image(image.width, image.height, image.pixels.len(), 1)?;
+            }
+        }
+        MaskGeometry::Person {
+            anchors,
+            mask,
+            grow,
+            feather,
+            ..
+        } => {
+            finite("people mask settings", &[*grow, *feather])?;
+            bounded("people mask grow", *grow, -1.0, 1.0)?;
+            bounded("people mask feather", *feather, 0.0, 1.0)?;
+            if anchors.len() > crate::pipeline::MAX_MASK_PEOPLE {
+                return invalid("too many people in a people mask");
+            }
+            for anchor in anchors {
+                finite("person anchor", anchor)?;
+                for value in anchor {
+                    bounded("person anchor", *value, 0.0, 1.0)?;
+                }
+            }
+            if let Some(image) = mask {
+                validate_image(image.width, image.height, image.pixels.len(), 1)?;
+            }
+        }
+        // These variants carry no numeric fields to range-check.
+        MaskGeometry::Fullscreen | MaskGeometry::Placeholder => {}
     }
     Ok(())
 }

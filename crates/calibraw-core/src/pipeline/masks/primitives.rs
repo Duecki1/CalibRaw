@@ -106,6 +106,37 @@ pub struct SubjectRefinement {
     /// while on, as files without it mean.
     #[serde(default = "default_enabled", skip_serializing_if = "is_enabled")]
     pub enabled: bool,
+    /// Shapes and object selections that add to the subject or cut from it,
+    /// in the order they were made among the brush strokes
+    /// ([`RefineArea::after_stroke`]). Left out of files while empty, so
+    /// brush-only refinements save as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub areas: Vec<RefineArea>,
+}
+
+/// A shape or object selection that refines the subject.
+///
+/// Its part uses native normalized coordinates, like the subject mask it
+/// refines and unlike mask components' radial and linear shapes, which live
+/// in the lens-corrected image: a refinement follows the photo's content.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct RefineArea {
+    /// The brush strokes (entries of [`SubjectRefinement::stroke_starts`])
+    /// recorded before the area: it applies after them and before later ones.
+    pub after_stroke: usize,
+    /// The shape: Object, Path, Radial or Linear, combining Add or Subtract.
+    pub part: MaskComponent,
+}
+
+impl RefineArea {
+    /// The kinds an area can refine the subject with; the brush is the
+    /// refinement's own strokes.
+    pub const KINDS: [MaskKind; 4] = [
+        MaskKind::Object,
+        MaskKind::Path,
+        MaskKind::Radial,
+        MaskKind::Linear,
+    ];
 }
 
 const fn default_enabled() -> bool {
@@ -125,42 +156,62 @@ impl Default for SubjectRefinement {
             stroke_starts: Vec::new(),
             dabs: Vec::new(),
             enabled: true,
+            areas: Vec::new(),
         }
     }
 }
 
 impl SubjectRefinement {
     pub fn is_empty(&self) -> bool {
-        self.dabs.is_empty()
+        self.dabs.is_empty() && self.areas.is_empty()
     }
 
     pub fn clear(&mut self) {
         self.dabs.clear();
         self.stroke_starts.clear();
+        self.areas.clear();
+    }
+
+    /// Adds `part` after the strokes recorded so far. The first area of a
+    /// refinement may subtract: it refines the subject, not an empty mask.
+    pub fn push_area(&mut self, part: MaskComponent) {
+        self.areas.push(RefineArea {
+            after_stroke: self.stroke_starts.len(),
+            part,
+        });
+    }
+
+    /// Remaps the strokes and areas to `crop`.
+    pub(super) fn crop(&mut self, crop: RegionCrop) {
+        self.size *= crop.image_scale();
+        for dab in &mut self.dabs {
+            crop.point(&mut dab.center);
+            dab.size *= crop.image_scale();
+        }
+        for area in &mut self.areas {
+            area.part.geometry.crop(crop);
+        }
     }
 
     pub fn composite(&self, raw_ai_mask: &MaskImage) -> Option<MaskImage> {
         if self.is_empty() {
             return Some(raw_ai_mask.clone());
         }
-        let delta = rasterize_subject_refinement_delta(
-            MaskRasterSpace::new(
-                raw_ai_mask.width,
-                raw_ai_mask.height,
-                raw_ai_mask.width,
-                raw_ai_mask.height,
-            ),
-            self,
+        let space = MaskRasterSpace::new(
+            raw_ai_mask.width,
+            raw_ai_mask.height,
+            raw_ai_mask.width,
+            raw_ai_mask.height,
         );
-        let pixels = raw_ai_mask
+        let mut probability = raw_ai_mask
             .pixels
             .iter()
-            .copied()
-            .zip(delta)
-            .map(|(raw, delta)| {
-                let probability = raw as f32 / 255.0;
-                ((probability + delta).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
-            })
+            .map(|&raw| raw as f32 / 255.0)
+            .collect::<Vec<_>>();
+        refine_subject_probability(space, self, &mut probability);
+        let pixels = probability
+            .into_iter()
+            .map(|probability| (probability * 255.0 + 0.5) as u8)
             .collect();
         MaskImage::new(raw_ai_mask.width, raw_ai_mask.height, pixels)
     }

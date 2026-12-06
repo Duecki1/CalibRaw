@@ -11,6 +11,7 @@
 //! names it.
 
 use super::*;
+use crate::app::AreaTool;
 use crate::app::{MaskPropertiesControls, MaskPropertyAction};
 use crate::pipeline::DEFAULT_COLOR_TOLERANCE;
 use eframe::egui::Color32;
@@ -85,11 +86,15 @@ impl QuickControl {
             MaskGeometry::Object { .. } => &[Self::Value(ObjectBrushSize)],
             MaskGeometry::ColorRange { .. } => &[Self::Value(ColorTolerance)],
             // Refinement is only active on a Subject or Background sub-mask.
-            MaskGeometry::Ai { .. } if tool.refinement_active => &[
-                Self::RefinementMode,
-                Self::Value(RefinementSize),
-                Self::Value(RefinementFeather),
-            ],
+            MaskGeometry::Ai { .. } if tool.refinement_active => match tool.refine_tool {
+                AreaTool::Brush => &[
+                    Self::RefinementMode,
+                    Self::Value(RefinementSize),
+                    Self::Value(RefinementFeather),
+                ],
+                AreaTool::Object => &[Self::RefinementMode, Self::Value(RefinementSize)],
+                _ => &[Self::RefinementMode],
+            },
             _ => &[],
         }
     }

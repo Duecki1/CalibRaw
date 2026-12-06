@@ -1,9 +1,11 @@
 use super::super::*;
+use super::area::AreaToolInput;
 use super::brush::{
     sample_brush_stroke, OBJECT_BRUSH_MINIMUM_SPACING_FRACTION,
     STANDARD_BRUSH_MINIMUM_SPACING_FRACTION,
 };
-use crate::app::{BrushStrokeSamples, MaskPointerEdit, MaskToolAction};
+use super::shape_guides::paint_shape_guides;
+use crate::app::{AreaOwner, BrushStrokeSamples, MaskPointerEdit, MaskToolAction};
 use crate::pipeline::{MaskComponent, MaskStack};
 
 mod overlay;
@@ -14,6 +16,9 @@ pub(in crate::ui::preview) struct MaskToolInput<'a> {
     drag: Option<MaskDragState>,
     last_brush_point: Option<[f32; 2]>,
     subject_refinement_active: bool,
+    /// Refine's area tool, which edits the subject refinement while Refine
+    /// is open on a Subject or Background component.
+    refine: AreaToolInput<'a>,
     geometry: GeometryTransform,
     lens_geometry: Option<&'a LensGeometryMap>,
     zoom: f32,
@@ -27,6 +32,7 @@ impl<'a> MaskToolInput<'a> {
             drag: app.masks.drag,
             last_brush_point: app.masks.last_brush_point,
             subject_refinement_active: app.masks.subject_refinement_active,
+            refine: AreaToolInput::of(app, AreaOwner::Refine),
             geometry: app.develop.geometry,
             lens_geometry: loaded_lens_geometry(app).map(Arc::as_ref),
             zoom: app.preview.zoom,
@@ -105,6 +111,26 @@ impl Preview {
         }
         let subject_refining = input.subject_refinement_active
             && matches!(kind, MaskKind::Subject | MaskKind::Background);
+        if subject_refining {
+            let refine = Self::area_tool_actions(ui, &input.refine, layout, response);
+            let touch_begins = refine
+                .iter()
+                .any(|action| matches!(action, crate::app::AreaToolAction::BeginTouchGesture));
+            if touch_begins {
+                // A second finger restores the refinement as it was.
+                actions.push(MaskToolAction::BeginTouchGesture {
+                    mask_index,
+                    component_index,
+                });
+            }
+            actions.push(MaskToolAction::Refine(refine));
+            if !ui.input(|input| input.pointer.primary_down()) {
+                actions.push(MaskToolAction::EndGesture {
+                    request_object: None,
+                });
+            }
+            return actions;
+        }
         let geometry_can_leave_image =
             matches!(kind, MaskKind::Radial | MaskKind::Linear | MaskKind::Path)
                 && (input.drag.is_some() || component.geometry.is_initialized());
@@ -134,7 +160,7 @@ impl Preview {
             pointer.is_some() && response.is_pointer_button_down_on() && primary_is_down;
         let Some(pointer) = pointer.filter(|_| primary_down) else {
             if primary_is_down {
-                if subject_refining || matches!(kind, MaskKind::Brush | MaskKind::Object) {
+                if matches!(kind, MaskKind::Brush | MaskKind::Object) {
                     actions.push(MaskToolAction::RestartStroke);
                 }
             } else {
@@ -143,7 +169,6 @@ impl Preview {
                 // an object component awaits its mask.
                 let request_object = (primary_released
                     && input.last_brush_point.is_some()
-                    && !subject_refining
                     && object_strokes_await_selection(component))
                 .then_some((mask_index, component_index));
                 actions.push(MaskToolAction::EndGesture { request_object });
@@ -168,7 +193,6 @@ impl Preview {
             projection,
             pointer,
             component,
-            subject_refining,
             geometry_can_leave_image,
         ) {
             MaskPointerSample::Stroke(stroke) => (stroke.uv, Some(stroke)),
@@ -180,12 +204,6 @@ impl Preview {
             MaskPointerSample::OutsideImage => return actions,
         };
 
-        if subject_refining {
-            if let Some(stroke) = stroke {
-                actions.push(MaskToolAction::PaintSubjectRefinement(stroke));
-            }
-            return actions;
-        }
         if input.drag.is_none() && kind != MaskKind::Brush && kind != MaskKind::Object {
             let path_curve_modifier = ui.input(|input| input.modifiers.alt);
             actions.push(MaskToolAction::BeginDrag(begin_mask_drag(
@@ -215,18 +233,13 @@ impl Preview {
         projection: SourceProjection<'_>,
         pointer: Pos2,
         component: &MaskComponent,
-        subject_refining: bool,
         geometry_can_leave_image: bool,
     ) -> MaskPointerSample {
         let kind = component.kind;
-        let brush_tool_size = if subject_refining {
-            Some(input.stack.subject_refinement.size)
-        } else {
-            match (&component.geometry, kind) {
-                (MaskGeometry::Brush { size, .. }, MaskKind::Brush) => Some(*size),
-                (MaskGeometry::Object { brush_size, .. }, MaskKind::Object) => Some(*brush_size),
-                _ => None,
-            }
+        let brush_tool_size = match (&component.geometry, kind) {
+            (MaskGeometry::Brush { size, .. }, MaskKind::Brush) => Some(*size),
+            (MaskGeometry::Object { brush_size, .. }, MaskKind::Object) => Some(*brush_size),
+            _ => None,
         };
         if let Some(tool_size) = brush_tool_size {
             let mut previous = input.last_brush_point;

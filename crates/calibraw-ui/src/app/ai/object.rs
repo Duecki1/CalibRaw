@@ -1,9 +1,32 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::pipeline::{MaskComponent, ObjectSource};
 use calibraw_ai::AiDownloads;
 
 const OBJECT_JOB: ForegroundOperationKind =
     ForegroundOperationKind::Ai(calibraw_ai::AiFeature::Object);
+
+/// Where an object selection's prompt strokes are and its mask goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ObjectTarget {
+    /// A mask's Object component, or an Object area of the subject refinement.
+    Edit(ObjectSource),
+    /// A part of the Remove draft.
+    RemoveDraft { part: usize },
+}
+
+/// The object selection a running job makes a mask for.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::app) enum ObjectJobTarget {
+    /// A mask component, found again by its geometry if masks moved.
+    Mask(AiMaskTarget),
+    /// A refinement area or a Remove draft part, with its geometry when the
+    /// job started: the mask is kept only while the geometry is unchanged.
+    Area {
+        target: ObjectTarget,
+        geometry: MaskGeometry,
+    },
+}
 
 impl CalibRawApp {
     /// Start a new submask when drawing after a completed object selection.
@@ -22,15 +45,70 @@ impl CalibRawApp {
         Some(new_index)
     }
 
-    pub(crate) fn request_object_mask(&mut self, mask_index: usize, component_index: usize) {
+    /// The component that holds `target`'s prompt strokes and mask.
+    pub(crate) fn object_component(&self, target: ObjectTarget) -> Option<&MaskComponent> {
+        match target {
+            ObjectTarget::Edit(ObjectSource::Mask {
+                mask_index,
+                component_index,
+            }) => self
+                .masks
+                .stack
+                .masks
+                .get(mask_index)?
+                .components
+                .get(component_index),
+            ObjectTarget::Edit(ObjectSource::Refinement { area_index }) => self
+                .masks
+                .stack
+                .subject_refinement
+                .areas
+                .get(area_index)
+                .map(|area| &area.part),
+            ObjectTarget::RemoveDraft { part } => self.inpaint.draft.parts().get(part),
+        }
+    }
+
+    fn object_component_mut(&mut self, target: ObjectTarget) -> Option<&mut MaskComponent> {
+        match target {
+            ObjectTarget::Edit(ObjectSource::Mask {
+                mask_index,
+                component_index,
+            }) => self
+                .masks
+                .stack
+                .masks
+                .get_mut(mask_index)?
+                .components
+                .get_mut(component_index),
+            ObjectTarget::Edit(ObjectSource::Refinement { area_index }) => self
+                .masks
+                .stack
+                .subject_refinement
+                .areas
+                .get_mut(area_index)
+                .map(|area| &mut area.part),
+            ObjectTarget::RemoveDraft { part } => self.inpaint.draft.parts_mut().get_mut(part),
+        }
+    }
+
+    /// Redraws what shows `target` after its mask arrived.
+    fn object_mask_changed(&mut self, target: ObjectTarget) {
+        match target {
+            ObjectTarget::Edit(ObjectSource::Mask { mask_index, .. }) => {
+                self.mark_mask_geometry_dirty(mask_index);
+                self.blink_selected_component();
+            }
+            ObjectTarget::Edit(ObjectSource::Refinement { .. }) => {
+                self.mark_all_mask_layers_dirty();
+            }
+            ObjectTarget::RemoveDraft { .. } => self.note_remove_draft_changed(),
+        }
+    }
+
+    pub(crate) fn request_object_mask(&mut self, target: ObjectTarget) {
         self.ui.error_dialogs.dismiss_kind(ErrorKind::AiMask);
-        let Some(component) = self
-            .masks
-            .stack
-            .masks
-            .get(mask_index)
-            .and_then(|mask| mask.components.get(component_index))
-        else {
+        let Some(component) = self.object_component(target) else {
             return;
         };
         let crate::pipeline::MaskGeometry::Object { strokes, .. } = &component.geometry else {
@@ -53,7 +131,7 @@ impl CalibRawApp {
         }
         if self.foreground_operation_active() {
             if self.foreground_operation_is(OBJECT_JOB) {
-                self.ai.object_pending_target = Some((mask_index, component_index));
+                self.ai.object_pending_target = Some(target);
                 self.cancel_foreground_operation();
             } else {
                 self.ui.notice =
@@ -62,21 +140,20 @@ impl CalibRawApp {
             return;
         }
 
-        self.ai.object_pending_target = Some((mask_index, component_index));
+        self.ai.object_pending_target = Some(target);
         self.request_content_job(calibraw_ai::AiFeature::Object);
     }
 
     pub(in crate::app) fn start_object_worker(
         &mut self,
-        mask_index: usize,
-        component_index: usize,
+        target: ObjectTarget,
         encoder_path: PathBuf,
         decoder_path: PathBuf,
         downloads: AiDownloads,
     ) {
         if self.foreground_operation_active() {
             if self.foreground_operation_is(OBJECT_JOB) {
-                self.ai.object_pending_target = Some((mask_index, component_index));
+                self.ai.object_pending_target = Some(target);
                 self.cancel_foreground_operation();
             }
             return;
@@ -90,13 +167,7 @@ impl CalibRawApp {
             return;
         };
         let (strokes, brush_size, edge_refine) = {
-            let Some(component) = self
-                .masks
-                .stack
-                .masks
-                .get(mask_index)
-                .and_then(|mask| mask.components.get(component_index))
-            else {
+            let Some(component) = self.object_component(target) else {
                 return;
             };
             let crate::pipeline::MaskGeometry::Object {
@@ -126,7 +197,7 @@ impl CalibRawApp {
             .ai
             .object_cache
             .as_ref()
-            .filter(|(target, _)| *target == (mask_index, component_index))
+            .filter(|(cached, _)| *cached == target)
             .map(|(_, cache)| cache.clone());
         let request = ObjectMaskRequest {
             source_width: source.width,
@@ -137,7 +208,22 @@ impl CalibRawApp {
             edge_refine,
             cache,
         };
-        let Some(target) = self.masks.capture_ai_target(mask_index, component_index) else {
+        let job_target = match target {
+            ObjectTarget::Edit(ObjectSource::Mask {
+                mask_index,
+                component_index,
+            }) => self
+                .masks
+                .capture_ai_target(mask_index, component_index)
+                .map(ObjectJobTarget::Mask),
+            _ => self
+                .object_component(target)
+                .map(|component| ObjectJobTarget::Area {
+                    target,
+                    geometry: component.geometry.clone(),
+                }),
+        };
+        let Some(job_target) = job_target else {
             self.report_error(
                 ErrorKind::AiMask,
                 tr("The selected object mask is no longer available.").to_owned(),
@@ -169,7 +255,7 @@ impl CalibRawApp {
             cancelling: false,
             receiver: ForegroundOperationReceiver::Object(receiver),
             context: ForegroundOperationContext::Object {
-                target,
+                target: job_target,
                 inference_started: false,
             },
         });
@@ -224,6 +310,8 @@ impl CalibRawApp {
 
         let mut succeeded = false;
         let mut error_message = None;
+        // An area selection whose strokes changed while the job ran.
+        let mut resegment = None;
         if !cancelled && !stale {
             match (target, result) {
                 (Some(target), Ok(result)) => {
@@ -233,47 +321,26 @@ impl CalibRawApp {
                         mask: pixels,
                         cache,
                     } = result;
-                    let location = self.masks.resolve_ai_target(&target);
-                    let mask = MaskImage::new(width, height, pixels);
-                    match (location, mask) {
-                        (_, None) => {
+                    match MaskImage::new(width, height, pixels) {
+                        None => {
                             error_message = Some(
                                 tr("Object selection returned malformed dimensions or pixel data.")
                                     .to_owned(),
                             );
                         }
-                        (Err(error), Some(_)) => error_message = Some(error),
-                        (Ok((mask_index, component_index)), Some(mask)) => {
-                            let applied = self
-                                .masks
-                                .stack
-                                .masks
-                                .get_mut(mask_index)
-                                .and_then(|local| local.components.get_mut(component_index))
-                                .is_some_and(|component| {
-                                    if let MaskGeometry::Object {
-                                        mask: generated_mask,
-                                        ..
-                                    } = &mut component.geometry
-                                    {
-                                        *generated_mask = Some(mask);
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                });
-                            if applied {
-                                self.ai.object_cache = Some(((mask_index, component_index), cache));
-                                self.mark_mask_geometry_dirty(mask_index);
-                                self.blink_selected_component();
+                        Some(mask) => match self.apply_object_mask(&target, mask) {
+                            Ok(Some(applied)) => {
+                                self.ai.object_cache = Some((applied, cache));
+                                self.object_mask_changed(applied);
                                 succeeded = true;
-                            } else {
-                                error_message = Some(
-                                    tr("The target component changed type before inference completed.")
-                                        .to_owned(),
-                                );
                             }
-                        }
+                            Ok(None) => {
+                                if let ObjectJobTarget::Area { target, .. } = target {
+                                    resegment = self.object_component(target).map(|_| target);
+                                }
+                            }
+                            Err(error) => error_message = Some(error),
+                        },
                     }
                 }
                 (_, Ok(_)) => {}
@@ -293,14 +360,16 @@ impl CalibRawApp {
             }
             self.advance_ai_update(succeeded, cancelled || stale, error_message);
             if cancelled && !stale {
-                if let Some((mask_index, component_index)) = pending_target {
-                    self.request_object_mask(mask_index, component_index);
+                if let Some(target) = pending_target {
+                    self.request_object_mask(target);
                 }
             }
         } else if cancelled || stale {
-            if let Some((mask_index, component_index)) = self.ai.object_pending_target.take() {
-                self.request_object_mask(mask_index, component_index);
+            if let Some(target) = self.ai.object_pending_target.take() {
+                self.request_object_mask(target);
             }
+        } else if let Some(target) = resegment {
+            self.request_object_mask(target);
         } else if !succeeded {
             let message = error_message.unwrap_or_else(|| {
                 if stale {
@@ -312,5 +381,49 @@ impl CalibRawApp {
             self.report_error(ErrorKind::AiMask, message);
         }
         self.egui_ctx.request_repaint();
+    }
+}
+
+impl CalibRawApp {
+    /// Puts `mask` into the object selection the job made it for, and
+    /// returns where that is now; `None` for an area selection whose strokes
+    /// changed since, which needs segmenting again.
+    fn apply_object_mask(
+        &mut self,
+        target: &ObjectJobTarget,
+        mask: MaskImage,
+    ) -> std::result::Result<Option<ObjectTarget>, String> {
+        let target = match target {
+            ObjectJobTarget::Mask(target) => {
+                let (mask_index, component_index) = self.masks.resolve_ai_target(target)?;
+                ObjectTarget::Edit(ObjectSource::Mask {
+                    mask_index,
+                    component_index,
+                })
+            }
+            ObjectJobTarget::Area { target, geometry } => {
+                match self.object_component(*target) {
+                    // The part was taken back: nothing waits for its mask.
+                    None => return Ok(None),
+                    Some(component) if component.geometry != *geometry => return Ok(None),
+                    Some(_) => *target,
+                }
+            }
+        };
+        match self
+            .object_component_mut(target)
+            .map(|component| &mut component.geometry)
+        {
+            Some(MaskGeometry::Object {
+                mask: generated_mask,
+                ..
+            }) => {
+                *generated_mask = Some(mask);
+                Ok(Some(target))
+            }
+            _ => {
+                Err(tr("The target component changed type before inference completed.").to_owned())
+            }
+        }
     }
 }

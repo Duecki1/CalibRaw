@@ -1,6 +1,30 @@
 //! What an edit derives from the rendered image content.
 
-use super::{MaskGeometry, MaskKind, MaskStack};
+use super::{MaskComponent, MaskGeometry, MaskKind, MaskStack};
+
+/// An object selection an edit holds: its prompt strokes and the mask
+/// segmented from them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectSource {
+    /// A mask's Object component.
+    Mask {
+        mask_index: usize,
+        component_index: usize,
+    },
+    /// An Object area of the subject refinement.
+    Refinement { area_index: usize },
+}
+
+/// Whether `component` is an object selection with a positive stroke, which
+/// is all segmentation needs.
+fn prompts_object(component: &MaskComponent) -> bool {
+    match (component.kind, &component.geometry) {
+        (MaskKind::Object, MaskGeometry::Object { strokes, .. }) => strokes
+            .iter()
+            .any(|stroke| stroke.positive && !stroke.points.is_empty()),
+        _ => false,
+    }
+}
 
 /// Image-content results an edit depends on.
 ///
@@ -16,9 +40,10 @@ pub struct ContentDependencies {
     /// Depth-range masks, depth fog, Relight and the other depth effects share
     /// one scene depth estimate.
     pub scene_depth: bool,
-    /// `(mask, component)` of each object mask with a positive stroke; every
-    /// object needs its own segmentation.
-    pub objects: Vec<(usize, usize)>,
+    /// Each object selection with a positive stroke: object masks, and the
+    /// subject refinement's object areas while a subject or background mask
+    /// reads them. Every object needs its own segmentation.
+    pub objects: Vec<ObjectSource>,
     /// People masks share one people detection, and each person one
     /// body-part segmentation.
     pub people: bool,
@@ -62,12 +87,11 @@ impl MaskStack {
                     (MaskKind::DepthRange, MaskGeometry::DepthRange { .. }) => {
                         dependencies.scene_depth = true;
                     }
-                    (MaskKind::Object, MaskGeometry::Object { strokes, .. })
-                        if strokes
-                            .iter()
-                            .any(|stroke| stroke.positive && !stroke.points.is_empty()) =>
-                    {
-                        dependencies.objects.push((mask_index, component_index));
+                    (MaskKind::Object, _) if prompts_object(component) => {
+                        dependencies.objects.push(ObjectSource::Mask {
+                            mask_index,
+                            component_index,
+                        });
                     }
                     (MaskKind::Person, MaskGeometry::Person { .. }) => dependencies.people = true,
                     (MaskKind::LuminanceRange, MaskGeometry::LuminanceRange { .. })
@@ -77,6 +101,16 @@ impl MaskStack {
                     _ => {}
                 }
             }
+        }
+        if dependencies.subject {
+            dependencies.objects.extend(
+                self.subject_refinement
+                    .areas
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, area)| prompts_object(&area.part))
+                    .map(|(area_index, _)| ObjectSource::Refinement { area_index }),
+            );
         }
         dependencies
     }

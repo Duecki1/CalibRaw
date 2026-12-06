@@ -50,7 +50,7 @@ pub(crate) struct MaskTouchGestureBackup {
     pub(super) component_index: usize,
     pub(super) geometry: MaskGeometry,
     pub(super) subject_refinement: Option<SubjectRefinement>,
-    pub(super) object_cache: Option<((usize, usize), ObjectInferenceCache)>,
+    pub(super) object_cache: Option<(ObjectTarget, ObjectInferenceCache)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -245,6 +245,12 @@ pub(crate) struct MaskState {
     pub(crate) active_tool: Option<MaskKind>,
     pub(crate) brush_mode: BrushMode,
     pub(crate) subject_refinement_active: bool,
+    /// The tool Refine picks its areas with.
+    pub(crate) refine_tool: AreaTool,
+    pub(crate) refine_pointer: AreaPointer,
+    /// The refinement area whose handles the pointer can hold, as chosen in
+    /// the Refine card or made last.
+    pub(crate) selected_refine_area: Option<usize>,
     pub(crate) drag: Option<MaskDragState>,
     pub(crate) last_brush_point: Option<[f32; 2]>,
     pub(crate) touch_gesture_backup: Option<MaskTouchGestureBackup>,

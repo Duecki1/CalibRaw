@@ -1,15 +1,17 @@
-use super::{color_profile::display_linear_rec2020_to_srgb, ExposureParams, LoadedRaw};
+use super::{color_profile::display_linear_rec2020_to_srgb, ExposureParams, LoadedRaw, MaskKind};
 use crate::color_math::{linear_srgb_to_rec2020, srgb_decode};
 use crate::matrix;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::{Arc, OnceLock};
 
 mod ai_edit;
+mod area;
 mod brush;
 mod composite;
 mod passes;
 mod scene_color;
 pub use ai_edit::is_ai_edited;
+pub use area::*;
 pub use brush::*;
 pub use composite::*;
 pub use passes::*;
@@ -190,24 +192,95 @@ impl RemovePatch {
     }
 }
 
+/// What a Remove, Clone or Heal stroke covered.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RemoveArea {
+    /// A brush stroke. Clone and Heal strokes are always brushed.
+    Brush(RemoveBrushStroke),
+    /// A Remove selection made with the area tools; its patches' alpha holds
+    /// what was filled. `kind` is the tool of the selection's first part,
+    /// which names the stroke.
+    Selection { kind: MaskKind },
+}
+
+impl Default for RemoveArea {
+    fn default() -> Self {
+        Self::Brush(RemoveBrushStroke::default())
+    }
+}
+
+impl RemoveArea {
+    pub fn brush(&self) -> Option<&RemoveBrushStroke> {
+        match self {
+            Self::Brush(brush) => Some(brush),
+            Self::Selection { .. } => None,
+        }
+    }
+}
+
+/// Saved as a `brush` and, for a selection, its `area` kind beside an empty
+/// brush, so a brush stroke saves as it did before selections.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "StoredRemoveStroke", into = "StoredRemoveStroke")]
 pub struct RemoveStroke {
-    pub brush: RemoveBrushStroke,
-    #[serde(default)]
+    pub area: RemoveArea,
     pub patches: Vec<RemovePatch>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retouch: Option<RetouchStroke>,
-    #[serde(default = "default_remove_stroke_opacity")]
     pub opacity: f32,
 }
 
 impl Default for RemoveStroke {
     fn default() -> Self {
         Self {
-            brush: RemoveBrushStroke::default(),
+            area: RemoveArea::default(),
             patches: Vec::new(),
             retouch: None,
             opacity: 1.0,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredRemoveStroke {
+    brush: RemoveBrushStroke,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    area: Option<MaskKind>,
+    #[serde(default)]
+    patches: Vec<RemovePatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retouch: Option<RetouchStroke>,
+    #[serde(default = "default_remove_stroke_opacity")]
+    opacity: f32,
+}
+
+impl From<StoredRemoveStroke> for RemoveStroke {
+    fn from(stored: StoredRemoveStroke) -> Self {
+        Self {
+            area: match stored.area {
+                Some(kind) => RemoveArea::Selection { kind },
+                None => RemoveArea::Brush(stored.brush),
+            },
+            patches: stored.patches,
+            retouch: stored.retouch,
+            opacity: stored.opacity,
+        }
+    }
+}
+
+// Serializing takes the stroke by value; its patches are shared `Arc`s, so the
+// copy `serde(into)` makes holds no pixels of its own.
+impl From<RemoveStroke> for StoredRemoveStroke {
+    fn from(stroke: RemoveStroke) -> Self {
+        let (brush, area) = match stroke.area {
+            RemoveArea::Brush(brush) => (brush, None),
+            RemoveArea::Selection { kind } => (RemoveBrushStroke::default(), Some(kind)),
+        };
+        Self {
+            brush,
+            area,
+            patches: stroke.patches,
+            retouch: stroke.retouch,
+            opacity: stroke.opacity,
         }
     }
 }
@@ -368,11 +441,6 @@ impl RemoveMask {
     /// Largest distance in native pixels from a masked pixel to the nearest
     /// unmasked one: half the stroke's thickness at its widest.
     fn max_half_width(&self) -> f32 {
-        // Chamfer 3-4 distance: distances are kept in thirds of a pixel, an orthogonal step
-        // costing 3 and a diagonal one 4 (about 3 * sqrt(2)), and divided by `ORTHOGONAL`
-        // at the end.
-        const ORTHOGONAL: u32 = 3;
-        const DIAGONAL: u32 = 4;
         // Pad by one pixel so the bounds' border counts as unmasked.
         let width = self.bounds.width as usize + 2;
         let height = self.bounds.height as usize + 2;
@@ -380,37 +448,13 @@ impl RemoveMask {
         for y in 0..self.bounds.height as usize {
             for x in 0..self.bounds.width as usize {
                 if self.pixels[y * self.bounds.width as usize + x] != 0 {
-                    distance[(y + 1) * width + x + 1] = u32::MAX / 2;
+                    distance[(y + 1) * width + x + 1] = CHAMFER_FAR;
                 }
             }
         }
-        let neighbors = [
-            (-1isize, 0isize, ORTHOGONAL),
-            (0, -1, ORTHOGONAL),
-            (-1, -1, DIAGONAL),
-            (1, -1, DIAGONAL),
-        ];
-        for y in 1..height - 1 {
-            for x in 1..width - 1 {
-                let index = y * width + x;
-                for (dx, dy, step) in neighbors {
-                    let neighbor = (index as isize + dy * width as isize + dx) as usize;
-                    distance[index] = distance[index].min(distance[neighbor] + step);
-                }
-            }
-        }
-        let mut maximum = 0;
-        for y in (1..height - 1).rev() {
-            for x in (1..width - 1).rev() {
-                let index = y * width + x;
-                for (dx, dy, step) in neighbors {
-                    let neighbor = (index as isize - dy * width as isize - dx) as usize;
-                    distance[index] = distance[index].min(distance[neighbor] + step);
-                }
-                maximum = maximum.max(distance[index]);
-            }
-        }
-        maximum as f32 / ORTHOGONAL as f32
+        chamfer_distances(&mut distance, width, height);
+        let maximum = distance.iter().copied().max().unwrap_or(0);
+        maximum as f32 / CHAMFER_ORTHOGONAL as f32
     }
 
     /// The mask split into square tiles of `edge`, dropping empty ones.
@@ -475,6 +519,45 @@ impl RemoveMask {
         let local_x = (x - self.bounds.x) as usize;
         let local_y = (y - self.bounds.y) as usize;
         self.pixels[local_y * self.bounds.width as usize + local_x] != 0
+    }
+}
+
+/// Chamfer 3-4 distances are kept in thirds of a pixel: an orthogonal step
+/// costs 3 and a diagonal one 4 (about 3 * sqrt(2)).
+const CHAMFER_ORTHOGONAL: u32 = 3;
+const CHAMFER_DIAGONAL: u32 = 4;
+/// The distance a pixel starts at before [`chamfer_distances`] finds a
+/// nearer zero; far enough that adding steps cannot overflow.
+const CHAMFER_FAR: u32 = u32::MAX / 2;
+
+/// Replaces each value of the `width` by `height` grid by its chamfer 3-4
+/// distance to the nearest zero, in thirds of a pixel. Values start at 0 or
+/// [`CHAMFER_FAR`]; the outermost rows and columns keep their start, so
+/// callers pad the grid by a pixel.
+fn chamfer_distances(distance: &mut [u32], width: usize, height: usize) {
+    let neighbors = [
+        (-1isize, 0isize, CHAMFER_ORTHOGONAL),
+        (0, -1, CHAMFER_ORTHOGONAL),
+        (-1, -1, CHAMFER_DIAGONAL),
+        (1, -1, CHAMFER_DIAGONAL),
+    ];
+    for y in 1..height.saturating_sub(1) {
+        for x in 1..width - 1 {
+            let index = y * width + x;
+            for (dx, dy, step) in neighbors {
+                let neighbor = (index as isize + dy * width as isize + dx) as usize;
+                distance[index] = distance[index].min(distance[neighbor] + step);
+            }
+        }
+    }
+    for y in (1..height.saturating_sub(1)).rev() {
+        for x in (1..width - 1).rev() {
+            let index = y * width + x;
+            for (dx, dy, step) in neighbors {
+                let neighbor = (index as isize - dy * width as isize - dx) as usize;
+                distance[index] = distance[index].min(distance[neighbor] + step);
+            }
+        }
     }
 }
 

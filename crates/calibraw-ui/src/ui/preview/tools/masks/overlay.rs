@@ -121,125 +121,12 @@ impl Preview {
             if !component.enabled {
                 return;
             }
-            let color = accent;
-            match &component.geometry {
-                MaskGeometry::Brush { .. } => {}
-                MaskGeometry::Radial {
-                    center,
-                    radius,
-                    rotation,
-                    feather,
-                    initialized: true,
-                } => {
-                    let outer =
-                        corrected_projection.radial_outline(*center, *radius, *rotation, 72);
-                    painter.add(egui::Shape::line(outer, Stroke::new(2.0, color)));
-                    let inner_scale = 1.0 - feather.clamp(0.0, 1.0) * 0.98;
-                    let inner = corrected_projection.radial_outline(
-                        *center,
-                        [radius[0] * inner_scale, radius[1] * inner_scale],
-                        *rotation,
-                        72,
-                    );
-                    painter.add(egui::Shape::line(
-                        inner,
-                        Stroke::new(1.0, color.gamma_multiply(0.65)),
-                    ));
-                    let center_screen = corrected_projection.to_screen(*center);
-                    let axis_handles =
-                        corrected_projection.radial_handles(*center, *radius, *rotation);
-                    let rotation_handle =
-                        corrected_projection.radial_rotation_handle(*center, *radius, *rotation);
-                    handles::paint_stem(&painter, axis_handles[0], rotation_handle, color);
-                    handles::paint_point(&painter, center_screen, handles::POINT_RADIUS, color);
-                    for handle in axis_handles {
-                        handles::paint_point(
-                            &painter,
-                            handle,
-                            handles::SECONDARY_POINT_RADIUS,
-                            color,
-                        );
-                    }
-                    handles::paint_ring(
-                        &painter,
-                        rotation_handle,
-                        handles::ROTATION_RADIUS,
-                        Stroke::new(2.0, color),
-                    );
-                }
-                MaskGeometry::Linear {
-                    start,
-                    end,
-                    feather,
-                    initialized: true,
-                } => {
-                    let axis = corrected_projection.linear_axis(*start, *end, 48);
-                    painter.add(Shape::line(
-                        axis,
-                        Stroke::new(1.0, color.gamma_multiply(0.65)),
-                    ));
-                    let a = corrected_projection.to_screen(*start);
-                    let b = corrected_projection.to_screen(*end);
-                    let (middle, rotation_handle) =
-                        corrected_projection.linear_rotation_handle(*start, *end);
-
-                    let width_factor = feather.clamp(0.02, 1.0);
-                    let center_line = corrected_projection.linear_isoline(*start, *end, 0.5, 64);
-                    painter.add(Shape::line(center_line, Stroke::new(2.0, color)));
-                    for t in [0.5 - 0.5 * width_factor, 0.5 + 0.5 * width_factor] {
-                        let boundary = corrected_projection.linear_isoline(*start, *end, t, 64);
-                        painter.add(Shape::line(
-                            boundary,
-                            Stroke::new(1.0, color.gamma_multiply(0.65)),
-                        ));
-                    }
-                    // Handles go over the guide lines they sit on.
-                    handles::paint_stem(&painter, middle, rotation_handle, color);
-                    handles::paint_point(&painter, a, handles::POINT_RADIUS, color);
-                    handles::paint_point(&painter, b, handles::POINT_RADIUS, color);
-                    handles::paint_ring(
-                        &painter,
-                        rotation_handle,
-                        handles::ROTATION_RADIUS,
-                        Stroke::new(2.0, color),
-                    );
-                }
-                MaskGeometry::Path { points, .. } => {
-                    if points.len() >= 3 {
-                        let outline = crate::pipeline::path_outline_points(points, 16)
-                            .into_iter()
-                            .map(|uv| projection.to_screen(uv))
-                            .collect::<Vec<_>>();
-                        painter.add(Shape::line(outline, Stroke::new(2.0, color)));
-                    } else if points.len() >= 2 {
-                        let outline = points
-                            .iter()
-                            .map(|point| projection.to_screen(point.position))
-                            .collect::<Vec<_>>();
-                        painter.add(Shape::line(outline, Stroke::new(2.0, color)));
-                    }
-                    for point in points {
-                        let anchor = projection.to_screen(point.position);
-                        for handle in [point.incoming(), point.outgoing()] {
-                            let dx = handle[0] - point.position[0];
-                            let dy = handle[1] - point.position[1];
-                            if dx * dx + dy * dy <= 1e-10 {
-                                continue;
-                            }
-                            let handle_screen = projection.to_screen(handle);
-                            handles::paint_stem(&painter, anchor, handle_screen, color);
-                            handles::paint_ring(
-                                &painter,
-                                handle_screen,
-                                handles::SECONDARY_POINT_RADIUS + 0.5,
-                                Stroke::new(1.5, color),
-                            );
-                        }
-                        handles::paint_point(&painter, anchor, handles::POINT_RADIUS, color);
-                    }
-                }
-                _ => {}
-            }
+            // Radial and linear shapes are placed in the corrected image.
+            let shape_projection = match component.geometry {
+                MaskGeometry::Radial { .. } | MaskGeometry::Linear { .. } => corrected_projection,
+                _ => projection,
+            };
+            paint_shape_guides(&painter, shape_projection, &component.geometry, accent);
         }
         if let Some(component_index) = selected_component.filter(|&index| {
             app.masks
@@ -261,15 +148,16 @@ impl Preview {
                     matches!(component.kind, MaskKind::Subject | MaskKind::Background)
                         && component.enabled
                 });
-        if refining_subject
-            || app
-                .masks
-                .stack
-                .selected_component()
-                .is_some_and(|component| {
-                    matches!(component.kind, MaskKind::Brush | MaskKind::Object)
-                        && component.enabled
-                })
+        if refining_subject {
+            // Refine's area tool draws its own ring, guides and lasso.
+            Self::paint_area_tool(ui, app, crate::app::AreaOwner::Refine, layout);
+        } else if app
+            .masks
+            .stack
+            .selected_component()
+            .is_some_and(|component| {
+                matches!(component.kind, MaskKind::Brush | MaskKind::Object) && component.enabled
+            })
         {
             // While Size or Feather is dragged the ring shows at the photo's
             // centre, wherever the pointer is.
@@ -286,28 +174,7 @@ impl Preview {
                     BrushMode::Paint => Color32::WHITE,
                     BrushMode::Erase => subtract,
                 };
-                if refining_subject {
-                    let source_uv = projection.to_source(pointer);
-                    if let Some(uv) = editable_source_uv(source_uv) {
-                        let brush_size = zoom_scaled_brush_size(
-                            app.masks.stack.subject_refinement.size,
-                            app.preview.zoom,
-                            app.preferences.image_relative_brush_size,
-                        );
-                        let outline = projection.brush_outline(uv, brush_size, 64);
-                        let cursor_painter = ui.painter_at(visible_rect.intersect(image_rect));
-                        cursor_painter.add(Shape::line(outline, Stroke::new(1.5, cursor_color)));
-                        let inner_size = brush_size
-                            * (1.0 - app.masks.stack.subject_refinement.feather.clamp(0.0, 1.0));
-                        if inner_size > brush_size * 0.04 {
-                            let inner = projection.brush_outline(uv, inner_size, 64);
-                            cursor_painter.add(Shape::line(
-                                inner,
-                                Stroke::new(1.0, cursor_color.gamma_multiply(0.65)),
-                            ));
-                        }
-                    }
-                } else if let Some(component) = app.masks.stack.selected_component() {
+                if let Some(component) = app.masks.stack.selected_component() {
                     match &component.geometry {
                         MaskGeometry::Brush { size, feather, .. } => {
                             let source_uv = projection.to_source(pointer);
@@ -540,9 +407,15 @@ impl Preview {
         };
         let text = match kind {
             MaskKind::Subject | MaskKind::Background if app.masks.subject_refinement_active => {
-                match app.masks.brush_mode {
-                    BrushMode::Paint => tr("Refine: paint subject"),
-                    BrushMode::Erase => tr("Refine: subtract subject / paint background"),
+                match (app.masks.refine_tool, app.masks.brush_mode) {
+                    (crate::app::AreaTool::Brush, BrushMode::Paint) => tr("Refine: paint subject"),
+                    (crate::app::AreaTool::Brush, BrushMode::Erase) => {
+                        tr("Refine: subtract subject / paint background")
+                    }
+                    (tool, _) => match Self::area_tool_hint(tool) {
+                        Some(hint) => hint,
+                        None => return,
+                    },
                 }
             }
             MaskKind::Brush => return,

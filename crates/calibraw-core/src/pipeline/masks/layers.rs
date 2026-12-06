@@ -14,117 +14,13 @@ impl MaskStack {
     ) -> Self {
         // Scene depth stays in full-image coordinates for GPU full-image UV sampling.
         let mut cropped = self.clone();
-        let full_width = full_width.max(1);
-        let full_height = full_height.max(1);
-        let width = width.max(1);
-        let height = height.max(1);
-        let u0 = x as f32 / full_width as f32;
-        let v0 = y as f32 / full_height as f32;
-        let du = width as f32 / full_width as f32;
-        let dv = height as f32 / full_height as f32;
-        let image_scale = full_width.min(full_height) as f32 / width.min(height) as f32;
-
-        let remap_point = |point: &mut [f32; 2]| {
-            point[0] = (point[0] - u0) / du.max(f32::EPSILON);
-            point[1] = (point[1] - v0) / dv.max(f32::EPSILON);
-        };
-
+        let crop = RegionCrop::new([x, y, width, height], [full_width, full_height]);
         for mask in &mut cropped.masks {
             for component in &mut mask.components {
-                match &mut component.geometry {
-                    MaskGeometry::Fullscreen => {}
-                    MaskGeometry::Brush { size, dabs, .. } => {
-                        *size *= image_scale;
-                        for dab in dabs {
-                            remap_point(&mut dab.center);
-                            dab.size *= image_scale;
-                        }
-                    }
-                    MaskGeometry::Radial { center, radius, .. } => {
-                        remap_point(center);
-                        radius[0] /= du.max(f32::EPSILON);
-                        radius[1] /= dv.max(f32::EPSILON);
-                    }
-                    MaskGeometry::Linear { start, end, .. } => {
-                        remap_point(start);
-                        remap_point(end);
-                    }
-                    MaskGeometry::Path {
-                        points,
-                        grow,
-                        feather,
-                    } => {
-                        for point in points {
-                            remap_point(&mut point.position);
-                            point.handle_in[0] /= du.max(f32::EPSILON);
-                            point.handle_in[1] /= dv.max(f32::EPSILON);
-                            point.handle_out[0] /= du.max(f32::EPSILON);
-                            point.handle_out[1] /= dv.max(f32::EPSILON);
-                        }
-                        *grow *= image_scale;
-                        *feather *= image_scale.powf(1.0 / 1.30);
-                    }
-                    MaskGeometry::Ai {
-                        mask,
-                        grow,
-                        feather,
-                    }
-                    | MaskGeometry::Person {
-                        mask,
-                        grow,
-                        feather,
-                        ..
-                    } => {
-                        *mask = mask
-                            .as_ref()
-                            .map(|source| crop_mask_image(source, u0, v0, du, dv));
-                        *grow *= image_scale;
-                        *feather *= image_scale.powf(1.0 / 1.30);
-                    }
-                    MaskGeometry::Object {
-                        mask,
-                        grow,
-                        feather,
-                        brush_size,
-                        strokes,
-                        ..
-                    } => {
-                        *mask = mask
-                            .as_ref()
-                            .map(|source| crop_mask_image(source, u0, v0, du, dv));
-                        *grow *= image_scale;
-                        *feather *= image_scale.powf(1.0 / 1.30);
-                        *brush_size *= image_scale;
-                        for stroke in strokes {
-                            if stroke.brush_size > 0.0 {
-                                stroke.brush_size *= image_scale;
-                            }
-                            for point in &mut stroke.points {
-                                remap_point(point);
-                            }
-                        }
-                    }
-                    MaskGeometry::LuminanceRange { source, grow, .. }
-                    | MaskGeometry::ColorRange { source, grow, .. } => {
-                        *source = source
-                            .as_ref()
-                            .map(|source| crop_rgb_image(source, u0, v0, du, dv));
-                        *grow *= image_scale;
-                    }
-                    MaskGeometry::Placeholder => {}
-                    MaskGeometry::DepthRange { depth, .. } => {
-                        *depth = depth
-                            .as_ref()
-                            .map(|image| crop_mask_image(image, u0, v0, du, dv));
-                    }
-                }
+                component.geometry.crop(crop);
             }
         }
-        cropped.subject_refinement.size *= image_scale;
-        for dab in &mut cropped.subject_refinement.dabs {
-            remap_point(&mut dab.center);
-            dab.size *= image_scale;
-        }
+        cropped.subject_refinement.crop(crop);
         cropped
     }
 
@@ -203,18 +99,8 @@ impl MaskStack {
             return vec![0.0; len];
         }
 
-        let mut combined: Option<Vec<f32>> = None;
-        for component in &mask.components {
-            if !component.enabled || !component.geometry.is_initialized() {
-                continue;
-            }
-            // A mask begins empty. A leading subtraction or intersection cannot
-            // affect it, so avoid rasterizing an otherwise discarded component.
-            if combined.is_none() && component.combine != MaskCombineMode::Add {
-                combined = Some(vec![0.0; len]);
-                continue;
-            }
-            let mut coverage = rasterize_component(
+        let combined = combine_components(&mask.components, len, |component| {
+            rasterize_component(
                 component,
                 atlas_width,
                 atlas_height,
@@ -222,47 +108,8 @@ impl MaskStack {
                 image_height,
                 &self.subject_refinement,
                 corrected_uv,
-            );
-            if component.invert {
-                coverage
-                    .par_iter_mut()
-                    .for_each(|value| *value = 1.0 - *value);
-            }
-            let opacity = component.opacity.clamp(0.0, 1.0);
-
-            let Some(existing) = combined.as_mut() else {
-                combined = Some(if component.combine == MaskCombineMode::Add {
-                    // Moving an empty mask toward the coverage scales it.
-                    if opacity < 1.0 {
-                        coverage.par_iter_mut().for_each(|value| *value *= opacity);
-                    }
-                    coverage
-                } else {
-                    raster_buffers::recycle(coverage);
-                    vec![0.0; len]
-                });
-                continue;
-            };
-            let combine: fn(f32, f32) -> f32 = match component.combine {
-                MaskCombineMode::Add => |dst, src| dst.max(src),
-                MaskCombineMode::Subtract => |dst, src| dst * (1.0 - src),
-                MaskCombineMode::Intersect => |dst, src| dst * src,
-            };
-            // Full opacity takes the combined value itself rather than a
-            // blend, so masks without component opacity stay bit-identical.
-            existing
-                .par_iter_mut()
-                .zip(coverage.par_iter())
-                .for_each(|(dst, &src)| {
-                    let combined = combine(*dst, src);
-                    *dst = if opacity < 1.0 {
-                        *dst + (combined - *dst) * opacity
-                    } else {
-                        combined
-                    };
-                });
-            raster_buffers::recycle(coverage);
-        }
+            )
+        });
 
         let Some(mut combined) = combined else {
             return vec![0.0; len];

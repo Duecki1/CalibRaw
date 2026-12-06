@@ -282,3 +282,141 @@ impl MaskGeometry {
         }
     }
 }
+
+/// A native region of the full image, as mask geometry is remapped to it:
+/// normalized coordinates move to the region's, and sizes measured against
+/// the image's shorter edge grow by `image_scale`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RegionCrop {
+    u0: f32,
+    v0: f32,
+    du: f32,
+    dv: f32,
+    image_scale: f32,
+}
+
+impl RegionCrop {
+    /// The native region `[x, y, width, height]` of an image of `full` pixels.
+    pub(super) fn new(region: [u32; 4], full: [u32; 2]) -> Self {
+        let [x, y, width, height] = region;
+        let full_width = full[0].max(1);
+        let full_height = full[1].max(1);
+        let width = width.max(1);
+        let height = height.max(1);
+        Self {
+            u0: x as f32 / full_width as f32,
+            v0: y as f32 / full_height as f32,
+            du: width as f32 / full_width as f32,
+            dv: height as f32 / full_height as f32,
+            image_scale: full_width.min(full_height) as f32 / width.min(height) as f32,
+        }
+    }
+
+    pub(super) fn point(self, point: &mut [f32; 2]) {
+        point[0] = (point[0] - self.u0) / self.du.max(f32::EPSILON);
+        point[1] = (point[1] - self.v0) / self.dv.max(f32::EPSILON);
+    }
+
+    pub(super) fn image_scale(self) -> f32 {
+        self.image_scale
+    }
+}
+
+impl MaskGeometry {
+    /// Remaps the geometry to `crop`. Scene depth stays in full-image
+    /// coordinates; a Depth Range's selection map is cropped with the rest.
+    pub(super) fn crop(&mut self, crop: RegionCrop) {
+        let RegionCrop {
+            u0,
+            v0,
+            du,
+            dv,
+            image_scale,
+        } = crop;
+        match self {
+            Self::Fullscreen | Self::Placeholder => {}
+            Self::Brush { size, dabs, .. } => {
+                *size *= image_scale;
+                for dab in dabs {
+                    crop.point(&mut dab.center);
+                    dab.size *= image_scale;
+                }
+            }
+            Self::Radial { center, radius, .. } => {
+                crop.point(center);
+                radius[0] /= du.max(f32::EPSILON);
+                radius[1] /= dv.max(f32::EPSILON);
+            }
+            Self::Linear { start, end, .. } => {
+                crop.point(start);
+                crop.point(end);
+            }
+            Self::Path {
+                points,
+                grow,
+                feather,
+            } => {
+                for point in points {
+                    crop.point(&mut point.position);
+                    point.handle_in[0] /= du.max(f32::EPSILON);
+                    point.handle_in[1] /= dv.max(f32::EPSILON);
+                    point.handle_out[0] /= du.max(f32::EPSILON);
+                    point.handle_out[1] /= dv.max(f32::EPSILON);
+                }
+                *grow *= image_scale;
+                *feather *= image_scale.powf(1.0 / 1.30);
+            }
+            Self::Ai {
+                mask,
+                grow,
+                feather,
+            }
+            | Self::Person {
+                mask,
+                grow,
+                feather,
+                ..
+            } => {
+                *mask = mask
+                    .as_ref()
+                    .map(|source| crop_mask_image(source, u0, v0, du, dv));
+                *grow *= image_scale;
+                *feather *= image_scale.powf(1.0 / 1.30);
+            }
+            Self::Object {
+                mask,
+                grow,
+                feather,
+                brush_size,
+                strokes,
+                ..
+            } => {
+                *mask = mask
+                    .as_ref()
+                    .map(|source| crop_mask_image(source, u0, v0, du, dv));
+                *grow *= image_scale;
+                *feather *= image_scale.powf(1.0 / 1.30);
+                *brush_size *= image_scale;
+                for stroke in strokes {
+                    if stroke.brush_size > 0.0 {
+                        stroke.brush_size *= image_scale;
+                    }
+                    for point in &mut stroke.points {
+                        crop.point(point);
+                    }
+                }
+            }
+            Self::LuminanceRange { source, grow, .. } | Self::ColorRange { source, grow, .. } => {
+                *source = source
+                    .as_ref()
+                    .map(|source| crop_rgb_image(source, u0, v0, du, dv));
+                *grow *= image_scale;
+            }
+            Self::DepthRange { depth, .. } => {
+                *depth = depth
+                    .as_ref()
+                    .map(|image| crop_mask_image(image, u0, v0, du, dv));
+            }
+        }
+    }
+}

@@ -209,11 +209,38 @@ pub(crate) fn ai_update_card(ctx: &egui::Context) -> Option<Rect> {
     ctx.data(|data| data.get_temp(ai_update_card_id()))
 }
 
+fn tool_pill_id() -> egui::Id {
+    egui::Id::new("develop-tool-pill-rect")
+}
+
+/// Remembers where a tool's actions show over the photo (Remove's Undo,
+/// Cancel and Remove), or that none do; call it each frame the preview is
+/// laid out.
+pub(crate) fn remember_tool_pill(ctx: &egui::Context, rect: Option<Rect>) {
+    ctx.data_mut(|data| {
+        if let Some(rect) = rect {
+            data.insert_temp(tool_pill_id(), rect);
+        } else {
+            data.remove::<Rect>(tool_pill_id());
+        }
+    });
+}
+
+/// The tool's actions over the photo, as last placed.
+pub(crate) fn tool_pill(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data(|data| data.get_temp(tool_pill_id()))
+}
+
 pub(super) fn photo_control_contains(ctx: &egui::Context, point: Pos2) -> bool {
-    [photo_control(ctx), mask_list_rect(ctx), ai_update_card(ctx)]
-        .into_iter()
-        .flatten()
-        .any(|rect| rect.contains(point))
+    [
+        photo_control(ctx),
+        mask_list_rect(ctx),
+        ai_update_card(ctx),
+        tool_pill(ctx),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|rect| rect.contains(point))
 }
 
 /// Where the image sits on screen this frame, shared by the preview tools.

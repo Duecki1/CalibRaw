@@ -187,9 +187,26 @@ pub(super) fn extract_mask_assets(edits: &mut EditState) -> Result<MaskAssets, S
         }
     }
 
+    let mut refine_references = Vec::new();
+    for (area_index, area) in edits
+        .subject_refinement
+        .iter_mut()
+        .flat_map(|refinement| refinement.areas.iter_mut())
+        .enumerate()
+    {
+        let Some(image) = generated_mask_mut(&mut area.part.geometry).and_then(Option::take) else {
+            continue;
+        };
+        refine_references.push(SidecarRefineAssetRef {
+            area_index,
+            asset_index: add_image(image)?,
+        });
+    }
+
     Ok(MaskAssets {
         assets,
         references,
+        refine_references,
         scene_depth,
     })
 }
@@ -275,16 +292,26 @@ pub(super) fn restore_mask_assets(
     edits: &mut EditState,
     assets: &[SidecarMaskAsset],
     references: &[SidecarMaskAssetRef],
+    refine_references: &[SidecarRefineAssetRef],
     scene_depth: Option<&SidecarSceneDepth>,
 ) -> Result<Option<SceneDepth>, SidecarError> {
-    if assets.len() > MAX_MASK_ASSETS || references.len() > MAX_MASK_ASSET_REFS {
+    if assets.len() > MAX_MASK_ASSETS
+        || references.len().saturating_add(refine_references.len()) > MAX_MASK_ASSET_REFS
+    {
         return invalid("sidecar contains too many generated mask assets");
     }
+    let refine_areas = || {
+        edits
+            .subject_refinement
+            .iter()
+            .flat_map(|refinement| &refinement.areas)
+    };
     if edits
         .masks
         .masks
         .iter()
         .flat_map(|mask| &mask.components)
+        .chain(refine_areas().map(|area| &area.part))
         .any(|component| generated_mask(&component.geometry).is_some_and(Option::is_some))
     {
         return invalid("sidecar schema contains an inline generated mask");
@@ -348,6 +375,25 @@ pub(super) fn restore_mask_assets(
         }
         *asset_referenced = true;
     }
+    let mut refined_areas = HashSet::new();
+    for reference in refine_references {
+        if Some(reference.asset_index) == disparity_asset {
+            return invalid("refinement mask reference targets the scene disparity");
+        }
+        let Some(asset_referenced) = referenced_assets.get_mut(reference.asset_index) else {
+            return invalid("refinement mask reference uses an invalid asset index");
+        };
+        let Some(area) = refine_areas().nth(reference.area_index) else {
+            return invalid("refinement mask reference uses an invalid area index");
+        };
+        if generated_mask(&area.part.geometry).is_none() {
+            return invalid("refinement mask reference targets an incompatible area");
+        }
+        if !refined_areas.insert(reference.area_index) {
+            return invalid("sidecar contains duplicate references for a refinement mask");
+        }
+        *asset_referenced = true;
+    }
     if referenced_assets.iter().any(|referenced| !referenced) {
         return invalid("sidecar contains an unreferenced generated mask asset");
     }
@@ -395,6 +441,18 @@ pub(super) fn restore_mask_assets(
         let slot = generated_mask_mut(&mut component.geometry)
             .ok_or_else(|| SidecarError::Invalid("generated mask target disappeared".to_owned()))?;
         *slot = Some(image(reference.asset_index)?);
+    }
+    if let Some(refinement) = edits.subject_refinement.as_mut() {
+        for reference in refine_references {
+            let slot = refinement
+                .areas
+                .get_mut(reference.area_index)
+                .and_then(|area| generated_mask_mut(&mut area.part.geometry))
+                .ok_or_else(|| {
+                    SidecarError::Invalid("refinement mask target disappeared".to_owned())
+                })?;
+            *slot = Some(image(reference.asset_index)?);
+        }
     }
     Ok(scene_depth)
 }

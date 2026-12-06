@@ -1,9 +1,13 @@
 use super::quick_controls::{QuickControl, QuickValue};
 use super::*;
-use crate::app::{MaskPropertiesControls, MaskPropertyAction, PeopleChoices, PersonThumbnail};
+use crate::app::{
+    AreaTool, MaskPropertiesControls, MaskPropertyAction, PeopleChoices, PersonThumbnail,
+    RefineAreaRow,
+};
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::PersonPart;
 use crate::ui::components::adjustment_slider::fraction_percent_slider;
+use crate::ui::components::area_tool_picker::area_tool_picker;
 use crate::ui::components::luminance_range_slider::{luminance_range_slider, LuminanceRange};
 use std::collections::BTreeSet;
 
@@ -505,6 +509,7 @@ impl Sidebar {
         component_index: usize,
         controls: &MaskPropertiesControls,
         people: &PeopleChoices,
+        refine_areas: &[RefineAreaRow],
         on_photo: &[QuickControl],
     ) -> Vec<MaskPropertyAction> {
         let mut edits = PropertyEdits {
@@ -553,7 +558,7 @@ impl Sidebar {
                     feather,
                 } => {
                     if !is_sky {
-                        Self::subject_refinement_controls(ui, &mut edits);
+                        Self::subject_refinement_controls(ui, &mut edits, refine_areas);
                     }
                     if generated_mask.is_none() && edits.controls.generation_idle {
                         Self::generate_mask_row(ui, is_sky, &mut edits);
@@ -1030,9 +1035,14 @@ impl Sidebar {
         }
     }
 
-    /// The Refine toggle and, while active, the brush settings for editing the
-    /// boundary shared by Subject and Background masks.
-    fn subject_refinement_controls(ui: &mut Ui, edits: &mut PropertyEdits) {
+    /// The Refine toggle and, while active, the tools and settings for
+    /// editing the boundary shared by Subject and Background masks, and the
+    /// areas picked so far.
+    fn subject_refinement_controls(
+        ui: &mut Ui,
+        edits: &mut PropertyEdits,
+        areas: &[RefineAreaRow],
+    ) {
         let active = edits.controls.refinement_active;
         let toggle_label = if active { tr("Done") } else { tr("Refine") };
         if moduwu_design::toggle_button(ui, toggle_label, active)
@@ -1051,24 +1061,37 @@ impl Sidebar {
         let state =
             super::super::adjustment_cards::CardState::untracked(edits.controls.refinement_enabled);
         let action = Self::adjustment_card(ui, "Subject refinement", true, false, state, |ui| {
+            let tool = edits.controls.refine_tool;
+            if let Some(picked) = area_tool_picker(ui, &AreaTool::REFINE, tool) {
+                edits.controls.refine_tool = picked;
+                edits.push(MaskPropertyAction::SetRefineTool(picked));
+            }
+            ui.add_space(moduwu_design::SPACE_SM);
             if edits.in_panel(QuickControl::RefinementMode) {
                 Self::brush_mode_selector(ui, edits, tr("Add subject"), tr("Subtract subject"));
             }
-            let size = edits.controls.refinement_size;
-            edits.value_slider(ui, QuickValue::RefinementSize, size);
-            let feather = edits.controls.refinement_feather;
-            edits.value_slider(ui, QuickValue::RefinementFeather, feather);
-            let mut flow = edits.controls.refinement_flow;
-            if fraction_percent_slider(
-                ui,
-                tr("Flow / opacity"),
-                "Flow / opacity",
-                &mut flow,
-                0.01..=1.0,
-                1.0,
-            ) {
-                edits.set_refinement_flow(flow);
+            // Size sets the brush and the object prompt; feather and flow
+            // only the brush.
+            if tool.paints() {
+                let size = edits.controls.refinement_size;
+                edits.value_slider(ui, QuickValue::RefinementSize, size);
             }
+            if tool == AreaTool::Brush {
+                let feather = edits.controls.refinement_feather;
+                edits.value_slider(ui, QuickValue::RefinementFeather, feather);
+                let mut flow = edits.controls.refinement_flow;
+                if fraction_percent_slider(
+                    ui,
+                    tr("Flow / opacity"),
+                    "Flow / opacity",
+                    &mut flow,
+                    0.01..=1.0,
+                    1.0,
+                ) {
+                    edits.set_refinement_flow(flow);
+                }
+            }
+            Self::refine_area_list(ui, edits, areas);
             if moduwu_design::ghost_icon_button(
                 ui,
                 egui_phosphor::bold::ERASER,
@@ -1093,6 +1116,50 @@ impl Sidebar {
                 edits.push(MaskPropertyAction::SetRefinementEnabled(true));
                 edits.push(MaskPropertyAction::ClearRefinement);
             }
+        }
+    }
+
+    /// The refinement's areas, newest first: selecting one shows its
+    /// handles, and its bin deletes it.
+    fn refine_area_list(ui: &mut Ui, edits: &mut PropertyEdits, areas: &[RefineAreaRow]) {
+        if areas.is_empty() {
+            return;
+        }
+        moduwu_design::section_separator(ui);
+        for (index, row) in areas.iter().enumerate().rev() {
+            moduwu_design::toolbar_row(ui, |ui| {
+                let selected = edits.controls.selected_refine_area == Some(index);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if moduwu_design::ghost_icon_button(
+                        ui,
+                        moduwu_design::Icon::Trash,
+                        moduwu_design::toolbar_icon_size(),
+                        tr("Delete"),
+                    )
+                    .clicked()
+                    {
+                        edits.push(MaskPropertyAction::DeleteRefineArea(index));
+                    }
+                    let mode = if row.subtracts {
+                        tr("Subtract subject")
+                    } else {
+                        tr("Add subject")
+                    };
+                    let label = format!("{}  {} · {mode}", row.tool.icon(), row.tool.label());
+                    if moduwu_design::navigation_row(ui, label, selected, egui::Sense::click())
+                        .clicked()
+                    {
+                        let index = (!selected).then_some(index);
+                        edits.controls.selected_refine_area = index;
+                        edits.push(MaskPropertyAction::SelectRefineArea(index));
+                        // Its handles take the pointer only with its tool.
+                        if index.is_some() && edits.controls.refine_tool != row.tool {
+                            edits.controls.refine_tool = row.tool;
+                            edits.push(MaskPropertyAction::SetRefineTool(row.tool));
+                        }
+                    }
+                });
+            });
         }
     }
 

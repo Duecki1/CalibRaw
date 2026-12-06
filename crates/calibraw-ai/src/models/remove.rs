@@ -5,14 +5,13 @@
 
 use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobContext, JobKind};
 use crate::pipeline::{
-    adaptive_remove_dilation, pipeline_scene_to_canonical_remove_scene,
-    pipeline_scene_to_working_rec2020, plan_remove_passes, rasterize_remove_brush,
-    remove_model_srgb_to_canonical_scene, remove_model_view_gain, remove_scene_to_model_srgb,
-    render_remove_scene_crop, render_remove_scene_crop_resized,
+    pipeline_scene_to_canonical_remove_scene, pipeline_scene_to_working_rec2020,
+    plan_remove_passes, remove_model_srgb_to_canonical_scene, remove_model_view_gain,
+    remove_scene_to_model_srgb, render_remove_scene_crop, render_remove_scene_crop_resized,
     working_rec2020_to_canonical_remove_scene, DevelopedCropJob, ExposureParams, GeometryTransform,
-    GpuProgramPrewarm, GpuWait, LoadedRaw, MaskStack, NativeRect, RemoveBrushStroke,
-    RemoveEditState, RemoveMask, RemovePass, RemovePatch, RemoveStroke, ResizedRemoveSceneCrop,
-    RetouchAlignment, RetouchStroke, RetouchTool, BIG_LAMA_INPUT_EDGE,
+    GpuProgramPrewarm, GpuWait, LoadedRaw, MaskStack, NativeRect, RemoveArea, RemoveBrushStroke,
+    RemoveEditState, RemoveMask, RemovePass, RemovePatch, RemoveSelection, RemoveStroke,
+    ResizedRemoveSceneCrop, RetouchAlignment, RetouchStroke, RetouchTool, BIG_LAMA_INPUT_EDGE,
 };
 use crate::registry::{AiModel, ModelInfo};
 use crate::runtime::initialize_runtime;
@@ -61,7 +60,8 @@ pub struct RemoveRequest {
     pub exposure: ExposureParams,
     pub masks: MaskStack,
     pub existing: RemoveEditState,
-    pub brush: RemoveBrushStroke,
+    /// What to fill, in native pixels or native normalized coordinates.
+    pub selection: RemoveSelection,
     pub opacity: f32,
     pub model_path: PathBuf,
     pub downloads: AiDownloads,
@@ -157,12 +157,10 @@ fn run_remove(
     )?;
     job.ensure_not_cancelled()?;
 
-    let mut brush = request.brush;
-    if brush.dilation_radius == 0 {
-        brush.dilation_radius = adaptive_remove_dilation(&brush.points);
-    }
-    let mask = rasterize_remove_brush(request.raw.width, request.raw.height, &brush)
-        .context("Remove brush produced no native image mask")?;
+    let (area, mask) = request
+        .selection
+        .into_target(request.raw.width, request.raw.height)
+        .context("Remove selection produced no native image mask")?;
     let passes = plan_remove_passes(request.raw.width, request.raw.height, &mask);
     anyhow::ensure!(!passes.is_empty(), "Remove mask produced no inference pass");
     // Replaces any finished download progress before the first pass runs.
@@ -180,7 +178,7 @@ fn run_remove(
         let mut context = request.existing.clone();
         if !patches.is_empty() {
             context.strokes.push(RemoveStroke {
-                brush: RemoveBrushStroke::default(),
+                area: RemoveArea::default(),
                 patches: patches.clone(),
                 retouch: None,
                 opacity: 1.0,
@@ -245,7 +243,7 @@ fn run_remove(
     }
 
     Ok(RemoveStroke {
-        brush,
+        area,
         patches,
         retouch: None,
         opacity: request.opacity,

@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::i18n::tr;
-use crate::pipeline::ContentDependencies;
+use crate::pipeline::{ContentDependencies, ObjectSource};
 use calibraw_ai::AiFeature;
 
 /// One pass over every content result, run one model job at a time.
@@ -18,10 +18,7 @@ pub(crate) struct AiUpdate {
 enum AiUpdateStep {
     /// A shared result: one subject, sky or scene-depth run serves every user.
     Generated(AiMaskModel),
-    Object {
-        mask_index: usize,
-        component_index: usize,
-    },
+    Object(ObjectSource),
     /// Every people mask: one people detection, then one body-part
     /// segmentation per person.
     People,
@@ -46,15 +43,7 @@ impl AiUpdateStep {
         generated
             .into_iter()
             .filter_map(|(needed, model)| needed.then_some(Self::Generated(model)))
-            .chain(
-                dependencies
-                    .objects
-                    .iter()
-                    .map(|&(mask_index, component_index)| Self::Object {
-                        mask_index,
-                        component_index,
-                    }),
-            )
+            .chain(dependencies.objects.iter().copied().map(Self::Object))
             .chain(dependencies.people.then_some(Self::People))
             .collect()
     }
@@ -64,12 +53,7 @@ impl AiUpdateStep {
             Self::Generated(AiMaskModel::Subject) => dependencies.subject,
             Self::Generated(AiMaskModel::Sky) => dependencies.sky,
             Self::Generated(AiMaskModel::Depth) => dependencies.scene_depth,
-            Self::Object {
-                mask_index,
-                component_index,
-            } => dependencies
-                .objects
-                .contains(&(mask_index, component_index)),
+            Self::Object(source) => dependencies.objects.contains(&source),
             Self::People => dependencies.people,
         }
     }
@@ -176,11 +160,8 @@ impl CalibRawApp {
             }
             let feature = match step {
                 AiUpdateStep::Generated(model) => generated_feature(model),
-                AiUpdateStep::Object {
-                    mask_index,
-                    component_index,
-                } => {
-                    self.ai.object_pending_target = Some((mask_index, component_index));
+                AiUpdateStep::Object(source) => {
+                    self.ai.object_pending_target = Some(ObjectTarget::Edit(source));
                     AiFeature::Object
                 }
                 AiUpdateStep::People => {
@@ -229,7 +210,7 @@ impl CalibRawApp {
         if let Some(update) = self.ai.update.as_mut() {
             update
                 .steps
-                .retain(|step| !matches!(step, AiUpdateStep::Object { .. }));
+                .retain(|step| !matches!(step, AiUpdateStep::Object(_)));
         }
     }
 

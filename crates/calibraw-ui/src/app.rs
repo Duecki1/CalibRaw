@@ -2,16 +2,16 @@ use crate::appearance::{PreviewBackdrop, UiDesign};
 use crate::pipeline::RawThumbnail;
 use crate::pipeline::{
     affected_stage, build_proxy, build_region_proxy_until, is_unsupported_raw_error,
-    load_raw_file_with_profile_selection, preview_mask_layer_capacity, spawn_tiled_export,
+    load_raw_file_with_profile_selection, preview_mask_layer_capacity, spawn_tiled_export, Area,
     BrushMode, CameraProfileMode, ExportEvent, ExportFormat, ExportMetadata, ExportPlan,
     ExportSettings, ExportStep, ExportStepProgress, ExposureParams, GeometryTransform, GpuParams,
     GpuProgramPrewarm, LensCorrection, LensfunCatalog, LensfunCorrections, LensfunLens, LoadedRaw,
     ManualLensCorrection, MaskGeometry, MaskImage, MaskKind, MaskRgbImage, MaskStack,
     MobilePreviewRole, NativeRect, PerspectiveGuide, PipelineOptions, PreviewResourceShape,
     ProcessingQuality, ProcessingStage, ProxySpec, RawGpuPipeline, RawGpuProgramTemplate,
-    RemoveBrushPoint, RemoveBrushStroke, RemoveEditState, RemoveSceneContext, RetouchAlignment,
-    RetouchStroke, RetouchTool, SceneDepth, SourceCorrections, SubjectRefinement, TileSpec,
-    TiledExportJob, MAX_LOCAL_MASKS,
+    RemoveBrushPoint, RemoveBrushStroke, RemoveEditState, RemoveSceneContext, RemoveSelection,
+    RetouchAlignment, RetouchStroke, RetouchTool, SceneDepth, SourceCorrections, SubjectRefinement,
+    TileSpec, TiledExportJob, MAX_LOCAL_MASKS,
 };
 use crate::platform::{GpuAi, Platform, PlatformCaps};
 use crate::sidecar::{
@@ -64,11 +64,13 @@ mod develop_cards;
 pub(crate) use develop_cards::{DevelopCard, DevelopCardOrder};
 mod shortcuts;
 pub(crate) use shortcuts::{KeyBinding, ShortcutAction, ShortcutGroup, Shortcuts, MAX_BINDINGS};
+mod area_tool;
 mod carousel;
 mod compare;
 mod develop_state;
 mod effect_handles;
 mod export_state;
+mod geometry_edit;
 mod job_state;
 mod mask_properties;
 mod mask_state;
@@ -79,6 +81,7 @@ mod preview_state;
 mod progress_tips;
 mod ui_state;
 mod watermark;
+pub(crate) use area_tool::{AreaOwner, AreaPointer, AreaTool, AreaToolAction};
 pub(crate) use carousel::{CarouselAction, CarouselState, CarouselView};
 pub(crate) use compare::{
     CompareCanvas, CompareLayout, CompareOrientation, CompareOther, CompareState,
@@ -93,7 +96,7 @@ pub(crate) use export_state::*;
 pub(crate) use job_state::*;
 pub(crate) use mask_properties::{
     apply_mask_property_actions, MaskPropertiesControls, MaskPropertyAction, MaskPropertyChanges,
-    PeopleChoices, PeopleEdit, PersonThumbnail,
+    PeopleChoices, PeopleEdit, PersonThumbnail, RefineAreaRow,
 };
 pub(crate) use mask_state::*;
 pub(crate) use mask_strip::{MaskStripActions, MaskStripCommand, MaskStripEdit};
@@ -414,7 +417,8 @@ mod sidecar_persistence;
 #[cfg(test)]
 mod ui_review_tests;
 
-use ai::{AiUpdate, PeopleState};
+pub(crate) use ai::ObjectTarget;
+use ai::{AiUpdate, ObjectJobTarget, PeopleState};
 pub(crate) use lifecycle::DocumentSource;
 use lifecycle::{
     masks_have_missing_range_sources, needs_canonical_mask_source,

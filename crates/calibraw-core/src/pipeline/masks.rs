@@ -12,7 +12,7 @@ mod content_dependencies;
 mod effects;
 mod raster_cache;
 
-pub use content_dependencies::ContentDependencies;
+pub use content_dependencies::{ContentDependencies, ObjectSource};
 
 pub use effects::{
     effect_lanes, params as effect_params, BlurEffectSettings, BokehShape,
@@ -30,6 +30,7 @@ pub use effects::{
     TiltShiftEffectSettings, VignetteEffectSettings, MAX_EFFECT_INSTANCES, OPTION_COUNT,
 };
 
+mod area;
 mod box_filter;
 mod brush;
 mod edge_room;
@@ -41,6 +42,8 @@ mod range_filters;
 mod raster;
 mod raster_buffers;
 mod shapes;
+pub use area::Area;
+use area::*;
 pub use brush::*;
 pub use layers::MaskRegion;
 use probability::*;

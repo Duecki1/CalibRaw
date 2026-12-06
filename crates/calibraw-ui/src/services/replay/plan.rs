@@ -328,6 +328,9 @@ fn remove_used(remove: &RemoveEditState) -> bool {
         stroke.composite_opacity() > 1e-6
             && (stroke.retouch.is_some()
                 || !stroke.patches.is_empty()
-                || !stroke.brush.points.is_empty())
+                || match &stroke.area {
+                    crate::pipeline::RemoveArea::Brush(brush) => !brush.points.is_empty(),
+                    crate::pipeline::RemoveArea::Selection { .. } => true,
+                })
     })
 }

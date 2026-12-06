@@ -9,6 +9,7 @@ impl InpaintState {
         self.edits = Arc::new(RemoveEditState::default());
         self.source_point = None;
         self.aligned_offset = None;
+        self.clear_draft();
         self.latest_sources = None;
         self.hovered_stroke = None;
         self.selected_stroke = None;
@@ -23,11 +24,23 @@ impl InpaintState {
         self.source_placement_press = false;
         self.active_points.clear();
         self.last_brush_uv = None;
+        self.area_pointer = AreaPointer::default();
+        self.pending_remove = None;
         self.pending_brush = None;
         self.pending_retouch = None;
         self.pending_source_switch = None;
         self.job = None;
         self.processing_progress = None;
+    }
+
+    /// Drops the Remove draft; the next selection starts afresh.
+    pub(crate) fn clear_draft(&mut self) {
+        if self.draft.is_empty() {
+            return;
+        }
+        self.draft = Area::default();
+        self.draft_revision = self.draft_revision.wrapping_add(1);
+        self.draft_overlay = None;
     }
 
     pub(crate) fn worker_active(&self) -> bool {
@@ -141,7 +154,7 @@ impl CalibRawApp {
         &mut self,
         frame: &eframe::Frame,
         existing: RemoveEditState,
-        brush: RemoveBrushStroke,
+        selection: RemoveSelection,
         downloads: AiDownloads,
     ) -> bool {
         let Some(raw) = self.develop.loaded_raw.as_ref().cloned() else {
@@ -164,14 +177,15 @@ impl CalibRawApp {
             exposure: self.develop.exposure,
             masks: self.masks.stack.clone(),
             existing,
-            brush: brush.clone(),
+            selection: selection.clone(),
             opacity: self.inpaint.brush_opacity,
             model_path: self.big_lama_model_path(),
             downloads,
             program_prewarm: self.export.gpu_prewarm.clone(),
             cancellation: Arc::clone(&cancellation),
         };
-        self.inpaint.pending_brush = Some(brush);
+        self.inpaint.pending_remove = Some(selection);
+        self.inpaint.pending_brush = None;
         self.inpaint.pending_retouch = None;
         self.inpaint.pending_source_switch = None;
         self.inpaint.processing_progress = Some(ForegroundProgress::indeterminate(tr(
@@ -184,15 +198,49 @@ impl CalibRawApp {
         true
     }
 
-    pub(crate) fn start_remove_worker(&mut self, frame: &eframe::Frame, brush: RemoveBrushStroke) {
-        if self.inpaint_processing() || brush.points.is_empty() {
+    /// Fills the Remove draft. The draft stays until the fill succeeds.
+    pub(crate) fn commit_remove_draft(&mut self, frame: &eframe::Frame) {
+        if self.inpaint_processing() || !self.inpaint.draft.is_initialized() {
             return;
         }
-        self.inpaint.pending_brush = Some(brush);
+        // An object part still waiting for its selection would fill nothing.
+        if self.inpaint.draft.parts().iter().any(|part| {
+            matches!(
+                &part.geometry,
+                crate::pipeline::MaskGeometry::Object { mask: None, strokes, .. } if !strokes.is_empty()
+            )
+        }) {
+            self.ui.notice = Some(tr("Wait for the object selection to finish.").to_owned());
+            return;
+        }
+        self.inpaint.area_pointer = AreaPointer::default();
+        self.inpaint.pending_remove = Some(RemoveSelection::Area(self.inpaint.draft.clone()));
         self.inpaint.pending_retouch = None;
         if self.ai_job_may_start(AiFeature::Remove) {
             self.start_ai_job(AiFeature::Remove, AiDownloads::NONE, frame);
         }
+    }
+
+    /// Takes back the latest part of the Remove draft.
+    pub(crate) fn undo_remove_draft_part(&mut self) {
+        if self.inpaint_processing() {
+            return;
+        }
+        if let Some(last) = self.inpaint.draft.parts().len().checked_sub(1) {
+            self.inpaint.area_pointer = AreaPointer::default();
+            self.remove_area_part(AreaOwner::Remove, last);
+        }
+    }
+
+    /// Drops the whole Remove draft.
+    pub(crate) fn cancel_remove_draft(&mut self) {
+        if self.inpaint_processing() || self.inpaint.draft.is_empty() {
+            return;
+        }
+        self.inpaint.area_pointer = AreaPointer::default();
+        self.forget_object_target(ObjectTarget::RemoveDraft { part: 0 });
+        self.inpaint.clear_draft();
+        self.egui_ctx.request_repaint();
     }
 
     /// Starts a retouch job that adds a stroke, from `source`.
@@ -251,7 +299,9 @@ impl CalibRawApp {
             opacity: latest.opacity,
             ..retouch
         };
-        let brush = latest.brush.clone();
+        let Some(brush) = latest.area.brush().cloned() else {
+            return;
+        };
         let existing = RemoveEditState {
             strokes: earlier.to_vec(),
         };
@@ -305,6 +355,7 @@ impl CalibRawApp {
             program_prewarm: self.export.gpu_prewarm.clone(),
             cancellation: Arc::clone(&cancellation),
         };
+        self.inpaint.pending_remove = None;
         self.inpaint.pending_brush = Some(brush);
         self.inpaint.pending_retouch = Some(retouch);
         self.inpaint.pending_source_switch = switch;
@@ -394,7 +445,8 @@ impl CalibRawApp {
         if let Some(result) = finished {
             self.inpaint.job = None;
             self.inpaint.cancellation = None;
-            let pending_brush = self.inpaint.pending_brush.take();
+            let pending_remove = self.inpaint.pending_remove.take();
+            self.inpaint.pending_brush = None;
             let pending_retouch = self.inpaint.pending_retouch.take();
             let source_switch = self.inpaint.pending_source_switch.take();
             self.inpaint.processing_progress = None;
@@ -427,6 +479,7 @@ impl CalibRawApp {
                         }
                         None => FoundSources::found(found_sources),
                     };
+                    let filled_draft = stroke.retouch.is_none();
                     strokes.push(stroke);
                     self.inpaint.latest_sources = found
                         .zip(strokes.last())
@@ -435,10 +488,13 @@ impl CalibRawApp {
                     self.inpaint.hovered_stroke = None;
                     self.note_remove_edit_changed();
                     self.ui.notice = Some(notice);
+                    if filled_draft {
+                        self.inpaint.clear_draft();
+                    }
                 }
                 Err(error) => {
                     if error.contains("consent to its download again") {
-                        self.inpaint.pending_brush = pending_brush;
+                        self.inpaint.pending_remove = pending_remove;
                         let runtime_download_needed = self.automatic_onnx_runtime_download_needed();
                         self.ai.consent = Some(AiConsent {
                             feature: AiFeature::Remove,
@@ -490,7 +546,7 @@ mod tests {
             app.inpaint.edits = Arc::clone(&edits);
             app.inpaint.job = Some(InpaintJob::Remove(receiver));
             app.inpaint.cancellation = Some(Arc::clone(&cancellation));
-            app.inpaint.pending_brush = Some(RemoveBrushStroke::default());
+            app.inpaint.pending_remove = Some(RemoveSelection::Brush(RemoveBrushStroke::default()));
             app.inpaint.active_points.push(RemoveBrushPoint::default());
             app.inpaint.processing_progress = Some(ForegroundProgress::indeterminate("Testing"));
             app.inpaint.last_brush_uv = Some([0.3, 0.4]);
@@ -520,7 +576,7 @@ mod tests {
                 )))
                 .is_err());
             assert!(!app.inpaint_processing());
-            assert!(app.inpaint.pending_brush.is_none());
+            assert!(app.inpaint.pending_remove.is_none());
             assert!(app.inpaint.active_points.is_empty());
             assert!(app.inpaint.processing_progress.is_none());
             assert!(app.inpaint.last_brush_uv.is_none());

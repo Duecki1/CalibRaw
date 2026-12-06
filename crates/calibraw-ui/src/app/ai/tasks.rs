@@ -247,9 +247,9 @@ impl CalibRawApp {
     ) {
         match feature {
             AiFeature::Remove => {
-                if let Some(brush) = self.inpaint.pending_brush.take() {
+                if let Some(selection) = self.inpaint.pending_remove.take() {
                     let existing = self.inpaint.edits.as_ref().clone();
-                    let _ = self.start_remove_request(frame, existing, brush, downloads);
+                    let _ = self.start_remove_request(frame, existing, selection, downloads);
                 }
             }
             AiFeature::Denoise => self.start_ai_denoise(frame, downloads),
@@ -266,9 +266,9 @@ impl CalibRawApp {
             self.start_generated_mask_worker(model, downloads);
         } else if feature == AiFeature::People {
             self.start_people_worker(downloads);
-        } else if let Some((mask_index, component_index)) = self.ai.object_pending_target.take() {
+        } else if let Some(target) = self.ai.object_pending_target.take() {
             let (encoder, decoder) = self.sam21_model_paths();
-            self.start_object_worker(mask_index, component_index, encoder, decoder, downloads);
+            self.start_object_worker(target, encoder, decoder, downloads);
         }
     }
 
@@ -281,6 +281,7 @@ impl CalibRawApp {
             AiFeature::Object => self.ai.object_pending_target = None,
             AiFeature::People => self.ai.people.pending.clear(),
             AiFeature::Remove => {
+                self.inpaint.pending_remove = None;
                 self.inpaint.pending_brush = None;
                 self.inpaint.pending_retouch = None;
                 self.inpaint.last_brush_uv = None;

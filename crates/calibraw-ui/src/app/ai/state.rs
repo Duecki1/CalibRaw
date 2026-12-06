@@ -335,6 +335,7 @@ impl CalibRawApp {
             false
         };
         self.ai.object_cache = backup.object_cache;
+        self.masks.refine_pointer = AreaPointer::default();
         self.cancel_foreground_operation_if(ForegroundOperationKind::Ai(
             calibraw_ai::AiFeature::Object,
         ));

@@ -97,7 +97,7 @@ pub(super) enum SourceTask {
 pub(super) enum ForegroundOperationContext {
     AiMask,
     Object {
-        target: AiMaskTarget,
+        target: ObjectJobTarget,
         inference_started: bool,
     },
     /// The people components the job makes masks for, in the order of its
@@ -215,8 +215,8 @@ pub(crate) struct AiState {
     /// The answer to a requester other than the editor, until it takes it
     /// (`CalibRawApp::take_ai_consent_answer`).
     pub(crate) consent_answer: Option<(AiConsentRequester, AiConsentAnswer)>,
-    pub(crate) object_pending_target: Option<(usize, usize)>,
-    pub(crate) object_cache: Option<((usize, usize), ObjectInferenceCache)>,
+    pub(crate) object_pending_target: Option<ObjectTarget>,
+    pub(crate) object_cache: Option<(ObjectTarget, ObjectInferenceCache)>,
     pub(crate) people: PeopleState,
     pub(crate) denoise_resume_pending: bool,
 }
@@ -345,6 +345,13 @@ impl LatestStrokeSources {
     }
 }
 
+/// The Remove draft's coverage texture over the photo.
+pub(crate) struct DraftOverlay {
+    pub(crate) revision: u64,
+    pub(crate) region: OverlayRasterKey,
+    pub(crate) texture: egui::TextureHandle,
+}
+
 pub(crate) struct InpaintState {
     pub(crate) tool: InpaintTool,
     pub(crate) brush_size: f32,
@@ -361,6 +368,20 @@ pub(crate) struct InpaintState {
     pub(crate) edits: Arc<RemoveEditState>,
     pub(crate) active_points: Vec<RemoveBrushPoint>,
     pub(crate) last_brush_uv: Option<[f32; 2]>,
+    /// The tool and mode Remove picks its area with.
+    pub(crate) area_tool: AreaTool,
+    pub(crate) area_mode: BrushMode,
+    /// What Remove fills once committed. It stays until a fill of it
+    /// succeeds, so a cancelled or failed fill can be tried again.
+    pub(crate) draft: Area,
+    /// Advances with every change of `draft`; keys its overlay.
+    pub(crate) draft_revision: u64,
+    pub(crate) area_pointer: AreaPointer,
+    /// The draft's coverage as last drawn over the photo.
+    pub(crate) draft_overlay: Option<DraftOverlay>,
+    /// The selection a staged or running Remove job fills.
+    pub(crate) pending_remove: Option<RemoveSelection>,
+    /// The stroke a staged or running Clone or Heal job paints.
     pub(crate) pending_brush: Option<RemoveBrushStroke>,
     pub(crate) pending_retouch: Option<RetouchStroke>,
     /// The running retouch job switches the latest stroke to the current

@@ -1,0 +1,544 @@
+{
+ "edits": {
+  "masks": {
+   "masks": [
+    {
+     "adjustments": {
+      "blacks": 0.0,
+      "clarity": 0.0,
+      "color_grading": {
+       "balance": 0.0,
+       "blending": 50.0,
+       "global": {
+        "hue": 0.0,
+        "luminance": 0.0,
+        "saturation": 0.0
+       },
+       "highlights": {
+        "hue": 0.0,
+        "luminance": 0.0,
+        "saturation": 0.0
+       },
+       "midtones": {
+        "hue": 0.0,
+        "luminance": 0.0,
+        "saturation": 0.0
+       },
+       "shadows": {
+        "hue": 0.0,
+        "luminance": 0.0,
+        "saturation": 0.0
+       }
+      },
+      "contrast": 0.0,
+      "dehaze": 0.0,
+      "exposure": 1.3,
+      "highlights": 0.0,
+      "hsl_hue": [
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0
+      ],
+      "hsl_luminance": [
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0
+      ],
+      "hsl_saturation": [
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0
+      ],
+      "hue": 0.0,
+      "point_colors": [],
+      "saturation": 0.0,
+      "shadows": 0.0,
+      "temperature": 0.0,
+      "texture": 0.0,
+      "tint": 0.0,
+      "tone_curve": {
+       "len": 2,
+       "points": [
+        [
+         0.0,
+         0.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ]
+       ]
+      },
+      "tone_curve_blue": {
+       "len": 2,
+       "points": [
+        [
+         0.0,
+         0.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ]
+       ]
+      },
+      "tone_curve_green": {
+       "len": 2,
+       "points": [
+        [
+         0.0,
+         0.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ]
+       ]
+      },
+      "tone_curve_red": {
+       "len": 2,
+       "points": [
+        [
+         0.0,
+         0.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         1.0,
+         1.0
+        ]
+       ]
+      },
+      "whites": 0.0
+     },
+     "adjustments_enabled": true,
+     "effect": "Adjustment",
+     "enabled": true,
+     "invert": false,
+     "name": "Feather",
+     "opacity": 1.0,
+     "components": [
+      {
+       "combine": "Add",
+       "enabled": true,
+       "geometry": {
+        "Ai": {
+         "mask": null,
+         "grow": 0.0,
+         "feather": 0.45
+        }
+       },
+       "invert": false,
+       "kind": "Subject",
+       "name": "Feather"
+      }
+     ]
+    }
+   ],
+   "selected_component": 0,
+   "selected_mask": 0
+  },
+  "subject_refinement": {
+   "dabs": [
+    {
+     "center": [
+      0.2,
+      0.3
+     ],
+     "opacity": 1.0,
+     "size": 0.06,
+     "feather": 0.4
+    },
+    {
+     "center": [
+      0.25,
+      0.32
+     ],
+     "opacity": 1.0,
+     "size": 0.06,
+     "feather": 0.4
+    },
+    {
+     "center": [
+      0.3,
+      0.34
+     ],
+     "opacity": 1.0,
+     "size": 0.06,
+     "feather": 0.4
+    },
+    {
+     "center": [
+      0.55,
+      0.5
+     ],
+     "opacity": -1.0,
+     "size": 0.05,
+     "feather": 0.6
+    },
+    {
+     "center": [
+      0.6,
+      0.52
+     ],
+     "opacity": -1.0,
+     "size": 0.05,
+     "feather": 0.6
+    }
+   ],
+   "stroke_starts": [
+    0,
+    3
+   ],
+   "enabled": true,
+   "size": 0.05,
+   "feather": 0.5,
+   "flow": 1.0,
+   "areas": [
+    {
+     "after_stroke": 1,
+     "part": {
+      "combine": "Add",
+      "enabled": true,
+      "invert": false,
+      "kind": "Radial",
+      "name": "Radial",
+      "geometry": {
+       "Radial": {
+        "center": [
+         0.7,
+         0.3
+        ],
+        "radius": [
+         0.15,
+         0.2
+        ],
+        "rotation": 0.0,
+        "feather": 0.5,
+        "initialized": true
+       }
+      }
+     }
+    },
+    {
+     "after_stroke": 1,
+     "part": {
+      "combine": "Subtract",
+      "enabled": true,
+      "invert": false,
+      "kind": "Linear",
+      "name": "Linear",
+      "geometry": {
+       "Linear": {
+        "start": [
+         0.0,
+         0.95
+        ],
+        "end": [
+         0.0,
+         0.8
+        ],
+        "feather": 0.6,
+        "initialized": true
+       }
+      }
+     }
+    },
+    {
+     "after_stroke": 2,
+     "part": {
+      "combine": "Add",
+      "enabled": true,
+      "invert": false,
+      "kind": "Path",
+      "name": "Path",
+      "geometry": {
+       "Path": {
+        "points": [
+         {
+          "position": [
+           0.1,
+           0.6
+          ]
+         },
+         {
+          "position": [
+           0.35,
+           0.55
+          ]
+         },
+         {
+          "position": [
+           0.3,
+           0.9
+          ]
+         },
+         {
+          "position": [
+           0.12,
+           0.85
+          ]
+         }
+        ],
+        "grow": 0.0,
+        "feather": 0.0
+       }
+      }
+     }
+    }
+   ]
+  }
+ },
+ "mask_assets": [
+  {
+   "width": 96,
+   "height": 64,
+   "png": "iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAAAAADAXy3SAAACo0lEQVR4nO2WvU7bUBTH//6IEzuJgSSGUNrgSAEkUD+GrjwCL9ChEuqIBI/QN2jVoWNXXoANiQGxdMiAQK1UgopJS5MQQsBJ4+DYcWUnJIZ243hq/rKu7z3D+emee+85BxhppGC0nOcRrPKvqTyx/zYfvgGltrfvW57mowHvALRb+FvvPyNYqflUoCGChrVgAdhaQbBK5dVgd3BhbQQA4CVZlvpZYnOZBMD43cfGYmHcNK+bFoDo7uohLUBITU+NizCuKqULE8Du91UCwDBrCtPZ7OOkCKP2Mx4qmcCndQL/QwCr5JbmniQjaNcm45xV6mJzfXmPEDCmLj6feyQLMPWE5LRbdVgXG4QAYXpuaVGdEBg4cjTUadR/m/j4lvCaypn5hawSZgAmrGQX5jMysIUVMgCnqDk1yfUXSTWnKhygrZEBxKnZjDI4D17JzE6JwIcUTwWIp2fS0tAqpWfScWAPr4gAjDyZnnDfXHd/v+uuJ9KTMkNSmllv5OVkQnQnBzs7B+5fTCRlHngXfXBp7gWZj427/nxmeTzGd3D4EjSAkBQTvaz0zPsARoxJIePB3gcALhwRvAn7om8XIuH+pSU5A5bj77njeI4lBAQo1hu7tmXftduW3SUE2Ddtt8T4ZLZvbEJAp9U0HL/ZMZqtDiHAal7pbh0eyNKvvMJMBtBrl3duvXFZ0ykBjn5ervti5NTL57pDCECjfFZuDa2t8lm5AUqAUTktVgcxsarF0wpJosBtTbar2rEipnrP2a5px1qV5pbiNofqxaNExPGKvlnXvh0VddACzFIhHur02pZfhS8Ft/MiBeBaizCtS6/x+lH4ql2DGtCt8nbjvNc6npxUaRIR/L2pWeo0Kv7mFwG37wEAAF7gYZmE7kcaaaSR/hP9AQGq6qi6LK1lAAAAAElFTkSuQmCC"
+  }
+ ],
+ "mask_asset_refs": [
+  {
+   "mask_index": 0,
+   "component_index": 0,
+   "asset_index": 0
+  }
+ ]
+}

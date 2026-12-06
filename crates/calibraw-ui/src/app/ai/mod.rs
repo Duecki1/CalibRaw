@@ -36,5 +36,7 @@ mod state;
 mod tasks;
 mod update;
 
+pub(in crate::app) use object::ObjectJobTarget;
+pub(crate) use object::ObjectTarget;
 pub(crate) use people::PeopleState;
 pub(crate) use update::AiUpdate;

@@ -1,13 +1,27 @@
+use super::masks::{PhotoSurface, LIST_INSET};
 use super::*;
-use crate::app::{RetouchSourceMode, ShortcutAction};
+use crate::app::{AreaOwner, AreaTool, RetouchSourceMode, ShortcutAction};
 use crate::i18n::{tr, tr_fmt};
+use crate::ui::components::area_tool_picker::area_tool_picker;
+use eframe::egui::Rect;
 use moduwu_design::{ButtonKind, Icon};
+
+/// Space between the Remove draft's actions and a control below them, in
+/// points.
+const PILL_GAP: f32 = 8.0;
+/// Space between the edge of the Remove draft's actions and the buttons.
+const PILL_MARGIN: i8 = 6;
+
+/// What the Remove draft's actions over the photo ask for.
+enum DraftCommand {
+    Undo,
+    Cancel,
+    Commit,
+}
 
 fn inpaint_tool_help(tool: InpaintTool) -> &'static str {
     match tool {
-        InpaintTool::Remove => {
-            tr("Paint over unwanted content, then release to fill the area using its surroundings.")
-        }
+        InpaintTool::Remove => tr("Select unwanted content, then fill it using its surroundings."),
         InpaintTool::Clone => {
             tr("Choose a source point, then paint to copy that area.")
         }
@@ -48,6 +62,134 @@ impl Sidebar {
             .changed()
         {
             app.dispatch_action(AppAction::SelectInpaintTool(tool));
+        }
+    }
+
+    /// The tools that pick what Remove fills, and whether the next part adds
+    /// to the selection or takes from it.
+    fn show_remove_area_tools(ui: &mut Ui, app: &mut CalibRawApp) {
+        ui.add_enabled_ui(!app.inpaint_processing(), |ui| {
+            if let Some(tool) = area_tool_picker(ui, &AreaTool::REMOVE, app.inpaint.area_tool) {
+                app.select_area_tool(AreaOwner::Remove, tool);
+            }
+            ui.add_space(moduwu_design::SPACE_SM);
+            let mut mode = app.inpaint.area_mode;
+            if moduwu_design::segmented_control(
+                ui,
+                &mut mode,
+                &[
+                    (BrushMode::Paint, tr("Add")),
+                    (BrushMode::Erase, tr("Subtract")),
+                ],
+                ui.available_width().max(1.0),
+            )
+            .changed()
+            {
+                app.inpaint.area_mode = mode;
+            }
+        });
+    }
+
+    /// Offers Undo, Cancel and Remove for the Remove draft at the bottom
+    /// centre of `canvas`, above a control placed there. Enter fills the
+    /// draft and Escape drops it. Call it after the preview's controls are
+    /// remembered and before the preview, which keeps pointer input over the
+    /// actions off the photo.
+    pub(crate) fn show_remove_draft_on_photo(
+        ctx: &egui::Context,
+        app: &mut CalibRawApp,
+        frame: &eframe::Frame,
+        canvas: Rect,
+    ) {
+        let id = egui::Id::new("remove-draft-on-photo");
+        let shown = app.ui.sidebar_tab == SidebarTab::Inpainting
+            && app.inpaint.tool.retouch().is_none()
+            && !app.inpaint.draft.is_empty()
+            && !app.inpaint_processing()
+            && !app.preview.original_visible();
+        if !shown {
+            crate::ui::preview::remember_tool_pill(ctx, None);
+            return;
+        }
+        // Before the actions were first drawn they take no room; they are
+        // placed again with their own size the next frame.
+        let size = ctx
+            .memory(|memory| memory.area_rect(id))
+            .map_or(egui::Vec2::ZERO, |rect| rect.size());
+        let mut rect = Rect::from_min_size(
+            egui::pos2(
+                canvas.center().x - size.x * 0.5,
+                canvas.bottom() - LIST_INSET - size.y,
+            ),
+            size,
+        );
+        if let Some(control) =
+            crate::ui::preview::photo_control(ctx).filter(|control| control.intersects(rect))
+        {
+            rect = rect.translate(egui::vec2(0.0, control.top() - PILL_GAP - rect.bottom()));
+        }
+        let mut command = None;
+        let committable = app.inpaint.draft.is_initialized();
+        let placed = egui::Area::new(id)
+            .order(egui::Order::Middle)
+            .fixed_pos(rect.min)
+            .movable(false)
+            .constrain(false)
+            .show(ctx, |ui| {
+                crate::app::canvas_gesture::fade_surface(ui);
+                let surface = PhotoSurface::of(ui, true);
+                egui::Frame::new()
+                    .fill(surface.fill)
+                    .stroke(surface.edge)
+                    .corner_radius(moduwu_design::Metrics::of(ui.ctx()).card_radius)
+                    .shadow(PhotoSurface::SHADOW)
+                    .inner_margin(egui::Margin::same(PILL_MARGIN))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if moduwu_design::ghost_icon_button(
+                                ui,
+                                Icon::Undo,
+                                moduwu_design::toolbar_icon_size(),
+                                tr("Undo"),
+                            )
+                            .clicked()
+                            {
+                                command = Some(DraftCommand::Undo);
+                            }
+                            if moduwu_design::secondary_button(ui, tr("Cancel")).clicked() {
+                                command = Some(DraftCommand::Cancel);
+                            }
+                            if ui
+                                .add_enabled_ui(committable, |ui| {
+                                    moduwu_design::primary_action_button(ui, tr("Remove"))
+                                })
+                                .inner
+                                .clicked()
+                            {
+                                command = Some(DraftCommand::Commit);
+                            }
+                        });
+                    });
+            })
+            .response
+            .rect;
+        crate::ui::preview::remember_tool_pill(ctx, Some(placed));
+        if command.is_none() && app.app_shortcuts_allowed(ctx) {
+            command = ctx.input_mut(|input| {
+                if input.consume_key(egui::Modifiers::NONE, egui::Key::Enter) && committable {
+                    Some(DraftCommand::Commit)
+                } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
+                    Some(DraftCommand::Cancel)
+                } else {
+                    None
+                }
+            });
+        }
+        match command {
+            Some(DraftCommand::Undo) => app.undo_remove_draft_part(),
+            Some(DraftCommand::Cancel) => app.cancel_remove_draft(),
+            Some(DraftCommand::Commit) => app.commit_remove_draft(frame),
+            None => {}
         }
     }
 
@@ -171,16 +313,32 @@ impl Sidebar {
             Self::show_inpaint_tool_row(ui, app);
             ui.add_space(padding * 0.5);
         }
-        moduwu_design::titled_section(ui, tr("Brush"), |ui| {
+        let removing = app.inpaint.tool.retouch().is_none();
+        if removing {
+            Self::show_remove_area_tools(ui, app);
+            ui.add_space(padding * 0.5);
+        }
+        // Remove's section is named after its area tool; only a brush or an
+        // object prompt has a size.
+        let (title, sized) = if removing {
+            (
+                app.inpaint.area_tool.label(),
+                app.inpaint.area_tool.paints(),
+            )
+        } else {
+            (tr("Brush"), true)
+        };
+        moduwu_design::titled_section(ui, title, |ui| {
             ui.add_enabled_ui(!app.inpaint_processing(), |ui| {
                 let mut size_percent = app.inpaint.brush_size * 100.0;
-                if AdjustmentSlider::new(tr("Size"), &mut size_percent, 0.25..=25.0)
-                    .id_salt("Size")
-                    .decimals(1)
-                    .step(0.25)
-                    .reset_to(5.5)
-                    .suffix(" %")
-                    .show(ui)
+                if sized
+                    && AdjustmentSlider::new(tr("Size"), &mut size_percent, 0.25..=25.0)
+                        .id_salt("Size")
+                        .decimals(1)
+                        .step(0.25)
+                        .reset_to(5.5)
+                        .suffix(" %")
+                        .show(ui)
                 {
                     app.inpaint.brush_size = size_percent / 100.0;
                     crate::app::canvas_gesture::claim_brush_ring(ui.ctx());

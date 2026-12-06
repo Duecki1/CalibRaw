@@ -809,6 +809,12 @@ impl CalibRawApp {
             restored.size = refinement.size;
             restored.feather = refinement.feather;
             restored.flow = refinement.flow;
+            // A Refine gesture or object selection cannot go on in the
+            // restored areas.
+            self.masks.refine_pointer = super::AreaPointer::default();
+            self.forget_object_target(super::ObjectTarget::Edit(
+                crate::pipeline::ObjectSource::Refinement { area_index: 0 },
+            ));
         } else {
             snapshot.mask_selection.apply_to(&mut self.masks.stack);
         }
@@ -818,6 +824,7 @@ impl CalibRawApp {
             }
             self.inpaint.edits = Arc::clone(&snapshot.remove);
             self.inpaint.active_points.clear();
+            self.inpaint.pending_remove = None;
             self.inpaint.pending_brush = None;
             if self.ai_consent_is_for(calibraw_ai::AiFeature::Remove) {
                 self.ai.consent = None;

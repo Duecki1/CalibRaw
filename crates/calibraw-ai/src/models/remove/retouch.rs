@@ -72,7 +72,7 @@ pub(super) fn run_retouch(request: RetouchRequest) -> Result<RetouchOutcome> {
             &request.cancellation,
         )?;
         destination_working.strokes.push(RemoveStroke {
-            brush: chunk,
+            area: RemoveArea::Brush(chunk),
             patches: vec![patch.clone()],
             retouch: Some(retouch),
             opacity: retouch.opacity,
@@ -81,7 +81,7 @@ pub(super) fn run_retouch(request: RetouchRequest) -> Result<RetouchOutcome> {
     }
     Ok(RetouchOutcome {
         stroke: RemoveStroke {
-            brush: request.brush,
+            area: RemoveArea::Brush(request.brush),
             patches,
             retouch: Some(retouch),
             opacity: retouch.opacity,

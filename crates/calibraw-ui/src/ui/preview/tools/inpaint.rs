@@ -1,5 +1,7 @@
 use super::super::*;
+use super::area::AreaToolInput;
 use super::brush::{sample_brush_stroke, STANDARD_BRUSH_MINIMUM_SPACING_FRACTION};
+use crate::app::AreaOwner;
 use crate::app::RetouchSourceMode;
 use crate::i18n::tr;
 use calibraw_ai::models::remove::RetouchSource;
@@ -19,6 +21,13 @@ impl Preview {
             ..
         } = layout;
         if app.inpaint_processing() {
+            return;
+        }
+        // Remove picks an area first and fills it once committed.
+        if app.inpaint.tool.retouch().is_none() {
+            let input = AreaToolInput::of(app, AreaOwner::Remove);
+            let actions = Self::area_tool_actions(ui, &input, layout, response);
+            app.apply_area_tool_actions(ui.ctx(), AreaOwner::Remove, actions);
             return;
         }
         let lens_geometry = loaded_lens_geometry(app).cloned();
@@ -176,8 +185,6 @@ impl Preview {
                     }
                 };
                 app.start_retouch_worker(frame, brush, retouch, source);
-            } else {
-                app.start_remove_worker(frame, brush);
             }
             ui.ctx().request_repaint();
         }
@@ -235,10 +242,10 @@ impl Preview {
                 .and_then(|index| app.inpaint.edits.strokes.get(index))
         };
         if let Some(stroke) = highlighted {
-            paint_remove_brush_geometry(
+            paint_remove_stroke_area(
                 &painter,
                 projection,
-                &stroke.brush.points,
+                stroke,
                 crate::ui::theme::inpaint_stroke_highlight(),
             );
             let highlighted_source = app.inpaint.tool.retouch().and(stroke.retouch);
@@ -248,14 +255,19 @@ impl Preview {
                     projection,
                     retouch.source,
                     stroke
-                        .brush
-                        .points
-                        .first()
+                        .area
+                        .brush()
+                        .and_then(|brush| brush.points.first())
                         .map(|point| point.radius)
                         .unwrap_or(1.0),
                     crate::ui::theme::inpaint_stroke_highlight(),
                 );
             }
+        }
+        if app.inpaint.tool.retouch().is_none() {
+            Self::paint_remove_draft(ui, app, layout);
+            Self::paint_area_tool(ui, app, AreaOwner::Remove, layout);
+            return;
         }
         if let Some(stroke) = app.inpaint.pending_brush.as_ref() {
             paint_remove_brush_geometry(
@@ -394,6 +406,34 @@ fn paint_retouch_source_marker(
         [center - egui::vec2(0.0, 5.0), center + egui::vec2(0.0, 5.0)],
         Stroke::new(1.5, color),
     );
+}
+
+/// Fills what `stroke` covered: its brush dabs, or the bounds of the
+/// patches of a selection.
+fn paint_remove_stroke_area(
+    painter: &egui::Painter,
+    projection: SourceProjection<'_>,
+    stroke: &crate::pipeline::RemoveStroke,
+    fill: Color32,
+) {
+    if let Some(brush) = stroke.area.brush() {
+        paint_remove_brush_geometry(painter, projection, &brush.points, fill);
+        return;
+    }
+    let width = projection.source_width.max(1) as f32;
+    let height = projection.source_height.max(1) as f32;
+    for patch in &stroke.patches {
+        let bounds = patch.bounds;
+        let (x0, y0) = (bounds.x as f32 / width, bounds.y as f32 / height);
+        let (x1, y1) = (
+            bounds.right() as f32 / width,
+            bounds.bottom() as f32 / height,
+        );
+        let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+            .map(|uv| projection.to_screen(uv))
+            .to_vec();
+        painter.add(Shape::convex_polygon(corners, fill, Stroke::NONE));
+    }
 }
 
 fn paint_remove_brush_geometry(

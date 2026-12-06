@@ -10,7 +10,7 @@ use super::detect::{Candidate, Detection};
 use super::foreground::PersonForeground;
 use super::parts::{PersonParts, INPUT_HEIGHT, INPUT_PIXELS, INPUT_WIDTH, PARTS};
 use super::PeopleAnalysis;
-use crate::pipeline::{CfaKind, LoadedRaw, RemoveEditState};
+use crate::pipeline::{CfaKind, LoadedRaw, RemoveArea, RemoveEditState};
 use anyhow::{Context, Result};
 use calibraw_core::file_ops::write_atomically;
 use ring::digest::{Context as Sha256Context, SHA256};
@@ -83,7 +83,8 @@ pub struct ContentFingerprint([u8; 32]);
 /// What people sources are rendered from: the RAW as loaded, lens
 /// correction included, and the Remove strokes over it. A stroke counts by
 /// its brush, retouch, opacity and patch bounds; its patches only repeat
-/// what the brush made.
+/// what the brush made. A selection has no brush, so the alpha of its
+/// patches stands for what it selected.
 pub fn content_fingerprint(
     raw: &LoadedRaw,
     remove: &RemoveEditState,
@@ -99,7 +100,16 @@ pub fn content_fingerprint(
     digest.0.update(bytemuck::cast_slice(&raw.raw_pixels));
     for stroke in &remove.strokes {
         digest.0.update(b"\0stroke\0");
-        serde_json::to_writer(&mut digest, &stroke.brush)?;
+        match &stroke.area {
+            RemoveArea::Brush(brush) => serde_json::to_writer(&mut digest, brush)?,
+            // A selection is known by what it filled.
+            RemoveArea::Selection { kind } => {
+                serde_json::to_writer(&mut digest, kind)?;
+                for patch in &stroke.patches {
+                    digest.0.update(&patch.alpha);
+                }
+            }
+        }
         serde_json::to_writer(&mut digest, &stroke.retouch)?;
         digest.0.update(&stroke.opacity.to_le_bytes());
         for patch in &stroke.patches {
