@@ -68,7 +68,9 @@ pub(in crate::pipeline::raw_loader) enum DecoderColor {
     /// the identity, there is no white balance and no camera profile applies,
     /// as darktable and RawTherapee read such sensors. Only the DNG
     /// BaselineExposure is kept.
-    Monochrome { baseline_exposure: Option<f32> },
+    Monochrome {
+        baseline_exposure: Option<f32>,
+    },
 }
 
 /// What a decode read a sensor RAW's colour from
@@ -189,7 +191,10 @@ impl ProfileColorSource {
     ) -> Option<Result<(Arc<ProfileColor>, Vec<CameraProfileCandidate>)>> {
         if matches!(self.decoder, DecoderColor::Monochrome { .. }) {
             // No camera profile applies, so every mode gives the same colour.
-            return Some(self.resolve(None, None).map(|color| (Arc::new(color), Vec::new())));
+            return Some(
+                self.resolve(None, None)
+                    .map(|color| (Arc::new(color), Vec::new())),
+            );
         }
         let signature = match (mode, &self.signature) {
             (CameraProfileMode::MatrixOnly, _) => None,

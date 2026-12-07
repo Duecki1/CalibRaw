@@ -645,6 +645,14 @@ impl LoadedRaw {
             })
     }
 
+    /// Whether the photo comes from a sensor without colour filters
+    /// ([`CfaKind::Monochrome`]): it is grey, has no white balance and no
+    /// camera profile, and colour tools have nothing to change until toning
+    /// adds colour. Its crops, proxies and tiles keep the answer.
+    pub fn is_monochrome_sensor(&self) -> bool {
+        self.cfa_kind == CfaKind::Monochrome
+    }
+
     /// Whether temperature and tint apply to this photo. Rendered photos and
     /// raster TIFFs have no camera white-balance model, nor do RAWs without
     /// usable colour metadata.

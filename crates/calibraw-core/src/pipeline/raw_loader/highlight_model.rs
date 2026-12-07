@@ -533,7 +533,7 @@ impl LoadedRaw {
         &'a self,
         ai_image: Option<&'a AiDenoisedImage>,
     ) -> Option<HighlightSamples<'a>> {
-        if !self.highlight_reference_source {
+        if !self.highlight_reference_source || self.cfa_kind == CfaKind::Monochrome {
             return None;
         }
         match self.pixel_layout() {
@@ -620,7 +620,13 @@ impl LoadedRaw {
     }
 
     /// Whether `exposure` reconstructs highlights with a [`HighlightModel`].
+    /// A monochrome sensor has no other colour to rebuild a clipped one
+    /// from, so its highlights clip (`CfaKind::Monochrome`), as darktable
+    /// leaves them.
     pub fn uses_highlight_model(&self, exposure: &ExposureParams) -> bool {
+        if self.cfa_kind == CfaKind::Monochrome {
+            return false;
+        }
         exposure.highlight_method == HighlightReconstructionMethod::InpaintOpposed
             || (self.cfa_kind == CfaKind::XTrans
                 && exposure.highlight_method == HighlightReconstructionMethod::Lch)

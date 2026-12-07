@@ -733,8 +733,9 @@ impl MaskListMetrics {
 /// A mask's row in the list: a coverage thumbnail `thumbnail`
 /// points large in the photo's ratio, which `paint_thumbnail` paints, the
 /// name and the enable eye, on a row as tall as the thumbnail and its inset,
-/// tinted while `selected`. Touch layouts add the menu `menu` fills;
-/// elsewhere it opens with a secondary click. The row left of the buttons
+/// tinted while `selected`. Touch layouts add a ⋯ button that opens the menu
+/// `menu` fills; the caller opens the same menu on a secondary click or a
+/// long press. The row left of the buttons
 /// selects the mask (and drags it, with a pointer). Returns that response
 /// and whether the eye was clicked.
 pub(super) fn mask_row(

@@ -173,13 +173,7 @@ pub(super) unsafe fn copy_active_pixels(request: ActivePixelCopy<'_>) -> Result<
                 // LibRaw's `COLOR` answers 6 without filters; the one plane
                 // is LibRaw's channel 0 and CalibRaw's green.
                 colors.push(crate::pipeline::raw_loader::MONOCHROME_COLOR_INDEX);
-                black_map.push(effective_black_level(
-                    shared_black,
-                    cblack,
-                    0,
-                    src_x,
-                    src_y,
-                ));
+                black_map.push(effective_black_level(shared_black, cblack, 0, src_x, src_y));
                 continue;
             }
             // SAFETY: `raw` is a live, unpacked context (caller contract).

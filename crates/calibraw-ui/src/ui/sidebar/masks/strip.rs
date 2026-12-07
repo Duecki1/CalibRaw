@@ -402,7 +402,7 @@ impl Sidebar {
         if group_can_drag && response.is_pointer_button_down_on() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
-        if response.clicked() {
+        if card_tapped(ui, &response) {
             requests.select_mask = Some(index);
         }
         if group_can_drag && drag.state.is_none() && card_drag_started(ui, &response) {
@@ -448,11 +448,10 @@ impl Sidebar {
                 }
             }
         }
-        if !moduwu_design::Metrics::of(ui.ctx()).touch_layout {
-            moduwu_design::context_menu(&response, |ui| {
-                Self::mask_group_context_menu(ui, mask, can_add_group, index, requests);
-            });
-        }
+        // A secondary click opens the menu, and on touch screens a long press.
+        moduwu_design::context_menu(&response, |ui| {
+            Self::mask_group_context_menu(ui, mask, can_add_group, index, requests);
+        });
         response
     }
 
@@ -613,7 +612,7 @@ impl Sidebar {
                 enabled: !component.enabled,
             });
         }
-        if response.clicked() {
+        if card_tapped(ui, &response) {
             // In the strip, a tap selects the component and keeps the
             // sheet's tab; a tap on the selected one opens its settings.
             if layout == ComponentLayout::Cards && selected {
@@ -657,13 +656,10 @@ impl Sidebar {
                 state.hover_group = None;
             }
         }
-        // On touch screens a long press drags the card, and its overflow
-        // button opens the menu.
-        if !moduwu_design::Metrics::of(ui.ctx()).touch_layout {
-            moduwu_design::context_menu(&response, |ui| {
-                Self::submask_context_menu(ui, component, menu, requests);
-            });
-        }
+        // A secondary click opens the menu, and on touch screens a long press.
+        moduwu_design::context_menu(&response, |ui| {
+            Self::submask_context_menu(ui, component, menu, requests);
+        });
     }
 }
 
@@ -909,36 +905,16 @@ fn in_leading_half(
     }
 }
 
-/// Whether a card drag starts. On Android a touch drag scrolls the strip, so a
-/// card is picked up by resting a touch on it instead.
+/// Whether a card drag starts. Only a pointer drags cards: on touch screens
+/// a drag scrolls the strip and a long press opens the card's menu.
 fn card_drag_started(ui: &Ui, response: &egui::Response) -> bool {
-    /// Matches the hold that shows the original preview.
-    const HOLD_SECONDS: f64 = 0.35;
+    !moduwu_design::Metrics::of(ui.ctx()).touch_layout && response.drag_started()
+}
 
-    if !moduwu_design::Metrics::of(ui.ctx()).touch_layout {
-        return response.drag_started();
-    }
-    if !response.is_pointer_button_down_on() {
-        return false;
-    }
-    // A touch that moved first, or rested past a click, is no hold: the
-    // strip scroll or the long-touch context menu owns it.
-    let held = ui.input(|input| {
-        let pointer = &input.pointer;
-        pointer
-            .could_any_button_be_click()
-            .then(|| pointer.press_start_time().map(|start| input.time - start))
-            .flatten()
-    });
-    match held {
-        Some(held) if held >= HOLD_SECONDS => true,
-        Some(held) => {
-            ui.ctx()
-                .request_repaint_after_secs((HOLD_SECONDS - held) as f32);
-            false
-        }
-        None => false,
-    }
+/// Whether `response`'s card was tapped. Lifting a long press, which opened
+/// the card's menu, is no tap.
+fn card_tapped(ui: &Ui, response: &egui::Response) -> bool {
+    response.clicked() && !moduwu_design::touch_hold(ui.ctx()).suppress_tap
 }
 
 fn paint_drop_highlight(ui: &Ui, rect: egui::Rect) {

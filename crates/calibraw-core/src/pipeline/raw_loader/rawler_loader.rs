@@ -9,7 +9,7 @@ use super::{
     exif_date_seconds, validate_raw_dimensions, CameraProfileCandidate, CameraProfileMode,
     CaptureMetadata, CfaKind, CompactPixelMap, LinearSampleFormat, LoadedRaw, ProfileColorSource,
     RasterClipping, RawDisplayMetadata, RawThumbnail, SensorSaturation, MAX_RAW_FILE_BYTES,
-    MAX_SENSOR_EDGE, MAX_SENSOR_PIXELS,
+    MAX_SENSOR_EDGE, MAX_SENSOR_PIXELS, MONOCHROME_COLOR_INDEX,
 };
 use crate::pipeline::{color_profile::DcpProfile, noise::NoiseProfile, LateralChromaticAberration};
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -301,6 +301,18 @@ enum SampleDecoder {
     LibRaw,
 }
 
+/// Whether the DNG's raw image is LinearRaw of one sample: a sensor without
+/// colour filters, as Leica Monochrom, Ricoh GR IV Monochrome and Pentax K-3
+/// Mark III Monochrome DNGs store it. The DNG specification requires no
+/// colour matrix for these; darktable recognizes them by the same tags.
+fn is_monochrome_dng(raw: &IFD) -> Result<bool> {
+    Ok(
+        number(raw, TiffCommonTag::PhotometricInt as u16)?.map(|value| value as u64)
+            == Some(crate::pipeline::tiff_loader::PHOTOMETRIC_LINEAR_RAW)
+            && number(raw, TiffCommonTag::SamplesPerPixel as u16)? == Some(1),
+    )
+}
+
 fn validate_layout(input: &Input) -> Result<SampleDecoder> {
     let raw = &*input.raw;
     let cpp =
@@ -309,7 +321,8 @@ fn validate_layout(input: &Input) -> Result<SampleDecoder> {
         .context("missing photometric interpretation")? as u64;
     ensure!(
         (photometric == crate::pipeline::tiff_loader::PHOTOMETRIC_CFA && cpp == 1)
-            || (photometric == crate::pipeline::tiff_loader::PHOTOMETRIC_LINEAR_RAW && cpp == 3),
+            || (photometric == crate::pipeline::tiff_loader::PHOTOMETRIC_LINEAR_RAW
+                && (cpp == 1 || cpp == 3)),
         "unsupported DNG photometric interpretation {photometric} with {cpp} channels"
     );
     ensure!(
@@ -490,10 +503,30 @@ struct CameraColor {
     declares_as_shot_neutral: bool,
     /// The DNG's AsShotWhiteXY chromaticity.
     as_shot_white_xy: Option<[f32; 2]>,
+    /// The sensor has no colour filters ([`CfaKind::Monochrome`]); the
+    /// other fields then hold no colour, only the baseline exposure.
+    monochrome: bool,
 }
 
 impl CameraColor {
+    /// The colour of a sensor without colour filters, which has none.
+    fn monochrome(baseline_exposure: Option<f32>) -> Self {
+        Self {
+            embedded: DcpProfile::default(),
+            analog_balance: identity(),
+            baseline_exposure,
+            declares_as_shot_neutral: false,
+            as_shot_white_xy: None,
+            monochrome: true,
+        }
+    }
+
     fn from_dng(path: &Path, input: &Input) -> Result<Self> {
+        let baseline_exposure =
+            values::<1>(&input.raw, &input.root, DngTag::BaselineExposure)?.map(|v| v[0]);
+        if is_monochrome_dng(&input.raw)? {
+            return Ok(Self::monochrome(baseline_exposure));
+        }
         let embedded = embedded_profile(path, input)?;
         let mut analog_balance = identity();
         if let Some(v) = values::<3>(&input.raw, &input.root, DngTag::AnalogBalance)? {
@@ -505,12 +538,12 @@ impl CameraColor {
         Ok(Self {
             embedded,
             analog_balance,
-            baseline_exposure: values::<1>(&input.raw, &input.root, DngTag::BaselineExposure)?
-                .map(|v| v[0]),
+            baseline_exposure,
             declares_as_shot_neutral: entry(&input.root, DngTag::AsShotNeutral as u16)
                 .or_else(|| entry(&input.raw, DngTag::AsShotNeutral as u16))
                 .is_some(),
             as_shot_white_xy: values::<2>(&input.raw, &input.root, DngTag::AsShotWhiteXY)?,
+            monochrome: false,
         })
     }
 
@@ -549,6 +582,7 @@ impl CameraColor {
             baseline_exposure: None,
             declares_as_shot_neutral: false,
             as_shot_white_xy: None,
+            monochrome: false,
         })
     }
 }
@@ -686,67 +720,83 @@ fn adapt(
         black_values[((y % black.height) * black.width + x % black.width) * image.cpp + channel]
     };
 
-    let embedded = color.embedded;
-    let xyz_to_cam = embedded
-        .matrices
-        .iter()
-        .find_map(|s| s.color_matrix)
-        .context("missing color matrix")?;
-    let mut wb = image.wb_coeffs;
-    if let Some(xy) = color
-        .as_shot_white_xy
-        .filter(|_| !color.declares_as_shot_neutral)
-    {
-        // Rawler converts AsShotWhiteXY through the D65 ColorMatrix alone;
-        // the DNG SDK interpolates the matrices, CameraCalibration included,
-        // at the white's temperature. The colour model does not depend on
-        // the multipliers it is built with.
-        let converted = shared::camera_to_working_matrix_from_profiles(
-            xyz_to_cam,
+    let monochrome = color.monochrome;
+    let (wb_coeffs, decoder_color, chosen) = if monochrome {
+        // No colour: no white balance and no camera profile.
+        (
             [1.0; 4],
-            *b"RGBG",
-            Some(&embedded),
-            chosen.profile.as_ref(),
-            color.analog_balance,
+            shared::DecoderColor::Monochrome {
+                baseline_exposure: color.baseline_exposure,
+            },
+            ChosenProfile {
+                profile: None,
+                source: None,
+                ..chosen
+            },
         )
-        .ok()
-        .and_then(|(_, _, model)| shared::xy_white_balance(&model?, xy));
-        match converted {
-            Some(converted) => wb = converted,
-            None => crate::diagnostics::record(format!(
-                "DNG AsShotWhiteXY {xy:?} gives no usable white balance; keeping Rawler's"
-            )),
+    } else {
+        let embedded = color.embedded;
+        let xyz_to_cam = embedded
+            .matrices
+            .iter()
+            .find_map(|s| s.color_matrix)
+            .context("missing color matrix")?;
+        let mut wb = image.wb_coeffs;
+        if let Some(xy) = color
+            .as_shot_white_xy
+            .filter(|_| !color.declares_as_shot_neutral)
+        {
+            // Rawler converts AsShotWhiteXY through the D65 ColorMatrix alone;
+            // the DNG SDK interpolates the matrices, CameraCalibration included,
+            // at the white's temperature. The colour model does not depend on
+            // the multipliers it is built with.
+            let converted = shared::camera_to_working_matrix_from_profiles(
+                xyz_to_cam,
+                [1.0; 4],
+                *b"RGBG",
+                Some(&embedded),
+                chosen.profile.as_ref(),
+                color.analog_balance,
+            )
+            .ok()
+            .and_then(|(_, _, model)| shared::xy_white_balance(&model?, xy));
+            match converted {
+                Some(converted) => wb = converted,
+                None => crate::diagnostics::record(format!(
+                    "DNG AsShotWhiteXY {xy:?} gives no usable white balance; keeping Rawler's"
+                )),
+            }
         }
-    }
-    if !wb[..3].iter().all(|v| v.is_finite() && *v > 0.0) {
-        // Missing as-shot WB uses the embedded matrix's daylight neutral.
-        ensure!(
-            !color.declares_as_shot_neutral,
-            "invalid DNG as-shot neutral"
-        );
-        for c in 0..3 {
-            wb[c] = 1.0
-                / (xyz_to_cam[c][0] * 0.9504559 + xyz_to_cam[c][1] + xyz_to_cam[c][2] * 1.0890578);
+        if !wb[..3].iter().all(|v| v.is_finite() && *v > 0.0) {
+            // Missing as-shot WB uses the embedded matrix's daylight neutral.
+            ensure!(
+                !color.declares_as_shot_neutral,
+                "invalid DNG as-shot neutral"
+            );
+            for c in 0..3 {
+                wb[c] = 1.0
+                    / (xyz_to_cam[c][0] * 0.9504559
+                        + xyz_to_cam[c][1]
+                        + xyz_to_cam[c][2] * 1.0890578);
+            }
+            ensure!(
+                wb[..3].iter().all(|v| v.is_finite() && *v > 0.0),
+                "cannot derive a valid DNG white balance"
+            );
         }
-        ensure!(
-            wb[..3].iter().all(|v| v.is_finite() && *v > 0.0),
-            "cannot derive a valid DNG white balance"
-        );
-    }
-    let wb = shared::white_balance(wb, *b"RGB\0");
-    let wb_coeffs = [wb[0], wb[1], wb[2], wb[1]];
-    let color_source = ProfileColorSource::new(
-        &image.make,
-        &image.model,
-        chosen.signature,
-        shared::DecoderColor::Rawler(Box::new(shared::RawlerColorInputs {
+        let wb = shared::white_balance(wb, *b"RGB\0");
+        let wb_coeffs = [wb[0], wb[1], wb[2], wb[1]];
+        let decoder_color = shared::DecoderColor::Rawler(Box::new(shared::RawlerColorInputs {
             xyz_to_cam,
             wb_coeffs,
             embedded,
             analog_balance: color.analog_balance,
             baseline_exposure: color.baseline_exposure,
-        })),
-    );
+        }));
+        (wb_coeffs, decoder_color, chosen)
+    };
+    let color_source =
+        ProfileColorSource::new(&image.make, &image.model, chosen.signature, decoder_color);
     let profile_color = color_source.resolve(chosen.profile, chosen.source)?;
     let capture_metadata = capture_metadata(path, &md);
     let [width, height] = geometry.dimensions();
@@ -866,22 +916,10 @@ fn adapt(
                     )),
                 }
             }
-            let (bw, bh) = if geometry.orientation.to_flips().0 {
-                (black.height, black.width)
-            } else {
-                (black.width, black.height)
-            };
-            let (bw, bh) = (bw.min(width as usize), bh.min(height as usize));
-            let mut levels = Vec::new();
-            levels.try_reserve_exact(bw * bh)?;
-            for y in 0..bh {
-                for x in 0..bw {
-                    let (sx, sy) = geometry.source(x, y);
-                    levels.push(black_at(sx, sy, 0));
-                }
-            }
             loaded.black_levels_per_pixel =
-                CompactPixelMap::repeating(width, height, bw as u32, bh as u32, levels);
+                oriented_black_levels(geometry, [black.width, black.height], |x, y| {
+                    black_at(x, y, 0)
+                })?;
             let mut sums = [0.0; 4];
             let mut n = [0usize; 4];
             for y in 0..black.height.max(period) {
@@ -899,15 +937,7 @@ fn adapt(
                 }
             });
             loaded.white_levels = [white[0]; 4];
-            let mut samples = Vec::new();
-            samples.try_reserve_exact(pixels)?;
-            for y in 0..height as usize {
-                for x in 0..width as usize {
-                    let (sx, sy) = geometry.source(x, y);
-                    samples.push(data[sy * image.width + sx]);
-                }
-            }
-            loaded.raw_pixels = samples.into();
+            loaded.raw_pixels = oriented_samples(geometry, data, image.width, pixels)?.into();
             loaded.noise_profile = NoiseProfile::estimate(
                 width,
                 height,
@@ -917,6 +947,45 @@ fn adapt(
                 loaded.white_levels,
                 loaded.capture_metadata.iso_speed,
                 period as u32,
+            );
+        }
+        // A sensor without colour filters: LinearRaw of one sample in a DNG,
+        // a monochrome image from Rawler's proprietary decoders.
+        RawPhotometricInterpretation::LinearRaw | RawPhotometricInterpretation::BlackIsZero
+            if image.cpp == 1 && monochrome =>
+        {
+            let RawImageData::Integer(data) = &image.data else {
+                bail!(
+                    "floating-point monochrome DNG is not supported by the integer GPU sensor path"
+                );
+            };
+            if gain_maps.is_some() {
+                gain_map::skipped_opcodes("GainMaps of a monochrome sensor are not applied");
+            }
+            loaded.cfa_kind = CfaKind::Monochrome;
+            loaded.color_indices =
+                CompactPixelMap::repeating(width, height, 1, 1, vec![MONOCHROME_COLOR_INDEX]);
+            loaded.black_levels_per_pixel =
+                oriented_black_levels(geometry, [black.width, black.height], |x, y| {
+                    black_at(x, y, 0)
+                })?;
+            let pattern = black.width * black.height;
+            let mean_black = (0..pattern)
+                .map(|i| black_at(i % black.width, i / black.width, 0))
+                .sum::<f32>()
+                / pattern as f32;
+            loaded.black_levels = [mean_black; 4];
+            loaded.white_levels = [white[0]; 4];
+            loaded.raw_pixels = oriented_samples(geometry, data, image.width, pixels)?.into();
+            loaded.noise_profile = NoiseProfile::estimate(
+                width,
+                height,
+                &loaded.raw_pixels,
+                &loaded.color_indices,
+                &loaded.black_levels_per_pixel,
+                loaded.white_levels,
+                loaded.capture_metadata.iso_speed,
+                CfaKind::Monochrome.period(),
             );
         }
         RawPhotometricInterpretation::LinearRaw => {
@@ -972,6 +1041,63 @@ fn adapt(
     Ok(loaded)
 }
 
+/// Offers `candidates` as the photo's camera profiles; a monochrome sensor
+/// takes none ([`shared::DecoderColor::Monochrome`]).
+fn set_profile_candidates(loaded: &mut LoadedRaw, candidates: Vec<CameraProfileCandidate>) {
+    if loaded.cfa_kind != CfaKind::Monochrome {
+        loaded.available_camera_profiles = candidates;
+    }
+}
+
+/// The black level of each photosite of the oriented image, as a map
+/// repeating the DNG's black-level pattern (`[width, height]` in sensor
+/// photosites, `black_at` reading it at a sensor position), so the pattern
+/// keeps its phase after odd crops and rotations.
+fn oriented_black_levels(
+    geometry: Geometry,
+    [pattern_width, pattern_height]: [usize; 2],
+    black_at: impl Fn(usize, usize) -> f32,
+) -> Result<CompactPixelMap<f32>> {
+    let [width, height] = geometry.dimensions();
+    let (bw, bh) = if geometry.orientation.to_flips().0 {
+        (pattern_height, pattern_width)
+    } else {
+        (pattern_width, pattern_height)
+    };
+    let (bw, bh) = (bw.min(width as usize), bh.min(height as usize));
+    let mut levels = Vec::new();
+    levels.try_reserve_exact(bw * bh)?;
+    for y in 0..bh {
+        for x in 0..bw {
+            let (sx, sy) = geometry.source(x, y);
+            levels.push(black_at(sx, sy));
+        }
+    }
+    Ok(CompactPixelMap::repeating(
+        width, height, bw as u32, bh as u32, levels,
+    ))
+}
+
+/// The `pixels` samples of the oriented, cropped image, out of one sample
+/// per photosite of a sensor `sensor_width` wide.
+fn oriented_samples(
+    geometry: Geometry,
+    data: &[u16],
+    sensor_width: usize,
+    pixels: usize,
+) -> Result<Vec<u16>> {
+    let [width, height] = geometry.dimensions();
+    let mut samples = Vec::new();
+    samples.try_reserve_exact(pixels)?;
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            let (sx, sy) = geometry.source(x, y);
+            samples.push(data[sy * sensor_width + sx]);
+        }
+    }
+    Ok(samples)
+}
+
 pub(super) fn load_raw_file_with_profile_selection(
     path: &Path,
     mode: CameraProfileMode,
@@ -1000,7 +1126,7 @@ pub(super) fn load_raw_file_with_profile_selection(
         };
         let mut loaded = adapt(image, input.geometry, gain_maps, color, md, path, chosen)?;
         record_pentax_dng_lens(&mut loaded, &input.root);
-        loaded.available_camera_profiles = selection.candidates;
+        set_profile_candidates(&mut loaded, selection.candidates);
         crate::diagnostics::record("RAW decode completed through Rawler backend");
         Ok(loaded)
     })
@@ -1030,7 +1156,7 @@ pub(super) fn load_proprietary_raw_file_with_profile_selection(
             source: selection.source,
         };
         let mut loaded = adapt(image, geometry, None, color, md, path, chosen)?;
-        loaded.available_camera_profiles = selection.candidates;
+        set_profile_candidates(&mut loaded, selection.candidates);
         crate::diagnostics::record("RAW decode completed through Rawler fallback backend");
         Ok(loaded)
     })
@@ -1052,7 +1178,7 @@ pub(super) fn load_proprietary_raw_file_with_dcp(
             source: Some(candidate.path.clone()),
         };
         let mut loaded = adapt(image, geometry, None, color, md, path, chosen)?;
-        loaded.available_camera_profiles = vec![candidate];
+        set_profile_candidates(&mut loaded, vec![candidate]);
         crate::diagnostics::record(
             "DCP-backed RAW decode completed through Rawler fallback backend",
         );
@@ -1087,7 +1213,13 @@ fn decode_proprietary(path: &Path) -> Result<(RawImage, Geometry, CameraColor, R
     let image = decoder
         .raw_image(&source, &params, false)
         .context("decode RAW with Rawler")?;
-    let color = CameraColor::from_camera_database(&image.color_matrix)?;
+    let color = if image.photometric == RawPhotometricInterpretation::BlackIsZero {
+        // A monochrome sensor (Pentax K-3 Mark III Monochrome), which the
+        // camera database gives no colour matrix.
+        CameraColor::monochrome(None)
+    } else {
+        CameraColor::from_camera_database(&image.color_matrix)?
+    };
     Ok((image, geometry, color, md))
 }
 
@@ -1119,10 +1251,13 @@ pub(super) fn load_raw_file_with_dcp(path: &Path, profile_path: &Path) -> Result
         };
         let mut loaded = adapt(image, input.geometry, gain_maps, color, md, path, chosen)?;
         record_pentax_dng_lens(&mut loaded, &input.root);
-        loaded.available_camera_profiles = vec![CameraProfileCandidate {
-            path: profile_path.to_owned(),
-            name,
-        }];
+        set_profile_candidates(
+            &mut loaded,
+            vec![CameraProfileCandidate {
+                path: profile_path.to_owned(),
+                name,
+            }],
+        );
         Ok(loaded)
     })
 }
