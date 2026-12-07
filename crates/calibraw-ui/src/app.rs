@@ -70,6 +70,7 @@ mod compare;
 mod develop_state;
 mod effect_handles;
 mod export_state;
+mod frame;
 mod geometry_edit;
 mod job_state;
 mod mask_properties;
@@ -93,6 +94,7 @@ pub(crate) use effect_handles::{
     SelectedInstances,
 };
 pub(crate) use export_state::*;
+pub(crate) use frame::{FrameAction, FrameConfig, FrameState, FrameStyle, FrameView, FramedFile};
 pub(crate) use job_state::*;
 pub(crate) use mask_properties::{
     apply_mask_property_actions, MaskPropertiesControls, MaskPropertyAction, MaskPropertyChanges,

@@ -592,7 +592,7 @@ impl CalibRawApp {
             },
             output,
             format,
-            settings: self.export.watermark.export_settings(&self.export.settings),
+            settings: self.export.rendered_settings(&self.export.settings),
         }))
     }
 

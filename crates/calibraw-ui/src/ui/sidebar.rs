@@ -1,7 +1,7 @@
 use crate::app::{
     AdjustmentSection, AppAction, CalibRawApp, CarouselAction, CarouselView, ColorGradeTab,
-    DevelopCard, HslMixerColor, InpaintTool, MaskSection, SidebarTab, ToneCurveTab,
-    WatermarkAction, WatermarkView,
+    DevelopCard, FrameAction, FrameView, HslMixerColor, InpaintTool, MaskSection, SidebarTab,
+    ToneCurveTab, WatermarkAction, WatermarkView,
 };
 use crate::pipeline::{
     AdjustmentGroup, BrushMode, DenoiseQuality, ExportBitDepth, ExportFormat, ExportResizeMode,
@@ -100,6 +100,7 @@ mod crop;
 mod develop;
 mod export;
 mod film_negative;
+mod frame;
 mod info;
 mod inpainting;
 mod look_lut;

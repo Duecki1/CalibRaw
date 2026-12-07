@@ -185,6 +185,7 @@ fn render_still(
         // Video frames are encoded as sRGB.
         color_space: OutputColorSpace::Srgb,
         watermark: None,
+        frame: None,
     };
     let receiver = spawn_tiled_export(
         ExportFormat::Png,

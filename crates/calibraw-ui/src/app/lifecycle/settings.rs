@@ -670,6 +670,7 @@ impl CalibRawApp {
             export_include_rating: self.export.settings.include_rating,
             export_watermark: self.export.watermark.saved(),
             export_carousel: self.export.carousel.saved(),
+            export_frame: self.export.frame.saved(),
             export_folder: self.preferences.export_folder.clone(),
             edit_replay_detail: self.preferences.edit_replay_detail,
             edit_in_folder: self.preferences.edit_in.folder.clone(),

@@ -16,11 +16,12 @@ pub use raw_merge::{MergeOptions, MergedImage, SourceDenoiser};
 pub use export::{
     compile_export_programs, compile_programs_for_edits, render_developed_linear_crop,
     render_remove_scene_crop, render_remove_scene_crop_resized, spawn_tiled_export, Carousel,
-    CarouselLayout, CarouselRatio, DevelopedCropJob, EditPrograms, ExportBitDepth, ExportEvent,
-    ExportFiles, ExportFormat, ExportMetadata, ExportPlan, ExportResizeMode, ExportSettings,
-    ExportStep, ExportStepProgress, ExportTarget, ExportWatermark, ProgramEdits,
-    ResizedRemoveSceneCrop, TiledExportJob, WatermarkAnchor, WatermarkImage, WatermarkOpacity,
-    WatermarkPlacement, MAX_EXPORT_EDGE, MAX_EXPORT_PIXELS,
+    CarouselLayout, DevelopedCropJob, EditPrograms, ExportBitDepth, ExportEvent, ExportFiles,
+    ExportFormat, ExportFrame, ExportMetadata, ExportPlan, ExportResizeMode, ExportSettings,
+    ExportStep, ExportStepProgress, ExportTarget, ExportWatermark, FrameColor, FramePlacement,
+    FrameShape, FrameSides, OutputLayout, OutputRatio, ProgramEdits, ResizedRemoveSceneCrop,
+    TiledExportJob, WatermarkAnchor, WatermarkImage, WatermarkOpacity, WatermarkPlacement,
+    MAX_EXPORT_EDGE, MAX_EXPORT_PIXELS,
 };
 pub(crate) use gpu::{
     gpu_working_set_is_limited, resample_geometry, scale_with_mobile_export_tile, ExportTileShape,

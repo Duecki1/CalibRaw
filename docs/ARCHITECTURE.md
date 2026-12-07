@@ -79,6 +79,16 @@ change that establishes a boundary, not in advance.
   so slides continue each other pixel for pixel; a watermark is placed on every
   slide, each as its own frame. Its switch and placement belong to the open
   photo and are not saved in the sidecar.
+- A framed export (`ExportSettings::frame`, `export/frame.rs`) renders the
+  photo exactly as without a frame and adds flat borders around its encoded
+  rows on their way to the encoder (`FrameWriter`), so tiles, resize and
+  sharpening are unchanged and sharpening never reaches across the photo's
+  edge. The resize settings size the whole file. The border's picked sRGB
+  colour is encoded exactly (`OutputTransform::transform_srgb_color`) rather
+  than gamut-compressed as light is, so it matches the preview, which draws
+  the frame while the Export panel is open; the watermark is placed against
+  the whole file. A carousel's slides have no frame. The frame is an app
+  setting, not part of any sidecar.
 - An export's colour space changes only how its pixels are encoded, on the
   CPU, after the GPU's display-linear Rec.2020 readback (`OutputTransform` in
   `calibraw-core`): GPU passes and the preview are the same for every space,

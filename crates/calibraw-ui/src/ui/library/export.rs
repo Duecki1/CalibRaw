@@ -7,8 +7,9 @@ pub(super) fn show_library_export_settings_controls(
     format: &mut ExportFormat,
     settings: &mut ExportSettings,
     watermark: crate::app::WatermarkView,
+    frame: crate::app::FrameView,
 ) -> crate::ui::sidebar::ExportControlsChange {
-    crate::ui::sidebar::export_settings_controls(ui, format, settings, None, watermark)
+    crate::ui::sidebar::export_settings_controls(ui, format, settings, None, watermark, frame)
 }
 
 /// The preset and LUT a batch export applies to every photo.

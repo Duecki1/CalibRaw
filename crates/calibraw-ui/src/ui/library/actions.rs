@@ -1053,8 +1053,11 @@ pub(crate) fn show_library_action_overlays(
     let mut selected_color_space = None;
     let mut selected_include_rating = None;
     let mut watermark_action = None;
-    // The watermark is app-wide, so the dialog edits the Export panel's.
+    let mut frame_action = None;
+    // The watermark and frame are app-wide, so the dialog edits the Export
+    // panel's.
     let watermark = app.export.watermark.view();
+    let frame_view = app.batch_frame_view();
     // Folder exports ask where to save; media-library exports are published.
     let publishes = app.caps().has_media_library();
     let presets = app.presets.all();
@@ -1089,6 +1092,7 @@ pub(crate) fn show_library_action_overlays(
                         &mut dialog.format,
                         &mut dialog.settings,
                         watermark,
+                        frame_view,
                     );
                     if change.format_changed {
                         selected_export_format = Some(dialog.format);
@@ -1096,6 +1100,7 @@ pub(crate) fn show_library_action_overlays(
                     selected_color_space = change.color_space;
                     selected_include_rating = change.include_rating;
                     watermark_action = change.watermark;
+                    frame_action = change.frame;
                     show_export_override_controls(ui, &mut dialog.overrides, presets, luts);
                 },
                 |ui| {
@@ -1137,6 +1142,9 @@ pub(crate) fn show_library_action_overlays(
     }
     if let Some(action) = watermark_action {
         app.apply_watermark_action(action);
+    }
+    if let Some(action) = frame_action {
+        app.apply_frame_action(action);
     }
 
     if confirm_export {

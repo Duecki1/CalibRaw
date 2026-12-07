@@ -333,6 +333,7 @@ impl CalibRawApp {
                 edit_in: None,
                 override_choice: ExportOverrideChoice::default(),
                 watermark: WatermarkState::new(performance.export_watermark),
+                frame: FrameState::new(performance.export_frame),
                 carousel: CarouselState::new(performance.export_carousel),
                 slide_publish: None,
             },

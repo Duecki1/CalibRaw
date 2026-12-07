@@ -402,6 +402,7 @@ impl eframe::App for CalibRawApp {
         self.poll_look_lut_table();
         self.start_requested_camera_match(frame);
         self.poll_watermark();
+        self.poll_frame();
         if caps.is_mobile() {
             self.handle_android_platform_events(ui, frame);
         }

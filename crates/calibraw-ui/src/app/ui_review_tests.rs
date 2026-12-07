@@ -203,6 +203,8 @@ enum Setup {
     /// Phones: an export halfway through its tiles, in the blocking progress
     /// dialog.
     ExportProgress,
+    /// The export frame on, in its Sides style, around the preview.
+    ExportFrame,
     /// The Subject mask's model downloading, in the blocking progress dialog.
     AiProgress,
 }
@@ -227,7 +229,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 47] = [
+const CASES: [Case; 48] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -236,6 +238,10 @@ const CASES: [Case; 47] = [
     case("adjustments", AppTab::Develop, SidebarTab::Adjustments),
     case("crop", AppTab::Develop, SidebarTab::Crop),
     case("export", AppTab::Develop, SidebarTab::Export),
+    Case {
+        setup: Setup::ExportFrame,
+        ..case("export-frame", AppTab::Develop, SidebarTab::Export)
+    },
     case("masks", AppTab::Develop, SidebarTab::Masks),
     case("inpainting", AppTab::Develop, SidebarTab::Inpainting),
     case("info", AppTab::Develop, SidebarTab::Info),
@@ -467,6 +473,7 @@ impl Case {
             | Setup::EditHistory
             | Setup::SidePanelInfo => caps.is_desktop(),
             Setup::ExportProgress => caps.tasks_need_foreground,
+            Setup::ExportFrame => true,
             Setup::AiProgress => true,
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
         }
@@ -942,6 +949,15 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             .expect("populated review document has a brush");
                         app.masks.stack.select_component(mask, component);
                     }
+                    Setup::ExportFrame => {
+                        app.apply_frame_action(crate::app::FrameAction::Configure(
+                            crate::app::FrameConfig {
+                                style: crate::app::FrameStyle::Sides,
+                                ..crate::app::FrameConfig::default()
+                            },
+                        ));
+                        app.apply_frame_action(crate::app::FrameAction::SetEnabled(true));
+                    }
                     Setup::ExportProgress => {
                         // The tips start from the clock; the capture shows a
                         // fixed one.
@@ -1233,6 +1249,12 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 app.develop_ui.side_panel_tab = crate::app::SidePanelTab::History;
                 app.export.task = None;
+                if case.setup == Setup::ExportFrame {
+                    app.apply_frame_action(crate::app::FrameAction::SetEnabled(false));
+                    app.apply_frame_action(crate::app::FrameAction::Configure(
+                        crate::app::FrameConfig::default(),
+                    ));
+                }
                 app.foreground_operation = None;
                 drop(ai_progress_sender);
                 if case.setup == Setup::EditHistory {

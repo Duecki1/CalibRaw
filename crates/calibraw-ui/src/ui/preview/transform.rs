@@ -16,6 +16,36 @@ pub(super) fn fitted_image_size(available: egui::Vec2, image_aspect: f32) -> egu
     }
 }
 
+/// What a `width` × `height` photo is fitted to the canvas as: its aspect,
+/// and the share of the fitted size the photo takes. With `frame` (the
+/// export's, drawn while the Export panel is open) the frame is fitted whole
+/// around the centred photo, reaching as far each side as its wider border on
+/// that axis.
+pub(super) fn framed_fit(
+    frame: Option<crate::pipeline::ExportFrame>,
+    width: f32,
+    height: f32,
+) -> (f32, egui::Vec2) {
+    let photo_aspect = width / height.max(1.0);
+    let Some(frame) = frame else {
+        return (photo_aspect, egui::Vec2::splat(1.0));
+    };
+    let placement = frame.place([f64::from(width), f64::from(height)]);
+    let extent = |axis: usize, photo: f32| {
+        let before = placement.photo_origin[axis] as f32;
+        let after = placement.file[axis] as f32 - photo - before;
+        photo + 2.0 * before.max(after).max(0.0)
+    };
+    let (framed_width, framed_height) = (extent(0, width), extent(1, height));
+    (
+        framed_width / framed_height.max(f32::EPSILON),
+        egui::vec2(
+            width / framed_width.max(f32::EPSILON),
+            height / framed_height.max(f32::EPSILON),
+        ),
+    )
+}
+
 pub(super) fn zoomed_image_rect(
     outer_rect: Rect,
     base_size: egui::Vec2,

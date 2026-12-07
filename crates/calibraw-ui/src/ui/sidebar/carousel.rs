@@ -3,7 +3,7 @@
 
 use crate::app::{CarouselAction, CarouselView};
 use crate::i18n::tr;
-use crate::pipeline::{Carousel, CarouselRatio};
+use crate::pipeline::{Carousel, OutputRatio};
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
 use eframe::egui::{self, Ui};
 
@@ -11,10 +11,10 @@ use eframe::egui::{self, Ui};
 const SLIDE_COUNTS: [(u8, &str); 5] = [(2, "2"), (3, "3"), (4, "4"), (5, "5"), (6, "6")];
 const SLIDE_COUNT_WIDTH: f32 = 220.0;
 /// Ratios are numbers and stay as they are.
-const PRESET_RATIOS: [(CarouselRatio, &str); 3] = [
-    (CarouselRatio::FourFive, "4:5"),
-    (CarouselRatio::ThreeFour, "3:4"),
-    (CarouselRatio::Square, "1:1"),
+const PRESET_RATIOS: [(OutputRatio, &str); 3] = [
+    (OutputRatio::FourFive, "4:5"),
+    (OutputRatio::ThreeFour, "3:4"),
+    (OutputRatio::Square, "1:1"),
 ];
 
 pub(super) fn carousel_card(ui: &mut Ui, view: CarouselView) -> Option<CarouselAction> {
@@ -33,7 +33,7 @@ pub(super) fn carousel_card(ui: &mut Ui, view: CarouselView) -> Option<CarouselA
                 moduwu_design::form_row(ui, tr("Slides"), SLIDE_COUNT_WIDTH, |ui, width| {
                     moduwu_design::segmented_control(ui, &mut slides, &SLIDE_COUNTS, width);
                 });
-                let ratio = ratio_picker(ui, view.carousel.ratio());
+                let ratio = ratio_picker(ui, "carousel-custom-ratio", view.carousel.ratio());
                 let mut size = view.carousel.size();
                 // A slider's id comes from its label, which the watermark's size slider shares.
                 ui.push_id("carousel-size", |ui| {
@@ -75,10 +75,11 @@ pub(super) fn carousel_card(ui: &mut Ui, view: CarouselView) -> Option<CarouselA
     action
 }
 
-/// Ratio chips and the terms of a custom ratio.
-fn ratio_picker(ui: &mut Ui, current: CarouselRatio) -> CarouselRatio {
+/// Ratio chips and the terms of a custom ratio, whose fields' ids start with
+/// `id_prefix`. The frame's Aspect style shares it.
+pub(super) fn ratio_picker(ui: &mut Ui, id_prefix: &str, current: OutputRatio) -> OutputRatio {
     let mut ratio = current;
-    let custom = matches!(current, CarouselRatio::Custom { .. });
+    let custom = matches!(current, OutputRatio::Custom { .. });
     moduwu_design::action_row(ui, |ui| {
         for (preset, label) in PRESET_RATIOS {
             if moduwu_design::chip(ui, label, current == preset).clicked() {
@@ -87,29 +88,29 @@ fn ratio_picker(ui: &mut Ui, current: CarouselRatio) -> CarouselRatio {
         }
         if moduwu_design::chip(ui, tr("Custom"), custom).clicked() && !custom {
             let (width, height) = current.terms();
-            ratio = CarouselRatio::Custom { width, height };
+            ratio = OutputRatio::Custom { width, height };
         }
     });
-    if let CarouselRatio::Custom {
+    if let OutputRatio::Custom {
         mut width,
         mut height,
     } = ratio
     {
-        let terms = 1..=CarouselRatio::MAX_TERM;
+        let terms = 1..=OutputRatio::MAX_TERM;
         ui.horizontal(|ui| {
             ui.add(
                 moduwu_design::NumberField::new(&mut width, terms.clone())
                     .commit_on_finish(true)
-                    .id_salt("carousel-custom-ratio-width"),
+                    .id_salt(format!("{id_prefix}-width")),
             );
             ui.label("×");
             ui.add(
                 moduwu_design::NumberField::new(&mut height, terms)
                     .commit_on_finish(true)
-                    .id_salt("carousel-custom-ratio-height"),
+                    .id_salt(format!("{id_prefix}-height")),
             );
         });
-        ratio = CarouselRatio::Custom { width, height };
+        ratio = OutputRatio::Custom { width, height };
     }
     ratio
 }

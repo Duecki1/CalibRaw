@@ -104,16 +104,34 @@ fn run_export_worker(
     events: &mpsc::Sender<ExportEvent>,
 ) -> Result<PathBuf> {
     let geometry = job.geometry.sanitized();
-    let (targets, window) = match &job.files {
+    let (targets, window, frame) = match &job.files {
         ExportFiles::Single(target) => {
             let (geometry_width, geometry_height) =
                 geometry.crop_pixel_dimensions(job.raw.width, job.raw.height);
-            let (width, height) = job
+            let layout = job
                 .settings
-                .checked_output_dimensions(geometry_width, geometry_height)?;
+                .output_layout(geometry_width, geometry_height)?;
+            let (width, height) = layout.photo_size();
+            // A frame whose borders round to nothing writes the photo alone.
+            let frame = job
+                .settings
+                .frame
+                .filter(|_| layout.is_framed())
+                .map(|frame| {
+                    let (file_width, file_height) = layout.file_size();
+                    let (left, top) = layout.photo_origin();
+                    calibraw_core::diagnostics::record(format!(
+                        "Export frame: file={file_width}x{file_height} photo={width}x{height} at ({left}, {top})"
+                    ));
+                    PlacedFrame {
+                        layout,
+                        color: frame.color(),
+                    }
+                });
             (
                 std::slice::from_ref(target),
                 OutputWindow::whole(width, height),
+                frame,
             )
         }
         ExportFiles::Carousel { carousel, slides } => {
@@ -122,7 +140,7 @@ fn run_export_worker(
                 "a carousel needs one target per slide"
             );
             let layout = carousel.layout(geometry, job.raw.width, job.raw.height, &job.settings)?;
-            (slides.as_slice(), layout.window())
+            (slides.as_slice(), layout.window(), None)
         }
     };
     let tile_spec = resolved_export_tile_spec(job.tile_spec, &job.exposure, &job.masks, &job.raw)?;
@@ -166,6 +184,7 @@ fn run_export_worker(
             bit_depth,
             color: &color,
             watermark: job.settings.watermark.as_ref(),
+            frame,
         };
         match format {
             ExportFormat::Png => export_tiled_png(context, request),

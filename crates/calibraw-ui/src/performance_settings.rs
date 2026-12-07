@@ -1,8 +1,9 @@
+use crate::app::FrameStyle;
 use crate::edit_in::{EditInFormat, ExternalEditor};
 use crate::export_folders::{EditInFolder, ExportFolder};
 use crate::pipeline::{
-    CameraProfileMode, Carousel, CarouselRatio, ExportFormat, OutputColorSpace, WatermarkAnchor,
-    WatermarkOpacity, WatermarkPlacement,
+    CameraProfileMode, Carousel, ExportFormat, FrameColor, OutputColorSpace, OutputRatio,
+    WatermarkAnchor, WatermarkOpacity, WatermarkPlacement,
 };
 use crate::platform::PlatformCaps;
 use crate::services::replay::ReplayDetail;
@@ -138,6 +139,10 @@ pub(crate) struct PerformanceSettings {
     pub export_include_rating: bool,
     pub export_watermark: SavedWatermark,
     pub export_carousel: SavedCarousel,
+    /// Missing in files written before it existed, which therefore export
+    /// without a frame as they did.
+    #[serde(deserialize_with = "lenient")]
+    pub export_frame: SavedFrame,
     /// Where export dialogs open; folder storage only. Missing in files
     /// written before it existed, which therefore open in the photo's folder
     /// as they did.
@@ -306,8 +311,8 @@ impl Default for SavedWatermark {
 pub(crate) struct SavedCarousel {
     pub slides: u8,
     /// Stored as `width:height`.
-    #[serde(with = "carousel_ratio_serde")]
-    pub ratio: CarouselRatio,
+    #[serde(with = "ratio_serde")]
+    pub ratio: OutputRatio,
 }
 
 impl Default for SavedCarousel {
@@ -320,11 +325,84 @@ impl Default for SavedCarousel {
     }
 }
 
-mod carousel_ratio_serde {
-    use super::CarouselRatio;
+/// The export frame's switch, the values of each of its styles and its
+/// colour (`app::frame`). Widths are in percent of the photo's shorter edge.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct SavedFrame {
+    pub enabled: bool,
+    #[serde(deserialize_with = "lenient")]
+    pub style: FrameStyle,
+    /// The even border.
+    pub width: f32,
+    /// The sides' borders.
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+    /// The ratio's file, stored as `width:height`.
+    #[serde(with = "ratio_serde")]
+    pub ratio: OutputRatio,
+    /// The ratio's least border.
+    pub border: f32,
+    /// Where the ratio's photo sits in the height left over, 0 top to 1
+    /// bottom.
+    pub position: f32,
+    /// sRGB, stored as `#rrggbb`.
+    #[serde(with = "frame_color_serde")]
+    pub color: FrameColor,
+}
+
+impl Default for SavedFrame {
+    fn default() -> Self {
+        let state = crate::app::FrameConfig::default();
+        Self {
+            enabled: false,
+            style: state.style,
+            width: state.width,
+            top: state.sides.top,
+            right: state.sides.right,
+            bottom: state.sides.bottom,
+            left: state.sides.left,
+            ratio: state.ratio,
+            border: state.border,
+            position: state.position,
+            color: state.color,
+        }
+    }
+}
+
+mod frame_color_serde {
+    use super::FrameColor;
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub(super) fn serialize<S>(ratio: &CarouselRatio, serializer: S) -> Result<S::Ok, S::Error>
+    pub(super) fn serialize<S>(color: &FrameColor, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let [red, green, blue] = color.srgb();
+        serializer.serialize_str(&format!("#{red:02x}{green:02x}{blue:02x}"))
+    }
+
+    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<FrameColor, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        value
+            .strip_prefix('#')
+            .filter(|hex| hex.len() == 6)
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .map(|rgb| FrameColor::from_srgb([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]))
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown frame color `{value}`")))
+    }
+}
+
+mod ratio_serde {
+    use super::OutputRatio;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S>(ratio: &OutputRatio, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
@@ -332,7 +410,7 @@ mod carousel_ratio_serde {
         serializer.serialize_str(&format!("{width}:{height}"))
     }
 
-    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<CarouselRatio, D::Error>
+    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<OutputRatio, D::Error>
     where
         D: Deserializer<'de>,
     {
@@ -340,12 +418,12 @@ mod carousel_ratio_serde {
         value
             .split_once(':')
             .and_then(|(width, height)| {
-                Some(CarouselRatio::from_terms(
+                Some(OutputRatio::from_terms(
                     width.parse().ok()?,
                     height.parse().ok()?,
                 ))
             })
-            .ok_or_else(|| serde::de::Error::custom(format!("unknown carousel ratio `{value}`")))
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown ratio `{value}`")))
     }
 }
 
@@ -509,6 +587,7 @@ impl PerformanceSettings {
             export_include_rating: false,
             export_watermark: SavedWatermark::default(),
             export_carousel: SavedCarousel::default(),
+            export_frame: SavedFrame::default(),
             export_folder: ExportFolder::default(),
             edit_replay_detail: ReplayDetail::default(),
             edit_in_folder: EditInFolder::default(),

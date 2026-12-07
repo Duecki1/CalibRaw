@@ -4,7 +4,26 @@ use super::*;
 use crate::pipeline::ExportTile;
 use std::cell::RefCell;
 
+/// Renders the output of `request` and writes its encoded rows to `output`: each file's rows, or
+/// with a frame the file rows around the photo's.
 pub(super) fn render_export_output<W: Write + Send>(
+    context: ExportContext<'_>,
+    request: ExportRequest<'_>,
+    output: &mut W,
+    row_format: ExportRowFormat,
+) -> Result<()> {
+    match request.frame {
+        None => render_photo_rows(context, request, output, row_format),
+        Some(frame) => {
+            let mut framed = FrameWriter::new(output, frame, &request, row_format)?;
+            render_photo_rows(context, request, &mut framed, row_format)?;
+            framed.finish()
+        }
+    }
+}
+
+/// Renders the photo of `request`, its window, and writes its encoded rows to `output`.
+fn render_photo_rows<W: Write + Send>(
     context: ExportContext<'_>,
     request: ExportRequest<'_>,
     output: &mut W,
@@ -138,6 +157,7 @@ where
         bit_depth: _,
         color: _,
         watermark: _,
+        frame: _,
     } = request;
     let export_started = Instant::now();
     ensure_export_not_cancelled(cancellation)?;

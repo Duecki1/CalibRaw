@@ -478,6 +478,8 @@ pub(crate) struct ExportState {
     pub(crate) override_choice: ExportOverrideChoice,
     /// Drawn over every export while it is on; see `app::watermark`.
     pub(crate) watermark: WatermarkState,
+    /// Drawn around every export but a carousel while it is on; see `app::frame`.
+    pub(crate) frame: FrameState,
     /// Cuts the next export of the open photo into slides while it is on; see `app::carousel`.
     pub(crate) carousel: CarouselState,
     /// The finished carousel being published, slide by slide.

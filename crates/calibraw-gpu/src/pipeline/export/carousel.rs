@@ -9,66 +9,11 @@
 use super::*;
 use std::ops::RangeInclusive;
 
-/// The shape of one slide.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CarouselRatio {
-    #[default]
-    FourFive,
-    ThreeFour,
-    Square,
-    /// Width and height of a slide, each in `1..=MAX_TERM`.
-    Custom {
-        width: u16,
-        height: u16,
-    },
-}
-
-impl CarouselRatio {
-    /// The largest term of a custom ratio. Slides are whole multiples of their ratio, so this
-    /// keeps the smallest possible stencil small enough for small photos.
-    pub const MAX_TERM: u16 = 99;
-
-    /// Width and height of a slide, in their lowest terms.
-    fn lowest_terms(self) -> (u32, u32) {
-        let (width, height) = self.terms();
-        let (width, height) = (u32::from(width), u32::from(height));
-        let (mut divisor, mut remainder) = (width, height);
-        while remainder != 0 {
-            (divisor, remainder) = (remainder, divisor % remainder);
-        }
-        (width / divisor, height / divisor)
-    }
-
-    /// The ratio with these terms: a preset when one matches.
-    pub fn from_terms(width: u16, height: u16) -> Self {
-        match (width, height) {
-            (4, 5) => Self::FourFive,
-            (3, 4) => Self::ThreeFour,
-            (1, 1) => Self::Square,
-            _ => Self::Custom { width, height },
-        }
-    }
-
-    /// Width and height of a slide; custom terms are clamped to `1..=MAX_TERM`, as saved settings
-    /// may hold any.
-    pub fn terms(self) -> (u16, u16) {
-        match self {
-            Self::FourFive => (4, 5),
-            Self::ThreeFour => (3, 4),
-            Self::Square => (1, 1),
-            Self::Custom { width, height } => (
-                width.clamp(1, Self::MAX_TERM),
-                height.clamp(1, Self::MAX_TERM),
-            ),
-        }
-    }
-}
-
 /// How many slides a carousel has, their shape and where its stencil sits on the output frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Carousel {
     slides: u8,
-    ratio: CarouselRatio,
+    ratio: OutputRatio,
     size: f32,
     center: [f32; 2],
 }
@@ -81,7 +26,7 @@ impl Carousel {
     pub const LARGEST_SIZE: f32 = 100.0;
 
     /// The largest stencil that fits, centred.
-    pub fn new(slides: u8, ratio: CarouselRatio) -> Self {
+    pub fn new(slides: u8, ratio: OutputRatio) -> Self {
         Self {
             slides: slides.clamp(*Self::SLIDES.start(), *Self::SLIDES.end()),
             ratio,
@@ -94,7 +39,7 @@ impl Carousel {
         self.slides
     }
 
-    pub fn ratio(self) -> CarouselRatio {
+    pub fn ratio(self) -> OutputRatio {
         self.ratio
     }
 
@@ -114,7 +59,7 @@ impl Carousel {
         }
     }
 
-    pub fn with_ratio(self, ratio: CarouselRatio) -> Self {
+    pub fn with_ratio(self, ratio: OutputRatio) -> Self {
         Self { ratio, ..self }
     }
 
@@ -206,7 +151,7 @@ impl Carousel {
 
 impl Default for Carousel {
     fn default() -> Self {
-        Self::new(Self::DEFAULT_SLIDES, CarouselRatio::default())
+        Self::new(Self::DEFAULT_SLIDES, OutputRatio::default())
     }
 }
 

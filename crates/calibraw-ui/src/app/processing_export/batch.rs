@@ -846,7 +846,7 @@ impl CalibRawApp {
         export_override: ExportOverride,
         frame: &eframe::Frame,
     ) {
-        let rendered = self.export.watermark.export_settings(&settings);
+        let rendered = self.export.rendered_settings(&settings);
         self.start_library_export_jobs(
             jobs,
             LibraryExportSettings {

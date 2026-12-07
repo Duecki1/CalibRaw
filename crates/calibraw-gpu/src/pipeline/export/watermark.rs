@@ -1,9 +1,11 @@
 //! A watermark image blended over the finished export.
 //!
-//! The watermark is placed in the output frame (after crop, rotation and
+//! The watermark is placed in the output file (after crop, rotation and
 //! resize), or on each slide of a carousel, and blended into the final linear
 //! Rec.2020 rows after output sharpening and before encoding, so it is never
-//! sharpened and every format and bit depth receives the same pixels.
+//! sharpened and every format and bit depth receives the same pixels. A framed
+//! file places it against the whole file: the photo's rows blend it shifted by
+//! the photo's position, and the frame blends it into the border it reaches.
 
 use super::*;
 use calibraw_core::color_math::{linear_srgb_to_rec2020, srgb_decode};
@@ -270,14 +272,16 @@ impl PartialEq for ExportWatermark {
     }
 }
 
-/// A watermark resolved for one slide size: its pixel rectangle and the
-/// Lanczos weights that resample the image into it. Rows are resampled as
-/// they are blended, so no resampled copy of the image is held.
+/// A watermark resolved for one file size: its pixel rectangle and the
+/// Lanczos weights that resample the image into it, in the pixels of the rows
+/// it is blended into. Rows are resampled as they are blended, so no resampled
+/// copy of the image is held.
 pub(super) struct PreparedWatermark {
     image: Arc<WatermarkImage>,
-    /// Values of one slide's part of an output row; a normal export is one slide.
+    /// Values of one slide's part of a row; a normal export is one slide.
     slide_row_values: usize,
-    /// The watermark's top-left output pixel; it may lie outside the output.
+    /// The watermark's top-left pixel in the rows it is blended into; it may
+    /// lie outside them.
     left: i64,
     top: i64,
     /// Source columns and rows for each watermark column and row.
@@ -291,37 +295,74 @@ pub(super) struct PreparedWatermark {
 }
 
 impl PreparedWatermark {
+    /// The watermark of `request` over the rows it renders: each slide's, or
+    /// the photo's inside its frame.
     pub(super) fn for_request(request: &ExportRequest<'_>) -> Result<Option<Self>> {
+        let origin = request
+            .frame
+            .map_or((0, 0), |frame| frame.layout.photo_origin());
+        let Some(watermark) = request.watermark else {
+            return Ok(None);
+        };
+        let prepared = Self::new(
+            watermark,
+            request.file_size(),
+            origin,
+            request.slide_width(),
+        )?;
+        let (file_width, file_height) = request.file_size();
+        calibraw_core::diagnostics::record(format!(
+            "Export watermark: source={}x{} placed={}x{} at ({}, {}) in {file_width}x{file_height} opacity={}%",
+            prepared.image.width,
+            prepared.image.height,
+            prepared.columns.len(),
+            prepared.rows.len(),
+            prepared.left + i64::from(origin.0),
+            prepared.top + i64::from(origin.1),
+            watermark.opacity.percent(),
+        ));
+        Ok(Some(prepared))
+    }
+
+    /// The watermark of `request` over whole file rows, for the frame's border.
+    pub(super) fn for_file(request: &ExportRequest<'_>) -> Result<Option<Self>> {
+        let (file_width, _) = request.file_size();
         request
             .watermark
-            .map(|watermark| Self::new(watermark, request.slide_width(), request.window.height))
+            .map(|watermark| Self::new(watermark, request.file_size(), (0, 0), file_width))
             .transpose()
     }
 
-    fn new(watermark: &ExportWatermark, output_width: u32, output_height: u32) -> Result<Self> {
+    /// Places `watermark` in a `file` (width, height) and counts its pixels
+    /// from `origin` in the file, for rows `row_width` pixels a slide.
+    fn new(
+        watermark: &ExportWatermark,
+        (file_width, file_height): (u32, u32),
+        origin: (u32, u32),
+        row_width: u32,
+    ) -> Result<Self> {
         let image = &watermark.image;
         let [left, top, width, height] = watermark.placement.rect(
             [image.width, image.height],
-            [output_width as f32, output_height as f32],
+            [file_width as f32, file_height as f32],
         );
         let [left, top] = [left, top].map(|edge| edge.round() as i64);
         let [width, height] = [width, height].map(|edge| (edge.round() as u32).max(1));
-        calibraw_core::diagnostics::record(format!(
-            "Export watermark: source={}x{} placed={width}x{height} at ({left}, {top}) in {output_width}x{output_height} opacity={}%",
-            image.width,
-            image.height,
-            watermark.opacity.percent(),
-        ));
         Ok(Self {
             image: Arc::clone(image),
-            slide_row_values: output_width.max(1) as usize * 3,
-            left,
-            top,
+            slide_row_values: row_width.max(1) as usize * 3,
+            left: left - i64::from(origin.0),
+            top: top - i64::from(origin.1),
             columns: build_lanczos_contributions(image.width, width)?,
             rows: build_lanczos_contributions(image.height, height)?,
             opacity: watermark.opacity.fraction(),
             linear: std::array::from_fn(|code| srgb_decode(code as f32 / 255.0)),
         })
+    }
+
+    /// Whether the watermark reaches row `y`.
+    pub(super) fn covers_row(&self, y: u32) -> bool {
+        usize::try_from(i64::from(y) - self.top).is_ok_and(|row| row < self.rows.len())
     }
 
     /// Blends the watermark over output row `y` on every slide, each clipped

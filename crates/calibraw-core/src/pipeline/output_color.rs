@@ -11,7 +11,7 @@ use super::color_profile::{
     compress_display_brightness, compress_gamut_distances, display_linear_rec2020_to_srgb,
     gamut_reach, rgb_fits_display,
 };
-use crate::color_math::{rec2020_to_linear_srgb, srgb_encode};
+use crate::color_math::{rec2020_to_linear_srgb, srgb_decode, srgb_encode};
 use crate::matrix::{transform, Matrix3};
 
 /// The ICC profile connection space white (ICC.1, the PCS illuminant field),
@@ -245,6 +245,20 @@ impl OutputTransform {
             rgb_fits_display(transform(to_output, srgb))
         });
         compress_gamut_distances(transform(to_output, within_white), self.reach)
+            .map(|value| self.transfer.encode(value))
+    }
+
+    /// Encoded output RGB in `[0, 1]` for `srgb`, an sRGB-encoded colour in
+    /// `[0, 1]`, converted exactly: a flat colour picked in sRGB, such as an
+    /// export frame's, which every output space holds. Unlike
+    /// [`Self::transform_rgb`] it is not compressed as light is, so sRGB
+    /// output keeps the value picked.
+    pub fn transform_srgb_color(&self, srgb: [f32; 3]) -> [f32; 3] {
+        let srgb = srgb.map(|value| value.clamp(0.0, 1.0));
+        if self.space == OutputColorSpace::Srgb {
+            return srgb;
+        }
+        transform(self.linear_srgb_to_output, srgb.map(srgb_decode))
             .map(|value| self.transfer.encode(value))
     }
 }

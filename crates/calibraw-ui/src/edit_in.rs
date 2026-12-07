@@ -74,8 +74,8 @@ pub(crate) struct EditInSettings {
 
 impl EditInSettings {
     /// What the handoff is rendered with: the whole photo at full size, with
-    /// its metadata and without the export watermark, which marks a finished
-    /// image rather than one handed on for more editing.
+    /// its metadata and without the export watermark and frame, which mark a
+    /// finished image rather than one handed on for more editing.
     pub(crate) fn export_settings(&self) -> ExportSettings {
         ExportSettings {
             resize_mode: ExportResizeMode::Original,
@@ -87,6 +87,7 @@ impl EditInSettings {
             bit_depth: self.format.bit_depth(),
             color_space: self.color_space,
             watermark: None,
+            frame: None,
             ..ExportSettings::default()
         }
     }

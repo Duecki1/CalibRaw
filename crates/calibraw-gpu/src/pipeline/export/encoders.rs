@@ -35,7 +35,7 @@ pub(super) fn export_tiled_png(
                 .context("create streaming PNG writer")
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut rows = SlideWriter::new(&mut streams, request.slide_width(), row_format);
+    let mut rows = SlideWriter::new(&mut streams, request.file_size().0, row_format);
     render_export_output(context, request, &mut rows, row_format)?;
     for stream in streams {
         stream.finish().context("finish streaming PNG data")?;
@@ -51,7 +51,7 @@ fn write_png_header(
     request: ExportRequest<'_>,
     output: ExportOutput<'_>,
 ) -> Result<png::Writer<BufWriter<fs::File>>> {
-    let (width, height) = (request.slide_width(), request.window.height);
+    let (width, height) = request.file_size();
     let file = open_export_destination(output)
         .with_context(|| format!("create export {}", output.path.display()))?;
     let mut info = png::Info::with_size(width, height);
@@ -101,16 +101,16 @@ fn render_slide_rasters(
     row_format: ExportRowFormat,
     mut encode: impl FnMut(ExportOutput<'_>, &[u8]) -> Result<()>,
 ) -> Result<()> {
-    let slide_bytes = u64::from(request.slide_width())
-        * u64::from(request.window.height)
-        * row_format.bytes_per_pixel() as u64;
+    let (file_width, file_height) = request.file_size();
+    let slide_bytes =
+        u64::from(file_width) * u64::from(file_height) * row_format.bytes_per_pixel() as u64;
     let mut writers = request
         .outputs
         .iter()
         .map(|&output| IntermediateWriter::new(output, slide_bytes, context.memory, "raster"))
         .collect::<Result<Vec<_>>>()?;
     {
-        let mut rows = SlideWriter::new(&mut writers, request.slide_width(), row_format);
+        let mut rows = SlideWriter::new(&mut writers, file_width, row_format);
         render_export_output(context, request, &mut rows, row_format)?;
         rows.flush().context("flush slide rasters")?;
     }
@@ -134,9 +134,10 @@ pub(super) fn export_tiled_jpeg(
     request: ExportRequest<'_>,
     quality: u8,
 ) -> Result<()> {
+    let (width, height) = request.file_size();
     let jpeg = JpegEncodeRequest {
-        width: request.slide_width(),
-        height: request.window.height,
+        width,
+        height,
         quality: quality.clamp(1, 100),
         keep_metadata: request.keep_metadata,
         metadata: request.metadata,
@@ -152,7 +153,7 @@ pub(super) fn export_tiled_jpeg(
     };
     // The picture is compressed on its own thread as its rows arrive, so it is never held
     // whole.
-    let row_bytes = request.window.width as usize * ExportRowFormat::Rgb8.bytes_per_pixel();
+    let row_bytes = width as usize * ExportRowFormat::Rgb8.bytes_per_pixel();
     hand_off(
         "jpeg",
         JPEG_QUEUE_ROWS,
@@ -178,7 +179,7 @@ pub(super) fn export_tiled_jxl(
         request.color.is_srgb(),
         "JPEG XL export supports sRGB output only"
     );
-    let (width, height) = (request.slide_width(), request.window.height);
+    let (width, height) = request.file_size();
     anyhow::ensure!(
         width > 1 && height > 1,
         "JPEG XL encoder requires width and height greater than one pixel"

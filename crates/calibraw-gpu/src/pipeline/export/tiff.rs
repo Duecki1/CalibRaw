@@ -22,7 +22,7 @@ pub(super) fn export_tiled_tiff(
             Ok(writer)
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut rows = SlideWriter::new(&mut writers, request.slide_width(), row_format);
+    let mut rows = SlideWriter::new(&mut writers, request.file_size().0, row_format);
     render_export_output(context, request, &mut rows, row_format)?;
     rows.flush().context("flush TIFF export")?;
     Ok(())
@@ -151,7 +151,7 @@ pub(super) fn write_tiff_header<W: Write>(
         1u16
     };
     let bytes_per_pixel = u64::from(bits / 8) * 3;
-    let (width, height) = (request.slide_width(), request.window.height);
+    let (width, height) = request.file_size();
     let pixel_bytes = u64::from(width)
         .checked_mul(u64::from(height))
         .and_then(|pixels| pixels.checked_mul(bytes_per_pixel))

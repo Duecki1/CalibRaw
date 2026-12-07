@@ -10,6 +10,7 @@ mod masks;
 pub(super) use masks::MaskToolInput;
 mod area;
 mod area_picker;
+mod frame;
 mod point_color;
 mod shape_guides;
 mod watermark;

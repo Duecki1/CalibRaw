@@ -33,10 +33,12 @@ mod crop;
 mod destination;
 mod diagnostics;
 mod encoders;
+mod frame;
 mod geometry_output;
 mod handoff;
 mod intermediate;
 mod mask_ahead;
+mod ratio;
 mod raw_stage_store;
 mod resize;
 mod tiff;
@@ -44,11 +46,14 @@ pub use carousel::*;
 pub use crop::*;
 use destination::*;
 use encoders::*;
+pub use frame::{ExportFrame, FrameColor, FramePlacement, FrameShape, FrameSides, OutputLayout};
+use frame::{FrameWriter, PlacedFrame};
 use geometry_output::*;
 use handoff::*;
 pub(super) use intermediate::intermediate_allowance;
 use intermediate::*;
 use mask_ahead::*;
+pub use ratio::OutputRatio;
 use raw_stage_store::*;
 use resize::*;
 use tiff::*;
@@ -172,12 +177,22 @@ struct ExportRequest<'a> {
     bit_depth: ExportBitDepth,
     color: &'a ResolvedExportColor,
     watermark: Option<&'a ExportWatermark>,
+    /// The border around the photo; `window` is the photo alone. Never on a carousel.
+    frame: Option<PlacedFrame>,
 }
 
 impl ExportRequest<'_> {
     /// Width of each output file, in pixels; every file is the window's height.
     fn slide_width(&self) -> u32 {
         self.window.width / u32::try_from(self.outputs.len().max(1)).unwrap_or(u32::MAX)
+    }
+
+    /// Width and height of each output file: a slide, or the frame around the photo.
+    fn file_size(&self) -> (u32, u32) {
+        match self.frame {
+            Some(frame) => frame.layout.file_size(),
+            None => (self.slide_width(), self.window.height),
+        }
     }
 
     /// The output whose directory holds intermediates of the whole render.

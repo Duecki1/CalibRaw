@@ -159,33 +159,47 @@ pub(super) fn encode_output_row(
         }
 
         let transform = transform.context("integer export requires an output color transform")?;
-        let device = transform.transform_rgb([rgb[0], rgb[1], rgb[2]]);
-        match row_format {
-            ExportRowFormat::Rgb8 | ExportRowFormat::Rgba8 => {
-                for value in device {
-                    encoded.push((value.clamp(0.0, 1.0) * 255.0).round() as u8);
-                }
-                if row_format == ExportRowFormat::Rgba8 {
-                    encoded.push(255);
-                }
-            }
-            ExportRowFormat::Rgba16Be | ExportRowFormat::Rgb16Le => {
-                for value in device {
-                    let sample = (value.clamp(0.0, 1.0) * 65_535.0).round() as u16;
-                    if row_format == ExportRowFormat::Rgb16Le {
-                        encoded.extend_from_slice(&sample.to_le_bytes());
-                    } else {
-                        encoded.extend_from_slice(&sample.to_be_bytes());
-                    }
-                }
-                if row_format == ExportRowFormat::Rgba16Be {
-                    encoded.extend_from_slice(&u16::MAX.to_be_bytes());
-                }
-            }
-            ExportRowFormat::RgbF32Le => unreachable!(),
-        }
+        push_device_pixel(
+            &mut encoded,
+            transform.transform_rgb([rgb[0], rgb[1], rgb[2]]),
+            row_format,
+        );
     }
     Ok(encoded)
+}
+
+/// Appends `device`, encoded output RGB in `[0, 1]`, to `encoded` as one pixel of an integer
+/// `row_format`; opaque alpha where it has one. A float row holds linear light, not device
+/// values, and gets nothing.
+pub(super) fn push_device_pixel(
+    encoded: &mut Vec<u8>,
+    device: [f32; 3],
+    row_format: ExportRowFormat,
+) {
+    match row_format {
+        ExportRowFormat::Rgb8 | ExportRowFormat::Rgba8 => {
+            for value in device {
+                encoded.push((value.clamp(0.0, 1.0) * 255.0).round() as u8);
+            }
+            if row_format == ExportRowFormat::Rgba8 {
+                encoded.push(255);
+            }
+        }
+        ExportRowFormat::Rgba16Be | ExportRowFormat::Rgb16Le => {
+            for value in device {
+                let sample = (value.clamp(0.0, 1.0) * 65_535.0).round() as u16;
+                if row_format == ExportRowFormat::Rgb16Le {
+                    encoded.extend_from_slice(&sample.to_le_bytes());
+                } else {
+                    encoded.extend_from_slice(&sample.to_be_bytes());
+                }
+            }
+            if row_format == ExportRowFormat::Rgba16Be {
+                encoded.extend_from_slice(&u16::MAX.to_be_bytes());
+            }
+        }
+        ExportRowFormat::RgbF32Le => {}
+    }
 }
 
 /// Copies `rgb`, the developed pixels of `part` (source pixels), into `band`, the rows of

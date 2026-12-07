@@ -75,6 +75,8 @@ pub(crate) struct PreviewViewportInput {
     space_pan_active: bool,
     /// The carousel stencil is being dragged, so the primary button does not pan.
     carousel_grabbed: bool,
+    /// The export frame drawn around the photo, which fitting keeps in view.
+    frame: Option<ExportFrame>,
 }
 
 impl PreviewViewportInput {
@@ -102,6 +104,7 @@ impl PreviewViewportInput {
             space_pan_active: app.preview.space_pan_active,
             carousel_grabbed: app.ui.sidebar_tab == SidebarTab::Export
                 && app.export.carousel.grabbed(),
+            frame: app.previewed_frame(),
         }
     }
 }
@@ -133,6 +136,7 @@ pub(crate) struct PreviewViewport {
     /// Space-drag navigation owns the primary button; see `space_pan`.
     space_pan: bool,
     carousel_grabbed: bool,
+    frame: Option<ExportFrame>,
     fit_gesture: bool,
     moved: bool,
     response: egui::Response,
@@ -164,8 +168,8 @@ impl PreviewViewport {
     /// Where a photo of `size` pixels shows in this view at its zoom and
     /// centre, fitted to the canvas as this photo is: Compare's reference.
     pub(super) fn image_rect_for(&self, size: [u32; 2]) -> Rect {
-        let aspect = size[0] as f32 / size[1].max(1) as f32;
-        let base_size = fitted_image_size(self.canvas_rect.size(), aspect);
+        let (aspect, photo_share) = framed_fit(self.frame, size[0] as f32, size[1] as f32);
+        let base_size = fitted_image_size(self.canvas_rect.size(), aspect) * photo_share;
         zoomed_image_rect(self.outer_rect, base_size, self.zoom, self.center)
     }
 
@@ -397,6 +401,9 @@ impl Preview {
             source_size
         };
         let image_aspect = geometry_width as f32 / geometry_height.max(1) as f32;
+        // Without a frame, the photo's own aspect and all of the fitted size.
+        let (fit_aspect, photo_share) =
+            framed_fit(input.frame, geometry_width as f32, geometry_height as f32);
         // Crop's handles sit on the photo's edges: the fitted photo keeps
         // half a handle clear of the canvas, so none is cut off.
         let fit_rect = if crop_preview {
@@ -416,10 +423,10 @@ impl Preview {
             // Portrait has a width-fitted image, independent of the tool sheet.
             egui::vec2(
                 fit_rect.width(),
-                fit_rect.width() / image_aspect.max(f32::EPSILON),
-            )
+                fit_rect.width() / fit_aspect.max(f32::EPSILON),
+            ) * photo_share
         } else {
-            fitted_image_size(fit_rect.size(), image_aspect)
+            fitted_image_size(fit_rect.size(), fit_aspect) * photo_share
         };
         actions.push(PreviewViewportAction::SetSourceAxesSwapped(
             input.geometry.quarter_turns % 2 == 1,
@@ -491,6 +498,7 @@ impl Preview {
             touch_navigation,
             space_pan,
             carousel_grabbed: input.carousel_grabbed,
+            frame: input.frame,
             fit_gesture: false,
             moved: false,
             response,
@@ -1010,7 +1018,14 @@ impl Preview {
                     }
                     Self::paint_carousel(ui, stencil, layout);
                 }
-                None => Self::paint_watermark(ui, watermark, layout.image_rect, layout),
+                None => {
+                    // The watermark sits in the framed file, as the export places it.
+                    let file = match app.previewed_frame() {
+                        Some(frame) => Self::paint_frame(ui, frame, layout),
+                        None => layout.image_rect,
+                    };
+                    Self::paint_watermark(ui, watermark, file, layout);
+                }
             }
         }
     }

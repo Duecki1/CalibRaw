@@ -131,6 +131,9 @@ pub struct ExportSettings {
     pub color_space: OutputColorSpace,
     /// Drawn over the output; `None` exports the photo alone.
     pub watermark: Option<ExportWatermark>,
+    /// Drawn around the photo, which the file grows to hold; `None` exports the photo alone.
+    /// A carousel's slides have none.
+    pub frame: Option<ExportFrame>,
 }
 
 impl Default for ExportSettings {
@@ -146,6 +149,7 @@ impl Default for ExportSettings {
             bit_depth: ExportBitDepth::Sixteen,
             color_space: OutputColorSpace::Srgb,
             watermark: None,
+            frame: None,
         }
     }
 }
@@ -185,16 +189,6 @@ impl ExportSettings {
         let output_width = (width * scale).round().clamp(1.0, u32::MAX as f64) as u32;
         let output_height = (height * scale).round().clamp(1.0, u32::MAX as f64) as u32;
         (output_width, output_height)
-    }
-
-    pub fn checked_output_dimensions(
-        &self,
-        source_width: u32,
-        source_height: u32,
-    ) -> Result<(u32, u32)> {
-        let dimensions = self.output_dimensions(source_width, source_height);
-        validate_export_dimensions(dimensions.0, dimensions.1)?;
-        Ok(dimensions)
     }
 }
 

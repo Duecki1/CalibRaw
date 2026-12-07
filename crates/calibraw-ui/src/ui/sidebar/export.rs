@@ -48,11 +48,12 @@ pub(crate) struct ExportControlsChange {
     pub(crate) include_rating: Option<bool>,
     pub(crate) carousel: Option<CarouselAction>,
     pub(crate) watermark: Option<WatermarkAction>,
+    pub(crate) frame: Option<FrameAction>,
 }
 
-/// The File, Size, Color space, Watermark and Metadata groups, shared by the
-/// Export panel and the library's export dialog. `carousel` adds its group
-/// after Watermark; the dialog has none, as each photo places its own
+/// The File, Size, Color space, Watermark, Frame and Metadata groups, shared
+/// by the Export panel and the library's export dialog. `carousel` adds its
+/// group after Frame; the dialog has none, as each photo places its own
 /// stencil.
 pub(crate) fn export_settings_controls(
     ui: &mut Ui,
@@ -60,6 +61,7 @@ pub(crate) fn export_settings_controls(
     settings: &mut crate::pipeline::ExportSettings,
     carousel: Option<CarouselView>,
     watermark: WatermarkView,
+    frame: FrameView,
 ) -> ExportControlsChange {
     let previous_color_space = settings.color_space;
     let format_changed = export_format_card(ui, format, settings);
@@ -71,6 +73,7 @@ pub(crate) fn export_settings_controls(
     let color_space =
         (settings.color_space != previous_color_space).then_some(settings.color_space);
     let watermark = super::watermark::watermark_card(ui, watermark);
+    let frame = super::frame::frame_card(ui, frame);
     let carousel = carousel.and_then(|view| super::carousel::carousel_card(ui, view));
     let previous_include_rating = settings.include_rating;
     export_metadata_card(ui, settings);
@@ -82,6 +85,7 @@ pub(crate) fn export_settings_controls(
         include_rating,
         carousel,
         watermark,
+        frame,
     }
 }
 
@@ -423,8 +427,8 @@ impl Sidebar {
                     .geometry
                     .crop_pixel_dimensions(raw.width, raw.height);
                 app.export
-                    .settings
-                    .checked_output_dimensions(width, height)
+                    .rendered_settings(&app.export.settings)
+                    .output_layout(width, height)
                     .is_ok()
             })
         };
@@ -580,12 +584,14 @@ impl Sidebar {
                     moduwu_design::card_gap(ui);
                 }
                 let carousel = app.carousel_view();
+                let frame_view = app.frame_view();
                 let change = export_settings_controls(
                     ui,
                     &mut app.export.format,
                     &mut app.export.settings,
                     Some(carousel),
                     app.export.watermark.view(),
+                    frame_view,
                 );
                 if change.format_changed
                     || change.color_space.is_some()
@@ -598,6 +604,9 @@ impl Sidebar {
                 }
                 if let Some(action) = change.watermark {
                     app.apply_watermark_action(action);
+                }
+                if let Some(action) = change.frame {
+                    app.apply_frame_action(action);
                 }
 
                 if let Some((fraction, phase)) = app.edit_replay_progress_state() {

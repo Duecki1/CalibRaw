@@ -4,8 +4,8 @@ use crate::app::{
 };
 use crate::i18n::tr_fmt;
 use crate::pipeline::{
-    BrushMode, GeometryMapping, GeometryTransform, Homography, LensGeometryMap, MaskCombineMode,
-    MaskGeometry, MaskKind, RetouchStroke,
+    BrushMode, ExportFrame, GeometryMapping, GeometryTransform, Homography, LensGeometryMap,
+    MaskCombineMode, MaskGeometry, MaskKind, RetouchStroke,
 };
 use crate::ui::mask_component_color;
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Sense, Shape, Stroke, Ui};
