@@ -6,6 +6,7 @@ use crate::placement::{
     GpuJobRecord, SessionOptions,
 };
 use crate::registry::{AiFeature, AiModel};
+use crate::run_times;
 use anyhow::Result;
 use std::{
     ops::{Deref, DerefMut},
@@ -14,6 +15,7 @@ use std::{
         atomic::{AtomicU8, Ordering},
         Mutex, MutexGuard, OnceLock, TryLockError,
     },
+    time::Instant,
 };
 
 /// Features whose models may stay loaded between jobs, typically those whose
@@ -291,7 +293,14 @@ pub(crate) fn acquire_model_session(
         // A session on the CPU for lack of GPU memory moves to the GPU once
         // the GPU has room.
         |session| !session.gpu_now_fits(),
-        || create_session_with_fallback(source, options),
+        // Loading counts toward the job's time on this device: with one
+        // slot, a job of several models loads them again each time.
+        || {
+            let started = Instant::now();
+            let session = create_session_with_fallback(model, source, options)?;
+            run_times::note_run(model, session.run_device(), started.elapsed());
+            anyhow::Ok(session)
+        },
     )?;
     let gpu_job = runtime
         .active

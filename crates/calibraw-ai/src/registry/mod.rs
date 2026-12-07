@@ -5,6 +5,7 @@
 pub(crate) mod artifact;
 pub(crate) mod install;
 
+use crate::config::{MemoryClass, CAPABILITIES};
 use crate::pipeline::BIG_LAMA_INPUT_EDGE;
 use crate::placement::quirks::WebGpuCpuNodes;
 use crate::placement::{CpuFallbackProfile, SessionOptions};
@@ -57,6 +58,22 @@ impl AiModel {
             Self::RawNindLinear => &RAWNIND_LINEAR,
             Self::PersonDetector => &PERSON_DETECTOR,
             Self::BodyParts => &BODY_PARTS,
+        }
+    }
+
+    /// The session options its jobs use on this device: the spec's, except
+    /// that with `MemoryClass::Constrained` the depth models run on the CPU,
+    /// in the lean session every model gets there (`placement::session`),
+    /// beside the RAW preview. The quality ratings place models with these
+    /// too (`suitability`).
+    pub(crate) const fn session_options(self) -> SessionOptions {
+        let options = self.spec().session;
+        match (self, CAPABILITIES.memory) {
+            (
+                Self::Depth | Self::SceneGeometryLow | Self::SceneGeometryMedium,
+                MemoryClass::Constrained,
+            ) => options.cpu_only(),
+            _ => options,
         }
     }
 }

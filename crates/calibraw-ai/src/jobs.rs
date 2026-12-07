@@ -1,10 +1,12 @@
 //! The worker thread every AI job runs on: it reports downloads and progress,
 //! turns a panic inside ONNX Runtime into an error, always ends with
 //! `AiJobEvent::Finished` and records how long the job took in
-//! `diagnostics` ("AI job calibraw-onnx-mask finished in 18.81 s").
+//! `diagnostics` ("AI job calibraw-onnx-mask finished in 18.81 s"). A job
+//! that succeeds keeps its models' run times (`run_times`).
 
 use crate::registry::install::{ModelDownloadProgress, ModelInstallSpec};
 use crate::registry::ModelSpec;
+use crate::run_times::JobRuns;
 use anyhow::Result;
 use std::{
     panic::AssertUnwindSafe,
@@ -138,6 +140,7 @@ where
         .name(kind.thread.to_owned())
         .spawn(move || {
             let started = Instant::now();
+            let runs = JobRuns::begin();
             let result = std::panic::catch_unwind(AssertUnwindSafe(|| run(&context)))
                 .unwrap_or_else(|panic| {
                     let message = panic
@@ -148,6 +151,7 @@ where
                     Err(anyhow::anyhow!("{}: {message}", kind.panicked))
                 });
             let seconds = started.elapsed().as_secs_f64();
+            runs.end(result.is_ok());
             calibraw_core::diagnostics::record(match &result {
                 Ok(_) => format!("AI job {} finished in {seconds:.2} s", kind.thread),
                 Err(error) => format!(

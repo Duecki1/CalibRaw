@@ -16,8 +16,10 @@ use crate::models::masks::mask_model_retention;
 use crate::models::subject::{SubjectMaskQuality, SubjectModelPrecision};
 use crate::pipeline::{LoadedRaw, MaskImage, MaskRgbImage, PersonPart, RemoveEditState};
 use crate::registry::{AiModel, ModelInfo};
+use crate::run_times;
 use crate::runtime::initialize_runtime;
 use crate::slot::with_model_session;
+use crate::suitability::QualityChoice;
 use anyhow::{Context, Result};
 use image::{ImageBuffer, Rgba};
 use serde::{Deserialize, Serialize};
@@ -756,6 +758,16 @@ pub fn spawn_people_mask(worker: PeopleMaskWorkerRequest) -> mpsc::Receiver<Peop
         cancellation,
     } = worker;
     spawn_job(&PEOPLE_JOB, cancellation, move |job| {
+        // Devices without body parts have no People quality to rate.
+        match models.segmentation() {
+            PeopleSegmentation::BodyParts => {
+                run_times::declare_quality(QualityChoice::People(PeopleMaskQuality::Medium));
+            }
+            PeopleSegmentation::OutlinedBodyParts => {
+                run_times::declare_quality(QualityChoice::People(PeopleMaskQuality::High));
+            }
+            PeopleSegmentation::Outline => {}
+        }
         job.install(
             AiModel::PersonDetector.spec(),
             models.detector(),

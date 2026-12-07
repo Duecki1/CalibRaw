@@ -7,7 +7,9 @@ use super::normalized_rgb_input;
 use crate::config::{AiCapabilities, MemoryClass, CAPABILITIES};
 use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobKind};
 use crate::registry::{AiModel, InputShape};
+use crate::run_times;
 use crate::runtime::initialize_runtime;
+use crate::suitability::QualityChoice;
 use anyhow::{Context, Result};
 use image::{imageops::FilterType, ImageBuffer, Rgba};
 use serde::{Deserialize, Serialize};
@@ -89,12 +91,18 @@ impl ObjectMaskQuality {
     }
 
     /// Bytes of every model this quality downloads.
-    pub const fn download_bytes(self) -> u64 {
-        let refiner = match self.refiner() {
-            Some(model) => model.spec().artifact.bytes,
-            None => 0,
-        };
-        self.encoder().spec().artifact.bytes + self.decoder().spec().artifact.bytes + refiner
+    pub fn download_bytes(self) -> u64 {
+        self.models()
+            .iter()
+            .map(|model| model.spec().artifact.bytes)
+            .sum()
+    }
+
+    /// Every model a new selection of this quality runs, in order.
+    pub(crate) fn models(self) -> Vec<AiModel> {
+        let mut models = vec![self.encoder(), self.decoder()];
+        models.extend(self.refiner());
+        models
     }
 
     const fn encoder(self) -> AiModel {
@@ -236,6 +244,7 @@ pub fn spawn_object_mask(worker: ObjectMaskWorkerRequest) -> mpsc::Receiver<Obje
     } = worker;
     spawn_job(&OBJECT_JOB, cancellation, move |job| {
         let quality = models.quality;
+        run_times::declare_quality(QualityChoice::Object(quality));
         job.install(quality.encoder().spec(), &models.encoder, downloads.model)?;
         job.install(quality.decoder().spec(), &models.decoder, downloads.model)?;
         if let Some((model, path)) = quality.refiner().zip(models.refiner.as_deref()) {

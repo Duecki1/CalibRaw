@@ -12,8 +12,6 @@
 use super::masks::mask_model_retention;
 use super::scene_geometry::{self, SceneGeometry, SceneGeometryModel};
 use super::{fitted_input_size, normalized_rgb_input};
-use crate::config::{MemoryClass, CAPABILITIES};
-use crate::placement::SessionOptions;
 use crate::registry::{AiModel, InputShape, ModelInfo};
 use crate::slot::with_model_session;
 use anyhow::{Context, Result};
@@ -56,20 +54,6 @@ const FULL_FRAME_HALF_DIAGONAL: f32 = 21.633;
 /// Whether the model is on disk, without hashing it (`ModelSpec::is_present`).
 pub fn depth_model_is_present(path: &Path) -> bool {
     AiModel::Depth.spec().is_present(path)
-}
-
-fn session_options() -> SessionOptions {
-    session_options_for(CAPABILITIES.memory)
-}
-
-const fn session_options_for(memory: MemoryClass) -> SessionOptions {
-    let options = AiModel::Depth.spec().session;
-    match memory {
-        // Depth runs on the CPU beside the RAW preview, in the lean session
-        // every model gets there (`placement::session`).
-        MemoryClass::Constrained => options.cpu_only(),
-        MemoryClass::Standard => options,
-    }
 }
 
 /// The model's input size, width and height, for a `width` × `height` photo.
@@ -133,7 +117,7 @@ fn infer_disparity(
     let disparity = with_model_session(
         AiModel::Depth,
         model_path,
-        session_options(),
+        AiModel::Depth.session_options(),
         mask_model_retention(true),
         |session| {
             session.run_with_fallback("depth ONNX inference", |ort_session, _| {

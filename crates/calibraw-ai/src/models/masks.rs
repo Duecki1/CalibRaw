@@ -6,8 +6,10 @@ use crate::config::CAPABILITIES;
 use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobKind};
 use crate::pipeline::{MaskImage, SceneDepth};
 use crate::registry::AiModel;
+use crate::run_times;
 use crate::runtime::initialize_runtime;
 use crate::slot::ModelRetention;
+use crate::suitability::QualityChoice;
 use anyhow::{Context, Result};
 use image::{ImageBuffer, Rgba};
 use std::{
@@ -98,6 +100,15 @@ pub fn spawn_ai_mask(
 ) -> mpsc::Receiver<AiMaskEvent> {
     spawn_job(&MASK_JOB, cancellation, move |job| {
         job.ensure_not_cancelled()?;
+        match (request.model, &request.scene_geometry) {
+            (AiMaskModel::Subject, _) => {
+                run_times::declare_quality(QualityChoice::Subject(request.subject_quality));
+            }
+            (AiMaskModel::Depth, Some(geometry)) => {
+                run_times::declare_quality(QualityChoice::SceneDepth(geometry.quality));
+            }
+            (AiMaskModel::Depth, None) | (AiMaskModel::Sky, _) => {}
+        }
         let model = match request.model {
             AiMaskModel::Subject => request.subject_quality.ai_model(request.subject_precision),
             AiMaskModel::Sky => AiModel::SkySeg,

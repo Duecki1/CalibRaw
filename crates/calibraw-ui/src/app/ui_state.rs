@@ -168,6 +168,9 @@ pub(crate) struct UiState {
     /// choice changed while another runtime is already loaded.
     pub(crate) runtime_restart_prompt: Option<String>,
     pub(crate) onboarding_step: Option<OnboardingStep>,
+    /// Setup's AI quality step has set the qualities not chosen yet to the
+    /// recommended ones in this run (`preselect_recommended_ai_qualities`).
+    pub(in crate::app) ai_qualities_preselected: bool,
     /// The feature tip offered and not yet answered.
     pub(in crate::app) tip: Option<ShownTip>,
     /// Which tip the progress dialog of a long task shows.

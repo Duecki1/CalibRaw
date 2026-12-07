@@ -12,12 +12,15 @@ use super::providers::{cpu_provider, offered_providers, with_gpu_provider};
 use super::quirks::{self, WebGpuCpuNodes};
 use super::status::publish_status;
 use crate::config::{constrained_cpu_sessions, MemoryClass, CAPABILITIES};
+use crate::registry::AiModel;
+use crate::run_times::{self, RunDevice};
 use anyhow::{Context, Result};
 use ort::session::{
     builder::{GraphOptimizationLevel, SessionBuilder},
     Session,
 };
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 const MIB: u64 = 1 << 20;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -201,6 +204,8 @@ fn create_accelerated_session(
 
 pub(crate) struct FallbackSession {
     session: Session,
+    /// The model it runs, which its run times are noted for (`run_times`).
+    model: AiModel,
     source: PathBuf,
     options: SessionOptions,
     placement: Placement,
@@ -231,6 +236,14 @@ impl FallbackSession {
 
     pub(crate) fn on_gpu(&self) -> bool {
         matches!(self.placement, Placement::Gpu { .. })
+    }
+
+    pub(crate) fn run_device(&self) -> RunDevice {
+        if self.on_gpu() {
+            RunDevice::Gpu
+        } else {
+            RunDevice::Cpu
+        }
     }
 
     /// Whether this session is on the CPU only because GPU memory was short,
@@ -274,17 +287,25 @@ impl FallbackSession {
         false
     }
 
+    /// Runs `run` on this session, and on a CPU session in its place when
+    /// its GPU provider fails. Notes how long a run took for the job's run
+    /// times (`run_times`), except a run that had to move to the CPU, whose
+    /// time includes the failed attempt and the new session.
     pub(crate) fn run_with_fallback<T, F>(&mut self, operation: &str, mut run: F) -> Result<T>
     where
         F: FnMut(&mut Session, bool) -> Result<T>,
     {
+        let started = Instant::now();
         let Placement::Gpu { provider, .. } = self.placement else {
-            return run(&mut self.session, false);
+            let value = run(&mut self.session, false)?;
+            run_times::note_run(self.model, RunDevice::Cpu, started.elapsed());
+            return Ok(value);
         };
         let result = run(&mut self.session, true);
         let failure = match GpuFailure::check(operation, result, self.logged_gpu_errors.since()) {
             Ok(value) => {
                 out_of_memory::forget(&self.source);
+                run_times::note_run(self.model, RunDevice::Gpu, started.elapsed());
                 return Ok(value);
             }
             Err(failure) => failure,
@@ -330,10 +351,11 @@ impl FallbackSession {
 }
 
 pub(crate) fn create_session_with_fallback(
-    model: impl AsRef<Path>,
+    model: AiModel,
+    source: impl AsRef<Path>,
     options: SessionOptions,
 ) -> Result<FallbackSession> {
-    let source = model.as_ref().to_path_buf();
+    let source = source.as_ref().to_path_buf();
     let (mut placement, mut offers) = current_placement(&source, &options);
     let mut setup_failures = Vec::new();
 
@@ -350,6 +372,7 @@ pub(crate) fn create_session_with_fallback(
                 publish_status(options.model_name, placement, offer.adapter);
                 return Ok(FallbackSession {
                     session,
+                    model,
                     source,
                     options,
                     placement,
@@ -409,6 +432,7 @@ pub(crate) fn create_session_with_fallback(
 
     Ok(FallbackSession {
         session,
+        model,
         source,
         options,
         placement,

@@ -129,6 +129,7 @@ fn show_preview(ui: &mut egui::Ui, app: &mut CalibRawApp) {
 }
 
 fn show_ai_quality(ui: &mut egui::Ui, app: &mut CalibRawApp) {
+    app.preselect_recommended_ai_qualities();
     Settings::show_setup_options(ui, app, OnboardingStep::AiQuality);
     ui.add_space(moduwu_design::SPACE_SM);
     ui.small(crate::ui::settings::subject_mask_quality_descriptions());
@@ -350,7 +351,7 @@ impl OnboardingStep {
                 tr("Choose the balance between interactive preview detail and GPU memory use.")
             }
             Self::AiQuality => {
-                tr("Choose the model quality for subject masks, people masks and scene depth on this device. Higher quality takes longer. Models are downloaded when first needed.")
+                tr("Choose the model quality for subject, people and object masks and scene depth on this device. Each choice shows how well it suits this device. Models are downloaded when first needed.")
             }
             Self::CopyPaste => {
                 tr("Choose which edit categories are included when copying and pasting adjustments.")

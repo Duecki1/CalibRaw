@@ -132,6 +132,43 @@ pub(super) fn offered_providers(gpu: Option<&GpuIdentity>) -> Vec<ProviderOffer>
         .collect()
 }
 
+/// GPU memory the quality ratings leave the editor beside a forecast
+/// session (`forecast_providers`): the free memory they assume is at most the
+/// adapter's budget less this, also while no photo is open.
+const EDITOR_GPU_RESERVE: u64 = 1536 << 20;
+
+/// The providers sessions would be offered, for the quality ratings
+/// (`placement::forecast`), without loading a runtime: those of the loaded
+/// one, or before a runtime is loaded WebGPU on the editor's adapter, which
+/// every runtime with a GPU build offers. Free memory leaves the editor
+/// `EDITOR_GPU_RESERVE`.
+pub(super) fn forecast_providers(gpu: Option<&GpuIdentity>) -> Vec<ProviderOffer> {
+    let mut offers = if crate::runtime::runtime_loaded_in_process() {
+        offered_providers(gpu)
+    } else {
+        PLATFORM_PROVIDERS
+            .iter()
+            .map(|&provider| ProviderOffer {
+                provider,
+                free_memory: gpu
+                    .and_then(GpuIdentity::memory)
+                    .map(|memory| memory.available()),
+                adapter: gpu.map(|gpu| gpu.name().to_owned()),
+                shared_memory: SHARED_GPU_MEMORY,
+            })
+            .collect()
+    };
+    let budget = gpu
+        .and_then(GpuIdentity::memory)
+        .map(|memory| memory.budget.saturating_sub(EDITOR_GPU_RESERVE));
+    for offer in &mut offers {
+        if let (Some(free), Some(budget), Some(_)) = (offer.free_memory, budget, &offer.adapter) {
+            offer.free_memory = Some(free.min(budget));
+        }
+    }
+    offers
+}
+
 /// Options for the WebGPU provider, prefixed with its name as `with_devices`
 /// expects:
 /// - `powerPreference`: the adapter the editor's eframe device asks for.

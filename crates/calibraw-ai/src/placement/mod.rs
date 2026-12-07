@@ -26,6 +26,7 @@ pub(crate) use session::{
 pub use status::{ai_session_statuses, AiSessionStatus};
 
 use crate::config::{GpuIdentity, RuntimeSource};
+use crate::registry::AiModel;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 
@@ -105,10 +106,42 @@ fn acceleration_settings() -> AccelerationSettings {
     }
 }
 
+/// Where new sessions would be placed now, for the quality ratings
+/// (`suitability`), which place every model of a quality as `place` will
+/// when it runs. Taking one loads no runtime (`forecast_providers`).
+pub(crate) struct Forecast {
+    settings: AccelerationSettings,
+    offers: Vec<ProviderOffer>,
+}
+
+pub(crate) fn forecast() -> Forecast {
+    let settings = acceleration_settings();
+    let offers = if settings.usable() {
+        providers::forecast_providers(editor_gpu())
+    } else {
+        Vec::new()
+    };
+    Forecast { settings, offers }
+}
+
+impl Forecast {
+    /// Where a session of `model` would run, with the options its jobs use
+    /// and what is known of it running out of GPU memory before.
+    pub(crate) fn place(&self, model: AiModel) -> Placement {
+        let source = crate::config::model_root().join(model.spec().artifact.cache_filename);
+        place(
+            &model.session_options(),
+            &self
+                .settings
+                .with_providers(&self.offers, out_of_memory::lookup(&source)),
+        )
+    }
+}
+
 /// The GPU the editor renders with, once the app has set it.
 static EDITOR_GPU: OnceLock<GpuIdentity> = OnceLock::new();
 
-fn editor_gpu() -> Option<&'static GpuIdentity> {
+pub(crate) fn editor_gpu() -> Option<&'static GpuIdentity> {
     EDITOR_GPU.get()
 }
 

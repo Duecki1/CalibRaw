@@ -9,7 +9,6 @@
 use super::fitted_input_size;
 use super::masks::mask_model_retention;
 use crate::config::{MemoryClass, CAPABILITIES};
-use crate::placement::SessionOptions;
 use crate::registry::{AiModel, InputShape, ModelInfo};
 use crate::slot::with_model_session;
 use anyhow::{Context, Result};
@@ -54,7 +53,7 @@ impl SceneDepthQuality {
         self.ai_model().spec().info()
     }
 
-    pub(super) const fn ai_model(self) -> AiModel {
+    pub(crate) const fn ai_model(self) -> AiModel {
         match self {
             Self::Low => AiModel::SceneGeometryLow,
             Self::Medium => AiModel::SceneGeometryMedium,
@@ -66,15 +65,6 @@ impl SceneDepthQuality {
         match self {
             Self::Low => 2400,
             Self::Medium => 3600,
-        }
-    }
-
-    const fn session_options(self, memory: MemoryClass) -> SessionOptions {
-        let options = self.ai_model().spec().session;
-        match memory {
-            // As the depth model: on the CPU beside the RAW preview.
-            MemoryClass::Constrained => options.cpu_only(),
-            MemoryClass::Standard => options,
         }
     }
 }
@@ -142,7 +132,7 @@ pub(super) fn scene_geometry(
     let (normal_shape, normals, mask_shape, mask, point_shape, points) = with_model_session(
         model,
         &geometry_model.path,
-        quality.session_options(CAPABILITIES.memory),
+        model.session_options(),
         mask_model_retention(true),
         |session| {
             session.run_with_fallback("normal-model ONNX inference", |ort_session, _| {

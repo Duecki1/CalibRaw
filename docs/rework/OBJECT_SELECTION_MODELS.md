@@ -251,7 +251,9 @@ the download, but it was not tested.
   the Subject, People and Scene depth qualities (`ObjectMaskQuality`,
   serialized `low`, `medium`, `high`). Settings and the setup's AI quality
   step offer it everywhere except iOS, which has Low only. Android offers
-  Low and Medium; High needs standard memory.
+  Low and Medium; High needs standard memory. Both rate each quality for
+  the device and setup preselects the recommended one
+  ([AI quality ratings](../DEVELOPMENT.md#ai-quality-ratings)).
   Remove's parts always use Low. It is not stored per selection: a selection
   made again, for example after the image changed, uses the current setting,
   as Subject masks do.

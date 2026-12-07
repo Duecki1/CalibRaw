@@ -118,7 +118,7 @@ pub(crate) fn subject_mask_quality_descriptions() -> String {
                 SubjectMaskQuality::Low => {
                     tr("For older laptops and phones · fastest, softer edges")
                 }
-                SubjectMaskQuality::Medium => tr("For most devices · recommended"),
+                SubjectMaskQuality::Medium => tr("For most devices"),
                 SubjectMaskQuality::High => {
                     tr("For computers with a dedicated GPU · finest edges, about twice as long")
                 }
@@ -135,8 +135,159 @@ pub(crate) fn subject_mask_quality_descriptions() -> String {
         .join("\n")
 }
 
-/// Subject-mask quality, in setup and in the AI section of Settings. Locked
-/// while an AI mask is being generated.
+/// What one use of a quality makes, for the time in its status line.
+#[derive(Clone, Copy)]
+enum QualityUse {
+    Mask,
+    Selection,
+    Photo,
+}
+
+/// A quality setting's dropdown, in setup and the AI section of Settings:
+/// each choice with how well it suits this device
+/// (`calibraw_ai::suitability`), and below it a line on the chosen one:
+/// where it runs, about how long a use takes, what it still downloads and
+/// the memory it needs. Locked while an AI mask is being generated. Returns
+/// the choice.
+fn ai_quality_control<Q>(
+    ui: &mut Ui,
+    app: &CalibRawApp,
+    setting: (&'static str, &'static str, &str),
+    options: &[Q],
+    current: Q,
+    quality_label: fn(Q) -> &'static str,
+    quality_use: QualityUse,
+) -> Q
+where
+    Q: Copy + PartialEq + Into<calibraw_ai::suitability::QualityChoice>,
+{
+    let (label, id_salt, help) = setting;
+    let choices: Vec<_> = options.iter().map(|&option| option.into()).collect();
+    let ratings = calibraw_ai::suitability::rate(&choices);
+    let mut chosen = current;
+    ui.add_enabled_ui(app.ai_mask_generation_idle(), |ui| {
+        moduwu_design::form_combo_with_help(
+            ui,
+            tr(label),
+            id_salt,
+            tr(quality_label(current)),
+            160.0,
+            help,
+            |ui| {
+                for (&option, rating) in options.iter().zip(&ratings) {
+                    let (status, verdict) = quality_verdict(rating);
+                    moduwu_design::combo_item(
+                        ui,
+                        &mut chosen,
+                        option,
+                        moduwu_design::MenuItem::new(tr(quality_label(option)))
+                            .status(status, verdict),
+                    );
+                }
+            },
+        );
+        let rating = options
+            .iter()
+            .position(|&option| option == current)
+            .and_then(|index| ratings.get(index));
+        if let Some(rating) = rating {
+            let (status, _) = quality_verdict(rating);
+            moduwu_design::status_label(ui, status, &quality_details(rating, quality_use));
+        }
+    });
+    chosen
+}
+
+/// The rating's status and its word or two.
+fn quality_verdict(
+    rating: &calibraw_ai::suitability::QualityRating,
+) -> (moduwu_design::Status, &'static str) {
+    use calibraw_ai::suitability::Fit;
+    use moduwu_design::Status;
+    match rating.fit {
+        Fit::Good if rating.recommended => (Status::Positive, tr("Recommended")),
+        Fit::Good => (Status::Positive, tr("Runs well")),
+        Fit::Slow => (Status::Caution, tr("Slow here")),
+        Fit::TooHeavy => (Status::Negative, tr("Too heavy")),
+    }
+}
+
+/// The chosen quality's status line: its verdict, where it runs and why on
+/// the CPU, about how long a use takes, what it still downloads and the
+/// memory that limits it.
+fn quality_details(
+    rating: &calibraw_ai::suitability::QualityRating,
+    quality_use: QualityUse,
+) -> String {
+    use calibraw_ai::suitability::Processor;
+    use calibraw_ai::CpuReason;
+    let (_, verdict) = quality_verdict(rating);
+    let mut parts = vec![verdict.to_owned()];
+    let (place, reason) = match rating.processor {
+        Processor::Gpu => (tr("on the GPU"), None),
+        Processor::Cpu(reason) => (tr("on the CPU"), Some(reason)),
+        Processor::GpuAndCpu(reason) => (tr("on the GPU and CPU"), Some(reason)),
+    };
+    let reason = reason.and_then(|reason| match reason {
+        CpuReason::CpuOnly => None,
+        CpuReason::Disabled => Some(tr("GPU AI is off").to_owned()),
+        CpuReason::Quarantined => Some(tr("GPU AI paused after a GPU failure").to_owned()),
+        CpuReason::NoGpuBuild | CpuReason::NoGpuBackend => {
+            Some(tr("no GPU support in the AI runtime").to_owned())
+        }
+        CpuReason::InsufficientMemory { free, needed } => Some(tr_fmt(
+            "needs {needed} GB of GPU memory, {free} GB free",
+            &[("needed", &gigabytes(needed)), ("free", &gigabytes(free))],
+        )),
+        CpuReason::OutOfMemory => Some(tr("the GPU ran out of memory").to_owned()),
+        CpuReason::GpuFailed => Some(tr("the GPU failed").to_owned()),
+    });
+    parts.push(match reason {
+        Some(reason) => format!("{place} ({reason})"),
+        None => place.to_owned(),
+    });
+    if rating.seconds > 0.0 {
+        let seconds = if rating.seconds < 10.0 {
+            format!("{:.1}", rating.seconds)
+        } else {
+            format!("{:.0}", rating.seconds)
+        };
+        let template = match (quality_use, rating.measured) {
+            (QualityUse::Mask, false) => "about {seconds} s per mask",
+            (QualityUse::Mask, true) => "{seconds} s per mask here",
+            (QualityUse::Selection, false) => "about {seconds} s per selection",
+            (QualityUse::Selection, true) => "{seconds} s per selection here",
+            (QualityUse::Photo, false) => "about {seconds} s per photo",
+            (QualityUse::Photo, true) => "{seconds} s per photo here",
+        };
+        parts.push(tr_fmt(template, &[("seconds", &seconds)]));
+    }
+    if rating.download_bytes > 0 {
+        let size = if rating.download_bytes >= 1 << 30 {
+            format!("{} GB", gigabytes(rating.download_bytes))
+        } else {
+            format!("{} MB", rating.download_bytes / 1_000_000)
+        };
+        parts.push(tr_fmt("{size} download", &[("size", &size)]));
+    }
+    if let Some(memory) = rating.memory {
+        parts.push(tr_fmt(
+            "needs {needed} GB of {total} GB RAM",
+            &[
+                ("needed", &gigabytes(memory.needed)),
+                ("total", &gigabytes(memory.total)),
+            ],
+        ));
+    }
+    parts.join(" · ")
+}
+
+/// `bytes` in gigabytes with one decimal.
+fn gigabytes(bytes: u64) -> String {
+    format!("{:.1}", bytes as f64 / 1e9)
+}
+
+/// Subject-mask quality, in setup and in the AI section of Settings.
 pub(crate) fn subject_mask_quality_control(
     ui: &mut Ui,
     app: &mut CalibRawApp,
@@ -147,22 +298,15 @@ pub(crate) fn subject_mask_quality_control(
         "Applies to newly generated Subject and Background masks.\n{descriptions}",
         &[("descriptions", &subject_mask_quality_descriptions())],
     );
-    let mut quality = app.ai.subject_mask_quality;
-    ui.add_enabled_ui(app.ai_mask_generation_idle(), |ui| {
-        moduwu_design::form_combo_with_help(
-            ui,
-            tr("Subject mask quality"),
-            id_salt,
-            tr(quality.label()),
-            160.0,
-            &help,
-            |ui| {
-                for &option in SubjectMaskQuality::AVAILABLE {
-                    moduwu_design::combo_value(ui, &mut quality, option, tr(option.label()));
-                }
-            },
-        );
-    });
+    let quality = ai_quality_control(
+        ui,
+        app,
+        ("Subject mask quality", id_salt, &help),
+        SubjectMaskQuality::AVAILABLE,
+        app.ai.subject_mask_quality,
+        SubjectMaskQuality::label,
+        QualityUse::Mask,
+    );
     app.set_subject_mask_quality(quality);
 }
 
@@ -189,7 +333,7 @@ fn language_control(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
 }
 
 /// People-mask quality, below the subject-mask quality where the device
-/// offers a choice. Locked while an AI mask is being generated.
+/// offers a choice.
 pub(crate) fn people_mask_quality_control(
     ui: &mut Ui,
     app: &mut CalibRawApp,
@@ -201,30 +345,23 @@ pub(crate) fn people_mask_quality_control(
         return;
     }
     let help = tr("Applies to newly generated people masks.\n\
-                Medium: recommended\n\
+                Medium: faster\n\
                 High: finer outlines, also runs the subject model on each person · \
                 takes longer");
-    let mut quality = app.ai.people_mask_quality;
-    ui.add_enabled_ui(app.ai_mask_generation_idle(), |ui| {
-        moduwu_design::form_combo_with_help(
-            ui,
-            tr("People mask quality"),
-            id_salt,
-            tr(quality.label()),
-            160.0,
-            help,
-            |ui| {
-                for &option in available {
-                    moduwu_design::combo_value(ui, &mut quality, option, tr(option.label()));
-                }
-            },
-        );
-    });
+    let quality = ai_quality_control(
+        ui,
+        app,
+        ("People mask quality", id_salt, help),
+        available,
+        app.ai.people_mask_quality,
+        PeopleMaskQuality::label,
+        QualityUse::Mask,
+    );
     app.set_people_mask_quality(quality);
 }
 
 /// Object-mask quality, below the people-mask quality where the device
-/// offers a choice. Locked while an AI mask is being generated.
+/// offers a choice.
 pub(crate) fn object_mask_quality_control(
     ui: &mut Ui,
     app: &mut CalibRawApp,
@@ -241,27 +378,20 @@ pub(crate) fn object_mask_quality_control(
                 High: Medium with refined edges · 1.1 GB download, for computers with \
                 a dedicated GPU",
     );
-    let mut quality = app.ai.object_mask_quality;
-    ui.add_enabled_ui(app.ai_mask_generation_idle(), |ui| {
-        moduwu_design::form_combo_with_help(
-            ui,
-            tr("Object mask quality"),
-            id_salt,
-            tr(quality.label()),
-            160.0,
-            help,
-            |ui| {
-                for &option in ObjectMaskQuality::AVAILABLE {
-                    moduwu_design::combo_value(ui, &mut quality, option, tr(option.label()));
-                }
-            },
-        );
-    });
+    let quality = ai_quality_control(
+        ui,
+        app,
+        ("Object mask quality", id_salt, help),
+        ObjectMaskQuality::AVAILABLE,
+        app.ai.object_mask_quality,
+        ObjectMaskQuality::label,
+        QualityUse::Selection,
+    );
     app.set_object_mask_quality(quality);
 }
 
 /// Scene-depth quality, below the people-mask quality where the device
-/// offers a choice. Locked while an AI mask is being generated.
+/// offers a choice.
 pub(crate) fn scene_depth_quality_control(
     ui: &mut Ui,
     app: &mut CalibRawApp,
@@ -274,25 +404,18 @@ pub(crate) fn scene_depth_quality_control(
     let help = tr(
         "Applies to newly estimated scene depth, which shapes Relight, Fog and other \
                 depth effects.\n\
-                Low: recommended\n\
+                Low: faster\n\
                 Medium: finer surface shapes · 1.3 GB download, takes longer",
     );
-    let mut quality = app.ai.scene_depth_quality;
-    ui.add_enabled_ui(app.ai_mask_generation_idle(), |ui| {
-        moduwu_design::form_combo_with_help(
-            ui,
-            tr("Scene depth quality"),
-            id_salt,
-            tr(quality.label()),
-            160.0,
-            help,
-            |ui| {
-                for &option in SceneDepthQuality::AVAILABLE {
-                    moduwu_design::combo_value(ui, &mut quality, option, tr(option.label()));
-                }
-            },
-        );
-    });
+    let quality = ai_quality_control(
+        ui,
+        app,
+        ("Scene depth quality", id_salt, help),
+        SceneDepthQuality::AVAILABLE,
+        app.ai.scene_depth_quality,
+        SceneDepthQuality::label,
+        QualityUse::Photo,
+    );
     app.set_scene_depth_quality(quality);
 }
 

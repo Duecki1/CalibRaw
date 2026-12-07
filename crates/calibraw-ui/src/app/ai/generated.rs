@@ -42,6 +42,50 @@ impl CalibRawApp {
         self.persist_performance_settings();
     }
 
+    /// Sets each AI quality setup has not asked for yet to the quality
+    /// recommended for this device (`calibraw_ai::suitability`), when setup
+    /// shows its AI quality step. Once per run, so a choice made in the step
+    /// stays; a quality chosen before keeps its value.
+    pub(crate) fn preselect_recommended_ai_qualities(&mut self) {
+        use calibraw_ai::models::object::ObjectMaskQuality;
+        use calibraw_ai::models::people::PeopleMaskQuality;
+        use calibraw_ai::models::scene_geometry::SceneDepthQuality;
+        use calibraw_ai::models::subject::SubjectMaskQuality;
+        if std::mem::replace(&mut self.ui.ai_qualities_preselected, true) {
+            return;
+        }
+        fn recommended<Q>(options: &[Q]) -> Option<Q>
+        where
+            Q: Copy + Into<calibraw_ai::suitability::QualityChoice>,
+        {
+            let choices: Vec<_> = options.iter().map(|&option| option.into()).collect();
+            calibraw_ai::suitability::rate(&choices)
+                .iter()
+                .zip(options)
+                .find_map(|(rating, &option)| rating.recommended.then_some(option))
+        }
+        if !self.preferences.subject_mask_quality_chosen {
+            if let Some(quality) = recommended(SubjectMaskQuality::AVAILABLE) {
+                self.set_subject_mask_quality(quality);
+            }
+        }
+        if !self.preferences.people_mask_quality_chosen {
+            if let Some(quality) = recommended(PeopleMaskQuality::available()) {
+                self.set_people_mask_quality(quality);
+            }
+        }
+        if !self.preferences.object_mask_quality_chosen {
+            if let Some(quality) = recommended(ObjectMaskQuality::AVAILABLE) {
+                self.set_object_mask_quality(quality);
+            }
+        }
+        if !self.preferences.scene_depth_quality_chosen {
+            if let Some(quality) = recommended(SceneDepthQuality::AVAILABLE) {
+                self.set_scene_depth_quality(quality);
+            }
+        }
+    }
+
     pub(crate) fn ai_mask_generation_idle(&self) -> bool {
         self.foreground_operation_kind()
             .and_then(ForegroundOperationKind::ai_feature)

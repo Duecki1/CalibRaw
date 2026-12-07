@@ -7,8 +7,10 @@ mod jobs;
 pub mod models;
 mod placement;
 mod registry;
+mod run_times;
 pub mod runtime;
 mod slot;
+pub mod suitability;
 
 #[cfg(not(target_os = "android"))]
 pub use config::desktop_model_root;

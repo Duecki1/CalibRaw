@@ -84,7 +84,7 @@ impl SubjectMaskQuality {
         self.ai_model(precision).spec().info()
     }
 
-    pub(super) const fn ai_model(self, precision: SubjectModelPrecision) -> AiModel {
+    pub(crate) const fn ai_model(self, precision: SubjectModelPrecision) -> AiModel {
         match (self, precision) {
             (Self::Low, SubjectModelPrecision::Float32) => AiModel::BiRefNetLow,
             (Self::Low, SubjectModelPrecision::Float16) => AiModel::BiRefNetLowFp16,

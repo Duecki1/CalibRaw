@@ -453,6 +453,7 @@ impl CalibRawApp {
                 runtime_restart_prompt: None,
                 // Set below; the pending steps depend on the AI runtime state.
                 onboarding_step: None,
+                ai_qualities_preselected: false,
                 tip: None,
                 progress_tips: Default::default(),
                 version_check: Default::default(),

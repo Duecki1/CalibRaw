@@ -170,6 +170,34 @@ review the new goldens like code. The Remove and X-Trans denoise cases
 render or demosaic on the GPU first, so their goldens hold only on the
 adapter that blessed them. The file header documents the formats.
 
+### AI quality ratings
+
+Settings and setup rate each Subject, People, Object and Scene depth quality
+for the device (`calibraw_ai::suitability`): green Recommended or Runs well,
+yellow Slow here, red Too heavy, with where it runs, about how long one use
+takes, its download and, where RAM limits it, the RAM it needs. Red qualities
+stay selectable. Setup preselects the recommended quality of every feature
+whose quality the user has not chosen.
+
+A use's time is the sum of its models' times, session loading included
+(a job of several models loads them again each time, see `slot`). Each model's
+time is the median of its last five successful jobs for that quality on this
+device (`run_times`, saved as `run-times.json` in the model folder and
+ignored on other hardware), or before it has run, its reference time scaled by
+the assumed speed of the device's GPU or CPU. The references in
+`suitability.rs` are desktop times (RTX 4070 Ti, Ryzen 7 5700X3D) and Pixel 7
+Pro times, both high-end devices. Every finished job logs one diagnostics line
+per model, which is how to measure them again:
+
+```text
+AI run time: BiRefNet General-Lite 768 0.612 s on the GPU (subject-low)
+```
+
+Delete `run-times.json` first, or the ratings show the old times. On Android
+read them with `adb logcat | grep 'AI run time'`. The limits (`Pace::limits`)
+are 5 s Good and 12 s Slow for an Object selection, and 8 s and 25 s for a
+Subject or People mask or a photo's scene depth.
+
 ### Shader stability
 
 - Read textures, samplers and other resource handles directly from module bindings. Pass coordinates, indices or sampled values to helpers. Passing handles through functions has crashed the Mali native compiler during pipeline creation. The `no_handle_arguments` contract checks composed shaders.

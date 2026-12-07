@@ -68,6 +68,9 @@ pub struct GpuIdentity {
     vendor_id: u32,
     device_id: u32,
     backend: wgpu::Backend,
+    /// Discrete or integrated, for the speed the quality ratings assume
+    /// (`suitability`).
+    device_type: wgpu::DeviceType,
     /// The editor's device, kept for the memory query, which Metal answers
     /// only through a device.
     device: wgpu::Device,
@@ -81,6 +84,7 @@ impl GpuIdentity {
             vendor_id: info.vendor,
             device_id: info.device,
             backend: info.backend,
+            device_type: info.device_type,
             device: device.clone(),
         }
     }
@@ -99,6 +103,10 @@ impl GpuIdentity {
 
     pub(crate) fn backend(&self) -> wgpu::Backend {
         self.backend
+    }
+
+    pub(crate) fn device_type(&self) -> wgpu::DeviceType {
+        self.device_type
     }
 
     /// GPU memory this process may use on the adapter now, where its backend
