@@ -2283,5 +2283,7 @@
   "about {seconds} s per photo": "unos {seconds} s por foto",
   "{seconds} s per photo here": "{seconds} s por foto aquí",
   "{size} download": "descarga de {size}",
-  "needs {needed} GB of {total} GB RAM": "necesita {needed} GB de {total} GB de RAM"
+  "needs {needed} GB of {total} GB RAM": "necesita {needed} GB de {total} GB de RAM",
+  "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "La reducción de ruido con IA aún no está disponible para sensores monocromos. Usa la reducción de ruido de Luminancia.",
+  "Monochrome": "Monocromo"
 }

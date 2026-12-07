@@ -133,6 +133,10 @@ impl Platform for AndroidPlatform {
         calibraw_ffi::set_light_system_bars(&self.app, light)
     }
 
+    fn set_system_bars_hidden(&self, hidden: bool) -> Result<(), String> {
+        calibraw_ffi::set_system_bars_hidden(&self.app, hidden)
+    }
+
     fn device_diagnostics(&self) -> Result<Option<String>, String> {
         calibraw_ffi::device_diagnostics(&self.app).map(Some)
     }

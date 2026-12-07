@@ -2,6 +2,7 @@
 """Build the experimental iOS app for a simulator, device or unsigned IPA."""
 
 import argparse
+import io
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,18 @@ ROOT = Path(__file__).resolve().parent.parent
 BUNDLE_ID = "de.duecki.calibraw.simulator"
 MINIMUM_IOS = "17.0"
 ONNX_RUNTIME_VERSION = "1.24.2"
-ONNX_RUNTIME_SHA256 = "f7100a992d2a8135168c8afd831e6a58b465349101982aa58b3e11d36e600b54"
+# Microsoft's NuGet package of ONNX Runtime, which carries its static iOS
+# xcframework (runtimes/ios/native/onnxruntime.xcframework.zip). The CocoaPods
+# archive's host, download.onnxruntime.ai, has served another domain's
+# certificate in December 2026 and returned 404 in September 2025;
+# api.nuget.org serves the same release.
+ONNX_RUNTIME_URL = (
+    "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/"
+    f"{ONNX_RUNTIME_VERSION}/microsoft.ml.onnxruntime.{ONNX_RUNTIME_VERSION}.nupkg"
+)
+ONNX_RUNTIME_SHA256 = "782564d3d68e87269ea1812cc94710ad06fe014faf093f01a6f89d0bd58719d3"
+# The slices ort-sys links (`ORT_IOS_XCFWK_PATH`): device and simulator.
+ONNX_RUNTIME_SLICES = ["ios-arm64", "ios-arm64_x86_64-simulator"]
 
 
 def run(arguments, environment, capture=False):
@@ -70,26 +82,30 @@ def simulator(environment, requested):
 
 
 def stage_onnx_runtime(target_dir, environment):
-    archive = target_dir / f"onnxruntime-ios-{ONNX_RUNTIME_VERSION}.zip"
+    package = target_dir / f"onnxruntime-nuget-{ONNX_RUNTIME_VERSION}.nupkg"
     run([
         sys.executable, ROOT / "scripts/bootstrap_download.py",
-        f"https://download.onnxruntime.ai/pod-archive-onnxruntime-c-{ONNX_RUNTIME_VERSION}.zip",
-        archive, ONNX_RUNTIME_SHA256,
+        ONNX_RUNTIME_URL, package, ONNX_RUNTIME_SHA256,
     ], environment)
     runtime_dir = target_dir / f"ios-onnxruntime-{ONNX_RUNTIME_VERSION}"
     framework = runtime_dir / "onnxruntime.xcframework"
     required = [framework / name / "onnxruntime.framework/onnxruntime"
-                for name in ["ios-arm64", "ios-arm64_x86_64-simulator"]]
+                for name in ONNX_RUNTIME_SLICES]
     license_path = runtime_dir / "LICENSE"
     if not all(path.is_file() for path in [*required, license_path]):
-        with zipfile.ZipFile(archive) as source:
+        slices = tuple(f"onnxruntime.xcframework/{name}/" for name in ONNX_RUNTIME_SLICES)
+        with zipfile.ZipFile(package) as nupkg:
+            runtime_dir.mkdir(parents=True, exist_ok=True)
+            license_path.write_bytes(nupkg.read("LICENSE"))
+            xcframework = io.BytesIO(nupkg.read("runtimes/ios/native/onnxruntime.xcframework.zip"))
+        # Only the linked slices: the Mac Catalyst one holds symlinks, which
+        # zipfile would write as files.
+        with zipfile.ZipFile(xcframework) as source:
             for member in source.infolist():
-                if member.filename.startswith("onnxruntime.xcframework/ios-") or member.filename in [
-                    "onnxruntime.xcframework/Info.plist", "LICENSE",
-                ]:
+                if member.filename.startswith(slices) or member.filename == "onnxruntime.xcframework/Info.plist":
                     source.extract(member, runtime_dir)
     if not all(path.is_file() for path in [*required, license_path]):
-        raise RuntimeError("The pinned ONNX Runtime archive lacks its iOS slices or license")
+        raise RuntimeError("The pinned ONNX Runtime package lacks its iOS slices or license")
     return framework, license_path
 
 

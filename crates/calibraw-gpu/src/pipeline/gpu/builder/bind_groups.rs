@@ -7,6 +7,8 @@ pub(in crate::pipeline::gpu) struct BindGroups {
     pub(in crate::pipeline::gpu) effects_bind_group: wgpu::BindGroup,
     pub(in crate::pipeline::gpu) bg_highlights: wgpu::BindGroup,
     pub(in crate::pipeline::gpu) bg_binned_highlights: wgpu::BindGroup,
+    /// Monochrome pipelines only: their RAW stage's one pass.
+    pub(in crate::pipeline::gpu) bg_monochrome: Option<wgpu::BindGroup>,
     pub(in crate::pipeline::gpu) bg1: wgpu::BindGroup,
     pub(in crate::pipeline::gpu) bg2: wgpu::BindGroup,
     pub(in crate::pipeline::gpu) bg3: wgpu::BindGroup,
@@ -140,6 +142,23 @@ pub(in crate::pipeline::gpu) fn create_bind_groups(
         ],
     );
 
+    // Writes highlight work A, which the binned finish reads the same way.
+    let bg_monochrome = matches!(cfa_kind, CfaKind::Monochrome).then(|| {
+        create_bind_group(
+            device,
+            "bg monochrome sensor",
+            &layouts.bgl_monochrome,
+            &[
+                buffer_binding(0, camera_uniforms_buffer),
+                texture_binding(1, raw_view),
+                texture_binding(2, color_view),
+                texture_binding(19, black_view),
+                texture_binding(10, highlight_work_a_view),
+                texture_binding(13, lens_shading_view),
+            ],
+        )
+    });
+
     let bg1 = create_bind_group(
         device,
         "bg1",
@@ -209,8 +228,12 @@ pub(in crate::pipeline::gpu) fn create_bind_groups(
     // With a stored reference RCD's planes are free, so the interpolation
     // takes tex1 and leaves the reference where it is stored.
     let (dual_prepared_view, dual_low_view) = match cfa_kind {
-        CfaKind::Bayer if stores_rcd_reference => (tex1_view, highlight_work_b_view),
-        CfaKind::Bayer => (highlight_work_a_view, highlight_work_b_view),
+        // Monochrome pipelines never dispatch the dual passes; they take
+        // Bayer's bindings, as their layouts do.
+        CfaKind::Bayer | CfaKind::Monochrome if stores_rcd_reference => {
+            (tex1_view, highlight_work_b_view)
+        }
+        CfaKind::Bayer | CfaKind::Monochrome => (highlight_work_a_view, highlight_work_b_view),
         CfaKind::XTrans => (tex1_view, tex2_view),
     };
     // What the Bayer finish passes bind as the stored reference. Programs
@@ -238,7 +261,7 @@ pub(in crate::pipeline::gpu) fn create_bind_groups(
         tex1_view
     };
     match cfa_kind {
-        CfaKind::Bayer => dual_prepare_entries.extend([
+        CfaKind::Bayer | CfaKind::Monochrome => dual_prepare_entries.extend([
             texture_binding(7, tex2_view),
             texture_binding(9, rcd_chroma_view),
             texture_binding(46, rcd_reference_view),
@@ -716,6 +739,7 @@ pub(in crate::pipeline::gpu) fn create_bind_groups(
         effects_bind_group,
         bg_highlights,
         bg_binned_highlights,
+        bg_monochrome,
         bg1,
         bg2,
         bg3,

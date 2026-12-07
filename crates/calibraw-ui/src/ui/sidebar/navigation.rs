@@ -393,6 +393,12 @@ impl Sidebar {
         let area_picker_before = app.develop_ui.area_picker;
         let hot_pixels = app.hot_pixel_removal_available();
         let ai_denoise = develop::AiDenoiseOffer::for_photo(app.develop.loaded_raw.as_deref());
+        // A sensor without colour filters has no colours to mix or calibrate.
+        let monochrome_sensor = app
+            .develop
+            .loaded_raw
+            .as_deref()
+            .is_some_and(crate::pipeline::LoadedRaw::is_monochrome_sensor);
         // Matches the GPU pipeline: only a Bayer-mosaic AI result is blended.
         // X-Trans and raster results are demosaiced RGB and always apply fully.
         let ai_strength_available = app.develop.loaded_raw.as_deref().is_some_and(|raw| {
@@ -414,6 +420,7 @@ impl Sidebar {
                 .map_or(crate::pipeline::FALLBACK_CAPTURE_RADIUS, |raw| {
                     raw.capture_radius
                 }),
+            monochrome_sensor,
         };
         // Detail resets restore this photo's first-open noise reduction, as
         // resetting all adjustments does, rather than switching it off.
@@ -422,6 +429,17 @@ impl Sidebar {
             raw.apply_adaptive_detail_defaults(&mut detail_defaults);
         }
         if layout == ScreenLayout::Vertical {
+            // The sections a monochrome sensor leaves out (`mobile.rs`) give
+            // way to Color.
+            if monochrome_sensor
+                && matches!(
+                    app.develop_ui.adjustment_section,
+                    AdjustmentSection::ColorMixer | AdjustmentSection::Calibration
+                )
+            {
+                app.develop_ui.adjustment_section = AdjustmentSection::Color;
+                app.develop_ui.cancel_point_color_preview();
+            }
             match app.develop_ui.adjustment_section {
                 AdjustmentSection::Light => {
                     Self::show_camera_profile_selector(ui, app, frame);
@@ -556,7 +574,7 @@ impl Sidebar {
                         changed |= presence_changed;
                         added = presence_added;
                     }
-                    DevelopCard::ColorMixer => {
+                    DevelopCard::ColorMixer if !monochrome_sensor => {
                         changed |= Self::show_color_mixer_card(ui, app, true);
                     }
                     DevelopCard::LensCorrections => {
@@ -564,9 +582,10 @@ impl Sidebar {
                         lens_changed |= optics.lens;
                         changed |= optics.exposure;
                     }
-                    DevelopCard::Calibration => {
+                    DevelopCard::Calibration if !monochrome_sensor => {
                         changed |= Self::show_calibration(ui, &mut app.develop.exposure, true);
                     }
+                    DevelopCard::ColorMixer | DevelopCard::Calibration => {}
                 }
             }
             // The effect cards follow every adjustment card, whatever their order.

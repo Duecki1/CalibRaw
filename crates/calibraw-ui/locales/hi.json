@@ -2283,5 +2283,7 @@
   "about {seconds} s per photo": "प्रति फ़ोटो लगभग {seconds} s",
   "{seconds} s per photo here": "यहाँ प्रति फ़ोटो {seconds} s",
   "{size} download": "{size} डाउनलोड",
-  "needs {needed} GB of {total} GB RAM": "{total} GB RAM में से {needed} GB चाहिए"
+  "needs {needed} GB of {total} GB RAM": "{total} GB RAM में से {needed} GB चाहिए",
+  "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "मोनोक्रोम सेंसर के लिए AI नॉइज़ हटाना अभी उपलब्ध नहीं है। इसके बजाय ल्यूमिनेंस नॉइज़ रिडक्शन का उपयोग करें।",
+  "Monochrome": "मोनोक्रोम"
 }

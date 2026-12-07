@@ -96,6 +96,7 @@ pub fn content_fingerprint(
     digest.0.update(match raw.cfa_kind {
         CfaKind::Bayer => b"bayer\0",
         CfaKind::XTrans => b"xtrans",
+        CfaKind::Monochrome => b"mono\0\0",
     });
     digest.0.update(bytemuck::cast_slice(&raw.raw_pixels));
     for stroke in &remove.strokes {

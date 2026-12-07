@@ -7,6 +7,7 @@ pub(in crate::pipeline::gpu) struct BindGroupLayouts {
     pub(in crate::pipeline::gpu) bgl_effects: wgpu::BindGroupLayout,
     pub(in crate::pipeline::gpu) bgl_highlights: wgpu::BindGroupLayout,
     pub(in crate::pipeline::gpu) bgl_binned_highlights: wgpu::BindGroupLayout,
+    pub(in crate::pipeline::gpu) bgl_monochrome: wgpu::BindGroupLayout,
     pub(in crate::pipeline::gpu) bgl1: wgpu::BindGroupLayout,
     pub(in crate::pipeline::gpu) bgl2: wgpu::BindGroupLayout,
     pub(in crate::pipeline::gpu) bgl3: wgpu::BindGroupLayout,
@@ -127,6 +128,27 @@ pub(in crate::pipeline::gpu) fn create_bind_group_layouts(
             )
         });
 
+    // A monochrome sensor's RAW stage (highlights.wgsl
+    // `monochrome_passthrough`): its photosites in, camera RGB out to
+    // highlight work A.
+    let bgl_monochrome = (matches!(cfa_kind, CfaKind::Monochrome)
+        .then(|| reused_layout(plan.demosaic_start_index))
+        .flatten())
+    .unwrap_or_else(|| {
+        create_bind_group_layout(
+            device,
+            "bgl monochrome sensor",
+            &[
+                common_entries[0],
+                common_entries[1],
+                common_entries[2],
+                common_entries[3],
+                storage_texture_entry(10, work_format, wgpu::StorageTextureAccess::WriteOnly),
+                texture_entry(13, wgpu::TextureSampleType::Float { filterable: false }),
+            ],
+        )
+    });
+
     let bgl1 = (matches!(cfa_kind, CfaKind::Bayer)
         .then(|| reused_layout(plan.demosaic_start_index))
         .flatten())
@@ -211,10 +233,15 @@ pub(in crate::pipeline::gpu) fn create_bind_group_layouts(
 
     // The prepare pass reads the CFA and the sensor's reference demosaic:
     // RCD's planes or its stored reference for Bayer, the Markesteijn result
-    // for X-Trans.
-    let bgl_dual_prepare = reused_layout(plan.demosaic_dual_start_index).unwrap_or_else(|| {
+    // for X-Trans. Monochrome pipelines plan no dual passes and take Bayer's
+    // layouts, which they never dispatch.
+    let demosaics = cfa_kind != CfaKind::Monochrome;
+    let bgl_dual_prepare = (demosaics
+        .then(|| reused_layout(plan.demosaic_dual_start_index))
+        .flatten())
+    .unwrap_or_else(|| {
         let reference_entries = match cfa_kind {
-            CfaKind::Bayer => vec![
+            CfaKind::Bayer | CfaKind::Monochrome => vec![
                 texture_entry(7, wgpu::TextureSampleType::Float { filterable: false }),
                 texture_entry(9, wgpu::TextureSampleType::Float { filterable: false }),
                 texture_entry(46, wgpu::TextureSampleType::Float { filterable: false }),
@@ -240,7 +267,10 @@ pub(in crate::pipeline::gpu) fn create_bind_group_layouts(
         create_bind_group_layout(device, "bgl dual demosaic prepare", &entries)
     });
 
-    let bgl_dual_detail = reused_layout(plan.demosaic_dual_start_index + 1).unwrap_or_else(|| {
+    let bgl_dual_detail = (demosaics
+        .then(|| reused_layout(plan.demosaic_dual_start_index + 1))
+        .flatten())
+    .unwrap_or_else(|| {
         create_bind_group_layout(
             device,
             "bgl dual demosaic detail",
@@ -887,6 +917,7 @@ pub(in crate::pipeline::gpu) fn create_bind_group_layouts(
         bgl_effects,
         bgl_highlights,
         bgl_binned_highlights,
+        bgl_monochrome,
         bgl1,
         bgl2,
         bgl3,

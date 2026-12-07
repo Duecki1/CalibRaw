@@ -17,7 +17,7 @@ use gain_map::BayerGainMaps;
 use rawler::decoders::{
     Decoder, FormatHint, Orientation, RawDecodeParams, RawMetadata, WellKnownIFD,
 };
-use rawler::formats::tiff::{Entry, Value, IFD};
+use rawler::formats::tiff::{CompressionMethod, Entry, PhotometricInterpretation, Value, IFD};
 use rawler::imgop::develop::RawDevelop;
 use rawler::imgop::xyz::{FlatColorMatrix, Illuminant};
 use rawler::rawimage::{RawImage, RawImageData, RawPhotometricInterpretation};
@@ -1340,28 +1340,123 @@ fn thumbnail_from_dynamic_image(
     })
 }
 
-fn embedded_thumbnail(input: &Input) -> Result<image::DynamicImage> {
-    let params = RawDecodeParams::default();
-    let mut failures = Vec::new();
+/// A reduced-resolution image a DNG embeds (NewSubFileType 1): the root
+/// IFD's thumbnail or a preview SubIFD.
+struct DngPreview<'a> {
+    dimensions: [u32; 2],
+    source: DngPreviewSource<'a>,
+}
 
-    match input.decoder.thumbnail_image(&input.source, &params) {
-        Ok(Some(image)) => return Ok(image),
-        Ok(None) => {}
-        Err(error) => failures.push(format!("thumbnail: {error}")),
+/// How a [`DngPreview`] decodes.
+enum DngPreviewSource<'a> {
+    /// One 8-bit JPEG strip, a complete JPEG stream decoded within the
+    /// embedded thumbnail limits.
+    JpegStrip(&'a IFD),
+    /// The root IFD's image, through Rawler's `thumbnail_image`.
+    RawlerThumbnail,
+    /// The first preview SubIFD, through Rawler's `preview_image`.
+    RawlerPreview,
+}
+
+impl DngPreview<'_> {
+    fn decode(&self, input: &Input) -> Result<image::DynamicImage> {
+        let params = RawDecodeParams::default();
+        match self.source {
+            DngPreviewSource::JpegStrip(ifd) => shared::decode_embedded_jpeg(
+                ifd.singlestrip_data_rawsource(&input.source)
+                    .context("read DNG preview JPEG")?,
+            ),
+            DngPreviewSource::RawlerThumbnail => input
+                .decoder
+                .thumbnail_image(&input.source, &params)?
+                .context("Rawler found no DNG thumbnail"),
+            DngPreviewSource::RawlerPreview => input
+                .decoder
+                .preview_image(&input.source, &params)?
+                .context("Rawler found no DNG preview"),
+        }
     }
-    match input.decoder.preview_image(&input.source, &params) {
-        Ok(Some(image)) => return Ok(image),
-        Ok(None) => {}
-        Err(error) => failures.push(format!("preview: {error}")),
-    }
-    if failures.is_empty() {
-        bail!("DNG has no embedded thumbnail or preview")
-    } else {
-        bail!(
-            "DNG has no usable embedded thumbnail or preview ({})",
-            failures.join("; ")
+}
+
+/// The thumbnail and previews of the DNG whose root IFD is `root` that can be
+/// decoded, in file order. Rawler decodes only the root's image and the first
+/// preview SubIFD, into 16-bit samples; JPEG strips decode here instead, so
+/// any preview can be chosen and a large one stays within the thumbnail
+/// limits.
+fn dng_previews(root: &IFD) -> Vec<DngPreview<'_>> {
+    let reduced = |ifd: &IFD| {
+        ifd.get_entry(TiffCommonTag::NewSubFileType)
+            .map(|entry| entry.force_u32(0))
+            == Some(1)
+    };
+    let sub_previews = root
+        .get_sub_ifd_all(TiffCommonTag::SubIFDs)
+        .into_iter()
+        .flatten()
+        .filter(|ifd| reduced(ifd))
+        .enumerate()
+        .map(|(index, ifd)| (ifd, (index == 0).then_some(DngPreviewSource::RawlerPreview)));
+    reduced(root)
+        .then_some((root, Some(DngPreviewSource::RawlerThumbnail)))
+        .into_iter()
+        .chain(sub_previews)
+        .filter_map(|(ifd, rawler)| {
+            let dimension = |tag| {
+                ifd.get_entry(tag)
+                    .map(|entry| entry.force_u32(0))
+                    .filter(|&edge| edge > 0)
+            };
+            let dimensions = [
+                dimension(TiffCommonTag::ImageWidth)?,
+                dimension(TiffCommonTag::ImageLength)?,
+            ];
+            let source = if is_jpeg_strip(ifd) {
+                DngPreviewSource::JpegStrip(ifd)
+            } else {
+                rawler?
+            };
+            Some(DngPreview { dimensions, source })
+        })
+        .collect()
+}
+
+/// Whether `ifd` stores its image as one 8-bit JPEG strip of YCbCr or grey
+/// samples, the form of a DNG's lossy previews.
+fn is_jpeg_strip(ifd: &IFD) -> bool {
+    let value = |tag| ifd.get_entry(tag).map(|entry| entry.force_u16(0));
+    value(TiffCommonTag::Compression) == Some(CompressionMethod::ModernJPEG as u16)
+        && value(TiffCommonTag::BitsPerSample) == Some(8)
+        && matches!(
+            value(TiffCommonTag::PhotometricInt),
+            Some(photometric) if photometric == PhotometricInterpretation::YCbCr as u16
+                || photometric == PhotometricInterpretation::BlackIsZero as u16
         )
-    }
+        && ifd.contains_singlestrip_image()
+}
+
+/// Decodes the smallest of the DNG's thumbnail and previews whose long edge
+/// covers `maximum_edge` (with the largest's aspect ratio, so a letterboxed
+/// thumbnail is not taken), or the largest when none does.
+fn embedded_thumbnail(input: &Input, maximum_edge: u32) -> Result<image::DynamicImage> {
+    let previews = dng_previews(&input.root);
+    let Some((largest, largest_preview)) = previews
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, preview)| preview.dimensions.map(u64::from).iter().product::<u64>())
+    else {
+        bail!("DNG has no usable embedded thumbnail or preview")
+    };
+    let chosen = shared::smaller_covering_preview_index(
+        largest_preview.dimensions,
+        previews.iter().map(|preview| Some(preview.dimensions)),
+        maximum_edge,
+    )
+    .unwrap_or(largest);
+    let preview = &previews[chosen];
+    let [width, height] = preview.dimensions;
+    preview
+        .decode(input)
+        .with_context(|| format!("decode the {width}x{height} DNG preview"))
 }
 
 pub(super) fn load_raw_embedded_thumbnail(path: &Path, maximum_edge: u32) -> Result<RawThumbnail> {
@@ -1369,7 +1464,7 @@ pub(super) fn load_raw_embedded_thumbnail(path: &Path, maximum_edge: u32) -> Res
         ensure!(maximum_edge > 0, "thumbnail edge must be non-zero");
         let input = open(path)?;
         let orientation = input.geometry.orientation;
-        let preview = embedded_thumbnail(&input)?;
+        let preview = embedded_thumbnail(&input, maximum_edge)?;
         thumbnail_from_dynamic_image(preview, maximum_edge, orientation)
     })
 }
@@ -1380,7 +1475,7 @@ pub(super) fn load_raw_thumbnail(path: &Path, maximum_edge: u32) -> Result<RawTh
         let input = open(path)?;
         let orientation = input.geometry.orientation;
 
-        match embedded_thumbnail(&input) {
+        match embedded_thumbnail(&input, maximum_edge) {
             Ok(preview) => thumbnail_from_dynamic_image(preview, maximum_edge, orientation),
             Err(embedded_error) => {
                 // Rawler has no scaled-develop API. Only use its full intermediate

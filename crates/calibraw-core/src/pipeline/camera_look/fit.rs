@@ -268,6 +268,11 @@ pub fn fit_camera_look(
         });
     }
 
+    // A grey render (a monochrome sensor's) shows only the neutral axis: the
+    // matrix and the residual grid would be fitted to colours the photo never
+    // has, and would bend toning added later. Only the exposure and the
+    // per-channel curves, which can still follow a toned preview, are fitted.
+    let achromatic = training.iter().all(|sample| is_achromatic(sample.render));
     let mut weights = vec![1.0_f32; training.len()];
     let identity = CameraLook::new(exposure_ev, LookCurve::identity(), IDENTITY3, None);
     let mut curve_only = None;
@@ -278,14 +283,18 @@ pub fn fit_camera_look(
             curve_only = Some(CameraLook::new(exposure_ev, curve.clone(), IDENTITY3, None));
         }
         let with_curve = CameraLook::new(exposure_ev, curve, curve_matrix.matrix, None);
-        let matrix = fit_matrix(&training, &weights, &with_curve.curve)?;
+        let matrix = if achromatic {
+            IDENTITY3
+        } else {
+            fit_matrix(&training, &weights, &with_curve.curve)?
+        };
         curve_matrix = CameraLook::new(exposure_ev, with_curve.curve, matrix, None);
         weights = robust_weights(&training, |sample| curve_matrix.map_display(sample.render));
     }
     let curve_only = curve_only.unwrap_or_else(|| identity.clone());
 
     let mut full = curve_matrix.clone();
-    for _ in 0..RESIDUAL_ROUNDS {
+    for _ in 0..if achromatic { 0 } else { RESIDUAL_ROUNDS } {
         let grid = fit_residual(&training, &weights, &curve_matrix)?;
         full = CameraLook::new(
             exposure_ev,
@@ -427,6 +436,16 @@ struct AlignedPreview {
 }
 
 /// One compared pixel, sRGB-encoded.
+/// Largest difference between an sRGB-encoded render's channels that still
+/// counts as grey: the render is quantized to 8 bits, and rounding may leave
+/// a grey's channels one level apart.
+const ACHROMATIC_TOLERANCE: f32 = 1.5 / 255.0;
+
+/// Whether an sRGB-encoded colour is grey ([`ACHROMATIC_TOLERANCE`]).
+fn is_achromatic([red, green, blue]: [f32; 3]) -> bool {
+    (red - green).abs() < ACHROMATIC_TOLERANCE && (green - blue).abs() < ACHROMATIC_TOLERANCE
+}
+
 struct Sample {
     /// The render with the look's exposure offset.
     render: [f32; 3],

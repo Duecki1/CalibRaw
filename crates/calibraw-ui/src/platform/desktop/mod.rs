@@ -11,8 +11,10 @@ mod nvidia_vrr;
 mod portal;
 #[cfg(target_os = "linux")]
 mod wayland_pinch;
+mod window_state;
 
 pub(crate) use entry::main;
+pub(crate) use window_state::save_window_out_of_full_screen;
 
 use super::service::{GpuLossRecovery, Platform};
 use super::PlatformCaps;

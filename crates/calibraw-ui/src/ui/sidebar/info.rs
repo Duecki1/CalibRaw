@@ -95,6 +95,7 @@ impl Sidebar {
                         _ if raw.is_camera_linear_raster() => tr("Demosaiced in camera"),
                         CfaKind::Bayer => "Bayer",
                         CfaKind::XTrans => "X-Trans",
+                        CfaKind::Monochrome => tr("Monochrome"),
                     },
                 );
             }

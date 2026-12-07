@@ -152,6 +152,11 @@ pub(crate) enum MemoryClass {
     Standard,
 }
 
+/// Whether this build runs on Android: HQ object masks were checked on its
+/// phones, its GPU shares the system's memory and its CPU sessions are sized
+/// from the device.
+const ANDROID: bool = cfg!(target_os = "android");
+
 pub(crate) const CAPABILITIES: AiCapabilities =
     if cfg!(any(target_os = "android", target_os = "ios")) {
         AiCapabilities {
@@ -159,7 +164,7 @@ pub(crate) const CAPABILITIES: AiCapabilities =
             keep_mask_sessions_warm: false,
             people_body_parts_memory: MOBILE_PEOPLE_BODY_PARTS_MEMORY,
             float16_gpu_models: false,
-            hq_object_masks: cfg!(target_os = "android"),
+            hq_object_masks: ANDROID,
         }
     } else {
         AiCapabilities {
@@ -182,7 +187,7 @@ const SHARED_MEMORY_GPU_AI_MEMORY: u64 = 7 * GIB;
 /// of its own it does; on Android only with `SHARED_MEMORY_GPU_AI_MEMORY` of
 /// RAM, and not where the RAM is not reported.
 pub fn gpu_ai_memory_sufficient() -> bool {
-    !cfg!(target_os = "android")
+    !ANDROID
         || calibraw_core::system_memory::total_memory_bytes()
             .is_some_and(|memory| memory >= SHARED_MEMORY_GPU_AI_MEMORY)
 }
@@ -242,7 +247,7 @@ impl ConstrainedCpuSessions {
 pub(crate) fn constrained_cpu_sessions() -> ConstrainedCpuSessions {
     static SESSIONS: OnceLock<ConstrainedCpuSessions> = OnceLock::new();
     *SESSIONS.get_or_init(|| {
-        let (memory, fast_cores) = if cfg!(target_os = "android") {
+        let (memory, fast_cores) = if ANDROID {
             (
                 calibraw_core::system_memory::total_memory_bytes(),
                 fast_core_count(),

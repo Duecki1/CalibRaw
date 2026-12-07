@@ -365,8 +365,8 @@ impl TopBar {
     }
 
     /// The Portrait top bar's ⋯ menu, a sheet named after the open photo:
-    /// its save status with Save now, its rating and flag, Info, zoom, the
-    /// current tool's actions and Settings. The button shows as selected
+    /// its save status with Save now, its rating and flag, Info, zoom,
+    /// Compare, Full screen, the current tool's actions and Settings. The button shows as selected
     /// while Info shows in the tool sheet.
     fn show_portrait_menu(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         use crate::app::SidebarTab;
@@ -428,6 +428,16 @@ impl TopBar {
                         .value(layout),
                     |ui| crate::ui::compare::compare_menu_rows(ui, app),
                 );
+            }
+            if ui
+                .add(
+                    moduwu_design::MenuItem::new(tr("Full screen"))
+                        .icon(crate::ui::icons::UiIcon::FullScreen.glyph()),
+                )
+                .clicked()
+            {
+                app.set_full_screen(true);
+                ui.close();
             }
             if Sidebar::panel_has_actions(app) {
                 ui.separator();
@@ -666,6 +676,7 @@ impl TopBar {
         // neighbour, so no gap in the row reads larger than the next.
         Self::show_sidebar_toggle(ui, app);
         Self::show_side_panel_buttons(ui, app);
+        Self::show_full_screen_button(ui, app);
         Self::show_settings_button(ui, app);
         Self::show_export_button(ui, app, true);
         // A media-library photo opens without a path, so ask for the document.
@@ -765,6 +776,28 @@ impl TopBar {
             {
                 app.toggle_develop_side_panel(tab);
             }
+        }
+    }
+
+    /// Turns Full screen on, quiet like the panel toggles beside it.
+    fn show_full_screen_button(ui: &mut Ui, app: &mut CalibRawApp) {
+        let tip = match app
+            .preferences
+            .shortcuts
+            .label(crate::app::ShortcutAction::FullScreen)
+        {
+            Some(keys) => format!("{} ({keys})", tr("Full screen")),
+            None => tr("Full screen").to_owned(),
+        };
+        if moduwu_design::ghost_icon_button(
+            ui,
+            crate::ui::icons::UiIcon::FullScreen.glyph(),
+            Self::icon_edge(ui),
+            &tip,
+        )
+        .clicked()
+        {
+            app.set_full_screen(true);
         }
     }
 

@@ -121,6 +121,12 @@ pub fn spawn_rawnind_denoise(
 ) -> mpsc::Receiver<AiDenoiseEvent> {
     spawn_job(&DENOISE_JOB, cancellation, move |job| {
         job.ensure_not_cancelled()?;
+        // RawNIND is trained on colour sensors; neither model takes the one
+        // unfiltered channel of a monochrome sensor yet.
+        anyhow::ensure!(
+            !raw.is_monochrome_sensor(),
+            "AI denoise is not available for monochrome sensors"
+        );
         let (save_to, downloads) = match job_kind {
             RawNindJob::Restore { path } => {
                 return restore_saved_result(&path, &raw, job);
@@ -164,6 +170,9 @@ pub fn spawn_rawnind_denoise(
                 &progress,
                 job.cancellation(),
             ),
+            CfaKind::Monochrome => {
+                anyhow::bail!("AI denoise is not available for monochrome sensors")
+            }
         }?;
         if let Some(path) = save_to.as_deref() {
             job.ensure_not_cancelled()?;

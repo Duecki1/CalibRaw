@@ -74,13 +74,21 @@ impl Develop {
     /// the layout keys (Y, Shift+Y, Alt+Y) show Side by side, Split view and
     /// Side by side top and bottom, or switch Compare off again. In Retouch,
     /// the next-source key (`/`) makes the latest Clone or Heal stroke again
-    /// from the next source found for it.
+    /// from the next source found for it. The Full screen key (F) turns Full
+    /// screen on or off, and Escape ends it.
     pub(crate) fn handle_shortcuts(
         context: &egui::Context,
         app: &mut CalibRawApp,
         frame: &eframe::Frame,
     ) {
         if !app.navigation_shortcuts_allowed(context) {
+            return;
+        }
+        if app.full_screen()
+            && context
+                .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            app.set_full_screen(false);
             return;
         }
 
@@ -108,6 +116,7 @@ impl Develop {
                     ShortcutAction::NextRetouchSource,
                     ShortcutAction::ShowHistory,
                     ShortcutAction::ShowInfo,
+                    ShortcutAction::FullScreen,
                     ShortcutAction::PreviousPhoto,
                     ShortcutAction::NextPhoto,
                 ],
@@ -129,6 +138,7 @@ impl Develop {
             Some(ShortcutAction::ShowInfo) => {
                 app.toggle_develop_side_panel(SidePanelTab::Info);
             }
+            Some(ShortcutAction::FullScreen) => app.toggle_full_screen(),
             // Like the Compare button, which needs a preview to compare.
             Some(ShortcutAction::Compare) if app.preview.gpu_pipeline.is_some() => {
                 app.toggle_compare();

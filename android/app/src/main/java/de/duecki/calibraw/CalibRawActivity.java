@@ -67,6 +67,8 @@ public final class CalibRawActivity extends NativeActivity {
     private NumericInputView numericInputView;
     // The view that had input focus before the number layout took it.
     private View focusBeforeNumericInput;
+    // Full screen hides the system bars. UI thread only.
+    private boolean systemBarsHidden;
     // Whether this process was started by GpuLossRestartActivity. Kept for the
     // process, as the activity's intent changes with "Open with" and Share.
     private static volatile boolean restartedAfterGpuLoss;
@@ -319,6 +321,50 @@ public final class CalibRawActivity extends NativeActivity {
                         light ? visibility | mask : visibility & ~mask);
             }
         });
+    }
+
+    // Full screen hides the status and navigation bars; a swipe from the edge shows them for a
+    // moment without moving the photo.
+    public void setSystemBarsHidden(int hiddenFlag) {
+        final boolean hidden = hiddenFlag != 0;
+        runOnUiThread(() -> {
+            systemBarsHidden = hidden;
+            applySystemBarsVisibility();
+        });
+    }
+
+    @SuppressWarnings("deprecation") // The flags are required on API 26–29.
+    private void applySystemBarsVisibility() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller == null) {
+                return;
+            }
+            if (systemBarsHidden) {
+                controller.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.systemBars());
+            } else {
+                controller.show(WindowInsets.Type.systemBars());
+            }
+        } else {
+            View decorView = getWindow().getDecorView();
+            int mask = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION;
+            int visibility = decorView.getSystemUiVisibility();
+            decorView.setSystemUiVisibility(
+                    systemBarsHidden ? visibility | mask : visibility & ~mask);
+        }
+    }
+
+    // Dialogs and other apps can bring the bars back; Full screen hides them again on return.
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && systemBarsHidden) {
+            applySystemBarsVisibility();
+        }
     }
 
     // Shows the soft keyboard's number layout while the UI edits a number. Showing and hiding the

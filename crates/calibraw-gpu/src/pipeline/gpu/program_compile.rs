@@ -190,7 +190,7 @@ pub(super) fn compile_demands(device: &wgpu::Device, demands: Vec<ProgramDemand>
 /// measured, and each compile holds a driver compiler's memory beside the
 /// open's on a device with little of it.
 fn compile_threads(device: &wgpu::Device) -> usize {
-    if cfg!(any(target_os = "android", target_os = "ios"))
+    if crate::memory::PHONE_OS
         || super::diagnostics::compile_probe().serial
         || !super::resources::backend_compiles_concurrently(device.adapter_info().backend)
     {

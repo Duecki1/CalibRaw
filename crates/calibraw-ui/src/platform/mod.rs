@@ -55,3 +55,15 @@ pub(crate) use android::main;
 pub(crate) use desktop::main;
 #[cfg(target_os = "ios")]
 pub(crate) use ios::main;
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) use desktop::save_window_out_of_full_screen;
+
+/// Phones save no window between launches.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn save_window_out_of_full_screen(
+    _storage: &mut dyn eframe::Storage,
+    _maximized: bool,
+    _size: Option<eframe::egui::Vec2>,
+) {
+}

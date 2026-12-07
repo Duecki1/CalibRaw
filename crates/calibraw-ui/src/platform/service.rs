@@ -272,6 +272,12 @@ pub(crate) trait Platform: Send + Sync {
     fn set_light_system_bars(&self, _light: bool) -> Result<(), String> {
         Ok(())
     }
+    /// Hides the status and navigation bars of a phone or tablet while
+    /// `hidden`, for Full screen; a swipe from the edge shows them for a
+    /// moment. Desktop windows go full screen through eframe instead.
+    fn set_system_bars_hidden(&self, _hidden: bool) -> Result<(), String> {
+        Ok(())
+    }
     /// How long a touch is held to become a long press, as the user set it.
     fn long_press_duration(&self) -> Duration {
         DEFAULT_LONG_PRESS

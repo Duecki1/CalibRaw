@@ -2283,5 +2283,7 @@
   "about {seconds} s per photo": "fotoğraf başına yaklaşık {seconds} sn",
   "{seconds} s per photo here": "burada fotoğraf başına {seconds} sn",
   "{size} download": "{size} indirme",
-  "needs {needed} GB of {total} GB RAM": "{total} GB RAM'in {needed} GB'ı gerekir"
+  "needs {needed} GB of {total} GB RAM": "{total} GB RAM'in {needed} GB'ı gerekir",
+  "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "Yapay zeka gürültü giderme monokrom sensörler için henüz kullanılamıyor. Bunun yerine Parlaklık gürültü azaltmayı kullanın.",
+  "Monochrome": "Monokrom"
 }

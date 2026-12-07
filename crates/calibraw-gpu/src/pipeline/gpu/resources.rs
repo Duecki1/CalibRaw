@@ -378,12 +378,14 @@ pub(super) fn build_gpu_resource_plan(input: GpuResourcePlanInput) -> Result<Gpu
             GpuResourceResidency::Persistent,
             full(wgpu::TextureFormat::R32Float)?,
         );
-        push_entry(
-            &mut entries,
-            "reconstructed raw texture",
-            GpuResourceResidency::Persistent,
-            full(wgpu::TextureFormat::R32Float)?,
-        );
+        if input.cfa_kind != CfaKind::Monochrome {
+            push_entry(
+                &mut entries,
+                "reconstructed raw texture",
+                GpuResourceResidency::Persistent,
+                full(wgpu::TextureFormat::R32Float)?,
+            );
+        }
     } else {
         push_entry(
             &mut entries,

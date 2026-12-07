@@ -175,10 +175,7 @@ where
         raw.width,
         raw.height
     );
-    if exposure.highlight_method == crate::pipeline::HighlightReconstructionMethod::InpaintOpposed
-        || (raw.cfa_kind == CfaKind::XTrans
-            && exposure.highlight_method == crate::pipeline::HighlightReconstructionMethod::Lch)
-    {
+    if raw.uses_highlight_model(exposure) {
         raw.prime_highlight_model(exposure);
     }
     let plan = TilePlan::new(raw.width, raw.height, tile_spec);

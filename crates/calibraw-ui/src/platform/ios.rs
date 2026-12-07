@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 extern "C" {
     fn calibraw_ios_attach_view(view: *mut c_void) -> bool;
     fn calibraw_ios_system_bar_insets(insets: *mut f64);
+    fn calibraw_ios_set_status_bar_hidden(hidden: bool);
     fn calibraw_ios_open_documents(
         anchor_x: f64,
         anchor_y: f64,
@@ -293,6 +294,13 @@ impl Platform for IosPlatform {
         // function writes at most four values into this live array.
         unsafe { calibraw_ios_system_bar_insets(insets.as_mut_ptr()) };
         insets.map(|inset| (inset as f32 / pixels_per_point.max(f32::EPSILON)).max(0.0))
+    }
+
+    fn set_system_bars_hidden(&self, hidden: bool) -> Result<(), String> {
+        // SAFETY: App::ui calls this on UIKit's main thread; the native
+        // function only reads the flag and messages the root view controller.
+        unsafe { calibraw_ios_set_status_bar_hidden(hidden) };
+        Ok(())
     }
 
     fn performance_settings_path(&self) -> Result<Option<PathBuf>, String> {

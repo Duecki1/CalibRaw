@@ -2283,5 +2283,7 @@
   "about {seconds} s per photo": "每张照片约 {seconds} 秒",
   "{seconds} s per photo here": "此设备上每张照片 {seconds} 秒",
   "{size} download": "下载 {size}",
-  "needs {needed} GB of {total} GB RAM": "需要 {needed} GB 内存（共 {total} GB）"
+  "needs {needed} GB of {total} GB RAM": "需要 {needed} GB 内存（共 {total} GB）",
+  "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "单色传感器尚无法使用 AI 降噪。请改用亮度降噪。",
+  "Monochrome": "单色"
 }

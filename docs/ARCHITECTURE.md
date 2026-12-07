@@ -147,6 +147,20 @@ change that establishes a boundary, not in advance.
   setting of the edit; photosites the RAW itself declares defective
   (LibRaw's zero samples, a DNG's OpcodeList1 bad pixels) are repaired as it
   decodes (`pipeline/sensor_defects.rs`).
+- A sensor without colour filters (Leica Monochrom, Ricoh GR IV Monochrome,
+  Pentax K-3 Mark III Monochrome, Phase One Achromatic: a DNG's LinearRaw of
+  one sample, LibRaw's `filters == 0 && colors == 1`) decodes to a mosaic of
+  `CfaKind::Monochrome`: one `u16` sample per photosite, period 1, every
+  colour index green. It keeps the mosaic's source corrections, binned
+  proxies, noise profile and capture radius, at a sixth of the memory an RGB
+  raster would take. It has no colour: an identity camera matrix, no white
+  balance model, no camera profile and no highlight reconstruction or
+  lateral chromatic aberration, as darktable and RawTherapee develop these
+  sensors. On the GPU its RAW stage copies each sample to red, green and blue
+  instead of demosaicing. Toning (colour grading) still adds colour. AI
+  denoise is not offered for it yet, and Camera match fits only the exposure
+  and curve to a grey render. The edit does not record any of this: the
+  photo's `LoadedRaw::is_monochrome_sensor` decides it.
 - Calibration (the hue and saturation of the primaries) is folded into the
   camera transform whenever a stage's camera uniforms are packed
   (`pack_camera_params`), after white balance, so like a camera profile it
@@ -338,7 +352,11 @@ reduces a mosaic is binned to co-sited RGB instead (`BinnedSensor`, built by
 `build_region_proxy`), so detail near the reduced resolution cannot demosaic
 into false colour: its graph keeps the pixels in the RGB source texture and
 replaces highlight reconstruction and demosaicing with
-`binned_highlight_reconstruct` and the raster finish program. A rendered
+`binned_highlight_reconstruct` and the raster finish program. A monochrome
+mosaic (`CfaKind::Monochrome`) replaces them with `monochrome_passthrough`,
+which writes each normalized, vignetting-corrected photosite to red, green and
+blue of highlight work A, and the same raster finish; its graph plans no dual
+demosaic passes and skips chromatic aberration and colour denoise. A rendered
 raster takes the raster finish alone. A camera-linear raster (a LinearRaw DNG,
 demosaiced by its converter) still holds clipped sensor channels
 (`RasterClipping`, detected as the file decodes), so like a binned view it

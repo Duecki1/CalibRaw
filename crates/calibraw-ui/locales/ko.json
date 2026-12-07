@@ -2277,5 +2277,7 @@
   "about {seconds} s per photo": "사진당 약 {seconds}초",
   "{seconds} s per photo here": "이 기기에서 사진당 {seconds}초",
   "{size} download": "{size} 다운로드",
-  "needs {needed} GB of {total} GB RAM": "RAM {total}GB 중 {needed}GB 필요"
+  "needs {needed} GB of {total} GB RAM": "RAM {total}GB 중 {needed}GB 필요",
+  "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "모노크롬 센서에서는 아직 AI 노이즈 제거를 사용할 수 없습니다. 대신 휘도 노이즈 감소를 사용하세요.",
+  "Monochrome": "모노크롬"
 }

@@ -185,10 +185,7 @@ impl PreviewDetailPlan {
         processing_halo: u32,
         graph: DetailGraph,
     ) -> Self {
-        let period = match cfa_kind {
-            crate::pipeline::CfaKind::Bayer => 2,
-            crate::pipeline::CfaKind::XTrans => 6,
-        };
+        let period = cfa_kind.period();
         let axes = [0, 1].map(|axis| {
             aligned_detail_axis(
                 visible.min[axis],

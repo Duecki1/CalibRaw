@@ -2,6 +2,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <Photos/Photos.h>
 #import <PhotosUI/PhotosUI.h>
+#import <objc/runtime.h>
 #include <stdbool.h>
 
 @interface CalibRawSceneDelegate : UIResponder <UIWindowSceneDelegate>
@@ -393,6 +394,34 @@ bool calibraw_ios_attach_view(void *rawView) {
         }
     }
     return false;
+}
+
+// Whether Full screen hides the status bar and the home indicator.
+static BOOL calibrawStatusBarHidden;
+
+// winit's root view controller answers prefersStatusBarHidden and
+// prefersHomeIndicatorAutoHidden from window attributes that eframe gives no
+// way to change. Its class answers with Full screen's flag instead, from the
+// first call on; CalibRaw sets neither attribute.
+void calibraw_ios_set_status_bar_hidden(bool hidden) {
+    UIViewController *controller = calibraw_ios_window().rootViewController;
+    if (!controller) {
+        return;
+    }
+    static Class answering;
+    Class controllerClass = object_getClass(controller);
+    if (answering != controllerClass) {
+        IMP answer = imp_implementationWithBlock(^BOOL(__unused id receiver) {
+            return calibrawStatusBarHidden;
+        });
+        class_replaceMethod(controllerClass, @selector(prefersStatusBarHidden), answer, "B@:");
+        class_replaceMethod(
+            controllerClass, @selector(prefersHomeIndicatorAutoHidden), answer, "B@:");
+        answering = controllerClass;
+    }
+    calibrawStatusBarHidden = hidden;
+    [controller setNeedsStatusBarAppearanceUpdate];
+    [controller setNeedsUpdateOfHomeIndicatorAutoHidden];
 }
 
 void calibraw_ios_system_bar_insets(double *insets) {

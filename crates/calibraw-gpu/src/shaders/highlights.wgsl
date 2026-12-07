@@ -359,6 +359,27 @@ fn highlight_reconstruct(@builtin(global_invocation_id) dispatch_gid: vec3<u32>)
     );
 }
 
+// The RAW stage of a monochrome sensor (CfaKind::Monochrome), whose every
+// photosite records luminance, so it needs neither highlight reconstruction
+// nor demosaicing. Each photosite is normalized as RawSampling::raw_camera_at
+// (its black level, the white level, the black point; white balance 1, no AI
+// samples) with values below black kept negative and above white kept as
+// recorded, takes the lens shading gain of its channel and is written to red,
+// green and blue alike: the white-balanced camera RGB with sensor white 1 that
+// the binned highlight pass writes to the same texture, which the raster
+// finish program then takes into the scene with sensor denoise. Pixel
+// centres map one to one; tile halos read the tile's own clamped edge like
+// every RAW pass.
+@compute @workgroup_size(8, 8, 1)
+fn monochrome_passthrough(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
+    if gid.x >= Common::camera_uniforms.width || gid.y >= Common::camera_uniforms.height { return; }
+    let pos = vec2<i32>(i32(gid.x), i32(gid.y));
+    let shading = lens_shading_gains(pos)[RawSampling::cfa_channel_at(pos)];
+    let value = RawSampling::raw_camera_at(pos) * shading;
+    textureStore(binned_camera_write, pos, vec4<f32>(vec3<f32>(value), 1.0));
+}
+
 // The sensor RGB of a binned source at tile-local `pos`, normalized as
 // RawSampling::raw_sensor_at normalizes a photosite: the AI-denoised samples
 // blended in and the black point applied. The source is normalized at black

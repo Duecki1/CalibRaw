@@ -2283,5 +2283,7 @@
   "about {seconds} s per photo": "etwa {seconds} s pro Foto",
   "{seconds} s per photo here": "{seconds} s pro Foto hier",
   "{size} download": "{size} Download",
-  "needs {needed} GB of {total} GB RAM": "braucht {needed} GB von {total} GB RAM"
+  "needs {needed} GB of {total} GB RAM": "braucht {needed} GB von {total} GB RAM",
+  "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "KI-Entrauschen ist für monochrome Sensoren noch nicht verfügbar. Verwende stattdessen die Rauschreduzierung für Luminanz.",
+  "Monochrome": "Monochrom"
 }

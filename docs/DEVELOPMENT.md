@@ -128,7 +128,8 @@ CalibRaw and Moduwu revisions, the `Cargo.lock` hash, command and environment in
 `run-manifest.json`, and captures the GPU UI review into it: every theme, a
 compact-density and a German variant, three desktop window sizes and three
 phone sizes that run with Android's capabilities, and states including a
-vertical photo, populated masks and a populated library and filmstrip
+vertical photo, a monochrome sensor's photo, populated masks and a populated
+library and filmstrip
 (`app/ui_review_tests.rs` lists them). `--filter` takes comma-separated
 substrings of `theme/size/state.png`.
 
@@ -286,9 +287,10 @@ images and JSON like code.
 `data/render-parity/<input>/` and compares it with the PNG beside it. A case
 is a sidecar that lists only the fields it changes; `<input>` is one of the
 synthetic photos `scene`, `linear` (the scene as a clipped LinearRaw DNG
-holds it), `bayer` and `xtrans`; a mosaic with `-hot`
-(`bayer-hot`, `xtrans-hot`), seeded with hot photosites; and a mosaic or
-`linear` with `-binned` (`bayer-binned`, `xtrans-binned`, `bayer-hot-binned`,
+holds it), `bayer`, `xtrans` and `mono` (the scene's luminance on a sensor
+without colour filters); a mosaic with `-hot`
+(`bayer-hot`, `xtrans-hot`, `mono-hot`), seeded with hot photosites; and a mosaic or
+`linear` with `-binned` (`bayer-binned`, `xtrans-binned`, `mono-binned`, `bayer-hot-binned`,
 `linear-binned`), reduced to half size as a preview proxy reduces it, after
 the source corrections; a mosaic
 with `-profile-tone` (`bayer-profile-tone`), whose camera profile has a tone

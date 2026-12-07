@@ -347,6 +347,11 @@ fn start(
                 MergeAiDenoise::Off => AiDownloads::NONE,
             };
             let mut denoise_source = |raw: &Arc<LoadedRaw>| -> Result<()> {
+                // RawNIND has no model for monochrome sensors: their sources
+                // merge without AI denoise.
+                if raw.is_monochrome_sensor() {
+                    return Ok(());
+                }
                 install_ai_denoise(
                     raw,
                     None,

@@ -9,6 +9,11 @@ mod metal;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod vulkan;
 
+/// Whether this build runs on a phone OS (Android, iOS): a GPU that shares a
+/// small memory with the rest of the system, behind drivers CalibRaw tests
+/// on fewer paths than desktop ones.
+pub(crate) const PHONE_OS: bool = cfg!(any(target_os = "android", target_os = "ios"));
+
 /// Whether wgpu identifies an adapter that computes in system RAM.
 pub fn uses_system_memory(device: &wgpu::Device) -> bool {
     matches!(

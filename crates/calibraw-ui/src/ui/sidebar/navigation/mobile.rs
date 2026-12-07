@@ -170,6 +170,14 @@ impl Sidebar {
         moduwu_design::rail_chip(ui, icon, show_label.then_some(label), label, selected)
     }
 
+    /// Whether the open photo comes from a sensor without colour filters.
+    fn monochrome_sensor_open(app: &CalibRawApp) -> bool {
+        app.develop
+            .loaded_raw
+            .as_deref()
+            .is_some_and(crate::pipeline::LoadedRaw::is_monochrome_sensor)
+    }
+
     fn show_mobile_context_tab_items(
         ui: &mut Ui,
         app: &mut CalibRawApp,
@@ -184,6 +192,8 @@ impl Sidebar {
                 if !lut_shown && app.develop_ui.adjustment_section == AdjustmentSection::Lut {
                     app.develop_ui.adjustment_section = AdjustmentSection::Light;
                 }
+                // A sensor without colour filters has no colours to mix or calibrate.
+                let colour_sensor = !Self::monochrome_sensor_open(app);
                 let sections: Vec<_> = app
                     .preferences
                     .develop_card_order
@@ -191,6 +201,13 @@ impl Sidebar {
                     .iter()
                     .filter_map(|card| AdjustmentSection::of_card(*card))
                     .filter(|section| *section != AdjustmentSection::Lut || lut_shown)
+                    .filter(|section| {
+                        colour_sensor
+                            || !matches!(
+                                section,
+                                AdjustmentSection::ColorMixer | AdjustmentSection::Calibration
+                            )
+                    })
                     .collect();
                 for section in sections {
                     let (icon, label): (moduwu_design::Glyph<'_>, _) = match section {
@@ -251,6 +268,7 @@ impl Sidebar {
             }
             SidebarTab::Masks => {
                 let monochrome = app.develop.exposure.renders_monochrome();
+                let monochrome_sensor = Self::monochrome_sensor_open(app);
                 let adjustment_mask = app
                     .masks
                     .stack
@@ -295,6 +313,9 @@ impl Sidebar {
                 ];
                 for (section, icon, label) in sections {
                     if section != MaskSection::Properties && !adjustment_mask {
+                        continue;
+                    }
+                    if section == MaskSection::ColorMixer && monochrome_sensor {
                         continue;
                     }
                     let selected = app.develop_ui.mask_section == section

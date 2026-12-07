@@ -334,6 +334,21 @@ pub fn set_light_system_bars(app: &AndroidApp, light: bool) -> Result<(), String
     .map_err(|error| format!("could not update Android system-bar appearance: {error:#}"))
 }
 
+/// Hides the status and navigation bars while `hidden`, until a swipe from
+/// the edge shows them for a moment.
+pub fn set_system_bars_hidden(app: &AndroidApp, hidden: bool) -> Result<(), String> {
+    with_activity(app, |env, activity| {
+        env.call_method(
+            activity,
+            jni::jni_str!("setSystemBarsHidden"),
+            jni::jni_sig!((i32) -> void),
+            &[JValue::Int(i32::from(hidden))],
+        )?;
+        Ok(())
+    })
+    .map_err(|error| format!("could not show or hide the Android system bars: {error:#}"))
+}
+
 pub fn open_link_folder_picker(app: &AndroidApp) -> Result<(), String> {
     with_activity(app, |env, activity| {
         env.call_method(

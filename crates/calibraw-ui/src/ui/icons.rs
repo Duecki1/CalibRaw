@@ -9,6 +9,10 @@ pub(crate) enum UiIcon {
     /// The edit history, in the docked Develop layout's left panel.
     History,
     Filmstrip,
+    /// Turns Full screen on.
+    FullScreen,
+    /// Ends Full screen, on its exit button.
+    ExitFullScreen,
 }
 
 impl UiIcon {
@@ -17,6 +21,8 @@ impl UiIcon {
             Self::Sidebar => moduwu_design::Icon::Panel.into(),
             Self::History => bold::CLOCK_COUNTER_CLOCKWISE.into(),
             Self::Filmstrip => moduwu_design::Icon::Film.into(),
+            Self::FullScreen => bold::CORNERS_OUT.into(),
+            Self::ExitFullScreen => bold::CORNERS_IN.into(),
         }
     }
 }

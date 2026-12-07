@@ -2283,5 +2283,7 @@
   "about {seconds} s per photo": "写真1枚あたり約{seconds}秒",
   "{seconds} s per photo here": "このデバイスで写真1枚あたり{seconds}秒",
   "{size} download": "{size}のダウンロード",
-  "needs {needed} GB of {total} GB RAM": "RAM {total} GB中{needed} GBが必要"
+  "needs {needed} GB of {total} GB RAM": "RAM {total} GB中{needed} GBが必要",
+  "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "モノクロセンサーではAIノイズ除去をまだ使用できません。代わりに輝度のノイズ低減を使用してください。",
+  "Monochrome": "モノクロ"
 }

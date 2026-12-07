@@ -651,6 +651,8 @@ pub(super) fn shader_highlight_method(
         (CfaKind::XTrans, HighlightReconstructionMethod::Lch) => {
             HighlightReconstructionMethod::InpaintOpposed.shader_value()
         }
+        // One channel leaves no unclipped colour to rebuild a clipped one from.
+        (CfaKind::Monochrome, _) => HighlightReconstructionMethod::Off.shader_value(),
         (_, method) => method.shader_value(),
     }
 }

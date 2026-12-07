@@ -2283,5 +2283,7 @@
   "about {seconds} s per photo": "около {seconds} с на фото",
   "{seconds} s per photo here": "{seconds} с на фото здесь",
   "{size} download": "загрузка {size}",
-  "needs {needed} GB of {total} GB RAM": "нужно {needed} ГБ из {total} ГБ ОЗУ"
+  "needs {needed} GB of {total} GB RAM": "нужно {needed} ГБ из {total} ГБ ОЗУ",
+  "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "ИИ-шумоподавление пока недоступно для монохромных сенсоров. Используйте вместо него шумоподавление яркости.",
+  "Monochrome": "Монохромный"
 }

@@ -61,7 +61,13 @@ pub(in crate::pipeline::gpu) const CAPTURE_APPLY_PASS: usize = 5;
 pub(in crate::pipeline::gpu) struct StageIndices {
     pub(in crate::pipeline::gpu) highlight_pass_index: usize,
     /// The CFA's own demosaic passes, in the order `assemble_passes` lists them.
+    /// A monochrome sensor's is its one pass (`monochrome_passthrough`), which
+    /// replaces highlight reconstruction and demosaicing; the raster finish
+    /// program follows as `AssembledPasses::highlight_finish_pass`.
     pub(in crate::pipeline::gpu) demosaic_start_index: usize,
+    /// Monochrome plans no dual or finish passes: the dual range is empty and
+    /// `demosaic_finish_index` names the next stage's first pass, which
+    /// monochrome pipelines never reach through it.
     pub(in crate::pipeline::gpu) demosaic_dual_start_index: usize,
     pub(in crate::pipeline::gpu) demosaic_dual_end_index: usize,
     pub(in crate::pipeline::gpu) demosaic_finish_index: usize,
@@ -135,7 +141,7 @@ pub(in crate::pipeline::gpu) struct StageIndices {
     /// and are dispatched with bind groups of their own. They come last so
     /// that adding them kept earlier positions.
     pub(in crate::pipeline::gpu) defocus_pass_index: usize,
-    /// Bayer only (X-Trans plans no pass here): stores the RCD reference
+    /// Bayer only (X-Trans and monochrome plan no pass here): stores the RCD reference
     /// between the RCD passes and dual demosaicing where the graph stores it
     /// ([`stores_rcd_reference`]). It comes last so that
     /// adding it kept earlier positions.
@@ -174,9 +180,11 @@ impl StageIndices {
         let demosaic_start_index = take(match cfa_kind {
             CfaKind::Bayer => 3,
             CfaKind::XTrans => XTRANS_MARKESTEIJN_ENTRIES.len(),
+            CfaKind::Monochrome => 1,
         });
-        let demosaic_dual_start_index = take(2);
-        let demosaic_finish_index = take(1);
+        let demosaics = cfa_kind != CfaKind::Monochrome;
+        let demosaic_dual_start_index = take(if demosaics { 2 } else { 0 });
+        let demosaic_finish_index = take(usize::from(demosaics));
         let color_denoise_start_index = take(COLOR_DENOISE_ENTRY_POINTS.len());
         let tone_prepare_pass_index = take(1);
         let tone_blur_pass_index = take(2);
@@ -467,6 +475,19 @@ pub(in crate::pipeline::gpu) fn assemble_passes(
                 ));
             }
         }
+        CfaKind::Monochrome => {
+            let bind_group = groups
+                .bg_monochrome
+                .clone()
+                .ok_or_else(|| anyhow!("monochrome pipeline has no sensor bind group"))?;
+            passes.push(assembler.make_pass(
+                shaders.highlight_module.as_ref(),
+                "monochrome_passthrough",
+                &layouts.bgl_monochrome,
+                bind_group,
+                image_workgroups,
+            ));
+        }
     }
 
     ensure_planned(
@@ -475,27 +496,30 @@ pub(in crate::pipeline::gpu) fn assemble_passes(
         "dual demosaicing",
     )?;
     // The prepare pass reads the reference demosaic, so it lives in the
-    // sensor's finish module.
-    let (prepare_module, prepare_entry) = match cfa_kind {
-        CfaKind::Bayer => (shaders.bayer_rcd_p4_module.as_ref(), "bayer_dual_prepare"),
-        CfaKind::XTrans => (shaders.xtrans_finish_module.as_ref(), "xtrans_dual_prepare"),
+    // sensor's finish module. A monochrome sensor is not demosaiced.
+    let dual_prepare = match cfa_kind {
+        CfaKind::Bayer => Some((shaders.bayer_rcd_p4_module.as_ref(), "bayer_dual_prepare")),
+        CfaKind::XTrans => Some((shaders.xtrans_finish_module.as_ref(), "xtrans_dual_prepare")),
+        CfaKind::Monochrome => None,
     };
-    passes.extend([
-        assembler.make_pass(
-            prepare_module,
-            prepare_entry,
-            &layouts.bgl_dual_prepare,
-            groups.bg_dual_prepare.clone(),
-            image_workgroups,
-        ),
-        assembler.make_pass(
-            shaders.dual_demosaic_detail_module.as_ref(),
-            "dual_smooth_detail",
-            &layouts.bgl_dual_detail,
-            groups.bg_dual_detail.clone(),
-            image_workgroups,
-        ),
-    ]);
+    if let Some((prepare_module, prepare_entry)) = dual_prepare {
+        passes.extend([
+            assembler.make_pass(
+                prepare_module,
+                prepare_entry,
+                &layouts.bgl_dual_prepare,
+                groups.bg_dual_prepare.clone(),
+                image_workgroups,
+            ),
+            assembler.make_pass(
+                shaders.dual_demosaic_detail_module.as_ref(),
+                "dual_smooth_detail",
+                &layouts.bgl_dual_detail,
+                groups.bg_dual_detail.clone(),
+                image_workgroups,
+            ),
+        ]);
+    }
     ensure_planned(&passes, indices.demosaic_finish_index, "demosaic finish")?;
     match cfa_kind {
         CfaKind::Bayer => passes.push(assembler.make_pass(
@@ -512,6 +536,8 @@ pub(in crate::pipeline::gpu) fn assemble_passes(
             groups.bg_xtrans_finish.clone(),
             image_workgroups,
         )),
+        // The raster finish program finishes it (`highlight_finish_pass`).
+        CfaKind::Monochrome => {}
     }
 
     ensure_planned(&passes, indices.color_denoise_start_index, "colour denoise")?;

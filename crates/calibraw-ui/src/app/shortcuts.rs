@@ -86,6 +86,7 @@ pub(crate) enum ShortcutAction {
     NextRetouchSource,
     ShowHistory,
     ShowInfo,
+    FullScreen,
     ZoomIn,
     ZoomOut,
     ZoomFit,
@@ -113,7 +114,7 @@ pub(crate) enum ShortcutAction {
 
 impl ShortcutAction {
     /// Every action, in the order the settings list them.
-    pub(crate) const ALL: [Self; 37] = [
+    pub(crate) const ALL: [Self; 38] = [
         Self::Undo,
         Self::Redo,
         Self::SaveEdits,
@@ -128,6 +129,7 @@ impl ShortcutAction {
         Self::NextRetouchSource,
         Self::ShowHistory,
         Self::ShowInfo,
+        Self::FullScreen,
         Self::ZoomIn,
         Self::ZoomOut,
         Self::ZoomFit,
@@ -187,6 +189,7 @@ impl ShortcutAction {
             }
             Self::ShowHistory => tr("Show or hide the edit history"),
             Self::ShowInfo => tr("Show or hide the photo info"),
+            Self::FullScreen => tr("Show the photo full screen"),
             Self::ZoomIn => tr("Zoom in"),
             Self::ZoomOut => tr("Zoom out"),
             Self::ZoomFit => tr("Fit photo to view"),
@@ -228,7 +231,8 @@ impl ShortcutAction {
             | Self::CompareTopBottom
             | Self::NextRetouchSource
             | Self::ShowHistory
-            | Self::ShowInfo => ShortcutGroup::General,
+            | Self::ShowInfo
+            | Self::FullScreen => ShortcutGroup::General,
             Self::ZoomIn | Self::ZoomOut | Self::ZoomFit | Self::ZoomNative => ShortcutGroup::Zoom,
             Self::SearchFilenames
             | Self::SelectAll
@@ -341,6 +345,8 @@ impl ShortcutAction {
             Self::NextRetouchSource => &const { [KeyBinding::plain(Key::Slash)] },
             Self::ShowHistory => &const { [KeyBinding::plain(Key::H)] },
             Self::ShowInfo => &const { [KeyBinding::plain(Key::I)] },
+            // Lightroom's full-screen preview key.
+            Self::FullScreen => &const { [KeyBinding::plain(Key::F)] },
             Self::ZoomOut => &const { [KeyBinding::command(Key::Minus)] },
             Self::ZoomFit => &const { [KeyBinding::command(Key::Num0)] },
             Self::ZoomNative => &const { [KeyBinding::command(Key::Num1)] },
@@ -397,6 +403,7 @@ impl ShortcutAction {
             Self::NextRetouchSource => "next_retouch_source",
             Self::ShowHistory => "show_history",
             Self::ShowInfo => "show_info",
+            Self::FullScreen => "full_screen",
             Self::ZoomIn => "zoom_in",
             Self::ZoomOut => "zoom_out",
             Self::ZoomFit => "zoom_fit",

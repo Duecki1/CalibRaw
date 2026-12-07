@@ -6,10 +6,12 @@
 use super::*;
 
 /// Whether `raw` must be denoised before `exposure` can render. Rendered
-/// photos have no sensor data for RawNIND and export without AI denoise, as
-/// they show in Develop.
+/// photos have no sensor data for RawNIND, and RawNIND has no model for
+/// monochrome sensors, so both export without AI denoise, as they show in
+/// Develop.
 pub(super) fn export_needs_ai_denoise(raw: &LoadedRaw, exposure: &ExposureParams) -> bool {
     exposure.ai_denoise_enabled
         && !raw.is_pre_demosaiced_raster()
+        && !raw.is_monochrome_sensor()
         && raw.ai_denoised_image().is_none()
 }

@@ -82,7 +82,7 @@ pub(crate) struct PreviewViewportInput {
 
 impl PreviewViewportInput {
     pub(crate) fn of(app: &CalibRawApp, pipeline_size: (u32, u32)) -> Self {
-        Self {
+        let input = Self {
             pipeline_size,
             source_size: app
                 .develop
@@ -106,6 +106,19 @@ impl PreviewViewportInput {
             carousel_grabbed: app.ui.sidebar_tab == SidebarTab::Export
                 && app.export.carousel.grabbed(),
             frame: app.previewed_frame(),
+        };
+        if !app.full_screen() {
+            return input;
+        }
+        // Full screen only navigates, like Compare's other view, and shows
+        // the cropped photo without the export frame.
+        Self {
+            sidebar_tab: SidebarTab::Adjustments,
+            area_picker_active: false,
+            point_color_picker_active: false,
+            carousel_grabbed: false,
+            frame: None,
+            ..input
         }
     }
 }
@@ -970,7 +983,8 @@ impl Preview {
             app.preview.original_visible(),
             app.current_rendered_format(),
         );
-        if app.preview.original_visible() {
+        // Full screen shows no tool.
+        if app.preview.original_visible() || app.full_screen() {
             return;
         }
 

@@ -227,6 +227,17 @@ impl Sidebar {
             }
         }
 
+        // A sensor without colour filters has no colours to mix: its masks
+        // leave out the Color Mixer and keep Hue and Saturation disabled.
+        let monochrome_sensor = app
+            .develop
+            .loaded_raw
+            .as_deref()
+            .is_some_and(crate::pipeline::LoadedRaw::is_monochrome_sensor);
+        if monochrome_sensor && app.develop_ui.mask_section == MaskSection::ColorMixer {
+            app.develop_ui.mask_section = MaskSection::Color;
+            app.cancel_mask_point_color_preview();
+        }
         let vertical_section =
             (orientation == MaskStripOrientation::Vertical).then_some(app.develop_ui.mask_section);
 
@@ -296,7 +307,7 @@ impl Sidebar {
         let previous_point_color_preview = point_color_preview(&app.develop_ui);
 
         {
-            let monochrome = app.develop.exposure.renders_monochrome();
+            let monochrome = app.develop.exposure.renders_monochrome() || monochrome_sensor;
             let mask = &mut app.masks.stack.masks[mask_index];
             let full_image_mask_before = mask.reads_full_image_mask();
             if mask.effect != MaskEffect::Adjustment {
@@ -352,6 +363,9 @@ impl Sidebar {
                         (MaskSection::Effects, "Effects", false),
                         (MaskSection::ColorMixer, "Color Mixer", false),
                     ] {
+                        if section == MaskSection::ColorMixer && monochrome_sensor {
+                            continue;
+                        }
                         let response = Self::show_local_adjustment_card(
                             ui,
                             LocalAdjustmentTarget::of(mask_index, mask, monochrome),

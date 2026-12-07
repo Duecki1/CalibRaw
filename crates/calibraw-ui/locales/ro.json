@@ -2283,5 +2283,7 @@
   "about {seconds} s per photo": "aproximativ {seconds} s pe fotografie",
   "{seconds} s per photo here": "{seconds} s pe fotografie aici",
   "{size} download": "descărcare de {size}",
-  "needs {needed} GB of {total} GB RAM": "necesită {needed} GB din {total} GB RAM"
+  "needs {needed} GB of {total} GB RAM": "necesită {needed} GB din {total} GB RAM",
+  "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "Reducerea zgomotului cu AI nu este încă disponibilă pentru senzorii monocromi. Folosește în schimb reducerea zgomotului de luminanță.",
+  "Monochrome": "Monocrom"
 }

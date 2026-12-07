@@ -265,9 +265,23 @@ fn highlight_consistency_raw(width: u32, height: u32) -> LoadedRaw {
 fn assert_planned_programs(pipeline: &RawGpuPipeline) {
     let indices = &pipeline.indices;
     let entry = |index: usize| pipeline.passes[index].pipeline.entry.as_str();
+    if pipeline.cfa_kind == CfaKind::Monochrome {
+        assert_eq!(
+            entry(indices.demosaic_start_index),
+            "monochrome_passthrough"
+        );
+        assert_eq!(
+            indices.demosaic_dual_end_index,
+            indices.color_denoise_start_index
+        );
+    } else {
+        assert_eq!(
+            entry(indices.demosaic_dual_start_index + 1),
+            "dual_smooth_detail"
+        );
+    }
     for (index, expected) in [
         (indices.highlight_pass_index, "highlight_reconstruct"),
-        (indices.demosaic_dual_start_index + 1, "dual_smooth_detail"),
         (
             indices.color_denoise_start_index,
             COLOR_DENOISE_ENTRY_POINTS[0],
@@ -366,6 +380,10 @@ fn pipelines_build_and_render_for_every_sensor_layout_and_quality() -> anyhow::R
             .map(|index| XTRANS[((index / EDGE) % 6) as usize][((index % EDGE) % 6) as usize])
             .collect(),
     );
+    let mut monochrome = highlight_consistency_raw(EDGE, EDGE);
+    monochrome.cfa_kind = CfaKind::Monochrome;
+    monochrome.color_indices = CompactPixelMap::repeating(EDGE, EDGE, 1, 1, vec![1]);
+    monochrome.wb_coeffs = [1.0; 4];
     let raster = tone_consistency_scene(EDGE, EDGE);
     // A LinearRaw DNG's camera RGB, clipped at its white level.
     let mut camera_raster = raster.clone();
@@ -394,15 +412,18 @@ fn pipelines_build_and_render_for_every_sensor_layout_and_quality() -> anyhow::R
     let binned = ProxySpec { max_edge: EDGE / 2 };
     let binned_bayer = build_proxy(&bayer, binned);
     let binned_xtrans = build_proxy(&xtrans, binned);
+    let binned_monochrome = build_proxy(&monochrome, binned);
     let camera_raster_proxy = build_proxy(&camera_raster, binned);
     assert!(camera_raster_proxy.averaged_clipping().is_some());
     for raw in [
         &bayer,
         &xtrans,
+        &monochrome,
         &raster,
         &camera_raster,
         &binned_bayer,
         &binned_xtrans,
+        &binned_monochrome,
         &camera_raster_proxy,
     ] {
         let source = (raw.cfa_kind, raw.pixel_layout());

@@ -2281,5 +2281,7 @@
   "about {seconds} s per photo": "ok. {seconds} s na zdjęcie",
   "{seconds} s per photo here": "{seconds} s na zdjęcie tutaj",
   "{size} download": "pobieranie {size}",
-  "needs {needed} GB of {total} GB RAM": "wymaga {needed} GB z {total} GB RAM"
+  "needs {needed} GB of {total} GB RAM": "wymaga {needed} GB z {total} GB RAM",
+  "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "Odszumianie AI nie jest jeszcze dostępne dla matryc monochromatycznych. Zamiast tego użyj redukcji szumu luminancji.",
+  "Monochrome": "Monochromatyczny"
 }

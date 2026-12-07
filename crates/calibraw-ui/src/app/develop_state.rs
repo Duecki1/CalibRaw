@@ -601,6 +601,8 @@ pub(crate) struct DevelopUiState {
     pub(crate) mask_point_color: crate::ui::components::point_color::PointColorUiState,
     pub(crate) mask_point_color_tab: bool,
     pub(crate) mask_point_color_mask: Option<usize>,
+    /// The Full screen view, while it is on ([`crate::app::FullScreenView`]).
+    pub(crate) full_screen: Option<crate::app::FullScreenView>,
 }
 
 /// The open manual lens-correction dialog.

@@ -49,6 +49,11 @@ impl Sidebar {
             let aperture = (raw.aperture > 0.0).then(|| format!("f/{:.1}", raw.aperture));
             (lens, focal, aperture)
         });
+        let monochrome_sensor = app
+            .develop
+            .original_raw
+            .as_deref()
+            .is_some_and(LoadedRaw::is_monochrome_sensor);
         if std::mem::take(&mut app.develop_ui.reveal_lens_card) {
             adjustment_cards::reveal_adjustment_card(ui.ctx(), LENS_CARD_TITLE);
         }
@@ -235,20 +240,23 @@ impl Sidebar {
                 }
             }
 
-            moduwu_design::section_separator(ui);
-            moduwu_design::strong_with_help(
-                ui,
-                tr("Chromatic aberration"),
-                tr("Removes colour fringes along high-contrast edges: moves red and blue back onto green, then desaturates the purple, blue and green fringes that remain."),
-            );
-            changes.exposure |= AdjustmentSlider::new(
-                tr("Amount"),
-                &mut app.develop.exposure.chromatic_aberration,
-                0.0..=100.0,
-            )
-            .decimals(0)
-            .step(1.0)
-            .show(ui);
+            // A monochrome sensor records no colours to fringe.
+            if !monochrome_sensor {
+                moduwu_design::section_separator(ui);
+                moduwu_design::strong_with_help(
+                    ui,
+                    tr("Chromatic aberration"),
+                    tr("Removes colour fringes along high-contrast edges: moves red and blue back onto green, then desaturates the purple, blue and green fringes that remain."),
+                );
+                changes.exposure |= AdjustmentSlider::new(
+                    tr("Amount"),
+                    &mut app.develop.exposure.chromatic_aberration,
+                    0.0..=100.0,
+                )
+                .decimals(0)
+                .step(1.0)
+                .show(ui);
+            }
         });
         match action {
             adjustment_cards::CardAction::None => {}
@@ -376,26 +384,32 @@ impl Sidebar {
     ) -> ColorCardChanges {
         let mut changed = false;
         let mut show_mix = false;
+        // A monochrome sensor's photo is black and white whatever the
+        // treatment, has no white balance and no colours to mix; its edit
+        // keeps the stored treatment.
+        let monochrome_sensor = raw.is_some_and(LoadedRaw::is_monochrome_sensor);
         let card = adjustment_cards::PhotoCard::group(AdjustmentGroup::Color);
         let action =
             Self::adjustment_card(ui, "Color", false, foldable, card.state(exposure), |ui| {
-                let mut treatment = exposure.treatment;
-                if moduwu_design::segmented_control(
-                    ui,
-                    &mut treatment,
-                    &[
-                        (Treatment::Color, tr("Color")),
-                        (Treatment::Monochrome, tr("B&W")),
-                    ],
-                    ui.available_width(),
-                )
-                .changed()
-                {
-                    exposure.treatment = treatment;
-                    changed = true;
+                if !monochrome_sensor {
+                    let mut treatment = exposure.treatment;
+                    if moduwu_design::segmented_control(
+                        ui,
+                        &mut treatment,
+                        &[
+                            (Treatment::Color, tr("Color")),
+                            (Treatment::Monochrome, tr("B&W")),
+                        ],
+                        ui.available_width(),
+                    )
+                    .changed()
+                    {
+                        exposure.treatment = treatment;
+                        changed = true;
+                    }
+                    ui.add_space(moduwu_design::SPACE_XS);
                 }
-                ui.add_space(moduwu_design::SPACE_XS);
-                if exposure.renders_monochrome() {
+                if exposure.renders_monochrome() && !monochrome_sensor {
                     // The mix is in another card, which this leads to.
                     show_mix = moduwu_design::labelled_icon_button(
                         ui,
@@ -614,7 +628,9 @@ impl Sidebar {
                     }
                 } else {
                     *white_balance_picker_active = false;
-                    if raw.is_some_and(LoadedRaw::is_display_referred_raster) {
+                    if monochrome_sensor {
+                        // No white balance to show.
+                    } else if raw.is_some_and(LoadedRaw::is_display_referred_raster) {
                         changed |= gradient_float_param_slider(
                             ui,
                             &mut exposure.raster_temperature,
@@ -637,7 +653,7 @@ impl Sidebar {
                 crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
                 // A black-and-white photo keeps these for a return to colour
                 // but has no colour for them to change (`Treatment::Monochrome`).
-                ui.add_enabled_ui(!exposure.renders_monochrome(), |ui| {
+                ui.add_enabled_ui(!exposure.renders_monochrome() && !monochrome_sensor, |ui| {
                     changed |= hue_adjustment_slider(ui, &mut exposure.hue);
                     changed |= AdjustmentSlider::new(
                         tr("Vibrance"),
@@ -804,6 +820,7 @@ impl Sidebar {
             hot_pixels,
             ai_denoise,
             ai_strength_available,
+            monochrome_sensor,
             ..
         } = photo;
         let mut changed = false;
@@ -839,7 +856,10 @@ impl Sidebar {
                         )
                     })
                     .inner
-                    .on_disabled_hover_text(tr("AI denoise isn’t available for linear DNGs: the camera demosaiced this file before saving it, as phones do. Use Luminance and Color noise reduction instead."));
+                    .on_disabled_hover_text(match ai_denoise {
+                        AiDenoiseOffer::UnavailableForMonochrome => tr("AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead."),
+                        _ => tr("AI denoise isn’t available for linear DNGs: the camera demosaiced this file before saving it, as phones do. Use Luminance and Color noise reduction instead."),
+                    });
                     if available && toggle.changed() {
                         ai_request = Some(ai_enabled);
                     }
@@ -873,15 +893,18 @@ impl Sidebar {
                 .step(1.0)
                 .reset_to(defaults.luminance_denoise)
                 .show(ui);
-                let mut color_percent = exposure.chroma_denoise.clamp(0.0, 1.0) * 100.0;
-                if AdjustmentSlider::new(tr("Color"), &mut color_percent, 0.0..=100.0)
-                    .decimals(0)
-                    .step(1.0)
-                    .reset_to(defaults.chroma_denoise.clamp(0.0, 1.0) * 100.0)
-                    .show(ui)
-                {
-                    exposure.chroma_denoise = color_percent / 100.0;
-                    changed = true;
+                // A monochrome sensor has no colour noise to reduce.
+                if !monochrome_sensor {
+                    let mut color_percent = exposure.chroma_denoise.clamp(0.0, 1.0) * 100.0;
+                    if AdjustmentSlider::new(tr("Color"), &mut color_percent, 0.0..=100.0)
+                        .decimals(0)
+                        .step(1.0)
+                        .reset_to(defaults.chroma_denoise.clamp(0.0, 1.0) * 100.0)
+                        .show(ui)
+                    {
+                        exposure.chroma_denoise = color_percent / 100.0;
+                        changed = true;
+                    }
                 }
                 changed |= AdjustmentSlider::new(
                     tr("Denoise Detail"),
@@ -1151,6 +1174,9 @@ pub(super) struct DetailPhoto {
     /// The blur radius measured from the photo ([`LoadedRaw::capture_radius`]),
     /// which capture sharpening deconvolves while its Radius is automatic.
     pub(super) capture_radius: f32,
+    /// A sensor without colour filters ([`LoadedRaw::is_monochrome_sensor`]),
+    /// which has no colour noise to reduce.
+    pub(super) monochrome_sensor: bool,
 }
 
 /// Whether the Detail card offers AI denoise for the open photo.
@@ -1160,6 +1186,9 @@ pub(super) enum AiDenoiseOffer {
     /// A linear DNG, which the camera demosaiced before saving: the switch
     /// shows, turned off, with why on hover.
     UnavailableForLinearDng,
+    /// A monochrome sensor, which RawNIND does not denoise yet: the switch
+    /// shows, turned off, with why on hover.
+    UnavailableForMonochrome,
     /// A rendered photo or raster TIFF, which has no sensor data for RawNIND.
     Hidden,
 }
@@ -1167,6 +1196,7 @@ pub(super) enum AiDenoiseOffer {
 impl AiDenoiseOffer {
     pub(super) fn for_photo(raw: Option<&LoadedRaw>) -> Self {
         match raw {
+            Some(raw) if raw.is_monochrome_sensor() => Self::UnavailableForMonochrome,
             Some(raw) if raw.is_camera_linear_raster() => Self::UnavailableForLinearDng,
             Some(raw) if raw.is_pre_demosaiced_raster() => Self::Hidden,
             _ => Self::Available,

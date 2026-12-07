@@ -2283,5 +2283,7 @@
   "about {seconds} s per photo": "ca. {seconds} s pr. foto",
   "{seconds} s per photo here": "{seconds} s pr. foto her",
   "{size} download": "{size} download",
-  "needs {needed} GB of {total} GB RAM": "kræver {needed} GB af {total} GB RAM"
+  "needs {needed} GB of {total} GB RAM": "kræver {needed} GB af {total} GB RAM",
+  "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "AI-støjreduktion er endnu ikke tilgængelig for monokrome sensorer. Brug Luminans-støjreduktion i stedet.",
+  "Monochrome": "Monokrom"
 }

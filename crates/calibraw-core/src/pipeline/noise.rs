@@ -172,6 +172,16 @@ impl NoiseProfile {
             read[3] = read[1];
             channel_confidence[3] = channel_confidence[1];
         }
+        // A sensor without colour filters (`CfaKind::Monochrome`) records its
+        // one plane as green; red and blue, which it shows as copies of it,
+        // have its noise.
+        let monochrome = !cfa_plane_present(width, height, color_indices, cfa_period, 0)
+            && !cfa_plane_present(width, height, color_indices, cfa_period, 2);
+        if monochrome {
+            shot = [shot[1]; 4];
+            read = [read[1]; 4];
+            channel_confidence = [channel_confidence[1]; 4];
+        }
 
         Self {
             shot,

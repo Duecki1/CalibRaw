@@ -177,7 +177,11 @@ struct Input {
 /// of it, so removal finds it, in the dark end and the middle of the exposure
 /// ramp, the colour patches, the gratings and the hue sweep, at and below
 /// saturation; two lie side by side, photosites of different colours. The
-/// last is on the left edge, which removal leaves alone.
+/// last is on the left edge, which removal leaves alone. In `mono-hot`, whose
+/// photosites all record luminance, the pair are each other's neighbours and
+/// those at full level in the colour patches and the hue sweep have
+/// neighbours brighter than an eighth of them, so
+/// removal leaves them too.
 const HOT_PHOTOSITES: [(u32, u32, f32); 9] = [
     (37, 9, 1.0),
     (150, 30, 0.6),
@@ -208,9 +212,13 @@ const PROFILE_TONE_CURVE: [[f32; 2]; 7] = [
 ///   stages;
 /// - `bayer` and `xtrans`: the scene seen through an RGGB or X-Trans mosaic,
 ///   with black level, white balance, clipped highlights and noise;
+/// - `mono`: the scene's luminance seen by a sensor without colour filters,
+///   with the mosaics' black level, clipped highlights and noise and no white
+///   balance;
 /// - `linear`: the scene as a LinearRaw DNG holds it, camera RGB demosaiced
 ///   already, with the mosaics' white balance, clipped highlights and noise;
-/// - `bayer-hot` and `xtrans-hot`: those mosaics with [`HOT_PHOTOSITES`];
+/// - `bayer-hot`, `xtrans-hot` and `mono-hot`: those mosaics with
+///   [`HOT_PHOTOSITES`];
 /// - `<mosaic>-binned` and `linear-binned`: reduced as a preview proxy
 ///   ([`Input::binned`]);
 /// - `<mosaic>-profile-tone`: a mosaic whose camera profile has a tone curve
@@ -261,12 +269,24 @@ fn input(name: &str) -> Input {
     // Scene white lands at half the sensor's range, so the top of the
     // exposure ramp and the specular spots clip.
     const SCENE_WHITE: f32 = 0.5;
-    // The level a sensor sample of `channel`'s scene value at `(x, y)` records,
-    // as a share of the range from black to white.
-    let sensor = |x: u32, y: u32, channel: usize, wb: f32| {
-        let signal = scene[(y * WIDTH + x) as usize * 3 + channel] / wb * SCENE_WHITE;
+    // The level a sensor sample at `(x, y)` records for `light`, a scene
+    // value as it reaches the photosite, as a share of the range from black
+    // to white.
+    let record = |x: u32, y: u32, light: f32| {
+        let signal = light * SCENE_WHITE;
         let noise = (hash(x, y) - 0.5) * 0.004 * (signal + 0.01).sqrt();
         (signal + noise).clamp(0.0, 1.0)
+    };
+    // The level a sample of `channel`'s scene value records.
+    let sensor = |x: u32, y: u32, channel: usize, wb: f32| {
+        record(x, y, scene[(y * WIDTH + x) as usize * 3 + channel] / wb)
+    };
+    // The level a photosite without a colour filter records: the scene's
+    // Rec. 2020 luminance, with no white balance.
+    let luminance_sensor = |x: u32, y: u32| {
+        let index = (y * WIDTH + x) as usize * 3;
+        let [red, green, blue] = [scene[index], scene[index + 1], scene[index + 2]];
+        record(x, y, 0.2627 * red + 0.6780 * green + 0.0593 * blue)
     };
     // Colour indices: 0 red, 1 green, 2 blue, 3 the second Bayer green.
     let (cfa_kind, period, pattern) = match name {
@@ -318,18 +338,25 @@ fn input(name: &str) -> Input {
         }
         "bayer" => (CfaKind::Bayer, 2, vec![0, 1, 3, 2]),
         "xtrans" => (CfaKind::XTrans, 6, XTRANS.concat()),
+        // Every photosite is a green index, as the decoders give one.
+        "mono" => (CfaKind::Monochrome, 1, vec![1]),
         _ => panic!(
-            "unknown input {name:?}; use scene, linear, bayer or xtrans, each mosaic optionally \
-             with -hot, then -binned and then -profile-tone, linear optionally with -binned, \
-             and any optionally with a colour space"
+            "unknown input {name:?}; use scene, linear, bayer, xtrans or mono, each mosaic \
+             optionally with -hot, then -binned and then -profile-tone, linear optionally with \
+             -binned, and any optionally with a colour space"
         ),
     };
+    let monochrome = cfa_kind == CfaKind::Monochrome;
     let pixels = (0..WIDTH * HEIGHT)
         .map(|index| {
             let (x, y) = (index % WIDTH, index / WIDTH);
-            let color = usize::from(pattern[((y % period) * period + x % period) as usize]);
-            let channel = [0, 1, 2, 1][color];
-            (BLACK + sensor(x, y, channel, WB[color]) * (WHITE - BLACK)).round() as u16
+            let level = if monochrome {
+                luminance_sensor(x, y)
+            } else {
+                let color = usize::from(pattern[((y % period) * period + x % period) as usize]);
+                sensor(x, y, [0, 1, 2, 1][color], WB[color])
+            };
+            (BLACK + level * (WHITE - BLACK)).round() as u16
         })
         .collect::<Vec<_>>();
     let raw = LoadedRaw {
@@ -337,7 +364,7 @@ fn input(name: &str) -> Input {
         raw_pixels: pixels.into(),
         scene_linear_raster: None,
         color_indices: CompactPixelMap::repeating(WIDTH, HEIGHT, period, period, pattern),
-        wb_coeffs: WB,
+        wb_coeffs: if monochrome { [1.0; 4] } else { WB },
         black_levels: [BLACK; 4],
         black_levels_per_pixel: CompactPixelMap::repeating(WIDTH, HEIGHT, 1, 1, vec![BLACK]),
         white_levels: [WHITE; 4],

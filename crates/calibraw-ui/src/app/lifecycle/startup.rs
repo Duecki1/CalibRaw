@@ -224,6 +224,7 @@ impl CalibRawApp {
                 mask_point_color: Default::default(),
                 mask_point_color_tab: false,
                 mask_point_color_mask: None,
+                full_screen: None,
             },
             masks: MaskState {
                 stack: masks,

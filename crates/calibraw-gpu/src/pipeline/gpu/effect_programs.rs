@@ -417,7 +417,7 @@ impl EffectPrograms {
 fn several_creative_effects_render_generic(adapter: &wgpu::AdapterInfo) -> bool {
     const QUALCOMM_PCI: u32 = 0x5143;
     const QUALCOMM_ACPI: u32 = 0x4d4f_4351;
-    cfg!(any(target_os = "android", target_os = "ios"))
+    crate::memory::PHONE_OS
         || adapter.vendor == QUALCOMM_PCI
         || adapter.vendor == QUALCOMM_ACPI
         || adapter.name.to_ascii_lowercase().contains("adreno")

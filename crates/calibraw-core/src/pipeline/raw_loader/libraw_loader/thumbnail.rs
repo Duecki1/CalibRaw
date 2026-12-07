@@ -128,36 +128,28 @@ fn smaller_covering_preview(ctx: &LibRawContext, maximum_edge: u32) -> Option<us
         .unwrap_or(0)
         .min(list.thumblist.len());
     smaller_covering_preview_index(
-        [raw.thumbnail.twidth, raw.thumbnail.theight],
-        list.thumblist[..count].iter().map(|item| EmbeddedPreview {
-            jpeg: item.tformat
-                == ffi::LibRaw_internal_thumbnail_formats_LIBRAW_INTERNAL_THUMBNAIL_JPEG,
-            dimensions: [item.twidth, item.theight],
-            length: item.tlength,
+        [raw.thumbnail.twidth, raw.thumbnail.theight].map(u32::from),
+        list.thumblist[..count].iter().map(|item| {
+            (item.tformat == ffi::LibRaw_internal_thumbnail_formats_LIBRAW_INTERNAL_THUMBNAIL_JPEG
+                && item.tlength > 0)
+                .then(|| [item.twidth, item.theight].map(u32::from))
         }),
         maximum_edge,
     )
-}
-
-/// One entry of LibRaw's embedded preview list, before unpacking.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct EmbeddedPreview {
-    pub(super) jpeg: bool,
-    pub(super) dimensions: [u16; 2],
-    pub(super) length: u32,
 }
 
 /// Previews whose long/short edge ratio differs from the default preview's by
 /// more than this are treated as letterboxed or cropped and never chosen.
 const PREVIEW_ASPECT_TOLERANCE: f64 = 0.02;
 
-/// The index of the smallest JPEG preview whose long edge covers
-/// `maximum_edge`, has the default preview's aspect ratio and is smaller than
-/// the default. `None` keeps LibRaw's default choice, including when the
-/// default's dimensions are unknown.
-pub(super) fn smaller_covering_preview_index(
-    default_dimensions: [u16; 2],
-    previews: impl IntoIterator<Item = EmbeddedPreview>,
+/// The index of the smallest of `previews` (`[width, height]`, `None` for one
+/// the caller cannot decode) whose long edge covers `maximum_edge`, has the
+/// default preview's aspect ratio and is smaller than the default: LibRaw's
+/// default preview, or a DNG's largest. `None` keeps the default, including
+/// when its dimensions are unknown.
+pub(in crate::pipeline::raw_loader) fn smaller_covering_preview_index(
+    default_dimensions: [u32; 2],
+    previews: impl IntoIterator<Item = Option<[u32; 2]>>,
     maximum_edge: u32,
 ) -> Option<usize> {
     let default_pixels = pixel_count(default_dimensions)?;
@@ -165,26 +157,25 @@ pub(super) fn smaller_covering_preview_index(
     previews
         .into_iter()
         .enumerate()
-        .filter(|(_, preview)| {
-            let [width, height] = preview.dimensions;
-            preview.jpeg
-                && preview.length > 0
-                && u32::from(width.max(height)) >= maximum_edge
-                && pixel_count(preview.dimensions).is_some_and(|pixels| pixels < default_pixels)
-                && aspect_ratio(preview.dimensions).is_some_and(|aspect| {
+        .filter_map(|(index, dimensions)| Some((index, dimensions?)))
+        .filter(|(_, dimensions)| {
+            let [width, height] = *dimensions;
+            width.max(height) >= maximum_edge
+                && pixel_count(*dimensions).is_some_and(|pixels| pixels < default_pixels)
+                && aspect_ratio(*dimensions).is_some_and(|aspect| {
                     (aspect - default_aspect).abs() <= default_aspect * PREVIEW_ASPECT_TOLERANCE
                 })
         })
-        .min_by_key(|(_, preview)| pixel_count(preview.dimensions))
+        .min_by_key(|(_, dimensions)| pixel_count(*dimensions))
         .map(|(index, _)| index)
 }
 
-fn pixel_count([width, height]: [u16; 2]) -> Option<u32> {
-    (width > 0 && height > 0).then(|| u32::from(width) * u32::from(height))
+fn pixel_count([width, height]: [u32; 2]) -> Option<u64> {
+    (width > 0 && height > 0).then(|| u64::from(width) * u64::from(height))
 }
 
 /// Long edge over short edge, so rotated previews compare equal.
-fn aspect_ratio([width, height]: [u16; 2]) -> Option<f64> {
+fn aspect_ratio([width, height]: [u32; 2]) -> Option<f64> {
     (width > 0 && height > 0).then(|| f64::from(width.max(height)) / f64::from(width.min(height)))
 }
 
@@ -390,36 +381,7 @@ fn thumbnail_from_processed(
     let data = unsafe { std::slice::from_raw_parts(processed.data.as_ptr(), data_size) };
 
     let decoded = match processed.type_ {
-        ffi::LibRaw_image_formats_LIBRAW_IMAGE_JPEG => {
-            let dimensions_reader =
-                image::ImageReader::with_format(Cursor::new(data), image::ImageFormat::Jpeg);
-            let (width, height) = dimensions_reader
-                .into_dimensions()
-                .context("inspect embedded JPEG thumbnail")?;
-            anyhow::ensure!(
-                width > 0
-                    && height > 0
-                    && width <= MAX_THUMBNAIL_SOURCE_EDGE
-                    && height <= MAX_THUMBNAIL_SOURCE_EDGE,
-                "embedded JPEG thumbnail {width}x{height} is outside the safe dimension range"
-            );
-            let decoded_bytes = u64::from(width)
-                .checked_mul(u64::from(height))
-                .and_then(|pixels| pixels.checked_mul(3))
-                .context("embedded JPEG thumbnail byte count overflow")?;
-            anyhow::ensure!(
-                decoded_bytes <= MAX_THUMBNAIL_DECODE_BYTES,
-                "embedded JPEG thumbnail requires at least {decoded_bytes} decoded bytes, exceeding the safe allocation limit"
-            );
-            let mut reader =
-                image::ImageReader::with_format(Cursor::new(data), image::ImageFormat::Jpeg);
-            let mut limits = image::Limits::default();
-            limits.max_image_width = Some(MAX_THUMBNAIL_SOURCE_EDGE);
-            limits.max_image_height = Some(MAX_THUMBNAIL_SOURCE_EDGE);
-            limits.max_alloc = Some(MAX_THUMBNAIL_DECODE_BYTES);
-            reader.limits(limits);
-            reader.decode().context("decode embedded JPEG thumbnail")?
-        }
+        ffi::LibRaw_image_formats_LIBRAW_IMAGE_JPEG => decode_embedded_jpeg(data)?,
         ffi::LibRaw_image_formats_LIBRAW_IMAGE_BITMAP => {
             anyhow::ensure!(
                 processed.bits == 8,
@@ -490,6 +452,45 @@ fn thumbnail_from_processed(
         height,
         rgba: thumbnail.into_raw(),
     })
+}
+
+/// Decodes an embedded JPEG preview, refusing one whose payload, edges or
+/// decoded size exceed the thumbnail limits before allocating its pixels.
+pub(in crate::pipeline::raw_loader) fn decode_embedded_jpeg(
+    data: &[u8],
+) -> Result<image::DynamicImage> {
+    anyhow::ensure!(
+        !data.is_empty() && data.len() <= MAX_EMBEDDED_THUMBNAIL_BYTES,
+        "embedded JPEG preview payload size {} is outside the safe range",
+        data.len()
+    );
+    let dimensions_reader =
+        image::ImageReader::with_format(Cursor::new(data), image::ImageFormat::Jpeg);
+    let (width, height) = dimensions_reader
+        .into_dimensions()
+        .context("inspect embedded JPEG thumbnail")?;
+    anyhow::ensure!(
+        width > 0
+            && height > 0
+            && width <= MAX_THUMBNAIL_SOURCE_EDGE
+            && height <= MAX_THUMBNAIL_SOURCE_EDGE,
+        "embedded JPEG thumbnail {width}x{height} is outside the safe dimension range"
+    );
+    let decoded_bytes = u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|pixels| pixels.checked_mul(3))
+        .context("embedded JPEG thumbnail byte count overflow")?;
+    anyhow::ensure!(
+        decoded_bytes <= MAX_THUMBNAIL_DECODE_BYTES,
+        "embedded JPEG thumbnail requires at least {decoded_bytes} decoded bytes, exceeding the safe allocation limit"
+    );
+    let mut reader = image::ImageReader::with_format(Cursor::new(data), image::ImageFormat::Jpeg);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_THUMBNAIL_SOURCE_EDGE);
+    limits.max_image_height = Some(MAX_THUMBNAIL_SOURCE_EDGE);
+    limits.max_alloc = Some(MAX_THUMBNAIL_DECODE_BYTES);
+    reader.limits(limits);
+    reader.decode().context("decode embedded JPEG thumbnail")
 }
 
 pub(super) fn validate_opened_thumbnail_geometry(ctx: &LibRawContext) -> Result<()> {

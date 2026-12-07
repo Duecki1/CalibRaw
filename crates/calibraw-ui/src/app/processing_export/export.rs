@@ -144,8 +144,9 @@ pub(in crate::app) fn spawn_export_item(
         gpu_export_prewarm,
         ai_denoise_result,
     } = source;
-    // Rendered photos cannot be AI-denoised and show without it in Develop.
-    exposure.ai_denoise_enabled &= !raw.is_pre_demosaiced_raster();
+    // Rendered photos and monochrome sensors cannot be AI-denoised and show
+    // without it in Develop.
+    exposure.ai_denoise_enabled &= !raw.is_pre_demosaiced_raster() && !raw.is_monochrome_sensor();
     let metadata = ExportMetadata {
         review,
         ..ExportMetadata::from_raw(&raw, source_file_name)

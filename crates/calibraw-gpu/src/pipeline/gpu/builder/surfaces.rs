@@ -143,10 +143,11 @@ pub(in crate::pipeline::gpu) fn create_pipeline_surfaces(
     let lens_shading_texture = create_lens_shading_texture(device, queue, raw);
     let highlight_model_texture = create_highlight_model_texture(device, raw);
 
-    // Only a mosaic is reconstructed photosite by photosite.
+    // Only a colour mosaic is reconstructed photosite by photosite; a
+    // monochrome one goes to highlight work A directly.
     let reconstructed_raw_texture = create_processing_texture(
         device,
-        if raw.pixel_layout() == PixelLayout::Mosaic {
+        if raw.pixel_layout() == PixelLayout::Mosaic && raw.cfa_kind != CfaKind::Monochrome {
             size
         } else {
             texture_size(1, 1)

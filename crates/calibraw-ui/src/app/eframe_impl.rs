@@ -147,6 +147,8 @@ impl CalibRawApp {
                 self.library.clear_selection();
             } else if self.ui.active_tab == AppTab::Settings {
                 self.back_from_settings(true);
+            } else if self.full_screen() {
+                self.set_full_screen(false);
             } else {
                 self.activate_tab(AppTab::Library);
             }
@@ -382,6 +384,10 @@ impl eframe::App for CalibRawApp {
         false
     }
 
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.keep_saved_window_out_of_full_screen(storage);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let caps = self.caps();
         self.sync_shell();
@@ -417,14 +423,18 @@ impl eframe::App for CalibRawApp {
         let viewport_size = ui.max_rect().size();
         let layout = ScreenLayout::from_size(viewport_size);
 
+        // Full screen shows the photo alone, in either arrangement.
+        let full_screen_develop = self.ui.active_tab == AppTab::Develop && self.full_screen();
         let overlay_develop = self.ui.active_tab == AppTab::Develop
+            && !full_screen_develop
             && crate::ui::layout::DevelopArrangement::current(caps, ui.ctx())
                 == crate::ui::layout::DevelopArrangement::Overlay;
         super::canvas_gesture::begin_frame(ui.ctx(), overlay_develop);
         self.refresh_status();
         let surfaces = crate::ui::layout::DockedSurfaces::of(ui.ctx());
-        let docked_develop = self.ui.active_tab == AppTab::Develop && !overlay_develop;
-        if !overlay_develop && surfaces.inset() {
+        let docked_develop =
+            self.ui.active_tab == AppTab::Develop && !overlay_develop && !full_screen_develop;
+        if !overlay_develop && !full_screen_develop && surfaces.inset() {
             // The window colour around the inset surfaces and behind the
             // top bar and tool rail.
             ui.painter()
@@ -441,6 +451,7 @@ impl eframe::App for CalibRawApp {
         // bar on every destination.
         let desktop_shell = self.shell() == crate::ui::layout::Shell::Desktop;
         if !overlay_develop
+            && !full_screen_develop
             && (self.ui.active_tab == AppTab::Develop
                 || (desktop_shell
                     && matches!(self.ui.active_tab, AppTab::Library | AppTab::Settings)))
@@ -456,7 +467,7 @@ impl eframe::App for CalibRawApp {
 
         // Docked Develop: the tool rail, adjustment panel and optional mask column.
         let mut mask_list_docked = false;
-        if self.ui.active_tab == AppTab::Develop && !overlay_develop {
+        if docked_develop {
             egui::Panel::right(crate::ui::layout::DEVELOP_TOOL_RAIL_ID)
                 .resizable(false)
                 .show_separator_line(!surfaces.inset())
@@ -543,10 +554,7 @@ impl eframe::App for CalibRawApp {
             }
         }
 
-        if self.ui.active_tab == AppTab::Develop
-            && !overlay_develop
-            && self.develop_ui.filmstrip_open
-        {
+        if docked_develop && self.develop_ui.filmstrip_open {
             let backdrop = self.preview_backdrop_color();
             egui::Panel::bottom("filmstrip")
                 .resizable(false)
@@ -618,6 +626,7 @@ impl eframe::App for CalibRawApp {
         };
         let central = central_panel.show(ui, |ui| match self.ui.active_tab {
             AppTab::Library => Library::show(ui, self, frame),
+            AppTab::Develop if full_screen_develop => crate::ui::full_screen::show(ui, self, frame),
             AppTab::Develop if overlay_develop => {
                 crate::ui::develop_viewport::show(ui, self, frame)
             }
@@ -636,7 +645,7 @@ impl eframe::App for CalibRawApp {
             }
             AppTab::Settings => Settings::show(ui, self),
         });
-        if self.ui.active_tab == AppTab::Develop && !overlay_develop {
+        if docked_develop {
             Develop::show_filmstrip_toggle(ui.ctx(), self, central.response.rect);
         }
         self.sync_ai_runtime();

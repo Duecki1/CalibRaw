@@ -71,6 +71,8 @@ mod develop_state;
 mod effect_handles;
 mod export_state;
 mod frame;
+mod full_screen;
+pub(crate) use full_screen::FullScreenView;
 mod geometry_edit;
 mod job_state;
 mod mask_properties;
@@ -228,6 +230,7 @@ impl CalibRawApp {
             return;
         }
         if self.ui.active_tab == AppTab::Develop && tab != AppTab::Develop {
+            self.set_full_screen(false);
             self.pause_raw_edit_timer();
             self.hide_original_preview();
             self.platform.release_free_memory();

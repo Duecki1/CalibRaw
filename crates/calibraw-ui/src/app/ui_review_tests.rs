@@ -27,8 +27,8 @@ use crate::appearance::{UiDensity, UiScale};
 use crate::i18n::LanguageChoice;
 use crate::performance_settings::{MaskListPlacement, MaskOverlayTint, PerformanceSettings};
 use crate::pipeline::{
-    CameraColorModel, CameraWhiteBalanceModel, EffectComponent, EffectStyle, LightShaftsMode,
-    MaskCombineMode, MaskEffect,
+    CameraColorModel, CameraWhiteBalanceModel, CfaKind, CompactPixelMap, EffectComponent,
+    EffectStyle, LightShaftsMode, MaskCombineMode, MaskEffect,
 };
 use crate::platform::PlatformCaps;
 use eframe::egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
@@ -154,12 +154,16 @@ enum Document {
     LandscapeEdited,
     /// A vertical photo with the same edits as [`Self::LandscapeEdited`].
     VerticalEdited,
+    /// The landscape from a monochrome sensor, with the same edits as
+    /// [`Self::LandscapeEdited`]: the views without colour tools.
+    MonochromeEdited,
 }
 
-const DOCUMENTS: [Document; 3] = [
+const DOCUMENTS: [Document; 4] = [
     Document::Landscape,
     Document::LandscapeEdited,
     Document::VerticalEdited,
+    Document::MonochromeEdited,
 ];
 
 /// What a case prepares beyond its tab and document.
@@ -229,7 +233,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 48] = [
+const CASES: [Case; 51] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -381,6 +385,22 @@ const CASES: [Case; 48] = [
             AppTab::Develop,
             SidebarTab::Adjustments,
         )
+    },
+    Case {
+        document: Document::MonochromeEdited,
+        ..case(
+            "monochrome-adjustments",
+            AppTab::Develop,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        document: Document::MonochromeEdited,
+        ..case("monochrome-masks", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::MonochromeEdited,
+        ..case("monochrome-info", AppTab::Develop, SidebarTab::Info)
     },
     Case {
         setup: Setup::PopulatedLibrary,
@@ -622,7 +642,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
         serde_json::to_vec_pretty(&serde_json::json!({
             "source_revision": crate::SOURCE_REVISION,
             "adapter": format!("{:?}", adapter.get_info()),
-            "scene": "deterministic generated scenes, 768x512 and 512x768, linear Rec.2020",
+            "scene": "deterministic generated scenes, 768x512 and 512x768, linear Rec.2020, and the 768x512 one as a monochrome mosaic",
             "pixels_per_point": 1,
             "settle_frames": SETTLE_FRAMES,
             "screenshots": filenames,
@@ -647,6 +667,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
             Document::VerticalEdited => {
                 (review_scene(512, 768), edited_masks(), "Generated portrait")
             }
+            Document::MonochromeEdited => (
+                monochrome_review_scene(768, 512),
+                edited_masks(),
+                "Generated monochrome landscape",
+            ),
         };
         let raw = Arc::new(raw);
         let params = GpuParams::new(&ExposureParams::scene_referred_default(), &masks, &raw);
@@ -1583,6 +1608,34 @@ fn review_scene(width: u32, height: u32) -> LoadedRaw {
     raw.capture_metadata.iso_speed = 100.0;
     raw.capture_metadata.shutter_seconds = 1.0 / 125.0;
     raw
+}
+
+/// The review scene as a monochrome sensor records it: each photosite the
+/// scene's Rec. 2020 luminance, scene white at half of a 14-bit range.
+fn monochrome_review_scene(width: u32, height: u32) -> LoadedRaw {
+    const BLACK: f32 = 512.0;
+    const WHITE: f32 = 16383.0;
+    let scene = review_scene(width, height);
+    let pixels: Vec<u16> = scene_rgb(width as usize, height as usize, 0.0)
+        .chunks_exact(3)
+        .map(|rgb| {
+            let luminance = 0.2627 * rgb[0] + 0.6780 * rgb[1] + 0.0593 * rgb[2];
+            let level = (0.5 * luminance).clamp(0.0, 1.0);
+            (BLACK + level * (WHITE - BLACK)).round() as u16
+        })
+        .collect();
+    LoadedRaw {
+        cfa_kind: CfaKind::Monochrome,
+        raw_pixels: pixels.into(),
+        scene_linear_raster: None,
+        color_indices: CompactPixelMap::repeating(width, height, 1, 1, vec![1]),
+        wb_coeffs: [1.0; 4],
+        black_levels: [BLACK; 4],
+        black_levels_per_pixel: CompactPixelMap::repeating(width, height, 1, 1, vec![BLACK]),
+        white_levels: [WHITE; 4],
+        camera_model: "Generated monochrome scene".to_owned(),
+        ..scene
+    }
 }
 
 /// Adapted from preview_tests::save_snapshot, kept here to avoid changing that

@@ -33,7 +33,7 @@ impl Preview {
         // distance and would otherwise turn into the comparison.
         let mask_gesture =
             app.ui.sidebar_tab == SidebarTab::Masks && app.masks.touch_gesture_backup.is_some();
-        let allowed = app.ui.sidebar_tab != SidebarTab::Crop
+        let allowed = (app.ui.sidebar_tab != SidebarTab::Crop || app.full_screen())
             && !mask_gesture
             && !touch_navigation
             && !multi_touch

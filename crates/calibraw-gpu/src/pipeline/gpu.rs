@@ -996,6 +996,9 @@ impl RawGpuPipeline {
             CfaKind::XTrans => {
                 !enabled || (self.has_ai_scene && self.ai_scene_intact.load(Ordering::Acquire))
             }
+            // AI denoise does not apply to a monochrome sensor, so its
+            // pipeline holds no AI source whether it is on or off.
+            CfaKind::Monochrome => true,
         }
     }
 
@@ -1799,14 +1802,24 @@ impl RawGpuPipeline {
         }
         // Highlight reconstruction and demosaicing write highlight work A.
         self.ai_scene_intact.store(false, Ordering::Release);
+        let monochrome = self.cfa_kind == CfaKind::Monochrome;
         if self.layout == PixelLayout::Binned {
             self.encode_pass(encoder, self.indices.binned_highlight_pass_index);
             self.encode_bound_pass(encoder, &self.highlight_finish_pass, "binned finish");
+        } else if monochrome {
+            // The sensor's photosites go to highlight work A as camera RGB
+            // with R = G = B, which the binned finish takes into the scene.
+            self.encode_pass(encoder, self.indices.demosaic_start_index);
+            self.encode_bound_pass(encoder, &self.highlight_finish_pass, "monochrome finish");
         } else {
             self.encode_demosaic(encoder, params);
         }
-        self.encode_chromatic_aberration(encoder, params);
-        self.encode_color_denoise(encoder, params);
+        // A grey scene has no colour to align or denoise: shifting red and
+        // blue would tint its edges.
+        if !monochrome {
+            self.encode_chromatic_aberration(encoder, params);
+            self.encode_color_denoise(encoder, params);
+        }
         self.encode_capture_deconvolution(encoder, params);
     }
 

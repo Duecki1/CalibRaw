@@ -709,6 +709,8 @@ pub(super) fn sensor_footprint_peak(raw: &LoadedRaw) -> Vec<f32> {
                 match raw.cfa_kind {
                     CfaKind::Bayer => 3,
                     CfaKind::XTrans => 6,
+                    // Every pixel is its own photosite.
+                    CfaKind::Monochrome => 0,
                 },
             ),
         };

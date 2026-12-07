@@ -3,6 +3,10 @@
 use super::*;
 
 pub fn load_saved_result(path: &Path, raw: &LoadedRaw) -> Result<Option<AiDenoisedImage>> {
+    // AI denoise never runs on a monochrome sensor, so nothing is saved.
+    if raw.is_monochrome_sensor() {
+        return Ok(None);
+    }
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -36,6 +40,7 @@ pub fn load_saved_result(path: &Path, raw: &LoadedRaw) -> Result<Option<AiDenois
     let channels = match raw.cfa_kind {
         CfaKind::Bayer => 1,
         CfaKind::XTrans => 3,
+        CfaKind::Monochrome => anyhow::bail!("AI denoise has no results for monochrome sensors"),
     };
     let expected_elements = u64::from(raw.width)
         .checked_mul(u64::from(raw.height))
@@ -83,6 +88,7 @@ pub fn load_saved_result(path: &Path, raw: &LoadedRaw) -> Result<Option<AiDenois
     match raw.cfa_kind {
         CfaKind::Bayer => AiDenoisedImage::new_bayer_cfa(raw.width, raw.height, payload),
         CfaKind::XTrans => AiDenoisedImage::new(raw.width, raw.height, payload),
+        CfaKind::Monochrome => anyhow::bail!("AI denoise has no results for monochrome sensors"),
     }
     .map(Some)
 }
@@ -98,6 +104,10 @@ pub fn save_result(
         "cannot save an AI-denoise result with mismatched dimensions"
     );
     ensure_not_cancelled(cancellation)?;
+    anyhow::ensure!(
+        !raw.is_monochrome_sensor(),
+        "AI denoise has no results for monochrome sensors"
+    );
     let source_sha256 = source_fingerprint(raw, Some(cancellation))?;
     anyhow::ensure!(
         matches!(raw.cfa_kind, CfaKind::Bayer) == image.bayer_cfa().is_some(),
@@ -225,6 +235,7 @@ fn cfa_cache_code(kind: CfaKind) -> u32 {
     match kind {
         CfaKind::Bayer => 1,
         CfaKind::XTrans => 2,
+        CfaKind::Monochrome => 3,
     }
 }
 
