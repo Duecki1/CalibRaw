@@ -225,7 +225,11 @@ pub fn measure_capture_radius(raw: &LoadedRaw) -> f32 {
     let area_height = (0.8 * height as f32) as usize - y0;
     let samples = NormalizedMosaic { raw, width, x0, y0 };
     let (ratio, offset) = match raw.cfa_kind {
-        CfaKind::Bayer => (bayer_ratio(&samples, area_width, area_height), 0.0),
+        // Bayer greens are compared with their diagonal neighbours, which
+        // every photosite of an unfiltered sensor has too.
+        CfaKind::Bayer | CfaKind::Monochrome => {
+            (bayer_ratio(&samples, area_width, area_height), 0.0)
+        }
         CfaKind::XTrans => (xtrans_ratio(&samples, area_width, area_height), 0.2),
     };
     if !(ratio > 1.0 && ratio.is_finite()) {

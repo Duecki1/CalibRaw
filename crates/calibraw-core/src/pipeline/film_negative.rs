@@ -484,11 +484,12 @@ impl LoadedRaw {
         {
             let start = (y as usize * width + x as usize) * 3;
             [raster[start], raster[start + 1], raster[start + 2]]
+        } else if self.cfa_kind == CfaKind::Monochrome && !self.raw_pixels.is_empty() {
+            // An unfiltered photosite records every colour alike.
+            let index = y as usize * width + x as usize;
+            [self.normalized_sensor_value(index, black_point); 3]
         } else if !self.raw_pixels.is_empty() {
-            let period = match self.cfa_kind {
-                CfaKind::Bayer => 2,
-                CfaKind::XTrans => 6,
-            };
+            let period = self.cfa_kind.period();
             let (left, top) = (x - x % period, y - y % period);
             let mut sums = [0.0f32; 3];
             let mut counts = [0u32; 3];

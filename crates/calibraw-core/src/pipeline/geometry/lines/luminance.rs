@@ -2,7 +2,7 @@
 //! lens-corrected pixel space, for detecting straight lines.
 
 use crate::pipeline::geometry::LensGeometryMap;
-use crate::pipeline::raw_loader::{CfaKind, LoadedRaw};
+use crate::pipeline::raw_loader::LoadedRaw;
 use anyhow::{ensure, Context, Result};
 use rayon::prelude::*;
 
@@ -51,11 +51,7 @@ impl LineAnalysisImage {
                 "sensor data has {} samples, expected {pixels}",
                 raw.raw_pixels.len()
             );
-            let period = match raw.cfa_kind {
-                CfaKind::Bayer => 2,
-                CfaKind::XTrans => 6,
-            };
-            let bin = bin_size(raw.width, raw.height, period);
+            let bin = bin_size(raw.width, raw.height, raw.cfa_kind.period());
             let (out_width, out_height) = binned_dimensions(width, height, bin)?;
             (
                 bin_mosaic(raw, bin, out_width, out_height)?,

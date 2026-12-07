@@ -10,7 +10,7 @@
 //! (`chromatic_aberration.wgsl`, which also removes the axial fringes no
 //! displacement explains).
 
-use super::LoadedRaw;
+use super::{CfaKind, LoadedRaw};
 use rayon::prelude::*;
 
 /// Where red and blue sit relative to green over the whole photo. Positions
@@ -130,6 +130,10 @@ impl LateralChromaticAberration {
     /// [`Self::NONE`] when the photo shows too few edges to measure it or
     /// when it is too small to matter.
     pub fn estimate(raw: &LoadedRaw) -> Self {
+        if raw.cfa_kind == CfaKind::Monochrome {
+            // One colour has nothing to shift against.
+            return Self::NONE;
+        }
         let started = std::time::Instant::now();
         let extent = [raw.width, raw.height];
         let model = match raw.scene_linear_raster() {

@@ -229,6 +229,7 @@ fn nearest_matching_sample(raw: &LoadedRaw, x: f32, y: f32, channel: u8) -> usiz
     let radius_limit: i32 = match raw.cfa_kind {
         crate::pipeline::CfaKind::Bayer => 3,
         crate::pipeline::CfaKind::XTrans => 6,
+        crate::pipeline::CfaKind::Monochrome => 1,
     };
     let mut best = center;
     let mut best_distance = f32::INFINITY;

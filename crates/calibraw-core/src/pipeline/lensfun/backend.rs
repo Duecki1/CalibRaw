@@ -188,9 +188,10 @@ impl ConfiguredCorrection {
             requested_flags,
         };
 
-        // TCA is part of the geometry option.
+        // TCA is part of the geometry option. A monochrome sensor records
+        // no colours to separate, so it has none, as darktable treats it.
         let mut early_requested = 0;
-        if geometry_requested {
+        if geometry_requested && raw.cfa_kind != crate::pipeline::CfaKind::Monochrome {
             early_requested |= LF_MODIFY_TCA;
         }
         if vignetting_requested {

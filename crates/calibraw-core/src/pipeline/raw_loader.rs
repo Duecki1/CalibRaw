@@ -162,11 +162,36 @@ pub fn validate_raw_dimensions(width: u32, height: u32) -> Result<usize> {
     usize::try_from(pixels).context("RAW pixel count does not fit this platform")
 }
 
+/// The colour filter array over a sensor's photosites.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CfaKind {
     #[default]
     Bayer,
     XTrans,
+    /// No colour filters: every photosite records the same unfiltered light
+    /// (Leica Monochrom, Ricoh GR IV Monochrome, Pentax K-3 Mark III
+    /// Monochrome, Phase One Achromatic). The mosaic repeats every pixel and
+    /// every photosite has colour index 1. There is nothing to demosaic and no
+    /// colour: the GPU copies each sample to red, green and blue, and the photo
+    /// has no white balance and an identity camera matrix, as darktable and
+    /// RawTherapee develop such sensors.
+    Monochrome,
+}
+
+/// The colour index of every photosite of a [`CfaKind::Monochrome`] mosaic:
+/// green, the channel white balance and the black and white levels keep at
+/// their reference.
+pub const MONOCHROME_COLOR_INDEX: u8 = 1;
+
+impl CfaKind {
+    /// Photosites per side of the repeating colour pattern.
+    pub const fn period(self) -> u32 {
+        match self {
+            Self::Bayer => 2,
+            Self::XTrans => 6,
+            Self::Monochrome => 1,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

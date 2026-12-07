@@ -137,10 +137,7 @@ pub(super) unsafe fn copy_active_pixels(request: ActivePixelCopy<'_>) -> Result<
         )?;
     }
 
-    let cfa_period = match cfa_kind {
-        CfaKind::Bayer => 2usize,
-        CfaKind::XTrans => 6usize,
-    };
+    let cfa_period = cfa_kind.period() as usize;
     let (black_rows, black_cols) = black_pattern_dimensions(cblack).unwrap_or((1, 1));
     let source_period_x = lcm_usize(cfa_period, black_cols).max(1);
     let source_period_y = lcm_usize(cfa_period, black_rows).max(1);
@@ -172,6 +169,19 @@ pub(super) unsafe fn copy_active_pixels(request: ActivePixelCopy<'_>) -> Result<
             let (src_x, src_y) = oriented_source_pos(x, y, width, height, flip);
             let raw_x = crop_x + src_x;
             let raw_y = crop_y + src_y;
+            if cfa_kind == CfaKind::Monochrome {
+                // LibRaw's `COLOR` answers 6 without filters; the one plane
+                // is LibRaw's channel 0 and CalibRaw's green.
+                colors.push(crate::pipeline::raw_loader::MONOCHROME_COLOR_INDEX);
+                black_map.push(effective_black_level(
+                    shared_black,
+                    cblack,
+                    0,
+                    src_x,
+                    src_y,
+                ));
+                continue;
+            }
             // SAFETY: `raw` is a live, unpacked context (caller contract).
             let libraw_color = ffi::libraw_COLOR(raw, raw_y as i32, raw_x as i32);
             if !(0..=3).contains(&libraw_color) {
@@ -260,10 +270,14 @@ pub(super) fn cdesc4(iparams: &ffi::libraw_iparams_t) -> [u8; 4] {
     ]
 }
 
-pub(super) fn cfa_kind_from_filters(filters: u32) -> Result<CfaKind> {
+/// The CFA LibRaw's `filters` code describes; `colors` tells a sensor without
+/// filters that records one colour ([`CfaKind::Monochrome`]) from a linear
+/// RAW of three.
+pub(super) fn cfa_kind_from_filters(filters: u32, colors: i32) -> Result<CfaKind> {
     match filters {
         9 => Ok(CfaKind::XTrans),
         value if value >= 1000 => Ok(CfaKind::Bayer),
+        0 if colors == 1 => Ok(CfaKind::Monochrome),
         0 => Err(anyhow!(
             "full-colour/linear RAW input is not supported by the CFA GPU pipeline"
         )),

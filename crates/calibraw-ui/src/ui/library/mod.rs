@@ -72,6 +72,7 @@ use thumbnails::*;
 pub(crate) use actions::photo_actions_menu;
 pub(crate) use actions::{
     apply_library_action, show_current_photo_adjustment_actions, show_library_action_overlays,
+    LibraryAction,
 };
 pub(crate) use adjustments::show_develop_adjustment_feedback;
 pub(crate) use companions::{

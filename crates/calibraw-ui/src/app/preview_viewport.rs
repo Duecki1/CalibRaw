@@ -190,6 +190,9 @@ impl CalibRawApp {
             self.apply_preview_viewport_actions(actions);
             (other.ui, other_viewport)
         });
+        if let Some(action) = Preview::photo_context_menu(self, &viewport) {
+            crate::ui::library::apply_library_action(ui, self, frame, action);
+        }
 
         let detail = PreviewDetailImage::of(self, clipping_detail);
         Preview::paint_preview_image(ui, &viewport, texture_id, detail.as_ref());

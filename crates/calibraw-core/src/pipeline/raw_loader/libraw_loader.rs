@@ -255,7 +255,9 @@ pub(super) fn load_raw_file_with_profile_selection(
         "Decoded mosaic materialization finished in {:.3}s",
         materialize_started.elapsed().as_secs_f64()
     ));
-    loaded.available_camera_profiles = selection.candidates;
+    if loaded.cfa_kind != CfaKind::Monochrome {
+        loaded.available_camera_profiles = selection.candidates;
+    }
     Ok(loaded)
 }
 
@@ -712,10 +714,20 @@ fn loaded_raw_from_context(
         ));
     }
 
-    let cfa_kind = cfa_kind_from_filters(iparams.filters)?;
+    let cfa_kind = cfa_kind_from_filters(iparams.filters, iparams.colors)?;
+    let monochrome = cfa_kind == CfaKind::Monochrome;
     let cdesc = cdesc4(iparams);
-    let cfa_map = canonical_cfa_map(cdesc)?;
-    let physical_black_levels = black_levels(color.black, &color.cblack);
+    // A monochrome sensor's one plane is LibRaw's channel 0 (its `cdesc`
+    // falls back to "GMCY"); every canonical channel takes its levels.
+    let cfa_map = if monochrome {
+        [0; 4]
+    } else {
+        canonical_cfa_map(cdesc)?
+    };
+    let mut physical_black_levels = black_levels(color.black, &color.cblack);
+    if monochrome {
+        physical_black_levels = [physical_black_levels[0]; 4];
+    }
     let active_area = ActiveArea {
         origin: [crop_x as usize, crop_y as usize],
         dimensions: [width as usize, height as usize],
@@ -740,12 +752,20 @@ fn loaded_raw_from_context(
             cblack: &color.cblack,
         })
     }?;
-    let black_levels = canonicalize_f32x4(physical_black_levels, cfa_map);
+    let canonical = |values: [f32; 4]| {
+        if monochrome {
+            [values[0]; 4]
+        } else {
+            canonicalize_f32x4(values, cfa_map)
+        }
+    };
+    let black_levels = canonical(physical_black_levels);
     let linear_max = color.linear_max.map(normalize_libraw_linear_max);
-    let nominal_white_levels = canonicalize_f32x4(
-        white_levels(color.maximum, linear_max, physical_black_levels),
-        cfa_map,
-    );
+    let nominal_white_levels = canonical(white_levels(
+        color.maximum,
+        linear_max,
+        physical_black_levels,
+    ));
     // Before anything measures the mosaic; the nominal white levels only
     // scale the repair's units.
     repair_declared_defects(
@@ -760,26 +780,42 @@ fn loaded_raw_from_context(
         ),
         &mut raw_pixels,
     );
-    let libraw_color = LibRawColor::from_libraw(color);
-    let physical_wb = as_shot_physical_white_balance(
-        &libraw_color,
-        color.cam_mul,
-        as_shot_white_xy,
-        cdesc,
-        dcp_profile.as_ref(),
-    );
-    let wb_coeffs = canonicalize_f32x4(physical_wb, cfa_map);
+    let baseline_exposure = valid_baseline_exposure(color.dng_levels.baseline_exposure);
+    let (wb_coeffs, decoder_color, dcp_profile, profile_source) = if monochrome {
+        // No colour: no white balance and no camera profile.
+        (
+            [1.0; 4],
+            DecoderColor::Monochrome { baseline_exposure },
+            None,
+            None,
+        )
+    } else {
+        let libraw_color = LibRawColor::from_libraw(color);
+        let physical_wb = as_shot_physical_white_balance(
+            &libraw_color,
+            color.cam_mul,
+            as_shot_white_xy,
+            cdesc,
+            dcp_profile.as_ref(),
+        );
+        (
+            canonicalize_f32x4(physical_wb, cfa_map),
+            DecoderColor::LibRaw(Box::new(LibRawColorInputs {
+                color: libraw_color,
+                physical_wb,
+                cdesc,
+                baseline_exposure,
+                embedded_icc: embedded_camera_icc(color)?,
+            })),
+            dcp_profile,
+            profile_source,
+        )
+    };
     let color_source = ProfileColorSource::new(
         &c_array_to_string(&iparams.make),
         &c_array_to_string(&iparams.model),
         signature,
-        DecoderColor::LibRaw(Box::new(LibRawColorInputs {
-            color: libraw_color,
-            physical_wb,
-            cdesc,
-            baseline_exposure: valid_baseline_exposure(color.dng_levels.baseline_exposure),
-            embedded_icc: embedded_camera_icc(color)?,
-        })),
+        decoder_color,
     );
     let profile_color = color_source.resolve(dcp_profile, profile_source)?;
     let white_levels =
@@ -795,10 +831,7 @@ fn loaded_raw_from_context(
         &black_levels_per_pixel,
         white_levels,
         finite_positive_or_zero(other.iso_speed),
-        match cfa_kind {
-            CfaKind::Bayer => 2,
-            CfaKind::XTrans => 6,
-        },
+        cfa_kind.period(),
     );
 
     let mut loaded = LoadedRaw {

@@ -63,6 +63,12 @@ pub(in crate::pipeline::raw_loader) struct RawlerColorInputs {
 pub(in crate::pipeline::raw_loader) enum DecoderColor {
     LibRaw(Box<LibRawColorInputs>),
     Rawler(Box<RawlerColorInputs>),
+    /// A sensor without colour filters ([`CfaKind::Monochrome`]), from
+    /// either decoder. Its samples are grey in any RGB: the camera matrix is
+    /// the identity, there is no white balance and no camera profile applies,
+    /// as darktable and RawTherapee read such sensors. Only the DNG
+    /// BaselineExposure is kept.
+    Monochrome { baseline_exposure: Option<f32> },
 }
 
 /// What a decode read a sensor RAW's colour from
@@ -151,6 +157,17 @@ impl ProfileColorSource {
                 apply_resolved_default_exposure(&mut camera_profile, *baseline_exposure);
                 (cam_to_srgb, white_balance_model, camera_profile)
             }
+            DecoderColor::Monochrome { baseline_exposure } => {
+                let mut camera_profile = CameraProfile::default();
+                apply_resolved_default_exposure(&mut camera_profile, *baseline_exposure);
+                let identity = ProfileColor::default().cam_to_srgb;
+                return Ok(ProfileColor {
+                    cam_to_srgb: identity,
+                    camera_profile,
+                    camera_profile_source: None,
+                    white_balance_model: None,
+                });
+            }
         };
         Ok(ProfileColor {
             cam_to_srgb,
@@ -170,6 +187,10 @@ impl ProfileColorSource {
         profile_folder: Option<&Path>,
         selected_profile: Option<&Path>,
     ) -> Option<Result<(Arc<ProfileColor>, Vec<CameraProfileCandidate>)>> {
+        if matches!(self.decoder, DecoderColor::Monochrome { .. }) {
+            // No camera profile applies, so every mode gives the same colour.
+            return Some(self.resolve(None, None).map(|color| (Arc::new(color), Vec::new())));
+        }
         let signature = match (mode, &self.signature) {
             (CameraProfileMode::MatrixOnly, _) => None,
             (_, EmbeddedSignature::Read(signature)) => signature.clone(),

@@ -6,6 +6,7 @@
 use super::*;
 use crate::app::{KeptView, PreviewUvRect, PreviewViewportAction, ShortcutAction, Shortcuts};
 use crate::i18n::tr;
+use crate::ui::library::{current_photo_asset, photo_actions_menu, LibraryAction};
 
 /// The preview area after the backdrop is painted.
 #[derive(Clone, Copy)]
@@ -632,6 +633,32 @@ impl Preview {
             Sense::click_and_drag()
         };
         ui.interact(interaction_rect, interaction_id, interaction_sense)
+    }
+
+    /// A right-click on the photo opens the menu of the open photo, the one the
+    /// Library grid and the filmstrip show for a photo. Crop and Retouch keep the
+    /// right button for their tools (removing a guide, setting the source),
+    /// and the canvas pickers take no clicks. Desktop only: a touch screen holds
+    /// a finger on the photo to show the original.
+    pub(crate) fn photo_context_menu(
+        app: &CalibRawApp,
+        viewport: &PreviewViewport,
+    ) -> Option<LibraryAction> {
+        let right_button_free = !matches!(
+            viewport.sidebar_tab,
+            SidebarTab::Crop | SidebarTab::Inpainting
+        );
+        if !app.caps().is_desktop() || !right_button_free {
+            return None;
+        }
+        moduwu_design::context_menu(&viewport.response, |ui| {
+            let Some(asset) = current_photo_asset(app) else {
+                ui.close();
+                return None;
+            };
+            photo_actions_menu(ui, app, std::slice::from_ref(&asset), Some(&asset))
+        })
+        .flatten()
     }
 
     /// A second finger turns a tool gesture into navigation.

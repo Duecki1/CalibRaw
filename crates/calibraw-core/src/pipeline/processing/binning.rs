@@ -126,7 +126,12 @@ pub(super) fn bin_mosaic(
     // its photosites; both greens average nearly the same photosites, so it
     // keeps about the variance of the mean, as does blue.
     let pixels = f64::from(width) * f64::from(height);
-    let [red, green, blue] = inverse_counts.map(|sum| (sum / pixels) as f32);
+    let [mut red, green, mut blue] = inverse_counts.map(|sum| (sum / pixels) as f32);
+    if raw.cfa_kind == CfaKind::Monochrome {
+        // Only green was binned; the photo's red and blue are that grey.
+        planes.iter_mut().for_each(|plane| spread_green(plane));
+        (red, blue) = (green, green);
+    }
     let mut planes = planes.into_iter();
     let rgb = planes.next()?;
     let ai_rgb = binning.ai_mosaic.and_then(|_| planes.next());
@@ -152,6 +157,18 @@ fn min_binning_radius(cfa_kind: CfaKind) -> f64 {
     match cfa_kind {
         CfaKind::Bayer => 2.0,
         CfaKind::XTrans => 3.0,
+        // Every photosite records the one colour.
+        CfaKind::Monochrome => 1.0,
+    }
+}
+
+/// Copies each pixel's green, the colour every photosite of a monochrome
+/// mosaic has (`CfaKind::Monochrome`), to its red and blue.
+fn spread_green(plane: &mut [f32]) {
+    for pixel in plane.chunks_exact_mut(3) {
+        let green = pixel[usize::from(GREEN)];
+        pixel[0] = green;
+        pixel[2] = green;
     }
 }
 

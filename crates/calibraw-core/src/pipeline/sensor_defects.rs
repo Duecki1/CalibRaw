@@ -19,7 +19,7 @@
 //! point 0: a sample's distance above its black level as a share of its
 //! channel's range to white, before white balance.
 
-use super::{CfaKind, CompactPixelMap, LoadedRaw, PixelLayout};
+use super::{CompactPixelMap, LoadedRaw, PixelLayout};
 use rayon::prelude::*;
 use std::time::Instant;
 
@@ -448,11 +448,7 @@ pub fn remove_hot_pixels(raw: &LoadedRaw) -> Option<LoadedRaw> {
     }
     let started = Instant::now();
     let layout = MosaicLayout::of(raw);
-    let period = match raw.cfa_kind {
-        CfaKind::Bayer => 2,
-        CfaKind::XTrans => 6,
-    };
-    let hot = find_hot_pixels(&layout, &raw.raw_pixels, period);
+    let hot = find_hot_pixels(&layout, &raw.raw_pixels, raw.cfa_kind.period() as usize);
     if hot.is_empty() {
         crate::diagnostics::record(format!(
             "Hot pixel removal found none in {:.3}s",
