@@ -125,6 +125,9 @@ pub(crate) struct AiCapabilities {
     /// built-in WebGPU provider the harness has not run on and whose GPUs may
     /// lack `shader-f16`.
     pub(crate) float16_gpu_models: bool,
+    /// Object masks may use HQ-SAM 2, whose Hiera Large encoder is an
+    /// 870 MB download. Checked on Android phones; not yet on iOS.
+    pub(crate) hq_object_masks: bool,
 }
 
 /// A phone sold with 12 GB reports about 11.2 GiB (a Pixel 7 Pro 11.19 GiB),
@@ -148,6 +151,7 @@ pub(crate) const CAPABILITIES: AiCapabilities =
             keep_mask_sessions_warm: false,
             people_body_parts_memory: MOBILE_PEOPLE_BODY_PARTS_MEMORY,
             float16_gpu_models: false,
+            hq_object_masks: cfg!(target_os = "android"),
         }
     } else {
         AiCapabilities {
@@ -155,6 +159,7 @@ pub(crate) const CAPABILITIES: AiCapabilities =
             keep_mask_sessions_warm: true,
             people_body_parts_memory: 0,
             float16_gpu_models: true,
+            hq_object_masks: true,
         }
     };
 

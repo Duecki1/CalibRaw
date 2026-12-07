@@ -8,7 +8,7 @@ Status: implemented, December 2026, as the Object mask quality setting
 | Level | Pipeline | Extra download | Runs on |
 |---|---|---|---|
 | Low | SAM 2.1 tiny (today's, unchanged) | — | everywhere |
-| Medium | HQ-SAM 2 | 870 MB | desktop |
+| Medium | HQ-SAM 2 | 870 MB | desktop and Android |
 | High | HQ-SAM 2 + CascadePSP edge refinement | 870 MB + 271 MB | desktop, best with a GPU |
 
 - **Medium:** HQ-SAM 2 selects the right object much more often (63% of test
@@ -223,9 +223,9 @@ the download, but it was not tested.
 ## Decision
 
 1. **Low:** SAM 2.1 tiny, unchanged and bit-identical. It is the only level
-   on Android and constrained-memory devices.
-2. **Medium (desktop):** HQ-SAM 2: the large encoder plus the HQ decoder in
-   place of tiny's. It needs no refiner.
+   on iOS, where Medium has not been checked.
+2. **Medium (desktop and Android):** HQ-SAM 2: the large encoder plus the
+   HQ decoder in place of tiny's. It needs no refiner.
    - Cost: an 870 MB download (less in fp16, untested), and about 4 s on an
      8-thread CPU or 0.15 s on GPU for each encoder run. Decoder-only reruns
      after more painting stay cheap.
@@ -250,7 +250,8 @@ the download, but it was not tested.
 - **Setting.** Object mask quality is an app-level performance setting, like
   the Subject, People and Scene depth qualities (`ObjectMaskQuality`,
   serialized `low`, `medium`, `high`). Settings and the setup's AI quality
-  step offer it where memory is standard; Android and iOS have Low only.
+  step offer it everywhere except iOS, which has Low only. Android offers
+  Low and Medium; High needs standard memory.
   Remove's parts always use Low. It is not stored per selection: a selection
   made again, for example after the image changed, uses the current setting,
   as Subject masks do.

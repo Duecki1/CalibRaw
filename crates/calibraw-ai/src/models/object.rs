@@ -4,7 +4,7 @@
 
 use super::masks::mask_model_retention;
 use super::normalized_rgb_input;
-use crate::config::{MemoryClass, CAPABILITIES};
+use crate::config::{AiCapabilities, MemoryClass, CAPABILITIES};
 use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobKind};
 use crate::registry::{AiModel, InputShape};
 use crate::runtime::initialize_runtime;
@@ -60,21 +60,23 @@ pub enum ObjectMaskQuality {
     Low,
     /// HQ-SAM 2: SAM 2.1 Hiera Large with the HQ mask decoder, whose masks
     /// follow fine edges more closely; an 870 MB download and about five
-    /// times Tiny's encoder time. Needs `MemoryClass::Standard`.
+    /// times Tiny's encoder time. Needs `AiCapabilities::hq_object_masks`.
     Medium,
     /// `Medium`, then CascadePSP refines the edges on the box around the
     /// object; 271 MB more, and seconds more per mask without a GPU.
+    /// Also needs `MemoryClass::Standard`.
     High,
 }
 
 impl ObjectMaskQuality {
     /// The qualities this device offers.
-    pub const AVAILABLE: &'static [Self] = Self::available(CAPABILITIES.memory);
+    pub const AVAILABLE: &'static [Self] = Self::available(CAPABILITIES);
 
-    const fn available(memory: MemoryClass) -> &'static [Self] {
-        match memory {
-            MemoryClass::Constrained => &[Self::Low],
-            MemoryClass::Standard => &[Self::Low, Self::Medium, Self::High],
+    const fn available(capabilities: AiCapabilities) -> &'static [Self] {
+        match (capabilities.hq_object_masks, capabilities.memory) {
+            (false, _) => &[Self::Low],
+            (true, MemoryClass::Constrained) => &[Self::Low, Self::Medium],
+            (true, MemoryClass::Standard) => &[Self::Low, Self::Medium, Self::High],
         }
     }
 
