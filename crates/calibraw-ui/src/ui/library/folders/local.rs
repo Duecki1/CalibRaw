@@ -193,6 +193,7 @@ impl LibraryState {
         self.refresh(context);
     }
 
+    /// Copies files and folders dropped onto the window into the shown folder.
     pub(crate) fn import_dropped_raws(
         &mut self,
         source_paths: Vec<PathBuf>,
@@ -213,11 +214,8 @@ impl LibraryState {
         if source_paths.is_empty() {
             return;
         }
-
         let item_count = source_paths.len();
-        let (sender, receiver) = mpsc::channel();
-        self.raw_import_receiver = Some(receiver);
-        self.status = if item_count == 1 {
+        let status = if item_count == 1 {
             tr_fmt(
                 "Importing {item_count} dropped item into {folder}…",
                 &[("item_count", &item_count), ("folder", &folder.display())],
@@ -228,6 +226,56 @@ impl LibraryState {
                 &[("item_count", &item_count), ("folder", &folder.display())],
             )
         };
+        self.start_raw_import(source_paths, root_folder, folder, status, context);
+    }
+
+    /// Copies photos chosen in Import Photos into `folder`, a folder of the
+    /// open library.
+    pub(crate) fn import_picked_photos(
+        &mut self,
+        source_paths: Vec<PathBuf>,
+        folder: PathBuf,
+        context: &egui::Context,
+    ) {
+        if self.file_action_in_progress() {
+            self.status = tr("Another library file action is still running.").to_owned();
+            return;
+        }
+        let Some(root_folder) = self.root_folder.clone() else {
+            return;
+        };
+        if source_paths.is_empty() {
+            return;
+        }
+        let count = source_paths.len();
+        let status = if count == 1 {
+            tr_fmt(
+                "Importing {count} photo into {folder}…",
+                &[("count", &count), ("folder", &folder.display())],
+            )
+        } else {
+            tr_fmt(
+                "Importing {count} photos into {folder}…",
+                &[("count", &count), ("folder", &folder.display())],
+            )
+        };
+        self.start_raw_import(source_paths, root_folder, folder, status, context);
+    }
+
+    /// Copies `source_paths`, photos and folders, into `folder` of the library
+    /// at `root_folder` on a worker that [`Self::poll_dropped_raw_import`]
+    /// collects; `status` shows meanwhile.
+    fn start_raw_import(
+        &mut self,
+        source_paths: Vec<PathBuf>,
+        root_folder: PathBuf,
+        folder: PathBuf,
+        status: String,
+        context: &egui::Context,
+    ) {
+        let (sender, receiver) = mpsc::channel();
+        self.raw_import_receiver = Some(receiver);
+        self.status = status;
         let repaint = context.clone();
         let spawn = std::thread::Builder::new()
             .name("calibraw-library-drop-import".to_owned())

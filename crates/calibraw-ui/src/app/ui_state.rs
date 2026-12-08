@@ -5,6 +5,11 @@ use super::*;
 pub(crate) enum DesktopPickerEvent {
     RawFile(Option<PathBuf>),
     LibraryFolder(Option<PathBuf>),
+    /// Photos to copy into `folder`, a library folder.
+    LibraryImport {
+        folder: PathBuf,
+        photos: Option<Vec<PathBuf>>,
+    },
     CameraProfileFolder(Option<PathBuf>),
     ExportFolder(Option<PathBuf>),
     EditInFolder(Option<PathBuf>),

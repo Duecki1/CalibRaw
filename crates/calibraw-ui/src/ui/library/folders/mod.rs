@@ -115,6 +115,12 @@ pub(super) fn show_library_folder_node(
             MenuItem::new(tr("New Folder…")).icon(bold::FOLDER_PLUS),
             LibraryFolderUiAction::New(path.clone()),
         );
+        row(
+            ui,
+            enabled,
+            MenuItem::new(tr("Import Photos…")).icon(bold::DOWNLOAD_SIMPLE),
+            LibraryFolderUiAction::ImportPhotos(path.clone()),
+        );
         let paste_label = image_clipboard.map_or_else(
             || {
                 clipboard
@@ -304,6 +310,7 @@ pub(super) fn apply_library_folder_ui_action(
                 context,
             );
         }
+        LibraryFolderUiAction::ImportPhotos(folder) => app.open_library_import_dialog(folder),
         LibraryFolderUiAction::Rename(source) => {
             if app
                 .develop

@@ -41,6 +41,22 @@ impl CalibRawApp {
         }));
     }
 
+    /// Asks for photos to copy into `folder`, a folder of the open library.
+    pub(crate) fn open_library_import_dialog(&mut self, folder: PathBuf) {
+        if self.ui.desktop_picker_receiver.is_some() {
+            return;
+        }
+        let extensions = crate::pipeline::supported_image_extensions()
+            .flat_map(|extension| [extension.to_string(), extension.to_ascii_uppercase()])
+            .collect::<Vec<_>>();
+        let dialog = crate::platform::FileDialog::new()
+            .add_filter(tr("RAW, TIFF, JPEG, PNG and HEIC images"), &extensions);
+        self.ui.desktop_picker_receiver = Some(spawn_ui_worker(&self.egui_ctx, move || {
+            let photos = dialog.pick_files_on_worker();
+            crate::app::DesktopPickerEvent::LibraryImport { folder, photos }
+        }));
+    }
+
     pub fn open_library_folder_dialog(&mut self) {
         if self.ui.desktop_picker_receiver.is_some() {
             return;
@@ -156,6 +172,16 @@ impl CalibRawApp {
                 self.library.open_folder(folder, &self.egui_ctx);
                 self.persist_performance_settings();
                 self.activate_tab(AppTab::Library);
+            }
+            crate::app::DesktopPickerEvent::LibraryImport {
+                folder,
+                photos: Some(photos),
+            } => {
+                // The folder is shown first, so the photos appear as the
+                // import's closing refresh lists them.
+                self.select_library_folder(folder.clone());
+                self.library
+                    .import_picked_photos(photos, folder, &self.egui_ctx);
             }
             crate::app::DesktopPickerEvent::CameraProfileFolder(Some(folder)) => {
                 self.apply_camera_profile_folder(folder);

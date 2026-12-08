@@ -869,6 +869,8 @@ enum LibraryFolderUiAction {
     Cut(PathBuf),
     Paste(PathBuf),
     PasteImages(PathBuf),
+    /// Asks for photos to copy into the folder.
+    ImportPhotos(PathBuf),
     Rename(PathBuf),
     Delete(PathBuf),
     Move {
