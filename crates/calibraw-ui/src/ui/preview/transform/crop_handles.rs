@@ -166,25 +166,41 @@ pub(in crate::ui::preview) fn constrain_crop_corner_aspect(
     })
 }
 
-/// `crop` after dragging the edge `handle`, with the perpendicular extent
-/// recomputed around its centre so width / height equals `normalized_ratio`
-/// (both in normalized source units). The dragged extent is kept as is.
+/// `crop` after dragging the edge `handle`, reshaped so width / height equals
+/// `normalized_ratio` (both in normalized source units). The perpendicular
+/// extent stays centred and the opposite edge stays put. The dragged extent
+/// stops once the perpendicular one fills the frame, as a dragged corner does.
 pub(in crate::ui::preview) fn constrain_crop_aspect(
     mut crop: [f32; 4],
     handle: CropHandle,
     normalized_ratio: f32,
 ) -> [f32; 4] {
-    let min = crate::pipeline::GeometryTransform::MIN_CROP_EXTENT;
-    if matches!(handle, CropHandle::Left | CropHandle::Right) {
-        let new_height = ((crop[2] - crop[0]) / normalized_ratio).clamp(min, 1.0);
-        let center = (crop[1] + crop[3]) * 0.5;
-        crop[1] = (center - new_height * 0.5).clamp(0.0, 1.0 - new_height);
-        crop[3] = crop[1] + new_height;
+    let min = GeometryTransform::MIN_CROP_EXTENT;
+    // `crop` is [left, top, right, bottom]: axis 0 is x, axis 1 is y. `ratio`
+    // is the dragged extent over the perpendicular one.
+    let (along, ratio) = match handle {
+        CropHandle::Left | CropHandle::Right => (0, normalized_ratio),
+        CropHandle::Top | CropHandle::Bottom => (1, normalized_ratio.recip()),
+        _ => return crop,
+    };
+    let across = 1 - along;
+    // Both extents lie in [min, 1], so the dragged one lies in
+    // [max(min, min * ratio), min(1, ratio)].
+    let max_extent = ratio.min(1.0);
+    let min_extent = min.max(min * ratio).min(max_extent);
+    let extent = (crop[along + 2] - crop[along]).clamp(min_extent, max_extent);
+    // Rounding past 1 would make the clamp below panic (lower bound above upper).
+    let perpendicular = (extent / ratio).min(1.0);
+    let center = (crop[across] + crop[across + 2]) * 0.5;
+    crop[across] = (center - perpendicular * 0.5).clamp(0.0, 1.0 - perpendicular);
+    crop[across + 2] = crop[across] + perpendicular;
+    // The opposite edge moves only if `min_extent` grew the crop past the frame.
+    if matches!(handle, CropHandle::Left | CropHandle::Top) {
+        crop[along + 2] = crop[along + 2].max(extent);
+        crop[along] = crop[along + 2] - extent;
     } else {
-        let new_width = ((crop[3] - crop[1]) * normalized_ratio).clamp(min, 1.0);
-        let center = (crop[0] + crop[2]) * 0.5;
-        crop[0] = (center - new_width * 0.5).clamp(0.0, 1.0 - new_width);
-        crop[2] = crop[0] + new_width;
+        crop[along] = crop[along].min(1.0 - extent);
+        crop[along + 2] = crop[along] + extent;
     }
     crop
 }
