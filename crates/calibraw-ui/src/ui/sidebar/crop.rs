@@ -24,7 +24,7 @@ impl Sidebar {
         if app.develop_ui.crop_constraint_reference.is_none() {
             app.develop_ui.crop_constraint_reference = Some(app.develop.geometry.crop);
         }
-        moduwu_design::section_heading(ui, tr("Aspect ratio"));
+        Self::show_aspect_heading(ui, app);
         Self::edit_aspect_ratio(app, |ratio, crop_is_portrait| match layout {
             ScreenLayout::Horizontal => {
                 Self::show_aspect_tiles(ui, ratio, crop_is_portrait);
@@ -254,6 +254,29 @@ impl Sidebar {
         if app.develop.geometry != before {
             app.note_geometry_changed();
         }
+    }
+
+    /// The Aspect ratio heading, with the crop's size in source pixels at
+    /// its end, as the Export panel shows the export's beside Size.
+    fn show_aspect_heading(ui: &mut Ui, app: &CalibRawApp) {
+        let size = app.source_dimensions().map(|(width, height)| {
+            let (width, height) = app.develop.geometry.crop_pixel_dimensions(width, height);
+            super::export::pixel_size(width, height)
+        });
+        let height = moduwu_design::section_heading_height(moduwu_design::Metrics::of(ui.ctx()));
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), height),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                // A fixed heading: the section header row would fold on a click.
+                moduwu_design::section_title(ui, tr("Aspect ratio"));
+                if let Some(size) = &size {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        super::export::header_value(ui, size);
+                    });
+                }
+            },
+        );
     }
 
     /// Lets `edit` change the crop's aspect ratio, given whether the crop is

@@ -117,6 +117,17 @@ pub(super) fn export_group<R>(
     group(ui, title, help, switch, None, body)
 }
 
+/// An image's width and height, as the Export and Crop panels show them.
+pub(super) fn pixel_size(width: u32, height: u32) -> String {
+    format!("{width} × {height} px")
+}
+
+/// A value at the end of a section's title row, such as a size, in the
+/// muted colour of text that is read rather than edited.
+pub(super) fn header_value(ui: &mut Ui, value: &str) {
+    ui.label(egui::RichText::new(value).color(ui.visuals().weak_text_color()));
+}
+
 /// [`export_group`], with `value` at the end of the title's row, where it
 /// shows while the group is folded too.
 fn group<R>(
@@ -138,7 +149,7 @@ fn group<R>(
                 ui.set_min_height(ui.spacing().interact_size.y);
                 let row = moduwu_design::section_header_row(ui, title, false, |ui| {
                     if let Some(value) = value {
-                        ui.label(egui::RichText::new(value).color(ui.visuals().weak_text_color()));
+                        header_value(ui, value);
                     }
                     let Some(switch) = switch.as_mut() else {
                         return Vec::new();
@@ -343,9 +354,9 @@ fn export_size_card(
     file_size: ExportFileSize,
 ) {
     let value = match file_size {
-        ExportFileSize::File(width, height) => Some(format!("{width} × {height} px")),
+        ExportFileSize::File(width, height) => Some(pixel_size(width, height)),
         ExportFileSize::Slides(slides, width, height) => {
-            Some(format!("{slides} × {width} × {height} px"))
+            Some(format!("{slides} × {}", pixel_size(width, height)))
         }
         ExportFileSize::Unknown
         | ExportFileSize::TooLarge
