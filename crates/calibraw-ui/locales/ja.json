@@ -33,7 +33,7 @@
   "A preset with this name exists in this group and will be replaced.": "このグループには同じ名前のプリセットがあるため、置き換えられます。",
   "A saved AI result could not be read from the photo's folder ({error}). It will be made again if needed.": "保存済みのAI結果を写真のフォルダーから読み込めませんでした（{error}）。必要に応じて作り直されます。",
   "AI model quality": "AIモデルの品質",
-  "AI Denoise — RawNIND UtNet2": "AIノイズ除去 — RawNIND UtNet2",
+  "AI Denoise": "AIノイズ除去",
   "AI GPU acceleration disabled. New AI model sessions will run on CPU.": "AIのGPUアクセラレーションを無効にしました。新しいAIモデルの処理にはCPUを使用します。",
   "AI GPU acceleration enabled. New AI model sessions will use it when available.": "AIのGPUアクセラレーションを有効にしました。利用可能な場合、新しいAIモデルの処理にGPUを使用します。",
   "AI denoise": "AIノイズ除去",

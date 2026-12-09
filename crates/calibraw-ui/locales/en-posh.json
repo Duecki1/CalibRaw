@@ -33,7 +33,7 @@
   "A preset with this name exists in this group and will be replaced.": "A preset bearing this name already resides in this group and shall be replaced, most assuredly.",
   "A saved AI result could not be read from the photo's folder ({error}). It will be made again if needed.": "A preserved AI result could not be read from the photograph's directory ({error}). It shall be made anew should it be required.",
   "AI model quality": "AI model quality",
-  "AI Denoise — RawNIND UtNet2": "AI Denoise — RawNIND UtNet2",
+  "AI Denoise": "AI Denoise",
   "AI GPU acceleration disabled. New AI model sessions will run on CPU.": "AI GPU acceleration disabled. Fresh AI model sessions will execute on CPU.",
   "AI GPU acceleration enabled. New AI model sessions will use it when available.": "AI GPU acceleration enabled. Fresh AI model sessions will employ it when available.",
   "AI denoise": "AI denoise",

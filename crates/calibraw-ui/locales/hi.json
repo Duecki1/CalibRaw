@@ -33,7 +33,7 @@
   "A preset with this name exists in this group and will be replaced.": "इस समूह में इसी नाम का प्रीसेट मौजूद है और उसे बदल दिया जाएगा।",
   "A saved AI result could not be read from the photo's folder ({error}). It will be made again if needed.": "सहेजा गया AI परिणाम फ़ोटो के फ़ोल्डर से पढ़ा नहीं जा सका ({error})। ज़रूरत होने पर इसे फिर से बनाया जाएगा।",
   "AI model quality": "AI मॉडल की गुणवत्ता",
-  "AI Denoise — RawNIND UtNet2": "AI डीनॉइज़ — RawNIND UtNet2",
+  "AI Denoise": "AI डीनॉइज़",
   "AI GPU acceleration disabled. New AI model sessions will run on CPU.": "AI के लिए GPU त्वरण बंद है। नए AI मॉडल CPU पर चलेंगे।",
   "AI GPU acceleration enabled. New AI model sessions will use it when available.": "AI के लिए GPU त्वरण चालू है। उपलब्ध होने पर नए AI मॉडल इसका उपयोग करेंगे।",
   "AI denoise": "AI डीनॉइज़",

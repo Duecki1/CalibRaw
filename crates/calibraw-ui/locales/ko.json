@@ -61,7 +61,7 @@
   "AI denoise requires CalibRaw's wgpu renderer.": "AI 노이즈 제거에는 CalibRaw의 wgpu 렌더러가 필요합니다.",
   "AI denoise was not applied": "AI 노이즈 제거를 적용하지 않았습니다.",
   "AI denoise works on sensor RAW data; rendered photos (JPEG, PNG, HEIC, TIFF) use the standard Detail controls.": "AI 노이즈 제거는 센서 RAW 데이터에 적용됩니다. JPEG, PNG, HEIC, TIFF 사진에는 일반 디테일 조절을 사용합니다.",
-  "AI Denoise — RawNIND UtNet2": "AI 노이즈 제거 — RawNIND UtNet2",
+  "AI Denoise": "AI 노이즈 제거",
   "AI files not moved": "AI 파일을 이동하지 않았습니다.",
   "AI GPU acceleration disabled. New AI model sessions will run on CPU.": "AI GPU 가속을 껐습니다. 새 AI 모델 세션은 CPU에서 실행됩니다.",
   "AI GPU acceleration enabled. New AI model sessions will use it when available.": "AI GPU 가속을 켰습니다. 새 AI 모델 세션은 가능한 경우 GPU를 사용합니다.",

@@ -32,7 +32,7 @@
   "A preset named “{name}” already exists in {group}.": "{group} içinde “{name}” adlı bir ön ayar zaten var.",
   "A preset with this name exists in this group and will be replaced.": "Bu grupta aynı ada sahip bir ön ayar var ve onun yerine yenisi kaydedilecek.",
   "A saved AI result could not be read from the photo's folder ({error}). It will be made again if needed.": "Kaydedilmiş bir yapay zekâ sonucu fotoğrafın klasöründen okunamadı ({error}). Gerekirse yeniden oluşturulacak.",
-  "AI Denoise — RawNIND UtNet2": "Yapay zekâ ile gürültü giderme — RawNIND UtNet2",
+  "AI Denoise": "Yapay zekâ ile gürültü giderme",
   "AI GPU acceleration disabled. New AI model sessions will run on CPU.": "Yapay zekâ için GPU hızlandırması devre dışı. Yeni yapay zekâ model oturumları CPU'da çalışacak.",
   "AI GPU acceleration enabled. New AI model sessions will use it when available.": "Yapay zekâ için GPU hızlandırması etkin. Yeni yapay zekâ model oturumları kullanılabilir olduğunda bundan yararlanacak.",
   "AI denoise": "Yapay zekâ ile gürültü giderme",

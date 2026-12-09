@@ -33,7 +33,7 @@
   "A preset with this name exists in this group and will be replaced.": "W tej grupie istnieje już ustawienie wstępne o tej nazwie i zostanie zastąpione.",
   "A saved AI result could not be read from the photo's folder ({error}). It will be made again if needed.": "Nie udało się odczytać zapisanego wyniku AI z folderu zdjęcia ({error}). W razie potrzeby zostanie utworzony ponownie.",
   "AI model quality": "Jakość modeli AI",
-  "AI Denoise — RawNIND UtNet2": "Redukcja szumu AI — RawNIND UtNet2",
+  "AI Denoise": "Redukcja szumu AI",
   "AI GPU acceleration disabled. New AI model sessions will run on CPU.": "Akceleracja GPU dla AI jest wyłączona. Nowe sesje modeli AI będą działać na procesorze.",
   "AI GPU acceleration enabled. New AI model sessions will use it when available.": "Akceleracja GPU dla AI jest włączona. Nowe sesje modeli AI będą z niej korzystać, jeśli będzie dostępna.",
   "AI denoise": "Redukcja szumu AI",

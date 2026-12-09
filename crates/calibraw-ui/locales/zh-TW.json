@@ -33,7 +33,7 @@
   "A preset with this name exists in this group and will be replaced.": "此組中已存在同名預設，將會取代它。",
   "A saved AI result could not be read from the photo's folder ({error}). It will be made again if needed.": "無法從照片所在資料夾讀取已儲存的 AI 結果（{error}）。需要時會重新產生。",
   "AI model quality": "AI 模型品質",
-  "AI Denoise — RawNIND UtNet2": "AI 降噪 — RawNIND UtNet2",
+  "AI Denoise": "AI 降噪",
   "AI GPU acceleration disabled. New AI model sessions will run on CPU.": "AI GPU 加速已停用。新的 AI 模型會話將在 CPU 上執行。",
   "AI GPU acceleration enabled. New AI model sessions will use it when available.": "AI GPU 加速已啟用。新的 AI 模型會話將在可用時使用 GPU。",
   "AI denoise": "AI 降噪",

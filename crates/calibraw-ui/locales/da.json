@@ -61,7 +61,7 @@
   "AI denoise requires CalibRaw's wgpu renderer.": "AI-støjreduktion kræver CalibRaws wgpu-gengiver.",
   "AI denoise was not applied": "AI-støjreduktion blev ikke anvendt",
   "AI denoise works on sensor RAW data; rendered photos (JPEG, PNG, HEIC, TIFF) use the standard Detail controls.": "AI-støjreduktion virker på RAW-data fra sensoren; fremkaldte fotos (JPEG, PNG, HEIC, TIFF) bruger standardindstillingerne under Detaljer.",
-  "AI Denoise — RawNIND UtNet2": "AI-støjreduktion — RawNIND UtNet2",
+  "AI Denoise": "AI-støjreduktion",
   "AI files not moved": "AI-filer blev ikke flyttet",
   "AI GPU acceleration disabled. New AI model sessions will run on CPU.": "AI-GPU-acceleration er deaktiveret. Nye AI-modelsessioner kører på CPU’en.",
   "AI GPU acceleration enabled. New AI model sessions will use it when available.": "AI-GPU-acceleration er aktiveret. Nye AI-modelsessioner bruger den, når det er muligt.",

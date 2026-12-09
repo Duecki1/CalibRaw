@@ -834,51 +834,6 @@ impl Sidebar {
             foldable,
             card.state(exposure),
             |ui| {
-                if hot_pixels {
-                    changed |= moduwu_design::toggle_row(
-                        ui,
-                        &mut exposure.hot_pixel_removal,
-                        tr("Remove hot pixels"),
-                    )
-                    .changed();
-                    moduwu_design::section_separator(ui);
-                }
-                if ai_denoise != AiDenoiseOffer::Hidden {
-                    let available = ai_denoise == AiDenoiseOffer::Available;
-                    let mut ai_enabled = exposure.ai_denoise_enabled && available;
-                    let toggle = ui
-                    .add_enabled_ui(available, |ui| {
-                        moduwu_design::toggle_with_help(
-                            ui,
-                            &mut ai_enabled,
-                            tr("AI Denoise — RawNIND UtNet2"),
-                            tr("Runs the pinned darktable-ai RawNIND model locally. Bayer uses joint denoise/demosaic; X-Trans uses the linear Rec.2020 variant."),
-                        )
-                    })
-                    .inner
-                    .on_disabled_hover_text(match ai_denoise {
-                        AiDenoiseOffer::UnavailableForMonochrome => tr("AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead."),
-                        _ => tr("AI denoise isn’t available for linear DNGs: the camera demosaiced this file before saving it, as phones do. Use Luminance and Color noise reduction instead."),
-                    });
-                    if available && toggle.changed() {
-                        ai_request = Some(ai_enabled);
-                    }
-                    ui.weak(tr("Experimental"));
-                    if ai_strength_available && exposure.ai_denoise_enabled {
-                        let mut strength_percent =
-                            exposure.ai_denoise_amount.clamp(0.0, 1.0) * 100.0;
-                        if AdjustmentSlider::new(tr("Strength"), &mut strength_percent, 0.0..=100.0)
-                            .decimals(0)
-                            .step(1.0)
-                            .reset_to(defaults.ai_denoise_amount * 100.0)
-                            .show(ui)
-                        {
-                            exposure.ai_denoise_amount = strength_percent / 100.0;
-                            changed = true;
-                        }
-                    }
-                    moduwu_design::section_separator(ui);
-                }
                 moduwu_design::strong_with_help(
                 ui,
                 tr("Noise reduction"),
@@ -956,6 +911,57 @@ impl Sidebar {
                         Self::show_legacy_capture_sharpening(ui, exposure, defaults)
                     }
                 };
+                // The photo's switches close the card, together under one
+                // divider.
+                if hot_pixels || ai_denoise != AiDenoiseOffer::Hidden {
+                    moduwu_design::section_separator(ui);
+                }
+                if hot_pixels {
+                    changed |= moduwu_design::toggle_row(
+                        ui,
+                        &mut exposure.hot_pixel_removal,
+                        tr("Remove hot pixels"),
+                    )
+                    .changed();
+                }
+                if ai_denoise != AiDenoiseOffer::Hidden {
+                    let available = ai_denoise == AiDenoiseOffer::Available;
+                    let mut ai_enabled = exposure.ai_denoise_enabled && available;
+                    let toggle = ui
+                    .add_enabled_ui(available, |ui| {
+                        moduwu_design::toggle_with_help(
+                            ui,
+                            &mut ai_enabled,
+                            tr("AI Denoise"),
+                            tr("Runs the pinned darktable-ai RawNIND model locally. Bayer uses joint denoise/demosaic; X-Trans uses the linear Rec.2020 variant."),
+                        )
+                    })
+                    .inner
+                    .on_disabled_hover_text(match ai_denoise {
+                        AiDenoiseOffer::UnavailableForMonochrome => tr("AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead."),
+                        _ => tr("AI denoise isn’t available for linear DNGs: the camera demosaiced this file before saving it, as phones do. Use Luminance and Color noise reduction instead."),
+                    });
+                    if available && toggle.changed() {
+                        ai_request = Some(ai_enabled);
+                    }
+                    // Only a switch that can be turned on is marked.
+                    if available {
+                        ui.weak(tr("Experimental"));
+                    }
+                    if ai_strength_available && exposure.ai_denoise_enabled {
+                        let mut strength_percent =
+                            exposure.ai_denoise_amount.clamp(0.0, 1.0) * 100.0;
+                        if AdjustmentSlider::new(tr("Strength"), &mut strength_percent, 0.0..=100.0)
+                            .decimals(0)
+                            .step(1.0)
+                            .reset_to(defaults.ai_denoise_amount * 100.0)
+                            .show(ui)
+                        {
+                            exposure.ai_denoise_amount = strength_percent / 100.0;
+                            changed = true;
+                        }
+                    }
+                }
             },
         );
         changed |= card.apply(action, exposure);

@@ -33,7 +33,7 @@
   "A preset with this name exists in this group and will be replaced.": "In dieser Gruppe gibt es bereits ein Preset mit diesem Namen; es wird ersetzt.",
   "A saved AI result could not be read from the photo's folder ({error}). It will be made again if needed.": "Ein gespeichertes KI-Ergebnis konnte nicht aus dem Ordner des Fotos gelesen werden ({error}). Es wird bei Bedarf neu erstellt.",
   "AI model quality": "KI-Modellqualität",
-  "AI Denoise — RawNIND UtNet2": "KI-Entrauschen — RawNIND UtNet2",
+  "AI Denoise": "KI-Entrauschen",
   "AI GPU acceleration disabled. New AI model sessions will run on CPU.": "KI-GPU-Beschleunigung deaktiviert. Neue KI-Modellsitzungen laufen auf der CPU.",
   "AI GPU acceleration enabled. New AI model sessions will use it when available.": "KI-GPU-Beschleunigung aktiviert. Neue KI-Modellsitzungen verwenden sie, wenn verfügbar.",
   "AI denoise": "KI-Entrauschen",

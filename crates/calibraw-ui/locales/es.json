@@ -61,7 +61,7 @@
   "AI denoise requires CalibRaw's wgpu renderer.": "La reducción de ruido con IA requiere el renderizador wgpu de CalibRaw.",
   "AI denoise was not applied": "No se aplicó la reducción de ruido con IA",
   "AI denoise works on sensor RAW data; rendered photos (JPEG, PNG, HEIC, TIFF) use the standard Detail controls.": "La reducción de ruido con IA funciona con datos RAW del sensor; las fotos renderizadas (JPEG, PNG, HEIC, TIFF) usan los controles estándar de Detalle.",
-  "AI Denoise — RawNIND UtNet2": "Reducción de ruido con IA — RawNIND UtNet2",
+  "AI Denoise": "Reducción de ruido con IA",
   "AI files not moved": "Archivos de IA no movidos",
   "AI GPU acceleration disabled. New AI model sessions will run on CPU.": "Aceleración de IA por GPU desactivada. Las nuevas sesiones de modelos de IA se ejecutarán en la CPU.",
   "AI GPU acceleration enabled. New AI model sessions will use it when available.": "Aceleración de IA por GPU activada. Las nuevas sesiones de modelos de IA la usarán cuando esté disponible.",

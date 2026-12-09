@@ -32,7 +32,7 @@
   "A preset named “{name}” already exists in {group}.": "В группе {group} уже есть пресет «{name}».",
   "A preset with this name exists in this group and will be replaced.": "Пресет с таким именем уже есть в этой группе и будет заменён.",
   "A saved AI result could not be read from the photo's folder ({error}). It will be made again if needed.": "Не удалось прочитать сохранённый результат ИИ из папки фотографии ({error}). При необходимости он будет создан заново.",
-  "AI Denoise — RawNIND UtNet2": "Шумоподавление ИИ — RawNIND UtNet2",
+  "AI Denoise": "Шумоподавление ИИ",
   "AI GPU acceleration disabled. New AI model sessions will run on CPU.": "Ускорение ИИ на графическом процессоре отключено. Новые сеансы моделей ИИ будут выполняться на ЦП.",
   "AI GPU acceleration enabled. New AI model sessions will use it when available.": "Ускорение ИИ на графическом процессоре включено. Новые сеансы моделей ИИ будут использовать его, если он доступен.",
   "AI denoise": "Шумоподавление ИИ",
