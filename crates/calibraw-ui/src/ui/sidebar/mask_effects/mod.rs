@@ -67,31 +67,31 @@ impl StyleChoice {
 }
 
 /// The Style control, disabled while the card's style is the only one left.
+/// The style names say what they are, so it has no label above it; the list
+/// of a longer choice is titled Style.
 fn style_control(ui: &mut Ui, effect: MaskEffect, choice: &mut StyleChoice) {
     ui.add_enabled_ui(choice.offered.len() > 1, |ui| {
         let mut selected = choice.current;
+        let width = ui.available_width().max(1.0);
         if choice.offered.len() <= 3 {
             let options: Vec<_> = choice
                 .offered
                 .iter()
                 .map(|style| (*style, tr(style.label())))
                 .collect();
-            moduwu_design::form_row(ui, tr("Style"), 240.0, |ui, width| {
-                moduwu_design::segmented_control(ui, &mut selected, &options, width);
-            });
+            moduwu_design::segmented_control(ui, &mut selected, &options, width);
         } else {
-            moduwu_design::form_combo(
-                ui,
-                tr("Style"),
+            moduwu_design::combo_box(
                 ("effect-style", effect.shader_id()),
                 tr(choice.current.label()),
-                240.0,
-                |ui| {
-                    for style in &choice.offered {
-                        moduwu_design::combo_value(ui, &mut selected, *style, tr(style.label()));
-                    }
-                },
-            );
+                width,
+            )
+            .title(tr("Style"))
+            .show_ui(ui, |ui| {
+                for style in &choice.offered {
+                    moduwu_design::combo_value(ui, &mut selected, *style, tr(style.label()));
+                }
+            });
         }
         if selected != choice.current {
             choice.picked = Some(selected);
@@ -419,12 +419,9 @@ fn effect_color(
     )
 }
 
-/// Width of the Light color choice where the card is wide enough.
-const LIGHT_COLOR_WIDTH: f32 = 160.0;
-
 /// How a light is coloured, Warmth or Custom (Glow and Light Rays), then the
 /// control of the one chosen: Warmth's, which `warmth_slider` draws, or the
-/// colour picker. A colour never picked starts as `warmth_swatch`, the colour
+/// colour picker. The choice needs no label: the control below it names it. A colour never picked starts as `warmth_swatch`, the colour
 /// the Warmth gives, so switching to Custom keeps the look.
 fn light_color(
     ui: &mut Ui,
@@ -436,11 +433,8 @@ fn light_color(
     warmth_slider: impl FnOnce(&mut Ui) -> bool,
 ) -> bool {
     let options = LightColorMode::ALL.map(|option| (option, tr(option.label())));
-    let switched =
-        moduwu_design::form_row(ui, tr("Light color"), LIGHT_COLOR_WIDTH, |ui, width| {
-            moduwu_design::segmented_control(ui, mode, &options, width).changed()
-        })
-        .inner;
+    let width = ui.available_width().max(1.0);
+    let switched = moduwu_design::segmented_control(ui, mode, &options, width).changed();
     if switched && *mode == LightColorMode::Custom && *color == spec.default {
         *color = warmth_swatch;
     }

@@ -15,28 +15,35 @@ pub(super) fn enforce_export_bit_depth(
     }
 }
 
-const EXPORT_FIELD_WIDTH: f32 = 220.0;
-
-fn export_number_row<Num>(
-    ui: &mut Ui,
-    label: &str,
-    value: &mut Num,
-    range: std::ops::RangeInclusive<Num>,
-    suffix: &str,
-    help: &str,
-) where
-    Num: egui::emath::Numeric + Copy,
-{
-    ui.push_id(label, |ui| {
-        moduwu_design::form_row_with_help(ui, label, EXPORT_FIELD_WIDTH, help, |ui, width| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).control_height),
-                egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-                |ui| {
-                    ui.add(moduwu_design::NumberField::new(value, range).suffix(suffix));
-                },
-            );
-        });
+/// The edge or dimension the Size group's mode names, in pixels: a field
+/// right under the mode, which names it, so it shows no label of its own;
+/// assistive technology hears the mode's name.
+fn export_pixels_field(ui: &mut Ui, mode_label: &str, pixels: &mut u32) {
+    let width = ui.available_width().max(1.0);
+    let height = moduwu_design::Metrics::of(ui.ctx()).control_height;
+    // Each mode keeps its own text while it is edited.
+    ui.push_id(mode_label, |ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, height),
+            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+            |ui| {
+                let response = ui
+                    .add(
+                        moduwu_design::NumberField::new(
+                            pixels,
+                            1..=crate::pipeline::MAX_EXPORT_EDGE,
+                        )
+                        .suffix(" px"),
+                    )
+                    .on_hover_text(tr("Target size in pixels; the aspect ratio is preserved."));
+                let value = f64::from(*pixels);
+                response.widget_info(|| {
+                    let mut info = egui::WidgetInfo::drag_value(ui.is_enabled(), value);
+                    info.label = Some(mode_label.to_owned());
+                    info
+                });
+            },
+        );
     });
 }
 
@@ -227,8 +234,9 @@ fn export_format_card(
             row_label(ui, tr("Quality"));
             jpeg_quality(ui, &mut settings.jpeg_quality);
         } else {
-            row_label(ui, tr("Precision"));
+            // The precisions say what they are; the list is titled.
             moduwu_design::combo_box("export-bit-depth", tr(settings.bit_depth.label()), width)
+                .title(tr("Precision"))
                 .show_ui(ui, |ui| {
                     for depth in [
                         ExportBitDepth::Eight,
@@ -405,14 +413,11 @@ fn export_size_card(
                 | ExportResizeMode::ShortEdge
                 | ExportResizeMode::Width
                 | ExportResizeMode::Height => {
-                    ui.add_space(6.0);
-                    export_number_row(
+                    ui.add_space(4.0);
+                    export_pixels_field(
                         ui,
                         tr(settings.resize_mode.label()),
                         &mut settings.edge_or_dimension,
-                        1..=crate::pipeline::MAX_EXPORT_EDGE,
-                        " px",
-                        tr("Target size in pixels; the aspect ratio is preserved."),
                     );
                 }
             }

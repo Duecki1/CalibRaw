@@ -8,8 +8,6 @@ use crate::pipeline::{FrameColor, FrameShape, FrameSides};
 use crate::ui::components::adjustment_slider::{fraction_percent_slider, AdjustmentSlider};
 use eframe::egui::{self, Ui};
 
-const STYLE_WIDTH: f32 = 220.0;
-
 /// The sides' presets; their names say what they look like.
 const SIDE_PRESETS: [(FrameSides, &str); 3] = [
     (FrameSides::INSTANT, "Instant"),
@@ -53,18 +51,18 @@ pub(super) fn frame_card(ui: &mut Ui, view: FrameView) -> Option<FrameAction> {
 /// exported; returns the config they leave.
 fn frame_controls(ui: &mut Ui, view: FrameView) -> FrameConfig {
     let mut config = view.config;
-    moduwu_design::form_row(ui, tr("Style"), STYLE_WIDTH, |ui, width| {
-        moduwu_design::segmented_control(
-            ui,
-            &mut config.style,
-            &[
-                (FrameStyle::Even, tr("Even")),
-                (FrameStyle::Sides, tr("Sides")),
-                (FrameStyle::Ratio, tr("Aspect")),
-            ],
-            width,
-        );
-    });
+    // The style names say what they are; the group's title is Frame.
+    let width = ui.available_width().max(1.0);
+    moduwu_design::segmented_control(
+        ui,
+        &mut config.style,
+        &[
+            (FrameStyle::Even, tr("Even")),
+            (FrameStyle::Sides, tr("Sides")),
+            (FrameStyle::Ratio, tr("Aspect")),
+        ],
+        width,
+    );
 
     let width_slider = |ui: &mut Ui, label: &str, value: &mut f32, reset: f32| {
         AdjustmentSlider::new(label, value, FrameShape::WIDTH_RANGE)
