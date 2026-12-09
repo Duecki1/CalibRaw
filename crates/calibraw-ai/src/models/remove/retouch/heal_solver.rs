@@ -3,11 +3,12 @@
 // Copyright the GIMP contributors.
 // Copyright (C) 2026 CalibRaw contributors (Rust adaptation).
 
-//! Heal's Laplace solver: GIMP 3.0.4 `app/paint/gimpheal.c`'s red-black
-//! successive over-relaxation, reorganised so a dab solves in parallel and
-//! in SIMD lanes.
+//! Heal's Laplace solver. Dabs under `MULTIGRID_MIN_EDGE` pixels use GIMP
+//! 3.0.4 `app/paint/gimpheal.c`'s red-black successive over-relaxation,
+//! reorganised so a dab solves in parallel and in SIMD lanes; larger dabs
+//! use [`multigrid`], which reaches the same solution in far fewer sweeps.
 //!
-//! The result is bit-identical to running GIMP's loop pixel by pixel:
+//! The SOR result is bit-identical to running GIMP's loop pixel by pixel:
 //!
 //! - A half-sweep updates the pixels of one checkerboard colour from the
 //!   other colour's values only, so the order it visits them in changes
@@ -28,6 +29,8 @@ use anyhow::Result;
 use rayon::prelude::*;
 use std::sync::atomic::AtomicBool;
 
+mod multigrid;
+
 /// Tolerated total deviation from smoothness: 0.1 code values at 8 bits.
 const EPSILON: f32 = 0.1 / 255.0;
 const MAX_ITERATIONS: usize = 500;
@@ -37,12 +40,18 @@ const PARALLEL_MIN_PIXELS: usize = 112 * 112;
 /// Row bands per worker thread in a parallel half-sweep.
 const BANDS_PER_THREAD: usize = 4;
 
+/// Dabs whose shorter edge reaches this many pixels solve with
+/// [`multigrid`]: from there it is faster than the SOR loop, which on such
+/// dabs also stops short of convergence. Smaller dabs keep GIMP's loop and
+/// its exact results.
+const MULTIGRID_MIN_EDGE: usize = 256;
+
 /// Solves the Laplace equation inside `mask`, in place, with the pixels
 /// outside it as fixed boundary values.
 ///
 /// `pixels` holds `width × height` interleaved RGB values; `mask` holds one
 /// entry per pixel.
-pub(super) fn gimp_heal_laplace_loop(
+pub(super) fn solve_heal_laplace(
     pixels: &mut [f32],
     width: usize,
     height: usize,
@@ -53,6 +62,21 @@ pub(super) fn gimp_heal_laplace_loop(
         pixels.len() >= width * height * 3 && mask.len() == width * height,
         "Heal solver buffers do not match the dab"
     );
+    if width.min(height) >= MULTIGRID_MIN_EDGE {
+        multigrid::solve(pixels, width, height, mask, cancellation)
+    } else {
+        gimp_heal_laplace_loop(pixels, width, height, mask, cancellation)
+    }
+}
+
+/// GIMP's red-black SOR, run to its own stopping rule.
+fn gimp_heal_laplace_loop(
+    pixels: &mut [f32],
+    width: usize,
+    height: usize,
+    mask: &[bool],
+    cancellation: &AtomicBool,
+) -> Result<()> {
     let nmask = mask.iter().filter(|value| **value).count();
     if nmask == 0 {
         return Ok(());

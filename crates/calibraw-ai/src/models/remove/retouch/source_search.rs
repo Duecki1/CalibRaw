@@ -14,7 +14,6 @@
 //! lies within half a render pixel of its best native position.
 
 use super::*;
-use rayon::prelude::*;
 
 /// Most sources found for one stroke.
 const MAX_FOUND_SOURCES: usize = 8;

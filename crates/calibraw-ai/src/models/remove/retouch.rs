@@ -1,11 +1,15 @@
 //! Retouch (clone and heal) strokes: source offsets, patch building and Laplace healing.
 
 use super::*;
+use rayon::prelude::*;
 
 mod heal_solver;
 mod source_search;
 
-use heal_solver::gimp_heal_laplace_loop;
+use heal_solver::solve_heal_laplace;
+
+/// Pixels per rayon task when a Heal dab converts and composites its rows.
+const DAB_TASK_PIXELS: usize = 16_384;
 
 pub(super) fn run_retouch(request: RetouchRequest) -> Result<RetouchOutcome> {
     ensure_not_cancelled(&request.cancellation)?;
@@ -324,8 +328,11 @@ pub(super) fn build_retouch_patch(
             // GIMP solves and composites every dab independently. Solving one
             // large Poisson field for the whole stroke smears texture along the
             // stroke and produces noticeably flatter results.
+            // Rows of a dab are independent before and after its solve, so
+            // they convert and composite in parallel; every pixel computes
+            // exactly as it would in order.
             let mut output_working = destination_scene
-                .chunks_exact(3)
+                .par_chunks_exact(3)
                 .map(|pixel| pipeline_scene_to_working_rec2020(raw, [pixel[0], pixel[1], pixel[2]]))
                 .collect::<Vec<_>>();
             for point in &brush.points {
@@ -342,85 +349,106 @@ pub(super) fn build_retouch_patch(
                 let mut source_perceptual = vec![[0.0f32; 3]; dab_pixels];
                 let mut dab_coverage = vec![0.0f32; dab_pixels];
                 let mut binary_mask = vec![false; dab_pixels];
-                let mut source_rect_is_valid = true;
 
-                for local_y in 0..dab_height {
-                    let y = top + local_y;
-                    let destination_y = destination_bounds.y as f32 + y as f32 + 0.5;
-                    for local_x in 0..dab_width {
-                        let x = left + local_x;
-                        let destination_x = destination_bounds.x as f32 + x as f32 + 0.5;
-                        let local_index = local_y * dab_width + local_x;
-                        let source_position = retouch_dab_source_position(
-                            [destination_x, destination_y],
-                            *point,
-                            retouch,
-                            offset,
-                        );
-                        let Some(source_scene_pixel) =
-                            sample_scene_bilinear(source_scene, source_bounds, source_position)
-                        else {
-                            source_rect_is_valid = false;
-                            continue;
-                        };
-                        let source = pipeline_scene_to_working_rec2020(raw, source_scene_pixel)
-                            .map(srgb_encode_signed);
-                        source_perceptual[local_index] = source;
-                        let destination = output_working[y * width + x].map(srgb_encode_signed);
-                        for channel in 0..3 {
-                            difference[local_index * 3 + channel] =
-                                destination[channel] - source[channel];
-                        }
-                        let coverage = retouch_brush_coverage(
-                            destination_x - point.x,
-                            destination_y - point.y,
-                            point.radius.max(0.5),
-                            hardness,
-                        );
-                        dab_coverage[local_index] = coverage;
-                        binary_mask[local_index] = coverage > 0.0;
-                    }
-                }
+                let rows_per_task = (DAB_TASK_PIXELS / dab_width).max(1);
                 // GIMP skips a dab when its source rectangle falls off-canvas,
                 // instead of solving it against synthetic edge pixels.
+                let source_rect_is_valid = difference[..dab_pixels * 3]
+                    .par_chunks_mut(dab_width * 3)
+                    .zip(source_perceptual.par_chunks_mut(dab_width))
+                    .zip(dab_coverage.par_chunks_mut(dab_width))
+                    .zip(binary_mask.par_chunks_mut(dab_width))
+                    .with_min_len(rows_per_task)
+                    .enumerate()
+                    .map(
+                        |(
+                            local_y,
+                            (((difference, source_perceptual), dab_coverage), binary_mask),
+                        )| {
+                            let y = top + local_y;
+                            let destination_y = destination_bounds.y as f32 + y as f32 + 0.5;
+                            let mut row_is_valid = true;
+                            for local_x in 0..dab_width {
+                                let x = left + local_x;
+                                let destination_x = destination_bounds.x as f32 + x as f32 + 0.5;
+                                let source_position = retouch_dab_source_position(
+                                    [destination_x, destination_y],
+                                    *point,
+                                    retouch,
+                                    offset,
+                                );
+                                let Some(source_scene_pixel) = sample_scene_bilinear(
+                                    source_scene,
+                                    source_bounds,
+                                    source_position,
+                                ) else {
+                                    row_is_valid = false;
+                                    continue;
+                                };
+                                let source =
+                                    pipeline_scene_to_working_rec2020(raw, source_scene_pixel)
+                                        .map(srgb_encode_signed);
+                                source_perceptual[local_x] = source;
+                                let destination =
+                                    output_working[y * width + x].map(srgb_encode_signed);
+                                for channel in 0..3 {
+                                    difference[local_x * 3 + channel] =
+                                        destination[channel] - source[channel];
+                                }
+                                let coverage = retouch_brush_coverage(
+                                    destination_x - point.x,
+                                    destination_y - point.y,
+                                    point.radius.max(0.5),
+                                    hardness,
+                                );
+                                dab_coverage[local_x] = coverage;
+                                binary_mask[local_x] = coverage > 0.0;
+                            }
+                            row_is_valid
+                        },
+                    )
+                    .reduce(|| true, |first, second| first && second);
                 if !source_rect_is_valid || !binary_mask.iter().any(|value| *value) {
                     continue;
                 }
-                gimp_heal_laplace_loop(
+                solve_heal_laplace(
                     &mut difference,
                     dab_width,
                     dab_height,
                     &binary_mask,
                     cancellation,
                 )?;
-                for local_y in 0..dab_height {
-                    let y = top + local_y;
-                    for local_x in 0..dab_width {
-                        let local_index = local_y * dab_width + local_x;
-                        let coverage = dab_coverage[local_index];
-                        if coverage <= 0.0 {
-                            continue;
+                output_working[top * width..bottom * width]
+                    .par_chunks_mut(width)
+                    .zip(stroke_coverage[top * width..bottom * width].par_chunks_mut(width))
+                    .with_min_len(rows_per_task)
+                    .enumerate()
+                    .for_each(|(local_y, (output_row, coverage_row))| {
+                        for local_x in 0..dab_width {
+                            let local_index = local_y * dab_width + local_x;
+                            let coverage = dab_coverage[local_index];
+                            if coverage <= 0.0 {
+                                continue;
+                            }
+                            let x = left + local_x;
+                            let source = source_perceptual[local_index];
+                            let healed: [f32; 3] = std::array::from_fn(|channel| {
+                                srgb_decode_signed(
+                                    source[channel] + difference[local_index * 3 + channel],
+                                )
+                            });
+                            for channel in 0..3 {
+                                let destination = output_row[x][channel];
+                                output_row[x][channel] =
+                                    destination + (healed[channel] - destination) * coverage;
+                            }
+                            coverage_row[x] = coverage_row[x].max(coverage);
                         }
-                        let x = left + local_x;
-                        let index = y * width + x;
-                        let source = source_perceptual[local_index];
-                        let healed: [f32; 3] = std::array::from_fn(|channel| {
-                            srgb_decode_signed(
-                                source[channel] + difference[local_index * 3 + channel],
-                            )
-                        });
-                        for channel in 0..3 {
-                            let destination = output_working[index][channel];
-                            output_working[index][channel] =
-                                destination + (healed[channel] - destination) * coverage;
-                        }
-                        stroke_coverage[index] = stroke_coverage[index].max(coverage);
-                    }
-                }
+                    });
             }
             output_working
-                .into_iter()
-                .flat_map(|working| {
+                .into_par_iter()
+                .flat_map_iter(|working| {
                     working_rec2020_to_canonical_remove_scene(raw, exposure, working)
                 })
                 .collect()
