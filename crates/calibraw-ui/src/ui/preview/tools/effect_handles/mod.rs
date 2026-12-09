@@ -7,6 +7,7 @@
 //! drag or scroll on one reaches it instead of panning, zooming or editing a
 //! mask.
 
+use super::super::handles::{arrow_steps, FINE_STEP};
 use super::super::*;
 use crate::app::{EffectComponentRef, EffectHandle, EffectHandleAction};
 use crate::pipeline::MaskEffect;
@@ -131,10 +132,6 @@ fn handle_id(ui: &Ui, target: EffectComponentRef, instance: usize, part: &'stati
     ui.id().with(("effect-handle", target, instance, part))
 }
 
-/// Keyboard steps of a handle: one step per arrow press, a fifth of a step
-/// with Shift, as Shift scrolls finely.
-const FINE_STEP: f32 = 0.2;
-
 /// The handle's widget: a square of its pointer reach around `center`. It
 /// takes keyboard focus when pressed, so arrow keys can nudge it afterwards,
 /// and tells assistive technology its `name` and current `value`.
@@ -155,35 +152,10 @@ fn grab(ui: &Ui, id: egui::Id, center: Pos2, name: &str, value: String) -> egui:
     response
 }
 
-/// Arrow presses on a focused handle this frame, as steps right and down.
-fn arrow_steps(ui: &Ui, response: &egui::Response) -> egui::Vec2 {
-    use egui::Key;
-    let presses = |key| key_steps(ui, response, key);
-    egui::vec2(
-        presses(Key::ArrowRight) - presses(Key::ArrowLeft),
-        presses(Key::ArrowDown) - presses(Key::ArrowUp),
-    )
-}
-
 /// Page Up presses minus Page Down presses on a focused handle this frame.
 fn page_steps(ui: &Ui, response: &egui::Response) -> f32 {
-    key_steps(ui, response, egui::Key::PageUp) - key_steps(ui, response, egui::Key::PageDown)
-}
-
-/// Presses of `key` on a focused handle this frame, a fifth of a step each
-/// with Shift. They are consumed so they do not also browse photos.
-fn key_steps(ui: &Ui, response: &egui::Response, key: egui::Key) -> f32 {
-    use egui::Modifiers;
-    if !response.has_focus() {
-        return 0.0;
-    }
-    ui.input_mut(|input| {
-        // Shift first: an unmodified key also matches presses with Shift.
-        [(Modifiers::SHIFT, FINE_STEP), (Modifiers::NONE, 1.0)]
-            .into_iter()
-            .map(|(modifiers, scale)| input.count_and_consume_key(modifiers, key) as f32 * scale)
-            .sum()
-    })
+    handles::key_steps(ui, response, egui::Key::PageUp)
+        - handles::key_steps(ui, response, egui::Key::PageDown)
 }
 
 fn is_active(response: &egui::Response) -> bool {

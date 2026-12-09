@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::ExportFileSize;
 use crate::i18n::{tr, tr_fmt};
 
 pub(super) fn enforce_export_bit_depth(
@@ -54,11 +55,12 @@ pub(crate) struct ExportControlsChange {
 /// The File, Size, Color space, Watermark, Frame and Metadata groups, shared
 /// by the Export panel and the library's export dialog. `carousel` adds its
 /// group after Frame; the dialog has none, as each photo places its own
-/// stencil.
+/// stencil. `file_size` shows beside the Size heading.
 pub(crate) fn export_settings_controls(
     ui: &mut Ui,
     format: &mut ExportFormat,
     settings: &mut crate::pipeline::ExportSettings,
+    file_size: ExportFileSize,
     carousel: Option<CarouselView>,
     watermark: WatermarkView,
     frame: FrameView,
@@ -68,7 +70,7 @@ pub(crate) fn export_settings_controls(
     // The file's format and quality show whole at the Portrait sheet's half
     // stop.
     crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
-    export_size_card(ui, settings);
+    export_size_card(ui, settings, file_size);
     export_color_space_card(ui, *format, settings);
     let color_space =
         (settings.color_space != previous_color_space).then_some(settings.color_space);
@@ -119,7 +121,20 @@ pub(super) fn export_group<R>(
     ui: &mut Ui,
     title: &str,
     help: Option<&str>,
+    switch: Option<GroupSwitch<'_>>,
+    body: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    group(ui, title, help, switch, None, body)
+}
+
+/// [`export_group`], with `value` at the end of the title's row, where it
+/// shows while the group is folded too.
+fn group<R>(
+    ui: &mut Ui,
+    title: &str,
+    help: Option<&str>,
     mut switch: Option<GroupSwitch<'_>>,
+    value: Option<&str>,
     body: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
     let mut inner = None;
@@ -132,6 +147,9 @@ pub(super) fn export_group<R>(
             let mut header = |ui: &mut Ui, _open: bool| {
                 ui.set_min_height(ui.spacing().interact_size.y);
                 let row = moduwu_design::section_header_row(ui, title, false, |ui| {
+                    if let Some(value) = value {
+                        ui.label(egui::RichText::new(value).color(ui.visuals().weak_text_color()));
+                    }
                     let Some(switch) = switch.as_mut() else {
                         return Vec::new();
                     };
@@ -329,13 +347,29 @@ fn export_color_space_card(
     });
 }
 
-/// How the export is sized: the resize mode, its value and upscaling.
-fn export_size_card(ui: &mut Ui, settings: &mut crate::pipeline::ExportSettings) {
-    export_group(
+/// How the export is sized: the resize mode, its value and upscaling, with
+/// the size of what the export writes beside the heading.
+fn export_size_card(
+    ui: &mut Ui,
+    settings: &mut crate::pipeline::ExportSettings,
+    file_size: ExportFileSize,
+) {
+    let value = match file_size {
+        ExportFileSize::File(width, height) => Some(format!("{width} × {height} px")),
+        ExportFileSize::Slides(slides, width, height) => {
+            Some(format!("{slides} × {width} × {height} px"))
+        }
+        ExportFileSize::Unknown
+        | ExportFileSize::TooLarge
+        | ExportFileSize::FrameTooLarge
+        | ExportFileSize::SlidesUnavailable => None,
+    };
+    group(
         ui,
         tr("Size"),
         Some(tr("Choose how the exported image is sized. Original uses the full dimensions after cropping and transforms; edge and dimension modes preserve the aspect ratio.")),
         None,
+        value.as_deref(),
         |ui| {
             let width = ui.available_width().max(1.0);
             moduwu_design::combo_box(
@@ -393,6 +427,14 @@ fn export_size_card(ui: &mut Ui, settings: &mut crate::pipeline::ExportSettings)
                     tr("Allow exports to exceed the original image dimensions when the requested size is larger."),
                 );
             }
+            // The Frame and Carousel groups say when theirs cannot be exported.
+            if file_size == ExportFileSize::TooLarge {
+                ui.label(
+                    egui::RichText::new(tr("This photo cannot be exported at this size."))
+                        .small()
+                        .color(ui.visuals().weak_text_color()),
+                );
+            }
         },
     );
 }
@@ -418,21 +460,7 @@ fn export_metadata_card(ui: &mut Ui, settings: &mut crate::pipeline::ExportSetti
 impl Sidebar {
     pub(super) fn show_export_action(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         let carousel = app.carousel_view();
-        let dimensions_valid = if carousel.enabled {
-            carousel.layout.is_some()
-        } else {
-            app.develop.loaded_raw.as_ref().is_some_and(|raw| {
-                let (width, height) = app
-                    .develop
-                    .geometry
-                    .crop_pixel_dimensions(raw.width, raw.height);
-                app.export
-                    .rendered_settings(&app.export.settings)
-                    .output_layout(width, height)
-                    .is_ok()
-            })
-        };
-        let export_enabled = app.can_export() && dimensions_valid;
+        let export_enabled = app.can_export() && app.export_file_size().exportable();
         let export_label = if carousel.enabled {
             tr_fmt(
                 "Export {count} slides…",
@@ -585,10 +613,12 @@ impl Sidebar {
                 }
                 let carousel = app.carousel_view();
                 let frame_view = app.frame_view();
+                let file_size = app.export_file_size();
                 let change = export_settings_controls(
                     ui,
                     &mut app.export.format,
                     &mut app.export.settings,
+                    file_size,
                     Some(carousel),
                     app.export.watermark.view(),
                     frame_view,

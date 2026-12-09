@@ -1,8 +1,9 @@
 //! The export watermark: an image placed over every export while it is on.
 //!
-//! The Export panel's card returns [`WatermarkAction`]s and the preview
-//! draws the watermark while that panel is open; the handlers here change
-//! the state. The chosen image is kept as `watermark.png` beside the
+//! The Export panel's card and the preview return [`WatermarkAction`]s: the
+//! card sets the image and opacity, and the watermark is dragged into place
+//! and sized on the preview while that panel is open. The handlers here
+//! change the state. The chosen image is kept as `watermark.png` beside the
 //! settings file and the switch, placement and opacity are saved with the
 //! settings,
 //! so the watermark is reused for other photos and batch exports. It is not
@@ -30,7 +31,7 @@ pub(crate) struct WatermarkState {
     texture: Option<egui::TextureHandle>,
     loading: Option<PendingWatermarkLoad>,
     /// The placement or opacity changed since the settings were last saved.
-    sliders_unsaved: bool,
+    unsaved: bool,
 }
 
 struct PendingWatermarkLoad {
@@ -76,12 +77,12 @@ impl WatermarkState {
     pub(in crate::app) fn new(saved: SavedWatermark) -> Self {
         Self {
             enabled: saved.enabled,
-            placement: WatermarkPlacement::new(saved.anchor, saved.margin, saved.size),
+            placement: WatermarkPlacement::new(saved.anchor, saved.offset, saved.size),
             opacity: WatermarkOpacity::new(saved.opacity),
             image: None,
             texture: None,
             loading: None,
-            sliders_unsaved: false,
+            unsaved: false,
         }
     }
 
@@ -89,9 +90,10 @@ impl WatermarkState {
         SavedWatermark {
             enabled: self.enabled,
             anchor: self.placement.anchor(),
-            margin: self.placement.margin(),
+            offset: self.placement.offset(),
             size: self.placement.size(),
             opacity: self.opacity.percent(),
+            margin: None,
         }
     }
 
@@ -154,16 +156,16 @@ impl CalibRawApp {
             WatermarkAction::Place(placement) => {
                 if watermark.placement != placement {
                     watermark.placement = placement;
-                    watermark.sliders_unsaved = true;
-                    // `poll_watermark` saves it on a frame after a slider is
-                    // released.
+                    watermark.unsaved = true;
+                    // `poll_watermark` saves it on a frame after the drag or
+                    // slider is released.
                     self.egui_ctx.request_repaint();
                 }
             }
             WatermarkAction::SetOpacity(opacity) => {
                 if watermark.opacity != opacity {
                     watermark.opacity = opacity;
-                    watermark.sliders_unsaved = true;
+                    watermark.unsaved = true;
                     self.egui_ctx.request_repaint();
                 }
             }
@@ -223,8 +225,8 @@ impl CalibRawApp {
     }
 
     /// Installs a finished image load and saves a changed placement or
-    /// opacity once
-    /// the pointer is released, so a slider drag is not saved every frame.
+    /// opacity once the pointer is released, so a drag is not saved every
+    /// frame.
     pub(in crate::app) fn poll_watermark(&mut self) {
         let finished = self.export.watermark.loading.as_ref().and_then(|pending| {
             match pending.receiver.try_recv() {
@@ -242,8 +244,8 @@ impl CalibRawApp {
         }
 
         let watermark = &mut self.export.watermark;
-        if watermark.sliders_unsaved && !self.egui_ctx.input(|input| input.pointer.any_down()) {
-            watermark.sliders_unsaved = false;
+        if watermark.unsaved && !self.egui_ctx.input(|input| input.pointer.any_down()) {
+            watermark.unsaved = false;
             self.persist_performance_settings();
         }
     }

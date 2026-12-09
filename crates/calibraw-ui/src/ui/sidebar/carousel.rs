@@ -35,7 +35,7 @@ pub(super) fn carousel_card(ui: &mut Ui, view: CarouselView) -> Option<CarouselA
                 });
                 let ratio = ratio_picker(ui, "carousel-custom-ratio", view.carousel.ratio());
                 let mut size = view.carousel.size();
-                // A slider's id comes from its label, which the watermark's size slider shares.
+                // A slider's id comes from its label, which other Size sliders share.
                 ui.push_id("carousel-size", |ui| {
                     AdjustmentSlider::new(tr("Size"), &mut size, Carousel::SIZE_RANGE)
                         .id_salt("Size (%)")
@@ -54,18 +54,14 @@ pub(super) fn carousel_card(ui: &mut Ui, view: CarouselView) -> Option<CarouselA
                     action = Some(CarouselAction::Configure(edited));
                 }
 
-                let status = match view.layout {
-                    Some(layout) => {
-                        let (width, height) = layout.slide_size();
-                        format!("{} × {width} × {height} px", layout.slides())
-                    }
-                    None => tr("These slides cannot be exported at this size.").to_owned(),
-                };
-                ui.label(
-                    egui::RichText::new(status)
-                        .small()
-                        .color(ui.visuals().weak_text_color()),
-                );
+                // The slides' size shows in the Size group.
+                if view.layout.is_none() {
+                    ui.label(
+                        egui::RichText::new(tr("These slides cannot be exported at this size."))
+                            .small()
+                            .color(ui.visuals().weak_text_color()),
+                    );
+                }
             });
         },
     );

@@ -16,8 +16,9 @@ use std::path::{Path, PathBuf};
 // Version 5 dropped the automatic runtime choice (`onnx_runtime_kind` and
 // `onnx_runtime_kind_chosen`), which unknown fields leave to be ignored.
 // Version 6 moved the Preview quality tiers of memory-constrained devices;
-// version 7 moved the Calibration card above Lens Corrections. See `sanitized`.
-const SETTINGS_VERSION: u32 = 7;
+// version 7 moved the Calibration card above Lens Corrections; version 8 saved
+// the watermark's offset from its anchor in place of its margin. See `sanitized`.
+const SETTINGS_VERSION: u32 = 8;
 /// The desktop decoded-RAW cache default before version 2 raised it, so that
 /// Develop can prefetch both neighbours of the open photo.
 ///
@@ -284,15 +285,24 @@ pub(crate) struct PerformanceSettings {
 #[serde(default)]
 pub(crate) struct SavedWatermark {
     pub enabled: bool,
+    /// The side, corner or centre the offset is measured from.
     #[serde(with = "watermark_anchor_serde")]
     pub anchor: WatermarkAnchor,
-    /// The distance from the edges, in percent of the output's shorter edge.
-    pub margin: f32,
+    /// Horizontal and vertical, from the anchor, in percent of the output's
+    /// shorter edge (`WatermarkPlacement::offset`).
+    pub offset: [f32; 2],
     /// The longer side, in percent of the output's shorter edge.
     pub size: f32,
     /// In percent. Missing in files written before it existed, which
     /// therefore draw the watermark fully opaque as they did.
     pub opacity: f32,
+    /// The distance from the edges the anchor touches, in percent of the
+    /// output's shorter edge, which version 7 and earlier saved in place of
+    /// `offset`; `sanitized` converts it.
+    ///
+    /// migration: remove in v2.0.0, with the version 8 step in `sanitized`.
+    #[serde(skip_serializing)]
+    pub margin: Option<f32>,
 }
 
 impl Default for SavedWatermark {
@@ -301,9 +311,10 @@ impl Default for SavedWatermark {
         Self {
             enabled: false,
             anchor: placement.anchor(),
-            margin: placement.margin(),
+            offset: placement.offset(),
             size: placement.size(),
             opacity: WatermarkOpacity::default().percent(),
+            margin: None,
         }
     }
 }
@@ -724,6 +735,18 @@ impl PerformanceSettings {
             && self.develop_card_order.cards() == DEVELOP_CARD_ORDER_BEFORE_V7.as_slice()
         {
             self.develop_card_order = crate::app::DevelopCardOrder::default();
+        }
+        // Version 8: the watermark is dragged anywhere, measured from its anchor
+        // by an offset on each axis. Its margin is that offset from each edge
+        // the anchor touches, so it stays where it was.
+        // migration: remove in v2.0.0. Listed in `calibraw_core`'s `migrations`.
+        let watermark = &mut self.export_watermark;
+        if let Some(margin) = watermark.margin.take() {
+            if self.version < 8 {
+                watermark.offset =
+                    WatermarkPlacement::with_margin(watermark.anchor, margin, watermark.size)
+                        .offset();
+            }
         }
         self.version = SETTINGS_VERSION;
         // Setup offers the default until the user has chosen; earlier builds

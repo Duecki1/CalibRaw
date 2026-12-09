@@ -19,12 +19,13 @@
 //!   photo is opened (`LoadedRaw::resolve_white_balance`,
 //!   `pipeline/raw_loader/white_balance.rs`). Their file layout is read and
 //!   written by `white_balance_offsets`.
-//! - Performance settings versions 1 to 7: the old desktop decoded-RAW
+//! - Performance settings versions 1 to 8: the old desktop decoded-RAW
 //!   cache default, automatic vignetting correction, Develop navigation
-//!   labels, on memory-constrained devices the Preview quality tiers, and
-//!   the Develop card order before Calibration moved above Lens Corrections,
-//!   updated when the settings are loaded (`calibraw-ui`,
-//!   `performance_settings.rs`).
+//!   labels, on memory-constrained devices the Preview quality tiers, the
+//!   Develop card order before Calibration moved above Lens Corrections, and
+//!   the export watermark's margin before it became an offset from its
+//!   anchor (`SavedWatermark::margin`), updated when the settings are loaded
+//!   (`calibraw-ui`, `performance_settings.rs`).
 //! - Saved AI-denoise results of version 2, whose Bayer samples above the
 //!   white level are restored from the RAW when they are loaded
 //!   (`calibraw-ai`, `models/denoise/result_cache.rs`).

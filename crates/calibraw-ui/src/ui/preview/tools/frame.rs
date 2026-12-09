@@ -5,22 +5,24 @@
 
 use super::super::*;
 
+/// The framed file's rectangle on screen: `frame` around the photo, scaled
+/// as the export scales it.
+pub(in crate::ui::preview) fn framed_file_rect(frame: ExportFrame, layout: PreviewLayout) -> Rect {
+    let photo = layout.image_rect;
+    let placement = frame.place([photo.width(), photo.height()].map(f64::from));
+    let origin = placement.photo_origin.map(|edge| edge as f32);
+    let size = placement.file.map(|edge| edge as f32);
+    Rect::from_min_size(
+        photo.min - egui::vec2(origin[0], origin[1]),
+        egui::vec2(size[0], size[1]),
+    )
+}
+
 impl Preview {
-    /// Paints `frame` around the photo and returns the framed file's
-    /// rectangle on screen.
-    pub(in crate::ui::preview) fn paint_frame(
-        ui: &Ui,
-        frame: ExportFrame,
-        layout: PreviewLayout,
-    ) -> Rect {
+    /// Paints `frame` around the photo.
+    pub(in crate::ui::preview) fn paint_frame(ui: &Ui, frame: ExportFrame, layout: PreviewLayout) {
         let photo = layout.image_rect;
-        let placement = frame.place([photo.width(), photo.height()].map(f64::from));
-        let origin = placement.photo_origin.map(|edge| edge as f32);
-        let size = placement.file.map(|edge| edge as f32);
-        let file = Rect::from_min_size(
-            photo.min - egui::vec2(origin[0], origin[1]),
-            egui::vec2(size[0], size[1]),
-        );
+        let file = framed_file_rect(frame, layout);
         let [red, green, blue] = frame.color().srgb();
         let color = Color32::from_rgb(red, green, blue);
         let painter = ui.painter_at(layout.viewport_rect);
@@ -40,6 +42,5 @@ impl Preview {
                 painter.rect_filled(border, 0.0, color);
             }
         }
-        file
     }
 }

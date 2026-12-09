@@ -1043,30 +1043,56 @@ impl Preview {
         // The export watermark and carousel show only beside the Export panel;
         // they are not part of the edit.
         if app.ui.sidebar_tab == SidebarTab::Export {
+            // The watermark sits on each slide, or in the framed file, as the
+            // export places it.
+            let watermark_frames = |app: &CalibRawApp| -> Vec<Rect> {
+                match &app.carousel_view().layout {
+                    Some(stencil) => tools::carousel_slide_rects(stencil, layout).collect(),
+                    None => vec![app.previewed_frame().map_or(layout.image_rect, |frame| {
+                        tools::framed_file_rect(frame, layout)
+                    })],
+                }
+            };
+            // The watermark goes first: it lies over the carousel stencil and
+            // takes the presses on it.
+            let watermark_tool = if gesture_free {
+                Self::watermark_tool_action(
+                    ui,
+                    app.export.watermark.view(),
+                    &watermark_frames(app),
+                    layout,
+                )
+            } else {
+                tools::WatermarkToolOutput::default()
+            };
+            if let Some(action) = watermark_tool.action {
+                app.apply_watermark_action(action);
+            }
             let carousel = app.carousel_view();
             if let Some(stencil) = &carousel.layout {
-                let action =
-                    Self::carousel_tool_action(ui, stencil, carousel.grab, layout, gesture_free);
-                if let Some(action) = action {
-                    app.apply_carousel_action(action);
+                // A drag in progress still ends where the watermark is.
+                if carousel.grab.is_some() || !watermark_tool.engaged {
+                    let action = Self::carousel_tool_action(
+                        ui,
+                        stencil,
+                        carousel.grab,
+                        layout,
+                        gesture_free,
+                    );
+                    if let Some(action) = action {
+                        app.apply_carousel_action(action);
+                    }
                 }
             }
+            if let Some(frame) = app.previewed_frame() {
+                Self::paint_frame(ui, frame, layout);
+            }
             let watermark = app.export.watermark.view();
-            match &app.carousel_view().layout {
-                Some(stencil) => {
-                    for slide in tools::carousel_slide_rects(stencil, layout) {
-                        Self::paint_watermark(ui, watermark, slide, layout);
-                    }
-                    Self::paint_carousel(ui, stencil, layout);
-                }
-                None => {
-                    // The watermark sits in the framed file, as the export places it.
-                    let file = match app.previewed_frame() {
-                        Some(frame) => Self::paint_frame(ui, frame, layout),
-                        None => layout.image_rect,
-                    };
-                    Self::paint_watermark(ui, watermark, file, layout);
-                }
+            for (index, frame) in watermark_frames(app).into_iter().enumerate() {
+                Self::paint_watermark(ui, watermark, frame, index, &watermark_tool, layout);
+            }
+            if let Some(stencil) = &app.carousel_view().layout {
+                Self::paint_carousel(ui, stencil, layout);
             }
         }
     }

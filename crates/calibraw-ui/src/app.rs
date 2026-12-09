@@ -96,7 +96,7 @@ pub(crate) use effect_handles::{
     SelectedInstances,
 };
 pub(crate) use export_state::*;
-pub(crate) use frame::{FrameAction, FrameConfig, FrameState, FrameStyle, FrameView, FramedFile};
+pub(crate) use frame::{FrameAction, FrameConfig, FrameState, FrameStyle, FrameView};
 pub(crate) use job_state::*;
 pub(crate) use mask_properties::{
     apply_mask_property_actions, MaskPropertiesControls, MaskPropertyAction, MaskPropertyChanges,

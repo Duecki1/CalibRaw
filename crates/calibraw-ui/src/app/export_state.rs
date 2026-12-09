@@ -485,3 +485,56 @@ pub(crate) struct ExportState {
     /// The finished carousel being published, slide by slide.
     pub(crate) slide_publish: Option<processing_export::SlidePublish>,
 }
+
+/// What the next export of the open photo writes, as the Export panel's Size
+/// group shows it: its resized size, with the frame or cut into slides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExportFileSize {
+    /// No one photo to measure: none is open, or a batch exports several.
+    Unknown,
+    /// One file's width and height, in pixels.
+    File(u32, u32),
+    /// A carousel: how many slides, and each slide's width and height in
+    /// pixels.
+    Slides(u8, u32, u32),
+    /// The file exceeds the export limits.
+    TooLarge,
+    /// The framed file exceeds the export limits.
+    FrameTooLarge,
+    /// The photo is too small for the carousel's slides, or they exceed the
+    /// export limits.
+    SlidesUnavailable,
+}
+
+impl ExportFileSize {
+    pub(crate) fn exportable(self) -> bool {
+        matches!(self, Self::File(..) | Self::Slides(..))
+    }
+}
+
+impl CalibRawApp {
+    pub(crate) fn export_file_size(&self) -> ExportFileSize {
+        let Some((width, height)) = self.source_dimensions() else {
+            return ExportFileSize::Unknown;
+        };
+        if self.export.carousel.active().is_some() {
+            return match self.carousel_view().layout {
+                Some(layout) => {
+                    let (width, height) = layout.slide_size();
+                    ExportFileSize::Slides(layout.slides(), width, height)
+                }
+                None => ExportFileSize::SlidesUnavailable,
+            };
+        }
+        let (width, height) = self.develop.geometry.crop_pixel_dimensions(width, height);
+        let settings = self.export.rendered_settings(&self.export.settings);
+        match settings.output_layout(width, height) {
+            Ok(layout) => {
+                let (width, height) = layout.file_size();
+                ExportFileSize::File(width, height)
+            }
+            Err(_) if settings.frame.is_some() => ExportFileSize::FrameTooLarge,
+            Err(_) => ExportFileSize::TooLarge,
+        }
+    }
+}

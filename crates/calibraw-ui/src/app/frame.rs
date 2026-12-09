@@ -115,18 +115,8 @@ pub(crate) struct FrameView {
     pub(crate) config: FrameConfig,
     /// A carousel is on, whose slides have no frame.
     pub(crate) carousel: bool,
-    pub(crate) file: FramedFile,
-}
-
-/// The framed file of the photo an export writes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FramedFile {
-    /// No one photo to measure: none is open, or a batch exports several.
-    Unknown,
-    /// Its width and height, in pixels.
-    Size(u32, u32),
-    /// It exceeds the export limits.
-    TooLarge,
+    /// The framed file of the open photo exceeds the export limits.
+    pub(crate) too_large: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -182,31 +172,13 @@ impl CalibRawApp {
     pub(crate) fn frame_view(&self) -> FrameView {
         let state = &self.export.frame;
         let carousel = self.export.carousel.active().is_some();
-        let file = match self
-            .source_dimensions()
-            .filter(|_| state.enabled && !carousel)
-        {
-            None => FramedFile::Unknown,
-            Some((width, height)) => {
-                let (width, height) = self.develop.geometry.crop_pixel_dimensions(width, height);
-                match self
-                    .export
-                    .rendered_settings(&self.export.settings)
-                    .output_layout(width, height)
-                {
-                    Ok(layout) => {
-                        let (width, height) = layout.file_size();
-                        FramedFile::Size(width, height)
-                    }
-                    Err(_) => FramedFile::TooLarge,
-                }
-            }
-        };
         FrameView {
             enabled: state.enabled,
             config: state.config,
             carousel,
-            file,
+            too_large: state.enabled
+                && !carousel
+                && self.export_file_size() == ExportFileSize::FrameTooLarge,
         }
     }
 
@@ -215,7 +187,7 @@ impl CalibRawApp {
     pub(crate) fn batch_frame_view(&self) -> FrameView {
         FrameView {
             carousel: false,
-            file: FramedFile::Unknown,
+            too_large: false,
             ..self.frame_view()
         }
     }

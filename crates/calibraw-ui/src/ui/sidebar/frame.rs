@@ -2,7 +2,7 @@
 //! its colour. The preview shows the frame while the panel is open
 //! (`ui::preview::tools::frame`).
 
-use crate::app::{FrameAction, FrameConfig, FrameStyle, FrameView, FramedFile};
+use crate::app::{FrameAction, FrameConfig, FrameStyle, FrameView};
 use crate::i18n::tr;
 use crate::pipeline::{FrameColor, FrameShape, FrameSides};
 use crate::ui::components::adjustment_slider::{fraction_percent_slider, AdjustmentSlider};
@@ -49,8 +49,8 @@ pub(super) fn frame_card(ui: &mut Ui, view: FrameView) -> Option<FrameAction> {
     action
 }
 
-/// The style, its values, the colour and the file's size; returns the config
-/// they leave.
+/// The style, its values, the colour and whether the framed file can be
+/// exported; returns the config they leave.
 fn frame_controls(ui: &mut Ui, view: FrameView) -> FrameConfig {
     let mut config = view.config;
     moduwu_design::form_row(ui, tr("Style"), STYLE_WIDTH, |ui, width| {
@@ -120,14 +120,10 @@ fn frame_controls(ui: &mut Ui, view: FrameView) -> FrameConfig {
 
     config.color = color_controls(ui, config.color);
 
-    let status = match view.file {
-        FramedFile::Unknown => None,
-        FramedFile::Size(width, height) => Some(format!("{width} × {height} px")),
-        FramedFile::TooLarge => Some(tr("This frame cannot be exported at this size.").to_owned()),
-    };
-    if let Some(status) = status {
+    // The file's size shows in the Size group.
+    if view.too_large {
         ui.label(
-            egui::RichText::new(status)
+            egui::RichText::new(tr("This frame cannot be exported at this size."))
                 .small()
                 .color(ui.visuals().weak_text_color()),
         );

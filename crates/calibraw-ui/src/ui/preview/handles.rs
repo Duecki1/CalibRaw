@@ -1,6 +1,7 @@
-//! The look and pointer reach of handles drawn over the photo, shared by the
-//! mask shapes, the crop frame and effect controls. Every handle carries a
-//! light outline and a dark halo so it stays visible on any part of an image.
+//! The look, pointer reach and keyboard steps of handles drawn over the
+//! photo, shared by the mask shapes, the crop frame, effect controls and the
+//! export watermark. Every handle carries a light outline and a dark halo so
+//! it stays visible on any part of an image.
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke};
 
@@ -66,4 +67,34 @@ pub(super) fn paint_value_label(painter: &egui::Painter, anchor: Pos2, offset: f
     );
     painter.rect_filled(pill, pill.height() * 0.5, Color32::from_black_alpha(190));
     painter.galley(pill.center() - galley.size() * 0.5, galley, Color32::WHITE);
+}
+
+/// Keyboard steps of a handle: one step per arrow press, a fifth of a step
+/// with Shift, as Shift scrolls finely.
+pub(super) const FINE_STEP: f32 = 0.2;
+
+/// Arrow presses on a focused handle this frame, as steps right and down.
+pub(super) fn arrow_steps(ui: &egui::Ui, response: &egui::Response) -> egui::Vec2 {
+    use egui::Key;
+    let presses = |key| key_steps(ui, response, key);
+    egui::vec2(
+        presses(Key::ArrowRight) - presses(Key::ArrowLeft),
+        presses(Key::ArrowDown) - presses(Key::ArrowUp),
+    )
+}
+
+/// Presses of `key` on a focused handle this frame, a fifth of a step each
+/// with Shift. They are consumed so they do not also browse photos.
+pub(super) fn key_steps(ui: &egui::Ui, response: &egui::Response, key: egui::Key) -> f32 {
+    use egui::Modifiers;
+    if !response.has_focus() {
+        return 0.0;
+    }
+    ui.input_mut(|input| {
+        // Shift first: an unmodified key also matches presses with Shift.
+        [(Modifiers::SHIFT, FINE_STEP), (Modifiers::NONE, 1.0)]
+            .into_iter()
+            .map(|(modifiers, scale)| input.count_and_consume_key(modifiers, key) as f32 * scale)
+            .sum()
+    })
 }
