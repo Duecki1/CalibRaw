@@ -96,7 +96,8 @@ implementation was reviewed at ART revision
 ### GIMP 3.0.4
 
 The clone/heal behavior and checkerboard Gauss-Seidel/SOR perceptual Laplace
-solver in `crates/calibraw-ai/src/remove.rs` are adapted from
+solver in `crates/calibraw-ai/src/models/remove/retouch.rs` and
+`crates/calibraw-ai/src/models/remove/retouch/heal_solver.rs` are adapted from
 `app/paint/gimpheal.c` in GIMP 3.0.4.
 
 Copyright GIMP contributors. GIMP 3.0.4 and this adaptation are

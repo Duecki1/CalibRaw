@@ -2,7 +2,10 @@
 
 use super::*;
 
+mod heal_solver;
 mod source_search;
+
+use heal_solver::gimp_heal_laplace_loop;
 
 pub(super) fn run_retouch(request: RetouchRequest) -> Result<RetouchOutcome> {
     ensure_not_cancelled(&request.cancellation)?;
@@ -561,67 +564,4 @@ fn sample_scene_bilinear(
         let bottom = sample(x0, y1, channel) * (1.0 - tx) + sample(x1, y1, channel) * tx;
         top * (1.0 - ty) + bottom * ty
     }))
-}
-
-/// Port of GIMP 3.0.4's `app/paint/gimpheal.c` solver.
-pub(super) fn gimp_heal_laplace_loop(
-    pixels: &mut [f32],
-    width: usize,
-    height: usize,
-    mask: &[bool],
-    cancellation: &AtomicBool,
-) -> Result<()> {
-    const EPSILON: f32 = 0.1 / 255.0;
-    const MAX_ITERATIONS: usize = 500;
-    let nmask = mask.iter().filter(|value| **value).count();
-    if nmask == 0 {
-        return Ok(());
-    }
-    let relaxation = 2.0 - 1.0 / (0.1575 * (nmask as f32).sqrt() + 0.8);
-    let w = relaxation * 0.25;
-    for iteration in 0..MAX_ITERATIONS {
-        if iteration % 8 == 0 {
-            ensure_not_cancelled(cancellation)?;
-        }
-        let mut error = 0.0f32;
-        for parity in 0..2 {
-            for y in 0..height {
-                let first_x = (y & 1) ^ parity;
-                for x in (first_x..width).step_by(2) {
-                    let index = y * width + x;
-                    if !mask[index] {
-                        continue;
-                    }
-                    let degree = 4
-                        - usize::from(x == 0)
-                        - usize::from(x + 1 == width)
-                        - usize::from(y == 0)
-                        - usize::from(y + 1 == height);
-                    for channel in 0..3 {
-                        let mut neighbors = 0.0;
-                        if x > 0 {
-                            neighbors += pixels[(index - 1) * 3 + channel];
-                        }
-                        if x + 1 < width {
-                            neighbors += pixels[(index + 1) * 3 + channel];
-                        }
-                        if y > 0 {
-                            neighbors += pixels[(index - width) * 3 + channel];
-                        }
-                        if y + 1 < height {
-                            neighbors += pixels[(index + width) * 3 + channel];
-                        }
-                        let location = index * 3 + channel;
-                        let residual = degree as f32 * w * pixels[location] - w * neighbors;
-                        pixels[location] -= residual;
-                        error += residual * residual;
-                    }
-                }
-            }
-        }
-        if error < EPSILON * EPSILON * w * w {
-            break;
-        }
-    }
-    Ok(())
 }

@@ -40,6 +40,9 @@ pub(crate) struct PreferencesState {
     pub(crate) mask_list_collapsed: bool,
     pub(crate) mask_overlay_tint: crate::performance_settings::MaskOverlayTint,
     pub(crate) close_other_cards: bool,
+    /// Library and filmstrip thumbnails show their details card or name
+    /// strip without the pointer over them.
+    pub(crate) always_show_thumbnail_details: bool,
     pub(crate) develop_card_order: DevelopCardOrder,
     pub(crate) shortcuts: Shortcuts,
     pub(crate) automatic_lens_correction: AutomaticLensCorrection,

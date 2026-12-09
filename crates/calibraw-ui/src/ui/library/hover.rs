@@ -1,5 +1,6 @@
 //! The details and review buttons shown over a library thumbnail under the
-//! pointer.
+//! pointer, or over every thumbnail when the Always show thumbnail details
+//! setting is on.
 //!
 //! They sit on a card along the photo's bottom edge, where the review badges
 //! rest, so the rest of the photo stays visible. Its review buttons are as
@@ -51,22 +52,24 @@ const MIN_NAME_STEM: usize = 4;
 /// Longest suffix, dot included, a shortened name keeps whole as its extension.
 const MAX_EXTENSION_LEN: usize = 6;
 
-/// The hover card of the thumbnail at `rect`. The review badges fade into
-/// the card, and the card stays while the pointer moves from the photo onto
-/// a button. `corner_badges_bottom` is where the tile's top-right badges
-/// end, which a corner flag card stays below.
+/// The hover card of the thumbnail at `rect`, shown while the pointer is
+/// over the photo or, with `always`, at all times. The review badges fade
+/// into the card, and the card stays while the pointer moves from the photo
+/// onto a button. `corner_badges_bottom` is where the tile's top-right
+/// badges end, which a corner flag card stays below.
 pub(super) fn thumbnail_hover_overlay(
     ui: &mut Ui,
     rect: Rect,
     entry: &LibraryEntry,
     stacked_formats: &[RenderedImageFormat],
     corner_badges_bottom: f32,
+    always: bool,
 ) -> Option<LibraryAction> {
     let asset = &entry.asset;
     let hovered = ui.rect_contains_pointer(rect);
     let progress = ui.ctx().animate_bool_with_time_and_easing(
         ui.make_persistent_id(("thumbnail-hover", &asset.id)),
-        hovered,
+        hovered || always,
         ANIMATION_SECONDS,
         egui::emath::easing::cubic_out,
     );

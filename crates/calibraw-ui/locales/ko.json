@@ -1569,6 +1569,8 @@
   "Shift+Key": "Shift+키",
   "Short Edge": "짧은 변",
   "Show Develop navigation labels": "현상 탐색 레이블 표시",
+  "Always show thumbnail details": "썸네일 세부 정보 항상 표시",
+  "Shows each photo's name, capture settings and rating buttons on library thumbnails, and its name on filmstrip thumbnails, without pointing at them.": "포인터를 올리지 않아도 라이브러리 썸네일에 각 사진의 이름, 촬영 설정, 별점 버튼을 표시하고 필름 스트립 썸네일에 이름을 표시합니다.",
   "Show edited preview": "편집된 미리 보기 표시",
   "Show editing sidebar": "편집 사이드바 표시",
   "Show feature tips": "기능 팁 표시",

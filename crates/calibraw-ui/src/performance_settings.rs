@@ -89,6 +89,10 @@ pub(crate) struct PerformanceSettings {
     pub library_thumbnail_size: crate::ui::library::LibraryThumbnailSize,
     /// Show the library as equal square tiles.
     pub library_square_thumbnails: bool,
+    /// Show the details library and filmstrip thumbnails otherwise show only
+    /// under the pointer. Missing in files written before it existed, which
+    /// therefore keep them on hover as they did.
+    pub always_show_thumbnail_details: bool,
     /// Show the photos of the selected folder's subfolders with its own.
     pub library_include_subfolders: bool,
     pub library_sort_order: crate::ui::library::LibrarySortOrder,
@@ -565,6 +569,7 @@ impl PerformanceSettings {
             thumbnail_workers_automatic: true,
             library_thumbnail_size: crate::ui::library::LibraryThumbnailSize::default(),
             library_square_thumbnails: false,
+            always_show_thumbnail_details: false,
             library_include_subfolders: false,
             library_sort_order: crate::ui::library::LibrarySortOrder::default(),
             library_stack_raw_companions: true,

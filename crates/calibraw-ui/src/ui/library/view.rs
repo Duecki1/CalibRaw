@@ -1067,14 +1067,18 @@ fn show_thumbnail_grid(
                 let tile = thumbnail_tile(ui, entry, item_rect, selecting.then_some(selected));
                 let response = tile.response;
                 // Browsing with a pointer, hovering shows the details and
-                // rating controls; otherwise the review badge stays.
-                if pointer_hovers && !selecting {
+                // rating controls; the setting shows them on every tile, by
+                // touch too. Selecting, the review badge stays, so a tap
+                // anywhere on the tile selects.
+                let always_details = app.preferences.always_show_thumbnail_details;
+                if (pointer_hovers || always_details) && !selecting {
                     if let Some(action) = thumbnail_hover_overlay(
                         ui,
                         item_rect,
                         entry,
                         app.library.stacked_formats(&asset_id),
                         tile.corner_badges_bottom,
+                        always_details,
                     ) {
                         *library_action = Some(action);
                         continue;

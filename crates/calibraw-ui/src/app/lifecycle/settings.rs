@@ -651,6 +651,7 @@ impl CalibRawApp {
             thumbnail_workers_automatic: self.library.automatic_thumbnail_workers(),
             library_thumbnail_size: self.library.view().thumbnail_size,
             library_square_thumbnails: self.library.view().square_thumbnails,
+            always_show_thumbnail_details: self.preferences.always_show_thumbnail_details,
             library_include_subfolders: self.library.view().include_subfolders,
             library_sort_order: self.library.sort_order(),
             library_stack_raw_companions: self.library.stacks_raw_companions(),

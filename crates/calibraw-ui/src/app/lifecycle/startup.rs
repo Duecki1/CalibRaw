@@ -384,6 +384,7 @@ impl CalibRawApp {
                 mask_list_collapsed: performance.mask_list_collapsed,
                 mask_overlay_tint: performance.mask_overlay_tint,
                 close_other_cards: performance.close_other_cards,
+                always_show_thumbnail_details: performance.always_show_thumbnail_details,
                 develop_card_order: performance.develop_card_order.clone(),
                 shortcuts: performance.keyboard_shortcuts.clone(),
                 automatic_lens_correction: AutomaticLensCorrection {

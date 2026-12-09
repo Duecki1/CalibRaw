@@ -1469,6 +1469,8 @@
   "Shift+Key": "Shift + клавиша",
   "Short Edge": "Короткая сторона",
   "Show Develop navigation labels": "Показывать подписи навигации в разделе «Проявка»",
+  "Always show thumbnail details": "Всегда показывать сведения на миниатюрах",
+  "Shows each photo's name, capture settings and rating buttons on library thumbnails, and its name on filmstrip thumbnails, without pointing at them.": "Показывает имя, параметры съёмки и кнопки рейтинга каждой фотографии на миниатюрах библиотеки, а имя — на миниатюрах киноплёнки, без наведения указателя.",
   "Show folders": "Показать папки",
   "Show edited preview": "Показывать предварительный просмотр с коррекциями",
   "Show editing sidebar": "Показывать боковую панель редактирования",

@@ -343,7 +343,9 @@ fn show_filmstrip_contents(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::F
                         egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(width, card_height));
                     let active = active_id.as_ref() == Some(&item.asset.id);
                     let reference = reference.as_ref() == Some(&item.asset.id);
-                    let response = filmstrip_thumbnail(ui, &item, rect, active, reference);
+                    let always_name = app.preferences.always_show_thumbnail_details;
+                    let response =
+                        filmstrip_thumbnail(ui, &item, rect, active, reference, always_name);
 
                     if response.clicked() && !response.secondary_clicked() && !active {
                         open_asset = Some(item.asset.clone());
@@ -397,6 +399,7 @@ fn filmstrip_thumbnail(
     rect: egui::Rect,
     active: bool,
     reference: bool,
+    always_name: bool,
 ) -> egui::Response {
     let response = ui.interact(
         rect,
@@ -432,7 +435,7 @@ fn filmstrip_thumbnail(
         painter.rect_filled(photo_rect, card_radius, Color32::from_black_alpha(80));
     }
 
-    filmstrip_name_hover_overlay(ui, &response, rect, &item.asset.display_name);
+    filmstrip_name_hover_overlay(ui, &response, rect, &item.asset.display_name, always_name);
     let response = response.on_hover_text(&item.asset.display_name);
     crate::ui::library::paint_edit_badge(
         ui,
@@ -483,12 +486,19 @@ fn paint_reference_badge(ui: &Ui, rect: egui::Rect) {
     );
 }
 
-/// While the pointer is on a thumbnail, its name runs along a dark strip at
-/// the thumbnail's lower edge, ellipsized to fit; the tooltip has it whole.
-fn filmstrip_name_hover_overlay(ui: &Ui, response: &egui::Response, rect: egui::Rect, name: &str) {
+/// While the pointer is on a thumbnail, or at all times with `always`, its
+/// name runs along a dark strip at the thumbnail's lower edge, ellipsized to
+/// fit; the tooltip has it whole.
+fn filmstrip_name_hover_overlay(
+    ui: &Ui,
+    response: &egui::Response,
+    rect: egui::Rect,
+    name: &str,
+    always: bool,
+) {
     let hover_progress = ui.ctx().animate_bool_with_time_and_easing(
         response.id.with("overlay"),
-        response.hovered(),
+        response.hovered() || always,
         FILMSTRIP_HOVER_ANIMATION_SECONDS,
         egui::emath::easing::cubic_out,
     );

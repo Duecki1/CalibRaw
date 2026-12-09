@@ -232,6 +232,12 @@ const APPEARANCE: &[Setting] = &[
 ];
 
 const LIBRARY: &[Setting] = &[
+    Setting::switch("thumbnail-details", "Always show thumbnail details",
+        "Shows each photo's name, capture settings and rating buttons on library thumbnails, and its name on filmstrip thumbnails, without pointing at them.",
+        |app| app.preferences.always_show_thumbnail_details, |app, value| {
+            app.preferences.always_show_thumbnail_details = value;
+            app.persist_performance_settings();
+        }),
     Setting::view("xmp", "Ratings in XMP files", "", Settings::show_xmp_reviews)
         .when(|app| app.caps().xmp_reviews),
     Setting::view("raw-cache", "Decoded RAW cache (files)", "", Settings::show_decoded_raw_cache)

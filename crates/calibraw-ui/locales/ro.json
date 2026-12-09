@@ -1569,6 +1569,8 @@
   "Shift+Key": "Shift+tastă",
   "Short Edge": "Latura scurtă",
   "Show Develop navigation labels": "Afișează etichetele de navigare din Editare",
+  "Always show thumbnail details": "Afișează mereu detaliile miniaturilor",
+  "Shows each photo's name, capture settings and rating buttons on library thumbnails, and its name on filmstrip thumbnails, without pointing at them.": "Afișează numele, setările de fotografiere și butoanele de evaluare ale fiecărei fotografii pe miniaturile din bibliotecă, iar numele pe miniaturile din banda de film, fără să indici cu cursorul spre ele.",
   "Show edited preview": "Afișează previzualizarea editată",
   "Show editing sidebar": "Afișează bara laterală de editare",
   "Show feature tips": "Afișează sfaturi despre funcții",

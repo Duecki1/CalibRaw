@@ -1495,6 +1495,8 @@
   "Shift+Key": "Shift+キー",
   "Short Edge": "短辺",
   "Show Develop navigation labels": "現像ナビゲーションのラベルを表示",
+  "Always show thumbnail details": "サムネイルの詳細を常に表示",
+  "Shows each photo's name, capture settings and rating buttons on library thumbnails, and its name on filmstrip thumbnails, without pointing at them.": "ポインターを合わせなくても、ライブラリのサムネイルに各写真の名前、撮影設定、評価ボタンを、フィルムストリップのサムネイルに名前を表示します。",
   "Show edited preview": "編集済みプレビューを表示",
   "Show editing sidebar": "編集サイドバーを表示",
   "Show feature tips": "機能のヒントを表示",

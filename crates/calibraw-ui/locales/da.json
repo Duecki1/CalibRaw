@@ -1569,6 +1569,8 @@
   "Shift+Key": "Skift+tast",
   "Short Edge": "Kort kant",
   "Show Develop navigation labels": "Vis navigationsetiketter under Fremkald",
+  "Always show thumbnail details": "Vis altid miniaturedetaljer",
+  "Shows each photo's name, capture settings and rating buttons on library thumbnails, and its name on filmstrip thumbnails, without pointing at them.": "Viser hvert billedes navn, optageindstillinger og bedømmelsesknapper på biblioteksminiaturer og navnet på filmstrimlens miniaturer, uden at du skal pege på dem.",
   "Show edited preview": "Vis forhåndsvisning med redigeringer",
   "Show editing sidebar": "Vis redigeringssidepanel",
   "Show feature tips": "Vis funktionstips",

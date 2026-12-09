@@ -459,7 +459,11 @@ impl CalibRawApp {
                 self.preview.lens_corrected_cache = None;
                 self.keep_installed_source(self.preview.quality);
                 // The open worker rendered the edit with its switches applied.
+                // The look is taken again now that the photo's own switches are
+                // in place: installing the LUT above read the Camera match and
+                // LUT switches of the photo open before.
                 self.develop.target_exposure = self.preview_exposure();
+                self.develop.target_look = self.preview_look();
                 self.preview.pending_stage = None;
                 match loaded.sidecar_warning {
                     Some(warning) if warning != sidecar_migrated_notice() => {
