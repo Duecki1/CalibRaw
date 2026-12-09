@@ -309,17 +309,31 @@ fn drag_value_id(slider: egui::Id) -> egui::Id {
 
 impl Sidebar {
     /// The controls the rail shows for `component`: its tool's, when the
-    /// free photo area has room for them, else none.
+    /// free photo area has room for them, else none. The choice is kept
+    /// between frames ([`RailPlacement`]).
     pub(super) fn quick_controls_on_photo(
         ctx: &egui::Context,
         component: &MaskComponent,
         tool: &MaskPropertiesControls,
     ) -> &'static [QuickControl] {
         let controls = QuickControl::of(component, tool);
-        let fits = Self::photo_overlay_region(ctx)
+        let region = Self::photo_overlay_region(ctx);
+        let fits = region
             .and_then(|region| rail_rect(region, controls, RailLayout::of(ctx)))
             .is_some();
-        if fits {
+        let id = egui::Id::new("mask-quick-controls-placement");
+        let last = ctx
+            .data(|data| data.get_temp::<RailPlacement>(id))
+            .filter(|last| last.controls == controls);
+        let now = ctx.input(|input| input.time);
+        let placement = RailPlacement::next(last, controls, region, fits, now);
+        if let Some(wait) = placement.wait(now) {
+            // Nothing else may draw a frame once the sheet rests.
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.0)));
+        }
+        let shown = placement.shown;
+        ctx.data_mut(|data| data.insert_temp(id, placement));
+        if shown {
             controls
         } else {
             &[]
@@ -469,6 +483,111 @@ fn paint_rail_label(ui: &Ui, slot: egui::Rect, button: RailButton, enabled: bool
 
 /// The rail for `controls` at the right edge of `region`, centred in its
 /// height, or `None` when it and an open slider do not fit.
+/// How long the free photo area must stay as it is before the rail is
+/// chosen again, in seconds of input time: longer than the sheet takes to
+/// settle at a new height.
+const SETTLE_SECONDS: f64 = crate::ui::develop_viewport::SETTLE_ANIMATION as f64 + 0.1;
+
+/// Whether the rail shows, kept between frames.
+///
+/// The choice moves what it is made from: the sheet leaves out the controls
+/// the rail shows, which changes the sheet's automatic height a frame later,
+/// and the sheet animates there, moving the free photo area the choice reads.
+/// Made afresh each frame, the choice and the sheet chase each other, and the
+/// rail and the sheet's rows trade places. So a choice holds until the free
+/// area has stayed as it is for [`SETTLE_SECONDS`]: time, not frames, as a
+/// frame egui runs again does not move the animation. A rail a settled area
+/// has no room for is not offered again until the area grows beyond the one
+/// the sheet settles at without it, as showing the rail can make the sheet
+/// taller.
+#[derive(Clone, Copy)]
+struct RailPlacement {
+    /// The tool's controls the choice is for; other controls choose afresh.
+    controls: &'static [QuickControl],
+    /// The free photo area as last seen.
+    region: Option<egui::Rect>,
+    /// The input time the free area last moved or the choice last changed.
+    since: f64,
+    shown: bool,
+    retreat: RailRetreat,
+}
+
+/// Where a rail with no room stands, which keeps it from returning at once.
+#[derive(Clone, Copy, PartialEq)]
+enum RailRetreat {
+    /// The rail has not lost its room since it was last chosen.
+    None,
+    /// The rail lost its room; the area the sheet settles at without it is
+    /// still to come.
+    Pending,
+    /// The rail lost its room, and without it the free area settled this
+    /// tall.
+    At(f32),
+}
+
+impl RailPlacement {
+    /// The choice at input time `now`: the `controls` `fits` the free photo
+    /// area `region` or not, after `last`, the choice so far for them.
+    fn next(
+        last: Option<Self>,
+        controls: &'static [QuickControl],
+        region: Option<egui::Rect>,
+        fits: bool,
+        now: f64,
+    ) -> Self {
+        let Some(last) = last else {
+            return Self {
+                controls,
+                region,
+                since: now,
+                shown: fits,
+                retreat: RailRetreat::None,
+            };
+        };
+        if region != last.region {
+            // The area is moving, such as while the sheet animates.
+            return Self {
+                region,
+                since: now,
+                ..last
+            };
+        }
+        if !last.settled(now) {
+            return last;
+        }
+        let height = region.map_or(0.0, |region| region.height());
+        let (shown, retreat) = match (last.shown, last.retreat) {
+            (true, _) if fits => (true, RailRetreat::None),
+            (true, _) => (false, RailRetreat::Pending),
+            (false, RailRetreat::None) => (fits, RailRetreat::None),
+            (false, RailRetreat::Pending) => (false, RailRetreat::At(height)),
+            // Only an area that grew for another reason brings the rail back.
+            (false, RailRetreat::At(settled)) if fits && height > settled + 0.5 => {
+                (true, RailRetreat::None)
+            }
+            (false, retreat) => (false, retreat),
+        };
+        // A change moves the sheet, whose new area the next choice waits for.
+        let changed = shown != last.shown || retreat != last.retreat;
+        Self {
+            since: if changed { now } else { last.since },
+            shown,
+            retreat,
+            ..last
+        }
+    }
+
+    fn settled(&self, now: f64) -> bool {
+        now - self.since >= SETTLE_SECONDS
+    }
+
+    /// How long, in seconds, until the choice can be made again; `None` once
+    /// it can.
+    fn wait(&self, now: f64) -> Option<f64> {
+        (!self.settled(now)).then_some(SETTLE_SECONDS - (now - self.since))
+    }
+}
+
 fn rail_rect(
     region: egui::Rect,
     controls: &[QuickControl],
