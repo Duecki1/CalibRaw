@@ -1005,7 +1005,7 @@ impl Sidebar {
                 moduwu_design::section_separator(ui);
                 added = mask_effects::add_effect_controls(
                     ui,
-                    &mask_effects::FINISH_EFFECTS,
+                    &mask_effects::QUICK_EFFECTS,
                     global_effects,
                     photo_tiles,
                 );

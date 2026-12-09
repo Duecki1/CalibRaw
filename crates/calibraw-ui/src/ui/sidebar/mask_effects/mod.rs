@@ -334,66 +334,76 @@ where
     }
 }
 
-/// Effects that once were Effects-card sliders. The cards offer them as
-/// quick-add buttons ([`add_effect_controls`]).
-pub(super) const FINISH_EFFECTS: [MaskEffect; 3] = [
+/// The effects the photo's Effects card offers as quick-add buttons
+/// ([`add_effect_controls`]): those most edits reach for, two to a row.
+pub(super) const QUICK_EFFECTS: [MaskEffect; 4] = [
+    MaskEffect::Vignette,
     MaskEffect::StyledGlow,
     MaskEffect::Grain,
-    MaskEffect::Vignette,
+    MaskEffect::Defocus,
 ];
 
-/// One button per effect in `effects`, in a grid of up to two columns, that
-/// adds the effect to `components`. Returns the effect whose button was
-/// clicked. An effect already in `components`, or any effect once
+/// Columns of [`add_effect_buttons`].
+const QUICK_COLUMNS: usize = 2;
+
+/// One button per effect in `effects`, in rows of up to
+/// [`QUICK_COLUMNS`] equal buttons with [`moduwu_design::SPACE_SM`] between
+/// them, that adds the effect to `components`. Returns the effect whose
+/// button was clicked. An effect already in `components`, or any effect once
 /// `components` is full, has its button disabled.
 fn add_effect_buttons(
     ui: &mut Ui,
     effects: &[MaskEffect],
     components: &[EffectComponent],
 ) -> Option<MaskEffect> {
-    const COLUMNS: usize = 2;
+    let gap = moduwu_design::SPACE_SM;
     let full = effect_places(components) >= MAX_EFFECT_COMPONENTS;
+    let columns = effects.len().clamp(1, QUICK_COLUMNS);
+    let width = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).max(1.0);
     let mut added = None;
-    ui.columns(effects.len().clamp(1, COLUMNS), |columns| {
-        let column_count = columns.len();
-        for (index, &effect) in effects.iter().enumerate() {
-            let ui = &mut columns[index % column_count];
-            let present = components
-                .iter()
-                .any(|component| component.effect == effect);
-            let response = ui
-                .add_enabled_ui(!present && !full, |ui| {
-                    moduwu_design::labelled_icon_button(
-                        ui,
-                        moduwu_design::ButtonKind::Secondary,
-                        Some(moduwu_design::Icon::Plus),
-                        tr(effect.label()),
-                        Some(ui.available_width()),
-                    )
-                })
-                .inner
-                .on_hover_text(if effect.is_experimental() {
-                    tr_fmt(
-                        "Add {effect} (experimental)",
-                        &[("effect", &tr(effect.label()))],
-                    )
-                } else {
-                    tr_fmt("Add {effect}", &[("effect", &tr(effect.label()))])
-                })
-                .on_disabled_hover_text(if present {
-                    tr_fmt(
-                        "{effect} is already added",
-                        &[("effect", &tr(effect.label()))],
-                    )
-                } else {
-                    tr_fmt(
-                        "At most {max} effects can be added",
-                        &[("max", &MAX_EFFECT_COMPONENTS)],
-                    )
-                });
-            if response.clicked() {
-                added = Some(effect);
-            }
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+        for row in effects.chunks(columns) {
+            ui.horizontal(|ui| {
+                for &effect in row {
+                    let present = components
+                        .iter()
+                        .any(|component| component.effect == effect);
+                    let response = ui
+                        .add_enabled_ui(!present && !full, |ui| {
+                            moduwu_design::labelled_icon_button(
+                                ui,
+                                moduwu_design::ButtonKind::Secondary,
+                                Some(moduwu_design::Icon::Plus),
+                                tr(effect.label()),
+                                Some(width),
+                            )
+                        })
+                        .inner
+                        .on_hover_text(if effect.is_experimental() {
+                            tr_fmt(
+                                "Add {effect} (experimental)",
+                                &[("effect", &tr(effect.label()))],
+                            )
+                        } else {
+                            tr_fmt("Add {effect}", &[("effect", &tr(effect.label()))])
+                        })
+                        .on_disabled_hover_text(if present {
+                            tr_fmt(
+                                "{effect} is already added",
+                                &[("effect", &tr(effect.label()))],
+                            )
+                        } else {
+                            tr_fmt(
+                                "At most {max} effects can be added",
+                                &[("max", &MAX_EFFECT_COMPONENTS)],
+                            )
+                        });
+                    if response.clicked() {
+                        added = Some(effect);
+                    }
+                }
+            });
         }
     });
     added

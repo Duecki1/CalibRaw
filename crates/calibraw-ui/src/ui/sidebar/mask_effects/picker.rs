@@ -92,7 +92,8 @@ pub(in crate::ui::sidebar) fn add_effect_controls(
     photo_tiles: PhotoTiles,
 ) -> Option<EffectPick> {
     let featured_added = add_effect_buttons(ui, featured, components).map(EffectPick::Effect);
-    ui.add_space(moduwu_design::SPACE_XS);
+    // The same gap as between the quick-add buttons.
+    ui.add_space((moduwu_design::SPACE_SM - ui.spacing().item_spacing.y).max(0.0));
     let picked = add_effect_button(ui, components, photo_tiles);
     featured_added.or(picked)
 }
