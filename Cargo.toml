@@ -59,7 +59,7 @@ repository = "https://github.com/Duecki1/CalibRaw"
 readme = "README.md"
 
 [workspace.dependencies]
-moduwu-design = { version = "9.0.0", git = "https://github.com/Duecki1/Moduwu", rev = "be0078d3b3fb7fd0cce1b5d8b661a1e3d5b69c9e" }
+moduwu-design = { version = "9.0.0", git = "https://github.com/Duecki1/Moduwu", rev = "738b0f84204c4e8ef54b221e88f42a5e65ada0ee" }
 calibraw-core = { version = "1.6.0", path = "crates/calibraw-core" }
 calibraw-gpu = { version = "1.6.0", path = "crates/calibraw-gpu" }
 calibraw-ai = { version = "1.6.0", path = "crates/calibraw-ai" }
@@ -148,3 +148,6 @@ panic = "unwind"
 
 [profile.dev]
 opt-level = 1
+
+[patch."https://github.com/Duecki1/Moduwu"]
+moduwu-design = { path = "../moduwu-design" }

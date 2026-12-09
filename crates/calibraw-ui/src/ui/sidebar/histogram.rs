@@ -415,11 +415,6 @@ fn paint_clipping_corner(
             ui.visuals().weak_text_color(),
         )
     };
-    painter.text(
-        corner.center(),
-        egui::Align2::CENTER_CENTER,
-        egui_phosphor::bold::TRIANGLE,
-        font,
-        color,
-    );
+    // Centred in the hover fill, so the triangle sits exactly in it.
+    moduwu_design::paint_glyph_in(painter, corner, egui_phosphor::bold::TRIANGLE, font, color);
 }

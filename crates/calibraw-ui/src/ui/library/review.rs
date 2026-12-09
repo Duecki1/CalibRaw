@@ -541,7 +541,7 @@ fn paint_review_glyph(
     } else {
         egui::FontId::proportional(size)
     };
-    painter.text(center, egui::Align2::CENTER_CENTER, glyph, font, color);
+    moduwu_design::paint_centered_glyph(painter, center, glyph, font, color);
 }
 
 pub(super) const COMPACT_REVIEW_EDITOR_WIDTH: f32 = 92.0;

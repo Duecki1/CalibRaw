@@ -151,9 +151,9 @@ pub(crate) fn paint_edit_badge(ui: &Ui, rect: egui::Rect, badge: EditBadge) -> O
             egui::vec2(height, height),
         );
         painter.rect_filled(pill, CORNER_BADGE_RADIUS * scale, CORNER_BADGE_FILL);
-        painter.text(
-            pill.center(),
-            Align2::CENTER_CENTER,
+        moduwu_design::paint_glyph_in(
+            &painter,
+            pill,
             egui_phosphor::bold::ARROWS_CLOCKWISE,
             FontId::proportional(ICON_SIZE * scale),
             Color32::WHITE,
