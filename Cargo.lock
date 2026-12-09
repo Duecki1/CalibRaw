@@ -2513,6 +2513,7 @@ dependencies = [
 [[package]]
 name = "moduwu-design"
 version = "9.1.0"
+source = "git+https://github.com/Duecki1/Moduwu?rev=1e47368fe9852c155df71646a65868b7517b1ad5#1e47368fe9852c155df71646a65868b7517b1ad5"
 dependencies = [
  "egui",
  "egui-phosphor",

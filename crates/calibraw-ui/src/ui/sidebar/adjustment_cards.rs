@@ -189,11 +189,15 @@ pub(super) fn foldable_section(
     body: impl FnOnce(&mut Ui),
 ) -> bool {
     let ctx = ui.ctx().clone();
-    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
-        &ctx,
-        ui.make_persistent_id("expanded"),
-        default_open,
-    );
+    let id = ui.make_persistent_id("expanded");
+    let default_open = match single_open {
+        Some(_) if egui::collapsing_header::CollapsingState::load(&ctx, id).is_none() => {
+            single_open_cards::starts_open(&ctx, default_open)
+        }
+        _ => default_open,
+    };
+    let mut state =
+        egui::collapsing_header::CollapsingState::load_with_default_open(&ctx, id, default_open);
     let was_open = state.is_open();
     if reveal {
         state.set_open(true);

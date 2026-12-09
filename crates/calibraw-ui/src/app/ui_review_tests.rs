@@ -839,6 +839,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 };
                 app.develop_ui.mask_effect_component =
                     (case.setup == Setup::LightRays).then_some(MaskEffect::LightShafts);
+                // With Close other cards off every effect card starts open, so
+                // the docked panel scrolled to its end shows Light Rays.
+                app.preferences.close_other_cards = case.setup != Setup::LightRays;
                 app.develop_ui.adjustment_section = match case.setup {
                     Setup::Adjustment(section) => section,
                     _ => AdjustmentSection::Light,

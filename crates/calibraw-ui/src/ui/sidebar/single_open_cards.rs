@@ -5,6 +5,10 @@
 //! been drawn. The opening is kept for one more pass, in which they close too.
 //! Only cards drawn in those two passes react, so the cards of another sidebar
 //! tab keep their state.
+//!
+//! A card drawn for the first time, which has no fold state yet, starts closed
+//! instead of open by default when a card above it is already open in the pass,
+//! so a photo opened after start shows one open card, not every effect's too.
 
 use super::egui;
 
@@ -29,6 +33,8 @@ struct Opening {
 struct State {
     enabled: bool,
     opening: Option<Opening>,
+    /// The last pass in which a card was drawn open.
+    open_pass: Option<u64>,
 }
 
 fn state_id() -> egui::Id {
@@ -72,19 +78,32 @@ pub(super) fn stays_open(
         return open;
     }
     let pass = ctx.cumulative_pass_nr();
-    if revealed || (open && !was_open) {
+    let open = if revealed || (open && !was_open) {
         state.opening = Some(Opening {
             card,
             pass,
             rect: None,
         });
-        write(ctx, state);
-        return true;
+        true
+    } else {
+        let another_opened = state
+            .opening
+            .is_some_and(|opening| opening.card != card && pass <= opening.pass + 1);
+        open && !another_opened
+    };
+    if open {
+        state.open_pass = Some(pass);
     }
-    let another_opened = state
-        .opening
-        .is_some_and(|opening| opening.card != card && pass <= opening.pass + 1);
-    open && !another_opened
+    write(ctx, state);
+    open
+}
+
+/// Whether a card drawn for the first time starts open, given that it would
+/// by default (`default_open`): not when the preference is on and a card
+/// above it is already open in this pass.
+pub(super) fn starts_open(ctx: &egui::Context, default_open: bool) -> bool {
+    let state = read(ctx);
+    default_open && !(state.enabled && state.open_pass == Some(ctx.cumulative_pass_nr()))
 }
 
 /// Whether a card is settling after opening. The sidebar's scroll area must not
