@@ -1068,11 +1068,15 @@ pub(super) fn eye_button(
     if ui.is_rect_visible(rect) {
         let visuals = ui.visuals();
         let painter = ui.painter();
-        if response.hovered() || response.has_focus() {
-            let hover = Rect::from_center_size(
+        // Whole pixels, the same in every row, so every eye is drawn alike.
+        let hover = moduwu_design::pixel_box(
+            Rect::from_center_size(
                 rect.center(),
                 egui::vec2(size.x, size.y.min(edge.max(size.x))),
-            );
+            ),
+            ui.pixels_per_point(),
+        );
+        if response.hovered() || response.has_focus() {
             painter.rect_filled(
                 hover,
                 hover.height() * 0.5,
@@ -1084,13 +1088,13 @@ pub(super) fn eye_button(
         } else {
             visuals.weak_text_color()
         };
-        let icon = Rect::from_center_size(rect.center(), egui::Vec2::splat(edge * 0.58));
         let glyph = if enabled {
             moduwu_design::Icon::Eye
         } else {
             moduwu_design::Icon::EyeSlash
         };
-        moduwu_design::paint_icon(painter, icon, glyph, color);
+        // Exactly in the middle of the hover fill.
+        moduwu_design::Glyph::from(glyph).paint_in(painter, hover, edge * 0.58, color);
     }
     response.on_hover_text(label)
 }

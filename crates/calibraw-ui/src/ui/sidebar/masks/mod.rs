@@ -42,7 +42,7 @@ fn combine_glyph(combine: MaskCombineMode) -> &'static str {
 fn paint_combine_glyph(
     painter: &egui::Painter,
     visuals: &egui::Visuals,
-    center: egui::Pos2,
+    place: moduwu_design::GlyphPlace,
     size: f32,
     combine: MaskCombineMode,
     enabled: bool,
@@ -53,7 +53,12 @@ fn paint_combine_glyph(
     } else {
         color.gamma_multiply(0.4)
     };
-    moduwu_design::Glyph::from(combine_glyph(combine)).paint(painter, center, size, color);
+    place.paint(
+        painter,
+        combine_glyph(combine),
+        egui::FontId::proportional(size),
+        color,
+    );
 }
 
 /// Paint a badge at the bottom-right corner of the dragged card's
@@ -72,12 +77,16 @@ fn paint_card_badge(
         CardBadge::Base => tr("BASE").to_owned(),
         CardBadge::Combine(combine) => {
             let size = egui::vec2(badge_height + 6.0, badge_height);
-            let rect = egui::Rect::from_min_size(image_rect.right_bottom() - size, size);
+            // On whole pixels, so the glyph sits exactly in the middle of it.
+            let rect = moduwu_design::pixel_box(
+                egui::Rect::from_min_size(image_rect.right_bottom() - size, size),
+                painter.pixels_per_point(),
+            );
             let fill = crate::ui::theme::mask_combine_color(combine, visuals.dark_mode);
             painter.rect_filled(rect, 4.0, fill);
-            moduwu_design::Glyph::from(combine_glyph(combine)).paint(
+            moduwu_design::Glyph::from(combine_glyph(combine)).paint_in(
                 painter,
-                rect.center(),
+                rect,
                 badge_height - 4.0,
                 egui::Color32::WHITE,
             );

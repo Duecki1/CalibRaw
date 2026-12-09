@@ -472,15 +472,19 @@ fn filmstrip_thumbnail(
 /// Marks the photo Compare compares with: its icon on a dark square in the
 /// thumbnail's upper left corner, clear of the review and edit badges.
 fn paint_reference_badge(ui: &Ui, rect: egui::Rect) {
-    let badge = egui::Rect::from_min_size(
-        rect.min + egui::Vec2::splat(FILMSTRIP_REFERENCE_BADGE_INSET),
-        egui::Vec2::splat(FILMSTRIP_REFERENCE_BADGE_EDGE),
+    // On whole pixels, so the icon sits exactly in the middle of it.
+    let badge = moduwu_design::pixel_box(
+        egui::Rect::from_min_size(
+            rect.min + egui::Vec2::splat(FILMSTRIP_REFERENCE_BADGE_INSET),
+            egui::Vec2::splat(FILMSTRIP_REFERENCE_BADGE_EDGE),
+        ),
+        ui.pixels_per_point(),
     );
     let painter = ui.painter_at(rect);
     painter.rect_filled(badge, 4.0, Color32::from_black_alpha(170));
-    moduwu_design::Glyph::from(crate::ui::compare::REFERENCE_ICON).paint(
+    moduwu_design::Glyph::from(crate::ui::compare::REFERENCE_ICON).paint_in(
         &painter,
-        badge.center(),
+        badge,
         12.0,
         Color32::WHITE,
     );

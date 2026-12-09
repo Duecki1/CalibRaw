@@ -497,6 +497,9 @@ impl AspectChoice {
         } else {
             (widget.widgets.inactive.weak_bg_fill, egui::Stroke::NONE)
         };
+        // On whole pixels and the same size in every tile, so their icons
+        // are centred alike.
+        let rect = moduwu_design::pixel_box(rect, ui.pixels_per_point());
         let painter = ui.painter_at(rect);
         let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
         painter.rect(rect, radius, fill, stroke, egui::StrokeKind::Inside);
@@ -522,9 +525,16 @@ impl AspectChoice {
             Self::Custom => moduwu_design::Icon::Pencil,
             Self::FourThree | Self::ThreeTwo | Self::SixteenNine => moduwu_design::Icon::Rectangle,
         };
-        moduwu_design::Glyph::from(glyph).paint(
+        // Exactly in the middle of the tile's width.
+        moduwu_design::Glyph::from(glyph).paint_in(
             &painter,
-            egui::pos2(rect.center().x, rect.top() + height * 0.36),
+            moduwu_design::pixel_box(
+                egui::Rect::from_center_size(
+                    egui::pos2(rect.center().x, rect.top() + height * 0.36),
+                    rect.size(),
+                ),
+                ui.pixels_per_point(),
+            ),
             if touch { 17.0 } else { 20.0 },
             color,
         );

@@ -3,7 +3,7 @@
 use super::*;
 use crate::i18n::tr;
 use egui_phosphor::bold;
-use moduwu_design::Icon;
+use moduwu_design::{GlyphPlace, Icon};
 use moduwu_design::{IconTile, TileSize};
 
 /// The picker's width when its button is narrower, as the strip's are.
@@ -129,7 +129,10 @@ fn new_tile(ui: &mut Ui, title: &str, strip: StripTiles) -> egui::Response {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), title)
     });
     let visuals = ui.style().interact(&response);
-    let tile = egui::Rect::from_center_size(rect.center(), tile);
+    let tile = moduwu_design::pixel_box(
+        egui::Rect::from_center_size(rect.center(), tile),
+        ui.pixels_per_point(),
+    );
     let painter = ui.painter();
     painter.rect(
         tile,
@@ -138,13 +141,10 @@ fn new_tile(ui: &mut Ui, title: &str, strip: StripTiles) -> egui::Response {
         visuals.bg_stroke,
         egui::StrokeKind::Inside,
     );
-    moduwu_design::paint_icon(
+    moduwu_design::Glyph::from(Icon::Plus).paint_in(
         painter,
-        egui::Rect::from_center_size(
-            tile.center(),
-            egui::Vec2::splat((tile.size().min_elem() * 0.45).min(18.0)),
-        ),
-        Icon::Plus,
+        tile,
+        (tile.size().min_elem() * 0.45).min(18.0),
         visuals.text_color(),
     );
     response.on_hover_text(title)
@@ -461,6 +461,9 @@ fn combine_button(
         let visuals = ui.visuals();
         let painter = ui.painter();
         let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
+        // On whole pixels and the same size in every button, so their glyphs
+        // are centred alike.
+        let rect = moduwu_design::pixel_box(rect, ui.pixels_per_point());
         // Filled without an outline, like Moduwu's secondary buttons.
         painter.rect_filled(rect, radius, style.weak_bg_fill);
         if response.has_focus() {
@@ -502,15 +505,17 @@ fn combine_button(
             }
             CombineLabel::Hidden => None,
         };
-        let glyph_center = text_pos.map_or(rect.center(), |(glyph, _)| glyph);
-        super::paint_combine_glyph(
-            painter,
-            visuals,
-            glyph_center,
-            COMBINE_GLYPH,
-            combine,
-            enabled,
-        );
+        // Alone, the glyph sits exactly in the middle of the button; over its
+        // name, in the middle of its width.
+        let place = match (label, text_pos) {
+            (CombineLabel::Beside, Some((glyph, _))) => GlyphPlace::At(glyph),
+            (_, Some((glyph, _))) => GlyphPlace::In(moduwu_design::pixel_box(
+                egui::Rect::from_center_size(glyph, egui::vec2(rect.width(), COMBINE_GLYPH)),
+                ui.pixels_per_point(),
+            )),
+            (_, None) => GlyphPlace::In(rect),
+        };
+        super::paint_combine_glyph(painter, visuals, place, COMBINE_GLYPH, combine, enabled);
         if let Some((_, text_pos)) = text_pos {
             painter.galley(text_pos, text, text_color);
         }

@@ -4,6 +4,7 @@ use crate::app::Shortcuts;
 use crate::i18n::{tr, tr_fmt};
 use crate::sidecar::{PhotoFlag, PhotoReview};
 use crate::ui::theme;
+use moduwu_design::GlyphPlace;
 
 const STAR_COLOR: Color32 = Color32::from_rgb(234, 195, 112);
 const STAR_PREVIEW_COLOR: Color32 = Color32::from_rgb(255, 232, 183);
@@ -131,7 +132,7 @@ fn paint_feedback_change(ui: &mut Ui, change: ReviewChange) {
     };
     let star = |ui: &mut Ui| {
         icon(ui, &|painter, center| {
-            paint_star(painter, center, ICON, STAR_COLOR, true)
+            paint_star(painter, GlyphPlace::At(center), ICON, STAR_COLOR, true)
         });
     };
     match change {
@@ -151,7 +152,7 @@ fn paint_feedback_change(ui: &mut Ui, change: ReviewChange) {
             icon(ui, &|painter, center| {
                 paint_flag(
                     painter,
-                    center,
+                    GlyphPlace::At(center),
                     ICON,
                     flag_color(flag),
                     flag != PhotoFlag::Unflagged,
@@ -161,7 +162,13 @@ fn paint_feedback_change(ui: &mut Ui, change: ReviewChange) {
         }
         ReviewChange::TogglePick => {
             icon(ui, &|painter, center| {
-                paint_flag(painter, center, ICON, flag_color(PhotoFlag::Picked), true)
+                paint_flag(
+                    painter,
+                    GlyphPlace::At(center),
+                    ICON,
+                    flag_color(PhotoFlag::Picked),
+                    true,
+                )
             });
             ui.label(tr("Pick toggled"));
         }
@@ -235,11 +242,11 @@ pub(crate) fn paint_review_badge(ui: &Ui, rect: egui::Rect, review: PhotoReview)
         for index in 0..painted_stars {
             paint_star(
                 &painter,
-                egui::pos2(
+                GlyphPlace::At(egui::pos2(
                     rating_badge.left()
                         + (BADGE_ICON_INSET + f32::from(index) * BADGE_ICON_STEP) * scale,
                     rating_badge.center().y,
-                ),
+                )),
                 BADGE_STAR_SIZE * scale,
                 STAR_COLOR,
                 true,
@@ -257,14 +264,18 @@ pub(crate) fn paint_review_badge(ui: &Ui, rect: egui::Rect, review: PhotoReview)
     }
 
     if has_flag {
-        let flag_badge = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - margin - flag_width * scale, badge_y),
-            egui::vec2(flag_width * scale, BADGE_HEIGHT * scale),
+        // On whole pixels, so the flag sits exactly in the middle of it.
+        let flag_badge = moduwu_design::pixel_box(
+            egui::Rect::from_min_size(
+                egui::pos2(rect.right() - margin - flag_width * scale, badge_y),
+                egui::vec2(flag_width * scale, BADGE_HEIGHT * scale),
+            ),
+            ui.pixels_per_point(),
         );
         painter.rect_filled(flag_badge, BADGE_RADIUS * scale, BADGE_FILL);
         paint_flag(
             &painter,
-            flag_badge.center(),
+            GlyphPlace::In(flag_badge),
             BADGE_FLAG_SIZE * scale,
             flag_color(review.flag),
             true,
@@ -376,7 +387,7 @@ pub(super) fn star_buttons(
         let active = review.rating >= rating;
         paint_star(
             ui.painter(),
-            button.center(),
+            GlyphPlace::In(highlight_rect(ui, button, surface)),
             icon_size,
             if active {
                 STAR_COLOR
@@ -425,7 +436,7 @@ pub(super) fn flag_buttons(
         });
         paint_flag(
             ui.painter(),
-            button.center(),
+            GlyphPlace::In(highlight_rect(ui, button, surface)),
             icon_size,
             flag_color(flag),
             active,
@@ -456,21 +467,33 @@ fn review_button(
         return response;
     }
     let painter = ui.painter();
+    let highlight = highlight_rect(ui, button, surface);
     match surface {
         ReviewSurface::Toolbar => paint_button_frame(
             ui,
             painter,
-            button.shrink2(egui::vec2(1.0, 4.0)),
+            highlight,
             ui.style().interact(&response),
             response.has_focus(),
         ),
         // Fixed colours, as the card under the button is dark in every theme.
         ReviewSurface::Photo => {
             let fill = Color32::from_white_alpha(if engaged { 56 } else { 32 });
-            painter.rect_filled(button, BUTTON_HIGHLIGHT_RADIUS, fill);
+            painter.rect_filled(highlight, BUTTON_HIGHLIGHT_RADIUS, fill);
         }
     }
     response
+}
+
+/// The highlight of a rating or flag `button`, which its glyph is centred in.
+/// Its corner and size are whole pixels, so every button of a row has the same
+/// highlight and their glyphs are drawn at the same size.
+fn highlight_rect(ui: &Ui, button: egui::Rect, surface: ReviewSurface) -> egui::Rect {
+    let rect = match surface {
+        ReviewSurface::Toolbar => button.shrink2(egui::vec2(1.0, 4.0)),
+        ReviewSurface::Photo => button,
+    };
+    moduwu_design::pixel_box(rect, ui.pixels_per_point())
 }
 
 /// The surface of a secondary button with the `visuals` of its state: filled,
@@ -494,16 +517,10 @@ fn paint_button_frame(
     }
 }
 
-fn paint_star(
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    size: f32,
-    color: Color32,
-    filled: bool,
-) {
+fn paint_star(painter: &egui::Painter, place: GlyphPlace, size: f32, color: Color32, filled: bool) {
     paint_review_glyph(
         painter,
-        center,
+        place,
         size,
         color,
         filled,
@@ -511,16 +528,10 @@ fn paint_star(
     );
 }
 
-fn paint_flag(
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    size: f32,
-    color: Color32,
-    filled: bool,
-) {
+fn paint_flag(painter: &egui::Painter, place: GlyphPlace, size: f32, color: Color32, filled: bool) {
     paint_review_glyph(
         painter,
-        center,
+        place,
         size,
         color,
         filled,
@@ -530,7 +541,7 @@ fn paint_flag(
 
 fn paint_review_glyph(
     painter: &egui::Painter,
-    center: egui::Pos2,
+    place: GlyphPlace,
     size: f32,
     color: Color32,
     filled: bool,
@@ -541,7 +552,7 @@ fn paint_review_glyph(
     } else {
         egui::FontId::proportional(size)
     };
-    moduwu_design::paint_centered_glyph(painter, center, glyph, font, color);
+    place.paint(painter, glyph, font, color);
 }
 
 pub(super) const COMPACT_REVIEW_EDITOR_WIDTH: f32 = 92.0;
@@ -569,7 +580,7 @@ pub(super) fn compact_review_editor(
     );
     paint_star(
         &painter,
-        rect.left_center() + egui::vec2(14.0, 0.0),
+        GlyphPlace::At(rect.left_center() + egui::vec2(14.0, 0.0)),
         14.0,
         if review.rating > 0 {
             STAR_COLOR
@@ -587,7 +598,7 @@ pub(super) fn compact_review_editor(
     );
     paint_flag(
         &painter,
-        rect.left_center() + egui::vec2(56.0, 0.0),
+        GlyphPlace::At(rect.left_center() + egui::vec2(56.0, 0.0)),
         14.0,
         if review.flag == PhotoFlag::Unflagged {
             ui.visuals().weak_text_color()

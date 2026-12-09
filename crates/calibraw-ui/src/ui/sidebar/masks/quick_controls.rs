@@ -646,7 +646,11 @@ fn rail_button(
         egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, selected, label)
     });
     let painter = ui.painter();
-    let center = rect.center();
+    // On whole pixels, so the icon sits exactly in the middle of the disc.
+    let disc = moduwu_design::pixel_box(
+        egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(BUTTON)),
+        ui.pixels_per_point(),
+    );
     let is_mode = matches!(button, RailButton::Mode(..));
     let fill = match (selected, is_mode) {
         (true, false) => Some(ui.visuals().selection.bg_fill),
@@ -657,7 +661,7 @@ fn rail_button(
         (false, _) => None,
     };
     if let Some(fill) = fill {
-        painter.circle_filled(center, BUTTON * 0.5, fill);
+        painter.circle_filled(disc.center(), disc.width() * 0.5, fill);
     }
     let mark = if !enabled {
         MARK.gamma_multiply(0.35)
@@ -670,7 +674,7 @@ fn rail_button(
         moduwu_design::Glyph::Icon(_) => 18.0,
         moduwu_design::Glyph::Text(_) => 20.0,
     };
-    button.icon().paint(painter, center, size, mark);
+    button.icon().paint_in(painter, disc, size, mark);
     response
 }
 

@@ -123,10 +123,11 @@ pub(crate) fn point_color(
                     }
                 });
             } else if index == colors.len() {
-                moduwu_design::paint_icon(
+                // Exactly in the middle of the cell.
+                moduwu_design::Glyph::from(moduwu_design::Icon::Plus).paint_in(
                     ui.painter(),
-                    egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(12.0)),
-                    moduwu_design::Icon::Plus,
+                    rect,
+                    12.0,
                     ui.visuals().weak_text_color(),
                 );
                 if response.on_hover_text(tr("Sample another color")).clicked() {

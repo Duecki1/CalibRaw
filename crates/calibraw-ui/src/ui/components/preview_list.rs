@@ -63,26 +63,25 @@ pub(crate) fn pointer_previews(ui: &Ui) -> bool {
     pointer_hovers(ui) && !egui::Popup::is_any_open(ui.ctx())
 }
 
-/// Narrowest cell a [`preview_list`] splits its width into; a narrower list
-/// shows fewer columns.
-const MIN_CELL_WIDTH: f32 = 120.0;
-/// Vertical gap between two rows of a [`preview_list`].
-pub(crate) const ROW_GAP: f32 = moduwu_design::SPACE_XS;
+/// Vertical gap between two rows of a [`preview_list`], small so they read as
+/// one list.
+const ROW_GAP: f32 = moduwu_design::SPACE_XXS;
 
-/// Draws `items` in a grid of up to `columns` columns, filled row by row, in
-/// a scroll area `height` tall, or shorter when they all fit. A row of
-/// [`ListHeight::Rows`] is one grid row.
+/// The height a [`preview_list`] gives each of its rows, with the gap below.
+pub(crate) const ROW_PITCH: f32 = moduwu_design::LIST_ROW_HEIGHT + ROW_GAP;
+
+/// Draws `items` one below another as compact list rows, in a scroll area
+/// `height` tall, or shorter when they all fit. A row of [`ListHeight::Rows`]
+/// is one item.
 pub(crate) fn preview_list<K: Clone>(
     ui: &mut Ui,
     id_salt: impl egui::AsIdSalt,
     height: ListHeight,
-    columns: usize,
     items: impl IntoIterator<Item = PreviewListItem<K>>,
 ) -> PreviewListResponse<K> {
     let previews = pointer_previews(ui);
-    let row_height = moduwu_design::Metrics::of(ui.ctx()).control_height;
     let height = match height {
-        ListHeight::Rows(rows) => (row_height + ROW_GAP) * rows,
+        ListHeight::Rows(rows) => ROW_PITCH * rows,
         ListHeight::Points(points) => points,
     };
     let items: Vec<_> = items.into_iter().collect();
@@ -96,40 +95,17 @@ pub(crate) fn preview_list<K: Clone>(
         .auto_shrink([false, true])
         .show_faded(ui, |ui| {
             ui.spacing_mut().item_spacing.y = ROW_GAP;
-            let gap = ui.spacing().item_spacing.x;
-            let width = ui.available_width().max(1.0);
-            let fitting = ((width + gap) / (MIN_CELL_WIDTH + gap)).floor() as usize;
-            let columns = fitting.clamp(1, columns.max(1));
-            let cell = egui::vec2(
-                ((width - gap * (columns - 1) as f32) / columns as f32).max(1.0),
-                row_height,
-            );
-            let mut response = PreviewListResponse::default();
-            let mut items = items.into_iter().peekable();
-            while items.peek().is_some() {
-                ui.horizontal(|ui| {
-                    for item in items.by_ref().take(columns) {
-                        ui.allocate_ui(cell, |ui| {
-                            show_item(ui, item, previews, &mut response, |ui, label, selected| {
-                                let truncated = label_width(ui, &label)
-                                    > cell.x - ui.spacing().button_padding.x * 2.0;
-                                let row = moduwu_design::navigation_row(
-                                    ui,
-                                    label.as_str(),
-                                    selected,
-                                    egui::Sense::click(),
-                                );
-                                if truncated {
-                                    row.on_hover_text(label)
-                                } else {
-                                    row
-                                }
-                            });
-                        });
-                    }
-                });
-            }
-            response
+            show_items(ui, items, previews, |ui, label, selected| {
+                let truncated = label_width(ui, &label)
+                    > ui.available_width() - ui.spacing().button_padding.x * 2.0;
+                let row =
+                    moduwu_design::list_row(ui, label.as_str(), selected, egui::Sense::click());
+                if truncated {
+                    row.on_hover_text(label)
+                } else {
+                    row
+                }
+            })
         })
         .inner
 }

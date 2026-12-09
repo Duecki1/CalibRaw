@@ -458,16 +458,23 @@ pub(super) fn paint_combine_corner(
     combine: MaskCombineMode,
     enabled: bool,
 ) {
-    let center = image.min + egui::Vec2::splat(COMBINE_CORNER_INSET);
+    // On whole pixels, so the glyph sits exactly in the middle of the disc.
+    let disc = moduwu_design::pixel_box(
+        egui::Rect::from_center_size(
+            image.min + egui::Vec2::splat(COMBINE_CORNER_INSET),
+            egui::Vec2::splat(COMBINE_CORNER_DISC),
+        ),
+        ui.pixels_per_point(),
+    );
     ui.painter().circle_filled(
-        center,
-        COMBINE_CORNER_DISC * 0.5,
+        disc.center(),
+        disc.width() * 0.5,
         ui.visuals().panel_fill.to_opaque(),
     );
     paint_combine_glyph(
         ui.painter(),
         ui.visuals(),
-        center,
+        moduwu_design::GlyphPlace::In(disc),
         COMBINE_CORNER_GLYPH,
         combine,
         enabled,

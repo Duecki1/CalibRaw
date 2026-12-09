@@ -280,9 +280,14 @@ impl Preview {
         );
         painter.line_segment([start, end], Stroke::new(2.0, Color32::WHITE));
         let active = response.hovered() || response.dragged() || response.has_focus();
+        // On whole pixels, so the arrows sit exactly in the middle of the grip.
+        let grip = moduwu_design::pixel_box(
+            egui::Rect::from_center_size(grip_center, egui::Vec2::splat(DIVIDER_GRIP_RADIUS * 2.0)),
+            ui.pixels_per_point(),
+        );
         painter.circle(
-            grip_center,
-            DIVIDER_GRIP_RADIUS,
+            grip.center(),
+            grip.width() * 0.5,
             Color32::from_black_alpha(if active { 210 } else { 170 }),
             Stroke::new(1.5, Color32::WHITE),
         );
@@ -290,7 +295,7 @@ impl Preview {
             CompareAxis::Columns => egui_phosphor::bold::ARROWS_LEFT_RIGHT,
             CompareAxis::Rows => egui_phosphor::bold::ARROWS_DOWN_UP,
         };
-        moduwu_design::Glyph::from(arrows).paint(&painter, grip_center, 16.0, Color32::WHITE);
+        moduwu_design::Glyph::from(arrows).paint_in(&painter, grip, 16.0, Color32::WHITE);
         moved.map(|split| split.clamp(0.0, 1.0))
     }
 
