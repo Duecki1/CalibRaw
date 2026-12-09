@@ -321,11 +321,12 @@ impl CalibRawApp {
                 format: performance.export_format,
                 gpu_prewarm: None,
                 program_warmup: ProgramWarmup::default(),
-                settings: ExportSettings {
+                settings: performance.export_output.apply_to(ExportSettings {
                     color_space: performance.export_color_space,
                     include_rating: performance.export_include_rating,
                     ..ExportSettings::default()
-                },
+                }),
+                settings_unsaved: false,
                 task: None,
                 batch: None,
                 publish_pending: false,

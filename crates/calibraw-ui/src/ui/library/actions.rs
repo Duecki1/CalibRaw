@@ -1049,9 +1049,7 @@ pub(crate) fn show_library_action_overlays(
 
     let mut close_export_dialog = false;
     let mut confirm_export = false;
-    let mut selected_export_format = None;
-    let mut selected_color_space = None;
-    let mut selected_include_rating = None;
+    let mut chosen_settings = None;
     let mut watermark_action = None;
     let mut frame_action = None;
     // The watermark and frame are app-wide, so the dialog edits the Export
@@ -1094,11 +1092,9 @@ pub(crate) fn show_library_action_overlays(
                         watermark,
                         frame_view,
                     );
-                    if change.format_changed {
-                        selected_export_format = Some(dialog.format);
+                    if change.settings_changed {
+                        chosen_settings = Some((dialog.format, dialog.settings.clone()));
                     }
-                    selected_color_space = change.color_space;
-                    selected_include_rating = change.include_rating;
                     watermark_action = change.watermark;
                     frame_action = change.frame;
                     show_export_override_controls(ui, &mut dialog.overrides, presets, luts);
@@ -1127,18 +1123,12 @@ pub(crate) fn show_library_action_overlays(
             );
     }
 
-    if let Some(format) = selected_export_format {
+    // The dialog's choices are remembered for every export, the Export
+    // panel's too.
+    if let Some((format, settings)) = chosen_settings {
         app.export.format = format;
-        app.persist_performance_settings();
-    }
-    // Like the format, the colour space is remembered for every export.
-    if let Some(space) = selected_color_space {
-        app.export.settings.color_space = space;
-        app.persist_performance_settings();
-    }
-    if let Some(include) = selected_include_rating {
-        app.export.settings.include_rating = include;
-        app.persist_performance_settings();
+        app.export.settings = settings;
+        app.export_settings_edited();
     }
     if let Some(action) = watermark_action {
         app.apply_watermark_action(action);

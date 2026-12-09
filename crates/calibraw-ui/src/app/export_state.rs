@@ -462,7 +462,12 @@ pub(crate) struct ExportState {
     pub(crate) gpu_prewarm: Option<Arc<GpuProgramPrewarm>>,
     /// Compiles the programs of `gpu_prewarm` and the preview at idle.
     pub(crate) program_warmup: ProgramWarmup,
+    /// What exports of the open photo and the library's dialog start from;
+    /// saved with the settings, but for the watermark and frame, which are
+    /// kept apart and added by [`Self::rendered_settings`].
     pub(crate) settings: ExportSettings,
+    /// `format` or `settings` changed since the settings were last saved.
+    pub(crate) settings_unsaved: bool,
     pub(crate) task: Option<ExportTask>,
     pub(crate) batch: Option<LibraryBatchExportState>,
     pub(crate) publish_pending: bool,
@@ -535,6 +540,24 @@ impl CalibRawApp {
             }
             Err(_) if settings.frame.is_some() => ExportFileSize::FrameTooLarge,
             Err(_) => ExportFileSize::TooLarge,
+        }
+    }
+}
+
+impl CalibRawApp {
+    /// The Export panel or the library's export dialog changed the format or
+    /// export settings; [`Self::poll_export_settings`] saves them.
+    pub(crate) fn export_settings_edited(&mut self) {
+        self.export.settings_unsaved = true;
+        self.egui_ctx.request_repaint();
+    }
+
+    /// Saves changed export settings once the pointer is released, so a
+    /// slider drag is not saved every frame.
+    pub(in crate::app) fn poll_export_settings(&mut self) {
+        if self.export.settings_unsaved && !self.egui_ctx.input(|input| input.pointer.any_down()) {
+            self.export.settings_unsaved = false;
+            self.persist_performance_settings();
         }
     }
 }

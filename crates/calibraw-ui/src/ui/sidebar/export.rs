@@ -42,11 +42,8 @@ fn export_number_row<Num>(
 
 /// What the user changed in [`export_settings_controls`].
 pub(crate) struct ExportControlsChange {
-    pub(crate) format_changed: bool,
-    /// The colour space the user picked, if they picked one.
-    pub(crate) color_space: Option<OutputColorSpace>,
-    /// Whether exports embed the rating, if the user switched it.
-    pub(crate) include_rating: Option<bool>,
+    /// The format or the settings changed, which are saved for every export.
+    pub(crate) settings_changed: bool,
     pub(crate) carousel: Option<CarouselAction>,
     pub(crate) watermark: Option<WatermarkAction>,
     pub(crate) frame: Option<FrameAction>,
@@ -65,26 +62,19 @@ pub(crate) fn export_settings_controls(
     watermark: WatermarkView,
     frame: FrameView,
 ) -> ExportControlsChange {
-    let previous_color_space = settings.color_space;
-    let format_changed = export_format_card(ui, format, settings);
+    let previous = (*format, settings.clone());
+    export_format_card(ui, format, settings);
     // The file's format and quality show whole at the Portrait sheet's half
     // stop.
     crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
     export_size_card(ui, settings, file_size);
     export_color_space_card(ui, *format, settings);
-    let color_space =
-        (settings.color_space != previous_color_space).then_some(settings.color_space);
     let watermark = super::watermark::watermark_card(ui, watermark);
     let frame = super::frame::frame_card(ui, frame);
     let carousel = carousel.and_then(|view| super::carousel::carousel_card(ui, view));
-    let previous_include_rating = settings.include_rating;
     export_metadata_card(ui, settings);
-    let include_rating =
-        (settings.include_rating != previous_include_rating).then_some(settings.include_rating);
     ExportControlsChange {
-        format_changed,
-        color_space,
-        include_rating,
+        settings_changed: previous.0 != *format || previous.1 != *settings,
         carousel,
         watermark,
         frame,
@@ -200,13 +190,12 @@ fn row_label(ui: &mut Ui, text: &str) {
     ui.add_space(4.0);
 }
 
-/// The format, its quality and precision. Returns whether the format changed.
+/// The format, its quality and precision.
 fn export_format_card(
     ui: &mut Ui,
     format: &mut ExportFormat,
     settings: &mut crate::pipeline::ExportSettings,
-) -> bool {
-    let previous_format = *format;
+) {
     let padding = crate::ui::layout::panel_padding(ui.ctx());
     export_group(ui, tr("File"), None, None, |ui| {
         let width = ui.available_width().max(1.0);
@@ -251,7 +240,6 @@ fn export_format_card(
         }
     });
     enforce_export_bit_depth(*format, settings);
-    *format != previous_format
 }
 
 /// Preset values keep their original numbers. Choosing Custom reveals the
@@ -623,11 +611,8 @@ impl Sidebar {
                     app.export.watermark.view(),
                     frame_view,
                 );
-                if change.format_changed
-                    || change.color_space.is_some()
-                    || change.include_rating.is_some()
-                {
-                    app.persist_performance_settings();
+                if change.settings_changed {
+                    app.export_settings_edited();
                 }
                 if let Some(action) = change.carousel {
                     app.apply_carousel_action(action);

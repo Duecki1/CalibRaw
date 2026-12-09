@@ -2,8 +2,9 @@ use crate::app::FrameStyle;
 use crate::edit_in::{EditInFormat, ExternalEditor};
 use crate::export_folders::{EditInFolder, ExportFolder};
 use crate::pipeline::{
-    CameraProfileMode, Carousel, ExportFormat, FrameColor, OutputColorSpace, OutputRatio,
-    WatermarkAnchor, WatermarkOpacity, WatermarkPlacement,
+    CameraProfileMode, Carousel, ExportBitDepth, ExportFormat, ExportResizeMode, ExportSettings,
+    FrameColor, OutputColorSpace, OutputRatio, WatermarkAnchor, WatermarkOpacity,
+    WatermarkPlacement,
 };
 use crate::platform::PlatformCaps;
 use crate::services::replay::ReplayDetail;
@@ -142,6 +143,11 @@ pub(crate) struct PerformanceSettings {
     pub export_color_space: OutputColorSpace,
     /// Embed the rating in exports that keep metadata.
     pub export_include_rating: bool,
+    /// The quality, precision, size and metadata switch of exports. Missing
+    /// in files written before it existed, which therefore take the defaults
+    /// every start-up took.
+    #[serde(deserialize_with = "lenient")]
+    pub export_output: SavedExportOutput,
     pub export_watermark: SavedWatermark,
     pub export_carousel: SavedCarousel,
     /// Missing in files written before it existed, which therefore export
@@ -277,6 +283,67 @@ pub(crate) struct PerformanceSettings {
     pub develop_side_panel_open: bool,
     #[serde(deserialize_with = "lenient")]
     pub develop_side_panel_tab: crate::app::SidePanelTab,
+}
+
+/// The export settings of the File, Size and Metadata groups that the format,
+/// colour space and rating switch (saved beside it) leave: what every export
+/// starts from, in the Export panel and the library's export dialog.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct SavedExportOutput {
+    pub jpeg_quality: u8,
+    #[serde(with = "export_bit_depth_serde")]
+    pub bit_depth: ExportBitDepth,
+    #[serde(with = "export_resize_mode_serde")]
+    pub resize_mode: ExportResizeMode,
+    /// The edge, width or height in pixels, for those modes.
+    pub resize_pixels: u32,
+    /// For the Percentage mode.
+    pub resize_percentage: f32,
+    pub allow_upscale: bool,
+    pub keep_metadata: bool,
+}
+
+impl SavedExportOutput {
+    pub(crate) fn of(settings: &ExportSettings) -> Self {
+        Self {
+            jpeg_quality: settings.jpeg_quality,
+            bit_depth: settings.bit_depth,
+            resize_mode: settings.resize_mode,
+            resize_pixels: settings.edge_or_dimension,
+            resize_percentage: settings.percentage,
+            allow_upscale: settings.allow_upscale,
+            keep_metadata: settings.keep_metadata,
+        }
+    }
+
+    /// `settings` with these values, kept within the ranges the Export
+    /// panel offers.
+    pub(crate) fn apply_to(self, settings: ExportSettings) -> ExportSettings {
+        let defaults = ExportSettings::default();
+        ExportSettings {
+            jpeg_quality: self.jpeg_quality.clamp(1, 100),
+            bit_depth: self.bit_depth,
+            resize_mode: self.resize_mode,
+            edge_or_dimension: self
+                .resize_pixels
+                .clamp(1, crate::pipeline::MAX_EXPORT_EDGE),
+            percentage: if self.resize_percentage.is_finite() {
+                self.resize_percentage.clamp(1.0, 400.0)
+            } else {
+                defaults.percentage
+            },
+            allow_upscale: self.allow_upscale,
+            keep_metadata: self.keep_metadata,
+            ..settings
+        }
+    }
+}
+
+impl Default for SavedExportOutput {
+    fn default() -> Self {
+        Self::of(&ExportSettings::default())
+    }
 }
 
 /// The export watermark's switch, placement and opacity. The image is kept
@@ -531,6 +598,79 @@ mod export_format_serde {
     }
 }
 
+mod export_bit_depth_serde {
+    use super::ExportBitDepth;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    /// The stored name of each precision.
+    const NAMES: [(ExportBitDepth, &str); 3] = [
+        (ExportBitDepth::Eight, "8-bit"),
+        (ExportBitDepth::Sixteen, "16-bit"),
+        (ExportBitDepth::Float32Linear, "32-bit-float"),
+    ];
+
+    pub(super) fn serialize<S>(depth: &ExportBitDepth, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let (_, name) = NAMES
+            .iter()
+            .find(|(candidate, _)| candidate == depth)
+            .ok_or_else(|| serde::ser::Error::custom("export precision has no stored name"))?;
+        serializer.serialize_str(name)
+    }
+
+    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<ExportBitDepth, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        NAMES
+            .iter()
+            .find(|(_, name)| *name == value)
+            .map(|(depth, _)| *depth)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown export precision `{value}`")))
+    }
+}
+
+mod export_resize_mode_serde {
+    use super::ExportResizeMode;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    /// The stored name of each mode.
+    const NAMES: [(ExportResizeMode, &str); 6] = [
+        (ExportResizeMode::Original, "original"),
+        (ExportResizeMode::LongEdge, "long-edge"),
+        (ExportResizeMode::ShortEdge, "short-edge"),
+        (ExportResizeMode::Width, "width"),
+        (ExportResizeMode::Height, "height"),
+        (ExportResizeMode::Percentage, "percentage"),
+    ];
+
+    pub(super) fn serialize<S>(mode: &ExportResizeMode, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let (_, name) = NAMES
+            .iter()
+            .find(|(candidate, _)| candidate == mode)
+            .ok_or_else(|| serde::ser::Error::custom("export size mode has no stored name"))?;
+        serializer.serialize_str(name)
+    }
+
+    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<ExportResizeMode, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        NAMES
+            .iter()
+            .find(|(_, name)| *name == value)
+            .map(|(mode, _)| *mode)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown export size mode `{value}`")))
+    }
+}
+
 mod export_color_space_serde {
     use super::OutputColorSpace;
     use serde::{Deserialize, Deserializer, Serializer};
@@ -601,6 +741,7 @@ impl PerformanceSettings {
             export_format: ExportFormat::Jpeg,
             export_color_space: OutputColorSpace::Srgb,
             export_include_rating: false,
+            export_output: SavedExportOutput::default(),
             export_watermark: SavedWatermark::default(),
             export_carousel: SavedCarousel::default(),
             export_frame: SavedFrame::default(),

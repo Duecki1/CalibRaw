@@ -669,6 +669,9 @@ impl CalibRawApp {
             export_format: self.export.format,
             export_color_space: self.export.settings.color_space,
             export_include_rating: self.export.settings.include_rating,
+            export_output: crate::performance_settings::SavedExportOutput::of(
+                &self.export.settings,
+            ),
             export_watermark: self.export.watermark.saved(),
             export_carousel: self.export.carousel.saved(),
             export_frame: self.export.frame.saved(),
