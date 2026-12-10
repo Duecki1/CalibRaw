@@ -663,7 +663,10 @@ impl CalibRawApp {
     }
 
     pub(crate) fn observe_edit_history(&mut self, ctx: &egui::Context) {
-        let interaction_active = edit_history_interaction_active(ctx);
+        // A run of brush key presses, or a brush drag, makes one step.
+        let now = ctx.input(|input| input.time);
+        let interaction_active =
+            edit_history_interaction_active(ctx) || self.preview.brush_adjust.holds_history(now);
         self.persistence.history.observe(
             &self.develop.exposure,
             self.develop.geometry,

@@ -5,7 +5,8 @@
 
 use super::*;
 use crate::ui::preview::{
-    CompareAxis, CompareView, Preview, PreviewDetailImage, PreviewPlaceholder, PreviewViewportInput,
+    BrushDragInput, CompareAxis, CompareView, Preview, PreviewDetailImage, PreviewPlaceholder,
+    PreviewViewportInput,
 };
 
 pub(crate) enum PreviewViewportAction {
@@ -192,6 +193,11 @@ impl CalibRawApp {
             self.apply_preview_viewport_actions(actions);
             (other.ui, other_viewport)
         });
+        // Before the photo menu and the tools, which a brush drag keeps its
+        // presses from.
+        let brush_drag = Preview::brush_drag(ui, &BrushDragInput::of(self), &viewport);
+        self.apply_brush_drag_actions(brush_drag.actions);
+        viewport.set_brush_drag(brush_drag.holds_pointer);
         if let Some(action) = Preview::photo_context_menu(self, &viewport) {
             crate::ui::library::apply_library_action(ui, self, frame, action);
         }

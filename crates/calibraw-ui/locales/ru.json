@@ -2291,5 +2291,17 @@
   "{size} download": "загрузка {size}",
   "needs {needed} GB of {total} GB RAM": "нужно {needed} ГБ из {total} ГБ ОЗУ",
   "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "ИИ-шумоподавление пока недоступно для монохромных сенсоров. Используйте вместо него шумоподавление яркости.",
-  "Monochrome": "Монохромный"
+  "Monochrome": "Монохромный",
+  "Right-drag": "Перетаскивание правой кнопкой",
+  "Brushes": "Кисти",
+  "Ctrl+Alt+Drag": "Ctrl + Alt + перетаскивание",
+  "Decrease the brush feather": "Уменьшить растушёвку кисти",
+  "Drag sideways to size the brush, up or down to feather it": "Перетаскивание в сторону меняет размер кисти, вверх или вниз — растушёвку",
+  "Increase the brush feather": "Увеличить растушёвку кисти",
+  "Make the brush larger": "Увеличить кисть",
+  "Make the brush smaller": "Уменьшить кисть",
+  "Set an exact opacity or flow, such as 45 %": "Задать точную непрозрачность или интенсивность, например 45 %",
+  "Set the brush opacity or flow: 1 is 10 %, 0 is 100 %": "Задать непрозрачность или интенсивность кисти: 1 — 10 %, 0 — 100 %",
+  "Two digits quickly": "Две цифры подряд",
+  "While a brush is in use, these keys and the number keys take the place of the rating keys.": "Пока используется кисть, эти клавиши и цифровые клавиши заменяют клавиши оценки."
 }

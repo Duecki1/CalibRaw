@@ -11,7 +11,6 @@ impl Preview {
         layout: PreviewLayout,
     ) {
         let PreviewLayout {
-            image_rect,
             visible_rect,
             viewport_rect,
             ..
@@ -152,71 +151,48 @@ impl Preview {
             // Refine's area tool draws its own prompts, ring and guides.
             Self::paint_area_prompts(ui, app, crate::app::AreaOwner::Refine, layout);
             Self::paint_area_tool(ui, app, crate::app::AreaOwner::Refine, layout);
-        } else if app
+        } else if let Some(component) = app
             .masks
             .stack
             .selected_component()
-            .is_some_and(|component| {
-                matches!(component.kind, MaskKind::Brush | MaskKind::Object) && component.enabled
-            })
+            .filter(|component| component.enabled)
         {
-            // While Size or Feather is dragged the ring shows at the photo's
-            // centre, wherever the pointer is.
-            let centred = crate::app::canvas_gesture::centres_brush_ring(ui.ctx());
-            let pointer = if centred {
-                Some(visible_rect.intersect(image_rect).center())
-            } else {
-                ui.ctx()
-                    .pointer_hover_pos()
-                    .or_else(|| ui.ctx().pointer_interact_pos())
+            let color = match app.masks.brush_mode {
+                BrushMode::Paint => Color32::WHITE,
+                BrushMode::Erase => subtract,
             };
-            if let Some(pointer) = pointer.filter(|position| visible_rect.contains(*position)) {
-                let cursor_color = match app.masks.brush_mode {
-                    BrushMode::Paint => Color32::WHITE,
-                    BrushMode::Erase => subtract,
-                };
-                if let Some(component) = app.masks.stack.selected_component() {
-                    match &component.geometry {
-                        MaskGeometry::Brush { size, feather, .. } => {
-                            let source_uv = projection.to_source(pointer);
-                            if let Some(uv) = editable_source_uv(source_uv) {
-                                let size = zoom_scaled_brush_size(
-                                    *size,
-                                    app.preview.zoom,
-                                    app.preferences.image_relative_brush_size,
-                                );
-                                let outline = projection.brush_outline(uv, size, 64);
-                                painter.add(Shape::line(outline, Stroke::new(1.5, cursor_color)));
-                                // The centred ring also shows the feather
-                                // being set.
-                                let inner_size = size * (1.0 - feather.clamp(0.0, 1.0));
-                                if centred && inner_size > size * 0.04 {
-                                    let inner = projection.brush_outline(uv, inner_size, 64);
-                                    painter.add(Shape::line(
-                                        inner,
-                                        Stroke::new(1.0, cursor_color.gamma_multiply(0.65)),
-                                    ));
-                                }
-                            }
-                        }
-                        MaskGeometry::Object { brush_size, .. } => {
-                            let source_uv = projection.to_source(pointer);
-                            if let Some(uv) = editable_source_uv(source_uv) {
-                                let outline = projection.brush_outline(
-                                    uv,
-                                    zoom_scaled_brush_size(
-                                        *brush_size,
-                                        app.preview.zoom,
-                                        app.preferences.image_relative_brush_size,
-                                    ),
-                                    64,
-                                );
-                                painter.add(Shape::line(outline, Stroke::new(1.5, cursor_color)));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+            // The feather ring shows only while a setting changes.
+            let look = match component.geometry {
+                MaskGeometry::Brush {
+                    size,
+                    feather,
+                    opacity_enabled,
+                    opacity,
+                    ..
+                } => Some(BrushLook {
+                    size,
+                    feather,
+                    strength: if opacity_enabled { opacity } else { 1.0 },
+                    color,
+                    core_color: color.gamma_multiply(0.65),
+                    core_at_rest: false,
+                }),
+                MaskGeometry::Object { brush_size, .. } => Some(BrushLook {
+                    size: brush_size,
+                    feather: 0.0,
+                    strength: 1.0,
+                    color,
+                    core_color: color,
+                    core_at_rest: false,
+                }),
+                _ => None,
+            };
+            if let Some(look) = look {
+                let pointer = ui
+                    .ctx()
+                    .pointer_hover_pos()
+                    .or_else(|| ui.ctx().pointer_interact_pos());
+                paint_brush_ring(ui, &painter, app, layout, projection, pointer, look);
             }
         }
     }

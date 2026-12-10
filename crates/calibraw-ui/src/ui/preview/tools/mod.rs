@@ -1,4 +1,5 @@
 mod brush;
+pub(crate) use brush::BrushDragInput;
 mod carousel;
 pub(super) use carousel::carousel_slide_rects;
 mod crop;

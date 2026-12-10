@@ -2291,5 +2291,17 @@
   "{size} download": "завантаження {size}",
   "needs {needed} GB of {total} GB RAM": "потрібно {needed} ГБ з {total} ГБ ОЗП",
   "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "ШІ-шумозаглушення поки недоступне для монохромних сенсорів. Натомість використовуйте зменшення шуму яскравості.",
-  "Monochrome": "Монохромний"
+  "Monochrome": "Монохромний",
+  "Right-drag": "Перетягування правою кнопкою",
+  "Brushes": "Пензлі",
+  "Ctrl+Alt+Drag": "Ctrl+Alt+перетягування",
+  "Decrease the brush feather": "Зменшити розтушовування пензля",
+  "Drag sideways to size the brush, up or down to feather it": "Перетягування вбік змінює розмір пензля, вгору або вниз — розтушовування",
+  "Increase the brush feather": "Збільшити розтушовування пензля",
+  "Make the brush larger": "Збільшити пензель",
+  "Make the brush smaller": "Зменшити пензель",
+  "Set an exact opacity or flow, such as 45 %": "Задати точну непрозорість або потік, наприклад 45 %",
+  "Set the brush opacity or flow: 1 is 10 %, 0 is 100 %": "Задати непрозорість або потік пензля: 1 — 10 %, 0 — 100 %",
+  "Two digits quickly": "Дві цифри поспіль",
+  "While a brush is in use, these keys and the number keys take the place of the rating keys.": "Поки використовується пензель, ці клавіші та цифрові клавіші замінюють клавіші оцінок."
 }

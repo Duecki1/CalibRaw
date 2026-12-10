@@ -2291,5 +2291,17 @@
   "{size} download": "{size} indirme",
   "needs {needed} GB of {total} GB RAM": "{total} GB RAM'in {needed} GB'ı gerekir",
   "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "Yapay zeka gürültü giderme monokrom sensörler için henüz kullanılamıyor. Bunun yerine Parlaklık gürültü azaltmayı kullanın.",
-  "Monochrome": "Monokrom"
+  "Monochrome": "Monokrom",
+  "Right-drag": "Sağ tuşla sürükle",
+  "Brushes": "Fırçalar",
+  "Ctrl+Alt+Drag": "Ctrl+Alt+sürükle",
+  "Decrease the brush feather": "Fırça yumuşatmasını azalt",
+  "Drag sideways to size the brush, up or down to feather it": "Fırça boyutu için yana, yumuşatma için yukarı veya aşağı sürükle",
+  "Increase the brush feather": "Fırça yumuşatmasını artır",
+  "Make the brush larger": "Fırçayı büyüt",
+  "Make the brush smaller": "Fırçayı küçült",
+  "Set an exact opacity or flow, such as 45 %": "Tam bir opaklık veya akış belirle, örneğin %45",
+  "Set the brush opacity or flow: 1 is 10 %, 0 is 100 %": "Fırça opaklığını veya akışını belirle: 1 = %10, 0 = %100",
+  "Two digits quickly": "Hızlıca iki rakam",
+  "While a brush is in use, these keys and the number keys take the place of the rating keys.": "Bir fırça kullanılırken bu tuşlar ve rakam tuşları derecelendirme tuşlarının yerine geçer."
 }

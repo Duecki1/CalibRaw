@@ -152,6 +152,7 @@ impl CalibRawApp {
                 motion_at: None,
                 touch_navigation_active: false,
                 space_pan_active: false,
+                brush_adjust: Default::default(),
                 native_zoom: None,
                 pending_view: None,
                 revision: 0,

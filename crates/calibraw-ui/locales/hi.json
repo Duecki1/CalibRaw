@@ -2291,5 +2291,17 @@
   "{size} download": "{size} डाउनलोड",
   "needs {needed} GB of {total} GB RAM": "{total} GB RAM में से {needed} GB चाहिए",
   "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "मोनोक्रोम सेंसर के लिए AI नॉइज़ हटाना अभी उपलब्ध नहीं है। इसके बजाय ल्यूमिनेंस नॉइज़ रिडक्शन का उपयोग करें।",
-  "Monochrome": "मोनोक्रोम"
+  "Monochrome": "मोनोक्रोम",
+  "Right-drag": "दाएँ बटन से खींचें",
+  "Brushes": "ब्रश",
+  "Ctrl+Alt+Drag": "Ctrl+Alt+खींचें",
+  "Decrease the brush feather": "ब्रश का फ़ेदर घटाएँ",
+  "Drag sideways to size the brush, up or down to feather it": "ब्रश का आकार बदलने के लिए दाएँ-बाएँ खींचें, फ़ेदर के लिए ऊपर-नीचे",
+  "Increase the brush feather": "ब्रश का फ़ेदर बढ़ाएँ",
+  "Make the brush larger": "ब्रश बड़ा करें",
+  "Make the brush smaller": "ब्रश छोटा करें",
+  "Set an exact opacity or flow, such as 45 %": "सटीक अपारदर्शिता या फ़्लो सेट करें, जैसे 45 %",
+  "Set the brush opacity or flow: 1 is 10 %, 0 is 100 %": "ब्रश की अपारदर्शिता या फ़्लो सेट करें: 1 यानी 10 %, 0 यानी 100 %",
+  "Two digits quickly": "जल्दी-जल्दी दो अंक",
+  "While a brush is in use, these keys and the number keys take the place of the rating keys.": "ब्रश इस्तेमाल करते समय ये कुंजियाँ और अंक कुंजियाँ रेटिंग कुंजियों की जगह काम करती हैं।"
 }

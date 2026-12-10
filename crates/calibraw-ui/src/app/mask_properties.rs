@@ -261,7 +261,13 @@ fn apply_mask_property_action(
     }
 }
 
-fn apply_component_action(component: &mut MaskComponent, action: MaskPropertyAction) -> bool {
+/// Applies an action of the component itself; returns whether its coverage
+/// changed. Brush settings, which only strokes painted afterwards take, also
+/// count as a change, as the panel shows them.
+pub(super) fn apply_component_action(
+    component: &mut MaskComponent,
+    action: MaskPropertyAction,
+) -> bool {
     match action {
         MaskPropertyAction::ToggleComponentInvert => {
             component.common.toggle_invert();

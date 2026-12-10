@@ -2285,5 +2285,17 @@
   "{size} download": "{size} 다운로드",
   "needs {needed} GB of {total} GB RAM": "RAM {total}GB 중 {needed}GB 필요",
   "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "모노크롬 센서에서는 아직 AI 노이즈 제거를 사용할 수 없습니다. 대신 휘도 노이즈 감소를 사용하세요.",
-  "Monochrome": "모노크롬"
+  "Monochrome": "모노크롬",
+  "Right-drag": "오른쪽 버튼 드래그",
+  "Brushes": "브러시",
+  "Ctrl+Alt+Drag": "Ctrl+Alt+드래그",
+  "Decrease the brush feather": "브러시 페더 줄이기",
+  "Drag sideways to size the brush, up or down to feather it": "좌우로 드래그하여 브러시 크기, 위아래로 드래그하여 페더 조정",
+  "Increase the brush feather": "브러시 페더 늘리기",
+  "Make the brush larger": "브러시 크게",
+  "Make the brush smaller": "브러시 작게",
+  "Set an exact opacity or flow, such as 45 %": "정확한 불투명도 또는 흐름 설정(예: 45 %)",
+  "Set the brush opacity or flow: 1 is 10 %, 0 is 100 %": "브러시 불투명도 또는 흐름 설정: 1은 10 %, 0은 100 %",
+  "Two digits quickly": "숫자 두 개를 빠르게",
+  "While a brush is in use, these keys and the number keys take the place of the rating keys.": "브러시를 사용하는 동안에는 이 키와 숫자 키가 별점 키를 대신합니다."
 }

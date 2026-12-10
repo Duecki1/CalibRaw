@@ -2291,5 +2291,17 @@
   "{size} download": "{size} download",
   "needs {needed} GB of {total} GB RAM": "kræver {needed} GB af {total} GB RAM",
   "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "AI-støjreduktion er endnu ikke tilgængelig for monokrome sensorer. Brug Luminans-støjreduktion i stedet.",
-  "Monochrome": "Monokrom"
+  "Monochrome": "Monokrom",
+  "Right-drag": "Højretræk",
+  "Brushes": "Pensler",
+  "Ctrl+Alt+Drag": "Ctrl+Alt+træk",
+  "Decrease the brush feather": "Mindsk penslens udtoning",
+  "Drag sideways to size the brush, up or down to feather it": "Træk til siden for penselstørrelse, op eller ned for udtoning",
+  "Increase the brush feather": "Øg penslens udtoning",
+  "Make the brush larger": "Gør penslen større",
+  "Make the brush smaller": "Gør penslen mindre",
+  "Set an exact opacity or flow, such as 45 %": "Angiv en præcis opacitet eller flow, f.eks. 45 %",
+  "Set the brush opacity or flow: 1 is 10 %, 0 is 100 %": "Angiv penslens opacitet eller flow: 1 er 10 %, 0 er 100 %",
+  "Two digits quickly": "To cifre hurtigt efter hinanden",
+  "While a brush is in use, these keys and the number keys take the place of the rating keys.": "Mens en pensel er i brug, erstatter disse taster og taltasterne bedømmelsestasterne."
 }

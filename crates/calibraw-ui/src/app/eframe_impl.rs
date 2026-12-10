@@ -416,6 +416,7 @@ impl eframe::App for CalibRawApp {
 
         self.poll_workers(frame);
         self.handle_keyboard_shortcuts(ui.ctx(), frame);
+        self.settle_brush_adjust(ui.ctx());
 
         if self.android_foreground_task_active() && !self.adjusting_photos() {
             show_android_foreground_task_blocker(ui.ctx());
@@ -674,6 +675,7 @@ impl eframe::App for CalibRawApp {
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.platform.take_input_events(&mut raw_input.events);
+        super::set_keyboard_layout(self.platform.keyboard_layout());
     }
 
     fn on_exit(&mut self) {

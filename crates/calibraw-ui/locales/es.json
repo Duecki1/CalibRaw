@@ -2291,5 +2291,17 @@
   "{size} download": "descarga de {size}",
   "needs {needed} GB of {total} GB RAM": "necesita {needed} GB de {total} GB de RAM",
   "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "La reducción de ruido con IA aún no está disponible para sensores monocromos. Usa la reducción de ruido de Luminancia.",
-  "Monochrome": "Monocromo"
+  "Monochrome": "Monocromo",
+  "Right-drag": "Arrastrar con el botón derecho",
+  "Brushes": "Pinceles",
+  "Ctrl+Alt+Drag": "Ctrl+Alt+Arrastrar",
+  "Decrease the brush feather": "Reducir el suavizado del pincel",
+  "Drag sideways to size the brush, up or down to feather it": "Arrastrar en horizontal para el tamaño del pincel y en vertical para el suavizado",
+  "Increase the brush feather": "Aumentar el suavizado del pincel",
+  "Make the brush larger": "Agrandar el pincel",
+  "Make the brush smaller": "Reducir el pincel",
+  "Set an exact opacity or flow, such as 45 %": "Establecer una opacidad o un flujo exactos, como 45 %",
+  "Set the brush opacity or flow: 1 is 10 %, 0 is 100 %": "Establecer la opacidad o el flujo del pincel: 1 es 10 %, 0 es 100 %",
+  "Two digits quickly": "Dos dígitos seguidos",
+  "While a brush is in use, these keys and the number keys take the place of the rating keys.": "Mientras usas un pincel, estas teclas y las teclas numéricas sustituyen a las de valoración."
 }

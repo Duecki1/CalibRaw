@@ -2291,5 +2291,17 @@
   "{size} download": "descărcare de {size}",
   "needs {needed} GB of {total} GB RAM": "necesită {needed} GB din {total} GB RAM",
   "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "Reducerea zgomotului cu AI nu este încă disponibilă pentru senzorii monocromi. Folosește în schimb reducerea zgomotului de luminanță.",
-  "Monochrome": "Monocrom"
+  "Monochrome": "Monocrom",
+  "Right-drag": "Tragere cu butonul drept",
+  "Brushes": "Pensule",
+  "Ctrl+Alt+Drag": "Ctrl+Alt+tragere",
+  "Decrease the brush feather": "Micșorează estomparea marginii pensulei",
+  "Drag sideways to size the brush, up or down to feather it": "Trage lateral pentru dimensiunea pensulei, în sus sau în jos pentru estompare",
+  "Increase the brush feather": "Mărește estomparea marginii pensulei",
+  "Make the brush larger": "Mărește pensula",
+  "Make the brush smaller": "Micșorează pensula",
+  "Set an exact opacity or flow, such as 45 %": "Setează o opacitate sau un debit exact, de exemplu 45 %",
+  "Set the brush opacity or flow: 1 is 10 %, 0 is 100 %": "Setează opacitatea sau debitul pensulei: 1 înseamnă 10 %, 0 înseamnă 100 %",
+  "Two digits quickly": "Două cifre în succesiune rapidă",
+  "While a brush is in use, these keys and the number keys take the place of the rating keys.": "Cât timp folosești o pensulă, aceste taste și tastele numerice înlocuiesc tastele de evaluare."
 }

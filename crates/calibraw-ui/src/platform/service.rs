@@ -245,6 +245,12 @@ pub(crate) trait Platform: Send + Sync {
     /// Moves the input the window backend does not forward (the touchpad
     /// pinch on Wayland), received since the last frame, into `events`.
     fn take_input_events(&self, _events: &mut Vec<eframe::egui::Event>) {}
+    /// What the keyboard layout in use types on the keys that differ between
+    /// layouts, for shortcut labels. Called on the UI thread once a frame;
+    /// `None` where the system does not say.
+    fn keyboard_layout(&self) -> Option<super::KeyboardLayout> {
+        None
+    }
     /// Whether the app handles the system back gesture, or leaves it to the system.
     fn set_back_navigation_active(&self, _active: bool) {}
     fn take_back_request(&self) -> bool {

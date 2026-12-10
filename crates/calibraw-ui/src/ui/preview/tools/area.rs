@@ -7,7 +7,7 @@
 
 use super::super::*;
 use super::brush::{
-    sample_brush_stroke, OBJECT_BRUSH_MINIMUM_SPACING_FRACTION,
+    paint_brush_ring, sample_brush_stroke, BrushLook, OBJECT_BRUSH_MINIMUM_SPACING_FRACTION,
     STANDARD_BRUSH_MINIMUM_SPACING_FRACTION,
 };
 use super::shape_guides::paint_shape_guides;
@@ -260,8 +260,7 @@ impl Preview {
         }
     }
 
-    /// The ring of the brush, or of the object prompt, under the pointer;
-    /// while Size is dragged, at the photo's centre.
+    /// The ring of the brush, or of the object prompt (`paint_brush_ring`).
     fn paint_area_brush_ring(
         ui: &Ui,
         app: &CalibRawApp,
@@ -270,56 +269,39 @@ impl Preview {
         layout: PreviewLayout,
         projection: SourceProjection<'_>,
     ) {
-        let PreviewLayout {
-            image_rect,
-            visible_rect,
-            ..
-        } = layout;
-        let centred = crate::app::canvas_gesture::centres_brush_ring(ui.ctx());
-        let pointer = if centred {
-            Some(visible_rect.intersect(image_rect).center())
-        } else {
-            ui.ctx()
-                .pointer_hover_pos()
-                .or_else(|| ui.ctx().pointer_interact_pos())
-        };
-        let Some(uv) = pointer
-            .filter(|position| visible_rect.contains(*position))
-            .and_then(|position| editable_source_uv(projection.to_source(position)))
-        else {
-            return;
-        };
-        let (size, feather) = match owner {
-            AreaOwner::Remove => (app.inpaint.brush_size, 0.0),
-            AreaOwner::Refine => {
-                let refinement = &app.masks.stack.subject_refinement;
-                (refinement.size, refinement.feather)
-            }
-        };
-        let size = zoom_scaled_brush_size(
-            size,
-            app.preview.zoom,
-            app.preferences.image_relative_brush_size,
-        );
         let busy = owner == AreaOwner::Remove && app.inpaint_processing();
         let color = match (busy, app.area_tool_of(owner).1) {
             (true, _) => Color32::from_white_alpha(110),
             (false, BrushMode::Paint) => Color32::WHITE,
             (false, BrushMode::Erase) => crate::ui::theme::MASK_SUBTRACT,
         };
-        let painter = ui.painter_at(visible_rect.intersect(image_rect));
-        painter.add(Shape::line(
-            projection.brush_outline(uv, size, 64),
-            Stroke::new(1.5, color),
-        ));
-        // Only Refine's brush is soft; its inner ring shows where it fades.
-        let inner_size = size * (1.0 - feather.clamp(0.0, 1.0));
-        if tool == AreaTool::Brush && feather > 0.0 && inner_size > size * 0.04 {
-            painter.add(Shape::line(
-                projection.brush_outline(uv, inner_size, 64),
-                Stroke::new(1.0, color.gamma_multiply(0.65)),
-            ));
-        }
+        // Only Refine's brush is soft, and only it has a flow; the object
+        // prompt has neither.
+        let (size, feather, strength) = match owner {
+            AreaOwner::Remove => (app.inpaint.brush_size, 0.0, 1.0),
+            AreaOwner::Refine => {
+                let refinement = &app.masks.stack.subject_refinement;
+                if tool == AreaTool::Brush {
+                    (refinement.size, refinement.feather, refinement.flow)
+                } else {
+                    (refinement.size, 0.0, 1.0)
+                }
+            }
+        };
+        let look = BrushLook {
+            size,
+            feather,
+            strength,
+            color,
+            core_color: color.gamma_multiply(0.65),
+            core_at_rest: true,
+        };
+        let painter = ui.painter_at(layout.visible_rect.intersect(layout.image_rect));
+        let pointer = ui
+            .ctx()
+            .pointer_hover_pos()
+            .or_else(|| ui.ctx().pointer_interact_pos());
+        paint_brush_ring(ui, &painter, app, layout, projection, pointer, look);
     }
 
     /// Tints what the Remove draft selects.

@@ -63,8 +63,11 @@ mod decoded_raw_cache;
 mod develop_cards;
 pub(crate) use develop_cards::{DevelopCard, DevelopCardOrder};
 mod shortcuts;
-pub(crate) use shortcuts::{KeyBinding, ShortcutAction, ShortcutGroup, Shortcuts, MAX_BINDINGS};
+pub(crate) use shortcuts::{
+    set_keyboard_layout, KeyBinding, ShortcutAction, ShortcutGroup, Shortcuts, MAX_BINDINGS,
+};
 mod area_tool;
+mod brush_adjust;
 mod carousel;
 mod compare;
 mod develop_state;
@@ -85,6 +88,10 @@ mod progress_tips;
 mod ui_state;
 mod watermark;
 pub(crate) use area_tool::{area_combine, AreaOwner, AreaPointer, AreaTool, AreaToolAction};
+pub(crate) use brush_adjust::{
+    BrushAdjustState, BrushDrag, BrushDragAction, BrushHud, BrushSetting, FEATHER_DRAG_POINTS,
+    FEATHER_PERCENT, OPACITY_PERCENT, SIZE_PERCENT,
+};
 pub(crate) use carousel::{CarouselAction, CarouselState, CarouselView};
 pub(crate) use compare::{
     CompareCanvas, CompareLayout, CompareOrientation, CompareOther, CompareState,

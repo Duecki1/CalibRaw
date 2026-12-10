@@ -75,12 +75,19 @@ impl Develop {
     /// Side by side top and bottom, or switch Compare off again. In Retouch,
     /// the next-source key (`/`) makes the latest Clone or Heal stroke again
     /// from the next source found for it. The Full screen key (F) turns Full
-    /// screen on or off, and Escape ends it.
+    /// screen on or off, and Escape ends it. While a brush is in use, the
+    /// brush keys (`[`, `]` and Shift with them) and the digits change its
+    /// size, feather and opacity in place of the rating keys.
     pub(crate) fn handle_shortcuts(
         context: &egui::Context,
         app: &mut CalibRawApp,
         frame: &eframe::Frame,
     ) {
+        // A slider keeps the focus after it is clicked but takes only arrow
+        // keys, so only typing in a text field stops the brush keys.
+        if app.app_shortcuts_allowed(context) {
+            app.handle_brush_keys(context);
+        }
         if !app.navigation_shortcuts_allowed(context) {
             return;
         }

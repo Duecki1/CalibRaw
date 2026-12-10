@@ -100,6 +100,7 @@ mod transform;
 mod viewport;
 
 pub(crate) use compare::{CompareAxis, CompareView};
+pub(crate) use tools::BrushDragInput;
 pub(crate) use transform::{shortest_angle_delta, source_angle_from, SourceProjection};
 pub(crate) use viewport::{PreviewDetailImage, PreviewPlaceholder, PreviewViewportInput};
 

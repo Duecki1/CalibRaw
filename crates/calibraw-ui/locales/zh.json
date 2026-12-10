@@ -2291,5 +2291,17 @@
   "{size} download": "下载 {size}",
   "needs {needed} GB of {total} GB RAM": "需要 {needed} GB 内存（共 {total} GB）",
   "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "单色传感器尚无法使用 AI 降噪。请改用亮度降噪。",
-  "Monochrome": "单色"
+  "Monochrome": "单色",
+  "Right-drag": "右键拖动",
+  "Brushes": "画笔",
+  "Ctrl+Alt+Drag": "Ctrl+Alt+拖动",
+  "Decrease the brush feather": "减小画笔羽化",
+  "Drag sideways to size the brush, up or down to feather it": "左右拖动调整画笔大小，上下拖动调整羽化",
+  "Increase the brush feather": "增大画笔羽化",
+  "Make the brush larger": "增大画笔",
+  "Make the brush smaller": "减小画笔",
+  "Set an exact opacity or flow, such as 45 %": "设置精确的不透明度或流量，例如 45 %",
+  "Set the brush opacity or flow: 1 is 10 %, 0 is 100 %": "设置画笔不透明度或流量：1 为 10 %，0 为 100 %",
+  "Two digits quickly": "快速输入两位数字",
+  "While a brush is in use, these keys and the number keys take the place of the rating keys.": "使用画笔时，这些按键和数字键会代替评分键。"
 }

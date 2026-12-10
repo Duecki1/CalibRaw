@@ -9,33 +9,72 @@
 //! Shift with one also opens the next photo, and a key that is not a letter
 //! also matches by position, so digits work on layouts that need Shift for
 //! them.
+//!
+//! Brush keys ([`ShortcutGroup::Brush`]) work only while a brush is in use,
+//! and then take the place of the rating keys, as in Lightroom. A key of
+//! theirs that is not a letter also matches by position: egui reports
+//! Shift+[ on a US layout as `{`, and both should still answer `Shift+[`.
+//!
+//! Bindings name keys as egui does, which for a punctuation key whose
+//! character egui has no key for is the US key in its place: a German Ü
+//! arrives, and is stored, as `[`. Labels name such a key by the character
+//! the keyboard layout in use types there ([`set_keyboard_layout`]), so the
+//! German user reads `Ü`.
 
 use crate::i18n::tr;
+use crate::platform::KeyboardLayout;
 use crate::sidecar::PhotoFlag;
 use crate::ui::library::ReviewChange;
 use eframe::egui;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
 
 /// The most bindings one action keeps.
 pub(crate) const MAX_BINDINGS: usize = 3;
+
+/// The keyboard layout labels name keys by; `None` where the system does not
+/// say, and labels keep egui's names. Process-wide like the interface
+/// language, as every label reads it.
+static KEYBOARD_LAYOUT: Mutex<Option<KeyboardLayout>> = Mutex::new(None);
+
+/// Sets the keyboard layout labels name keys by. Called once a frame.
+pub(crate) fn set_keyboard_layout(layout: Option<KeyboardLayout>) {
+    *KEYBOARD_LAYOUT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = layout;
+}
+
+fn keyboard_layout() -> Option<KeyboardLayout> {
+    *KEYBOARD_LAYOUT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The settings group an action is listed in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ShortcutGroup {
     General,
     Zoom,
+    Brush,
     Library,
     Review,
 }
 
 impl ShortcutGroup {
-    pub(crate) const ALL: [Self; 4] = [Self::General, Self::Zoom, Self::Library, Self::Review];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::General,
+        Self::Zoom,
+        Self::Brush,
+        Self::Library,
+        Self::Review,
+    ];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::General => tr("General"),
             Self::Zoom => tr("Zoom"),
+            Self::Brush => tr("Brushes"),
             Self::Library => tr("Library"),
             Self::Review => tr("Rating and flags"),
         }
@@ -52,12 +91,19 @@ enum Scope {
     Library,
     /// Library and Develop.
     Photos,
+    /// Develop while a brush is in use, before the rating keys.
+    Brush,
 }
 
 impl Scope {
     const fn overlaps(self, other: Self) -> bool {
         match (self, other) {
             (Self::Everywhere, _) | (_, Self::Everywhere) => true,
+            // A brush key takes the place of a rating key while a brush is
+            // in use, so the two can share a key.
+            (Self::Brush, Self::Photos) | (Self::Photos, Self::Brush) => false,
+            (Self::Brush, Self::Library) | (Self::Library, Self::Brush) => false,
+            (Self::Brush, Self::Brush | Self::Develop) | (Self::Develop, Self::Brush) => true,
             (Self::Photos, _) | (_, Self::Photos) => true,
             (Self::Develop, Self::Develop) | (Self::Library, Self::Library) => true,
             (Self::Develop, Self::Library) | (Self::Library, Self::Develop) => false,
@@ -66,7 +112,7 @@ impl Scope {
 
     /// Whether the library grid's own keys work in this scope.
     const fn includes_library(self) -> bool {
-        !matches!(self, Self::Develop)
+        !matches!(self, Self::Develop | Self::Brush)
     }
 }
 
@@ -91,6 +137,10 @@ pub(crate) enum ShortcutAction {
     ZoomOut,
     ZoomFit,
     ZoomNative,
+    BrushSmaller,
+    BrushLarger,
+    BrushLessFeather,
+    BrushMoreFeather,
     SearchFilenames,
     SelectAll,
     CopyAdjustments,
@@ -114,7 +164,7 @@ pub(crate) enum ShortcutAction {
 
 impl ShortcutAction {
     /// Every action, in the order the settings list them.
-    pub(crate) const ALL: [Self; 38] = [
+    pub(crate) const ALL: [Self; 42] = [
         Self::Undo,
         Self::Redo,
         Self::SaveEdits,
@@ -134,6 +184,10 @@ impl ShortcutAction {
         Self::ZoomOut,
         Self::ZoomFit,
         Self::ZoomNative,
+        Self::BrushSmaller,
+        Self::BrushLarger,
+        Self::BrushLessFeather,
+        Self::BrushMoreFeather,
         Self::SearchFilenames,
         Self::SelectAll,
         Self::CopyAdjustments,
@@ -153,6 +207,14 @@ impl ShortcutAction {
         Self::Reject,
         Self::Unflag,
         Self::TogglePick,
+    ];
+
+    /// The brush actions, which work while a brush is in use.
+    pub(crate) const BRUSH: [Self; 4] = [
+        Self::BrushSmaller,
+        Self::BrushLarger,
+        Self::BrushLessFeather,
+        Self::BrushMoreFeather,
     ];
 
     /// The rating and flag actions, which Library and Develop both handle.
@@ -194,6 +256,10 @@ impl ShortcutAction {
             Self::ZoomOut => tr("Zoom out"),
             Self::ZoomFit => tr("Fit photo to view"),
             Self::ZoomNative => tr("Zoom to 100%"),
+            Self::BrushSmaller => tr("Make the brush smaller"),
+            Self::BrushLarger => tr("Make the brush larger"),
+            Self::BrushLessFeather => tr("Decrease the brush feather"),
+            Self::BrushMoreFeather => tr("Increase the brush feather"),
             Self::SearchFilenames => tr("Search filenames"),
             Self::SelectAll => tr("Select all"),
             Self::CopyAdjustments => tr("Copy edits"),
@@ -234,6 +300,10 @@ impl ShortcutAction {
             | Self::ShowInfo
             | Self::FullScreen => ShortcutGroup::General,
             Self::ZoomIn | Self::ZoomOut | Self::ZoomFit | Self::ZoomNative => ShortcutGroup::Zoom,
+            Self::BrushSmaller
+            | Self::BrushLarger
+            | Self::BrushLessFeather
+            | Self::BrushMoreFeather => ShortcutGroup::Brush,
             Self::SearchFilenames
             | Self::SelectAll
             | Self::CopyAdjustments
@@ -263,6 +333,7 @@ impl ShortcutAction {
                 _ => Scope::Develop,
             },
             ShortcutGroup::Zoom => Scope::Develop,
+            ShortcutGroup::Brush => Scope::Brush,
             ShortcutGroup::Library => Scope::Library,
             ShortcutGroup::Review => Scope::Photos,
         }
@@ -272,6 +343,12 @@ impl ShortcutAction {
     /// next photo.
     pub(crate) const fn is_review(self) -> bool {
         matches!(self.group(), ShortcutGroup::Review)
+    }
+
+    /// A key of this action that is not a letter also matches by position.
+    /// Rating and flag keys are matched by [`Shortcuts::take_review`].
+    const fn matches_by_position(self) -> bool {
+        matches!(self.group(), ShortcutGroup::Brush | ShortcutGroup::Review)
     }
 
     /// The review change of a rating or flag action.
@@ -350,6 +427,26 @@ impl ShortcutAction {
             Self::ZoomOut => &const { [KeyBinding::command(Key::Minus)] },
             Self::ZoomFit => &const { [KeyBinding::command(Key::Num0)] },
             Self::ZoomNative => &const { [KeyBinding::command(Key::Num1)] },
+            // The brush keys of Lightroom, Photoshop and Capture One: the
+            // brackets for size, with Shift for feather (hardness).
+            Self::BrushSmaller => &const { [KeyBinding::plain(Key::OpenBracket)] },
+            Self::BrushLarger => &const { [KeyBinding::plain(Key::CloseBracket)] },
+            Self::BrushLessFeather => {
+                &const {
+                    [KeyBinding {
+                        shift: true,
+                        ..KeyBinding::plain(Key::OpenBracket)
+                    }]
+                }
+            }
+            Self::BrushMoreFeather => {
+                &const {
+                    [KeyBinding {
+                        shift: true,
+                        ..KeyBinding::plain(Key::CloseBracket)
+                    }]
+                }
+            }
             Self::SearchFilenames => &const { [KeyBinding::command(Key::F)] },
             Self::SelectAll => &const { [KeyBinding::command(Key::A)] },
             Self::CopyAdjustments => &const { [KeyBinding::command_shift(Key::C)] },
@@ -408,6 +505,10 @@ impl ShortcutAction {
             Self::ZoomOut => "zoom_out",
             Self::ZoomFit => "zoom_fit",
             Self::ZoomNative => "zoom_native",
+            Self::BrushSmaller => "brush_smaller",
+            Self::BrushLarger => "brush_larger",
+            Self::BrushLessFeather => "brush_less_feather",
+            Self::BrushMoreFeather => "brush_more_feather",
             Self::SearchFilenames => "search_filenames",
             Self::SelectAll => "select_all",
             Self::CopyAdjustments => "copy_adjustments",
@@ -620,9 +721,17 @@ impl KeyBinding {
     }
 
     /// Whether `press` answers this binding. As with egui's `consume_key`,
-    /// an extra Shift or Alt is ignored.
-    fn matches(self, press: &Press) -> bool {
-        press.trigger == self.trigger && press.modifiers.matches_logically(self.modifiers())
+    /// an extra Shift or Alt is ignored. `by_position` also matches a key
+    /// that is not a letter where it sits.
+    fn matches(self, press: &Press, by_position: bool) -> bool {
+        let trigger = press.trigger == self.trigger
+            || match self.trigger {
+                Trigger::Key(bound) => {
+                    by_position && !is_letter(bound) && press.physical_key == Some(bound)
+                }
+                Trigger::Mouse(_) => false,
+            };
+        trigger && press.modifiers.matches_logically(self.modifiers())
     }
 
     /// Whether `press` is this rating or flag binding, with or without
@@ -654,13 +763,16 @@ impl KeyBinding {
         prefix
     }
 
-    /// The binding as the settings show it, e.g. `Ctrl+Shift+Z`.
-    pub(crate) fn label(self) -> String {
+    /// The binding of `action` as the settings show it, e.g. `Ctrl+Shift+Z`,
+    /// with a punctuation key named as the keyboard layout in use names it.
+    pub(crate) fn label(self, action: ShortcutAction) -> String {
         let trigger = match self.trigger {
-            Trigger::Key(key) => key_label(key),
-            Trigger::Mouse(button) => button.label(),
+            Trigger::Key(key) => keyboard_layout()
+                .and_then(|layout| layout.punctuation_label(key, action.matches_by_position()))
+                .unwrap_or_else(|| key_label(key).to_owned()),
+            Trigger::Mouse(button) => button.label().to_owned(),
         };
-        self.modifier_prefix(crate::platform::PRIMARY_MODIFIER_NAME) + trigger
+        self.modifier_prefix(crate::platform::PRIMARY_MODIFIER_NAME) + &trigger
     }
 
     /// The binding as the settings file stores it, e.g. `Command+Shift+Z`
@@ -740,8 +852,9 @@ impl BindingRefusal {
 }
 
 /// Whether `binding` belongs to a fixed control where `scope` works: Escape
-/// and Tab everywhere, Space for panning, and the library grid's movement
-/// and opening keys. No mouse side button is fixed.
+/// and Tab everywhere, Space for panning, the library grid's movement and
+/// opening keys, and the digits that set a brush's opacity or flow. No mouse
+/// side button is fixed.
 fn reserved(binding: KeyBinding, scope: Scope) -> bool {
     use egui::Key;
     let Trigger::Key(key) = binding.trigger else {
@@ -764,6 +877,16 @@ fn reserved(binding: KeyBinding, scope: Scope) -> bool {
         | Key::Home
         | Key::End
         | Key::Enter => scope.includes_library(),
+        Key::Num0
+        | Key::Num1
+        | Key::Num2
+        | Key::Num3
+        | Key::Num4
+        | Key::Num5
+        | Key::Num6
+        | Key::Num7
+        | Key::Num8
+        | Key::Num9 => scope == Scope::Brush,
         _ => false,
     }
 }
@@ -812,7 +935,9 @@ impl Shortcuts {
 
     /// The first binding's label, for text that names the shortcut.
     pub(crate) fn label(&self, action: ShortcutAction) -> Option<String> {
-        self.bindings(action).first().map(|binding| binding.label())
+        self.bindings(action)
+            .first()
+            .map(|binding| binding.label(action))
     }
 
     fn set(&mut self, action: ShortcutAction, bindings: Vec<KeyBinding>) {
@@ -911,15 +1036,16 @@ impl Shortcuts {
             .collect();
         candidates.sort_by_key(|(binding, _)| std::cmp::Reverse(binding.modifier_count()));
         let held = input.modifiers;
-        let (binding, action) = candidates.into_iter().find(|(binding, _)| {
-            input
-                .events
-                .iter()
-                .any(|event| press_of(event, held).is_some_and(|press| binding.matches(&press)))
+        let (binding, action) = candidates.into_iter().find(|(binding, action)| {
+            input.events.iter().any(|event| {
+                press_of(event, held)
+                    .is_some_and(|press| binding.matches(&press, action.matches_by_position()))
+            })
         })?;
-        input
-            .events
-            .retain(|event| !press_of(event, held).is_some_and(|press| binding.matches(&press)));
+        let by_position = action.matches_by_position();
+        input.events.retain(|event| {
+            !press_of(event, held).is_some_and(|press| binding.matches(&press, by_position))
+        });
         Some(action)
     }
 
@@ -932,11 +1058,11 @@ impl Shortcuts {
     /// for others.
     pub(crate) fn pressed(&self, input: &egui::InputState, action: ShortcutAction) -> bool {
         let held = input.modifiers;
+        let by_position = action.matches_by_position();
         self.bindings(action).iter().any(|binding| {
-            input
-                .events
-                .iter()
-                .any(|event| press_of(event, held).is_some_and(|press| binding.matches(&press)))
+            input.events.iter().any(|event| {
+                press_of(event, held).is_some_and(|press| binding.matches(&press, by_position))
+            })
         })
     }
 

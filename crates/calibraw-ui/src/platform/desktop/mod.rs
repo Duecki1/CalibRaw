@@ -4,6 +4,7 @@ pub(super) mod discord;
 mod editors;
 mod entry;
 pub(super) mod files;
+mod keyboard_layout;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 #[cfg(target_os = "windows")]
@@ -30,15 +31,19 @@ pub(crate) struct DesktopPlatform {
     /// the UI detaches, and on X11.
     #[cfg(target_os = "linux")]
     wayland_pinch: std::sync::Mutex<Option<wayland_pinch::WaylandPinch>>,
+    /// The keyboard layout for shortcut labels; `None` once the UI
+    /// detaches, as on Wayland it uses the window's connection.
+    keyboard_layout: std::sync::Mutex<Option<keyboard_layout::KeyboardLayoutSource>>,
 }
 
 impl DesktopPlatform {
     pub(crate) fn new(cc: &eframe::CreationContext<'_>) -> Arc<Self> {
-        #[cfg(not(target_os = "linux"))]
-        let _ = cc;
         Arc::new(Self {
             #[cfg(target_os = "linux")]
             wayland_pinch: std::sync::Mutex::new(wayland_pinch::WaylandPinch::start(cc)),
+            keyboard_layout: std::sync::Mutex::new(keyboard_layout::KeyboardLayoutSource::start(
+                cc,
+            )),
         })
     }
 }
@@ -56,6 +61,12 @@ impl Platform for DesktopPlatform {
     fn detach_ui(&self) {
         #[cfg(target_os = "macos")]
         macos_menu::set_wake_ui(None);
+        drop(
+            self.keyboard_layout
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        );
         #[cfg(target_os = "linux")]
         drop(
             self.wayland_pinch
@@ -75,6 +86,14 @@ impl Platform for DesktopPlatform {
         {
             pinch.take_events(events);
         }
+    }
+
+    fn keyboard_layout(&self) -> Option<super::KeyboardLayout> {
+        self.keyboard_layout
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()?
+            .current()
     }
 
     #[cfg(target_os = "macos")]

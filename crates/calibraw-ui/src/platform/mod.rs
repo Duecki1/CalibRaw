@@ -19,6 +19,7 @@ pub(crate) mod discord;
 mod files;
 mod fonts;
 mod graphics;
+mod keyboard_layout;
 mod locale;
 mod service;
 
@@ -41,6 +42,7 @@ pub(crate) use files::{
 };
 pub(crate) use fonts::{chinese_font, hindi_font, SystemFont};
 pub(crate) use graphics::{PROCESSING_DRIVER_INSTALL_HINT, PROCESSING_GRAPHICS_API};
+pub(crate) use keyboard_layout::KeyboardLayout;
 pub(crate) use locale::preferred_languages;
 pub(crate) use service::{
     CameraProfileFolderResult, EditInSupport, ExportPublishResult, ImportProgress,

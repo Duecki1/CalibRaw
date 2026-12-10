@@ -1,6 +1,8 @@
 use super::masks::{PhotoSurface, LIST_INSET};
 use super::*;
-use crate::app::{AreaOwner, RetouchSourceMode, ShortcutAction};
+use crate::app::{
+    AreaOwner, RetouchSourceMode, ShortcutAction, FEATHER_PERCENT, OPACITY_PERCENT, SIZE_PERCENT,
+};
 use crate::i18n::{tr, tr_fmt};
 use crate::ui::components::area_tool_picker::area_tool_picker;
 use eframe::egui::Rect;
@@ -334,7 +336,7 @@ impl Sidebar {
             ui.add_enabled_ui(!app.inpaint_processing(), |ui| {
                 let mut size_percent = app.inpaint.brush_size * 100.0;
                 if sized
-                    && AdjustmentSlider::new(tr("Size"), &mut size_percent, 0.25..=25.0)
+                    && AdjustmentSlider::new(tr("Size"), &mut size_percent, SIZE_PERCENT)
                         .id_salt("Size")
                         .decimals(1)
                         .step(0.25)
@@ -347,7 +349,7 @@ impl Sidebar {
                 }
                 if app.inpaint.tool.retouch().is_some() {
                     let mut feather_percent = (1.0 - app.inpaint.brush_hardness) * 100.0;
-                    if AdjustmentSlider::new(tr("Feather"), &mut feather_percent, 0.0..=100.0)
+                    if AdjustmentSlider::new(tr("Feather"), &mut feather_percent, FEATHER_PERCENT)
                         .id_salt("Feather (%)")
                         .decimals(0)
                         .step(1.0)
@@ -360,7 +362,7 @@ impl Sidebar {
                     }
                 }
                 let mut opacity_percent = app.inpaint.brush_opacity * 100.0;
-                if AdjustmentSlider::new(tr("Opacity"), &mut opacity_percent, 1.0..=100.0)
+                if AdjustmentSlider::new(tr("Opacity"), &mut opacity_percent, OPACITY_PERCENT)
                     .id_salt("Opacity (%)")
                     .decimals(0)
                     .step(1.0)
@@ -369,6 +371,7 @@ impl Sidebar {
                     .show(ui)
                 {
                     app.inpaint.brush_opacity = opacity_percent / 100.0;
+                    crate::app::canvas_gesture::claim_brush_ring(ui.ctx());
                 }
             });
             if let Some(status) = app

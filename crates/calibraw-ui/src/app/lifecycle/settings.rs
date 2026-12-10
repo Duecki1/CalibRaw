@@ -149,7 +149,7 @@ impl CalibRawApp {
                 crate::i18n::tr_fmt(
                     "{shortcut} no longer does: {actions}",
                     &[
-                        ("shortcut", &binding.label()),
+                        ("shortcut", &binding.label(action)),
                         (
                             "actions",
                             &taken

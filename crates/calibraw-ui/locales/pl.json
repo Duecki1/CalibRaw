@@ -2289,5 +2289,17 @@
   "{size} download": "pobieranie {size}",
   "needs {needed} GB of {total} GB RAM": "wymaga {needed} GB z {total} GB RAM",
   "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "Odszumianie AI nie jest jeszcze dostępne dla matryc monochromatycznych. Zamiast tego użyj redukcji szumu luminancji.",
-  "Monochrome": "Monochromatyczny"
+  "Monochrome": "Monochromatyczny",
+  "Right-drag": "Przeciągnięcie prawym przyciskiem",
+  "Brushes": "Pędzle",
+  "Ctrl+Alt+Drag": "Ctrl + Alt + przeciągnięcie",
+  "Decrease the brush feather": "Zmniejsz zmiękczenie pędzla",
+  "Drag sideways to size the brush, up or down to feather it": "Przeciągnij w bok, aby zmienić rozmiar pędzla, w górę lub w dół, aby zmienić zmiękczenie",
+  "Increase the brush feather": "Zwiększ zmiękczenie pędzla",
+  "Make the brush larger": "Powiększ pędzel",
+  "Make the brush smaller": "Zmniejsz pędzel",
+  "Set an exact opacity or flow, such as 45 %": "Ustaw dokładne krycie lub przepływ, np. 45 %",
+  "Set the brush opacity or flow: 1 is 10 %, 0 is 100 %": "Ustaw krycie lub przepływ pędzla: 1 to 10 %, 0 to 100 %",
+  "Two digits quickly": "Dwie cyfry szybko po sobie",
+  "While a brush is in use, these keys and the number keys take the place of the rating keys.": "Gdy używasz pędzla, te klawisze i klawisze cyfr zastępują klawisze ocen."
 }

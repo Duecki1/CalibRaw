@@ -87,6 +87,18 @@ fn fixed_groups() -> Vec<FixedGroup> {
             controls: vec![
                 fixed(tr("Bend a path mask while drawing"), &[tr("Alt+Drag")]),
                 fixed(
+                    tr("Drag sideways to size the brush, up or down to feather it"),
+                    &[tr("Right-drag"), tr("Ctrl+Alt+Drag")],
+                ),
+                fixed(
+                    tr("Set the brush opacity or flow: 1 is 10 %, 0 is 100 %"),
+                    &["0–9"],
+                ),
+                fixed(
+                    tr("Set an exact opacity or flow, such as 45 %"),
+                    &[tr("Two digits quickly")],
+                ),
+                fixed(
                     tr("Set the retouch source"),
                     &[&with_command(tr("Click")), tr("Right-click")],
                 ),
@@ -167,7 +179,12 @@ fn key_button(ui: &mut Ui, text: &str, recording: bool, tooltip: &str) -> egui::
 impl Settings {
     pub(super) fn show_shortcuts_section(ui: &mut Ui, app: &mut CalibRawApp) {
         for (index, group) in ShortcutGroup::ALL.into_iter().enumerate() {
-            Self::group_heading(ui, group.label(), index == 0);
+            let heading = Self::group_heading(ui, group.label(), index == 0);
+            if group == ShortcutGroup::Brush {
+                heading.on_hover_text(tr(
+                    "While a brush is in use, these keys and the number keys take the place of the rating keys.",
+                ));
+            }
             for action in ShortcutAction::ALL
                 .into_iter()
                 .filter(|action| action.group() == group)
@@ -277,7 +294,7 @@ impl Settings {
                         ui,
                         egui_phosphor::bold::TRASH,
                         size,
-                        &tr_fmt("Remove {shortcut}", &[("shortcut", &binding.label())]),
+                        &tr_fmt("Remove {shortcut}", &[("shortcut", &binding.label(action))]),
                     )
                     .clicked()
                     {
@@ -286,7 +303,9 @@ impl Settings {
                     if key_button(ui, press_a_key, true, tr("Press Esc to cancel.")).clicked() {
                         app.cancel_shortcut_recording();
                     }
-                } else if key_button(ui, &binding.label(), false, tr("Click to change")).clicked() {
+                } else if key_button(ui, &binding.label(action), false, tr("Click to change"))
+                    .clicked()
+                {
                     app.start_shortcut_recording(ShortcutRecording {
                         action,
                         replace: Some(index),
@@ -311,13 +330,13 @@ impl Settings {
     /// The title of a group of shortcuts or controls, at section-heading size
     /// so it stands apart from the rows below it; a divider separates it from
     /// the group above unless it is the `first`.
-    fn group_heading(ui: &mut Ui, title: &str, first: bool) {
+    fn group_heading(ui: &mut Ui, title: &str, first: bool) -> egui::Response {
         if !first {
             ui.add_space(moduwu_design::SPACE_XS);
             moduwu_design::section_divider(ui);
         }
         ui.add_space(moduwu_design::SPACE_XS);
-        moduwu_design::section_heading(ui, title);
+        moduwu_design::section_heading(ui, title)
     }
 
     fn fixed_group(ui: &mut Ui, group: &FixedGroup, first: bool) {

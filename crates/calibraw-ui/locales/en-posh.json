@@ -2284,5 +2284,17 @@
   "{size} download": "{size} download",
   "needs {needed} GB of {total} GB RAM": "requires {needed} GB of {total} GB RAM",
   "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "AI denoise is not yet available for monochrome sensors. Kindly use Luminance noise reduction instead.",
-  "Monochrome": "Monochrome"
+  "Monochrome": "Monochrome",
+  "Right-drag": "Right-drag",
+  "Brushes": "Brushes",
+  "Ctrl+Alt+Drag": "Ctrl+Alt+Drag",
+  "Decrease the brush feather": "Diminish the brush feather",
+  "Drag sideways to size the brush, up or down to feather it": "Drag sideways to size the brush, or up and down to feather it",
+  "Increase the brush feather": "Augment the brush feather",
+  "Make the brush larger": "Enlarge the brush",
+  "Make the brush smaller": "Make the brush rather smaller",
+  "Set an exact opacity or flow, such as 45 %": "Appoint an exact opacity or flow, such as 45 %",
+  "Set the brush opacity or flow: 1 is 10 %, 0 is 100 %": "Appoint the brush opacity or flow: 1 is 10 %, 0 is 100 %",
+  "Two digits quickly": "Two digits in swift succession",
+  "While a brush is in use, these keys and the number keys take the place of the rating keys.": "Whilst a brush is in use, these keys and the number keys stand in for the rating keys."
 }

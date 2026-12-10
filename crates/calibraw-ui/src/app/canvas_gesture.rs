@@ -177,8 +177,8 @@ pub(crate) fn hides_guides(ctx: &egui::Context) -> bool {
     state(ctx).guides.is_some()
 }
 
-/// A dragged control changed the brush's size or feather: show the brush ring
-/// at the photo's centre until it is released.
+/// A dragged control changed the brush's size, feather, opacity or flow: show
+/// the brush ring at the photo's centre until it is released.
 pub(crate) fn claim_brush_ring(ctx: &egui::Context) {
     let press = current_press(ctx).filter(|_| super::interaction::control_dragged(ctx));
     if press.is_some() && state(ctx).ring != press {

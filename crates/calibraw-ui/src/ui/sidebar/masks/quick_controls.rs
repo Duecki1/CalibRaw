@@ -12,7 +12,7 @@
 
 use super::*;
 use crate::app::AreaTool;
-use crate::app::{MaskPropertiesControls, MaskPropertyAction};
+use crate::app::{MaskPropertiesControls, MaskPropertyAction, FEATHER_PERCENT, SIZE_PERCENT};
 use crate::pipeline::DEFAULT_COLOR_TOLERANCE;
 use eframe::egui::Color32;
 
@@ -139,7 +139,7 @@ impl QuickValue {
                 scale: 100.0,
                 id_salt: "Size",
                 label: "Size",
-                range: 0.25..=25.0,
+                range: SIZE_PERCENT,
                 decimals: 2,
                 step: 0.25,
                 reset: if self == Self::RefinementSize {
@@ -152,7 +152,7 @@ impl QuickValue {
                 scale: 100.0,
                 id_salt: "Feather",
                 label: "Feather",
-                range: 0.0..=100.0,
+                range: FEATHER_PERCENT,
                 decimals: 0,
                 step: 1.0,
                 reset: 55.0,

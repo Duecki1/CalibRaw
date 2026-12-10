@@ -2291,5 +2291,17 @@
   "{size} download": "{size} Download",
   "needs {needed} GB of {total} GB RAM": "braucht {needed} GB von {total} GB RAM",
   "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "KI-Entrauschen ist für monochrome Sensoren noch nicht verfügbar. Verwende stattdessen die Rauschreduzierung für Luminanz.",
-  "Monochrome": "Monochrom"
+  "Monochrome": "Monochrom",
+  "Right-drag": "Ziehen mit rechter Maustaste",
+  "Brushes": "Pinsel",
+  "Ctrl+Alt+Drag": "Strg+Alt+Ziehen",
+  "Decrease the brush feather": "Weiche Kante des Pinsels verringern",
+  "Drag sideways to size the brush, up or down to feather it": "Seitwärts ziehen ändert die Pinselgröße, auf oder ab die weiche Kante",
+  "Increase the brush feather": "Weiche Kante des Pinsels erhöhen",
+  "Make the brush larger": "Pinsel vergrößern",
+  "Make the brush smaller": "Pinsel verkleinern",
+  "Set an exact opacity or flow, such as 45 %": "Genaue Deckkraft oder genauen Fluss festlegen, etwa 45 %",
+  "Set the brush opacity or flow: 1 is 10 %, 0 is 100 %": "Deckkraft oder Fluss des Pinsels festlegen: 1 ist 10 %, 0 ist 100 %",
+  "Two digits quickly": "Zwei Ziffern kurz nacheinander",
+  "While a brush is in use, these keys and the number keys take the place of the rating keys.": "Während ein Pinsel aktiv ist, ersetzen diese Tasten und die Zifferntasten die Bewertungstasten."
 }

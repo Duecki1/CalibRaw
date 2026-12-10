@@ -688,6 +688,7 @@ impl Sidebar {
                 1.0,
             ) {
                 edits.push(MaskPropertyAction::SetBrushStrokeOpacity(opacity));
+                crate::app::canvas_gesture::claim_brush_ring(ui.ctx());
             }
         }
         let mut overlap = *overlap_enabled;
@@ -1085,6 +1086,7 @@ impl Sidebar {
                     1.0,
                 ) {
                     edits.set_refinement_flow(flow);
+                    crate::app::canvas_gesture::claim_brush_ring(ui.ctx());
                 }
             }
             Self::refine_list(ui, edits, areas);

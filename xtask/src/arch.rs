@@ -114,6 +114,8 @@ const SOURCE_RULES: &[SourceRule] = &[
             "wayland_client",
             "wayland_protocols",
             "windows_sys",
+            "x11rb",
+            "xkbcommon_dl",
             "objc2",
             "objc2_app_kit",
             "objc2_foundation",

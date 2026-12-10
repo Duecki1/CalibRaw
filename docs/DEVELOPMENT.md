@@ -429,8 +429,23 @@ canvases, mask cards, and colour controls in their existing components.
   under the finger, and a stroke goes on where a surface was. A new surface
   over the photo calls `canvas_gesture::fade_surface`, and a new tool claims
   its press with `claim_photo`. While a mask adjustment is dragged, other
-  than Feather and Grow, the shape guides hide; while a brush's Size or
-  Feather is dragged, the brush ring shows at the photo's centre.
+  than Feather and Grow, the shape guides hide; while a brush's Size,
+  Feather, Opacity or Flow is dragged, the brush ring shows at the photo's
+  centre.
+- Brush settings change from the keyboard and pointer too
+  (`app/brush_adjust.rs`). While a brush is in use, `[` `]` step its size and
+  Shift+`[` `]` its feather; they match by key position, so they work on
+  layouts without bracket keys, where the settings name them by the layout's
+  keys (Ü and + on a German one). The digits set opacity or flow (1 is 10 %,
+  two quick digits an exact value). These keys replace the rating keys
+  while the brush is in use. Holding the right button and dragging, or
+  Ctrl+Alt+drag, sets the size sideways and the feather up or down; a
+  right-click still opens the photo menu or sets the retouch source. A run of
+  keys or one drag is a single
+  undo step. Every brush ring is painted by `paint_brush_ring`
+  (`ui/preview/tools/brush.rs`). While a setting changes, the ring is filled
+  as strongly as the brush applies and labelled with the value. A new brush
+  tool adds a case to `ActiveBrush` and paints its ring with that function.
 - Open menus with `moduwu_design::context_menu` or `dropdown_menu`:
   popups on desktop, bottom sheets on touch layouts, where a
   context menu opens on a long press. Pickers (`moduwu_design::Picker::show_menu`)

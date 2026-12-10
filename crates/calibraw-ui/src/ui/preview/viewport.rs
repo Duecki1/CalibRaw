@@ -149,6 +149,8 @@ pub(crate) struct PreviewViewport {
     touch_navigation: bool,
     /// Space-drag navigation owns the primary button; see `space_pan`.
     space_pan: bool,
+    /// A brush drag holds the pointer; see `Preview::brush_drag`.
+    brush_drag: bool,
     carousel_grabbed: bool,
     frame: Option<ExportFrame>,
     fit_gesture: bool,
@@ -187,7 +189,18 @@ impl PreviewViewport {
         zoomed_image_rect(self.outer_rect, base_size, self.zoom, self.center)
     }
 
-    fn layout(&self) -> PreviewLayout {
+    /// A navigation gesture owns the pointer, which no tool may start with.
+    pub(super) fn navigating(&self) -> bool {
+        self.touch_navigation || self.space_pan || self.fit_gesture
+    }
+
+    /// Whether a brush drag holds the pointer this frame, keeping its presses
+    /// from the canvas tool and the photo menu.
+    pub(crate) fn set_brush_drag(&mut self, held: bool) {
+        self.brush_drag = held;
+    }
+
+    pub(super) fn layout(&self) -> PreviewLayout {
         PreviewLayout {
             image_rect: self.image_rect,
             visible_rect: self.outer_rect.intersect(self.image_rect),
@@ -511,6 +524,7 @@ impl Preview {
             brush_canvas,
             touch_navigation,
             space_pan,
+            brush_drag: false,
             carousel_grabbed: input.carousel_grabbed,
             frame: input.frame,
             fit_gesture: false,
@@ -562,6 +576,7 @@ impl Preview {
         other.area_picker_canvas = false;
         other.point_color_canvas = false;
         other.brush_canvas = false;
+        other.brush_drag = false;
         other.carousel_grabbed = false;
         other.moved = false;
         let multi_touch = ui.input(|input| input.multi_touch()).filter(|touch| {
@@ -651,16 +666,18 @@ impl Preview {
     /// A right-click on the photo opens the menu of the open photo, the one the
     /// Library grid and the filmstrip show for a photo. Crop and Retouch keep the
     /// right button for their tools (removing a guide, setting the source),
-    /// and the canvas pickers take no clicks. Desktop only: a touch screen holds
-    /// a finger on the photo to show the original.
+    /// and the canvas pickers take no clicks, nor does a brush drag with the
+    /// right button. Desktop only: a touch screen holds a finger on the photo
+    /// to show the original.
     pub(crate) fn photo_context_menu(
         app: &CalibRawApp,
         viewport: &PreviewViewport,
     ) -> Option<LibraryAction> {
-        let right_button_free = !matches!(
-            viewport.sidebar_tab,
-            SidebarTab::Crop | SidebarTab::Inpainting
-        );
+        let right_button_free = !viewport.brush_drag
+            && !matches!(
+                viewport.sidebar_tab,
+                SidebarTab::Crop | SidebarTab::Inpainting
+            );
         if !app.caps().is_desktop() || !right_button_free {
             return None;
         }
@@ -962,9 +979,8 @@ impl Preview {
     ) {
         let layout = viewport.layout();
         let drawing = viewport.drawing_layout(ui.ctx());
-        let gesture_free = !viewport.touch_navigation
-            && !viewport.space_pan
-            && !viewport.fit_gesture
+        let gesture_free = !viewport.navigating()
+            && !viewport.brush_drag
             && !app.preview.original_hold_owns_touch();
         if viewport.crop_preview {
             if gesture_free {

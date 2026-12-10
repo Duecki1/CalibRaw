@@ -2291,5 +2291,17 @@
   "{size} download": "{size}のダウンロード",
   "needs {needed} GB of {total} GB RAM": "RAM {total} GB中{needed} GBが必要",
   "AI denoise isn’t available for monochrome sensors yet. Use Luminance noise reduction instead.": "モノクロセンサーではAIノイズ除去をまだ使用できません。代わりに輝度のノイズ低減を使用してください。",
-  "Monochrome": "モノクロ"
+  "Monochrome": "モノクロ",
+  "Right-drag": "右ドラッグ",
+  "Brushes": "ブラシ",
+  "Ctrl+Alt+Drag": "Ctrl+Alt+ドラッグ",
+  "Decrease the brush feather": "ブラシのぼかし幅を小さくする",
+  "Drag sideways to size the brush, up or down to feather it": "横にドラッグでブラシサイズ、縦にドラッグでぼかし幅を変更",
+  "Increase the brush feather": "ブラシのぼかし幅を大きくする",
+  "Make the brush larger": "ブラシを大きくする",
+  "Make the brush smaller": "ブラシを小さくする",
+  "Set an exact opacity or flow, such as 45 %": "不透明度または流量を正確に設定（例: 45 %）",
+  "Set the brush opacity or flow: 1 is 10 %, 0 is 100 %": "ブラシの不透明度または流量を設定（1 = 10 %、0 = 100 %）",
+  "Two digits quickly": "2桁を続けて入力",
+  "While a brush is in use, these keys and the number keys take the place of the rating keys.": "ブラシの使用中は、これらのキーと数字キーが評価キーの代わりになります。"
 }

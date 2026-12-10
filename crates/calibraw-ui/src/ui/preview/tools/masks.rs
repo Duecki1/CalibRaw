@@ -1,7 +1,7 @@
 use super::super::*;
 use super::area::AreaToolInput;
 use super::brush::{
-    sample_brush_stroke, OBJECT_BRUSH_MINIMUM_SPACING_FRACTION,
+    paint_brush_ring, sample_brush_stroke, BrushLook, OBJECT_BRUSH_MINIMUM_SPACING_FRACTION,
     STANDARD_BRUSH_MINIMUM_SPACING_FRACTION,
 };
 use super::shape_guides::paint_shape_guides;

@@ -1,6 +1,9 @@
 use super::super::*;
 use super::area::AreaToolInput;
-use super::brush::{sample_brush_stroke, STANDARD_BRUSH_MINIMUM_SPACING_FRACTION};
+use super::brush::{
+    paint_brush_ring, sample_brush_stroke, BrushLook, PaintedRing,
+    STANDARD_BRUSH_MINIMUM_SPACING_FRACTION,
+};
 use crate::app::AreaOwner;
 use crate::app::RetouchSourceMode;
 use crate::i18n::tr;
@@ -35,24 +38,25 @@ impl Preview {
         let pointer = response
             .interact_pointer_pos()
             .filter(|position| visible_rect.contains(*position));
-        let (primary_is_down, primary_released, set_source_modifier, secondary_is_down) =
-            ui.input(|input| {
-                (
-                    input.pointer.primary_down(),
-                    input.pointer.primary_released(),
-                    input.modifiers.command || input.modifiers.ctrl,
-                    input.pointer.secondary_down(),
-                )
-            });
+        let (primary_is_down, primary_released, set_source_modifier) = ui.input(|input| {
+            (
+                input.pointer.primary_down(),
+                input.pointer.primary_released(),
+                input.modifiers.command || input.modifiers.ctrl,
+            )
+        });
         let primary_down =
             pointer.is_some() && response.is_pointer_button_down_on() && primary_is_down;
         if !primary_is_down {
             app.inpaint.source_placement_press = false;
         }
 
+        // The source follows a press with Ctrl (Cmd) or in pick mode while it
+        // is held; the right button sets it with a click, since holding it
+        // sizes the brush (`Preview::brush_drag`).
         if app.inpaint.tool.retouch().is_some()
             && ((primary_down && (set_source_modifier || app.inpaint.source_pick_active))
-                || (response.hovered() && secondary_is_down))
+                || response.secondary_clicked())
         {
             let Some(pointer) = pointer else {
                 return;
@@ -196,7 +200,6 @@ impl Preview {
         layout: PreviewLayout,
     ) {
         let PreviewLayout {
-            image_rect,
             visible_rect,
             source_width,
             source_height,
@@ -287,45 +290,34 @@ impl Preview {
             );
         }
 
-        // While Size or Feather is dragged the ring shows at the photo's
-        // centre, wherever the pointer is.
-        let centred = crate::app::canvas_gesture::centres_brush_ring(ui.ctx());
-        let pointer = if centred {
-            Some(visible_rect.intersect(image_rect).center())
-        } else {
-            ui.ctx().pointer_hover_pos()
+        let look = BrushLook {
+            size: app.inpaint.brush_size,
+            feather: 1.0 - app.inpaint.brush_hardness,
+            strength: app.inpaint.brush_opacity,
+            color: if app.inpaint_processing() {
+                Color32::from_white_alpha(110)
+            } else {
+                Color32::WHITE
+            },
+            core_color: Color32::from_white_alpha(145),
+            core_at_rest: true,
         };
-        let Some(pointer) = pointer.filter(|position| visible_rect.contains(*position)) else {
+        let pointer = ui.ctx().pointer_hover_pos();
+        let Some(PaintedRing {
+            uv,
+            dab_size,
+            under_pointer,
+        }) = paint_brush_ring(ui, &painter, app, layout, projection, pointer, look)
+        else {
             return;
         };
-        let source_uv = projection.to_source(pointer);
-        let Some(uv) = editable_source_uv(source_uv) else {
-            return;
-        };
-        let dab_size = zoom_scaled_brush_size(
-            app.inpaint.brush_size,
-            app.preview.zoom,
-            app.preferences.image_relative_brush_size,
-        );
-        let outline = projection.brush_outline(uv, dab_size, 64);
-        let cursor_color = if app.inpaint_processing() {
-            Color32::from_white_alpha(110)
-        } else {
-            Color32::WHITE
-        };
-        painter.add(Shape::line(outline, Stroke::new(1.5, cursor_color)));
-        if app.inpaint.tool.retouch().is_some() && app.inpaint.brush_hardness > 0.0 {
-            let inner = projection.brush_outline(uv, dab_size * app.inpaint.brush_hardness, 64);
-            painter.add(Shape::line(
-                inner,
-                Stroke::new(1.0, Color32::from_white_alpha(145)),
-            ));
-        }
 
+        // The source follows the pointer, not a ring shown while a setting
+        // changes.
         let selected_source = app
             .inpaint
             .source_point
-            .filter(|_| manual_source && !centred);
+            .filter(|_| manual_source && under_pointer);
         if let Some(selected_source) = selected_source {
             let hover_native = [uv[0] * source_width as f32, uv[1] * source_height as f32];
             let stroke_origin = app
