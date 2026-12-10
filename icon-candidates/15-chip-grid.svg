@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CalibRaw">
+  <rect width="1024" height="1024" fill="#15171c"/>
+
+  <g transform="rotate(-6 512 512)">
+    <rect x="217.0" y="294.0" width="128" height="128" rx="26" fill="#d67e2c"/><rect x="371.0" y="294.0" width="128" height="128" rx="26" fill="#505ba6"/><rect x="525.0" y="294.0" width="128" height="128" rx="26" fill="#4f84b9"/><rect x="679.0" y="294.0" width="128" height="128" rx="26" fill="#c15a63"/><rect x="217.0" y="448.0" width="128" height="128" rx="26" fill="#627a9d"/><rect x="371.0" y="448.0" width="128" height="128" rx="26" fill="#e0a32e"/><rect x="525.0" y="448.0" width="128" height="128" rx="26" fill="#576c43"/><rect x="679.0" y="448.0" width="128" height="128" rx="26" fill="#9dbcbc"/><rect x="217.0" y="602.0" width="128" height="128" rx="26" fill="#735244"/><rect x="371.0" y="602.0" width="128" height="128" rx="26" fill="#af363c"/><rect x="525.0" y="602.0" width="128" height="128" rx="26" fill="#2e8f86"/><rect x="679.0" y="602.0" width="128" height="128" rx="26" fill="#edeef1"/>
+    
+    <circle cx="589.0" cy="358.0" r="34" fill="none" stroke="#ffffff" stroke-width="7"/>
+    <circle cx="589.0" cy="358.0" r="10.2" fill="#ffffff"/>
+    <line x1="589.0" y1="313.0" x2="589.0" y2="326.0" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+    <line x1="589.0" y1="390.0" x2="589.0" y2="403.0" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+    <line x1="544.0" y1="358.0" x2="557.0" y2="358.0" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+    <line x1="621.0" y1="358.0" x2="634.0" y2="358.0" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+
+  </g>
+</svg>

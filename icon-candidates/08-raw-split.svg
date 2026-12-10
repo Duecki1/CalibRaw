@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CalibRaw">
+  <rect width="1024" height="1024" fill="#15171c"/>
+
+  
+    <clipPath id="fr"><rect x="232" y="232" width="560" height="560" rx="88"/></clipPath>
+    <g clip-path="url(#fr)">
+      <rect x="232" y="232" width="560" height="560" fill="#a7adb5"/>
+      <circle cx="620" cy="420" r="92" fill="#d9dde1"/>
+      <polygon points="232,792 470,470 700,792" fill="#575d66"/>
+      <polygon points="500,792 690,560 880,792" fill="#6e747e"/>
+    </g>
+
+  <defs>
+    <clipPath id="left"><polygon points="232,232 570,232 440,792 232,792"/></clipPath>
+    <clipPath id="right"><polygon points="570,232 792,232 792,792 440,792"/></clipPath>
+  </defs>
+  <g clip-path="url(#left)">
+    <rect x="232" y="232" width="560" height="560" fill="#a7adb5"/>
+    <circle cx="620" cy="420" r="92" fill="#dfe3e7"/>
+    <polygon points="232,792 470,470 700,792" fill="#52575f"/>
+    <polygon points="500,792 690,560 880,792" fill="#3f444b"/>
+  </g>
+  <g clip-path="url(#right)">
+    <rect x="232" y="232" width="560" height="560" fill="#f2a13c"/>
+    <circle cx="620" cy="420" r="92" fill="#ffd94d"/>
+    <polygon points="232,792 470,470 700,792" fill="#2e6e63"/>
+    <polygon points="500,792 690,560 880,792" fill="#1f4e57"/>
+  </g>
+  <line x1="570" y1="232" x2="440" y2="792" stroke="#15171c" stroke-width="10"/>
+  <rect x="232" y="232" width="560" height="560" rx="88" fill="none" stroke="#f2f3f5" stroke-width="22"/>
+</svg>

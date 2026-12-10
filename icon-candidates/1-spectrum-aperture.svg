@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CalibRaw">
+<defs><linearGradient id="bl0" gradientUnits="userSpaceOnUse" x1="545.6" y1="386.5" x2="664.4" y2="248.0"><stop offset="0%" stop-color="#7eaad5"/><stop offset="100%" stop-color="#33567d"/></linearGradient><linearGradient id="bl1" gradientUnits="userSpaceOnUse" x1="637.5" y1="478.4" x2="816.8" y2="512.0"><stop offset="0%" stop-color="#7fd8e4"/><stop offset="100%" stop-color="#1f6f7c"/></linearGradient><linearGradient id="bl2" gradientUnits="userSpaceOnUse" x1="603.9" y1="603.9" x2="664.4" y2="776.0"><stop offset="0%" stop-color="#9ad97e"/><stop offset="100%" stop-color="#2e7a45"/></linearGradient><linearGradient id="bl3" gradientUnits="userSpaceOnUse" x1="478.4" y1="637.5" x2="359.6" y2="776.0"><stop offset="0%" stop-color="#f5c85c"/><stop offset="100%" stop-color="#8a6420"/></linearGradient><linearGradient id="bl4" gradientUnits="userSpaceOnUse" x1="386.5" y1="545.6" x2="207.2" y2="512.0"><stop offset="0%" stop-color="#f09a62"/><stop offset="100%" stop-color="#8a4526"/></linearGradient><linearGradient id="bl5" gradientUnits="userSpaceOnUse" x1="420.1" y1="420.1" x2="359.6" y2="248.0"><stop offset="0%" stop-color="#a88fe0"/><stop offset="100%" stop-color="#4e3d80"/></linearGradient></defs>
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="75%">
+      <stop offset="0%" stop-color="#1d212a"/>
+      <stop offset="70%" stop-color="#14171d"/>
+      <stop offset="100%" stop-color="#0e1014"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+
+  <circle cx="512" cy="512" r="398" fill="#171a20"/>
+  <circle cx="512" cy="512" r="398" fill="none" stroke="#262a32" stroke-width="4"/>
+  <polygon points="473.2,367.1 618.1,405.9 816.8,336.0 512.0,160.0" fill="url(#bl0)" stroke="#101216" stroke-width="9" stroke-linejoin="round"/><polygon points="618.1,405.9 656.9,550.8 816.8,688.0 816.8,336.0" fill="url(#bl1)" stroke="#101216" stroke-width="9" stroke-linejoin="round"/><polygon points="656.9,550.8 550.8,656.9 512.0,864.0 816.8,688.0" fill="url(#bl2)" stroke="#101216" stroke-width="9" stroke-linejoin="round"/><polygon points="550.8,656.9 405.9,618.1 207.2,688.0 512.0,864.0" fill="url(#bl3)" stroke="#101216" stroke-width="9" stroke-linejoin="round"/><polygon points="405.9,618.1 367.1,473.2 207.2,336.0 207.2,688.0" fill="url(#bl4)" stroke="#101216" stroke-width="9" stroke-linejoin="round"/><polygon points="367.1,473.2 473.2,367.1 512.0,160.0 207.2,336.0" fill="url(#bl5)" stroke="#101216" stroke-width="9" stroke-linejoin="round"/>
+  <defs>
+    <radialGradient id="pupil" cx="46%" cy="42%" r="70%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="55%" stop-color="#dbe9f7"/>
+      <stop offset="100%" stop-color="#9db9d6"/>
+    </radialGradient>
+  </defs>
+  <polygon points="473.2,367.1 618.1,405.9 656.9,550.8 550.8,656.9 405.9,618.1 367.1,473.2" fill="url(#pupil)"/>
+</svg>

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CalibRaw">
+
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="75%">
+      <stop offset="0%" stop-color="#1d212a"/>
+      <stop offset="70%" stop-color="#14171d"/>
+      <stop offset="100%" stop-color="#0e1014"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+
+  <defs>
+    <linearGradient id="prism" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2c3240"/>
+      <stop offset="100%" stop-color="#1a1e26"/>
+    </linearGradient>
+  </defs>
+  <line x1="622" y1="520" x2="946.2" y2="402.0" stroke="#ff5a4e" stroke-width="16" stroke-linecap="round" opacity="0.28"/><line x1="622" y1="520" x2="946.2" y2="402.0" stroke="#ff5a4e" stroke-width="9" stroke-linecap="round"/><line x1="622" y1="520" x2="959.5" y2="448.3" stroke="#ff9d3b" stroke-width="16" stroke-linecap="round" opacity="0.28"/><line x1="622" y1="520" x2="959.5" y2="448.3" stroke="#ff9d3b" stroke-width="9" stroke-linecap="round"/><line x1="622" y1="520" x2="966.2" y2="495.9" stroke="#ffd23b" stroke-width="16" stroke-linecap="round" opacity="0.28"/><line x1="622" y1="520" x2="966.2" y2="495.9" stroke="#ffd23b" stroke-width="9" stroke-linecap="round"/><line x1="622" y1="520" x2="966.2" y2="544.1" stroke="#5fd06a" stroke-width="16" stroke-linecap="round" opacity="0.28"/><line x1="622" y1="520" x2="966.2" y2="544.1" stroke="#5fd06a" stroke-width="9" stroke-linecap="round"/><line x1="622" y1="520" x2="959.5" y2="591.7" stroke="#4ec9d9" stroke-width="16" stroke-linecap="round" opacity="0.28"/><line x1="622" y1="520" x2="959.5" y2="591.7" stroke="#4ec9d9" stroke-width="9" stroke-linecap="round"/><line x1="622" y1="520" x2="946.2" y2="638.0" stroke="#8f7ae0" stroke-width="16" stroke-linecap="round" opacity="0.28"/><line x1="622" y1="520" x2="946.2" y2="638.0" stroke="#8f7ae0" stroke-width="9" stroke-linecap="round"/>
+  <line x1="96" y1="520" x2="400" y2="520" stroke="#ffffff" stroke-width="26" opacity="0.22" stroke-linecap="round"/>
+  <line x1="96" y1="520" x2="400" y2="520" stroke="#ffffff" stroke-width="14" stroke-linecap="round"/>
+  <polygon points="512,282 318,650 706,650" fill="url(#prism)"
+           stroke="#4a5160" stroke-width="22" stroke-linejoin="round"/>
+  <line x1="512" y1="296" x2="336" y2="632" stroke="#8a93a6" stroke-width="5" opacity="0.55" stroke-linecap="round"/>
+  <circle cx="398" cy="520" r="11" fill="#ffffff" opacity="0.95"/>
+</svg>

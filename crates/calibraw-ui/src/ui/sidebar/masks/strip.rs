@@ -27,8 +27,9 @@ impl Sidebar {
         frame: &eframe::Frame,
     ) {
         // The overlay layout's mask selector, New mask included, is the
-        // sheet's context bar.
+        // sheet's context bar; without masks the panel offers every kind.
         if app.masks.stack.masks.is_empty() {
+            Self::show_mask_start(ui, app, frame);
             return;
         }
         let sheet = crate::ui::layout::DevelopArrangement::current(app.caps(), ui.ctx())
@@ -53,6 +54,31 @@ impl Sidebar {
                 }
             }
         }
+    }
+
+    /// The Masks panel of a photo without masks: every kind as a tile, the
+    /// most used larger, each creating its mask as New mask's picker does.
+    fn show_mask_start(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
+        let picked = ui
+            .scope(|ui| {
+                ui.add_space(moduwu_design::SPACE_XS);
+                kind_picker::mask_start_tiles(ui)
+            })
+            .inner;
+        let Some(kind) = picked else {
+            return;
+        };
+        Self::requesting_new_content(app, frame, |app| {
+            Self::apply_mask_list_actions(
+                ui,
+                app,
+                frame,
+                MaskStripActions {
+                    command: Some(MaskStripCommand::CreateGroup(kind)),
+                    ..MaskStripActions::default()
+                },
+            );
+        });
     }
 
     /// The overlay layout's mask selector: the mask strip across `ui`, at

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CalibRaw">
+
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="75%">
+      <stop offset="0%" stop-color="#1d212a"/>
+      <stop offset="70%" stop-color="#14171d"/>
+      <stop offset="100%" stop-color="#0e1014"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+
+  <defs>
+    <linearGradient id="curve" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#4f84b9"/>
+      <stop offset="100%" stop-color="#7eaad5"/>
+    </linearGradient>
+    <linearGradient id="fillg" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#4f84b9" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#4f84b9" stop-opacity="0.4"/>
+    </linearGradient>
+    <clipPath id="gc"><circle cx="512" cy="512" r="292"/></clipPath>
+  </defs>
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#4f84b9" stop-opacity="0.28"/>
+      <stop offset="60%" stop-color="#4f84b9" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#4f84b9" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="512" cy="512" r="360" fill="#171a20"/>
+  <circle cx="512" cy="512" r="330" fill="url(#glow)"/>
+  <circle cx="512" cy="512" r="360" fill="none" stroke="#3a4048" stroke-width="5"/>
+  <line x1="808.0" y1="512.0" x2="860.0" y2="512.0" stroke="#7eaad5" stroke-width="8" stroke-linecap="round"/><line x1="817.2" y1="593.8" x2="848.1" y2="602.1" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="785.7" y1="670.0" x2="813.4" y2="686.0" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="735.4" y1="735.4" x2="758.1" y2="758.1" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="670.0" y1="785.7" x2="686.0" y2="813.4" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="593.8" y1="817.2" x2="602.1" y2="848.1" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="512.0" y1="808.0" x2="512.0" y2="860.0" stroke="#7eaad5" stroke-width="8" stroke-linecap="round"/><line x1="430.2" y1="817.2" x2="421.9" y2="848.1" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="354.0" y1="785.7" x2="338.0" y2="813.4" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="288.6" y1="735.4" x2="265.9" y2="758.1" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="238.3" y1="670.0" x2="210.6" y2="686.0" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="206.8" y1="593.8" x2="175.9" y2="602.1" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="216.0" y1="512.0" x2="164.0" y2="512.0" stroke="#7eaad5" stroke-width="8" stroke-linecap="round"/><line x1="206.8" y1="430.2" x2="175.9" y2="421.9" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="238.3" y1="354.0" x2="210.6" y2="338.0" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="288.6" y1="288.6" x2="265.9" y2="265.9" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="354.0" y1="238.3" x2="338.0" y2="210.6" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="430.2" y1="206.8" x2="421.9" y2="175.9" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="512.0" y1="216.0" x2="512.0" y2="164.0" stroke="#7eaad5" stroke-width="8" stroke-linecap="round"/><line x1="593.8" y1="206.8" x2="602.1" y2="175.9" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="670.0" y1="238.3" x2="686.0" y2="210.6" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="735.4" y1="288.6" x2="758.1" y2="265.9" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="785.7" y1="354.0" x2="813.4" y2="338.0" stroke="#454c58" stroke-width="5" stroke-linecap="round"/><line x1="817.2" y1="430.2" x2="848.1" y2="421.9" stroke="#454c58" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="512" cy="512" r="292" fill="none" stroke="#30343c" stroke-width="5"/>
+  <g clip-path="url(#gc)">
+    <line x1="220" y1="512" x2="804" y2="512" stroke="#262a32" stroke-width="4" stroke-dasharray="4 14"/>
+    <line x1="512" y1="220" x2="512" y2="804" stroke="#262a32" stroke-width="4" stroke-dasharray="4 14"/>
+    <path d="M 280 700 C 420 700 462 580 512 512 C 562 444 610 330 748 330 L 748 820 L 280 820 Z"
+          fill="url(#fillg)"/>
+    <path d="M 280 700 C 420 700 462 580 512 512 C 562 444 610 330 748 330"
+          fill="none" stroke="url(#curve)" stroke-width="17" stroke-linecap="round"/>
+  </g>
+  <circle cx="512" cy="512" r="26" fill="none" stroke="#7eaad5" stroke-width="9"/>
+  <circle cx="512" cy="512" r="7" fill="#7eaad5"/>
+</svg>

@@ -194,6 +194,8 @@ enum Setup {
     LightRays,
     /// New mask is open from the populated mask selector or desktop list.
     MaskPicker,
+    /// The photo has no masks: the Masks panel offers every kind.
+    MasksEmpty,
     /// A local curve takes the sheet when there is too little canvas.
     MaskCurve,
     /// Paint a stroke on the populated stack and verify thumbnail reuse.
@@ -233,7 +235,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 51] = [
+const CASES: [Case; 52] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -247,6 +249,10 @@ const CASES: [Case; 51] = [
         ..case("export-frame", AppTab::Develop, SidebarTab::Export)
     },
     case("masks", AppTab::Develop, SidebarTab::Masks),
+    Case {
+        setup: Setup::MasksEmpty,
+        ..case("masks-empty", AppTab::Develop, SidebarTab::Masks)
+    },
     case("inpainting", AppTab::Develop, SidebarTab::Inpainting),
     case("info", AppTab::Develop, SidebarTab::Info),
     case("settings", AppTab::Settings, SidebarTab::Adjustments),
@@ -493,7 +499,7 @@ impl Case {
             | Setup::EditHistory
             | Setup::SidePanelInfo => caps.is_desktop(),
             Setup::ExportProgress => caps.tasks_need_foreground,
-            Setup::ExportFrame => true,
+            Setup::ExportFrame | Setup::MasksEmpty => true,
             Setup::AiProgress => true,
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
         }
@@ -959,6 +965,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         if case.setup == Setup::LibrarySelecting {
                             app.library.begin_selection();
                         }
+                    }
+                    Setup::MasksEmpty => {
+                        app.masks.stack.clear();
+                        app.mark_all_mask_layers_dirty();
                     }
                     Setup::MaskBrush | Setup::MaskStroke => {
                         let (mask, component) = app

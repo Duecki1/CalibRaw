@@ -581,54 +581,99 @@ fn mask_kind_tile_label(kind: MaskKind) -> &'static str {
     }
 }
 
-/// Every available kind as a tile, filling the available width. An
-/// experimental kind carries a flask badge. Returns the clicked kind.
+/// The kinds the empty Masks panel shows large ([`mask_start_tiles`]): the
+/// ones most local edits start from.
+const FEATURED: [MaskKind; 2] = [MaskKind::Subject, MaskKind::Background];
+
+/// Every available kind as a tile, filling the available width: New mask's
+/// picker. Returns the clicked kind.
 pub(super) fn mask_kind_tiles(ui: &mut Ui) -> Option<MaskKind> {
+    kind_tile_groups(ui, false)
+}
+
+/// Every available kind as a tile, with [`FEATURED`] leading two to a row
+/// and larger: the Masks panel of a photo without masks. Their group shows
+/// whole at the Portrait sheet's automatic height. Returns the clicked kind.
+pub(super) fn mask_start_tiles(ui: &mut Ui) -> Option<MaskKind> {
+    kind_tile_groups(ui, true)
+}
+
+/// The kinds by group, each under its heading, as tiles filling the
+/// available width; `featured` draws [`FEATURED`] larger, two to a row,
+/// before the rest of their group. An experimental kind carries a flask
+/// badge. Returns the clicked kind.
+fn kind_tile_groups(ui: &mut Ui, featured: bool) -> Option<MaskKind> {
     let gap = moduwu_design::SPACE_SM;
     ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+    let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
     let mut picked = None;
     let size = TileSize {
-        height: if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
-            64.0
-        } else {
-            62.0
-        },
+        height: if touch { 64.0 } else { 62.0 },
         icon: 20.0,
         label: 11.0,
     };
-    let per_row = picker_columns(ui.available_width());
+    let large = TileSize {
+        height: if touch { 96.0 } else { 88.0 },
+        icon: 30.0,
+        label: 13.0,
+    };
+    // Under the large tiles, rows of three fill the width as most groups
+    // do: three kinds remain beside Subject and Background.
+    let columns = picker_columns(ui.available_width());
+    let per_row = if featured { columns.min(3) } else { columns };
     let width = moduwu_design::tile_width(ui, per_row);
     for (label, kinds) in GROUPS {
-        let kinds: Vec<_> = kinds
+        let (large_kinds, kinds): (Vec<_>, Vec<_>) = kinds
             .iter()
             .copied()
             .filter(|kind| kind.is_available())
-            .collect();
-        if kinds.is_empty() {
+            .partition(|kind| featured && FEATURED.contains(kind));
+        if large_kinds.is_empty() && kinds.is_empty() {
             continue;
         }
         moduwu_design::picker_heading(ui, tr(label));
-        for row in kinds.chunks(per_row) {
+        if !large_kinds.is_empty() {
+            let large_width = moduwu_design::tile_width(ui, FEATURED.len());
             ui.horizontal(|ui| {
-                for &kind in row {
-                    let mut tile =
-                        IconTile::new(mask_kind_icon(kind), tr(mask_kind_tile_label(kind)))
-                            .size(size)
-                            .wrap()
-                            .width(width);
-                    if kind.is_experimental() {
-                        tile = tile.badge(bold::FLASK);
-                    }
-                    let mut response = ui.add(tile);
-                    if kind.is_experimental() {
-                        response = response.on_hover_text(tr("Experimental"));
-                    }
-                    if response.clicked() {
+                for &kind in &large_kinds {
+                    if ui.add(kind_tile(kind, large, large_width)).clicked() {
                         picked = Some(kind);
                     }
                 }
             });
         }
+        for row in kinds.chunks(per_row) {
+            ui.horizontal(|ui| {
+                for &kind in row {
+                    if ui.add(kind_tile(kind, size, width)).clicked() {
+                        picked = Some(kind);
+                    }
+                }
+            });
+        }
+        if !large_kinds.is_empty() {
+            crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
+        }
     }
     picked
+}
+
+/// A kind's tile, `size` large and `width` points wide, with the flask badge
+/// and tooltip of an experimental kind.
+fn kind_tile(kind: MaskKind, size: TileSize, width: f32) -> impl egui::Widget {
+    move |ui: &mut Ui| {
+        let mut tile = IconTile::new(mask_kind_icon(kind), tr(mask_kind_tile_label(kind)))
+            .size(size)
+            .wrap()
+            .width(width);
+        if kind.is_experimental() {
+            tile = tile.badge(bold::FLASK);
+        }
+        let response = ui.add(tile);
+        if kind.is_experimental() {
+            response.on_hover_text(tr("Experimental"))
+        } else {
+            response
+        }
+    }
 }

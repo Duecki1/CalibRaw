@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CalibRaw">
+  <rect width="1024" height="1024" fill="#15171c"/>
+
+  <rect x="232" y="272" width="560" height="480" rx="56" fill="#f4f2ed"/>
+  <g transform="translate(232 272)">
+    <rect x="48.0" y="48.5" width="136" height="109" rx="20" fill="#735244"/><rect x="212.0" y="48.5" width="136" height="109" rx="20" fill="#C29682"/><rect x="376.0" y="48.5" width="136" height="109" rx="20" fill="#4f84b9"/><rect x="48.0" y="185.5" width="136" height="109" rx="20" fill="#576C43"/><rect x="212.0" y="185.5" width="136" height="109" rx="20" fill="#D67E2C"/><rect x="376.0" y="185.5" width="136" height="109" rx="20" fill="#505BA6"/><rect x="48.0" y="322.5" width="136" height="109" rx="20" fill="#C15A63"/><rect x="212.0" y="322.5" width="136" height="109" rx="20" fill="#E0A32E"/><rect x="376.0" y="322.5" width="136" height="109" rx="20" fill="#383D96"/>
+  </g>
+  
+    <circle cx="676.0" cy="375.0" r="34" fill="none" stroke="#ffffff" stroke-width="7"/>
+    <circle cx="676.0" cy="375.0" r="10.2" fill="#ffffff"/>
+    <line x1="676.0" y1="330.0" x2="676.0" y2="343.0" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+    <line x1="676.0" y1="407.0" x2="676.0" y2="420.0" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+    <line x1="631.0" y1="375.0" x2="644.0" y2="375.0" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+    <line x1="708.0" y1="375.0" x2="721.0" y2="375.0" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+
+</svg>
