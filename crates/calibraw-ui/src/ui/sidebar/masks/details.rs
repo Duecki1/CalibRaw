@@ -398,7 +398,9 @@ impl Sidebar {
                     };
                     match mask_section {
                         MaskSection::Properties => {
-                            crate::ui::sheet_reveal::count_sliders(ui);
+                            // No reveal marks: every kind of mask keeps the
+                            // sheet's default height, so the photo above it
+                            // stays put while masks are switched.
                             let changes = Self::show_mask_property_cards(
                                 ui,
                                 mask,
@@ -410,7 +412,6 @@ impl Sidebar {
                                 can_add_group,
                                 &mut requests,
                             );
-                            crate::ui::sheet_reveal::end_count(ui, ui.min_rect().bottom());
                             geometry_changed |= changes.geometry;
                             outline_changed |= changes.outline;
                             adjustments_changed |= changes.adjustments;

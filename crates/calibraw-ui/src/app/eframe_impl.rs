@@ -432,6 +432,7 @@ impl eframe::App for CalibRawApp {
             && crate::ui::layout::DevelopArrangement::current(caps, ui.ctx())
                 == crate::ui::layout::DevelopArrangement::Overlay;
         super::canvas_gesture::begin_frame(ui.ctx(), overlay_develop);
+        self.settle_awaiting_draw(ui.ctx(), overlay_develop);
         self.refresh_status();
         let surfaces = crate::ui::layout::DockedSurfaces::of(ui.ctx());
         let docked_develop =

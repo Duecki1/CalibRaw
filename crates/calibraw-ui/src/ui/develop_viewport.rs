@@ -296,7 +296,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         PhotoPlacement::AboveEditHeight
     };
     let size = app.preferences.develop_sheet_size;
-    let rest = app.develop_ui.sidebar_open.then_some(size);
+    let rest = sheet_open(app).then_some(size);
     let dragged = context.data(|data| data.get_temp::<f32>(height_id.with("drag")));
     let (height, photo_reserve) = match dragged {
         Some(height) => (
@@ -462,7 +462,7 @@ fn show_sheet(
                 egui::WidgetInfo::labeled(
                     egui::WidgetType::Button,
                     true,
-                    if app.develop_ui.sidebar_open {
+                    if sheet_open(app) {
                         tr("Collapse tools")
                     } else {
                         tr("Expand tools")
@@ -645,6 +645,7 @@ fn drag_sheet(
         // egui starts a drag once a still finger outlasts its click time,
         // which would pin the sheet under the finger again.
         if hold.long_press_at.is_some() && handle.is_pointer_button_down_on() {
+            app.masks.stop_awaiting_draw();
             settle(app, Some(SheetSize::Auto));
         }
         context.data_mut(|data| {
@@ -654,6 +655,9 @@ fn drag_sheet(
         return;
     }
     if handle.drag_started() {
+        // The drag takes the sheet from where it shows, folded for a new
+        // mask too; its release decides where it rests.
+        app.masks.stop_awaiting_draw();
         if let Some(pointer) = handle.interact_pointer_pos() {
             context.data_mut(|data| data.insert_temp(grab_id, pointer.y - sheet.top()));
         }
@@ -680,11 +684,20 @@ fn drag_sheet(
         return;
     }
     if handle.secondary_clicked() {
+        app.masks.stop_awaiting_draw();
         settle(app, Some(SheetSize::Auto));
     } else if handle.clicked() {
-        let unfold = !app.develop_ui.sidebar_open;
+        let unfold = !sheet_open(app);
+        app.masks.stop_awaiting_draw();
         settle(app, unfold.then_some(app.preferences.develop_sheet_size));
     }
+}
+
+/// Whether the sheet is open: the sidebar is, and no new mask waits to be
+/// drawn ([`crate::app::AwaitingDraw`]), which folds it while the photo is
+/// drawn on.
+fn sheet_open(app: &CalibRawApp) -> bool {
+    app.develop_ui.sidebar_open && !app.masks.awaits_draw()
 }
 
 /// Rests the sheet open at `size`, which is remembered, or folds it at `None`.

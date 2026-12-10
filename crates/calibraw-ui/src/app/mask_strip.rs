@@ -265,11 +265,33 @@ impl CalibRawApp {
         mask_index: usize,
     ) {
         self.activate_mask_tool(kind);
+        self.masks.awaiting_draw = AwaitingDraw::of_new(&self.masks.stack, kind);
         self.prepare_content_mask(frame, kind);
         self.mark_mask_geometry_dirty(mask_index);
         self.masks.thumbnail_component_mask = None;
         if let Some(tip) = super::tips::mask_tip(kind) {
             self.offer_tip(tip);
+        }
+    }
+
+    /// Ends the wait for a new component to be drawn ([`AwaitingDraw`]) once
+    /// it no longer holds, so the Portrait sheet returns. Runs before
+    /// anything draws; `overlay` says Develop shows the overlay arrangement,
+    /// the only one whose sheet folds for it.
+    pub(crate) fn settle_awaiting_draw(&mut self, ctx: &egui::Context, overlay: bool) {
+        let Some(awaiting) = self.masks.awaiting_draw else {
+            return;
+        };
+        let gesture = self.masks.drag.is_some()
+            || self.masks.last_brush_point.is_some()
+            || ctx.input(|input| input.pointer.primary_down());
+        let holds = overlay
+            && self.ui.active_tab == AppTab::Develop
+            && self.ui.sidebar_tab == SidebarTab::Masks
+            && awaiting.holds(&self.masks.stack, gesture);
+        if !holds {
+            self.masks.awaiting_draw = None;
+            ctx.request_repaint();
         }
     }
 

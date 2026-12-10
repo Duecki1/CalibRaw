@@ -238,6 +238,7 @@ impl CalibRawApp {
                 selected_refine_area: None,
                 drag: None,
                 last_brush_point: None,
+                awaiting_draw: None,
                 touch_gesture_backup: None,
                 interaction_dirty_layer: None,
                 interaction_last_upload: None,

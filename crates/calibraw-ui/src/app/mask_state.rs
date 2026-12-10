@@ -53,6 +53,70 @@ pub(crate) struct MaskTouchGestureBackup {
     pub(super) object_cache: Option<(ObjectTarget, ObjectInferenceCache)>,
 }
 
+/// A component just added that is drawn on the photo. The Portrait sheet
+/// folds to its handle and the mask strip while it waits, so the photo is
+/// free to draw on ([`crate::ui::develop_viewport`]).
+///
+/// The wait ends once a shape drawn in one gesture is there: a radial or
+/// linear gradient, an object's first stroke or a colour range's sample. A
+/// brush or path takes many strokes or points, so its wait lasts until the
+/// user unfolds the sheet. Selecting anything else, or leaving Masks, ends
+/// it too ([`CalibRawApp::settle_awaiting_draw`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AwaitingDraw {
+    mask_index: usize,
+    component_index: usize,
+    kind: MaskKind,
+}
+
+impl AwaitingDraw {
+    /// The wait for the stack's selected component, just added as `kind`;
+    /// `None` for a kind with nothing to draw, such as the AI masks.
+    pub(super) fn of_new(stack: &MaskStack, kind: MaskKind) -> Option<Self> {
+        let drawn = matches!(
+            kind,
+            MaskKind::Radial
+                | MaskKind::Linear
+                | MaskKind::Path
+                | MaskKind::Brush
+                | MaskKind::Object
+                | MaskKind::ColorRange
+        );
+        let (mask_index, component_index) = stack.selected_mask.zip(stack.selected_component)?;
+        drawn.then_some(Self {
+            mask_index,
+            component_index,
+            kind,
+        })
+    }
+
+    /// Whether the wait goes on: its component is still selected and not yet
+    /// drawn. `gesture` says a press on the photo still runs, which the shape
+    /// is drawn by until it lifts.
+    pub(super) fn holds(self, stack: &MaskStack, gesture: bool) -> bool {
+        if stack.selected_mask != Some(self.mask_index)
+            || stack.selected_component != Some(self.component_index)
+        {
+            return false;
+        }
+        let Some(component) = stack
+            .selected_component()
+            .filter(|component| component.kind == self.kind)
+        else {
+            return false;
+        };
+        let drawn = match &component.geometry {
+            MaskGeometry::Radial { initialized, .. } | MaskGeometry::Linear { initialized, .. } => {
+                *initialized
+            }
+            MaskGeometry::Object { strokes, .. } => !strokes.is_empty(),
+            MaskGeometry::ColorRange { sampled, .. } => *sampled,
+            _ => false,
+        };
+        gesture || !drawn
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum MaskOverlayBlink {
     #[default]
@@ -255,6 +319,8 @@ pub(crate) struct MaskState {
     pub(crate) selected_refine_area: Option<usize>,
     pub(crate) drag: Option<MaskDragState>,
     pub(crate) last_brush_point: Option<[f32; 2]>,
+    /// The new component the Portrait sheet folds for, until it is drawn.
+    pub(super) awaiting_draw: Option<AwaitingDraw>,
     pub(crate) touch_gesture_backup: Option<MaskTouchGestureBackup>,
     pub(crate) interaction_dirty_layer: Option<usize>,
     pub(crate) interaction_last_upload: Option<Instant>,
@@ -277,4 +343,18 @@ pub(crate) struct MaskState {
     /// receive. It reads them only while it follows a drag in sync; otherwise
     /// it uploads every mask before it renders again.
     pub(crate) reduced_dirty_layers: [bool; MAX_LOCAL_MASKS],
+}
+
+impl MaskState {
+    /// Whether a new component waits to be drawn ([`AwaitingDraw`]), so the
+    /// Portrait sheet folds for it.
+    pub(crate) fn awaits_draw(&self) -> bool {
+        self.awaiting_draw.is_some()
+    }
+
+    /// Ends the wait, as the user unfolding the sheet does; whether there
+    /// was one.
+    pub(crate) fn stop_awaiting_draw(&mut self) -> bool {
+        self.awaiting_draw.take().is_some()
+    }
 }

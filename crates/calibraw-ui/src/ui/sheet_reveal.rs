@@ -4,9 +4,9 @@
 //! Each tab and section sets its own automatic height: the controls a section
 //! draws as usual, and where a block of them must show whole, such as
 //! Grading's wheel, it marks the block's end with [`reveal_to`]. An added
-//! effect's or a mask component's card shows its first [`CARD_SLIDERS`]
-//! sliders and every other control above them ([`count_sliders`]). A section
-//! that marks nothing keeps the sheet's default height. The sheet measures
+//! effect's card shows its first [`CARD_SLIDERS`] sliders and every other
+//! control above them ([`count_sliders`]). A section that marks nothing, such
+//! as a mask's properties, keeps the sheet's default height. The sheet measures
 //! its controls between [`begin`] and [`finish`] and sizes the automatic
 //! height from the frame before ([`measured`]), so a switched tab takes its
 //! height a frame late and the sheet animates there. A sheet the user sized

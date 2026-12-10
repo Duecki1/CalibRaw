@@ -96,7 +96,10 @@ impl CalibRawApp {
     fn select_sidebar_tab_action(&mut self, tab: SidebarTab) {
         let previous = self.ui.sidebar_tab;
         if previous == tab {
-            self.develop_ui.sidebar_open = !self.develop_ui.sidebar_open;
+            // A sheet folded for a new mask to be drawn unfolds, as its
+            // handle does.
+            self.develop_ui.sidebar_open =
+                self.masks.stop_awaiting_draw() || !self.develop_ui.sidebar_open;
             return;
         }
         self.develop_ui.sidebar_open = true;
