@@ -9,7 +9,8 @@
 //! anchor positions, [`WatermarkPlacement::DEFAULT_MARGIN`] from the edges,
 //! and guides show the lines it met. Double-click it to return it to the
 //! default corner at its size. A focused watermark moves one percent of the
-//! frame's shorter edge per arrow key, a fifth of that with Shift.
+//! frame's shorter edge per arrow key, a fifth of that with Shift. One found
+//! wholly outside its frame is brought back inside.
 
 use super::super::snapping::{SnapLines, Snapped, SNAP_REACH};
 use super::super::*;
@@ -79,6 +80,24 @@ impl Preview {
         let Some((_, image)) = view.shown_image() else {
             return output;
         };
+        // A watermark wholly outside its frame draws nothing and cannot be
+        // grabbed: earlier builds could size one off the frame and save it.
+        // It returns to the nearest place inside, at its size. Every frame
+        // has the same shape, so the first decides.
+        if let Some(&frame) = frames.first() {
+            let rect = screen_rect(view.placement, image, frame);
+            if !rect.intersect(frame).is_positive() {
+                let origin = [
+                    kept_inside(rect.left(), rect.width(), frame.x_range()) - frame.left(),
+                    kept_inside(rect.top(), rect.height(), frame.y_range()) - frame.top(),
+                ];
+                let kept = view
+                    .placement
+                    .moved_to(image, [frame.width(), frame.height()], origin);
+                output.action = (kept != view.placement).then_some(WatermarkAction::Place(kept));
+                return output;
+            }
+        }
         for (index, &frame) in frames.iter().enumerate() {
             if let Some((action, activity)) =
                 Self::watermark_frame_action(ui, view.placement, image, index, frame, layout)
@@ -278,7 +297,8 @@ impl Preview {
         let scale = (reach.x * extent.x + reach.y * extent.y) / extent.length_sq().max(1e-6);
         let resized = placement.with_size(placement.size() * scale.max(0.0));
         let size = screen_rect(resized, image, frame).size();
-        let origin = held - frame.min - size * egui::vec2(corner[0], corner[1]);
+        // The held corner lies at the opposite side of each axis.
+        let origin = held - frame.min - size * egui::vec2(1.0 - corner[0], 1.0 - corner[1]);
         let resized =
             resized.with_origin(image, [frame.width(), frame.height()], [origin.x, origin.y]);
         (resized != placement).then_some(resized)
