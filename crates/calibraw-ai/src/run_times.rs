@@ -10,8 +10,8 @@
 //! Runs and the sessions loaded for them are noted on the job's thread
 //! (`FallbackSession::run_with_fallback`, `slot`) and kept when the job
 //! succeeds (`spawn_job`). Loading counts because a job of several models
-//! loads them again each time (`slot` keeps one), which often takes longer
-//! than the runs; downloads and the work before and after a run do not.
+//! loads them again each time (`slot` keeps one load unit, such as SAM's
+//! encoder and decoder), which often takes longer than the runs; downloads and the work before and after a run do not.
 //! The times are saved in the model folder for one device; a file measured
 //! on other hardware, such as a synced model folder, is ignored and replaced.
 

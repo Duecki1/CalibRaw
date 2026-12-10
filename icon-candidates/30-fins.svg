@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CalibRaw">
+  <rect width="1024" height="1024" fill="#0b0e14"/>
+
+  <defs><linearGradient id="w0" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#59d0e8"/><stop offset="1" stop-color="#4f84b9"/></linearGradient><linearGradient id="w1" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7eaad5"/><stop offset="1" stop-color="#5f7ad8"/></linearGradient><linearGradient id="w2" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b39ae8"/><stop offset="1" stop-color="#8b7ad8"/></linearGradient></defs>
+  <path d="M 176 372 C 300 300 400 444 512 372 C 624 300 724 444 848 372" fill="none" stroke="url(#w0)" stroke-width="68" stroke-linecap="round"/><path d="M 176 528 C 300 456 400 600 512 528 C 624 456 724 600 848 528" fill="none" stroke="url(#w1)" stroke-width="68" stroke-linecap="round"/><path d="M 176 684 C 300 612 400 756 512 684 C 624 612 724 756 848 684" fill="none" stroke="url(#w2)" stroke-width="68" stroke-linecap="round"/>
+</svg>

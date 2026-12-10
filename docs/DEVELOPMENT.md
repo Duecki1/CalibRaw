@@ -181,7 +181,8 @@ stay selectable. Setup preselects the recommended quality of every feature
 whose quality the user has not chosen.
 
 A use's time is the sum of its models' times, session loading included
-(a job of several models loads them again each time, see `slot`). Each model's
+(a job of several models loads them again each time, unless they share a
+load unit such as SAM's encoder and decoder, see `slot`). Each model's
 time is the median of its last five successful jobs for that quality on this
 device (`run_times`, saved as `run-times.json` in the model folder and
 ignored on other hardware), or before it has run, its reference time scaled by

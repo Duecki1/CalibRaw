@@ -1,5 +1,5 @@
-//! The one loaded model session, and which features may keep theirs loaded
-//! between jobs.
+//! The loaded model sessions, one unit of models at a time (`LoadUnit`), and
+//! which features may keep theirs loaded between jobs.
 
 use crate::placement::{
     ai_acceleration_enabled, create_session_with_fallback, provider_generation, FallbackSession,
@@ -56,16 +56,64 @@ pub(crate) enum ModelRetention {
     OneShot,
 }
 
-struct ActiveModel<S> {
+/// The models the slot holds together: they load beside each other and
+/// unload as one. SAM's encoder and decoder are one unit: an object job runs
+/// the encoder for each new crop and the decoder after it, so held apart
+/// they would unload and load each other on every crop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LoadUnit {
+    Model(AiModel),
+    Sam,
+    SamHq,
+}
+
+impl LoadUnit {
+    const fn of(model: AiModel) -> Self {
+        match model {
+            AiModel::SamEncoder | AiModel::SamDecoder => Self::Sam,
+            AiModel::SamHqEncoder | AiModel::SamHqDecoder => Self::SamHq,
+            _ => Self::Model(model),
+        }
+    }
+}
+
+struct LoadedModel<S> {
     model: AiModel,
-    retention: ModelRetention,
-    provider_generation: u64,
-    acceleration_enabled: bool,
     session: S,
 }
 
+/// The loaded sessions of one `LoadUnit`, at most one per model.
+struct ActiveUnit<S> {
+    unit: LoadUnit,
+    /// The retention its last lease asked for; it applies to the whole unit.
+    retention: ModelRetention,
+    provider_generation: u64,
+    acceleration_enabled: bool,
+    models: Vec<LoadedModel<S>>,
+}
+
+impl<S> ActiveUnit<S> {
+    fn session(&self, model: AiModel) -> Option<&S> {
+        self.models
+            .iter()
+            .find(|loaded| loaded.model == model)
+            .map(|loaded| &loaded.session)
+    }
+
+    fn session_mut(&mut self, model: AiModel) -> Option<&mut S> {
+        self.models
+            .iter_mut()
+            .find(|loaded| loaded.model == model)
+            .map(|loaded| &mut loaded.session)
+    }
+
+    fn model_ids(&self) -> Vec<AiModel> {
+        self.models.iter().map(|loaded| loaded.model).collect()
+    }
+}
+
 struct RuntimeSlot<S> {
-    active: Option<ActiveModel<S>>,
+    active: Option<ActiveUnit<S>>,
 }
 
 impl<S> Default for RuntimeSlot<S> {
@@ -77,7 +125,8 @@ impl<S> Default for RuntimeSlot<S> {
 impl<S> RuntimeSlot<S> {
     /// The loaded session of `model`, or a new one from `create`. A loaded
     /// session is reused while the providers are unchanged and `reusable`
-    /// accepts it.
+    /// accepts it. A model of another unit unloads the loaded unit first; a
+    /// model of the loaded unit loads beside the sessions already there.
     fn ensure_model<E>(
         &mut self,
         model: AiModel,
@@ -87,33 +136,60 @@ impl<S> RuntimeSlot<S> {
         reusable: impl FnOnce(&S) -> bool,
         create: impl FnOnce() -> std::result::Result<S, E>,
     ) -> std::result::Result<&mut S, E> {
-        let reusable = self.active.as_ref().is_some_and(|active| {
-            active.model == model
-                && active.provider_generation == provider_generation
-                && active.acceleration_enabled == acceleration_enabled
-                && reusable(&active.session)
+        let unit = LoadUnit::of(model);
+        let other_unit = self.active.as_ref().is_some_and(|active| {
+            active.unit != unit
+                || active.provider_generation != provider_generation
+                || active.acceleration_enabled != acceleration_enabled
         });
-        if !reusable {
-            if let Some(active) = self.active.take() {
-                log::info!("unloading cached AI model session: {:?}", active.model);
-                drop(active);
-            }
-            let session = create()?;
-            log::info!("loaded AI model session: {model:?}");
-            self.active = Some(ActiveModel {
-                model,
-                retention,
-                provider_generation,
-                acceleration_enabled,
-                session,
-            });
-        } else if let Some(active) = self.active.as_mut() {
-            active.retention = retention;
+        if other_unit {
+            self.unload("unloading cached AI model session");
         }
+        let active = self.active.get_or_insert_with(|| ActiveUnit {
+            unit,
+            retention,
+            provider_generation,
+            acceleration_enabled,
+            models: Vec::new(),
+        });
+        active.retention = retention;
+        let loaded = active
+            .models
+            .iter()
+            .position(|loaded| loaded.model == model);
+        let index = match loaded {
+            Some(index) if reusable(&active.models[index].session) => Ok(index),
+            stale => {
+                if let Some(index) = stale {
+                    let stale = active.models.swap_remove(index);
+                    log::info!("unloading cached AI model session: {:?}", stale.model);
+                    drop(stale);
+                }
+                create().map(|session| {
+                    log::info!("loaded AI model session: {model:?}");
+                    active.models.push(LoadedModel { model, session });
+                    active.models.len() - 1
+                })
+            }
+        };
+        let index = match index {
+            Ok(index) => index,
+            Err(error) => {
+                if self
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| active.models.is_empty())
+                {
+                    self.active = None;
+                }
+                return Err(error);
+            }
+        };
         Ok(&mut self
             .active
             .as_mut()
-            .expect("AI session was just created")
+            .expect("the AI model unit was just loaded")
+            .models[index]
             .session)
     }
 
@@ -127,20 +203,32 @@ impl<S> RuntimeSlot<S> {
             active.provider_generation == provider_generation
                 && active.acceleration_enabled == acceleration_enabled
                 && active.retention == ModelRetention::WhileWarm
-                && warm.contains(active.model.spec().feature)
+                && active
+                    .models
+                    .iter()
+                    .all(|loaded| warm.contains(loaded.model.spec().feature))
         });
         if !retain {
-            if let Some(active) = self.active.take() {
-                log::info!("unloading AI model session: {:?}", active.model);
-                drop(active);
+            self.unload("unloading AI model session");
+        }
+    }
+
+    /// Unloads the loaded unit, logging each of its models with `message`.
+    fn unload(&mut self, message: &str) {
+        if let Some(active) = self.active.take() {
+            for model in active.model_ids() {
+                log::info!("{message}: {model:?}");
             }
         }
     }
 
-    /// Unloads the loaded session if `unload` says so.
-    fn unload_if(&mut self, unload: impl FnOnce(&S) -> bool) -> Option<AiModel> {
-        let active = self.active.take_if(|active| unload(&active.session))?;
-        Some(active.model)
+    /// Unloads the loaded unit if `unload` says so of any of its sessions,
+    /// returning its models.
+    fn unload_if(&mut self, mut unload: impl FnMut(&S) -> bool) -> Option<Vec<AiModel>> {
+        let active = self
+            .active
+            .take_if(|active| active.models.iter().any(|loaded| unload(&loaded.session)))?;
+        Some(active.model_ids())
     }
 }
 
@@ -208,13 +296,15 @@ pub fn release_idle_gpu_session() {
         Err(TryLockError::Poisoned(error)) => error.into_inner(),
         Err(TryLockError::WouldBlock) => return,
     };
-    if let Some(model) = slot.unload_if(FallbackSession::on_gpu) {
-        log::info!("unloaded idle AI model session {model:?} to free GPU memory");
+    if let Some(models) = slot.unload_if(FallbackSession::on_gpu) {
+        log::info!("unloaded idle AI model sessions {models:?} to free GPU memory");
     }
 }
 
 pub(crate) struct ModelSessionGuard {
     runtime: Option<MutexGuard<'static, RuntimeSlot<FallbackSession>>>,
+    /// The model whose session the lease runs.
+    model: AiModel,
     /// Marks the lease as GPU work until it ends; see `placement::job_record`.
     gpu_job: Option<GpuJobRecord>,
 }
@@ -223,27 +313,26 @@ impl Deref for ModelSessionGuard {
     type Target = FallbackSession;
 
     fn deref(&self) -> &Self::Target {
-        &self
-            .runtime
+        self.runtime
             .as_ref()
             .expect("AI model session lease was already released")
             .active
             .as_ref()
+            .and_then(|active| active.session(self.model))
             .expect("AI model session lease has no active session")
-            .session
     }
 }
 
 impl DerefMut for ModelSessionGuard {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self
-            .runtime
+        let model = self.model;
+        self.runtime
             .as_mut()
             .expect("AI model session lease was already released")
             .active
             .as_mut()
+            .and_then(|active| active.session_mut(model))
             .expect("AI model session lease has no active session")
-            .session
     }
 }
 
@@ -257,10 +346,10 @@ impl Drop for ModelSessionGuard {
             provider_generation(),
             ai_acceleration_enabled(),
         );
-        // A warm GPU session holds its peak; it stays only while the GPU
-        // keeps room for the editor beside it.
-        if let Some(model) = guard.unload_if(|session| !session.may_stay_loaded()) {
-            log::info!("unloaded AI model session {model:?} after its job to free GPU memory");
+        // A warm GPU session holds its peak; its unit stays only while the
+        // GPU keeps room for the editor beside it.
+        if let Some(models) = guard.unload_if(|session| !session.may_stay_loaded()) {
+            log::info!("unloaded AI model sessions {models:?} after their job to free GPU memory");
         }
         // End the record while the lease is held: once it is released, the
         // next lease may begin its own record, which this one must not clear.
@@ -285,7 +374,7 @@ pub(crate) fn acquire_model_session(
     let mut runtime = lock_runtime();
     let provider_generation = provider_generation();
     let acceleration_enabled = ai_acceleration_enabled();
-    runtime.ensure_model(
+    let session = runtime.ensure_model(
         model,
         retention,
         provider_generation,
@@ -293,8 +382,8 @@ pub(crate) fn acquire_model_session(
         // A session on the CPU for lack of GPU memory moves to the GPU once
         // the GPU has room.
         |session| !session.gpu_now_fits(),
-        // Loading counts toward the job's time on this device: with one
-        // slot, a job of several models loads them again each time.
+        // Loading counts toward the job's time on this device: a job of
+        // several models outside one unit loads them again each time.
         || {
             let started = Instant::now();
             let session = create_session_with_fallback(model, source, options)?;
@@ -302,12 +391,10 @@ pub(crate) fn acquire_model_session(
             anyhow::Ok(session)
         },
     )?;
-    let gpu_job = runtime
-        .active
-        .as_ref()
-        .and_then(|active| active.session.record_gpu_job());
+    let gpu_job = session.record_gpu_job();
     Ok(ModelSessionGuard {
         runtime: Some(runtime),
+        model,
         gpu_job,
     })
 }

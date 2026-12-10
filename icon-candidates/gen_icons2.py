@@ -41,26 +41,19 @@ def crosshair(cx, cy, r, sw=7, tick=11):
 # ------------------------------------------------- 06: C-shaped aperture
 def icon_06():
     cx = cy = 512
-    R, RI = 382.0, 132.0
+    R, RI = 380.0, 172.0
     blades = []
-    for k in range(5):                     # blade centered at k*60+60..300, gap at 0 deg
-        c = 60 + k * 60                    # 60,120,180,240,300
-        a1, a2 = c - 27, c + 27
-        o1, o2 = polar(cx, cy, R, a1), polar(cx, cy, R, a2)
-        i1, i2 = polar(cx, cy, RI, a1 - 16), polar(cx, cy, RI, a2 - 16)
-        # outer arc as polyline for smoothness
-        opts = [polar(cx, cy, R, a) for a in range(int(a1), int(a2) + 1, 3)]
+    for k in range(5):                     # blade centered at 60..300 deg, opening at 0 (right)
+        c = 60 + k * 60
+        i1 = polar(cx, cy, RI, c - 30)
+        i2 = polar(cx, cy, RI, c + 30)
+        opts = [polar(cx, cy, R, a) for a in range(int(c - 30), int(c + 30) + 1, 3)]
         poly = " ".join(pt(p) for p in [i1] + opts + [i2])
         fill = AB if k == 2 else W          # left blade in accent
-        blades.append(f'<polygon points="{poly}" fill="{fill}"/>')
+        blades.append(f'<polygon points="{poly}" fill="{fill}" stroke="{BG}" '
+                      f'stroke-width="14" stroke-linejoin="round"/>')
     body = f"""
   {''.join(blades)}
-  <circle cx="512" cy="512" r="46" fill="{AB if True else W}"/>
-"""
-    # center dot only makes sense if hole shows bg; keep white ring instead
-    body = f"""
-  {''.join(blades)}
-  <circle cx="512" cy="512" r="40" fill="{W}"/>
 """
     return head() + body + "</svg>\n"
 
@@ -104,24 +97,26 @@ def scene(prefix, sky, sun, m1, m2, x0, y0, x1, y1):
 
 def icon_08():
     body = f"""
-  {scene("fr", "#a7adb5", "#d9dde1", "#575d66", "#6e747e", 232, 232, 792, 792)}
   <defs>
+    <clipPath id="fr"><rect x="232" y="232" width="560" height="560" rx="88"/></clipPath>
     <clipPath id="left"><polygon points="232,232 570,232 440,792 232,792"/></clipPath>
     <clipPath id="right"><polygon points="570,232 792,232 792,792 440,792"/></clipPath>
   </defs>
-  <g clip-path="url(#left)">
-    <rect x="232" y="232" width="560" height="560" fill="#a7adb5"/>
-    <circle cx="620" cy="420" r="92" fill="#dfe3e7"/>
-    <polygon points="232,792 470,470 700,792" fill="#52575f"/>
-    <polygon points="500,792 690,560 880,792" fill="#3f444b"/>
+  <g clip-path="url(#fr)">
+    <g clip-path="url(#left)">
+      <rect x="232" y="232" width="560" height="560" fill="#a7adb5"/>
+      <circle cx="620" cy="420" r="92" fill="#dfe3e7"/>
+      <polygon points="232,792 470,470 700,792" fill="#52575f"/>
+      <polygon points="500,792 690,560 880,792" fill="#3f444b"/>
+    </g>
+    <g clip-path="url(#right)">
+      <rect x="232" y="232" width="560" height="560" fill="#f2a13c"/>
+      <circle cx="620" cy="420" r="92" fill="#ffd94d"/>
+      <polygon points="232,792 470,470 700,792" fill="#2e6e63"/>
+      <polygon points="500,792 690,560 880,792" fill="#1f4e57"/>
+    </g>
+    <line x1="570" y1="232" x2="440" y2="792" stroke="{BG}" stroke-width="10"/>
   </g>
-  <g clip-path="url(#right)">
-    <rect x="232" y="232" width="560" height="560" fill="#f2a13c"/>
-    <circle cx="620" cy="420" r="92" fill="#ffd94d"/>
-    <polygon points="232,792 470,470 700,792" fill="#2e6e63"/>
-    <polygon points="500,792 690,560 880,792" fill="#1f4e57"/>
-  </g>
-  <line x1="570" y1="232" x2="440" y2="792" stroke="{BG}" stroke-width="10"/>
   <rect x="232" y="232" width="560" height="560" rx="88" fill="none" stroke="{W}" stroke-width="22"/>
 """
     return head() + body + "</svg>\n"
@@ -150,8 +145,8 @@ def icon_10():
     arcs = []
     for k in range(5):
         c = 60 + k * 60
-        d = arcpath(cx, cy, r, c - 24, c + 24)
-        arcs.append(f'<path d="{d}" fill="none" stroke="{cols[k]}" stroke-width="{sw}" stroke-linecap="round"/>')
+        d = arcpath(cx, cy, r, c - 25.5, c + 25.5)
+        arcs.append(f'<path d="{d}" fill="none" stroke="{cols[k]}" stroke-width="{sw}" stroke-linecap="butt"/>')
     body = f"""
   {''.join(arcs)}
   <circle cx="512" cy="512" r="58" fill="{W}"/>
@@ -177,20 +172,28 @@ def icon_12():
         for c in range(n):
             key = ("R" if (r + c) % 2 == 0 else "G") if r % 2 == 0 else ("G" if (r + c) % 2 == 0 else "B")
             cells.append(f'<rect x="{x0+c*cell}" y="{y0+r*cell}" width="{cell}" height="{cell}" fill="{bayer[key]}"/>')
+    # staircase boundary between mosaic and smooth gradient
+    steps = [0, 0, 1, 1, 1, 2, 2, 2, 2, 3]
+    bx = [470 + 55 * s for s in steps]
+    stair = " ".join(pt((bx[r], y0 + cell * (r + 1))) for r in range(n))
+    mosaic_clip = f"232,232 {bx[0]:.0f},232 {stair} 232,792"
     body = f"""
   <defs>
     <clipPath id="fr"><rect x="{x0}" y="{y0}" width="{side}" height="{side}" rx="{rx}"/></clipPath>
+    <clipPath id="mos"><polygon points="{mosaic_clip}"/></clipPath>
     <linearGradient id="blend" x1="{x0}" y1="0" x2="{x0+side}" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0.30" stop-color="#e2574c" stop-opacity="0"/>
-      <stop offset="0.45" stop-color="#e8963c" stop-opacity="0.45"/>
-      <stop offset="0.60" stop-color="#5cb56a" stop-opacity="0.75"/>
-      <stop offset="0.78" stop-color="{AB}" stop-opacity="0.95"/>
-      <stop offset="1.00" stop-color="#7e5fc0"/>
+      <stop offset="0" stop-color="#e2574c"/>
+      <stop offset="0.28" stop-color="#e8963c"/>
+      <stop offset="0.55" stop-color="#5cb56a"/>
+      <stop offset="0.8" stop-color="{AB}"/>
+      <stop offset="1" stop-color="#7e5fc0"/>
     </linearGradient>
   </defs>
   <g clip-path="url(#fr)">
-    {''.join(cells)}
     <rect x="{x0}" y="{y0}" width="{side}" height="{side}" fill="url(#blend)"/>
+    <g clip-path="url(#mos)">
+      {''.join(cells)}
+    </g>
   </g>
   <rect x="{x0}" y="{y0}" width="{side}" height="{side}" rx="{rx}" fill="none" stroke="{W}" stroke-width="22"/>
 """
@@ -199,13 +202,13 @@ def icon_12():
 # ------------------------------------------------- 13: adjustment slider
 def icon_13():
     body = f"""
-  <rect x="192" y="488" width="640" height="48" rx="24" fill="#272c34"/>
-  <rect x="192" y="488" width="368" height="48" rx="24" fill="{AB}"/>
-  <circle cx="560" cy="512" r="72" fill="{W}"/>
-  <circle cx="560" cy="512" r="26" fill="{AB}"/>
-  <circle cx="272" cy="640" r="10" fill="#3a4048"/>
-  <circle cx="512" cy="640" r="10" fill="#3a4048"/>
-  <circle cx="752" cy="640" r="10" fill="#3a4048"/>
+  <rect x="192" y="512" width="640" height="48" rx="24" fill="#272c34"/>
+  <rect x="192" y="512" width="368" height="48" rx="24" fill="{AB}"/>
+  <circle cx="560" cy="536" r="72" fill="{W}"/>
+  <circle cx="560" cy="536" r="26" fill="{AB}"/>
+  <circle cx="272" cy="668" r="10" fill="#3a4048"/>
+  <circle cx="512" cy="668" r="10" fill="#3a4048"/>
+  <circle cx="752" cy="668" r="10" fill="#3a4048"/>
 """
     return head() + body + "</svg>\n"
 

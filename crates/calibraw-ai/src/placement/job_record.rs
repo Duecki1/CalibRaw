@@ -4,8 +4,9 @@
 //! job, or else a model whose GPU session is loaded between jobs, whose
 //! memory alone can push the GPU into paging and a driver reset.
 //!
-//! Model sessions live in one slot and run one at a time (`slot`), so one
-//! record suffices.
+//! Model sessions run one at a time (`slot`), so one record suffices. The
+//! slot can hold several loaded models of one unit (SAM's encoder and
+//! decoder); the record names the first of them still loaded.
 
 use std::{
     fs,
@@ -53,7 +54,8 @@ impl GpuAiActivity {
 
 struct Records {
     running_job: Option<String>,
-    loaded_model: Option<String>,
+    /// Loaded models, in the order they were loaded.
+    loaded_models: Vec<String>,
     /// What the file says, so the same is not written again.
     written: Option<GpuAiActivity>,
     /// Set by `end_gpu_job_records`; later work is not recorded.
@@ -64,7 +66,7 @@ impl Records {
     const fn new() -> Self {
         Self {
             running_job: None,
-            loaded_model: None,
+            loaded_models: Vec::new(),
             written: None,
             ended: false,
         }
@@ -72,7 +74,7 @@ impl Records {
 
     /// The work to record: a running job before a loaded model.
     fn activity(&self) -> Option<GpuAiActivity> {
-        match (&self.running_job, &self.loaded_model) {
+        match (&self.running_job, self.loaded_models.first()) {
             (Some(job), _) => Some(GpuAiActivity::Job(job.clone())),
             (None, Some(model)) => Some(GpuAiActivity::IdleModel(model.clone())),
             (None, None) => None,
@@ -108,20 +110,22 @@ impl Records {
 
     fn load_model(&mut self, path: Option<&Path>, model: String) {
         if !self.ended {
-            self.loaded_model = Some(model);
+            self.loaded_models.push(model);
             self.sync(path);
         }
     }
 
-    fn forget_loaded_model(&mut self, path: Option<&Path>) {
-        self.loaded_model = None;
+    fn forget_loaded_model(&mut self, path: Option<&Path>, model: &str) {
+        if let Some(index) = self.loaded_models.iter().position(|loaded| loaded == model) {
+            self.loaded_models.remove(index);
+        }
         self.sync(path);
     }
 
     fn end(&mut self, path: Option<&Path>) {
         self.ended = true;
         self.running_job = None;
-        self.loaded_model = None;
+        self.loaded_models.clear();
         self.sync(path);
     }
 }
@@ -172,19 +176,21 @@ impl Drop for GpuJobRecord {
     }
 }
 
-/// Records a model's GPU session for as long as it is loaded.
-pub(crate) struct GpuSessionRecord(());
+/// Records a model's GPU session, as "model on provider", for as long as it
+/// is loaded.
+pub(crate) struct GpuSessionRecord(String);
 
 impl GpuSessionRecord {
     pub(crate) fn begin(model_name: &str, provider: &str) -> Self {
-        records().load_model(record_path(), format!("{model_name} on {provider}"));
-        Self(())
+        let model = format!("{model_name} on {provider}");
+        records().load_model(record_path(), model.clone());
+        Self(model)
     }
 }
 
 impl Drop for GpuSessionRecord {
     fn drop(&mut self) {
-        records().forget_loaded_model(record_path());
+        records().forget_loaded_model(record_path(), &self.0);
     }
 }
 

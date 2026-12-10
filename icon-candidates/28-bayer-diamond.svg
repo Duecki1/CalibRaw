@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CalibRaw">
+
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="82%">
+      <stop offset="0%" stop-color="#20242e"/>
+      <stop offset="62%" stop-color="#14171d"/>
+      <stop offset="100%" stop-color="#0c0e12"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#59d0e8" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#59d0e8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="512" cy="512" r="470" fill="url(#glow)"/>
+  <g transform="rotate(45 512 512)">
+    <rect x="202" y="202" width="620" height="620" rx="112"
+          fill="#181a1f" stroke="#30343c" stroke-width="10"/>
+    <rect x="254" y="254" width="240" height="240" rx="56" fill="#e2564d"/><rect x="530" y="254" width="240" height="240" rx="56" fill="#58c07e"/><rect x="254" y="530" width="240" height="240" rx="56" fill="#58c07e"/><rect x="530" y="530" width="240" height="240" rx="56" fill="#4f84b9"/>
+  </g>
+</svg>

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CalibRaw">
+
+  <defs>
+    <linearGradient id="spec" gradientUnits="userSpaceOnUse"
+                    x1="96" y1="0" x2="928" y2="0">
+      <stop offset="0%" stop-color="#4f84b9"/>
+      <stop offset="55%" stop-color="#59d0e8"/>
+      <stop offset="100%" stop-color="#8b7ad8"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="#0a0d12"/>
+  <line x1="128" y1="0" x2="128" y2="1024" stroke="#f2f3f5" stroke-opacity="0.06" stroke-width="4"/><line x1="256" y1="0" x2="256" y2="1024" stroke="#f2f3f5" stroke-opacity="0.06" stroke-width="4"/><line x1="384" y1="0" x2="384" y2="1024" stroke="#f2f3f5" stroke-opacity="0.06" stroke-width="4"/><line x1="512" y1="0" x2="512" y2="1024" stroke="#f2f3f5" stroke-opacity="0.06" stroke-width="4"/><line x1="640" y1="0" x2="640" y2="1024" stroke="#f2f3f5" stroke-opacity="0.06" stroke-width="4"/><line x1="768" y1="0" x2="768" y2="1024" stroke="#f2f3f5" stroke-opacity="0.06" stroke-width="4"/><line x1="896" y1="0" x2="896" y2="1024" stroke="#f2f3f5" stroke-opacity="0.06" stroke-width="4"/><line x1="0" y1="128" x2="1024" y2="128" stroke="#f2f3f5" stroke-opacity="0.06" stroke-width="4"/><line x1="0" y1="256" x2="1024" y2="256" stroke="#f2f3f5" stroke-opacity="0.06" stroke-width="4"/><line x1="0" y1="384" x2="1024" y2="384" stroke="#f2f3f5" stroke-opacity="0.06" stroke-width="4"/><line x1="0" y1="512" x2="1024" y2="512" stroke="#f2f3f5" stroke-opacity="0.06" stroke-width="4"/><line x1="0" y1="640" x2="1024" y2="640" stroke="#f2f3f5" stroke-opacity="0.06" stroke-width="4"/><line x1="0" y1="768" x2="1024" y2="768" stroke="#f2f3f5" stroke-opacity="0.06" stroke-width="4"/><line x1="0" y1="896" x2="1024" y2="896" stroke="#f2f3f5" stroke-opacity="0.06" stroke-width="4"/>
+  <path d="M 96 760 Q 176 760 208 640 Q 240 520 300 520 Q 360 520 392 380 Q 424 240 480 240 Q 536 240 568 420 Q 600 600 664 600 Q 728 600 760 470 Q 792 340 856 340 Q 920 340 928 480" fill="none" stroke="url(#spec)" stroke-width="34"
+        stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"
+        opacity="0.8"/>
+  <path d="M 96 760 Q 176 760 208 640 Q 240 520 300 520 Q 360 520 392 380 Q 424 240 480 240 Q 536 240 568 420 Q 600 600 664 600 Q 728 600 760 470 Q 792 340 856 340 Q 920 340 928 480" fill="none" stroke="url(#spec)" stroke-width="16"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="480" cy="240" r="30" fill="#f2f3f5"/>
+</svg>

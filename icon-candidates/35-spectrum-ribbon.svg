@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CalibRaw">
+
+  <defs>
+    <linearGradient id="rib" gradientUnits="userSpaceOnUse"
+                    x1="140" y1="820" x2="900" y2="220">
+      <stop offset="0%" stop-color="#4f84b9"/>
+      <stop offset="40%" stop-color="#59d0e8"/>
+      <stop offset="72%" stop-color="#8b7ad8"/>
+      <stop offset="100%" stop-color="#d87ab0"/>
+    </linearGradient>
+    <radialGradient id="bg" cx="50%" cy="45%" r="80%">
+      <stop offset="0%" stop-color="#181c26"/>
+      <stop offset="100%" stop-color="#0b0d13"/>
+    </radialGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="30"/>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <path d="M 120 800 C 360 700 420 470 640 330 C 760 254 840 240 920 244
+           L 920 380 C 850 376 780 390 690 446 C 500 566 450 780 250 880 Z"
+        fill="url(#rib)" filter="url(#glow)" opacity="0.55"/>
+  <path d="M 120 800 C 360 700 420 470 640 330 C 760 254 840 240 920 244
+           L 920 380 C 850 376 780 390 690 446 C 500 566 450 780 250 880 Z"
+        fill="url(#rib)"/>
+  <path d="M 150 880 C 386 782 446 552 664 412 C 776 340 852 322 924 324"
+        fill="none" stroke="url(#rib)" stroke-width="30"
+        stroke-linecap="round" opacity="0.45"/>
+  <circle cx="908" cy="286" r="26" fill="#f2f3f5"/>
+</svg>

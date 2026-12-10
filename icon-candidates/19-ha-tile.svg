@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CalibRaw">
+
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5e97cf"/>
+      <stop offset="1" stop-color="#3e6ea8"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#tile)"/>
+  <circle cx="512" cy="512" r="168" fill="none" stroke="#f2f3f5" stroke-width="46"/>
+  <circle cx="512" cy="512" r="50" fill="#f2f3f5"/>
+  <line x1="512" y1="252" x2="512" y2="316" stroke="#f2f3f5" stroke-width="46" stroke-linecap="round"/>
+  <line x1="512" y1="708" x2="512" y2="772" stroke="#f2f3f5" stroke-width="46" stroke-linecap="round"/>
+  <line x1="252" y1="512" x2="316" y2="512" stroke="#f2f3f5" stroke-width="46" stroke-linecap="round"/>
+  <line x1="708" y1="512" x2="772" y2="512" stroke="#f2f3f5" stroke-width="46" stroke-linecap="round"/>
+</svg>

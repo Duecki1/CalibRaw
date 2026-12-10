@@ -48,7 +48,10 @@ impl AiGpuFailure {
 /// counts these errors (`count_logged_gpu_error`), and a GPU session checks
 /// after it was created and after each run whether more were counted than
 /// before its creation (`LoggedGpuErrors`). Sessions are created and run one
-/// at a time (`slot`), so what was counted meanwhile is theirs.
+/// at a time (`slot`), so what was counted meanwhile is theirs, or that of a
+/// session of the same load unit loaded beside them (SAM's encoder and
+/// decoder): such an error fails the next run of each, since they share the
+/// device and either may have caused it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LoggedGpuError {
     OutOfMemory,

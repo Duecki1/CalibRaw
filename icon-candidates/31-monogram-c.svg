@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CalibRaw">
+
+  <defs>
+    <linearGradient id="c" gradientUnits="userSpaceOnUse"
+                    x1="212" y1="812" x2="812" y2="212">
+      <stop offset="0%" stop-color="#4f84b9"/>
+      <stop offset="60%" stop-color="#7eaad5"/>
+      <stop offset="100%" stop-color="#59d0e8"/>
+    </linearGradient>
+    <radialGradient id="vig" cx="50%" cy="42%" r="80%">
+      <stop offset="0%" stop-color="#1a2635"/>
+      <stop offset="100%" stop-color="#0a111c"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#vig)"/>
+  <path d="M 748.4 327.3 A 300.0 300.0 0 1 0 748.4 696.7" fill="none"
+        stroke="url(#c)" stroke-width="168"/>
+  <circle cx="812.0" cy="512.0" r="46" fill="#f2f3f5"/>
+</svg>

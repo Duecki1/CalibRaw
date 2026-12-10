@@ -207,7 +207,7 @@ job records the value it started with.
 | `wgpu::Device` / `wgpu::Queue` | any thread; cloned into workers |
 | egui-wgpu renderer (texture registration and release) | UI thread, through `frame.wgpu_render_state()`. `PreviewPipeline` owns a registration; dropping it queues the texture in `TextureRetirement`, which the UI thread releases at the start of the next frame, after the current frame can no longer paint it |
 | JNI environment | the calling thread; `with_activity` attaches it for the call's duration. Java→Rust callbacks run on Java threads and only enqueue results and request a repaint |
-| ONNX Runtime sessions | one process-wide slot in `calibraw-ai::slot`, locked by the running job; every AI job runs on its own `jobs::spawn_job` thread |
+| ONNX Runtime sessions | one process-wide slot in `calibraw-ai::slot`, locked by the running job, holding the sessions of one load unit (a single model, or SAM's encoder and decoder); every AI job runs on its own `jobs::spawn_job` thread |
 
 ### Background jobs
 
@@ -273,7 +273,7 @@ GPU readbacks wait on one-slot channels.
 | thumbnail work queue and request receiver | `ThumbnailWorkerContext` | thumbnail workers | short critical sections; never held while decoding |
 | rendered-thumbnail permits (counting semaphore) | `calibraw_core::thumbnail_cache` | thumbnail workers rendering a full RAW for a photo without an embedded preview | at most four such renders, fewer with fewer workers, bounding indexing memory |
 | `ExtractionPermits` (counting semaphore) | one per media-library scan | its thumbnail workers while reading a photo (preview, display metadata, or XMP, which may read its embedded packet) | at most the thumbnail-worker setting of photo reads at once; the scan has more workers, which serve cached previews without a permit |
-| model runtime slot | `calibraw_ai::slot` | the running AI job | one ONNX session at a time; evicted models unload once released |
+| model runtime slot | `calibraw_ai::slot` | the running AI job | one load unit's ONNX sessions at a time, loaded and unloaded together; one session runs at a time; evicted units unload once released |
 | `RUNTIME_INIT_LOCK`, runtime probe cache, runtime install lock | `calibraw_ai::runtime` | AI jobs, the Settings runtime picker | serialize ONNX Runtime initialization, probes and automatic runtime installs |
 | provider statuses | `calibraw_ai::placement` | AI jobs, Settings | the provider each model's latest session uses |
 | out-of-memory records | `calibraw_ai::placement::out_of_memory` | AI jobs, also under the model runtime slot; Settings when GPU AI is switched | which models ran out of GPU memory and when they may retry; a leaf lock, never held while a session is created or run |

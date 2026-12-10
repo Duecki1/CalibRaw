@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CalibRaw">
+  <rect width="1024" height="1024" fill="#0a0c10"/>
+
+  <defs>
+    <linearGradient id="ng" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#4f84b9"/>
+      <stop offset="1" stop-color="#59d0e8"/>
+    </linearGradient>
+  </defs>
+  <path d="M 512 780 L 512 560 M 512 560 L 322 372 M 512 560 L 702 372"
+        fill="none" stroke="#f2f3f5" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="512" cy="800" r="60" fill="#f2f3f5"/>
+  <circle cx="310" cy="360" r="46" fill="url(#ng)"/>
+  <circle cx="714" cy="360" r="46" fill="url(#ng)"/>
+</svg>
