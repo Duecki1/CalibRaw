@@ -2,7 +2,7 @@
   "edited": true,
   "migrated": true,
   "saved": {
-    "edit_fingerprint": "108fff8f7bde6ea8",
+    "edit_fingerprint": "0d0472afd40ee967",
     "editing_time_ms": 61000,
     "edits": {
       "ai_masks_need_update": false,
@@ -62,6 +62,7 @@
         "hsl_luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
         "hsl_saturation": [0.0,-12.0,0.0,0.0,0.0,0.0,0.0,0.0],
         "hue": 0.0,
+        "legacy_shadows": true,
         "luminance_denoise": 0.0,
         "point_colors": [],
         "profile_tone_curve": "ignored",
@@ -413,7 +414,7 @@
       "flag": "picked",
       "rating": 3
     },
-    "schema_version": 1,
+    "schema_version": 6,
     "start_fingerprint": "cbf29ce484222325"
   }
 }

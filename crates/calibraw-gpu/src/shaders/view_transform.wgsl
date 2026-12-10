@@ -68,6 +68,7 @@ fn mixer_band_value(weights: MixerBandWeights, first: vec4<f32>, second: vec4<f3
     return (dot(weights.first, first) + dot(weights.second, second)) / max(weights.total, 1e-6);
 }
 
+// migration: remove in v2.0.0, with LEGACY_MIXER_HUE.
 fn directed_hue_shift(value: f32, backward_span: f32, forward_span: f32) -> f32 {
     let amount = clamp(value / 100.0, -2.0, 2.0);
     let span = select(backward_span, forward_span, amount >= 0.0);
@@ -88,6 +89,40 @@ fn mixer_hue_shift_values(weights: MixerBandWeights, first_values: vec4<f32>, se
         directed_hue_shift(second_values.w, 0.0960816, 0.1690846),
     );
     return (dot(weights.first, first) + dot(weights.second, second)) / max(weights.total, 1e-6);
+}
+
+// Hue coordinates are turns in OKLab. Each named anchor can travel 45% of
+// the gap to its neighbour. Even opposing edits leave 10% of the interval.
+const MIXER_ANCHORS = array<f32, 8>(
+    MIXER_HUE_RED, MIXER_HUE_ORANGE, MIXER_HUE_YELLOW, MIXER_HUE_GREEN,
+    MIXER_HUE_AQUA, MIXER_HUE_BLUE, MIXER_HUE_PURPLE, MIXER_HUE_MAGENTA,
+);
+
+fn mixer_anchor_offset(index: u32, values: array<vec4<f32>, 2>) -> f32 {
+    let amount = clamp(values[index / 4u][index % 4u] / 200.0, -1.0, 1.0);
+    let anchor = MIXER_ANCHORS[index];
+    let backward = fract(anchor - MIXER_ANCHORS[(index + 7u) % 8u] + 1.0);
+    let forward = fract(MIXER_ANCHORS[(index + 1u) % 8u] - anchor + 1.0);
+    return 0.45 * amount * select(backward, forward, amount >= 0.0);
+}
+
+fn ordered_mixer_hue_shift(hue: f32, values: array<vec4<f32>, 2>) -> f32 {
+    var left = 7u;
+    for (var i = 0u; i < 8u; i++) {
+        if hue >= MIXER_ANCHORS[i] { left = i; }
+    }
+    let right = (left + 1u) % 8u;
+    let a = mixer_anchor_offset(left, values);
+    let b = mixer_anchor_offset(right, values);
+    if a == b { return a; }
+    let width = fract(MIXER_ANCHORS[right] - MIXER_ANCHORS[left] + 1.0);
+    let t = clamp(fract(hue - MIXER_ANCHORS[left] + 1.0) / width, 0.0, 1.0);
+    // Monotone rational quadratic between the moved anchors, with slope 1
+    // on both ends so the rate of rotation joins smoothly across bands.
+    let slope = (width + b - a) / width;
+    let cross = t * (1.0 - t);
+    let mapped = (slope * t * t + cross) / (slope + 2.0 * (1.0 - slope) * cross);
+    return a + width * (slope * mapped - t);
 }
 
 // How colourful an OKLab colour of chroma `chroma` and lightness `lightness`
@@ -336,6 +371,7 @@ fn apply_color_mixer_values(
     saturation_1: vec4<f32>,
     luminance_0: vec4<f32>,
     luminance_1: vec4<f32>,
+    legacy_hue: bool,
 ) -> vec3<f32> {
     let strengths = vec3<f32>(
         max(max_abs_vec4(hue_0), max_abs_vec4(hue_1)),
@@ -346,14 +382,30 @@ fn apply_color_mixer_values(
         return rgb;
     }
 
-    let sample = stabilized_mixer_sample(pos, rgb);
+    var sample: MixerSample;
+    if legacy_hue || strengths.y > 0.0 || strengths.z > 0.0 {
+        sample = stabilized_mixer_sample(pos, rgb);
+    } else {
+        sample = mixer_sample_from_rgb(rgb);
+    }
     if sample.confidence < 1e-5 {
         return rgb;
     }
 
     let selector_hue = fract(atan2(sample.hue_vector.y, sample.hue_vector.x) / (2.0 * 3.14159265359) + 1.0);
     let weights = mixer_band_weights(selector_hue);
-    let hue_shift = mixer_hue_shift_values(weights, hue_0, hue_1) * sample.confidence;
+    var hue_shift = 0.0;
+    if strengths.x > 0.0 {
+        if legacy_hue {
+            hue_shift = mixer_hue_shift_values(weights, hue_0, hue_1);
+        } else {
+            // Rotate the actual input hue, including earlier mixer edits in
+            // this pass. Neighbourhood selection still governs S and L.
+            let hue = fract(atan2(sample.lab.z, sample.lab.y) / (2.0 * 3.14159265359) + 1.0);
+            hue_shift = ordered_mixer_hue_shift(hue, array<vec4<f32>, 2>(hue_0, hue_1));
+        }
+        hue_shift *= sample.confidence;
+    }
     let saturation_amount = mixer_band_value(weights, saturation_0, saturation_1)
         / 100.0 * sample.confidence;
     let luminance_amount = mixer_band_value(weights, luminance_0, luminance_1)
@@ -394,6 +446,7 @@ fn apply_color_mixer(pos: vec2<i32>, rgb: vec3<f32>) -> vec3<f32> {
         Common::scene_tone_uniforms.hsl_saturation_1_field,
         Common::scene_tone_uniforms.hsl_luminance_0_field,
         Common::scene_tone_uniforms.hsl_luminance_1_field,
+        (Common::scene_tone_uniforms.legacy_luminance_tone & Common::LEGACY_MIXER_HUE) != 0u,
     );
 }
 
@@ -738,6 +791,7 @@ fn apply_local_color_mixer(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f32> {
             Common::mask_hsl_saturation_1_field(index),
             Common::mask_hsl_luminance_0_field(index),
             Common::mask_hsl_luminance_1_field(index),
+            (Common::mask_metadata(index).w & Common::LEGACY_MIXER_HUE) != 0u,
         );
         rgb = mix(rgb, adjusted, weight);
     }

@@ -541,8 +541,15 @@ canvases, mask cards, and colour controls in their existing components.
   documented exceptions: interactive tab activation can cancel their AI work.
 - In Portrait Develop, keep Edit and Masks context tabs directly above the tool
   navigation as sideways chips (`moduwu_design::rail_chip`), with Add pinned
-  beside the scrolling tabs. Nothing but Compare floats over the photo in
-  Masks: its mask selector (New, the masks, the open mask's components) is the
+  beside the scrolling tabs. Only Compare and the drawing-tool rail float over
+  the photo in Masks. The rail (`sidebar/masks/quick_controls.rs`) is one
+  unlabelled 48 pt column at the photo's lower left, as in Lightroom and
+  Procreate Pocket: one toggle for Brush/Eraser (or the refinement brush's
+  Add/Subtract) that shows the current mode, and value buttons that change
+  Size, Feather or Tolerance when dragged up or down and open a vertical
+  slider to the right when tapped; a double tap resets. While it shows, the
+  sheet leaves its controls out. The mask selector (New, the masks, the open
+  mask's components) is the
   sheet's context bar (`ContextBar::MaskSelector`), which stays when the sheet
   folds. It adds its height, lower for wide photos than for vertical ones, to
   Edit's automatic height and to the photo's reserve. A full-height Add button,
@@ -584,8 +591,10 @@ canvases, mask cards, and colour controls in their existing components.
 - Keep serialized preference names stable when changing UI labels or helpers.
   Use the same tool name in the rail, panel title, menus and tips. Apply the
   names in section 8 of the UI rework plan as they are approved.
-- Give Modern and Portrait icon tools one- or two-word labels. Portrait navigation
-  honors `show_develop_navigation_labels`. Tooltips may add
+- Give Modern and Portrait icon tools one- or two-word labels. The drawing-tool
+  rail on the photo is the exception: like the phone editors it follows, it
+  stays one slim column and names its buttons in tooltips and accessibility
+  labels. Portrait navigation honors `show_develop_navigation_labels`. Tooltips may add
   detail or shortcuts. Put help for dragged controls on a static label or
   heading so the tooltip cannot cover a slider, dial or handle during use.
   Keep explanatory paragraphs and hint lines out of panels and tool rows.

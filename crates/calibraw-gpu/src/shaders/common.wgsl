@@ -70,6 +70,8 @@ const MASK_SCENE_BAKE_LIGHT_BITS: u32 = 0xfu;
 const LEGACY_LUMINANCE_TONE_CURVE: u32 = 8u;
 const LEGACY_LUMINANCE_CONTRAST: u32 = 16u;
 const LEGACY_LUMINANCE_BLACKS: u32 = 32u;
+const LEGACY_SHADOWS: u32 = 64u;
+const LEGACY_MIXER_HUE: u32 = 128u;
 
 // `SceneToneUniforms::treatment.x` of a black-and-white photo (Rust
 // `Treatment::Monochrome`, `apply_monochrome_mix` in view_transform.wgsl); a

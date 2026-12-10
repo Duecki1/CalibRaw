@@ -57,6 +57,7 @@
       "hsl_luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
       "hsl_saturation": [0.0,-12.0,0.0,0.0,0.0,0.0,0.0,0.0],
       "hue": 0.0,
+      "legacy_shadows": true,
       "luminance_denoise": 0.0,
       "point_colors": [],
       "profile_tone_curve": "applied",
@@ -405,7 +406,7 @@
   "format": "CalibRaw preset",
   "group": "Portraits",
   "name": "Warm look",
-  "schema_version": 1,
+  "schema_version": 6,
   "selection": {
     "adjustment_groups": [
       "light",

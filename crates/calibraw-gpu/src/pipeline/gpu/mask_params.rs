@@ -133,7 +133,9 @@ pub(super) fn pack_adjustment_mask(mask: &LocalMask, monochrome: bool) -> MaskDa
                     adjustment.tone_curve_response,
                     adjustment.contrast_response,
                     adjustment.blacks_response,
-                ),
+                )
+                | (u32::from(adjustment.legacy_shadows) * LEGACY_SHADOWS)
+                | (u32::from(adjustment.legacy_hsl_hue) * LEGACY_MIXER_HUE),
         ],
         adjust_0: [
             effect_params::adjustment::EXPOSURE.clamp(adjustment.exposure),

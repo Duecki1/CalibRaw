@@ -1,14 +1,21 @@
 //! The portrait layout's quick controls: the selected sub-mask's drawing
-//! tool settings in a rail on the photo's right edge, so drawing needs
-//! neither the sheet nor its scrolling. A value button opens a vertical
-//! slider beside the rail. While the rail shows, the sheet leaves its
-//! controls out ([`QuickControl`] in `PropertyEdits`).
+//! tool settings in a slim rail at the photo's lower left, so drawing needs
+//! neither the sheet nor its scrolling. While the rail shows, the sheet
+//! leaves its controls out ([`QuickControl`] in `PropertyEdits`).
+//!
+//! The layout follows the phone editors that paint masks (Lightroom's brush
+//! icons at the image's lower left, Procreate Pocket's slim sliders at the
+//! left edge, Infinite Painter's toolbar buttons that are dragged to change
+//! a value): one unlabelled column, one button for the mode that shows the
+//! current one, and value buttons that change their value when dragged up
+//! or down and open a vertical slider beside the rail when tapped. The
+//! tooltip and the accessibility label name each button; the brush ring,
+//! or for the colour tolerance the slider's readout, shows the value while
+//! it is dragged. See `docs/rework/BRUSH_RAIL_PLAN.md`.
 //!
 //! The rail and slider float over the photo, so they are painted dark and
 //! translucent with white marks in every theme, like the other on-photo
-//! controls; the selection uses the theme's accent. On touch layouts each
-//! button carries a short label below its icon; with a pointer the tooltip
-//! names it.
+//! controls; the open slider's button uses the theme's accent.
 
 use super::*;
 use crate::app::AreaTool;
@@ -18,23 +25,26 @@ use eframe::egui::Color32;
 
 /// Space between the rail and the edges of the free photo area.
 const MARGIN: f32 = 12.0;
-/// Padding between the rail's or the slider's edge and its contents.
+/// Padding between the slider's edge and its contents.
 const PADDING: f32 = 4.0;
-/// Edge of a rail button.
+/// Edge of a rail button's square slot: Android's minimum touch target, and
+/// the rail's width.
+const SLOT: f32 = 48.0;
+/// Diameter of the disc a rail button paints in its slot.
 const BUTTON: f32 = 40.0;
-/// Height of the label below a button on touch layouts, and the width the
-/// labelled rail gives it.
-const LABEL_HEIGHT: f32 = 14.0;
-const LABEL_WIDTH: f32 = 56.0;
-/// Space between rail buttons, and the larger one between groups.
-const BUTTON_GAP: f32 = 2.0;
-const GROUP_GAP: f32 = 10.0;
+/// Space after the mode button, with a divider in its middle.
+const DIVIDER_GAP: f32 = 8.0;
+/// Width of that divider.
+const DIVIDER_WIDTH: f32 = 24.0;
 /// The vertical slider's size, before it shrinks to the free photo area.
 const SLIDER_SIZE: egui::Vec2 = egui::vec2(48.0, 232.0);
 /// Space between the slider and the rail.
 const SLIDER_GAP: f32 = 8.0;
 /// Height of the value readout at the top of the slider.
 const READOUT: f32 = 28.0;
+/// Points a value button is dragged up or down to move its value through
+/// the whole range: the length of the full-height slider's track.
+const BUTTON_DRAG_POINTS: f32 = SLIDER_SIZE.y - READOUT - PADDING * 6.0;
 
 const SURFACE: Color32 = Color32::from_black_alpha(150);
 const MARK: Color32 = Color32::WHITE;
@@ -110,24 +120,25 @@ impl QuickControl {
         component.enabled && (!refinement || tool.refinement_enabled)
     }
 
-    /// The control's rail buttons: a mode has one per mode.
-    fn buttons(self) -> &'static [RailButton] {
-        use QuickValue::*;
+    /// The control's rail button icon, with the brush in `mode`: a mode
+    /// button shows the current mode.
+    fn icon(self, mode: BrushMode) -> moduwu_design::Glyph<'static> {
+        match (self, mode) {
+            (Self::BrushMode, BrushMode::Paint) => moduwu_design::Icon::Brush.into(),
+            (Self::BrushMode, BrushMode::Erase) => egui_phosphor::bold::ERASER.into(),
+            (Self::RefinementMode, BrushMode::Paint) => moduwu_design::Icon::Retouch.into(),
+            (Self::RefinementMode, BrushMode::Erase) => egui_phosphor::bold::MINUS_CIRCLE.into(),
+            (Self::Value(value), _) => value.icon().into(),
+        }
+    }
+
+    /// The name of the control's rail button. A mode button is a toggle,
+    /// named by the mode it is on in.
+    fn label(self) -> &'static str {
         match self {
-            Self::BrushMode => &[
-                RailButton::Mode(BrushMode::Paint, false),
-                RailButton::Mode(BrushMode::Erase, false),
-            ],
-            Self::RefinementMode => &[
-                RailButton::Mode(BrushMode::Paint, true),
-                RailButton::Mode(BrushMode::Erase, true),
-            ],
-            Self::Value(BrushSize) => &[RailButton::Value(BrushSize)],
-            Self::Value(BrushFeather) => &[RailButton::Value(BrushFeather)],
-            Self::Value(ObjectBrushSize) => &[RailButton::Value(ObjectBrushSize)],
-            Self::Value(RefinementSize) => &[RailButton::Value(RefinementSize)],
-            Self::Value(RefinementFeather) => &[RailButton::Value(RefinementFeather)],
-            Self::Value(ColorTolerance) => &[RailButton::Value(ColorTolerance)],
+            Self::BrushMode => tr("Eraser"),
+            Self::RefinementMode => tr("Subtract subject"),
+            Self::Value(value) => tr(value.spec().label),
         }
     }
 }
@@ -186,9 +197,15 @@ impl QuickValue {
         changed.then_some(displayed / spec.scale)
     }
 
+    /// Whether the photo shows the brush ring, with the value, while the
+    /// value is dragged.
+    fn has_ring(self) -> bool {
+        self != Self::ColorTolerance
+    }
+
     /// While a brush's size or feather is dragged, the photo shows its ring.
     fn preview_ring(self, ctx: &egui::Context) {
-        if self != Self::ColorTolerance {
+        if self.has_ring() {
             crate::app::canvas_gesture::claim_brush_ring(ctx);
         }
     }
@@ -229,82 +246,49 @@ impl QuickValue {
     }
 }
 
-/// One button of the rail.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RailButton {
-    /// Selects a brush mode; `true` for the subject refinement brush.
-    Mode(BrushMode, bool),
-    /// Opens or closes the value's slider.
-    Value(QuickValue),
-}
-
-impl RailButton {
-    fn icon(self) -> moduwu_design::Glyph<'static> {
-        match self {
-            Self::Mode(BrushMode::Paint, false) => moduwu_design::Icon::Brush.into(),
-            Self::Mode(BrushMode::Erase, false) => egui_phosphor::bold::ERASER.into(),
-            Self::Mode(BrushMode::Paint, true) => moduwu_design::Icon::Retouch.into(),
-            Self::Mode(BrushMode::Erase, true) => egui_phosphor::bold::MINUS_CIRCLE.into(),
-            Self::Value(value) => value.icon().into(),
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Mode(BrushMode::Paint, false) => tr("Brush"),
-            Self::Mode(BrushMode::Erase, false) => tr("Eraser"),
-            Self::Mode(BrushMode::Paint, true) => tr("Add subject"),
-            Self::Mode(BrushMode::Erase, true) => tr("Subtract subject"),
-            Self::Value(value) => tr(value.spec().label),
-        }
-    }
-
-    /// The one-word label below the button on touch layouts.
-    fn short_label(self) -> &'static str {
-        match self {
-            Self::Mode(BrushMode::Paint, true) => tr("Add"),
-            Self::Mode(BrushMode::Erase, true) => tr("Subtract"),
-            _ => self.label(),
-        }
-    }
-}
-
-/// The rail's buttons and labels: labelled on touch layouts.
-#[derive(Clone, Copy)]
-struct RailLayout {
-    labelled: bool,
-}
-
-impl RailLayout {
-    fn of(ctx: &egui::Context) -> Self {
-        Self {
-            labelled: moduwu_design::Metrics::of(ctx).touch_layout,
-        }
-    }
-
-    /// Height of one button and its label.
-    fn slot_height(self) -> f32 {
-        if self.labelled {
-            BUTTON + LABEL_HEIGHT
-        } else {
-            BUTTON
-        }
-    }
-
-    /// Width of the rail's contents.
-    fn content_width(self) -> f32 {
-        if self.labelled {
-            LABEL_WIDTH
-        } else {
-            BUTTON
-        }
-    }
-}
-
-/// The unsnapped value a slider drag has reached, so steps finer than one
-/// frame's movement add up.
+/// The unsnapped value a slider or value button drag has reached, so steps
+/// finer than one frame's movement add up.
 fn drag_value_id(slider: egui::Id) -> egui::Id {
     slider.with("unsnapped")
+}
+
+/// `value` snapped to the step of `spec` and kept in its range.
+fn snap(spec: &ValueSpec, value: f32) -> f32 {
+    let (min, max) = (*spec.range.start(), *spec.range.end());
+    let step = spec.step as f32;
+    (min + ((value - min) / step).round() * step).clamp(min, max)
+}
+
+/// Moves `value` by a vertical drag on `response`, the whole range for
+/// every `travel` points dragged up, as the slider and the value buttons
+/// share. Returns whether a drag is under way; `value` is then the snapped
+/// value the drag has reached.
+fn drag_value(
+    ui: &Ui,
+    response: &egui::Response,
+    spec: &ValueSpec,
+    value: &mut f32,
+    travel: f32,
+) -> bool {
+    let id = drag_value_id(response.id);
+    let dragging = if response.drag_started() {
+        ui.data_mut(|data| data.insert_temp(id, *value));
+        true
+    } else if response.dragged() {
+        let (min, max) = (*spec.range.start(), *spec.range.end());
+        let raw = ui.data(|data| data.get_temp::<f32>(id)).unwrap_or(*value)
+            - response.drag_delta().y / travel.max(1.0) * (max - min);
+        let raw = raw.clamp(min, max);
+        ui.data_mut(|data| data.insert_temp(id, raw));
+        *value = snap(spec, raw);
+        true
+    } else {
+        false
+    };
+    if response.drag_stopped() {
+        ui.data_mut(|data| data.remove::<f32>(id));
+    }
+    dragging
 }
 
 impl Sidebar {
@@ -319,7 +303,7 @@ impl Sidebar {
         let controls = QuickControl::of(component, tool);
         let region = Self::photo_overlay_region(ctx);
         let fits = region
-            .and_then(|region| rail_rect(region, controls, RailLayout::of(ctx)))
+            .and_then(|region| rail_rect(region, controls))
             .is_some();
         let id = egui::Id::new("mask-quick-controls-placement");
         let last = ctx
@@ -340,7 +324,7 @@ impl Sidebar {
         }
     }
 
-    /// Shows `controls` in the rail at the photo's right edge, and the open
+    /// Shows `controls` in the rail at the photo's lower left, and the open
     /// value's slider beside it, and returns the edits made, in order.
     pub(super) fn show_quick_controls(
         ctx: &egui::Context,
@@ -350,9 +334,8 @@ impl Sidebar {
         tool: &MaskPropertiesControls,
     ) -> Vec<MaskPropertyAction> {
         let mut actions = Vec::new();
-        let layout = RailLayout::of(ctx);
         let Some((region, rail)) = Self::photo_overlay_region(ctx)
-            .and_then(|region| rail_rect(region, controls, layout).map(|rail| (region, rail)))
+            .and_then(|region| rail_rect(region, controls).map(|rail| (region, rail)))
         else {
             return actions;
         };
@@ -381,47 +364,90 @@ impl Sidebar {
             .show(ctx, |ui| {
                 crate::app::canvas_gesture::fade_surface(ui);
                 ui.allocate_exact_size(rail.size(), egui::Sense::hover());
-                let radius = if layout.labelled {
-                    BUTTON * 0.5 + PADDING
-                } else {
-                    rail.width() * 0.5
-                };
-                ui.painter().rect_filled(rail, radius, SURFACE);
-                let mut top = rail.top() + PADDING;
-                for (group, &control) in controls.iter().enumerate() {
-                    if group > 0 {
-                        top += GROUP_GAP - BUTTON_GAP;
-                    }
+                ui.painter().rect_filled(rail, rail.width() * 0.5, SURFACE);
+                let mut top = rail.top();
+                for &control in controls {
+                    let slot = egui::Rect::from_min_size(
+                        egui::pos2(rail.left(), top),
+                        egui::Vec2::splat(SLOT),
+                    );
+                    top += SLOT;
                     let enabled = control.enabled(component, tool);
-                    for (index, &button) in control.buttons().iter().enumerate() {
-                        let slot = egui::Rect::from_min_size(
-                            egui::pos2(rail.left() + PADDING, top),
-                            egui::vec2(layout.content_width(), layout.slot_height()),
-                        );
-                        top += layout.slot_height() + BUTTON_GAP;
-                        let rect = egui::Rect::from_center_size(
-                            egui::pos2(slot.center().x, slot.top() + BUTTON * 0.5),
-                            egui::Vec2::splat(BUTTON),
-                        );
-                        if layout.labelled {
-                            paint_rail_label(ui, slot, button, enabled);
-                        }
-                        let selected = match button {
-                            RailButton::Mode(mode, _) => tool.brush_mode == mode,
-                            RailButton::Value(value) => open == Some(value),
-                        };
-                        let id = owner.with((control, index));
-                        if !rail_button(ui, rect, id, button, selected, enabled).clicked() {
-                            continue;
-                        }
-                        match button {
-                            RailButton::Mode(mode, _) => {
-                                if tool.brush_mode != mode {
-                                    actions.push(MaskPropertyAction::SetBrushMode(mode));
-                                }
+                    // Salted apart from the slider's id: a derived `Hash`
+                    // writes only a fieldless variant's index, so `BrushMode`
+                    // and `BrushSize` alone would make the same id.
+                    let id = owner.with(("button", control));
+                    match control {
+                        QuickControl::BrushMode | QuickControl::RefinementMode => {
+                            let erasing = tool.brush_mode == BrushMode::Erase;
+                            let look = if erasing {
+                                ButtonLook::On
+                            } else {
+                                ButtonLook::Off
+                            };
+                            let response = rail_button(
+                                ui,
+                                slot,
+                                id,
+                                control.icon(tool.brush_mode),
+                                control.label(),
+                                look,
+                                enabled.then_some(egui::Sense::click()),
+                            );
+                            if response.clicked() {
+                                let mode = if erasing {
+                                    BrushMode::Paint
+                                } else {
+                                    BrushMode::Erase
+                                };
+                                actions.push(MaskPropertyAction::SetBrushMode(mode));
                             }
-                            RailButton::Value(value) => {
+                            // The mode leads the column; a divider parts it
+                            // from the values below.
+                            top += DIVIDER_GAP;
+                            let y = slot.bottom() + DIVIDER_GAP * 0.5;
+                            ui.painter().hline(
+                                egui::Rangef::point(slot.center().x).expand(DIVIDER_WIDTH * 0.5),
+                                y,
+                                egui::Stroke::new(1.0, Color32::from_white_alpha(40)),
+                            );
+                        }
+                        QuickControl::Value(value) => {
+                            let look = if open == Some(value) {
+                                ButtonLook::Open
+                            } else {
+                                ButtonLook::Off
+                            };
+                            let response = rail_button(
+                                ui,
+                                slot,
+                                id,
+                                control.icon(tool.brush_mode),
+                                control.label(),
+                                look,
+                                enabled.then_some(egui::Sense::click_and_drag()),
+                            );
+                            if response.clicked() {
                                 open = (open != Some(value)).then_some(value);
+                            }
+                            // A value without a ring shows the slider's
+                            // readout while its button is dragged.
+                            if response.drag_started() && !value.has_ring() {
+                                open = Some(value);
+                            }
+                            let Some(current) = value.read(&component.geometry, tool) else {
+                                continue;
+                            };
+                            let spec = value.spec();
+                            let mut edited = current * spec.scale;
+                            if moduwu_design::double_tapped(&response) {
+                                edited = spec.reset;
+                            } else {
+                                drag_value(ui, &response, &spec, &mut edited, BUTTON_DRAG_POINTS);
+                            }
+                            if edited != current * spec.scale {
+                                value.preview_ring(ui.ctx());
+                                actions.push(value.action(edited / spec.scale));
                             }
                         }
                     }
@@ -444,7 +470,7 @@ impl Sidebar {
                         if vertical_slider(
                             ui,
                             slider,
-                            owner.with(value),
+                            owner.with(("slider", value)),
                             &spec,
                             &mut edited,
                             enabled,
@@ -465,24 +491,6 @@ impl Sidebar {
     }
 }
 
-/// A button's short label below it in `slot`, dimmed with a disabled button.
-fn paint_rail_label(ui: &Ui, slot: egui::Rect, button: RailButton, enabled: bool) {
-    let color = if enabled {
-        MARK
-    } else {
-        MARK.gamma_multiply(0.35)
-    };
-    ui.painter().with_clip_rect(slot).text(
-        egui::pos2(slot.center().x, slot.bottom() - LABEL_HEIGHT * 0.5),
-        egui::Align2::CENTER_CENTER,
-        button.short_label(),
-        egui::FontId::proportional(10.0),
-        color,
-    );
-}
-
-/// The rail for `controls` at the right edge of `region`, centred in its
-/// height, or `None` when it and an open slider do not fit.
 /// How long the free photo area must stay as it is before the rail is
 /// chosen again, in seconds of input time: longer than the sheet takes to
 /// settle at a new height.
@@ -588,93 +596,98 @@ impl RailPlacement {
     }
 }
 
-fn rail_rect(
-    region: egui::Rect,
-    controls: &[QuickControl],
-    layout: RailLayout,
-) -> Option<egui::Rect> {
+/// The rail for `controls` at the lower left of `region`, or `None` when it
+/// and an open slider do not fit.
+fn rail_rect(region: egui::Rect, controls: &[QuickControl]) -> Option<egui::Rect> {
     if controls.is_empty() {
         return None;
     }
-    let buttons: usize = controls.iter().map(|control| control.buttons().len()).sum();
-    let height = PADDING * 2.0
-        + layout.slot_height() * buttons as f32
-        + BUTTON_GAP * (buttons - 1) as f32
-        + (GROUP_GAP - BUTTON_GAP) * (controls.len() - 1) as f32;
-    let size = egui::vec2(layout.content_width() + PADDING * 2.0, height);
+    let modes = controls
+        .iter()
+        .filter(|control| !matches!(control, QuickControl::Value(_)))
+        .count();
+    let height = SLOT * controls.len() as f32 + DIVIDER_GAP * modes as f32;
+    let size = egui::vec2(SLOT, height);
     let room = region.shrink(MARGIN);
     let fits = room.height() >= size.y.max(SLIDER_SIZE.y * 0.5)
         && room.width() >= size.x + SLIDER_GAP + SLIDER_SIZE.x;
-    fits.then(|| {
-        egui::Rect::from_min_size(
-            egui::pos2(room.right() - size.x, room.center().y - size.y * 0.5),
-            size,
-        )
-    })
+    fits.then(|| egui::Rect::from_min_size(egui::pos2(room.left(), room.bottom() - size.y), size))
 }
 
-/// The open slider beside `rail`, centred on it and kept inside `region`.
+/// The open slider to the right of `rail`, centred on it and kept inside
+/// `region`.
 fn slider_rect(region: egui::Rect, rail: egui::Rect) -> egui::Rect {
     let room = region.shrink(MARGIN);
     let height = SLIDER_SIZE.y.min(room.height());
     let top = (rail.center().y - height * 0.5).clamp(room.top(), room.bottom() - height);
     egui::Rect::from_min_size(
-        egui::pos2(rail.left() - SLIDER_GAP - SLIDER_SIZE.x, top),
+        egui::pos2(rail.right() + SLIDER_GAP, top),
         egui::vec2(SLIDER_SIZE.x, height),
     )
 }
 
-/// A round rail button at `rect`. A value whose slider is open has the
-/// accent behind it; the active brush mode a light disc, the other mode a
-/// dimmed mark, so the mode and the open slider read apart.
+/// How a rail button's disc is filled.
+#[derive(Clone, Copy, PartialEq)]
+enum ButtonLook {
+    /// No fill but on hover or focus.
+    Off,
+    /// A light disc: the mode button while erasing.
+    On,
+    /// The accent: a value whose slider is open.
+    Open,
+}
+
+/// A round rail button in the square `slot`, which is all its touch target;
+/// `sense` is `None` when it is disabled. A toggle reports `look` `On` as
+/// selected, a value button its open slider.
 fn rail_button(
     ui: &mut Ui,
-    rect: egui::Rect,
+    slot: egui::Rect,
     id: egui::Id,
-    button: RailButton,
-    selected: bool,
-    enabled: bool,
+    icon: moduwu_design::Glyph<'static>,
+    label: &'static str,
+    look: ButtonLook,
+    sense: Option<egui::Sense>,
 ) -> egui::Response {
-    let sense = if enabled {
-        egui::Sense::click()
-    } else {
-        egui::Sense::hover()
-    };
-    let label = button.label();
-    let response = ui.interact(rect, id, sense).on_hover_text(label);
+    let enabled = sense.is_some();
+    let response = ui
+        .interact(slot, id, sense.unwrap_or(egui::Sense::hover()))
+        .on_hover_text(label);
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, selected, label)
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Button,
+            enabled,
+            look != ButtonLook::Off,
+            label,
+        )
     });
     let painter = ui.painter();
     // On whole pixels, so the icon sits exactly in the middle of the disc.
     let disc = moduwu_design::pixel_box(
-        egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(BUTTON)),
+        egui::Rect::from_center_size(slot.center(), egui::Vec2::splat(BUTTON)),
         ui.pixels_per_point(),
     );
-    let is_mode = matches!(button, RailButton::Mode(..));
-    let fill = match (selected, is_mode) {
-        (true, false) => Some(ui.visuals().selection.bg_fill),
-        (true, true) => Some(Color32::from_white_alpha(48)),
-        (false, _) if response.hovered() || response.has_focus() => {
+    let fill = match look {
+        ButtonLook::Open => Some(ui.visuals().selection.bg_fill),
+        ButtonLook::On => Some(Color32::from_white_alpha(48)),
+        ButtonLook::Off if response.hovered() || response.has_focus() => {
             Some(Color32::from_white_alpha(24))
         }
-        (false, _) => None,
+        ButtonLook::Off => None,
     };
     if let Some(fill) = fill {
         painter.circle_filled(disc.center(), disc.width() * 0.5, fill);
     }
-    let mark = if !enabled {
-        MARK.gamma_multiply(0.35)
-    } else if is_mode && !selected {
-        MARK.gamma_multiply(0.6)
-    } else {
+    let mark = if enabled {
         MARK
+    } else {
+        MARK.gamma_multiply(0.35)
     };
-    let size = match button.icon() {
+    let size = match icon {
         moduwu_design::Glyph::Icon(_) => 18.0,
         moduwu_design::Glyph::Text(_) => 20.0,
     };
-    button.icon().paint_in(painter, disc, size, mark);
+    icon.paint_in(painter, disc, size, mark);
     response
 }
 
@@ -703,31 +716,14 @@ fn vertical_slider(
         egui::pos2(rect.center().x, rect.bottom() - PADDING * 4.0),
     );
     let fraction_at = |y: f32| ((track.bottom() - y) / track.height().max(1.0)).clamp(0.0, 1.0);
-    let snap = |raw: f32| {
-        let step = spec.step as f32;
-        (min + ((raw - min) / step).round() * step).clamp(min, max)
-    };
 
     let before = *value;
     if moduwu_design::double_tapped(&response) {
         *value = spec.reset;
-    } else if response.drag_started() {
-        ui.data_mut(|data| data.insert_temp(drag_value_id(id), *value));
-    } else if response.dragged() {
-        let raw = ui
-            .data(|data| data.get_temp::<f32>(drag_value_id(id)))
-            .unwrap_or(*value)
-            - response.drag_delta().y / track.height().max(1.0) * (max - min);
-        let raw = raw.clamp(min, max);
-        ui.data_mut(|data| data.insert_temp(drag_value_id(id), raw));
-        *value = snap(raw);
-    } else if response.clicked() {
+    } else if !drag_value(ui, &response, spec, value, track.height()) && response.clicked() {
         if let Some(pointer) = response.interact_pointer_pos() {
-            *value = snap(egui::lerp(min..=max, fraction_at(pointer.y)));
+            *value = snap(spec, egui::lerp(min..=max, fraction_at(pointer.y)));
         }
-    }
-    if response.drag_stopped() {
-        ui.data_mut(|data| data.remove::<f32>(drag_value_id(id)));
     }
     if response.has_focus() {
         let steps = ui.input(|input| {
@@ -735,7 +731,7 @@ fn vertical_slider(
                 - i32::from(input.key_pressed(egui::Key::ArrowDown))
         });
         if steps != 0 {
-            *value = snap(*value + steps as f32 * spec.step as f32);
+            *value = snap(spec, *value + steps as f32 * spec.step as f32);
         }
     }
 

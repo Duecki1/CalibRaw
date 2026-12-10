@@ -198,6 +198,7 @@ impl ExposureParams {
             film,
             highlights,
             shadows,
+            legacy_shadows,
             whites,
             blacks,
             blacks_response,
@@ -210,6 +211,7 @@ impl ExposureParams {
             sharpen_masking,
             sharpen_method,
             hsl_hue,
+            legacy_hsl_hue,
             hsl_saturation,
             hsl_luminance,
             monochrome_mix,
@@ -229,6 +231,7 @@ impl ExposureParams {
                 self.contrast = contrast;
                 self.highlights = highlights;
                 self.shadows = shadows;
+                self.legacy_shadows = legacy_shadows;
                 self.whites = whites;
                 self.blacks = blacks;
                 self.blacks_response = blacks_response;
@@ -273,6 +276,7 @@ impl ExposureParams {
             }
             ExposureSection::Group(AdjustmentGroup::ColorMixer) => {
                 self.hsl_hue = hsl_hue;
+                self.legacy_hsl_hue = legacy_hsl_hue;
                 self.hsl_saturation = hsl_saturation;
                 self.hsl_luminance = hsl_luminance;
                 self.monochrome_mix = monochrome_mix;
@@ -318,6 +322,7 @@ impl LocalAdjustments {
                 self.contrast_response = defaults.contrast_response;
                 self.highlights = defaults.highlights;
                 self.shadows = defaults.shadows;
+                self.legacy_shadows = defaults.legacy_shadows;
                 self.whites = defaults.whites;
                 self.blacks = defaults.blacks;
                 self.blacks_response = defaults.blacks_response;
@@ -348,6 +353,7 @@ impl LocalAdjustments {
             }
             AdjustmentGroup::ColorMixer => {
                 self.hsl_hue = defaults.hsl_hue;
+                self.legacy_hsl_hue = defaults.legacy_hsl_hue;
                 self.hsl_saturation = defaults.hsl_saturation;
                 self.hsl_luminance = defaults.hsl_luminance;
                 self.monochrome_mix = defaults.monochrome_mix;

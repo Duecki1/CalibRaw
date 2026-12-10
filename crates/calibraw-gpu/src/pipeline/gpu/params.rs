@@ -142,6 +142,8 @@ pub(super) const FILM_MODE_MONOCHROME: u32 = 2;
 pub(super) const LEGACY_LUMINANCE_TONE_CURVE: u32 = 1 << 3;
 pub(super) const LEGACY_LUMINANCE_CONTRAST: u32 = 1 << 4;
 pub(super) const LEGACY_LUMINANCE_BLACKS: u32 = 1 << 5;
+pub(super) const LEGACY_SHADOWS: u32 = 1 << 6;
+pub(super) const LEGACY_MIXER_HUE: u32 = 1 << 7;
 
 /// The `LEGACY_LUMINANCE_*` bits of the controls set to
 /// [`ToneResponse::Luminance`](crate::pipeline::ToneResponse::Luminance).

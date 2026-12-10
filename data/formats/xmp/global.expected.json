@@ -129,7 +129,7 @@
     "format": "CalibRaw preset",
     "group": "Test Group",
     "name": "Warm & Bright é",
-    "schema_version": 1,
+    "schema_version": 6,
     "selection": {
       "adjustment_groups": [
         "light",

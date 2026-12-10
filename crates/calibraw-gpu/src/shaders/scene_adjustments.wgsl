@@ -354,18 +354,20 @@ fn apply_local_scene_tone_nodes(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f3
         let weight = local_mask_weight(pos, index);
         if weight <= 1e-5 { continue; }
 
+        let legacy_shadows = (state.w & Common::LEGACY_SHADOWS) != 0u;
         let low_controls = Tonemap::local_basic_tone_controls(
             0.0,
             Common::mask_adjust_0_field(index).w,
             0.0,
             weight,
+            legacy_shadows,
         );
         if Tonemap::local_basic_tone_active(low_controls) {
             if !guide_sampled {
                 guide = Tonemap::tone_guide_at(pos);
                 guide_sampled = true;
             }
-            rgb = Tonemap::apply_local_basic_tone_controls(rgb, pos, guide, low_controls);
+            rgb = Tonemap::apply_local_basic_tone_controls(rgb, pos, guide, low_controls, legacy_shadows);
         }
 
         var adjusted = rgb;
@@ -374,13 +376,14 @@ fn apply_local_scene_tone_nodes(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f3
             0.0,
             Common::mask_adjust_1_field(index).x,
             1.0,
+            false,
         );
         if Tonemap::local_basic_tone_active(controls) {
             if !guide_sampled {
                 guide = Tonemap::tone_guide_at(pos);
                 guide_sampled = true;
             }
-            adjusted = Tonemap::apply_local_basic_tone_controls(rgb, pos, guide, controls);
+            adjusted = Tonemap::apply_local_basic_tone_controls(rgb, pos, guide, controls, false);
         }
         // migration: remove in v2.0.0, with LEGACY_LUMINANCE_CONTRAST.
         let legacy_contrast = (state.w & Common::LEGACY_LUMINANCE_CONTRAST) != 0u;

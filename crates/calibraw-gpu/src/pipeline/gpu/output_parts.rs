@@ -474,7 +474,8 @@ pub(super) fn scene_tone_before_view(scene_tone: &SceneToneUniforms) -> SceneTon
     let [highlights, shadows, whites, _blacks] = scene_tone.basic_tone;
     SceneToneUniforms {
         basic_tone: [highlights, shadows, whites, 0.0],
-        legacy_luminance_tone: scene_tone.legacy_luminance_tone & !LEGACY_LUMINANCE_BLACKS,
+        legacy_luminance_tone: scene_tone.legacy_luminance_tone
+            & !(LEGACY_LUMINANCE_BLACKS | LEGACY_MIXER_HUE),
         hsl_hue_0: [0.0; 4],
         hsl_hue_1: [0.0; 4],
         hsl_saturation_0: [0.0; 4],
@@ -543,7 +544,7 @@ pub(super) fn slot_before_view(slot: &MaskData) -> MaskData {
     let mut metadata = slot.metadata;
     if slot.effect_id() == MaskEffect::Adjustment.shader_id() {
         adjust_1[1] = 0.0;
-        metadata[3] &= !LEGACY_LUMINANCE_BLACKS;
+        metadata[3] &= !(LEGACY_LUMINANCE_BLACKS | LEGACY_MIXER_HUE);
     }
     MaskData {
         metadata,

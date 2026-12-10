@@ -13,6 +13,7 @@ const SELECTOR_HEIGHT: f32 = 30.0;
 /// The settings a Color Mixer card edits: the photo's or a mask's.
 pub(crate) struct ColorMixerSettings<'a> {
     hue: &'a mut [f32; 8],
+    legacy_hue: bool,
     saturation: &'a mut [f32; 8],
     luminance: &'a mut [f32; 8],
     monochrome_mix: &'a mut [f32; 8],
@@ -23,6 +24,7 @@ impl<'a> ColorMixerSettings<'a> {
     pub(crate) fn of_photo(exposure: &'a mut ExposureParams) -> Self {
         Self {
             hue: &mut exposure.hsl_hue,
+            legacy_hue: exposure.legacy_hsl_hue,
             saturation: &mut exposure.hsl_saturation,
             luminance: &mut exposure.hsl_luminance,
             monochrome_mix: &mut exposure.monochrome_mix,
@@ -33,6 +35,7 @@ impl<'a> ColorMixerSettings<'a> {
     pub(crate) fn of_mask(adjustments: &'a mut LocalAdjustments) -> Self {
         Self {
             hue: &mut adjustments.hsl_hue,
+            legacy_hue: adjustments.legacy_hsl_hue,
             saturation: &mut adjustments.hsl_saturation,
             luminance: &mut adjustments.hsl_luminance,
             monochrome_mix: &mut adjustments.monochrome_mix,
@@ -71,6 +74,7 @@ pub(crate) fn color_mixer_body(
             ui,
             selected_color,
             settings.hue,
+            settings.legacy_hue,
             settings.saturation,
             settings.luminance,
         )
@@ -81,6 +85,7 @@ fn hsl_mixer(
     ui: &mut Ui,
     selected: &mut HslMixerColor,
     hue: &mut [f32; 8],
+    legacy_hue: bool,
     saturation: &mut [f32; 8],
     luminance: &mut [f32; 8],
 ) -> bool {
@@ -132,6 +137,18 @@ fn hsl_mixer(
         changed = true;
     }
 
+    // The former response could cross two bands. Current anchors move up
+    // to 45% of the way towards the adjacent hue in either direction.
+    let hue_stop = |direction: isize| {
+        let steps = if legacy_hue { 2 } else { 1 };
+        let other = (index as isize + direction * steps).rem_euclid(CHANNELS.len() as isize);
+        let color = CHANNELS[other as usize].1;
+        if legacy_hue {
+            color
+        } else {
+            accent.lerp_to_gamma(color, 0.45)
+        }
+    };
     ui.push_id(("hsl-color", index), |ui| {
         changed |=
             AdjustmentSlider::new(tr("Hue"), &mut hue[index], -HSL_HUE_LIMIT..=HSL_HUE_LIMIT)
@@ -139,9 +156,9 @@ fn hsl_mixer(
                 .step(1.0)
                 .accent(accent)
                 .gradient(SliderGradient::ChannelHue {
-                    left: CHANNELS[(index + CHANNELS.len() - 2) % CHANNELS.len()].1,
+                    left: hue_stop(-1),
                     center: accent,
-                    right: CHANNELS[(index + 2) % CHANNELS.len()].1,
+                    right: hue_stop(1),
                 })
                 .show(ui);
         changed |= AdjustmentSlider::new(tr("Saturation"), &mut saturation[index], -100.0..=100.0)

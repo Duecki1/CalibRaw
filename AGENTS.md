@@ -48,7 +48,7 @@ This codebase is yours. What it's for and how it's built are your call, and you 
 - Views take narrow inputs and return actions. Application handlers own mutation, persistence and background work.
 - Shared controls keep role, label, value, focus, disabled state and actions for accessibility; custom-painted controls supply them explicitly.
 - Keep serialized names stable and preserve dismissal, focus and navigation behavior ([UI conventions](docs/DEVELOPMENT.md#ui-conventions)).
-- Modern and Portrait icon tools have one- or two-word labels. Portrait navigation honors the saved label preference. Tooltips may add detail or shortcuts. Put help for dragged controls on a static label or heading. Keep explanatory paragraphs and hint lines out of panels and tool rows. Settings may keep descriptions.
+- Modern and Portrait icon tools have one- or two-word labels, except the drawing-tool rail on the photo, which stays one unlabelled column. Portrait navigation honors the saved label preference. Tooltips may add detail or shortcuts. Put help for dragged controls on a static label or heading. Keep explanatory paragraphs and hint lines out of panels and tool rows. Settings may keep descriptions.
 - Reserve the accent for selection, the primary action and slider fill. Use at most one primary button per screen.
 - Use flat sections in panels. Reserve cards for selectable items and dialogs.
 - Check each view in Modern, Compact and Portrait phone captures.

@@ -462,6 +462,9 @@ pub struct ExposureParams {
 
     pub highlights: f32,
     pub shadows: f32,
+    /// The response of this control in edits saved through schema 5.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_shadows: bool,
     pub whites: f32,
     pub blacks: f32,
     /// How [`Self::blacks`] treats colour, written like
@@ -494,6 +497,9 @@ pub struct ExposureParams {
     pub sharpen_method: SharpenMethod,
 
     pub hsl_hue: [f32; 8],
+    /// The response of this control in edits saved through schema 5.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_hsl_hue: bool,
     pub hsl_saturation: [f32; 8],
     pub hsl_luminance: [f32; 8],
     /// The black-and-white mix, -100 to +100 per colour band of the mixer:
@@ -613,6 +619,7 @@ impl Default for ExposureParams {
             film: FilmSource::Positive,
             highlights: 0.0,
             shadows: 0.0,
+            legacy_shadows: false,
             whites: 0.0,
             blacks: 0.0,
             blacks_response: ToneResponse::Rgb,
@@ -625,6 +632,7 @@ impl Default for ExposureParams {
             sharpen_masking: 0.0,
             sharpen_method: SharpenMethod::Deconvolution,
             hsl_hue: [0.0; 8],
+            legacy_hsl_hue: false,
             hsl_saturation: [0.0; 8],
             hsl_luminance: [0.0; 8],
             monochrome_mix: [0.0; 8],

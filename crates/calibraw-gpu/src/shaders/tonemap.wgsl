@@ -162,10 +162,12 @@ fn local_basic_tone_controls(
     shadows_value: f32,
     whites_value: f32,
     low_tone_strength: f32,
+    legacy_shadows: bool,
 ) -> vec3<f32> {
+    let shadows = select(clamp(shadows_value / 100.0, -1.0, 1.0), basic_low_tone_control(shadows_value), legacy_shadows);
     return vec3<f32>(
         clamp(highlights_value / 100.0, -1.0, 1.0),
-        basic_low_tone_control(shadows_value) * clamp(low_tone_strength, 0.0, 1.0),
+        shadows * clamp(low_tone_strength, 0.0, 1.0),
         clamp(whites_value / 100.0, -1.0, 1.0),
     );
 }
@@ -183,6 +185,7 @@ fn apply_local_basic_tone_controls(
     pos: vec2<i32>,
     guide: ToneGuide,
     controls: vec3<f32>,
+    legacy_shadows: bool,
 ) -> vec3<f32> {
     let highlights = controls.x;
     let shadows = controls.y;
@@ -192,7 +195,22 @@ fn apply_local_basic_tone_controls(
     let low_ev = adaptive_low_tone_ev(rgb, pos, guide_ev);
     let masks = adaptive_tone_masks(low_ev, guide_ev, percentiles);
 
-    let shadow_ev = basic_shadow_offset_ev(shadows, masks.y, percentiles);
+    var shadow_ev = 0.0;
+    if legacy_shadows {
+        // migration: remove in v2.0.0, with basic_shadow_offset_ev.
+        shadow_ev = basic_shadow_offset_ev(shadows, masks.y, percentiles);
+    } else if shadows != 0.0 {
+        // Protect both middle grey and the scene median. A dark neighbour
+        // must not pull a midtone into the mask. EV is relative to scene grey.
+        let upper = min(percentiles.p50_field - 0.125, 0.0);
+        let lower = min(percentiles.p05_field - 0.90, upper - 1.0);
+        let pixel_ev = log2(Common::safe_luma(rgb) / ToneCommon::SCENE_MIDDLE_GREY);
+        let weight = 1.0 - ToneCommon::tone_smoothstep(lower, upper, max(pixel_ev, low_ev));
+        // smoothstep has maximum slope 1.5 / width. Limiting the gain
+        // before scaling by the slider keeps the ramp ordered and avoids
+        // exhausting slider travel on a low-contrast scene.
+        shadow_ev = shadows * min(2.2, 0.54 * (upper - lower)) * weight;
+    }
     // Highlights fades out fully below the median, so it leaves the deepest
     // shadows untouched. The fade starts low enough that its steepest slope
     // stays gentle even when p50 and p95 are close together.
@@ -211,16 +229,18 @@ fn apply_local_basic_tone_controls(
 }
 
 fn apply_local_basic_tone(rgb: vec3<f32>, pos: vec2<i32>) -> vec3<f32> {
+    let legacy = (Common::scene_tone_uniforms.legacy_luminance_tone & Common::LEGACY_SHADOWS) != 0u;
     let controls = local_basic_tone_controls(
         Common::scene_tone_uniforms.basic_tone.x,
         Common::scene_tone_uniforms.basic_tone.y,
         Common::scene_tone_uniforms.basic_tone.z,
         1.0,
+        legacy,
     );
     if !local_basic_tone_active(controls) {
         return rgb;
     }
-    return apply_local_basic_tone_controls(rgb, pos, tone_guide_at(pos), controls);
+    return apply_local_basic_tone_controls(rgb, pos, tone_guide_at(pos), controls, legacy);
 }
 
 // The gain a mask's Contrast `amount` (-1 to 1) gives a scene-linear

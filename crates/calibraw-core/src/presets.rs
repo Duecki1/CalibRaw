@@ -32,9 +32,9 @@ pub const PRESET_SUFFIX: &str = ".calibraw-preset";
 /// Relight effect, schema 3 the LUT, perspective correction and aspect stretch
 /// and schema 4 several lights or sources per effect. Schema 5 holds Relight's scene controls
 /// as `relief_scale` and `light_depth` (`migrations::scene_depth_controls`).
-/// Presets are written with the oldest schema that holds them
+/// Schema 6 versions Shadows and mixer Hue. Presets use the oldest schema that holds them
 /// (`migrations::older_readers`).
-pub const PRESET_SCHEMA_VERSION: u32 = 5;
+pub const PRESET_SCHEMA_VERSION: u32 = 6;
 pub const DEFAULT_PRESET_GROUP: &str = "User Presets";
 pub const MAX_PRESET_NAME_CHARS: usize = 64;
 /// Presets hold no image data, so anything larger is not a preset.
@@ -354,6 +354,7 @@ impl Preset {
             | migrations::older_readers::V2_SCHEMA_VERSION
             | migrations::older_readers::V3_SCHEMA_VERSION
             | migrations::older_readers::V4_SCHEMA_VERSION
+            | migrations::older_readers::V5_SCHEMA_VERSION
             | PRESET_SCHEMA_VERSION => {
                 serde_json::from_slice::<PresetDocument>(bytes).map_err(|error| {
                     PresetError::Invalid(format!("invalid preset JSON: {error}"))
@@ -382,7 +383,7 @@ impl Preset {
         } else {
             header.edits.without_global()
         };
-        migrations::migrate_edits(&mut document.edits, legacy);
+        migrations::migrate_edits(&mut document.edits, legacy, header.schema_version);
         // The RAW processing settings hold the choice.
         legacy_profile_tone_curve.migrate(
             &mut document.edits.exposure,

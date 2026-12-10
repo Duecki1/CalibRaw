@@ -29,6 +29,9 @@
 //! - Saved AI-denoise results of version 2, whose Bayer samples above the
 //!   white level are restored from the RAW when they are loaded
 //!   (`calibraw-ai`, `models/denoise/result_cache.rs`).
+//! - The legacy Shadows and mixer Hue responses (global and masked) in
+//!   tonemap.wgsl and view_transform.wgsl, selected by the flags set in
+//!   mixer_and_shadows for schemas through 5.
 //! - Tone controls that render with the luminance response
 //!   (`ToneResponse::Luminance`, `pipeline/basicadj.rs`), set by
 //!   `tone_responses`, and the shader branches that render it, chosen by
@@ -64,6 +67,7 @@ pub(crate) mod depth_range_feather;
 pub(crate) mod edit_fingerprints;
 mod effect_sliders;
 mod highlight_glow;
+pub(crate) mod mixer_and_shadows;
 pub(crate) mod older_readers;
 pub mod onnx_runtime_selection;
 pub(crate) mod point_curve_slots;
@@ -138,8 +142,13 @@ impl LegacyEdits {
 /// read from the same document, before any mask is removed or reordered.
 /// Returns whether the edits changed, so the file can be saved again in the
 /// current layout.
-pub(crate) fn migrate_edits(edits: &mut EditState, legacy: LegacyEdits) -> bool {
+pub(crate) fn migrate_edits(
+    edits: &mut EditState,
+    legacy: LegacyEdits,
+    schema_version: u32,
+) -> bool {
     // First, while every mask is where the document saved it.
+    let mixer_and_shadows = mixer_and_shadows::migrate(edits, schema_version);
     let tone_responses = legacy.tone_responses.migrate(edits);
     let capture_sharpening = legacy.capture_sharpening.migrate(edits);
     // Before the sliders, which then find the highlight Glows they would add.
@@ -147,5 +156,11 @@ pub(crate) fn migrate_edits(edits: &mut EditState, legacy: LegacyEdits) -> bool 
     let effects = legacy.sliders.migrate(edits);
     let scene_controls = legacy.scene_controls.migrate(edits);
     let names = component_names::migrate(edits);
-    highlight_glows || effects || scene_controls || names || tone_responses || capture_sharpening
+    mixer_and_shadows
+        || highlight_glows
+        || effects
+        || scene_controls
+        || names
+        || tone_responses
+        || capture_sharpening
 }

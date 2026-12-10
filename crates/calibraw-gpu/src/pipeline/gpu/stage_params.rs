@@ -370,7 +370,8 @@ pub(super) fn pack_scene_tone_params(ctx: &GpuParamContext<'_>) -> SceneToneUnif
             exposure.tone_curve_response,
             ToneResponse::Rgb,
             exposure.blacks_response,
-        ),
+        ) | (u32::from(exposure.legacy_shadows) * LEGACY_SHADOWS)
+            | (u32::from(exposure.legacy_hsl_hue) * LEGACY_MIXER_HUE),
         basic_tone: [
             exposure.highlights,
             exposure.shadows,

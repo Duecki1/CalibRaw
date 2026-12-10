@@ -235,7 +235,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 52] = [
+const CASES: [Case; 53] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -450,6 +450,10 @@ const CASES: [Case; 52] = [
         ..case("light-rays", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
+        setup: Setup::Adjustment(AdjustmentSection::ColorMixer),
+        ..case("color-mixer", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
         setup: Setup::Adjustment(AdjustmentSection::ColorGrading),
         ..case("color-grading", AppTab::Develop, SidebarTab::Adjustments)
     },
@@ -493,6 +497,7 @@ impl Case {
                 caps.is_mobile()
             }
             Setup::MaskPicker | Setup::MaskStroke | Setup::LightRays | Setup::Compare(_) => true,
+            Setup::Adjustment(AdjustmentSection::ColorMixer) => true,
             Setup::Adjustment(_) => caps.is_mobile(),
             Setup::MasksDocked
             | Setup::MasksCollapsed
@@ -858,6 +863,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let mut ai_progress_sender = None;
                 let original_exposure = app.develop.exposure;
                 match case.setup {
+                    Setup::Adjustment(AdjustmentSection::ColorMixer) => {
+                        app.develop_ui.reveal_color_mixer_card = true;
+                        app.develop_ui.hsl_mixer_color = super::HslMixerColor::Blue;
+                    }
                     Setup::Adjustment(AdjustmentSection::Color) => {
                         let mut raw = app.develop.loaded_raw.take().unwrap();
                         original_color_raw = Some(Arc::clone(&raw));

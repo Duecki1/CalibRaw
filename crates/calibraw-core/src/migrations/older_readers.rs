@@ -60,6 +60,8 @@ pub(crate) const V3_SCHEMA_VERSION: u32 = 3;
 /// The newest sidecar and preset schema that keeps scene depth as an 8-bit
 /// map, read by development builds after v1.4.
 pub(crate) const V4_SCHEMA_VERSION: u32 = 4;
+/// Last schema with the original Shadows and colour mixer Hue responses.
+pub(crate) const V5_SCHEMA_VERSION: u32 = 5;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -119,11 +121,14 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// The schema to write `edits` with: [`V1_SCHEMA_VERSION`] when readers up to
 /// v1.2 can decode them, [`V2_SCHEMA_VERSION`] when readers up to v1.3 can,
 /// [`V3_SCHEMA_VERSION`] when readers up to v1.4 can, [`V4_SCHEMA_VERSION`]
-/// when readers of the 8-bit depth map can, otherwise `current`: for scene
+/// when readers of the 8-bit depth map can, and schema 5 for scene
 /// depth, for Relight's and Fog's scene controls, for cards switched off and
 /// for the effects no earlier reader knows: the Glow with styles, the legacy
-/// highlight Glow, Light Shafts, Lens Blur (`Defocus`) and Color Fringe.
+/// highlight Glow, Light Shafts, Lens Blur (`Defocus`) and Color Fringe. Versioned Shadows and Hue require schema 6.
 pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
+    if super::mixer_and_shadows::uses_versioned_controls(edits) {
+        return current;
+    }
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {
         masks
@@ -154,7 +159,7 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
         ])
         || cards_off
     {
-        return current;
+        return V5_SCHEMA_VERSION;
     }
     let has_instances = masks
         .global_effects
@@ -246,10 +251,7 @@ mod tests {
         for in_mask in [false, true] {
             let edits = edits(Some(in_mask));
             let bytes = encode(edits.clone()).unwrap();
-            assert_eq!(
-                document(&bytes)["schema_version"],
-                crate::sidecar::SIDECAR_SCHEMA_VERSION
-            );
+            assert_eq!(document(&bytes)["schema_version"], V5_SCHEMA_VERSION);
             let loaded = decode(&bytes).unwrap();
             assert!(!loaded.migrated);
             assert_eq!(loaded.edits, edits, "in_mask={in_mask}");
@@ -325,10 +327,7 @@ mod tests {
             masks: true,
             ..EditSelection::default()
         };
-        for (relight, expected) in [
-            (None, V1_SCHEMA_VERSION),
-            (Some(false), crate::presets::PRESET_SCHEMA_VERSION),
-        ] {
+        for (relight, expected) in [(None, V1_SCHEMA_VERSION), (Some(false), V5_SCHEMA_VERSION)] {
             let preset = Preset::new("Light", "", selection, &edits(relight)).unwrap();
             let bytes = preset.encode().unwrap();
             assert_eq!(document(&bytes)["schema_version"], expected);
