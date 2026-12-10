@@ -11,7 +11,8 @@ use moduwu_design::ScrollFade;
 pub(crate) struct TopBar;
 
 const TOOLBAR_COMPACT_WIDTH: f32 = 620.0;
-/// Width of the Library and Develop switch: 190 points, 160 when compact.
+/// Width of the Library and Develop switch: at least 190 points, 160 when
+/// compact, and wider when a translated label needs it ([`tabs_width`]).
 const TABS_WIDTH: f32 = 190.0;
 const TABS_COMPACT_WIDTH: f32 = 160.0;
 /// Width of the zoom slider in the zoom menu.
@@ -25,6 +26,28 @@ const TOOLBAR_COMPACT_COMPARE_WIDTH: f32 = 1000.0;
 const PHOTO_NAME_MIN_WIDTH: f32 = 120.0;
 
 const DEVELOP_ZOOM_FIT_POSITION: f32 = 0.18;
+
+/// The width of the Library and Develop switch showing `labels` whole: its
+/// equal segments each fit the widest label with button padding on both
+/// sides, and the switch is never narrower than `minimum`.
+fn tabs_width(ui: &Ui, labels: &[&str], minimum: f32) -> f32 {
+    let widest = labels
+        .iter()
+        .map(|label| {
+            egui::WidgetText::from(*label)
+                .into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Extend),
+                    f32::INFINITY,
+                    egui::TextStyle::Button,
+                )
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    let segment = widest + 2.0 * ui.spacing().button_padding.x;
+    minimum.max(segment * labels.len() as f32).ceil()
+}
 
 fn develop_zoom_to_slider(zoom: f32) -> f32 {
     let min = crate::ui::preview::MIN_PREVIEW_ZOOM;
@@ -149,11 +172,16 @@ impl TopBar {
         moduwu_design::prepare_toolbar(ui);
         let toolbar_width = ui.available_width();
         let metrics = moduwu_design::Metrics::of(ui.ctx());
-        let tabs_width = if toolbar_width < TOOLBAR_COMPACT_WIDTH || metrics.density.is_compact() {
+        let tabs = [
+            (AppTab::Library, tr("Library")),
+            (AppTab::Develop, tr("Develop")),
+        ];
+        let minimum = if toolbar_width < TOOLBAR_COMPACT_WIDTH || metrics.density.is_compact() {
             TABS_COMPACT_WIDTH
         } else {
             TABS_WIDTH
         };
+        let tabs_width = tabs_width(ui, &tabs.map(|(_, label)| label), minimum);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if app.ui.active_tab == AppTab::Develop {
                 Self::show_develop_controls(ui, app, toolbar_width);
@@ -174,17 +202,7 @@ impl TopBar {
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let mut tab = app.ui.active_tab;
-                if moduwu_design::segmented_control(
-                    ui,
-                    &mut tab,
-                    &[
-                        (AppTab::Library, tr("Library")),
-                        (AppTab::Develop, tr("Develop")),
-                    ],
-                    tabs_width,
-                )
-                .changed()
-                {
+                if moduwu_design::segmented_control(ui, &mut tab, &tabs, tabs_width).changed() {
                     app.activate_tab(tab);
                 }
                 match app.ui.active_tab {
