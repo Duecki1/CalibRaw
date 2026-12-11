@@ -43,7 +43,7 @@
 //!   with schema 5 too; presets never hold switch states.
 //! - Readers before the Glow with styles cannot decode it or the legacy
 //!   highlight Glow it replaced (`highlight_glow`). Edits with either are
-//!   written with the current schema too. A Glowing Area is written as the
+//!   written with schema 5 too. A Glowing Area is written as the
 //!   Glow those readers know, without Self-illuminating, which they read as on.
 
 use super::effect_sliders::GlobalSliders;
@@ -62,6 +62,9 @@ pub(crate) const V3_SCHEMA_VERSION: u32 = 3;
 pub(crate) const V4_SCHEMA_VERSION: u32 = 4;
 /// Last schema with the original Shadows and colour mixer Hue responses.
 pub(crate) const V5_SCHEMA_VERSION: u32 = 5;
+/// Last schema with the original responses of negative colour mixer
+/// Saturation and of the Color Grading wheels' Luminance, read by v1.6.
+pub(crate) const V6_SCHEMA_VERSION: u32 = 6;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -124,10 +127,16 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// when readers of the 8-bit depth map can, and schema 5 for scene
 /// depth, for Relight's and Fog's scene controls, for cards switched off and
 /// for the effects no earlier reader knows: the Glow with styles, the legacy
-/// highlight Glow, Light Shafts, Lens Blur (`Defocus`) and Color Fringe. Versioned Shadows and Hue require schema 6.
+/// highlight Glow, Light Shafts, Lens Blur (`Defocus`) and Color Fringe. Versioned Shadows and Hue require schema 6,
+/// and negative mixer Saturation or grading Luminance with their schema 7 responses the current schema.
 pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
-    if super::mixer_and_shadows::uses_versioned_controls(edits) {
+    if super::mixer_saturation::uses_versioned_control(edits)
+        || super::grading_luminance::uses_versioned_control(edits)
+    {
         return current;
+    }
+    if super::mixer_and_shadows::uses_versioned_controls(edits) {
+        return V6_SCHEMA_VERSION;
     }
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {

@@ -132,6 +132,7 @@ impl RawStageControls {
             hsl_hue: _,
             legacy_hsl_hue: _,
             hsl_saturation: _,
+            legacy_hsl_saturation: _,
             hsl_luminance: _,
             monochrome_mix: _,
             point_colors: _,

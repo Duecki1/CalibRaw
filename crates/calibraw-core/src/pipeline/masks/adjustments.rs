@@ -49,6 +49,10 @@ pub struct LocalAdjustments {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legacy_hsl_hue: bool,
     pub hsl_saturation: [f32; 8],
+    /// The response of negative [`Self::hsl_saturation`] in edits saved
+    /// through schema 6, which spares pale colours.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_hsl_saturation: bool,
     pub hsl_luminance: [f32; 8],
     /// As [`ExposureParams::monochrome_mix`](crate::pipeline::ExposureParams::monochrome_mix),
     /// inside the mask: the mix of a black-and-white photo, which renders
@@ -95,6 +99,7 @@ impl Default for LocalAdjustments {
             hsl_hue: [0.0; 8],
             legacy_hsl_hue: false,
             hsl_saturation: [0.0; 8],
+            legacy_hsl_saturation: false,
             hsl_luminance: [0.0; 8],
             monochrome_mix: [0.0; 8],
             point_colors: crate::pipeline::PointColors::default(),

@@ -273,23 +273,63 @@ fn color_grade_vector(wheel: vec4<f32>) -> vec2<f32> {
     return vec2<f32>(cos(angle), sin(angle)) * clamp(wheel.y, 0.0, 1.0);
 }
 
-fn color_grade_tonal_weights(luminance: f32, options: vec4<f32>) -> vec3<f32> {
+// The width in EV of the transitions between the wheels' tonal ranges: from
+// 0.60 at Blending 0 (`options.x`) to 2.80 at 100.
+fn color_grade_transition_width(options: vec4<f32>) -> f32 {
+    return mix(0.60, 2.80, clamp(options.x, 0.0, 1.0));
+}
+
+// The weights of the Shadows, Midtones and Highlights wheels at scene
+// luminance `luminance`: Shadows fades out across `lower_width` EV centred
+// 1.25 EV below middle grey, Highlights fades in across `upper_width` EV
+// centred 1.25 EV above it, both moved by Balance (`options.y`), and
+// Midtones takes the rest.
+fn color_grade_weights(
+    luminance: f32,
+    options: vec4<f32>,
+    lower_width: f32,
+    upper_width: f32,
+) -> vec3<f32> {
     let ev = log2(max(luminance, 1e-7) / ToneCommon::SCENE_MIDDLE_GREY);
-    let width = mix(0.60, 2.80, clamp(options.x, 0.0, 1.0));
     let pivot = -clamp(options.y, -1.0, 1.0) * 1.5;
     let shadows = 1.0 - smoothstep(
-        -1.25 + pivot - 0.5 * width,
-        -1.25 + pivot + 0.5 * width,
+        -1.25 + pivot - 0.5 * lower_width,
+        -1.25 + pivot + 0.5 * lower_width,
         ev,
     );
     let highlights = smoothstep(
-        1.25 + pivot - 0.5 * width,
-        1.25 + pivot + 0.5 * width,
+        1.25 + pivot - 0.5 * upper_width,
+        1.25 + pivot + 0.5 * upper_width,
         ev,
     );
     let midtones = max(1.0 - shadows - highlights, 0.0);
     let total = max(shadows + midtones + highlights, 1e-6);
     return vec3<f32>(shadows, midtones, highlights) / total;
+}
+
+fn color_grade_tonal_weights(luminance: f32, options: vec4<f32>) -> vec3<f32> {
+    let width = color_grade_transition_width(options);
+    return color_grade_weights(luminance, options, width, width);
+}
+
+// The steepest fall of the Luminance gain, in EV per EV of scene luminance,
+// that a transition between two wheels may have, so that a grey ramp still
+// rises by at least a quarter of its input after grading.
+const COLOR_GRADE_LUMINANCE_MAX_FALL: f32 = 0.75;
+
+// The width in EV of a Luminance transition from the darker wheel's amount
+// to the brighter one's (each with Global's, -1 to 1), at least `width`.
+// smoothstep's steepest slope is 1.5 / width, and the gain moves by up to
+// 1.45 EV per unit of amount below zero and 1.20 above (mixer_luminance_ev),
+// so a transition whose gain falls is widened until it falls no steeper than
+// COLOR_GRADE_LUMINANCE_MAX_FALL. A rising gain only steepens the ramp and
+// keeps `width`, as do falls that are gentle enough already.
+fn color_grade_luminance_width(darker: f32, brighter: f32, width: f32) -> f32 {
+    let from_amount = clamp(darker, -1.0, 1.0);
+    let to_amount = clamp(brighter, -1.0, 1.0);
+    let endpoint_ev = select(1.20, 1.45, to_amount < 0.0);
+    let fall_ev = max(from_amount - to_amount, 0.0) * endpoint_ev;
+    return max(width, fall_ev * 1.5 / COLOR_GRADE_LUMINANCE_MAX_FALL);
 }
 
 fn apply_color_grading_wheels(
@@ -299,6 +339,7 @@ fn apply_color_grading_wheels(
     highlights: vec4<f32>,
     global: vec4<f32>,
     options: vec4<f32>,
+    legacy_luminance: bool,
 ) -> vec3<f32> {
     if color_grade_strength(shadows, midtones, highlights, global) < 1e-7 {
         return input_rgb;
@@ -331,9 +372,22 @@ fn apply_color_grading_wheels(
         }
     }
 
-    let luminance_grade = shadows.z * weights.x
-        + midtones.z * weights.y
-        + highlights.z * weights.z
+    // Luminance takes the colour shift's weights unless a transition between
+    // the wheels would reverse tones (color_grade_luminance_width).
+    var luminance_weights = weights;
+    // migration: remove in v2.0.0, with LEGACY_GRADING_LUMINANCE.
+    if !legacy_luminance {
+        let width = color_grade_transition_width(options);
+        luminance_weights = color_grade_weights(
+            luminance,
+            options,
+            color_grade_luminance_width(shadows.z + global.z, midtones.z + global.z, width),
+            color_grade_luminance_width(midtones.z + global.z, highlights.z + global.z, width),
+        );
+    }
+    let luminance_grade = shadows.z * luminance_weights.x
+        + midtones.z * luminance_weights.y
+        + highlights.z * luminance_weights.z
         + global.z;
     if abs(luminance_grade) > 1e-7 {
         adjusted = adjusted * exp2(mixer_luminance_ev(luminance_grade, lab.x));
@@ -356,6 +410,7 @@ fn apply_local_color_grading(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f32> 
             Common::mask_grade_highlights(index),
             Common::mask_grade_global(index),
             Common::mask_grade_options(index),
+            (state.w & Common::LEGACY_GRADING_LUMINANCE) != 0u,
         );
         rgb = mix(rgb, adjusted, weight);
     }
@@ -372,6 +427,7 @@ fn apply_color_mixer_values(
     luminance_0: vec4<f32>,
     luminance_1: vec4<f32>,
     legacy_hue: bool,
+    legacy_saturation: bool,
 ) -> vec3<f32> {
     let strengths = vec3<f32>(
         max(max_abs_vec4(hue_0), max_abs_vec4(hue_1)),
@@ -388,12 +444,20 @@ fn apply_color_mixer_values(
     } else {
         sample = mixer_sample_from_rgb(rgb);
     }
-    if sample.confidence < 1e-5 {
+    let selector_hue = fract(atan2(sample.hue_vector.y, sample.hue_vector.x) / (2.0 * 3.14159265359) + 1.0);
+    let weights = mixer_band_weights(selector_hue);
+    // The sample's confidence spares pale and dark colours, where noise
+    // drives band selection, from hue shifts and added saturation. Lowering
+    // chroma cannot turn noise into colour, so negative Saturation applies in
+    // full: every band at -100 leaves grey, as global Saturation -100 does.
+    // A neutral pixel has no chroma to remove and keeps its value.
+    let saturation_value = mixer_band_value(weights, saturation_0, saturation_1) / 100.0;
+    // migration: remove in v2.0.0, with LEGACY_MIXER_SATURATION.
+    let full_desaturation = saturation_value < 0.0 && !legacy_saturation && sample.chroma > 1e-6;
+    if sample.confidence < 1e-5 && !full_desaturation {
         return rgb;
     }
 
-    let selector_hue = fract(atan2(sample.hue_vector.y, sample.hue_vector.x) / (2.0 * 3.14159265359) + 1.0);
-    let weights = mixer_band_weights(selector_hue);
     var hue_shift = 0.0;
     if strengths.x > 0.0 {
         if legacy_hue {
@@ -406,8 +470,7 @@ fn apply_color_mixer_values(
         }
         hue_shift *= sample.confidence;
     }
-    let saturation_amount = mixer_band_value(weights, saturation_0, saturation_1)
-        / 100.0 * sample.confidence;
+    let saturation_amount = saturation_value * select(sample.confidence, 1.0, full_desaturation);
     let luminance_amount = mixer_band_value(weights, luminance_0, luminance_1)
         / 100.0 * sample.confidence;
 
@@ -447,6 +510,7 @@ fn apply_color_mixer(pos: vec2<i32>, rgb: vec3<f32>) -> vec3<f32> {
         Common::scene_tone_uniforms.hsl_luminance_0_field,
         Common::scene_tone_uniforms.hsl_luminance_1_field,
         (Common::scene_tone_uniforms.legacy_luminance_tone & Common::LEGACY_MIXER_HUE) != 0u,
+        (Common::scene_tone_uniforms.legacy_luminance_tone & Common::LEGACY_MIXER_SATURATION) != 0u,
     );
 }
 
@@ -792,6 +856,7 @@ fn apply_local_color_mixer(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f32> {
             Common::mask_hsl_luminance_0_field(index),
             Common::mask_hsl_luminance_1_field(index),
             (Common::mask_metadata(index).w & Common::LEGACY_MIXER_HUE) != 0u,
+            (Common::mask_metadata(index).w & Common::LEGACY_MIXER_SATURATION) != 0u,
         );
         rgb = mix(rgb, adjusted, weight);
     }
@@ -902,6 +967,7 @@ fn apply_view_node(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
         Common::scene_tone_uniforms.grade_highlights,
         Common::scene_tone_uniforms.grade_global,
         Common::scene_tone_uniforms.grade_options,
+        (Common::scene_tone_uniforms.legacy_luminance_tone & Common::LEGACY_GRADING_LUMINANCE) != 0u,
     );
     let graded = apply_local_color_grading(pos, globally_graded);
     var display_linear = apply_view_transform(graded);

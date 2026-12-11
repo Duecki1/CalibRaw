@@ -109,7 +109,7 @@ use stage_params::*;
 use treatment::{treated_adjustments, treated_exposure};
 
 const GPU_PARAMS_ABI_VERSION: u32 = 17;
-const MASK_EFFECT_ID_SHIFT: u32 = 8;
+const MASK_EFFECT_ID_SHIFT: u32 = 16;
 /// The flag bits of an effect slot's `metadata[3]` that hold its light bake
 /// channel plus one (`assign_scene_bake_lights`).
 const MASK_SCENE_BAKE_LIGHT_BITS: u32 = 0xf;

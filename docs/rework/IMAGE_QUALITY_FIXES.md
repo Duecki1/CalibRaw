@@ -8,21 +8,23 @@ is chosen.
 
 Measured on v1.5.1 and on 1.6.0 at `eab76329`. The only rendering change since,
 in `708705c8`, skips lens profiles when no Lensfun database is installed, which
-does not affect these results.
+does not affect these results. Checked again at `f3ffc202` ([Second
+check](#second-check)): items 1 to 3 are resolved, item 9 was a measurement
+error, and the numbers below are the second check's where they differed.
 
 ## Priority
 
-| # | Item | Kind | Since | Visible on real photos |
-| --- | --- | --- | --- | --- |
-| 1 | One DNG changes colour overall between 1.5.1 and 1.6.0 | investigate | 1.6.0 | yes, the whole image |
-| 2 | Color Mixer Saturation −100 leaves pale colours tinted | defect | ≤ 1.5.1 | yes, when a band is desaturated |
-| 3 | Color Grading Luminance reverses tones | defect | ≤ 1.5.1 | at strong settings with Blending ≤ 50 |
-| 4 | sRGB output moves the hue of colours outside sRGB | refine | 1.6.0 | stage and LED light (as intended), saturated surfaces (slightly) |
-| 5 | Whites reaches the midtones | decision | ≤ 1.5.1 | yes |
-| 6 | Highlights reaches the midtones | decision | ≤ 1.5.1 | mildly |
-| 7 | Negative Dehaze reverses the brightest tones | defect, minor | ≤ 1.5.1 | barely |
-| 8 | Blacks reaches the midtones | intended | ≤ 1.5.1 | revisit only with 5 and 6 |
-| 9 | Pale colours change hue in the default rendering | observation | ≤ 1.5.1 | unknown |
+| # | Item | Kind | Since | Visible on real photos | Status |
+| --- | --- | --- | --- | --- | --- |
+| 1 | One DNG changes colour overall between 1.5.1 and 1.6.0 | intended | 1.6.0 | yes, the whole image | resolved: a white balance fix |
+| 2 | Color Mixer Saturation −100 leaves pale colours tinted | defect | ≤ 1.5.1 | yes, when a band is desaturated | fixed, schema 7 |
+| 3 | Color Grading Luminance reverses tones | defect | ≤ 1.5.1 | at strong settings, at any Blending for opposite adjacent wheels | fixed, schema 7 |
+| 4 | sRGB output moves the hue of colours outside sRGB | refine | 1.6.0 | stage and LED light (as intended), saturated surfaces (slightly) | open |
+| 5 | Whites reaches the midtones | decision | ≤ 1.5.1 | yes | open |
+| 6 | Highlights reaches the midtones | decision | ≤ 1.5.1 | mildly | open |
+| 7 | Negative Dehaze reverses the brightest tones | defect, minor | ≤ 1.5.1 | barely | open |
+| 8 | Blacks reaches the midtones | intended | ≤ 1.5.1 | revisit only with 5 and 6 | no change |
+| 9 | ~~Pale colours change hue in the default rendering~~ | measurement error | | no | dropped |
 
 Items 2, 3, 5, 6 and 7 change how existing edits render, so each fix keeps
 the old response for edits saved before it: a `legacy_*` flag per edit and
@@ -31,11 +33,35 @@ marked `migration: remove in v2.0.0`, as `mixer_and_shadows.rs` does for
 Shadows and the mixer's Hue. Each fix adds a render-parity case and re-blesses
 the goldens it is meant to change.
 
-## Before shipping 1.6.0
+Items 2 and 3 introduced schema 7 for sidecars and presets: files of schema 6
+and older get the flags, and an edit that uses a fixed control with its new
+response is written as schema 7, which 1.6 reports as newer instead of
+rendering it with the old response. An edit whose controls all keep their
+old response renders the same in 1.6, so it is still written with the oldest
+schema that holds it (`older_readers::schema_version`). On the GPU the flags
+are bits of `legacy_luminance_tone` and of an adjustment slot's
+`metadata[3]`, which made room for them by moving the effect ID up to bit 16
+(`MASK_EFFECT_ID_SHIFT`). Fixes for items 5, 6 and 7 shipped in the same
+release join schema 7 with a bit each; a later release needs schema 8.
 
-- Find out whether item 1 is intended. If it is, say so in the release notes.
-- Say in the release notes that colours outside sRGB, such as stage lights,
-  neon and LEDs, render with different hues than in 1.5.1 (item 4).
+## Release notes
+
+For 1.6.0:
+
+- DNGs that give their white balance only as a white point (AsShotWhiteXY),
+  such as those Lightroom makes from JPEGs, are balanced to that white point;
+  1.5.1 rendered them too warm (item 1).
+- Colours outside sRGB, such as stage lights, neon and LEDs, render with
+  different hues than in 1.5.1 (item 4).
+
+For the release with items 2 and 3:
+
+- Color Mixer Saturation below 0 now also desaturates pale colours, so all
+  bands at −100 give a grey image. Edits saved before keep their look.
+- Strong Color Grading Luminance no longer makes darker tones brighter than
+  lighter ones. Edits saved before keep their look.
+- Sidecars and presets that use either change are saved as schema 7, which
+  1.6 cannot open.
 
 ## How it was measured
 
@@ -74,107 +100,133 @@ Measures:
   0.02 as its just-noticeable difference; 0.05 is clearly visible. Hue
   differences are counted only where OKLab chroma is at least 0.03.
 
-## 1. One DNG changes colour overall between 1.5.1 and 1.6.0 (investigate)
+The first measurement converted the scenes' Rec.2020 values to OKLab as if
+they were linear sRGB, so every number that compares a render with the scene
+was off: item 2's input chroma, item 4's closeness to the scene's hue and all
+of item 9. Numbers that compare two renders were not affected.
+
+## 1. One DNG changes colour overall between 1.5.1 and 1.6.0 (intended)
 
 `Bright 4k.dng`, a third-party DNG (an underwater scene), renders with teal
-water in 1.5.1 and blue water in 1.6.0 at the default edit:
+water in 1.5.1 and blue water in 1.6.0 at the default edit: 90 % of pixels
+differ by more than the JND, and the mean hue of its coloured pixels moves
+from −166° to −137° (OKLab).
 
-- 87.5 % of pixels differ by more than the JND; 61 % of coloured pixels move
-  more than 5° in hue, by up to 70°.
-- With 1.6.0's sRGB encoding replaced by 1.5.1's, 74 % of pixels still differ,
-  so item 4 is not the cause.
-- No other of the 78 photos changes like this: apart from item 4, every other
-  photo has at most 1.4 % of its pixels above the JND.
+Cause: `8d51b5eb` (Fix pixel), which converts a DNG's AsShotWhiteXY to
+multipliers as the DNG SDK does (`xy_white_balance`, through the colour
+matrices at the white's temperature) instead of taking Rawler's conversion.
+Bisected with `calibraw-develop-export`: its parent renders −166°, it renders
+−141°, and `3b7b15cd` (item 4) moves the rest to −137°.
 
-Cause not traced. Commits since v1.5.1 whose messages fit: `3b7b15cd` (Fix wb
-and neon lights), `80ed5b7c` (Fix linear dng highlights), `8bda39c9` (Fix
-linear dng highlight pink), `723bd5a6` (Fix tone curve and fix float tiff),
-`a3d739dc` (monochrome dng support). Bisect by rendering this file at each.
+The file is a DNG Lightroom made from a JPEG (UniqueCameraModel `JPEG`): its
+ColorMatrix1 is the D50-adapted XYZ to linear sRGB matrix, AsShotWhiteXY is
+D50 and there is no AsShotNeutral. That white maps to camera RGB
+(1.000, 1.000, 1.000), so the correct multipliers are 1, 1, 1, which 1.6.0
+uses. 1.5.1 rendered its neutrals with red ×1.14 and blue ×0.82 against
+1.6.0, a warm cast that turned the water teal. 1.6.0 is right. Lightroom's
+embedded preview has a mean hue of −150°, close to the DNG's own data read
+as linear sRGB (−148°); the remaining difference to 1.6.0 is the tone curve
+and item 4.
 
-Done when the cause is known and the change is either confirmed as intended
-or fixed. If it stems from a DNG feature (linear DNG, white balance tags,
-profile), check other DNGs of that kind.
+Of the DNGs on the measuring machine only this one gives its white balance
+as AsShotWhiteXY alone; the other kinds keep their 1.5.1 colours. Say it in
+the release notes ([Release notes](#release-notes)).
 
-## 2. Color Mixer Saturation −100 leaves pale colours tinted (defect)
+## 2. Color Mixer Saturation −100 leaves pale colours tinted (fixed)
 
-A band at Saturation −100 removes saturated colours completely but leaves pale
-ones partly coloured. Setting all eight bands to −100, the usual Lightroom way
-to grey, does not give a grey image.
+A band at Saturation −100 removed saturated colours completely but left pale
+ones partly coloured, and setting all eight bands to −100, the usual
+Lightroom way to grey, did not give a grey image.
 
-Measured on the probe scene, output OKLab chroma (identical in v1.5.1 and
-1.6.0):
+Output OKLab chroma on the probe scene, input chroma measured correctly
+(v1.5.1 and 1.6.0 render the same):
 
-| Input chroma | Blue −100, L 0.5 | Blue −100, L 0.7 | All bands −100 | Default |
+| Input chroma | Blue −100, L 0.5 | Blue −100, L 0.7 | All bands −100, L 0.5 / 0.7 | Default |
 | --- | --- | --- | --- | --- |
-| 0.036 (blue) | 0.016 | 0.023 | 0.014 / 0.019 | 0.027 / 0.025 |
-| 0.050 (blue) | 0.005 | 0.019 | 0.004 / 0.016 | 0.039 / 0.037 |
-| 0.080 (blue) | 0.000 | 0.001 | 0.000 | 0.067 / 0.064 |
-| 0.020 (red, L 0.5) | | | 0.015 | 0.023 |
-| 0.020 (green, L 0.7) | | | 0.014 | 0.039 |
+| 0.020 | 0.015 | 0.018 | 0.015 / 0.018 | 0.020 |
+| 0.036 | 0.007 | 0.016 | 0.007 / 0.016 | 0.036 |
+| 0.050 | 0.000 | 0.004 | 0.000 / 0.004 | 0.050 |
+| 0.080 | 0.001 | 0.001 | 0.000 / 0.000 | 0.080 |
 
-Global Saturation −100 gives 0 everywhere.
+With all bands at −100, 18 % of the colour patches' pixels kept a chroma
+above 0.005, up to 0.0195. Global Saturation −100 gives 0 everywhere.
 
-Cause: the band amount is multiplied by the sample's confidence
-(view_transform.wgsl:409), which includes
-`chroma_confidence = smoothstep(0.10, 0.62, relative_chroma)`
-(view_transform.wgsl:157), with relative chroma `chroma / (0.028 + 0.095 L)`
-(view_transform.wgsl:132). A pale colour therefore gets only part of −100,
-and one below relative chroma 0.10 gets none.
+Cause: the band amount was multiplied by the sample's confidence
+(`apply_color_mixer_values`, view_transform.wgsl), which includes
+`chroma_confidence = smoothstep(0.10, 0.62, relative_chroma)` with relative
+chroma `chroma / (0.028 + 0.095 L)` (`mixer_relative_chroma`), and a pale
+colour below relative chroma 0.10 returned unchanged.
 
-With every band at the same value, band selection plays no part: the fade
-alone keeps the tint. darktable's colour equalizer also protects low-saturation
-pixels, but the outside review measured its −100 taking pale blues (chroma
-0.012–0.035) to about 0. That was not reproduced here.
+Fix: the confidence protects hue shifts and positive saturation from
+noise-driven band selection near neutral. Lowering chroma cannot turn noise
+into colour, so negative Saturation now applies in full, and a pixel without
+chroma keeps its value. Hue and positive Saturation keep the confidence.
+Edits and masks of schema 6 and older with a negative band keep the old
+response (`legacy_hsl_saturation`, `migrations/mixer_saturation.rs`,
+`LEGACY_MIXER_SATURATION`).
 
-Fix direction: the fade protects hue shifts and positive saturation from
-noise-driven band selection in near-neutral areas. Lowering chroma does not
-amplify noise, so negative saturation can use a much narrower fade, or none,
-while hue shifts and positive saturation keep the current one.
+Result, against the done criteria:
 
-Done when all bands at −100 leave no pixel above OKLab chroma 0.005 on the
-probe scene, a single band at −100 removes at least 90 % of the chroma of
-colours it selects from relative chroma 0.10 up, and a flat, noisy,
-near-neutral area of a high-ISO RAW shows no new blotches at −100. Needs a
-legacy flag for edits with negative mixer saturation, globally and per mask.
+- All bands at −100 leave no pixel above chroma 0.0001 on the probe scene;
+  −50 halves every chroma.
+- Blue −100 removes at least 99.3 % of the chroma of every blue from
+  relative chroma 0.10 up, at L 0.5 and 0.7.
+- On an ISO 25600 RAW (Sony A7C II), flat, dark, near-neutral areas at Blue
+  −100 and Aqua −100 turn the noise of the selected hue grey and leave the
+  noise of other hues as it was; the old response left a mottled partial
+  desaturation. No new blotches.
+- Grey stays bit-identical, and schema 6 edits render bit-identically to
+  before.
 
-## 3. Color Grading Luminance reverses tones (defect)
+Parity cases: `scene/mixer-desaturate` and `scene/mask-mixer-desaturate`.
+The old response stays covered by `scene/color`, which decodes as schema 1.
 
-Strong wheel Luminance with low Blending makes darker tones end up brighter
-than lighter ones.
+## 3. Color Grading Luminance reverses tones (fixed)
 
-Measured on the parity scene's ramp (identical in v1.5.1 and 1.6.0), minimum
-slope and the largest reversal:
+Strong wheel Luminance made darker tones end up brighter than lighter ones.
+Minimum slope and largest reversal on the parity scene's ramp (v1.5.1 and
+1.6.0 render the same):
 
-| Wheel and Luminance | Blending 0 | Blending 25 | Blending 50 (default) | Blending 75 |
-| --- | --- | --- | --- | --- |
-| Highlights −100 | −2.62, 0.89 EV | −0.89, 0.47 EV | −0.28, 0.15 EV | +0.03, none |
-| Midtones −100 | −2.62, 0.89 EV | −0.89, 0.47 EV | −0.28, 0.15 EV | +0.03, none |
-| Shadows +100 | −2.00, 0.65 EV | −0.57, 0.26 EV | −0.06, 0.02 EV | +0.20, none |
-| Midtones +100 | −1.99, 0.65 EV | −0.57, 0.26 EV | −0.06, 0.02 EV | +0.20, none |
-| Highlights −50 / Midtones −50 | −0.81, 0.22 EV | +0.05, none | none | none |
-| Shadows +50 / Midtones +50 | −0.50, 0.11 EV | +0.22, none | none | none |
+| Wheels, Luminance | Blending 0 | 25 | 50 (default) | 75 | 100 |
+| --- | --- | --- | --- | --- | --- |
+| Highlights −100, Midtones −100 | −2.62, 0.89 EV | −0.89, 0.47 EV | −0.28, 0.15 EV | +0.03 | +0.22 |
+| Shadows +100, Midtones +100 | −1.99, 0.65 EV | −0.57, 0.26 EV | −0.06, 0.02 EV | +0.20 | +0.36 |
+| Shadows +100 with Midtones −100 | −6.06, 2.07 EV | −2.75, 1.59 EV | −1.55, 1.15 EV | −0.93, 0.76 EV | −0.55, 0.43 EV |
+| Midtones +100 with Highlights −100 | −6.06, 2.07 EV | −2.76, 1.59 EV | −1.55, 1.15 EV | −0.93, 0.76 EV | −0.55, 0.43 EV |
 
-Shadows −, Highlights + and Global never reverse. At the default Blending 50,
-Shadows reverses from +95 and Highlights from −79.
+Shadows −, Highlights + and Global never reverse. The first check had the
+worst pair the wrong way round: Midtones +100 with Shadows −100 reverses no
+more than Midtones +100 alone, because its gain rises with the input. A pair
+whose gain falls from the darker wheel to the brighter one reverses at every
+Blending.
 
-Cause: `color_grade_tonal_weights` (view_transform.wgsl:276) fades each wheel
-over `width = mix(0.60, 2.80, blending)` EV, a smoothstep whose steepest slope
-is 1.5 / width. The Luminance is applied as `exp2(mixer_luminance_ev(...))`
-(view_transform.wgsl:334) with up to 1.20 EV up or 1.45 EV down
-(view_transform.wgsl:215). The output reverses where
-|ΔLuminance| × endpoint × 1.5 / width > 1. ΔLuminance is the difference between
-the two wheels the ramp crosses, so Midtones +100 with Shadows −100 can double
-it. Masks use the same function (`apply_local_color_grading`).
+Cause: `color_grade_tonal_weights` fades each wheel over
+`width = mix(0.60, 2.80, blending)` EV, a smoothstep whose steepest slope is
+1.5 / width, and Luminance is applied as `exp2(mixer_luminance_ev(...))` with
+up to 1.20 EV up or 1.45 EV down. The output reverses where the gain falls
+by more than width / 1.5 EV across a transition. Masks use the same function
+(`apply_local_color_grading`).
 
-Fix direction: Shadows already bounds its gain by its ramp width so that the
-ramp stays ordered (`min(2.2, 0.54 * (upper - lower))`, tonemap.wgsl, with the
-comment "smoothstep has maximum slope 1.5 / width"). Either bound the
-Luminance gain by the width and by the difference between adjacent wheels, or
-give Luminance its own, wider weights than the colour shift.
+Fix: Luminance takes its own weights (`color_grade_luminance_width`). A
+transition whose gain falls is widened until it falls no steeper than 0.75 EV
+per EV (`COLOR_GRADE_LUMINANCE_MAX_FALL`), so the ramp keeps a slope of at
+least 0.25. Rising transitions, falls that are gentle enough already and the
+colour shift keep the Blending width, so settings that never reversed render
+bit-identically; at Blending 50 that is Highlights or Midtones down to about
+−58 and Shadows or Midtones up to about +71 against a neutral neighbour. The
+price of a strong fall is reach: Highlights −100 at Blending 0 now fades in
+over 2.9 EV instead of 0.6 EV. Edits and masks of schema 6 and older with any
+wheel Luminance keep the old response (`ColorGrading::legacy_luminance`,
+`migrations/grading_luminance.rs`, `LEGACY_GRADING_LUMINANCE`).
 
-Done when the grey-ramp slope stays at or above a chosen floor (for example
-0.2) for every wheel and pair of adjacent wheels at ±100 and Blending 0 to
-100. Needs a legacy flag for edits and masks with non-zero wheel Luminance.
+Result: the smallest slope over every single wheel, adjacent pair and the
+three-wheel peaks and valleys at ±100, Blending 0, 25, 50, 75 and 100 and
+Balance −100, 0 and +100 is +0.246, with no reversal. Schema 6 edits render
+bit-identically to before.
+
+Parity cases: `scene/grading-luminance`, `scene/grading-luminance-legacy`
+(the same edit as schema 6, which keeps its reversal) and
+`scene/mask-grading-luminance`.
 
 ## 4. sRGB output moves the hue of colours outside sRGB (refine)
 
@@ -215,8 +267,10 @@ On the 78 RAWs, with only the encoding swapped (1.6.0 against 1.6.0 with
 - A train's blue livery in daylight shifts by just above the JND (5.3 % of
   pixels above 0.02, none above 0.05).
 
-Outside sRGB, 1.6.0 also stays less close to the scene's OKLab hue: 95 % of
-those chart pixels lie within 13.9° of it, against 8.6° in 1.5.1.
+The first measurement also compared each version's hue outside sRGB with the
+scene's (95 % of those chart pixels within 13.9° in 1.6.0, 8.6° in 1.5.1).
+That comparison read the scene as linear sRGB, so it is withdrawn until
+measured again; the comparisons between the two versions above stand.
 
 Goal for the fix: keep 1.6.0's deep blue for stage and LED light and its
 stability against noise, and reduce the hue change of saturated surfaces,
@@ -235,12 +289,13 @@ at Saturation 0 drop well below 15 %.
 Whites +100 brightens middle grey by about 0.9 EV, as much as an Exposure
 change, and reaches down to −4 EV.
 
-Change in display luminance (EV), parity scene, 1.6.0 (v1.5.1 within 0.05 EV;
-the probe scene within 0.05 EV):
+Change in display luminance (EV), parity scene, 1.6.0 (v1.5.1 within 0.05 EV).
+The probe scene gives other numbers, because the mask follows the scene's
+percentiles:
 
 | Scene EV | −6 | −4 | −2 | −1 | 0 | +1 | +2 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Whites +100 | +0.03 | +0.26 | +0.65 | +0.83 | +0.93 | +0.91 | +0.44 |
+| Whites +100 | +0.03 | +0.26 | +0.64 | +0.83 | +0.93 | +0.91 | +0.44 |
 | Whites −100 | 0.00 | −0.08 | −0.20 | −0.26 | −0.29 | −0.30 | −0.30 |
 
 Cause: positive Whites is a scene-linear gain of up to `whites × 0.95` EV
@@ -260,12 +315,12 @@ masks with non-zero Whites.
 
 | Scene EV | 0 | +1 | +2 | +3 |
 | --- | --- | --- | --- | --- |
-| Highlights −100 | −0.16 (probe −0.24) | −0.85 | −1.34 | −0.79 |
-| Highlights +100 | +0.12 (probe +0.18) | +0.63 | +0.44 | 0.00 |
+| Highlights −100 | −0.13 | −0.80 | −1.33 | −0.84 |
+| Highlights +100 | +0.10 | +0.59 | +0.49 | 0.00 |
 
 Shadows and darker are untouched. The mask runs from the median − 0.60 EV to
 the 95th percentile + 0.45 EV of the tone guide (tonemap.wgsl:217). Less reach
-than Whites, but its −0.85 EV at +1 EV lands below the 70–90 % band of the
+than Whites, but its −0.80 EV at +1 EV lands below the 70–90 % band of the
 reference above. Decide together with item 5.
 
 ## 7. Negative Dehaze reverses the brightest tones (defect, minor)
@@ -276,9 +331,9 @@ reversal at the bright end of the ramp is:
 
 | Dehaze | −50 | −70 | −85 | −100 |
 | --- | --- | --- | --- | --- |
-| Reversal | none | 0.014 EV | 0.056 EV | 0.113 EV |
+| Reversal | none | 0.013 EV | 0.058 EV | 0.119 EV |
 
-The reversal sits between +5.2 and +5.5 EV input. On the parity scene it is
+The reversal sits near +5.5 EV input. On the parity scene it is
 0.005 EV at −100. It depends on the scene and stays small.
 
 Cause: added haze maps a pixel to `veil + (rgb − veil) × clamp(t, 0.33, 0.7)^(−amount)`
@@ -295,16 +350,34 @@ masks with negative Dehaze.
 
 ## 8. Blacks reaches the midtones (intended)
 
-Blacks −100 darkens middle grey by 0.63 EV and −1 EV by 1.11 EV. Blacks +100
-lifts middle grey by 0.05 EV. Both are the stated design: "At −100 the toe
+Blacks −100 darkens middle grey by 0.65 EV and −1 EV by 1.15 EV (parity
+scene). Blacks +100 lifts middle grey by 0.05 EV. Both are the stated design: "At −100 the toe
 darkens middle grey by about 0.63 EV" (tonemap.wgsl:675). No change planned.
 If items 5 and 6 are retuned, check that the four controls still divide the
 range consistently.
 
-## 9. Pale colours change hue in the default rendering (observation)
+## 9. ~~Pale colours change hue in the default rendering~~ (dropped)
 
-On the synthetic scenes the default edit changes pale colours' chroma, for
-example red at input chroma 0.010 renders at 0.016. On the chart, output hue
-differs from the scene's by 8° on average even for colours inside sRGB, in
-both v1.5.1 and 1.6.0. Grey stays exactly neutral, so it is not a colour
-cast. Not traced. Find the stage responsible and confirm it is intended.
+A measurement error. The first measurement read the scenes' Rec.2020 values
+as linear sRGB; doing that on purpose reproduces its 8° mean hue difference.
+Read correctly, the default edit keeps the chart's hue (0.067° mean
+difference for colours inside sRGB) and its chroma, and grey stays neutral.
+
+## Second check
+
+At `f3ffc202`, before items 2 and 3 were fixed, every item was measured
+again with a scratch crate outside the repository that renders through
+`spawn_tiled_export` as the first check did, on the same synthetic scenes,
+this time converting their Rec.2020 values to OKLab as Rec.2020.
+
+- Item 1: bisected with `calibraw-develop-export` from a git worktree, then
+  checked against the DNG's tags and Lightroom's embedded preview.
+- Items 2 and 3: the tables reproduced; item 2's input chroma and item 3's
+  worst pair were corrected. The fixes were checked on the same scenes, on
+  every combination listed under each item, and for item 2 on an ISO 25600
+  RAW.
+- Item 4: the comparisons between v1.5.1 and 1.6.0 were not repeated; only
+  the comparison with the scene was withdrawn.
+- Items 5 to 8: the numbers were measured again and the tables
+  updated; they differ from the first check by at most 0.05 EV.
+- Item 9: reproduced as the conversion error and dropped.

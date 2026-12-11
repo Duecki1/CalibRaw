@@ -261,6 +261,10 @@ pub struct ColorGrading {
     pub global: ColorGradeWheel,
     pub blending: f32,
     pub balance: f32,
+    /// The response of the wheels' Luminance in edits saved through schema
+    /// 6, which can reverse tones at strong settings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_luminance: bool,
 }
 
 impl Default for ColorGrading {
@@ -272,6 +276,7 @@ impl Default for ColorGrading {
             global: ColorGradeWheel::default(),
             blending: 50.0,
             balance: 0.0,
+            legacy_luminance: false,
         }
     }
 }
@@ -501,6 +506,10 @@ pub struct ExposureParams {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legacy_hsl_hue: bool,
     pub hsl_saturation: [f32; 8],
+    /// The response of negative [`Self::hsl_saturation`] in edits saved
+    /// through schema 6, which spares pale colours.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_hsl_saturation: bool,
     pub hsl_luminance: [f32; 8],
     /// The black-and-white mix, -100 to +100 per colour band of the mixer:
     /// how far the grey of each colour is darkened or brightened. Renders only
@@ -634,6 +643,7 @@ impl Default for ExposureParams {
             hsl_hue: [0.0; 8],
             legacy_hsl_hue: false,
             hsl_saturation: [0.0; 8],
+            legacy_hsl_saturation: false,
             hsl_luminance: [0.0; 8],
             monochrome_mix: [0.0; 8],
             point_colors: super::PointColors::default(),

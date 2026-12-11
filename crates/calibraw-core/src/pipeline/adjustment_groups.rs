@@ -213,6 +213,7 @@ impl ExposureParams {
             hsl_hue,
             legacy_hsl_hue,
             hsl_saturation,
+            legacy_hsl_saturation,
             hsl_luminance,
             monochrome_mix,
             point_colors,
@@ -278,6 +279,7 @@ impl ExposureParams {
                 self.hsl_hue = hsl_hue;
                 self.legacy_hsl_hue = legacy_hsl_hue;
                 self.hsl_saturation = hsl_saturation;
+                self.legacy_hsl_saturation = legacy_hsl_saturation;
                 self.hsl_luminance = hsl_luminance;
                 self.monochrome_mix = monochrome_mix;
                 self.point_colors = point_colors;
@@ -355,6 +357,7 @@ impl LocalAdjustments {
                 self.hsl_hue = defaults.hsl_hue;
                 self.legacy_hsl_hue = defaults.legacy_hsl_hue;
                 self.hsl_saturation = defaults.hsl_saturation;
+                self.legacy_hsl_saturation = defaults.legacy_hsl_saturation;
                 self.hsl_luminance = defaults.hsl_luminance;
                 self.monochrome_mix = defaults.monochrome_mix;
                 self.point_colors = defaults.point_colors;

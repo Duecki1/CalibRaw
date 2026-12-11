@@ -38,9 +38,11 @@ pub use size_limits::*;
 // Schemas 2 to 4 share the layout of schema 1. Schema 2 adds the Relight effect and manual lens
 // correction, schema 3 the LUT, perspective correction and aspect stretch, schema 4 several
 // lights or sources per effect and the scene normals. Schema 5 stores scene depth as `SceneDepth` (`SidecarSceneDepth`), which schemas 1
-// to 4 held as an 8-bit map (`migrations::scene_depth_layout`). Schema 6 versions the Shadows and mixer Hue responses.
+// to 4 held as an 8-bit map (`migrations::scene_depth_layout`). Schema 6 versions the Shadows and mixer Hue responses,
+// schema 7 the responses of negative mixer Saturation and grading Luminance (`migrations::mixer_saturation`,
+// `migrations::grading_luminance`).
 // Edits use the oldest schema that holds them (`migrations::older_readers`).
-pub const SIDECAR_SCHEMA_VERSION: u32 = 6;
+pub const SIDECAR_SCHEMA_VERSION: u32 = 7;
 pub const DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT: u64 = 0x4155_5241_5700_0008;
 pub const SIDECAR_SUFFIX: &str = ".calibraw";
 /// The AI-denoise result saved next to a RAW. It is large derived data, so it
@@ -615,7 +617,9 @@ fn decode_versioned_document(
                 .map_err(|error| SidecarError::Invalid(format!("invalid sidecar JSON: {error}")))?;
             Ok((document, Some(legacy)))
         }
-        migrations::older_readers::V5_SCHEMA_VERSION | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
+        migrations::older_readers::V5_SCHEMA_VERSION
+        | migrations::older_readers::V6_SCHEMA_VERSION
+        | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
         version if version > SIDECAR_SCHEMA_VERSION => Err(SidecarError::Unsupported(format!(
             "sidecar schema {version} is newer than supported schema {SIDECAR_SCHEMA_VERSION}"
         ))),

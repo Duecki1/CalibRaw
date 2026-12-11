@@ -144,6 +144,16 @@ pub(super) const LEGACY_LUMINANCE_CONTRAST: u32 = 1 << 4;
 pub(super) const LEGACY_LUMINANCE_BLACKS: u32 = 1 << 5;
 pub(super) const LEGACY_SHADOWS: u32 = 1 << 6;
 pub(super) const LEGACY_MIXER_HUE: u32 = 1 << 7;
+/// Negative mixer Saturation saved through schema 6, in the same places
+/// (`LEGACY_MIXER_SATURATION` in common.wgsl).
+///
+/// migration: remove in v2.0.0, with `legacy_hsl_saturation`.
+pub(super) const LEGACY_MIXER_SATURATION: u32 = 1 << 8;
+/// Color Grading wheel Luminance saved through schema 6, in the same places
+/// (`LEGACY_GRADING_LUMINANCE` in common.wgsl).
+///
+/// migration: remove in v2.0.0, with `ColorGrading::legacy_luminance`.
+pub(super) const LEGACY_GRADING_LUMINANCE: u32 = 1 << 9;
 
 /// The `LEGACY_LUMINANCE_*` bits of the controls set to
 /// [`ToneResponse::Luminance`](crate::pipeline::ToneResponse::Luminance).

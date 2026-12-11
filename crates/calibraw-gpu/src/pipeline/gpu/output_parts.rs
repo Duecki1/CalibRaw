@@ -466,6 +466,11 @@ fn same_depth_result(a: Option<&SceneDepth>, b: Option<&SceneDepth>) -> bool {
     }
 }
 
+/// The legacy bits of the controls only the view node renders: Blacks, the
+/// colour mixer's Hue and Saturation and the grading wheels' Luminance.
+const VIEW_LEGACY_BITS: u32 =
+    LEGACY_LUMINANCE_BLACKS | LEGACY_MIXER_HUE | LEGACY_MIXER_SATURATION | LEGACY_GRADING_LUMINANCE;
+
 /// `scene_tone` without what only the view node reads. Blacks is the fourth
 /// lane of `basic_tone`: the scene tone pass does not read it
 /// (`apply_local_basic_tone` in tonemap.wgsl), and the view node applies it
@@ -474,8 +479,7 @@ pub(super) fn scene_tone_before_view(scene_tone: &SceneToneUniforms) -> SceneTon
     let [highlights, shadows, whites, _blacks] = scene_tone.basic_tone;
     SceneToneUniforms {
         basic_tone: [highlights, shadows, whites, 0.0],
-        legacy_luminance_tone: scene_tone.legacy_luminance_tone
-            & !(LEGACY_LUMINANCE_BLACKS | LEGACY_MIXER_HUE),
+        legacy_luminance_tone: scene_tone.legacy_luminance_tone & !VIEW_LEGACY_BITS,
         hsl_hue_0: [0.0; 4],
         hsl_hue_1: [0.0; 4],
         hsl_saturation_0: [0.0; 4],
@@ -544,7 +548,7 @@ pub(super) fn slot_before_view(slot: &MaskData) -> MaskData {
     let mut metadata = slot.metadata;
     if slot.effect_id() == MaskEffect::Adjustment.shader_id() {
         adjust_1[1] = 0.0;
-        metadata[3] &= !(LEGACY_LUMINANCE_BLACKS | LEGACY_MIXER_HUE);
+        metadata[3] &= !VIEW_LEGACY_BITS;
     }
     MaskData {
         metadata,

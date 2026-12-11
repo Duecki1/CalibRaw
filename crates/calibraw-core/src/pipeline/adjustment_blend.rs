@@ -96,6 +96,7 @@ impl ExposureParams {
             hsl_hue,
             legacy_hsl_hue: _,
             hsl_saturation,
+            legacy_hsl_saturation: _,
             hsl_luminance,
             monochrome_mix,
             point_colors,
@@ -173,6 +174,7 @@ impl ExposureParams {
             legacy_hsl_hue: target.legacy_hsl_hue,
             hsl_hue: hsl_hue.blend(target.hsl_hue, amount),
             hsl_saturation: hsl_saturation.blend(target.hsl_saturation, amount),
+            legacy_hsl_saturation: target.legacy_hsl_saturation,
             hsl_luminance: hsl_luminance.blend(target.hsl_luminance, amount),
             monochrome_mix: monochrome_mix.blend(target.monochrome_mix, amount),
             point_colors: point_colors.blend(target.point_colors, amount),
@@ -356,6 +358,7 @@ impl Blend for ColorGrading {
             global: self.global.blend(target.global, amount),
             blending: self.blending.blend(target.blending, amount),
             balance: self.balance.blend(target.balance, amount),
+            legacy_luminance: target.legacy_luminance,
         }
     }
 }

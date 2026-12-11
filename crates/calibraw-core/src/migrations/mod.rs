@@ -32,6 +32,12 @@
 //! - The legacy Shadows and mixer Hue responses (global and masked) in
 //!   tonemap.wgsl and view_transform.wgsl, selected by the flags set in
 //!   mixer_and_shadows for schemas through 5.
+//! - The legacy response of negative mixer Saturation (global and masked) in
+//!   view_transform.wgsl, selected by the flags set in mixer_saturation for
+//!   schemas through 6.
+//! - The legacy response of the Color Grading wheels' Luminance (global and
+//!   masked) in view_transform.wgsl, selected by the flags set in
+//!   grading_luminance for schemas through 6.
 //! - Tone controls that render with the luminance response
 //!   (`ToneResponse::Luminance`, `pipeline/basicadj.rs`), set by
 //!   `tone_responses`, and the shader branches that render it, chosen by
@@ -66,8 +72,10 @@ mod component_names;
 pub(crate) mod depth_range_feather;
 pub(crate) mod edit_fingerprints;
 mod effect_sliders;
+pub(crate) mod grading_luminance;
 mod highlight_glow;
 pub(crate) mod mixer_and_shadows;
+pub(crate) mod mixer_saturation;
 pub(crate) mod older_readers;
 pub mod onnx_runtime_selection;
 pub(crate) mod point_curve_slots;
@@ -149,6 +157,8 @@ pub(crate) fn migrate_edits(
 ) -> bool {
     // First, while every mask is where the document saved it.
     let mixer_and_shadows = mixer_and_shadows::migrate(edits, schema_version);
+    let mixer_saturation = mixer_saturation::migrate(edits, schema_version);
+    let grading_luminance = grading_luminance::migrate(edits, schema_version);
     let tone_responses = legacy.tone_responses.migrate(edits);
     let capture_sharpening = legacy.capture_sharpening.migrate(edits);
     // Before the sliders, which then find the highlight Glows they would add.
@@ -157,6 +167,8 @@ pub(crate) fn migrate_edits(
     let scene_controls = legacy.scene_controls.migrate(edits);
     let names = component_names::migrate(edits);
     mixer_and_shadows
+        || mixer_saturation
+        || grading_luminance
         || highlight_glows
         || effects
         || scene_controls
