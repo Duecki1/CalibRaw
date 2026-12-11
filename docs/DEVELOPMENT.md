@@ -131,7 +131,12 @@ phone sizes that run with Android's capabilities, and states including a
 vertical photo, a monochrome sensor's photo, populated masks and a populated
 library and filmstrip
 (`app/ui_review_tests.rs` lists them). `--filter` takes comma-separated
-substrings of `theme/size/state.png`.
+substrings of `theme/size/state.png`. The review builds with debug
+assertions, so egui's checks fail it, such as one id used by two widgets in
+different layers; CI has no GPU and does not run it. A state that drives
+controls asserts that its input reached them (`mask-brush-rail` taps the
+Portrait brush rail's mode, drags Size on its button and opens its slider),
+so a moved control cannot leave it passing without running them.
 
 `cargo xtask baseline-compare BEFORE AFTER [--tolerance N] [--diff-dir DIR]`
 compares two runs pixel by pixel, reports missing, resized and changed

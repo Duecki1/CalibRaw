@@ -77,4 +77,6 @@ cargo xtask migrations
 cargo deny check
 ```
 
+A UI change also runs the GPU UI review with `cargo xtask baseline-run LABEL` (filtered to the affected states while iterating, unfiltered once at the end). CI has no GPU and does not run it; it is the only check that drives the real UI, so it also catches egui's debug checks, such as two widgets sharing an id.
+
 Before a commit, merge or release, delete every migration that `cargo xtask migrations` reports as due, with its tests. The check fails once the workspace version reaches a marker, so a version bump retires them.

@@ -202,6 +202,12 @@ enum Setup {
     MaskBrush,
     /// The same stroke, still being painted at the capture.
     MaskStroke,
+    /// Phones: the brush rail used as on a phone. Its mode button switches
+    /// to Eraser, a drag on Size changes it, and a tap on Size opens the
+    /// slider beside the rail, which the capture shows. Runs every rail
+    /// widget and the slider in one frame, where egui's debug checks catch
+    /// ids two of them share.
+    MaskBrushRail,
     /// Three edits, the last undone, listed in the History panel.
     EditHistory,
     /// The left panel on its Info tab.
@@ -235,7 +241,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 53] = [
+const CASES: [Case; 54] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -440,6 +446,11 @@ const CASES: [Case; 53] = [
         ..case("mask-stroke", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::MaskBrushRail,
+        ..case("mask-brush-rail", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
         document: Document::VerticalEdited,
         setup: Setup::MaskCurve,
         ..case("mask-curve", AppTab::Develop, SidebarTab::Masks)
@@ -484,7 +495,9 @@ const CASES: [Case; 53] = [
 ];
 
 impl Case {
-    fn applies(&self, theme: &Theme, caps: PlatformCaps) -> bool {
+    /// Whether the case is captured for `theme` on a device with `caps` and
+    /// a window of `size` pixels.
+    fn applies(&self, theme: &Theme, caps: PlatformCaps, size: [u32; 2]) -> bool {
         if theme.language == LanguageChoice::Japanese && self.tab == AppTab::Develop {
             return false;
         }
@@ -496,6 +509,9 @@ impl Case {
             Setup::PortraitMenu | Setup::CompareOn | Setup::MaskCurve | Setup::MaskBrush => {
                 caps.is_mobile()
             }
+            // Only an upright touch layout has the rail; a sideways phone or
+            // tablet keeps the brush settings in its side sheet.
+            Setup::MaskBrushRail => caps.is_mobile() && size[0] < size[1],
             Setup::MaskPicker | Setup::MaskStroke | Setup::LightRays | Setup::Compare(_) => true,
             Setup::Adjustment(AdjustmentSection::ColorMixer) => true,
             Setup::Adjustment(_) => caps.is_mobile(),
@@ -608,11 +624,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
         |name: &str| filters.is_empty() || filters.iter().any(|part| name.contains(part));
     let mut filenames = Vec::new();
     for theme in &THEMES {
-        for (size, _, caps, largest) in SIZES {
+        for (size, dimensions, caps, largest) in SIZES {
             if !captured(theme, caps, largest) {
                 continue;
             }
-            for case in CASES.iter().filter(|case| case.applies(theme, caps)) {
+            for case in CASES
+                .iter()
+                .filter(|case| case.applies(theme, caps, dimensions))
+            {
                 let name = format!("{}/{size}/{}.png", theme.name, case.name);
                 if selected(&name) {
                     filenames.push(name);
@@ -771,7 +790,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
             let mut open: Option<(Document, egui::TextureId)> = None;
             let mut frame = eframe::Frame::_new_kittest();
             let mut frame_number = 0;
-            for case in CASES.iter().filter(|case| case.applies(theme, caps)) {
+            for case in CASES.iter().filter(|case| case.applies(theme, caps, size)) {
                 let name = format!("{prefix}{}.png", case.name);
                 if !selected(&name) {
                     continue;
@@ -979,7 +998,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         app.masks.stack.clear();
                         app.mark_all_mask_layers_dirty();
                     }
-                    Setup::MaskBrush | Setup::MaskStroke => {
+                    Setup::MaskBrush | Setup::MaskStroke | Setup::MaskBrushRail => {
                         let (mask, component) = app
                             .masks
                             .stack
@@ -1084,6 +1103,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     Setup::PortraitMenu | Setup::MaskPicker => SETTLE_FRAMES + 2,
                     Setup::MaskCurve | Setup::LightRays => SETTLE_FRAMES + 5,
                     Setup::MaskBrush | Setup::MaskStroke => SETTLE_FRAMES + 3,
+                    Setup::MaskBrushRail => SETTLE_FRAMES + 7,
                     // A view of its own lays the photo out smaller, which
                     // may rebuild the preview before the original renders.
                     Setup::Compare(_) => SETTLE_FRAMES + 6,
@@ -1128,6 +1148,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let mut final_output = None;
                 let mut drag_start = None;
                 let mut thumbnail_before_drag = None;
+                let mut rail_size_before = None;
                 for settle_frame in 0..settle_frames {
                     // The ⋯ button ends the Portrait top bar, inside its
                     // margin; it has settled after two frames. The pointer
@@ -1177,6 +1198,29 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 egui::pos2(list.left() + 30.0, list.bottom() - 21.0)
                             })
                         }
+                        // The rail's mode button, then a drag up on Size in
+                        // two moves (the first only starts the drag), then
+                        // a tap on Size. At the largest interface size the
+                        // rail first shows in frame 2, which egui hit-tests
+                        // only from the next one, so the taps start there.
+                        (Setup::MaskBrushRail, 3) => tap(brush_rail_buttons(&context).0),
+                        (Setup::MaskBrushRail, 4) => {
+                            let size = brush_rail_buttons(&context).1;
+                            drag_start = Some(size);
+                            rail_size_before = Some(selected_brush_size(&app));
+                            vec![egui::Event::PointerMoved(size), pointer_button(size, true)]
+                        }
+                        (Setup::MaskBrushRail, 5 | 6) => {
+                            let rise = if settle_frame == 5 { 20.0 } else { 60.0 };
+                            let start = drag_start.expect("Size press");
+                            vec![egui::Event::PointerMoved(start - egui::vec2(0.0, rise))]
+                        }
+                        (Setup::MaskBrushRail, 7) => {
+                            let end = drag_start.expect("Size press") - egui::vec2(0.0, 60.0);
+                            vec![pointer_button(end, false)]
+                        }
+                        (Setup::MaskBrushRail, 8) => tap(drag_start.expect("Size press")),
+                        (Setup::MaskBrushRail, 9) => vec![egui::Event::PointerGone],
                         (Setup::MaskBrush | Setup::MaskStroke, 2) => {
                             let exposed = crate::ui::preview::exposed_canvas(&context)
                                 .expect("visible canvas");
@@ -1263,6 +1307,27 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         assert_eq!(
                             app.masks.thumbnail_revision, app.masks.overlay_revision,
                             "{name}: refresh thumbnails after release"
+                        );
+                    }
+                    // The script reached the rail: otherwise a moved rail
+                    // would leave the case passing without running it.
+                    if case.setup == Setup::MaskBrushRail && settle_frame == settle_frames - 1 {
+                        assert_eq!(
+                            app.masks.brush_mode,
+                            BrushMode::Erase,
+                            "{name}: the mode button switches to Eraser"
+                        );
+                        assert!(
+                            Some(selected_brush_size(&app)) > rail_size_before,
+                            "{name}: dragging Size up enlarges the brush"
+                        );
+                        let slider = egui::LayerId::new(
+                            egui::Order::Middle,
+                            egui::Id::new("mask-quick-controls-slider"),
+                        );
+                        assert!(
+                            context.memory(|memory| memory.areas().visible_last_frame(&slider)),
+                            "{name}: a tap on Size opens its slider"
                         );
                     }
                     frame_number += 1;
@@ -1369,6 +1434,28 @@ fn capture_review(root: &Path, output_dir: &Path) {
 }
 
 /// The events of a tap at `position`.
+/// The centres of the Portrait brush rail's mode and Size buttons: its first
+/// slot, and the first below the divider (`quick_controls.rs` lays out 48 pt
+/// slots with an 8 pt divider gap after the mode).
+fn brush_rail_buttons(context: &egui::Context) -> (egui::Pos2, egui::Pos2) {
+    let rail = context
+        .memory(|memory| memory.area_rect(egui::Id::new("mask-quick-controls")))
+        .expect("brush rail on the photo");
+    let x = rail.center().x;
+    (
+        egui::pos2(x, rail.top() + 24.0),
+        egui::pos2(x, rail.top() + 48.0 + 8.0 + 24.0),
+    )
+}
+
+/// The size of the selected Brush component.
+fn selected_brush_size(app: &CalibRawApp) -> f32 {
+    match app.masks.stack.selected_component().map(|c| &c.geometry) {
+        Some(MaskGeometry::Brush { size, .. }) => *size,
+        _ => panic!("a Brush component is selected"),
+    }
+}
+
 fn tap(position: egui::Pos2) -> Vec<egui::Event> {
     vec![
         egui::Event::PointerMoved(position),
