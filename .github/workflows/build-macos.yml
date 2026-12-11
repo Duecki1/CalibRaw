@@ -92,16 +92,24 @@ jobs:
           # does too: a macOS 26 runner would make it require Tahoe. LibRaw and
           # Lensfun are built for the same target, which their SDK would
           # otherwise raise.
+          #
+          # Homebrew no longer builds bottles for Intel, so there it compiles
+          # every formula it installs or upgrades; LLVM and glib's dependencies
+          # alone run past the job's timeout. The Intel job keeps the formulae
+          # the runner image preinstalls and takes libclang, which bindgen is
+          # the only user of, from Xcode instead of Homebrew's LLVM.
           - name: Apple Silicon
             runner: macos-15
             target: aarch64-apple-darwin
             artifact_arch: arm64
             deployment_target: "15.0"
+            homebrew_bottles: true
           - name: Intel
             runner: macos-15-intel
             target: x86_64-apple-darwin
             artifact_arch: x86_64
             deployment_target: "15.0"
+            homebrew_bottles: false
 
     env:
       CARGO_TERM_COLOR: always
@@ -134,10 +142,19 @@ jobs:
           shared-key: macos-${{ matrix.target }}
 
       - name: Install native dependencies
-        run: >-
-          brew install
-          autoconf automake libtool jpeg-turbo little-cms2 libomp
-          cmake glib llvm pkg-config dylibbundler
+        run: |
+          set -euxo pipefail
+
+          packages=(
+            autoconf automake libtool jpeg-turbo little-cms2 libomp
+            cmake glib pkg-config dylibbundler
+          )
+          if [[ "${{ matrix.homebrew_bottles }}" == true ]]; then
+            packages+=(llvm)
+          else
+            export HOMEBREW_NO_INSTALL_UPGRADE=1
+          fi
+          brew install "${packages[@]}"
 
       # Homebrew's LibRaw is a release that lacks newer cameras, so build the
       # pinned commit. Apple Clang has no built-in OpenMP, so LibRaw's OpenMP
@@ -173,7 +190,11 @@ jobs:
           pkg-config --modversion libraw
           pkg-config --modversion lensfun
           cat "$LENSFUN_PREFIX/share/calibraw/lensfun-revision"
-          test -d "$(brew --prefix llvm)/lib"
+          if [[ "${{ matrix.homebrew_bottles }}" == true ]]; then
+            test -d "$(brew --prefix llvm)/lib"
+          else
+            test -f "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib/libclang.dylib"
+          fi
 
       - name: Build release application
         env:
@@ -185,7 +206,11 @@ jobs:
           export CALIBRAW_REQUIRE_COMMITTED_SOURCE=1
           export CALIBRAW_SOURCE_REVISION="$revision"
           export SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$revision")"
-          export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
+          if [[ "${{ matrix.homebrew_bottles }}" == true ]]; then
+            export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
+          else
+            export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          fi
 
           bash scripts/generate_licenses.sh
           cargo build \
