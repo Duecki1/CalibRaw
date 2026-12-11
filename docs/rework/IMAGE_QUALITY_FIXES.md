@@ -19,12 +19,13 @@ error, and the numbers below are the second check's where they differed.
 | 1 | One DNG changes colour overall between 1.5.1 and 1.6.0 | intended | 1.6.0 | yes, the whole image | resolved: a white balance fix |
 | 2 | Color Mixer Saturation −100 leaves pale colours tinted | defect | ≤ 1.5.1 | yes, when a band is desaturated | fixed, schema 7 |
 | 3 | Color Grading Luminance reverses tones | defect | ≤ 1.5.1 | at strong settings, at any Blending for opposite adjacent wheels | fixed, schema 7 |
-| 4 | sRGB output moves the hue of colours outside sRGB | refine | 1.6.0 | stage and LED light (as intended), saturated surfaces (slightly) | open |
+| 4 | sRGB output moves the hue of colours outside sRGB | refine | 1.6.0 | stage and LED light (as intended), saturated surfaces (slightly) | fixed |
 | 5 | Whites reaches the midtones | decision | ≤ 1.5.1 | yes | open |
 | 6 | Highlights reaches the midtones | decision | ≤ 1.5.1 | mildly | open |
 | 7 | Negative Dehaze reverses the brightest tones | defect, minor | ≤ 1.5.1 | barely | open |
 | 8 | Blacks reaches the midtones | intended | ≤ 1.5.1 | revisit only with 5 and 6 | no change |
 | 9 | ~~Pale colours change hue in the default rendering~~ | measurement error | | no | dropped |
+| 10 | Lossy DNGs get black and coloured dots in their brightest areas | defect, in rawler | ≤ 1.5.1 | on DNGs with a linearization table ending at 65535 | open |
 
 Items 2, 3, 5, 6 and 7 change how existing edits render, so each fix keeps
 the old response for edits saved before it: a `legacy_*` flag per edit and
@@ -62,6 +63,14 @@ For the release with items 2 and 3:
   lighter ones. Edits saved before keep their look.
 - Sidecars and presets that use either change are saved as schema 7, which
   1.6 cannot open.
+
+For the release with item 4:
+
+- Colours outside the output space keep their hue more closely: cyan, azure,
+  green and yellow under strong Saturation or Vibrance no longer turn towards
+  the nearest primary, and blue stage and LED light stays deep blue. Exports
+  and thumbnails of existing edits change slightly, with no option to keep
+  the 1.6 rendering.
 
 ## How it was measured
 
@@ -228,18 +237,20 @@ Parity cases: `scene/grading-luminance`, `scene/grading-luminance-legacy`
 (the same edit as schema 6, which keeps its reversal) and
 `scene/mask-grading-luminance`.
 
-## 4. sRGB output moves the hue of colours outside sRGB (refine)
+## 4. sRGB output moves the hue of colours outside sRGB (fixed)
 
 `3b7b15cd` (Fix wb and neon lights) replaced the sRGB output encoding's
 constant-OKLab-hue chroma compression with an ACES-style compression of each
-channel's distance from the neutral axis (color.wgsl:178-275, used by
-profile.wgsl:246; CPU mirror `display_linear_rec2020_to_srgb`,
-color_profile.rs:598; other output spaces in output_color.rs). Its comment
-gives the reason: near sRGB blue, a constant-hue map is ill-conditioned, and
-noise around a neon blue flipped pixels between saturated blue and dull teal.
-The per-channel compression does not hold hue.
+channel's distance from the neutral axis (`compress_display_distances_srgb`
+in color.wgsl, used by `apply_output_encoding` in profile.wgsl; CPU mirror
+`compress_gamut_distances` in color_profile.rs, which also serves the other
+output spaces in output_color.rs). Its comment gives the reason: near sRGB
+blue, a constant-hue map is ill-conditioned, and noise around a neon blue
+flipped pixels between saturated blue and dull teal. The per-channel
+compression does not hold hue: moving only the smallest channel changes its
+ratio to the other two.
 
-On synthetic scenes, same settings, v1.5.1 against 1.6.0:
+On synthetic scenes, same settings, the v1.5.1 build against the 1.6.0 build:
 
 | Scene | Saturation | Largest hue change | Coloured pixels > 5° |
 | --- | --- | --- | --- |
@@ -267,22 +278,59 @@ On the 78 RAWs, with only the encoding swapped (1.6.0 against 1.6.0 with
 - A train's blue livery in daylight shifts by just above the JND (5.3 % of
   pixels above 0.02, none above 0.05).
 
-The first measurement also compared each version's hue outside sRGB with the
-scene's (95 % of those chart pixels within 13.9° in 1.6.0, 8.6° in 1.5.1).
-That comparison read the scene as linear sRGB, so it is withdrawn until
-measured again; the comparisons between the two versions above stand.
+Why 1.5.1 turned the beams teal: Rec.2020 blue has an OKLab hue of 245°,
+20° towards cyan from sRGB blue's 264°, so holding OKLab hue and lightness
+lands on a pale azure (chroma 0.07 to 0.13 instead of 0.2 to 0.3). And on
+1.5.1's map, a change of input hue near sRGB blue moved the output up to
+12.5 times as far as it moves a colour inside sRGB.
 
-Goal for the fix: keep 1.6.0's deep blue for stage and LED light and its
-stability against noise, and reduce the hue change of saturated surfaces,
-mainly cyan, yellow and green, under Saturation and Vibrance. This is a
-design task, not a revert. The output encoding applies to every export
-without a per-edit flag, so its next change again changes existing exports
-and goes into the release notes. Change the WGSL and the CPU mirrors
-together, keep look_lut.wgsl's indexing comment true, and re-bless.
+Fix: the distances keep ACES's curve, but every channel's distance is scaled
+by the smallest ratio any channel's curve asks for, instead of each by its
+own. The colour moves straight towards the grey of its largest channel, as
+when white light is added, so it keeps its dominant wavelength. Lines to the
+grey meet the cube's faces without corners, so the map stays well
+conditioned, and Rec.2020 blue still lands on sRGB blue's hue. The largest
+channel is kept, colours that fit with room to spare are unchanged, and the
+map is still scale invariant. As planned, there is no per-edit flag: the
+change reaches every export, and the release notes say so.
 
-Done when the two concert photos keep their blue beams, noise on a neon blue
-does not flip between blue and teal, and the chart's coloured pixels above 5°
-at Saturation 0 drop well below 15 %.
+Result, measured on the encoding alone, applied offline to Rec.2020 exports
+of the same renders (applied to 1.6.0's map, this reproduces the app's sRGB
+export within ΔE_OK 0.0001 at the 99th percentile):
+
+- Chart through the pipeline, coloured pixels more than 5° from 1.5.1's
+  encoding: 9.9 % in 1.6.0, 2.3 % now at Saturation 0; 20.8 % and 4.3 % at
+  +100. The largest change drops from 22.9° to 14.6°. These comparisons swap
+  only the encoding, so they are below the table's, which compares whole
+  builds.
+- Saturation +100 against the same edit at 0 moves hue by at most 8.5°
+  (1.6.0: 13.7°).
+- Parity scene, out-of-sRGB pixels more than 5° from the scene's hue: 18.9 %
+  in 1.6.0, 0.0 % now.
+- Noise: the largest stretch of a small input change, against a colour inside
+  sRGB, is 1.83 (1.6.0: 1.69, 1.5.1: 12.1), and 1.43 at blue (1.6.0: 1.18).
+  Noisy neon blues come out with about the spread they go in with, and their
+  chroma does not jump between saturated and dull as in 1.5.1.
+- The two concert photos stay within ΔE_OK 0.05 of 1.6.0 on all but 0.01 %
+  and 0.02 % of their pixels: the beams stay deep blue.
+- On 23 photos from five makes at the default edit and Saturation +50, the
+  share of out-of-sRGB pixels more than 5° from the scene's hue drops in
+  every photo, for example from 26 % to 2 %, 28 % to 5 % and 14 % to 0.2 % at
+  +50. Photos whose out-of-sRGB colours are blue light keep 1.6.0's shift, as
+  intended.
+
+Cost: a colour moved towards the grey of its largest channel gets lighter.
+Rec.2020 blue at a third of white gains 2.2 times its luminance (1.6.0: 1.6
+times), OKLab L 0.355 against 0.327. In the photos compared, out-of-sRGB
+pixels are on average up to 0.011 lighter in OKLab L than in 1.6.0. Scaling the result
+back to the input's luminance keeps the hue gain but renders the beams
+visibly darker than 1.6.0, so it was not taken.
+
+Re-blessed: 133 of the 148 parity goldens change, by at most ΔE_OK 0.081 and
+beyond the JND on at most 4.2 % of a case's pixels, including the Adobe RGB,
+Display P3 and ProPhoto cases, which encode on the CPU. Rec.2020 output and
+most monochrome cases stay identical. The developed-thumbnail cache salt is
+bumped, so cached grid thumbnails of edited photos render again.
 
 ## 5. Whites reaches the midtones (decision)
 
@@ -363,6 +411,34 @@ as linear sRGB; doing that on purpose reproduces its 8° mean hue difference.
 Read correctly, the default edit keeps the chart's hue (0.067° mean
 difference for colours inside sRGB) and its chroma, and grey stays neutral.
 
+## 10. Lossy DNGs get black and coloured dots in their brightest areas (defect, in rawler)
+
+`Bright 4k.dng`, a 674 × 1201 lossy DNG (Linear Raw stored as 8-bit JPEG),
+renders with single pixels whose brightest channel collapses to near black
+where the file holds white: 666 cyan, yellow, magenta or black dots along its
+white areas, at every edit and with highlight reconstruction off. LibRaw and
+both JPEG decoders (libjpeg, the `image` crate) read those pixels correctly,
+for example (250, 251, 255); CalibRaw's decoded raster holds blue 0.0008
+there.
+
+Cause: rawler 0.8.0 applies a DNG's LinearizationTable with a random dither
+between neighbouring entries (`LookupTable::new` and `LookupTable::dither`,
+rawler src/bits.rs). For the last entry, the upper neighbour is the entry
+itself, so the dither reaches `center + delta / 4`. This file's table ends
+64952, 65535, so code 255 dithers up to 65680, and `pixel as u16` wraps
+about half of those samples to 0–144 (0 to 0.002 of white).
+
+Since rawler was adopted (`dfc7e47e`, 2026-09-19), so in 1.5.1 too. Of the
+DNGs on the measuring machine only this one carries a linearization table;
+any DNG whose table ends at 65535 is affected, such as the lossy DNGs
+Lightroom writes.
+
+Fix direction: saturate in `LookupTable::dither` (`pixel.min(65535)`), and
+better, skip the dither at the table's ends. That is a change to rawler: report
+it upstream, or patch it through `[patch.crates-io]` with a vendored copy, as
+the repo does for wgpu. Re-check item 1's mean hues for this file once fixed;
+the dots are too few to move them.
+
 ## Second check
 
 At `f3ffc202`, before items 2 and 3 were fixed, every item was measured
@@ -376,8 +452,10 @@ this time converting their Rec.2020 values to OKLab as Rec.2020.
   worst pair were corrected. The fixes were checked on the same scenes, on
   every combination listed under each item, and for item 2 on an ISO 25600
   RAW.
-- Item 4: the comparisons between v1.5.1 and 1.6.0 were not repeated; only
-  the comparison with the scene was withdrawn.
+- Item 4: the comparisons between the v1.5.1 and 1.6.0 builds were not
+  repeated, and the comparison with the scene was withdrawn. The fix was
+  measured on the encoding alone, offline, on the chart, the parity scene and
+  23 photos.
 - Items 5 to 8: the numbers were measured again and the tables
   updated; they differ from the first check by at most 0.05 EV.
 - Item 9: reproduced as the conversion error and dropped.

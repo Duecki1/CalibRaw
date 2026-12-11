@@ -43,7 +43,7 @@ pub use size_limits::*;
 // `migrations::grading_luminance`).
 // Edits use the oldest schema that holds them (`migrations::older_readers`).
 pub const SIDECAR_SCHEMA_VERSION: u32 = 7;
-pub const DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT: u64 = 0x4155_5241_5700_0008;
+pub const DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT: u64 = 0x4155_5241_5700_0009;
 pub const SIDECAR_SUFFIX: &str = ".calibraw";
 /// The AI-denoise result saved next to a RAW. It is large derived data, so it
 /// lives outside the sidecar and only while the saved edit uses AI denoise.
