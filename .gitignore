@@ -67,3 +67,7 @@ finding.md
 # Local-only parity golden images (kept on disk, not tracked)
 /data/ai-parity/*.png
 /data/render-parity/**/*.png
+
+# Local icon drafts, never committed
+/icon-candidates/
+/icon-concepts/

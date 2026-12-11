@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CalibRaw">
-  <rect width="1024" height="1024" fill="#15171c"/>
-
-  <path d="M 752.6 677.4 A 292 292 0 0 1 534.9 803.1" fill="none" stroke="#7eaad5" stroke-width="118" stroke-linecap="butt"/><path d="M 489.1 803.1 A 292 292 0 0 1 271.4 677.4" fill="none" stroke="#4f84b9" stroke-width="118" stroke-linecap="butt"/><path d="M 248.4 637.7 A 292 292 0 0 1 248.4 386.3" fill="none" stroke="#35618e" stroke-width="118" stroke-linecap="butt"/><path d="M 271.4 346.6 A 292 292 0 0 1 489.1 220.9" fill="none" stroke="#7eaad5" stroke-width="118" stroke-linecap="butt"/><path d="M 534.9 220.9 A 292 292 0 0 1 752.6 346.6" fill="none" stroke="#f2f3f5" stroke-width="118" stroke-linecap="butt"/>
-  <circle cx="512" cy="512" r="58" fill="#f2f3f5"/>
-</svg>

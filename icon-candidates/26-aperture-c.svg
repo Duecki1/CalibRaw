@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="CalibRaw">
-  <rect width="1024" height="1024" fill="#0b0e14"/>
-
-  <path d="M 891.6 528.6 A 380.0 380.0 0 0 1 716.2 832.5 L 555.2 657.7 A 152.0 152.0 0 0 0 656.1 560.2 Z" fill="#f2f3f5" stroke="#f2f3f5" stroke-width="14" stroke-linejoin="round"/><path d="M 687.5 849.1 A 380.0 380.0 0 0 1 336.5 849.1 L 407.4 622.3 A 152.0 152.0 0 0 0 542.3 660.9 Z" fill="#dce1e7" stroke="#dce1e7" stroke-width="14" stroke-linejoin="round"/><path d="M 307.8 832.5 A 380.0 380.0 0 0 1 132.4 528.6 L 364.2 476.5 A 152.0 152.0 0 0 0 398.2 612.7 Z" fill="#f2f3f5" stroke="#f2f3f5" stroke-width="14" stroke-linejoin="round"/><path d="M 132.4 495.4 A 380.0 380.0 0 0 1 307.8 191.5 L 468.8 366.3 A 152.0 152.0 0 0 0 367.9 463.8 Z" fill="#dce1e7" stroke="#dce1e7" stroke-width="14" stroke-linejoin="round"/><path d="M 336.5 174.9 A 380.0 380.0 0 0 1 687.5 174.9 L 616.6 401.7 A 152.0 152.0 0 0 0 481.7 363.1 Z" fill="#4f84b9" stroke="#4f84b9" stroke-width="14" stroke-linejoin="round"/><path d="M 716.2 191.5 A 380.0 380.0 0 0 1 891.6 495.4 L 659.8 547.5 A 152.0 152.0 0 0 0 625.8 411.3 Z" fill="#dce1e7" stroke="#dce1e7" stroke-width="14" stroke-linejoin="round"/>
-  <circle cx="512" cy="512" r="44" fill="#f2f3f5"/>
-</svg>

@@ -158,7 +158,9 @@ impl LensEditState {
 
     /// The correction this edit applies to `raw`, if any. A profile missing
     /// from `raw`'s catalog is still requested by name, and an edit without a
-    /// lens name uses the catalog's automatic match.
+    /// lens name uses the catalog's automatic match. Without a Lensfun
+    /// database no profile is requested, as the editor shows the photo
+    /// (`LensCorrectionState::requested_correction`).
     pub fn requested_correction(&self, raw: &LoadedRaw) -> Option<LensCorrection> {
         if !self.enabled {
             return None;
@@ -167,6 +169,15 @@ impl LensEditState {
             return (!manual.is_identity()).then_some(LensCorrection::Manual(manual));
         }
         let catalog = lensfun_catalog(raw);
+        if !catalog.available {
+            log::warn!(
+                "skipping the lens profile {} {}: {}",
+                self.maker,
+                self.model,
+                catalog.status
+            );
+            return None;
+        }
         let lens = catalog
             .lenses
             .into_iter()
