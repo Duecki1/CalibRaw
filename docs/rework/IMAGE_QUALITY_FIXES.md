@@ -20,12 +20,13 @@ error, and the numbers below are the second check's where they differed.
 | 2 | Color Mixer Saturation −100 leaves pale colours tinted | defect | ≤ 1.5.1 | yes, when a band is desaturated | fixed, schema 7 |
 | 3 | Color Grading Luminance reverses tones | defect | ≤ 1.5.1 | at strong settings, at any Blending for opposite adjacent wheels | fixed, schema 7 |
 | 4 | sRGB output moves the hue of colours outside sRGB | refine | 1.6.0 | stage and LED light (as intended), saturated surfaces (slightly) | fixed |
-| 5 | Whites reaches the midtones | decision | ≤ 1.5.1 | yes | open |
-| 6 | Highlights reaches the midtones | decision | ≤ 1.5.1 | mildly | open |
-| 7 | Negative Dehaze reverses the brightest tones | defect, minor | ≤ 1.5.1 | barely | open |
+| 5 | Whites reaches the midtones | decision | ≤ 1.5.1 | yes | open, recommended: narrow |
+| 6 | Highlights reaches the midtones | decision | ≤ 1.5.1 | mildly | open, recommended: keep |
+| 7 | Negative Dehaze reverses the brightest tones | defect, minor | ≤ 1.5.1 | in bright skies at −100, not at −50 | fixed, schema 7 |
 | 8 | Blacks reaches the midtones | intended | ≤ 1.5.1 | revisit only with 5 and 6 | no change |
 | 9 | ~~Pale colours change hue in the default rendering~~ | measurement error | | no | dropped |
 | 10 | Lossy DNGs get black and coloured dots in their brightest areas | defect, in rawler | ≤ 1.5.1 | on DNGs with a linearization table ending at 65535 | open |
+| 11 | Negative Dehaze greys large bright areas | defect | not checked | on a clipped neon sign, from −50 | open |
 
 Items 2, 3, 5, 6 and 7 change how existing edits render, so each fix keeps
 the old response for edits saved before it: a `legacy_*` flag per edit and
@@ -43,7 +44,8 @@ schema that holds it (`older_readers::schema_version`). On the GPU the flags
 are bits of `legacy_luminance_tone` and of an adjustment slot's
 `metadata[3]`, which made room for them by moving the effect ID up to bit 16
 (`MASK_EFFECT_ID_SHIFT`). Fixes for items 5, 6 and 7 shipped in the same
-release join schema 7 with a bit each; a later release needs schema 8.
+release join schema 7 with a bit each (item 7: `LEGACY_DEHAZE`, bit 10); a
+later release needs schema 8.
 
 ## Release notes
 
@@ -71,6 +73,14 @@ For the release with item 4:
   the nearest primary, and blue stage and LED light stays deep blue. Exports
   and thumbnails of existing edits change slightly, with no option to keep
   the 1.6 rendering.
+
+For the release with item 7:
+
+- Strong negative Dehaze no longer makes the brightest tones, such as a
+  bright sky towards the horizon, darker than the tones just below them.
+  Edits saved before keep their look.
+- Sidecars and presets that add haze with the new response are saved as
+  schema 7, which 1.6 cannot open.
 
 ## How it was measured
 
@@ -359,6 +369,16 @@ Lightroom's controls are image-adaptive, so these are not exact targets.
 Decide what Whites should move. A retune needs a legacy flag for edits and
 masks with non-zero Whites.
 
+Recommendation (until decided otherwise): narrow Whites. As it is, +100 is a
+second Exposure slider: the top end cannot be brightened without the whole
+photo, and Whites and Highlights overlap almost completely. Target at +100:
+middle grey moves by about 0.15 EV or less, and most of the effect lies in
+the top two stops up to the scene's white. Keep the mask's adaptation to the
+scene's percentiles. Narrow negative Whites (−0.29 EV at grey) the same way,
+for symmetry. Edits and masks saved before keep their response through the
+legacy flag. If a Lightroom export of a grey ramp at Whites ±100 is at hand,
+take the target from it instead: the reference ranges are approximate.
+
 ## 6. Highlights reaches the midtones (decision)
 
 | Scene EV | 0 | +1 | +2 | +3 |
@@ -371,30 +391,143 @@ the 95th percentile + 0.45 EV of the tone guide (tonemap.wgsl:217). Less reach
 than Whites, but its −0.80 EV at +1 EV lands below the 70–90 % band of the
 reference above. Decide together with item 5.
 
-## 7. Negative Dehaze reverses the brightest tones (defect, minor)
+Recommendation (until decided otherwise): keep Highlights. It already acts as
+a highlights control: shadows untouched, middle grey moved by 0.13 EV, the
+strong effect above it, and −0.80 EV at +1 EV only at −100. It is among the
+most used sliders, so a retune would split nearly every edit into an old and
+a new response for little gain. Revisit only if narrowing Whites leaves a gap
+between the two, and check then, with item 8, that the four controls divide
+the range consistently.
 
-On the probe scene, with Exposure −3 so the bright end stays below white
-(Dehaze runs before Exposure, so its decisions are unchanged), the largest
-reversal at the bright end of the ramp is:
+## 7. Negative Dehaze reverses the brightest tones (fixed)
 
-| Dehaze | −50 | −70 | −85 | −100 |
-| --- | --- | --- | --- | --- |
-| Reversal | none | 0.013 EV | 0.058 EV | 0.119 EV |
+On the probe scene, with Exposure −3 so the bright end stays below white, the
+largest reversal at the bright end of the ramp was:
 
-The reversal sits near +5.5 EV input. On the parity scene it is
-0.005 EV at −100. It depends on the scene and stays small.
+| Dehaze | −50 | −60 | −70 | −85 | −100 |
+| --- | --- | --- | --- | --- | --- |
+| Reversal | none | 0.001 EV | 0.015 EV | 0.058 EV | 0.116 EV |
 
-Cause: added haze maps a pixel to `veil + (rgb − veil) × clamp(t, 0.33, 0.7)^(−amount)`
-(haze.wgsl:467-471). There `t = slope × guide + offset` per haze cell
-(`haze_estimate`), the guide being the pixel's luminance relative to the
-airlight, and the slope may reach ±2 (haze_analysis.wgsl:115, fitted in
-`haze_guide_coefficients`, :492). Above the veil, the output only rises with
-the guide g while t + (g − veil) × slope ≥ 0.
+Measured again on a rebuilt probe scene; the first check had 0.013 EV at −70
+and 0.119 EV at −100. The reversal sits near +5.5 EV input. On the parity
+scene it is 0.005 EV at −100. Exposure does not change it: Dehaze reads the
+profiled scene before Exposure, and the airlight and veil come from the
+unexposed tone statistics. Renders at Exposure −2 and −3 with Dehaze −100
+differ by 1.000 EV (median; 0.999 to 1.001 from the 1st to the 99th
+percentile) on both scenes.
 
-Fix direction: for negative amounts, bound the slope per pixel by that
-condition, or evaluate t at the cell's mean guide. Done when the probe
-scene's bright end stays ordered at −100. Needs a legacy flag for edits and
-masks with negative Dehaze.
+Cause: added haze maps a guide value g to v + (g − v) × c(g)^b, with
+b = −amount after `perceptual_control`, v the added veil's guide value and
+c = clamp(t, 0.33, 0.7). It rises with g while c + b (g − v) c′ ≥ 0; the
+first check's condition left out b and holds only at −100. And c′ is mostly
+not each cell's slope. On the probe ramp t ≈ 1 − 0.95 g, but each cell's
+guided filter has a slope of only −0.43 to −0.59 near the reversal; the rest
+of the fall comes from the offset changing from cell to cell. This is the
+dark channel prior: a surface's dark channel scales with its brightness, so
+its estimate t = 1 − ω dark / A lies on the line from (0, 1) through (g, t).
+On the ramp (1 − t) / g measures 0.944, against ω = 0.95. So the first
+suggested direction falls short: bounding each cell's slope only cuts the
+reversal at −100 from 0.116 to 0.085 EV. Evaluating t at each cell's mean
+guide was not tried. The map does not store that mean, and it would give
+up the guided filter's per-pixel fit, which keeps an edge's sides apart,
+for every negative amount (reasoning, not measured).
+
+Fix: `haze_ordered_transmission` (haze.wgsl). Above the veil, c is raised
+along the prior's line to the least function at or above it whose log-slope
+against the distance from the veil, u = g − v, is at least −k, with
+k = (1 − 0.25) / b. The distance from the veil then keeps a log-slope of at
+least 1 − b k = 0.25 (`HAZE_ADDED_MIN_CONTRAST`, item 3's floor): at least a
+quarter of the contrast a uniform veil leaves. The bound has a closed form,
+is continuous in g and in the estimate, and leaves c unchanged below the veil
+and wherever the bound already holds. The prior's line has the value
+1 − (1 − t) v / g ≤ 1 at the veil, and the bound acts only where that
+exceeds 0.33 (1 + k). Hence amounts down to about −42 (b = 0.369) render
+bit-identically.
+
+It leaves each cell's own guided-filter line alone. Bounding along that line
+too kept every such line ordered: an offline emulation of the bound over
+41,328 lines found no reversal, against 7,666 lines without it. But it
+spread a soft bright halo around small objects in a bright sky, and on a dusk
+photo the largest reversal grew from 0.080 to 0.127 EV. Neighbours across an
+edge differ in their surroundings, not only in tone.
+
+Edits and masks of schema 6 and older with negative Dehaze keep the old
+response (`ExposureParams::legacy_dehaze`, `LocalAdjustments::legacy_dehaze`,
+`migrations/negative_dehaze.rs`, `LEGACY_DEHAZE`, bit 10). Global and mask
+amounts add up in one exponent, so `dehaze_amount_at` passes on the share of
+the negative amounts that is legacy. A share of 1 renders exactly as before.
+Between 0 and 1 the two transmissions are mixed, so a new mask's feather over
+an old edit shows no seam. Edits whose negative amounts are all legacy are
+still written as schema 6.
+
+Result:
+
+- The probe scene never reverses at −30, −50, −60, −70, −85 or −100. The
+  smallest slope above +1 EV is +0.178, +0.174 and +0.171 at −70, −85 and
+  −100 (before: −0.119, −0.381, −0.644). On the parity scene it is +0.234,
+  +0.136 and +0.114 (before: +0.234, +0.099, −0.019), with no reversal.
+- Changed pixels, against the share of the scene and the largest change:
+
+  | Dehaze | −50 | −70 | −85 | −100 |
+  | --- | --- | --- | --- | --- |
+  | Probe scene | 0.05 %, 0.003 EV | 0.44 %, 0.056 EV | 0.75 %, 0.134 EV | 1.16 %, 0.233 EV |
+  | Parity scene | none | 0.01 %, 0.001 EV | 0.26 %, 0.010 EV | 0.53 %, 0.028 EV |
+
+- Bit-identical to before: schema 6 edits from −30 to −100 on both scenes;
+  positive Dehaze at +50 and +100 on the probe scene, the parity scene and
+  the chart; −100 at Exposure 0 on all three, where the affected tones lie
+  above white; tile core edges of 64 and 200 against the default, on both
+  scenes and one photo. Mask renders differ by 2/65535 between tile sizes,
+  before the fix as after.
+- Mixed edits: a global −50 saved as schema 6, with a new mask at −100 over
+  the probe's bright end, reverses by 0.008 EV inside the mask, against
+  0.116 EV with both legacy and none with both new. Across the feather it
+  steps no further than either.
+- 22 photos from five makes at a 1600-pixel edge, Dehaze −50 and −100. The
+  measure: pairs of pixels 4 pixels apart, after a 5 × 5 box blur, whose input
+  differs by more than 0.1 EV and whose output is reversed by more than
+  0.01 EV. At −50 no photo changes. At −100 ten photos change by more than
+  0.03 EV (the other 12 by at most 0.021 EV), by ΔE_OK 0.041 at most and
+  beyond the JND on at most 4.3 % of the pixels. Reversed pairs per million
+  in the photos that changed most, with the largest reversal:
+
+  | Photo | Before | After | Largest change | Pixels changed > 0.01 EV |
+  | --- | --- | --- | --- | --- |
+  | Valley under bright cloud | 1264, 0.157 EV | 489, 0.096 EV | 0.150 EV | 4.6 % |
+  | Palms against the sky | 692, 0.261 EV | 509, 0.139 EV | 0.205 EV | 13.1 % |
+  | Steel gantry against the sky | 313, 0.131 EV | 223, 0.088 EV | 0.068 EV | 4.2 % |
+  | Train at a station | 100, 0.083 EV | 43, 0.054 EV | 0.064 EV | 1.7 % |
+  | Dusk sky over a heath | 77, 0.080 EV | 72, 0.057 EV | 0.249 EV | 10.7 % |
+  | Motorbike under a neon sign | 55, 0.170 EV | 27, 0.090 EV | 0.240 EV | 0.3 % |
+
+  In the dusk sky, the band above the horizon used to drop up to 0.08 EV
+  below the sky above it. The three columns measured now rise towards the
+  horizon. The pairs that remain lie on edges, such as palm fronds against
+  the sky or window frames against a wall, where the transmission changes
+  from place to place. They occur at −50 too (up to 0.21 EV, on window
+  frames), and the bound does not touch them.
+
+Other editors:
+
+- darktable 5.6.2 (hazeremoval.c, read and run with darktable-cli): t =
+  1 − strength × m, with m the guided-filtered haze estimate, and out =
+  A + (I − A) / t, so negative strengths give t ≥ 1. Along a ramp on the
+  prior's line, m = λ g, the slope of the output, (1 + |strength| λ A) / t²,
+  is positive at every strength. Both editors therefore keep such a ramp
+  ordered; CalibRaw now also keeps at least a quarter of the contrast. Run
+  on four of the photos at −0.5 and −1, darktable keeps a clipped neon sign
+  at white where CalibRaw greys it (item 11).
+- RawTherapee (ipdehaze.cc, read, not run): Haze Removal clamps its strength
+  to 0 to 1. Only Local Adjustments adds haze, by reflecting the removal
+  (2 × input − dehazed). Not measured.
+- Lightroom: its Dehaze is not documented, and it was not measured.
+
+Parity cases: `scene/dehaze-added`, `scene/dehaze-added-legacy` (the same
+edit as schema 6) and `scene/mask-dehaze-added` (a legacy global amount with
+a new mask). The parity scene reverses by only 0.005 EV, and the fix moves no
+8 × 8 square by more than 0.22 levels, well inside the test's 2. These cases
+therefore catch a broken path, not a return of the reversal. The 148 existing
+goldens are unchanged. Format fixture: `sidecar/negative-dehaze-v1.6`.
 
 ## 8. Blacks reaches the midtones (intended)
 
@@ -439,6 +572,36 @@ it upstream, or patch it through `[patch.crates-io]` with a vendored copy, as
 the repo does for wgpu. Re-check item 1's mean hues for this file once fixed;
 the dots are too few to move them.
 
+## 11. Negative Dehaze greys large bright areas (defect)
+
+Found while checking item 7's fix on photos. A night photo of a motorbike
+under a neon sign has a clipped white centre: its input is flat, at −0.44 in
+log2 luminance, across 60 pixels of the measured row. Negative Dehaze draws
+a grey disc there. At −50 the disc's centre ends up 0.25 EV darker than the
+white near the sign's yellow border, and at −100 0.77 EV darker (0.65 EV
+with item 7's fix, which does not act at −50). darktable 5.6.2 at −0.5 and
+−1 keeps the sign at white.
+
+Cause, inferred from the prior (the map was not read out on this photo):
+the dark channel prior fails on surfaces coloured like the airlight, as He
+et al. note. Inside a large white area the dark channel's window sees only
+white, so the estimate says dense haze. Near the border the window takes in
+the yellow's low blue channel and says thin haze. So one surface at one
+depth takes different transmissions, and the added veil, dimmed to at most
+the median + 2 EV, pulls the white far down where the haze reads dense.
+darktable has the same prior but takes as its veil the mean of the brightest
+pixels among the haziest, here the clipped sign itself (A0 = 1.00, 1.05,
+1.00 in its working space, from its debug output). The sign therefore lies
+at the veil and does not move. The same colour dependence likely draws the
+faint ring left in a dusk sky at −100 where the orange glow begins; since
+item 7's fix it no longer reverses there. darktable renders that sky within
+0.35 EV of white, so this photo does not compare the two there.
+
+Fix direction: open, to be researched. Removal already bounds itself where
+the estimate is unreliable (`haze_removal_transmission`); added haze has no
+such bound. A fix changes how existing negative edits render, so it needs a
+legacy flag (schema 7 if it ships with item 7).
+
 ## Second check
 
 At `f3ffc202`, before items 2 and 3 were fixed, every item was measured
@@ -459,3 +622,8 @@ this time converting their Rec.2020 values to OKLab as Rec.2020.
 - Items 5 to 8: the numbers were measured again and the tables
   updated; they differ from the first check by at most 0.05 EV.
 - Item 9: reproduced as the conversion error and dropped.
+- Item 7, after the second check: the table was measured again on a rebuilt
+  probe scene, within 0.003 EV of the first check. The fix was checked on the
+  probe scene, the parity scene, the chart, mixed legacy and new masks, tile
+  sizes and 22 photos, and compared with darktable 5.6.2 run on four of
+  them. Item 11 came up in those photos.

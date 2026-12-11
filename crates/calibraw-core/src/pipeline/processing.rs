@@ -122,6 +122,7 @@ impl RawStageControls {
             texture: _,
             clarity: _,
             dehaze: _,
+            legacy_dehaze: _,
             // Deconvolution runs in the RAW stage, the legacy sharpening in
             // the output stage (`capture_deconvolution`).
             sharpen_amount: _,

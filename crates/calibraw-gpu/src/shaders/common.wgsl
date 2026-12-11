@@ -78,6 +78,9 @@ const LEGACY_MIXER_SATURATION: u32 = 256u;
 // Color Grading wheel Luminance saved through schema 6, which can reverse tones
 // (`apply_color_grading_wheels` in view_transform.wgsl), in the same places.
 const LEGACY_GRADING_LUMINANCE: u32 = 512u;
+// Negative Dehaze saved through schema 6, which can reverse the brightest
+// tones (`dehaze_amount_at` in scene_adjustments.wgsl), in the same places.
+const LEGACY_DEHAZE: u32 = 1024u;
 
 // `SceneToneUniforms::treatment.x` of a black-and-white photo (Rust
 // `Treatment::Monochrome`, `apply_monochrome_mix` in view_transform.wgsl); a

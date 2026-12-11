@@ -126,9 +126,16 @@ fn apply_local_exposure_nodes(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f32>
 
 // The perceptual amount of global and mask Dehaze at a pixel. Amounts add up
 // in the exponent of the haze model (haze.wgsl), so one transmission serves
-// every mask.
-fn dehaze_amount_at(pos: vec2<i32>) -> f32 {
-    var amount = BasicAdjustments::perceptual_control(Common::effects_uniforms.presence.z);
+// every mask. Its legacy share is the part of the negative amounts whose
+// control carries LEGACY_DEHAZE.
+fn dehaze_amount_at(pos: vec2<i32>) -> Haze::DehazeAmount {
+    let global = BasicAdjustments::perceptual_control(Common::effects_uniforms.presence.z);
+    var amount = global;
+    var added = max(-global, 0.0);
+    // migration: remove in v2.0.0, with LEGACY_DEHAZE and the legacy share.
+    let global_legacy =
+        (Common::scene_tone_uniforms.legacy_luminance_tone & Common::LEGACY_DEHAZE) != 0u;
+    var legacy_added = select(0.0, added, global_legacy);
     let count = Common::mask_slot_count();
     for (var index = 0u; index < count; index = index + 1u) {
         let state = Common::mask_metadata(index);
@@ -137,9 +144,17 @@ fn dehaze_amount_at(pos: vec2<i32>) -> f32 {
         if abs(value) <= 1e-7 { continue; }
         let weight = local_mask_weight(pos, index);
         if weight <= 1e-5 { continue; }
-        amount = amount + weight * BasicAdjustments::perceptual_control(value);
+        let local = weight * BasicAdjustments::perceptual_control(value);
+        amount = amount + local;
+        added = added + max(-local, 0.0);
+        if (state.w & Common::LEGACY_DEHAZE) != 0u {
+            legacy_added = legacy_added + max(-local, 0.0);
+        }
     }
-    return clamp(amount, -1.0, 1.0);
+    return Haze::DehazeAmount(
+        clamp(amount, -1.0, 1.0),
+        select(0.0, legacy_added / added, added > 0.0),
+    );
 }
 
 fn adjustment_base_at(pos: vec2<i32>) -> vec3<f32> {

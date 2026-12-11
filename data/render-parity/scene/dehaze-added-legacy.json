@@ -1,0 +1,9 @@
+{
+  "schema_version": 6,
+  "edits": {
+    "exposure": {
+      "exposure": -3.0,
+      "dehaze": -100.0
+    }
+  }
+}

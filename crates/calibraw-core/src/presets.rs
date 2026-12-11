@@ -32,9 +32,9 @@ pub const PRESET_SUFFIX: &str = ".calibraw-preset";
 /// Relight effect, schema 3 the LUT, perspective correction and aspect stretch
 /// and schema 4 several lights or sources per effect. Schema 5 holds Relight's scene controls
 /// as `relief_scale` and `light_depth` (`migrations::scene_depth_controls`).
-/// Schema 6 versions Shadows and mixer Hue, schema 7 negative mixer Saturation
-/// and grading Luminance (`migrations::mixer_saturation`,
-/// `migrations::grading_luminance`). Presets use the oldest schema that holds them
+/// Schema 6 versions Shadows and mixer Hue, schema 7 negative mixer Saturation,
+/// grading Luminance and negative Dehaze (`migrations::mixer_saturation`,
+/// `migrations::grading_luminance`, `migrations::negative_dehaze`). Presets use the oldest schema that holds them
 /// (`migrations::older_readers`).
 pub const PRESET_SCHEMA_VERSION: u32 = 7;
 pub const DEFAULT_PRESET_GROUP: &str = "User Presets";

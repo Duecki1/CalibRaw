@@ -154,6 +154,11 @@ pub(super) const LEGACY_MIXER_SATURATION: u32 = 1 << 8;
 ///
 /// migration: remove in v2.0.0, with `ColorGrading::legacy_luminance`.
 pub(super) const LEGACY_GRADING_LUMINANCE: u32 = 1 << 9;
+/// Negative Dehaze saved through schema 6, in the same places
+/// (`LEGACY_DEHAZE` in common.wgsl).
+///
+/// migration: remove in v2.0.0, with `legacy_dehaze`.
+pub(super) const LEGACY_DEHAZE: u32 = 1 << 10;
 
 /// The `LEGACY_LUMINANCE_*` bits of the controls set to
 /// [`ToneResponse::Luminance`](crate::pipeline::ToneResponse::Luminance).

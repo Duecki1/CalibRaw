@@ -88,6 +88,7 @@ impl ExposureParams {
             texture,
             clarity,
             dehaze,
+            legacy_dehaze: _,
             sharpen_amount,
             sharpen_radius,
             sharpen_detail,
@@ -161,6 +162,7 @@ impl ExposureParams {
             texture: texture.blend(target.texture, amount),
             clarity: clarity.blend(target.clarity, amount),
             dehaze: dehaze.blend(target.dehaze, amount),
+            legacy_dehaze: target.legacy_dehaze,
             sharpen_amount: sharpening(sharpen_amount, target.sharpen_amount),
             // A radius of 0 is the photo's own, which no other radius fades to.
             sharpen_radius: if sharpen_radius > 0.0 && target.sharpen_radius > 0.0 {

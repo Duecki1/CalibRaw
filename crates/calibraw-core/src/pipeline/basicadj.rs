@@ -479,6 +479,10 @@ pub struct ExposureParams {
     pub texture: f32,
     pub clarity: f32,
     pub dehaze: f32,
+    /// The response of negative [`Self::dehaze`] in edits saved through
+    /// schema 6, which can reverse the brightest tones.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_dehaze: bool,
 
     /// Capture sharpening of the Detail card. With
     /// [`SharpenMethod::Deconvolution`] (`capture_deconvolution.wgsl`):
@@ -635,6 +639,7 @@ impl Default for ExposureParams {
             texture: 0.0,
             clarity: 0.0,
             dehaze: 0.0,
+            legacy_dehaze: false,
             sharpen_amount: default_sharpen_amount(),
             sharpen_radius: default_sharpen_radius(),
             sharpen_detail: default_sharpen_detail(),

@@ -205,6 +205,7 @@ impl ExposureParams {
             texture,
             clarity,
             dehaze,
+            legacy_dehaze,
             sharpen_amount,
             sharpen_radius,
             sharpen_detail,
@@ -274,6 +275,7 @@ impl ExposureParams {
                 self.texture = texture;
                 self.clarity = clarity;
                 self.dehaze = dehaze;
+                self.legacy_dehaze = legacy_dehaze;
             }
             ExposureSection::Group(AdjustmentGroup::ColorMixer) => {
                 self.hsl_hue = hsl_hue;
@@ -352,6 +354,7 @@ impl LocalAdjustments {
                 self.texture = defaults.texture;
                 self.clarity = defaults.clarity;
                 self.dehaze = defaults.dehaze;
+                self.legacy_dehaze = defaults.legacy_dehaze;
             }
             AdjustmentGroup::ColorMixer => {
                 self.hsl_hue = defaults.hsl_hue;

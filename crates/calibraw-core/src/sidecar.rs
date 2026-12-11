@@ -39,8 +39,8 @@ pub use size_limits::*;
 // correction, schema 3 the LUT, perspective correction and aspect stretch, schema 4 several
 // lights or sources per effect and the scene normals. Schema 5 stores scene depth as `SceneDepth` (`SidecarSceneDepth`), which schemas 1
 // to 4 held as an 8-bit map (`migrations::scene_depth_layout`). Schema 6 versions the Shadows and mixer Hue responses,
-// schema 7 the responses of negative mixer Saturation and grading Luminance (`migrations::mixer_saturation`,
-// `migrations::grading_luminance`).
+// schema 7 the responses of negative mixer Saturation, grading Luminance and negative Dehaze
+// (`migrations::mixer_saturation`, `migrations::grading_luminance`, `migrations::negative_dehaze`).
 // Edits use the oldest schema that holds them (`migrations::older_readers`).
 pub const SIDECAR_SCHEMA_VERSION: u32 = 7;
 pub const DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT: u64 = 0x4155_5241_5700_0009;

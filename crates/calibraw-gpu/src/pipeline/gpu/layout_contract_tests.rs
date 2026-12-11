@@ -19,7 +19,7 @@ use super::{
     PackedPointColor, ProcessingQuality, RemoveCompositeParams, SceneToneUniforms,
     ViewTransformMode, CONTOUR_BRIGHTNESS_BINS, CONTOUR_CELL_BYTES, CONTOUR_CONTRAST_BINS,
     CONTOUR_GRID_LONG, FILM_MODE_MONOCHROME, FILM_MODE_POSITIVE, HAZE_AIRLIGHT_BYTES,
-    HAZE_CELL_BYTES, HAZE_GRID_LONG, IMAGE_LIGHT_BANDS, IMAGE_LIGHT_GRID_LONG,
+    HAZE_CELL_BYTES, HAZE_GRID_LONG, IMAGE_LIGHT_BANDS, IMAGE_LIGHT_GRID_LONG, LEGACY_DEHAZE,
     LEGACY_GRADING_LUMINANCE, LEGACY_LUMINANCE_BLACKS, LEGACY_LUMINANCE_CONTRAST,
     LEGACY_LUMINANCE_TONE_CURVE, LEGACY_MIXER_HUE, LEGACY_MIXER_SATURATION, LEGACY_SHADOWS,
     MASK_EFFECT_ID_SHIFT, MASK_SCENE_BAKE_LIGHT_BITS, MAX_RENDER_MASK_SLOTS, MEDIUM_CELLS,
@@ -495,6 +495,7 @@ fn shared_constants_and_effect_ids_match_rust() {
         constant("LEGACY_GRADING_LUMINANCE"),
         LEGACY_GRADING_LUMINANCE
     );
+    assert_eq!(constant("LEGACY_DEHAZE"), LEGACY_DEHAZE);
     assert_eq!(constant("MASK_EFFECT_ID_SHIFT"), MASK_EFFECT_ID_SHIFT);
     assert_eq!(
         constant("MASK_SCENE_BAKE_LIGHT_BITS"),
@@ -544,7 +545,7 @@ fn shared_constants_and_effect_ids_match_rust() {
     // An adjustment slot keeps them between its view flags and its effect ID.
     const {
         assert!(LEGACY_LUMINANCE_TONE_CURVE > 4);
-        assert!(LEGACY_GRADING_LUMINANCE < 1 << MASK_EFFECT_ID_SHIFT);
+        assert!(LEGACY_DEHAZE < 1 << MASK_EFFECT_ID_SHIFT);
     }
     // The image-light grid buffer and textures are sized from these.
     assert_eq!(constant("IMAGE_LIGHT_GRID_LONG"), IMAGE_LIGHT_GRID_LONG);

@@ -21,8 +21,10 @@
 //   I' = A + (I - A) * t^(-a):
 // a = 1 recovers J, a = 0 leaves I, and a < 0 thickens the veil, which then
 // tends to a dimmed airlight (`added_veil`). Global and mask amounts therefore
-// add up in the exponent. Removal is bounded where the model's estimate is
-// unreliable: see haze_removal_transmission. Positive amounts also add depth
+// add up in the exponent. Added haze keeps t from falling so fast across
+// tones that it reverses them (haze_ordered_transmission), and removal is
+// bounded where the model's estimate is unreliable
+// (haze_removal_transmission). Positive amounts also add depth
 // (haze_deepened), which a clear photo shows most and dense haze, already
 // steepened by removal, not at all.
 //
@@ -116,6 +118,10 @@ const HAZE_TINT_FLOOR: f32 = 1e-3;
 // without haze still gains a uniform one; hazier regions gain more, down to
 // HAZE_MIN_TRANSMISSION.
 const HAZE_ADDED_TRANSMISSION: f32 = 0.7;
+// Added haze keeps at least this share of the contrast a uniform veil leaves
+// between neighbouring tones, measured as their distance from the veil, so it
+// never reverses them (haze_ordered_transmission).
+const HAZE_ADDED_MIN_CONTRAST: f32 = 0.25;
 
 // Positive amounts also steepen log luminance around the depth base, a wide
 // edge-preserving average of the scene (haze_analysis.wgsl), and lift the
@@ -296,6 +302,66 @@ fn haze_estimate(cells: HazeMapCells, guide: f32) -> HazeEstimate {
     return HazeEstimate(clamp(map.x * guide + map.y, 0.0, 1.0), map.z);
 }
 
+// The transmission of the veil a negative amount adds, `strength` = -amount
+// in (0, 1], at a pixel whose guide scene has guide value `guide` and whose
+// haze estimate is `estimate` (haze_estimate), with `veil_guide` the added
+// veil's guide value.
+//
+// The veil maps a guide value g to v + (g - v) c(g)^strength, with v the
+// veil's guide value and c the estimate clamped to the added range. A uniform
+// veil scales a tone's distance from it, u = |g - v|, and keeps the order of
+// tones. Where c falls as u grows, it compresses u further, to a log-slope
+// of 1 + strength * dln c / dln u, and reverses tones once that drops below
+// 0. The dark channel prior tells how c changes across tones: a surface's
+// dark channel scales with its brightness, so its estimate lies on the line
+// from (0, 1) through (g, c). Across a smooth gradient, such as a sky towards
+// the sun, the estimate follows that line from cell to cell while each cell's
+// guided filter is nearly flat, so the pixel's own slope does not show the
+// fall. Above the veil, where the brightest tones of a clear photo lie when
+// the veil is dimmed below the airlight, the line falls as u grows; below the
+// veil it rises, and the order holds. Across an edge the estimate may still
+// fall faster: neighbours there differ in their surroundings, not only in
+// tone, and keeping the order of their tones would spread a halo around
+// small objects in a bright sky.
+//
+// Along the line, c is raised to the least function at or above it whose
+// log-slope is at least -k, k = (1 - HAZE_ADDED_MIN_CONTRAST) / strength: c
+// itself up to the distance (`knee`) where its log-slope reaches -k or, if
+// later, where it leaves the upper clamp, then the power law through c there
+// until c is larger again. This is continuous in g and in the estimate, and
+// leaves c as it is wherever the bound holds: below the veil, and above it if
+// the line's value at the veil is at most HAZE_MIN_TRANSMISSION * (1 + k),
+// above which its log-slope reaches -k before it reaches the lower clamp.
+fn haze_ordered_transmission(
+    estimate: f32,
+    guide: f32,
+    veil_guide: f32,
+    strength: f32,
+) -> f32 {
+    let transmission = clamp(estimate, HAZE_MIN_TRANSMISSION, HAZE_ADDED_TRANSMISSION);
+    let distance = guide - veil_guide;
+    if distance <= 0.0 {
+        return transmission;
+    }
+    // How fast the line falls per unit of distance from the veil.
+    let fall = (1.0 - estimate) / guide;
+    let at_veil = estimate + fall * distance;
+    let k = (1.0 - HAZE_ADDED_MIN_CONTRAST) / strength;
+    if fall <= 0.0 || at_veil <= HAZE_MIN_TRANSMISSION * (1.0 + k) {
+        return transmission;
+    }
+    // Both terms are positive here, and the knee lies before the lower clamp.
+    let knee = max(
+        k * at_veil / ((1.0 + k) * fall),
+        (at_veil - HAZE_ADDED_TRANSMISSION) / fall,
+    );
+    if distance <= knee {
+        return transmission;
+    }
+    let at_knee = min(at_veil - fall * knee, HAZE_ADDED_TRANSMISSION);
+    return max(transmission, at_knee * pow(knee / distance, k));
+}
+
 // The cells' depth bases in HazeMapCells order.
 fn haze_depth_bases(cells: HazeMapCells) -> vec4<f32> {
     return vec4<f32>(cells.top_left.w, cells.top_right.w, cells.bottom_left.w, cells.bottom_right.w);
@@ -451,9 +517,19 @@ fn haze_depth_share(removal: f32) -> f32 {
     return smoothstep(HAZE_MIN_TRANSMISSION, 1.0, removal);
 }
 
-// Removes haze for `amount` > 0 and adds it for `amount` < 0. `amount` is the
-// combined perceptual amount of global and mask Dehaze, in [-1, 1].
-fn apply_dehaze(pos: vec2<i32>, rgb: vec3<f32>, amount: f32) -> vec3<f32> {
+// The combined perceptual amount of global and mask Dehaze at a pixel, in
+// [-1, 1], and the share of its negative amounts saved through schema 6
+// (`LEGACY_DEHAZE` in common.wgsl), which add haze with the estimate as it is
+// rather than haze_ordered_transmission. Between 0 and 1 where saved and new
+// negative amounts overlap, so a new mask's edge does not show.
+struct DehazeAmount {
+    amount: f32,
+    legacy_share: f32,
+}
+
+// Removes haze for a positive amount and adds it for a negative one.
+fn apply_dehaze(pos: vec2<i32>, rgb: vec3<f32>, dehaze: DehazeAmount) -> vec3<f32> {
+    let amount = dehaze.amount;
     let airlight = haze_airlight.color;
     let hazy = airlight.w > 0.0;
     if abs(amount) < 1e-6 || (amount < 0.0 && !hazy) {
@@ -465,10 +541,17 @@ fn apply_dehaze(pos: vec2<i32>, rgb: vec3<f32>, amount: f32) -> vec3<f32> {
     let guide_scene = haze_guide_scene_at(pos, reference);
     let measured = Color::map_negative_gamut(guide_scene);
     if amount < 0.0 {
-        let estimate = haze_estimate(cells, haze_guide(measured, airlight));
-        let veil = haze_airlight.added_veil.xyz;
-        let added = clamp(estimate.transmission, HAZE_MIN_TRANSMISSION, HAZE_ADDED_TRANSMISSION);
-        return veil + (rgb - veil) * pow(added, -amount);
+        let guide = haze_guide(measured, airlight);
+        let estimate = haze_estimate(cells, guide).transmission;
+        let veil = haze_airlight.added_veil;
+        var added = clamp(estimate, HAZE_MIN_TRANSMISSION, HAZE_ADDED_TRANSMISSION);
+        // migration: remove in v2.0.0, with LEGACY_DEHAZE, leaving the
+        // ordered transmission.
+        if dehaze.legacy_share < 1.0 {
+            let ordered = haze_ordered_transmission(estimate, guide, veil.w / airlight.w, -amount);
+            added = mix(ordered, added, dehaze.legacy_share);
+        }
+        return veil.xyz + (rgb - veil.xyz) * pow(added, -amount);
     }
     var dehazed = rgb;
     var removal = 1.0;

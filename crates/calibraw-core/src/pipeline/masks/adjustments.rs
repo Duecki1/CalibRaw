@@ -32,6 +32,10 @@ pub struct LocalAdjustments {
     pub texture: f32,
     pub clarity: f32,
     pub dehaze: f32,
+    /// The response of negative [`Self::dehaze`] in edits saved through
+    /// schema 6, which can reverse the brightest tones.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_dehaze: bool,
     /// As [`ExposureParams::brightness`](crate::pipeline::ExposureParams::brightness),
     /// inside the mask. Left out of files while zero.
     #[serde(default, skip_serializing_if = "crate::pipeline::geometry::is_zero")]
@@ -90,6 +94,7 @@ impl Default for LocalAdjustments {
             texture: adjustment::TEXTURE.default,
             clarity: adjustment::CLARITY.default,
             dehaze: adjustment::DEHAZE.default,
+            legacy_dehaze: false,
             brightness: adjustment::BRIGHTNESS.default,
             tone_curve: crate::pipeline::PointCurve::linear(),
             tone_curve_response: crate::pipeline::ToneResponse::Rgb,
