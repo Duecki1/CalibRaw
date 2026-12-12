@@ -35,9 +35,11 @@ pub const PRESET_SUFFIX: &str = ".calibraw-preset";
 /// Schema 6 versions Shadows and mixer Hue, schema 7 negative mixer Saturation,
 /// grading Luminance and negative Dehaze (`migrations::mixer_saturation`,
 /// `migrations::grading_luminance`, `migrations::negative_dehaze`). Schema 8 restores wide mixer Hue (`migrations::mixer_hue`).
+/// Schema 9 orders negative Highlights and protects bright areas in added haze.
+/// Schema 10 narrows Whites to the bright end of the scene.
 /// Presets use the oldest schema that holds them
 /// (`migrations::older_readers`).
-pub const PRESET_SCHEMA_VERSION: u32 = 8;
+pub const PRESET_SCHEMA_VERSION: u32 = 10;
 pub const DEFAULT_PRESET_GROUP: &str = "User Presets";
 pub const MAX_PRESET_NAME_CHARS: usize = 64;
 /// Presets hold no image data, so anything larger is not a preset.
@@ -360,6 +362,8 @@ impl Preset {
             | migrations::older_readers::V5_SCHEMA_VERSION
             | migrations::older_readers::V6_SCHEMA_VERSION
             | migrations::older_readers::V7_SCHEMA_VERSION
+            | migrations::older_readers::V8_SCHEMA_VERSION
+            | migrations::older_readers::V9_SCHEMA_VERSION
             | PRESET_SCHEMA_VERSION => {
                 serde_json::from_slice::<PresetDocument>(bytes).map_err(|error| {
                     PresetError::Invalid(format!("invalid preset JSON: {error}"))

@@ -38,16 +38,6 @@ pub(super) fn crop_ai_denoised(
     crate::pipeline::AiDenoisedImage::new(width, height, rgb16f).ok()
 }
 
-pub(super) fn proportional_partition(
-    index: u32,
-    source_count: u32,
-    output_count: u32,
-) -> (u32, u32) {
-    let start = (u64::from(index) * u64::from(source_count) / u64::from(output_count)) as u32;
-    let end = (u64::from(index + 1) * u64::from(source_count) / u64::from(output_count)) as u32;
-    (start, end.max(start + 1).min(source_count))
-}
-
 /// The demosaiced AI-denoised scene (X-Trans) of `raw`'s region, box-averaged
 /// to the proxy's size.
 pub(super) fn proxy_ai_denoised(
@@ -66,43 +56,19 @@ pub(super) fn proxy_ai_denoised(
         .checked_mul(u64::from(output_height))?
         .checked_mul(3)
         .and_then(|count| usize::try_from(count).ok())?;
+    let filter = AreaFilter::new([region_width, region_height], [output_width, output_height]);
     let mut rgb16f = vec![0u16; elements];
     use half::f16;
     rgb16f
         .par_chunks_mut(output_width as usize * 3)
         .enumerate()
         .for_each(|(output_y, row)| {
-            let source_y0 = y
-                + ((output_y as u64 * u64::from(region_height)) / u64::from(output_height)) as u32;
-            let source_y1 = y
-                + (((output_y as u64 + 1) * u64::from(region_height))
-                    .div_ceil(u64::from(output_height))) as u32;
-            let source_y1 = source_y1.min(y + region_height).max(source_y0 + 1);
-            for output_x in 0..output_width {
-                let source_x0 = x
-                    + ((u64::from(output_x) * u64::from(region_width)) / u64::from(output_width))
-                        as u32;
-                let source_x1 = x
-                    + ((u64::from(output_x + 1) * u64::from(region_width))
-                        .div_ceil(u64::from(output_width))) as u32;
-                let source_x1 = source_x1.min(x + region_width).max(source_x0 + 1);
-                let mut sum = [0.0f64; 3];
-                let mut count = 0u32;
-                for source_y in source_y0..source_y1 {
-                    for source_x in source_x0..source_x1 {
-                        let index = ((source_y * raw.width + source_x) * 3) as usize;
-                        for channel in 0..3 {
-                            sum[channel] +=
-                                f64::from(f16::from_bits(source_rgb[index + channel]).to_f32());
-                        }
-                        count += 1;
-                    }
-                }
-                let destination = output_x as usize * 3;
-                for channel in 0..3 {
-                    row[destination + channel] =
-                        f16::from_f32((sum[channel] / f64::from(count.max(1))) as f32).to_bits();
-                }
+            for (output_x, pixel) in row.chunks_exact_mut(3).enumerate() {
+                let mean: [f32; 3] = filter.average(output_x, output_y, |sx, sy| {
+                    let index = ((y as usize + sy) * raw.width as usize + x as usize + sx) * 3;
+                    std::array::from_fn(|i| f16::from_bits(source_rgb[index + i]).to_f32())
+                });
+                pixel.copy_from_slice(&mean.map(|v| f16::from_f32(v).to_bits()));
             }
         });
     crate::pipeline::AiDenoisedImage::new(output_width, output_height, rgb16f).ok()

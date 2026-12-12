@@ -3,18 +3,23 @@
 //! display-referred, so an unedited photo renders as it was captured.
 
 use super::display_raster::{
-    encoded_rgb_to_scene_linear_rec2020, ensure_finite, scene_linear_thumbnail, EncodedColorSpace,
-    Primaries, Transfer,
+    encoded_rgb_to_scene_linear_rec2020, ensure_finite, oriented_dimensions,
+    scene_linear_thumbnail, EncodedColorSpace, Primaries, Transfer,
 };
 use super::exif_metadata::ExifSummary;
+use super::processing::AreaFilter;
 use super::raw_loader::{
     validate_raw_dimensions, LoadedRaw, RawDisplayMetadata, RawThumbnail, MAX_RAW_EDGE,
     MAX_RAW_PIXELS,
 };
 use super::source_format::RenderedImageFormat;
+use crate::matrix::transform;
+use crate::thumbnail_cache::thumbnail_dimensions;
 use anyhow::{anyhow, Context, Result};
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat};
+use rayon::iter::{IndexedParallelIterator, ParallelIterator};
+use rayon::slice::ParallelSliceMut;
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
@@ -43,12 +48,19 @@ pub(super) fn load_rendered_thumbnail(
     maximum_edge: u32,
 ) -> Result<RawThumbnail> {
     anyhow::ensure!(maximum_edge > 0, "thumbnail edge must be non-zero");
-    let DecodedImage { pixels, color } = decode(path, format)?;
-    // Downscaling the encoded pixels first keeps colour conversion cheap; the
-    // gamma-space resample is invisible at thumbnail size.
-    let pixels = crate::thumbnail_cache::downscale_to_fit(pixels, maximum_edge);
-    let (width, height) = (pixels.width(), pixels.height());
-    let rgb = DecodedImage { pixels, color }.into_scene_linear_rec2020(path)?;
+    let decoded = decode(path, format)?;
+    let pixels = &decoded.pixels;
+    let size = thumbnail_dimensions(pixels.width(), pixels.height(), maximum_edge);
+    let [width, height] = size;
+    let rgb = if size == [pixels.width(), pixels.height()] {
+        decoded.into_scene_linear_rec2020(path)?
+    } else if let Some(samples) = pixels.as_flat_samples_u8() {
+        decoded.reduce(path, size, samples.samples)?
+    } else if let Some(samples) = pixels.as_flat_samples_u16() {
+        decoded.reduce(path, size, samples.samples)?
+    } else {
+        return Err(anyhow!("unsupported rendered thumbnail sample type"));
+    };
     Ok(scene_linear_thumbnail(width, height, &rgb, true))
 }
 
@@ -60,14 +72,8 @@ pub(super) fn load_rendered_display_metadata(
         RenderedImageFormat::Heif => heif_dimensions(path)?,
         RenderedImageFormat::Jpeg | RenderedImageFormat::Png => {
             let mut decoder = open_decoder(path, format)?;
-            let (width, height) = decoder.dimensions();
-            match decoder.orientation().unwrap_or(Orientation::NoTransforms) {
-                Orientation::Rotate90
-                | Orientation::Rotate270
-                | Orientation::Rotate90FlipH
-                | Orientation::Rotate270FlipH => [height, width],
-                _ => [width, height],
-            }
+            let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+            oriented_dimensions(decoder.dimensions(), orientation)
         }
     };
     validate_raw_dimensions(dimensions[0], dimensions[1])?;
@@ -96,6 +102,51 @@ impl SourceColor {
 }
 
 impl DecodedImage {
+    /// Decode the transfer before filtering. The only float RGB allocation
+    /// scales with the thumbnail, even for a large tagged JPEG or 16-bit PNG.
+    fn reduce<T: image::Primitive + Into<usize> + Sync>(
+        &self,
+        path: &Path,
+        [width, height]: [u32; 2],
+        samples: &[T],
+    ) -> Result<Vec<f32>> {
+        let max_code = T::DEFAULT_MAX_VALUE.into();
+        let profile = self.color.icc.as_deref().and_then(|bytes| {
+            super::color_profile::input_transfer_table(bytes, max_code)
+                .map_err(|error| warn_unsupported_icc(path, error))
+                .ok()
+        });
+        let (table, matrix) = if let Some((table, matrix)) = profile {
+            (table, Some(matrix))
+        } else {
+            let curve = self.color.transfer;
+            let table = (0..=max_code)
+                .map(|code| [curve.decode(code as f32 / max_code as f32); 3])
+                .collect();
+            (table, self.color.primaries.to_rec2020())
+        };
+        let stride = usize::from(self.pixels.color().channel_count());
+        // Match into_rgb32f: replicate grey and discard alpha. DynamicImage
+        // stores interleaved rows with no padding.
+        let offsets = if stride < 3 { [0; 3] } else { [0, 1, 2] };
+        let source_width = self.pixels.width();
+        let area = AreaFilter::new([source_width, self.pixels.height()], [width, height]);
+        let mut rgb = vec![0.0; width as usize * height as usize * 3];
+        rgb.par_chunks_exact_mut(width as usize * 3)
+            .enumerate()
+            .for_each(|(y, row)| {
+                for (x, pixel) in row.chunks_exact_mut(3).enumerate() {
+                    let mean = area.average(x, y, |sx, sy| {
+                        let start = (sy * source_width as usize + sx) * stride;
+                        std::array::from_fn(|i| table[samples[start + offsets[i]].into()][i])
+                    });
+                    pixel.copy_from_slice(&matrix.map_or(mean, |m| transform(m, mean)));
+                }
+            });
+        ensure_finite(&rgb)?;
+        Ok(rgb)
+    }
+
     fn into_scene_linear_rec2020(self, path: &Path) -> Result<Vec<f32>> {
         let mut rgb = self.pixels.into_rgb32f().into_raw();
         let coded = EncodedColorSpace::Coded {
@@ -108,17 +159,21 @@ impl DecodedImage {
             .as_deref()
             .map_or(coded, EncodedColorSpace::Icc);
         if let Err(error) = encoded_rgb_to_scene_linear_rec2020(&mut rgb, space) {
-            let message = format!(
-                "embedded ICC profile in {} is not supported; using fallback colour information: {error:#}",
-                path.display()
-            );
-            log::warn!("{message}");
-            crate::diagnostics::record(message);
+            warn_unsupported_icc(path, error);
             encoded_rgb_to_scene_linear_rec2020(&mut rgb, coded)?;
         }
         ensure_finite(&rgb)?;
         Ok(rgb)
     }
+}
+
+fn warn_unsupported_icc(path: &Path, error: anyhow::Error) {
+    let message = format!(
+        "embedded ICC profile in {} is not supported; using fallback colour information: {error:#}",
+        path.display()
+    );
+    log::warn!("{message}");
+    crate::diagnostics::record(message);
 }
 
 fn decode(path: &Path, format: RenderedImageFormat) -> Result<DecodedImage> {

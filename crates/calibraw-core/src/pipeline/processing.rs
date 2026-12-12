@@ -5,11 +5,13 @@ use super::{
 use rayon::prelude::*;
 
 mod ai_denoised_regions;
+mod area_filter;
 mod binning;
 mod display_downscale;
 mod proxy;
 mod tiles;
 use ai_denoised_regions::*;
+pub(crate) use area_filter::AreaFilter;
 pub use display_downscale::downscale_display_rgba8;
 pub use proxy::*;
 pub use tiles::*;
@@ -115,6 +117,8 @@ impl RawStageControls {
             film,
             highlights: _,
             shadows: _,
+            legacy_highlights: _,
+            legacy_whites: _,
             legacy_shadows: _,
             whites: _,
             blacks: _,
@@ -122,7 +126,7 @@ impl RawStageControls {
             texture: _,
             clarity: _,
             dehaze: _,
-            legacy_dehaze: _,
+            added_haze_response: _,
             // Deconvolution runs in the RAW stage, the legacy sharpening in
             // the output stage (`capture_deconvolution`).
             sharpen_amount: _,

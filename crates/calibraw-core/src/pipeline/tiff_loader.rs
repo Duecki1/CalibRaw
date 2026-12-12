@@ -1,14 +1,16 @@
 use super::exif_metadata::ExifSummary;
 use super::raw_loader::{validate_raw_dimensions, LoadedRaw, RawThumbnail};
 use anyhow::{anyhow, Context, Result};
-use image::{ColorType, ImageFormat};
+use image::codecs::tiff::TiffDecoder;
+use image::{ColorType, ImageDecoder};
 use rayon::prelude::*;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use super::display_raster::{
-    encoded_rgb_to_scene_linear_rec2020, ensure_finite, scene_linear_thumbnail, EncodedColorSpace,
+    encoded_rgb_to_scene_linear_rec2020, ensure_finite, oriented_dimensions,
+    scene_linear_thumbnail, EncodedColorSpace,
 };
 
 #[cfg(target_os = "android")]
@@ -447,14 +449,11 @@ fn decode_scene_linear_rec2020(path: &Path) -> Result<(u32, u32, Vec<f32>, bool)
 }
 
 pub(super) fn load_raster_tiff_dimensions(path: &Path) -> Result<[u32; 2]> {
-    let file = File::open(path).with_context(|| format!("open TIFF {}", path.display()))?;
-    let mut reader = image::ImageReader::with_format(BufReader::new(file), ImageFormat::Tiff);
-    configure_limits(&mut reader);
-    let (width, height) = reader
-        .into_dimensions()
-        .with_context(|| format!("inspect TIFF dimensions {}", path.display()))?;
-    validate_raw_dimensions(width, height)?;
-    Ok([width, height])
+    let mut decoder = open_raster_decoder(path)?;
+    Ok(oriented_dimensions(
+        decoder.dimensions(),
+        decoder.orientation()?,
+    ))
 }
 
 pub(super) fn load_raster_tiff_thumbnail(path: &Path, maximum_edge: u32) -> Result<RawThumbnail> {
@@ -548,26 +547,34 @@ fn normalize_icc_profile(mut bytes: Vec<u8>) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn decode_tiff(path: &Path) -> Result<image::DynamicImage> {
+fn open_raster_decoder(path: &Path) -> Result<impl ImageDecoder> {
     let file = File::open(path).with_context(|| format!("open TIFF {}", path.display()))?;
-    let mut reader = image::ImageReader::with_format(BufReader::new(file), ImageFormat::Tiff);
-    configure_limits(&mut reader);
-    let image = reader
-        .decode()
-        .with_context(|| format!("decode TIFF {} in process", path.display()))?;
-    let pixels = validate_raw_dimensions(image.width(), image.height())? as u64;
+    let decoder = TiffDecoder::new(BufReader::new(file))
+        .with_context(|| format!("inspect TIFF {}", path.display()))?;
+    let (width, height) = decoder.dimensions();
+    validate_raw_dimensions(width, height)?;
+    Ok(decoder)
+}
+
+fn decode_tiff(path: &Path) -> Result<image::DynamicImage> {
+    let mut decoder = open_raster_decoder(path)?;
+    let (width, height) = decoder.dimensions();
     anyhow::ensure!(
-        pixels.saturating_mul(16) <= MAX_TIFF_DECODE_BYTES,
+        u64::from(width) * u64::from(height) * 16 <= MAX_TIFF_DECODE_BYTES,
         "TIFF {} requires too much decoded memory for this platform",
         path.display()
     );
-    Ok(image)
-}
-
-fn configure_limits<R: std::io::BufRead + Seek>(reader: &mut image::ImageReader<R>) {
+    // As in ImageReader::decode, reserve the output before handing the
+    // remaining budget to the strip/tile decoder.
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(super::raw_loader::MAX_RAW_EDGE);
-    limits.max_image_height = Some(super::raw_loader::MAX_RAW_EDGE);
     limits.max_alloc = Some(MAX_TIFF_DECODE_BYTES);
-    reader.limits(limits);
+    limits.reserve(decoder.total_bytes())?;
+    decoder.set_limits(limits)?;
+    let orientation = decoder.orientation()?;
+    let mut image = image::DynamicImage::from_decoder(decoder)
+        .with_context(|| format!("decode TIFF {} in process", path.display()))?;
+    // Only the stored raster is transformed here. User geometry is applied
+    // later in the same upright coordinates as masks and thumbnails.
+    image.apply_orientation(orientation);
+    Ok(image)
 }

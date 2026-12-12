@@ -10,6 +10,7 @@
 //! given it (`older_readers`).
 
 use super::older_readers::V6_SCHEMA_VERSION;
+use crate::pipeline::AddedHazeResponse;
 use crate::sidecar::EditState;
 use std::sync::Arc;
 
@@ -17,10 +18,10 @@ use std::sync::Arc;
 /// schema 6 would render with theirs.
 pub(crate) fn uses_versioned_control(edits: &EditState) -> bool {
     let photo = &edits.exposure;
-    (photo.dehaze < 0.0 && !photo.legacy_dehaze)
+    (photo.dehaze < 0.0 && photo.added_haze_response != AddedHazeResponse::Original)
         || edits.masks.masks.iter().any(|mask| {
             let a = &mask.adjustments;
-            a.dehaze < 0.0 && !a.legacy_dehaze
+            a.dehaze < 0.0 && a.added_haze_response != AddedHazeResponse::Original
         })
 }
 
@@ -34,11 +35,15 @@ pub(crate) fn migrate(edits: &mut EditState, schema: u32) -> bool {
     if schema > V6_SCHEMA_VERSION || !(photo_adds || mask_adds) {
         return false;
     }
-    edits.exposure.legacy_dehaze = photo_adds;
+    if photo_adds {
+        edits.exposure.added_haze_response = AddedHazeResponse::Original;
+    }
     if mask_adds {
         for mask in &mut Arc::make_mut(&mut edits.masks).masks {
             let a = &mut mask.adjustments;
-            a.legacy_dehaze = a.dehaze < 0.0;
+            if a.dehaze < 0.0 {
+                a.added_haze_response = AddedHazeResponse::Original;
+            }
         }
     }
     true

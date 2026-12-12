@@ -1358,9 +1358,8 @@ fn thumbnail_from_dynamic_image(
     orientation: Orientation,
 ) -> Result<RawThumbnail> {
     ensure!(maximum_edge > 0, "thumbnail edge must be non-zero");
-    let resized = preview
-        .thumbnail(maximum_edge.min(8192), maximum_edge.min(8192))
-        .to_rgba8();
+    let resized =
+        crate::thumbnail_cache::downscale_to_fit(preview, maximum_edge.min(8192)).into_rgba8();
     ensure!(
         resized.width() > 0 && resized.height() > 0,
         "DNG preview has invalid dimensions"

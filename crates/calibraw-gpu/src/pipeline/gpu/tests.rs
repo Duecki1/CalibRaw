@@ -4,8 +4,8 @@ use super::{
     COLOR_DENOISE_ENTRY_POINTS, DETAIL_PYRAMID_LEVELS,
 };
 use crate::pipeline::{
-    build_proxy, CameraColorModel, CameraProfile, CameraWhiteBalanceModel, CfaKind,
-    CompactPixelMap, ExposureParams, LinearSampleFormat, LoadedRaw, MaskEffect, MaskStack,
+    build_proxy, AiDenoisedImage, CameraColorModel, CameraProfile, CameraWhiteBalanceModel,
+    CfaKind, CompactPixelMap, ExposureParams, LinearSampleFormat, LoadedRaw, MaskEffect, MaskStack,
     ProfileColor, ProxySpec, RasterClipping, SensorSaturation,
 };
 
@@ -446,6 +446,36 @@ fn pipelines_build_and_render_for_every_sensor_layout_and_quality() -> anyhow::R
             );
         }
     }
+    // A later RAW dispatch must still find the cached X-Trans denoise
+    // source after the output stage has written the detail pyramid.
+    let bits = camera_raster
+        .scene_linear_raster()
+        .unwrap()
+        .iter()
+        .map(|&v| half::f16::from_f32(v).to_bits())
+        .collect();
+    xtrans.set_ai_denoised_image(AiDenoisedImage::new(EDGE, EDGE, bits)?)?;
+    let exposure = ExposureParams {
+        ai_denoise_enabled: true,
+        texture: 35.0,
+        ..ExposureParams::default()
+    };
+    let params = GpuParams::new(&exposure, &MaskStack::default(), &xtrans);
+    let pipeline = RawGpuPipeline::new(
+        &device,
+        &queue,
+        &xtrans,
+        &params,
+        PipelineOptions::new(ProcessingQuality::Preview),
+    )?;
+    pipeline.recompute(&queue, &device, &params);
+    let first = pipeline.read_output_region_blocking(&device, &queue, 0, 0, EDGE, EDGE)?;
+    pipeline.recompute(&queue, &device, &params);
+    let second = pipeline.read_output_region_blocking(&device, &queue, 0, 0, EDGE, EDGE)?;
+    assert!(
+        first == second,
+        "rendering again changed the AI-denoised scene"
+    );
     Ok(())
 }
 

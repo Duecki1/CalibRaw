@@ -43,6 +43,13 @@
 //! - The legacy response of negative Dehaze (global and masked) in haze.wgsl
 //!   and its share in scene_adjustments.wgsl (`dehaze_amount_at`), selected
 //!   by the flags set in negative_dehaze for schemas through 6.
+//! - Added haze in schemas 7 and 8 uses ordered transmission without
+//!   highlight protection (`added_haze`). Both older responses are selected
+//!   per adjustment in scene_adjustments.wgsl and haze.wgsl.
+//! - Broad Whites in tonemap.wgsl for edits and masks saved through schema 9,
+//!   selected by the flags set in whites.
+//! - Negative Highlights in tonemap.wgsl for edits and masks saved through
+//!   schema 8, selected by the flags set in negative_highlights.
 //! - Tone controls that render with the luminance response
 //!   (`ToneResponse::Luminance`, `pipeline/basicadj.rs`), set by
 //!   `tone_responses`, and the shader branches that render it, chosen by
@@ -72,6 +79,7 @@
 //! `older_readers` works the other way: it writes sidecars and presets so
 //! that v1.2 and older can still open them.
 
+pub(crate) mod added_haze;
 pub(crate) mod capture_sharpening;
 mod component_names;
 pub(crate) mod depth_range_feather;
@@ -83,6 +91,7 @@ pub(crate) mod mixer_and_shadows;
 pub(crate) mod mixer_hue;
 pub(crate) mod mixer_saturation;
 pub(crate) mod negative_dehaze;
+pub(crate) mod negative_highlights;
 pub(crate) mod older_readers;
 pub mod onnx_runtime_selection;
 pub(crate) mod point_curve_slots;
@@ -91,6 +100,7 @@ mod scene_depth_controls;
 mod scene_depth_layout;
 mod tone_responses;
 pub(crate) mod white_balance_offsets;
+pub(crate) mod whites;
 
 pub(crate) use effect_sliders::LegacyEffectSliders;
 pub(crate) use scene_depth_layout::LegacySceneDepth;
@@ -168,6 +178,9 @@ pub(crate) fn migrate_edits(
     let mixer_saturation = mixer_saturation::migrate(edits, schema_version);
     let grading_luminance = grading_luminance::migrate(edits, schema_version);
     let negative_dehaze = negative_dehaze::migrate(edits, schema_version);
+    let whites = whites::migrate(edits, schema_version);
+    let negative_highlights = negative_highlights::migrate(edits, schema_version);
+    let added_haze = added_haze::migrate(edits, schema_version);
     let tone_responses = legacy.tone_responses.migrate(edits);
     let capture_sharpening = legacy.capture_sharpening.migrate(edits);
     // Before the sliders, which then find the highlight Glows they would add.
@@ -180,6 +193,9 @@ pub(crate) fn migrate_edits(
         || mixer_saturation
         || grading_luminance
         || negative_dehaze
+        || whites
+        || negative_highlights
+        || added_haze
         || highlight_glows
         || effects
         || scene_controls

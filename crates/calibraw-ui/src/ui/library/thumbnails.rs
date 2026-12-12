@@ -342,9 +342,11 @@ pub(super) fn make_resident_thumbnail(thumbnail: &RawThumbnail) -> RawThumbnail 
     else {
         return thumbnail.clone();
     };
-    let image = image::DynamicImage::ImageRgba8(image)
-        .thumbnail(RESIDENT_THUMBNAIL_EDGE, RESIDENT_THUMBNAIL_EDGE)
-        .to_rgba8();
+    let image = calibraw_core::thumbnail_cache::downscale_to_fit(
+        image::DynamicImage::ImageRgba8(image),
+        RESIDENT_THUMBNAIL_EDGE,
+    )
+    .into_rgba8();
     let (width, height) = image.dimensions();
     RawThumbnail {
         width,

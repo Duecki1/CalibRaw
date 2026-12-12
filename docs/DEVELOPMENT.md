@@ -302,9 +302,13 @@ the source corrections; a mosaic
 with `-profile-tone` (`bayer-profile-tone`), whose camera profile has a tone
 curve; and any of these with a colour space suffix (`scene-display-p3`, named by
 `OutputColorSpace::id`), exported in that space instead of sRGB.
-For cases that exercise decoding, `png-<stem>` and `dng-<stem>` load
-`data/formats/image/<stem>.png` and `data/formats/image/<stem>.dng`
-respectively through the editor's loader and export in sRGB. Cases render on the
+For cases that exercise decoding, `<format>-<stem>` loads
+`data/formats/image/<stem>.<format>` through the editor's loader and
+exports in sRGB. Supported formats are `png`, `tif` and `dng`. Append
+`-binned` to the input name to exercise preview reduction to a 144-pixel
+long edge. A `thumbnail-png-<stem>/default.json` case uses an empty
+object and compares the library loader's 144-pixel sRGB thumbnail
+directly, before JPEG caching. Export cases render on the
 machine's GPU, or wgpu's software adapter without one (lavapipe in CI). GPUs
 round differently, so the mean colour of every 8×8 square must stay within
 two 8-bit levels of the golden; single-pixel rounding averages out, a changed

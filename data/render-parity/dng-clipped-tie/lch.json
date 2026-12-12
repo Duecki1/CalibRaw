@@ -1,0 +1,12 @@
+{
+  "schema_version": 9,
+  "edits": {
+    "exposure": {
+      "sharpen_amount": 0,
+      "exposure": -2,
+      "highlight_method": "Lch",
+      "highlight_reconstruction": 1,
+      "highlight_clip": 1
+    }
+  }
+}

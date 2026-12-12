@@ -14,11 +14,17 @@ pub struct LocalAdjustments {
     #[serde(default)]
     pub contrast_response: crate::pipeline::ToneResponse,
     pub highlights: f32,
+    /// Negative Highlights saved through schema 8 used the filtered tone guide.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_highlights: bool,
     pub shadows: f32,
     /// The response of this control in edits saved through schema 5.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legacy_shadows: bool,
     pub whites: f32,
+    /// Whites saved through schema 9 had a broad response around the median.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_whites: bool,
     pub blacks: f32,
     /// How [`Self::blacks`] treats colour, written like
     /// [`Self::contrast_response`].
@@ -32,10 +38,13 @@ pub struct LocalAdjustments {
     pub texture: f32,
     pub clarity: f32,
     pub dehaze: f32,
-    /// The response of negative [`Self::dehaze`] in edits saved through
-    /// schema 6, which can reverse the brightest tones.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub legacy_dehaze: bool,
+    #[serde(
+        default,
+        rename = "legacy_dehaze",
+        with = "crate::migrations::added_haze",
+        skip_serializing_if = "crate::migrations::added_haze::is_protected"
+    )]
+    pub added_haze_response: crate::pipeline::AddedHazeResponse,
     /// As [`ExposureParams::brightness`](crate::pipeline::ExposureParams::brightness),
     /// inside the mask. Left out of files while zero.
     #[serde(default, skip_serializing_if = "crate::pipeline::geometry::is_zero")]
@@ -88,6 +97,8 @@ impl Default for LocalAdjustments {
             highlights: adjustment::HIGHLIGHTS.default,
             shadows: adjustment::SHADOWS.default,
             legacy_shadows: false,
+            legacy_highlights: false,
+            legacy_whites: false,
             whites: adjustment::WHITES.default,
             blacks: adjustment::BLACKS.default,
             blacks_response: crate::pipeline::ToneResponse::Rgb,
@@ -98,7 +109,7 @@ impl Default for LocalAdjustments {
             texture: adjustment::TEXTURE.default,
             clarity: adjustment::CLARITY.default,
             dehaze: adjustment::DEHAZE.default,
-            legacy_dehaze: false,
+            added_haze_response: crate::pipeline::AddedHazeResponse::Protected,
             brightness: adjustment::BRIGHTNESS.default,
             tone_curve: crate::pipeline::PointCurve::linear(),
             tone_curve_response: crate::pipeline::ToneResponse::Rgb,

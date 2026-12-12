@@ -51,6 +51,17 @@ pub(in crate::pipeline::gpu) struct BindGroups {
     pub(in crate::pipeline::gpu) bg_pixelate_blocks_after_blur: wgpu::BindGroup,
 }
 
+/// The detail pyramid and Pixelate share scratch after demosaicing. On
+/// X-Trans, highlight work A can hold the cached AI source for the next
+/// RAW dispatch. Markesteijn's completed state has the same extent and
+/// format and is dead by the time the output stage starts.
+fn output_scratch(surfaces: &PipelineSurfaces) -> &wgpu::TextureView {
+    surfaces
+        .xtrans_complete_view
+        .as_ref()
+        .unwrap_or(&surfaces.highlight_work_a_view)
+}
+
 pub(in crate::pipeline::gpu) fn create_bind_groups(
     device: &wgpu::Device,
     layouts: &BindGroupLayouts,
@@ -589,14 +600,11 @@ pub(in crate::pipeline::gpu) fn create_bind_groups(
     let bg_adjust_local_tone =
         make_adjust_tone_bind_group("bg local scene tone edits", tex2_view, tex1_view);
 
-    // The Texture and Clarity cascade ping-pongs between the highlight work
-    // textures, which, as for the Pixelate block cache, are free once the scene
-    // texture exists. Level 0 reads the adjustment base and writes A; both level
-    // counts are odd, so the last level is always in A.
-    let detail_pyramid_view = highlight_work_a_view;
+    // Level 0 reads the adjustment base and writes the output scratch.
+    // Both level counts are odd, so the last level also lands there.
+    let detail_pyramid_view = output_scratch(surfaces);
     let bg_detail_pyramid = std::array::from_fn(|level| {
-        let (read_view, write_view) =
-            ping_pong(level, highlight_work_b_view, highlight_work_a_view);
+        let (read_view, write_view) = ping_pong(level, highlight_work_b_view, detail_pyramid_view);
         create_bind_group(
             device,
             &format!("bg detail pyramid level {level}"),
@@ -712,10 +720,8 @@ pub(in crate::pipeline::gpu) fn create_bind_groups(
         )
     });
 
-    // The Pixelate block cache reuses highlight work A: highlight reconstruction
-    // and demosaicing only use it while producing the scene texture, before the
-    // output stage runs.
-    let pixelate_blocks_view = highlight_work_a_view;
+    // The scene effects pass has already consumed the detail pyramid.
+    let pixelate_blocks_view = output_scratch(surfaces);
     let make_pixelate_blocks_bind_group = |label: &str, source: &wgpu::TextureView| {
         create_bind_group(
             device,
@@ -827,7 +833,6 @@ pub(in crate::pipeline::gpu) fn input_binding_sources(
         mask: surfaces.mask_view.clone(),
         mask_sampler: surfaces.mask_sampler.clone(),
         full_image_mask: surfaces.full_image_mask_view.clone(),
-        // Pixelate block averages reuse the highlight work texture.
-        pixelate_blocks: surfaces.highlight_work_a_view.clone(),
+        pixelate_blocks: output_scratch(surfaces).clone(),
     }
 }

@@ -367,10 +367,12 @@ pub(super) fn pack_scene_tone_params(ctx: &GpuParamContext<'_>) -> SceneToneUnif
             ToneResponse::Rgb,
             exposure.blacks_response,
         ) | (u32::from(exposure.legacy_shadows) * LEGACY_SHADOWS)
+            | (u32::from(exposure.legacy_highlights) * LEGACY_HIGHLIGHTS)
+            | (u32::from(exposure.legacy_whites) * LEGACY_WHITES)
             | hue_flags
             | (u32::from(exposure.legacy_hsl_saturation) * LEGACY_MIXER_SATURATION)
             | (u32::from(exposure.color_grading.legacy_luminance) * LEGACY_GRADING_LUMINANCE)
-            | (u32::from(exposure.legacy_dehaze) * LEGACY_DEHAZE),
+            | added_haze_flags(exposure.added_haze_response),
         basic_tone: [
             exposure.highlights,
             exposure.shadows,

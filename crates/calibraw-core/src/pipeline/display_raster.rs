@@ -1,4 +1,4 @@
-//! Colour helpers shared by the display-referred raster loaders (rendered
+//! Geometry and colour helpers shared by the display-referred raster loaders (rendered
 //! TIFF, JPEG, PNG and HEIF): decoding encoded RGB into the scene-linear
 //! Rec.2020 working space, and encoding it back for library thumbnails.
 
@@ -7,7 +7,23 @@ use super::raw_loader::RawThumbnail;
 use crate::color_math::{srgb_decode, LINEAR_DISPLAY_P3_TO_REC2020, LINEAR_SRGB_TO_REC2020};
 use crate::matrix::{transform, Matrix3};
 use anyhow::{anyhow, Result};
+use image::metadata::Orientation;
 use rayon::prelude::*;
+
+/// Pixel dimensions after DynamicImage::apply_orientation, including
+/// the two diagonal reflections. Library probes need no pixel decode.
+pub(super) fn oriented_dimensions(
+    (width, height): (u32, u32),
+    orientation: Orientation,
+) -> [u32; 2] {
+    match orientation {
+        Orientation::Rotate90
+        | Orientation::Rotate270
+        | Orientation::Rotate90FlipH
+        | Orientation::Rotate270FlipH => [height, width],
+        _ => [width, height],
+    }
+}
 
 /// How the encoded RGB samples of a rendered image map to colour.
 #[derive(Clone, Copy, Debug)]
@@ -47,7 +63,7 @@ impl Primaries {
         }
     }
 
-    fn to_rec2020(self) -> Option<Matrix3> {
+    pub(super) fn to_rec2020(self) -> Option<Matrix3> {
         match self {
             Self::Srgb => Some(LINEAR_SRGB_TO_REC2020),
             Self::DisplayP3 => Some(LINEAR_DISPLAY_P3_TO_REC2020),
@@ -90,7 +106,7 @@ impl Transfer {
         })
     }
 
-    fn decode(self, encoded: f32) -> f32 {
+    pub(super) fn decode(self, encoded: f32) -> f32 {
         match self {
             Self::Srgb => srgb_decode(encoded),
             Self::Bt709 => {

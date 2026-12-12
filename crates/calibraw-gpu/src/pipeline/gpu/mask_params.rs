@@ -136,10 +136,12 @@ pub(super) fn pack_adjustment_mask(mask: &LocalMask, monochrome: bool) -> MaskDa
                     adjustment.blacks_response,
                 )
                 | (u32::from(adjustment.legacy_shadows) * LEGACY_SHADOWS)
+                | (u32::from(adjustment.legacy_highlights) * LEGACY_HIGHLIGHTS)
+                | (u32::from(adjustment.legacy_whites) * LEGACY_WHITES)
                 | hue_flags
                 | (u32::from(adjustment.legacy_hsl_saturation) * LEGACY_MIXER_SATURATION)
                 | (u32::from(adjustment.color_grading.legacy_luminance) * LEGACY_GRADING_LUMINANCE)
-                | (u32::from(adjustment.legacy_dehaze) * LEGACY_DEHAZE),
+                | added_haze_flags(adjustment.added_haze_response),
         ],
         adjust_0: [
             effect_params::adjustment::EXPOSURE.clamp(adjustment.exposure),

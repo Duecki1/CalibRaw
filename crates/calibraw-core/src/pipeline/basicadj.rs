@@ -377,6 +377,19 @@ pub enum WhiteBalance {
     LegacyOffset { temperature: f32, tint: f32 },
 }
 
+/// How negative Dehaze responds to the estimated scene transmission.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AddedHazeResponse {
+    /// Unbounded dark-channel estimate through schema 6.
+    /// migration: remove in v2.0.0
+    Original,
+    /// Ordered transmission without highlight protection in schemas 7 and 8.
+    /// migration: remove in v2.0.0
+    Ordered,
+    #[default]
+    Protected,
+}
+
 /// How the eight Color Mixer Hue sliders move colours around the OKLab wheel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MixerHueResponse {
@@ -480,11 +493,17 @@ pub struct ExposureParams {
     pub film: FilmSource,
 
     pub highlights: f32,
+    /// Negative Highlights saved through schema 8 used the filtered tone guide.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_highlights: bool,
     pub shadows: f32,
     /// The response of this control in edits saved through schema 5.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legacy_shadows: bool,
     pub whites: f32,
+    /// Whites saved through schema 9 had a broad response around the median.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_whites: bool,
     pub blacks: f32,
     /// How [`Self::blacks`] treats colour, written like
     /// [`Self::tone_curve_response`].
@@ -493,10 +512,13 @@ pub struct ExposureParams {
     pub texture: f32,
     pub clarity: f32,
     pub dehaze: f32,
-    /// The response of negative [`Self::dehaze`] in edits saved through
-    /// schema 6, which can reverse the brightest tones.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub legacy_dehaze: bool,
+    #[serde(
+        default,
+        rename = "legacy_dehaze",
+        with = "crate::migrations::added_haze",
+        skip_serializing_if = "crate::migrations::added_haze::is_protected"
+    )]
+    pub added_haze_response: crate::pipeline::AddedHazeResponse,
 
     /// Capture sharpening of the Detail card. With
     /// [`SharpenMethod::Deconvolution`] (`capture_deconvolution.wgsl`):
@@ -651,13 +673,15 @@ impl Default for ExposureParams {
             highlights: 0.0,
             shadows: 0.0,
             legacy_shadows: false,
+            legacy_highlights: false,
+            legacy_whites: false,
             whites: 0.0,
             blacks: 0.0,
             blacks_response: ToneResponse::Rgb,
             texture: 0.0,
             clarity: 0.0,
             dehaze: 0.0,
-            legacy_dehaze: false,
+            added_haze_response: crate::pipeline::AddedHazeResponse::Protected,
             sharpen_amount: default_sharpen_amount(),
             sharpen_radius: default_sharpen_radius(),
             sharpen_detail: default_sharpen_detail(),

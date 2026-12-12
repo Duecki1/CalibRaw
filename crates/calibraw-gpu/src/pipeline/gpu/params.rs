@@ -157,12 +157,31 @@ pub(super) const LEGACY_GRADING_LUMINANCE: u32 = 1 << 9;
 /// Negative Dehaze saved through schema 6, in the same places
 /// (`LEGACY_DEHAZE` in common.wgsl).
 ///
-/// migration: remove in v2.0.0, with `legacy_dehaze`.
+/// migration: remove in v2.0.0, with `AddedHazeResponse::Original`.
 pub(super) const LEGACY_DEHAZE: u32 = 1 << 10;
 /// Ordered mixer Hue saved in schemas 6 and 7, in the same places.
 ///
 /// migration: remove in v2.0.0, with `MixerHueResponse::Limited`.
 pub(super) const LIMITED_MIXER_HUE: u32 = 1 << 11;
+/// Negative Highlights saved through schema 8, in the same places.
+///
+/// migration: remove in v2.0.0, with `legacy_highlights`.
+pub(super) const LEGACY_HIGHLIGHTS: u32 = 1 << 12;
+/// Added haze saved in schemas 7 and 8, in the same places.
+/// migration: remove in v2.0.0, with `AddedHazeResponse::Ordered`.
+pub(super) const ORDERED_DEHAZE: u32 = 1 << 13;
+/// Broad Whites saved through schema 9, in the same places.
+/// migration: remove in v2.0.0, with `legacy_whites`.
+pub(super) const LEGACY_WHITES: u32 = 1 << 14;
+
+pub(super) fn added_haze_flags(response: crate::pipeline::AddedHazeResponse) -> u32 {
+    use crate::pipeline::AddedHazeResponse;
+    match response {
+        AddedHazeResponse::Original => LEGACY_DEHAZE,
+        AddedHazeResponse::Ordered => ORDERED_DEHAZE,
+        AddedHazeResponse::Protected => 0,
+    }
+}
 
 /// The `LEGACY_LUMINANCE_*` bits of the controls set to
 /// [`ToneResponse::Luminance`](crate::pipeline::ToneResponse::Luminance).

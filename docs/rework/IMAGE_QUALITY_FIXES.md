@@ -19,8 +19,8 @@ reaches the exported image. How often each issue occurs is largely unknown.
 - **7–10** affect edits. Fix tonal reversals, then highlight colour
   and local haze artifacts.
 - **11–15** cover preview and thumbnail errors, the X-Trans AI comparison
-  and two slider decisions. Resolve the Highlights reversal in issue 14
-  before judging the slider’s reach in issue 6.
+  and two slider decisions. Judge Highlights reach in issue 6
+  with the ordered response from issue 14.
 - **16** comes last. Revisit Camera Match once the processing changes
   above have settled. They change the reference image used for fitting.
 
@@ -31,15 +31,15 @@ reaches the exported image. How often each issue occurs is largely unknown.
 | 3 | 20 | Missing DNG BaselineExposure adds 1.25 EV | defect | fallback raised in `3646080b` | DNGs without the tag | fixed |
 | 4 | 13 | Linear PNG treated as sRGB | defect | not dated | −1.22 EV at half light | fixed |
 | 5 | 15 | Unedited sRGB round trips lose saturation | defect | not dated | saturated patches | fixed |
-| 6 | 12 | Rendered TIFF ignores orientation | defect | not dated | sideways export for tag 6 | reproduced |
-| 7 | 14 | Highlights reverses a shallow ramp | defect | not dated | synthetic ramp | reproduced |
-| 8 | 3 | Color Grading Luminance reverses tones | defect | ≤ 1.5.1 | current failure measured on ramp with Global | **partly fixed**, Global still reverses |
-| 9 | 21 | LCh tints fully clipped areas when two channels tie | defect | not dated | synthetic clipped Bayer | reproduced |
-| 10 | 11 | Negative Dehaze greys large bright areas | defect | not checked | on a clipped neon sign, from −50 | reproduced |
-| 11 | 18 | Uneven fractional preview reduction | defect | not dated | fine repeating detail | proved by counterexample |
-| 12 | 19 | Integer thumbnails average encoded light | defect | not dated | fine repeating detail | proved by counterexample |
-| 13 | 16 | X-Trans AI denoise exceeds tolerance | investigate | `05343fcb` | visual impact unknown | isolated |
-| 14 | 5 | Whites reaches the midtones | decision | ≤ 1.5.1 | yes | open, recommended: narrow |
+| 6 | 12 | Rendered TIFF ignores orientation | defect | not dated | sideways export for tag 6 | fixed |
+| 7 | 14 | Highlights reverses a shallow ramp | defect | not dated | synthetic ramp | fixed, schema 9 |
+| 8 | 3 | Color Grading Luminance reverses tones | defect | ≤ 1.5.1 | current failure measured on ramp with Global | fixed for schema 7 and later |
+| 9 | 21 | LCh tints fully clipped areas when two channels tie | defect | not dated | synthetic clipped Bayer | fixed |
+| 10 | 11 | Negative Dehaze greys large bright areas | defect | not checked | on a clipped neon sign, from −50 | fixed, schema 9 |
+| 11 | 18 | Uneven fractional preview reduction | defect | not dated | fine repeating detail | fixed |
+| 12 | 19 | Integer thumbnails average encoded light | defect | not dated | fine repeating detail | fixed |
+| 13 | 16 | X-Trans AI denoise exceeds tolerance | investigate | `05343fcb` | reference predates Markesteijn | reference updated after crop review |
+| 14 | 5 | Whites reaches the midtones | decision | ≤ 1.5.1 | yes | narrowed in schema 10 |
 | 15 | 6 | Highlights reaches the midtones | decision | ≤ 1.5.1 | mildly | reach decision open, see issue 14 |
 | 16 | 23 | Camera Match consistency and colour loss | investigate | current fit | 78 RAW files, mixed results with Temperature and Tint | deferred until processing is stable |
 
@@ -57,8 +57,8 @@ reaches the exported image. How often each issue occurs is largely unknown.
 
 ## Follow-up on ranks 1–5
 
-The measurements below the follow-up describe the earlier builds. The next
-open item is rank 6, rendered TIFF orientation. For local checks, use the
+The audit following the implementation notes describes earlier builds.
+For local checks, use the
 camera files and their existing sidecars in
 `/run/media/duecki/Shutter_Chan/TestFiles/`. Write exports to a scratch
 directory. The separate lossy sample is
@@ -112,6 +112,182 @@ Re-blessing changed 105 of 153 existing goldens, all developed `scene`
 cases including wide-gamut outputs. Existing camera-input goldens were
 unchanged. With their saved sidecars, `2026-10-09_21-09-24.dng`,
 `Monochrome/3247430364.dng` and `1D3A9830.cr3` exported byte-identically.
+
+## Follow-up on ranks 6–11
+
+These checks used the
+Linux development build and Vulkan adapter above. The comparison build
+includes the first five fixes, in particular the DNG exposure default and
+the removal of automatic sharpening on native-size developed photos.
+
+6. **Rendered TIFF orientation (12).** Apply IFD0 orientation once before
+   any crop, mask or user rotation. All eight transforms matched the
+   reference RGB16 pixels exactly. Integer and float thumbnails and library
+   dimensions agreed for every transform. Tag 6 gave 128 × 192, with the
+   coloured patch at top right. Metadata-preserving PNG and TIFF exports
+   reported normal orientation. An extra saved quarter turn rotated this
+   upright image again. Check older manual compensation for sideways TIFFs
+   as the app cannot tell it apart from an intentional rotation. The
+   untagged `karin_library_2_4-HDR-1.tif` with its sidecar was unchanged.
+7. **Highlights (14).** Negative Highlights uses pixel luminance within
+   the existing percentile range. Cap the gain magnitude at 0.54 times
+   the width in stops before applying the slider. The maximum fall of this
+   gain alone is 0.81 EV per EV. At −100 the one-stop PNG ramp went from
+   a 0.1307 EV drop to none globally and under a full mask. The two
+   reference codes are now 26740 and 28317. Quarter-, two- and five-stop
+   ramps also stayed ordered. The Bayer ramp went from 0.171 EV to zero.
+   On the slanted edge x = 289 went from 0.262 EV above the bright plateau
+   to 0.057 EV below. Also checked the clouds in
+   `amsterdam_moving_boat_1-CalibRaw.jpg`. Positive Highlights is unchanged.
+8. **Grading Luminance (3).** Size the transition from the full difference
+   between wheels before clamping. Global shifts the range but leaves that
+   difference intact. On a 1024-column sRGB grey ramp from −8 to +2.4 EV
+   relative to 0.18, the 36 combinations in the audit went from 13 reversals
+   to zero, both globally and through a full mask. This corrects the
+   schema 7 response in place. The original schema 6 response is retained.
+9. **LCh ties (21).** The squared chroma norm guards division. At red or
+   blue code 16382, 16383 and 16384, all three output channels now read
+   41157. Partially clipped controls at 14383 stayed identical. The full
+   and binned Bayer cases kept the blown side of the contour neutral.
+   Existing LCh edits also get this correction.
+10. **Added haze (11).** Above the dimmed veil, gradually reduce the
+    influence of the local estimate as guide luminance approaches the
+    airlight. The entire white square stayed at 65535 at −30, −50, −80
+    and −100. The ramp stayed ordered. On the neon sign in
+    `20261009_231516.dng`, compare x = 2377 and 2460 on row 600 of the
+    3000 × 4000 export (zero-based). The difference fell from 0.176 EV
+    at −50 and 0.450 EV at −100 to zero at both settings. Both points
+    now match the unedited sign. Positive Dehaze and saved schema 6, 7
+    and 8 examples were byte-identical to their prior renders.
+11. **Fractional previews (18).** Share exact box overlap along both axes
+    across display pixels, raster and binned proxies, clipping shares and
+    values, demosaiced AI results and float thumbnails. At 3→2 the centred
+    stripe gave ⅓ for both outputs (sRGB8 156). The intersection of two
+    such stripes gave ⅑ (94). Mosaic binning and export resampling retain
+    their existing filters.
+
+Sidecars and presets require schema 9 only for new negative Highlights
+or protected added haze. Older negative amounts retain their response
+independently for each mask and for the photo. The new format fixture
+checks both controls. Library metadata and thumbnail caches refresh on
+the next read.
+
+The 18 new render cases bring the total to 179. Re-blessing changed two
+of the 161 existing references, `scene/tone` and `scene/tone-rgb`, by
+at most one 16-bit code value.
+
+## Follow-up on ranks 12–14
+
+The next open item is rank 15, the reach of Highlights. The same Linux
+machine and Vulkan adapter were used for this follow-up.
+
+### 12. Integer thumbnails (19)
+
+Average linear light over each pixel footprint, then encode for display.
+The [sRGB transfer function](https://www.w3.org/TR/css-color-4/#predefined-sRGB)
+gives code 188 for half light. The 2× black and white checkerboard now
+gives 188 instead of 128 in the library and developed thumbnail paths.
+The linear 16-bit PNG case alternates 0 and 32640, giving 137 after
+averaging and encoding. The 3→2 stripe gives 156 in both pixels.
+
+For JPEG, PNG and HEIF the loader tabulates the input curves and applies
+the linear colour matrix to the averages. This avoids a full-size float
+copy. Thumbnails made before JPEG caching matched the sRGB output of
+the same-size linear Develop proxy byte for byte on the checkerboards,
+stripes, six colour-tag cases, `amsterdam_moving_boat_1-CalibRaw.jpg`
+and `Screenshot_20261211_173308.png`. The latter two had a 256-pixel
+long edge. Cache generations changed for embedded, rendered and developed
+previews.
+
+For the same JPEG and PNG, three batches of eight calls to
+`load_raw_thumbnail` at 256 pixels took 155–157 ms and 4.9–5.3 ms
+respectively before, 70–72 ms and 2.7–2.8 ms after (upper median per
+batch). These local timings include file decode. They exclude JPEG cache
+writes and grid painting. The GPU checks ran concurrently.
+
+### 13. X-Trans AI denoise (16)
+
+Reproduced the old error on `Demo/Demo1/DSCF3284.raf`. The old pin
+in `6f9cee65` predates the demosaic change in `05343fcb`. The
+[RawNIND model description](https://github.com/darktable-org/darktable-ai/blob/master/models/rawdenoise-nind/README.md)
+specifies linear Rec.2020 and mean matching for this model. With CPU
+inference the 512² tile's mean across channels was 0.0123177 both before
+inference and after gain matching. The 384² centre crop stayed finite.
+
+Compared the input, previous reference and current output in linear
+Rec.2020. Leaf edges softened. On the strongest 5% of input luminance
+gradients the mean gradient fell from 0.0191 to 0.0165 (old reference
+0.0178). In the lowest quarter the mean absolute four-neighbour
+Laplacian fell from 0.00114 to 0.00057 (previously 0.00062). The 99.9th
+percentile of horizontal changes in R−G and B−G was 0.0186 before
+denoising, 0.0249 after and 0.0284 in the previous reference. These
+are detail and colour checks on one crop without a clean reference.
+They cannot establish overall denoising quality or diagnose a different
+photo. There was no frame-wide white output.
+
+Regenerated only `denoise-xtrans.png` and its SHA-256 pin. All 14 CPU AI
+cases passed, including a bit-identical X-Trans rerun. The model,
+processing and error limits are unchanged. The local golden depends on
+the adapter used for demosaicing.
+
+#### Separate defect in repeated X-Trans previews
+
+The parity check above ends when the model returns its result. A second
+problem occurs when the editor uses that result more than once. On
+X-Trans the GPU keeps the AI-denoised camera RGB in highlight work A.
+Texture and Clarity wrote their detail pyramid into the same texture.
+The next RAW pass then read detail data as camera RGB. Cached Pixelate
+blocks could overwrite part of the same source. The output stage now
+uses the Markesteijn completion texture for those writes and the
+corresponding reads. It is already allocated and free after demosaicing.
+
+To reproduce, install the denoised crop above, render once, run Output
+with Texture +35 on a full-coverage background mask, remove that edit
+and dispatch RAW, Tone and Output again on the same pipeline. On the
+384² Preview graph, mean green jumped from 36 to 200 in 8-bit output.
+Clarity +35 gave 202. A neutral mask or Texture with denoise off left
+the image stable. The fixed renders returned byte-identically to the
+first frame at 384² and 240² in Preview and High. The edits themselves
+still rendered identically to the previous first application. This
+reproduction does not establish the cause of any particular missing RAW.
+`pipelines_build_and_render_for_every_sensor_layout_and_quality` now
+renders a denoised X-Trans graph with Texture +35 twice and requires
+identical output. It fails with highlight work A as the output scratch.
+
+### 14. Whites (5)
+
+New Whites adjustments use a smooth two-stop rise ending at the 99.5th
+percentile, limited to between +1.6 EV and diffuse white (1.0 linear)
+relative to 0.18. This keeps the maximum scene gain at middle grey below
+0.10 EV. Both directions use the same weight. When negative Highlights
+and Whites overlap, limit their combined fall to 0.95 EV per EV for the
+new responses. A combined −100 check caught a 0.0093 EV reversal on
+the −1 to +2.2 EV ramp before this limit.
+
+In the parity scene at row 24, Whites ±100 moved middle grey by 0 EV.
+At +1 EV the changes were +0.163 and −0.051 EV. At +2 EV they were
++0.474 and −0.257 EV. The full positive mask matched the global ramp.
+Five 1025-column sRGB PNG ramps (−8 to +2.4, −6 to +0.3, −0.5 to
++0.5, −1 to +2.2 and +1 to +2.4 EV) stayed ordered at either extreme
+and with both controls at −100. The largest absolute middle-grey change
+on the four ramps containing it was 0.084 EV or less for Whites alone.
+
+On `amsterdam_moving_boat_1-CalibRaw.jpg`, sample every third row and
+column of the 3896 × 2616 sRGB exports. Among 15,777 samples within
+0.1 EV of middle grey in the unedited export, the median shift at +100
+fell from +0.771 to +0.058 EV. At −100 it went from −0.300 to −0.018 EV.
+Among 22,020 samples above +1.5 EV, the corresponding changes were
++0.637 to +0.861 EV and −0.300 to −0.298 EV. The unedited export was
+byte-identical.
+
+The 0.15 EV target is a CalibRaw design choice. No matched Lightroom
+exports were available. Nonzero Whites in sidecars and presets through
+schema 9 keep their old response per photo and per mask. New Whites
+edits require schema 10. The schema 9 sample with global and masked
+Whites exported byte-identically before and after the change.
+
+The six new cases bring render parity to 185. All 179 previous reference
+images were unchanged.
 
 ## Current audit at `9644bcbf`
 
@@ -1169,9 +1345,9 @@ whose mask rises from the 5th percentile − 0.15 EV to the median + 0.55 EV
 (`basic_positive_whites_offset_ev`, tonemap.wgsl:119-139). A pixel at the
 scene median already gets about 95 % of it.
 
-The earlier review quoted approximate bands from a community article.
 Adobe's [tone control procedure](https://helpx.adobe.com/lightroom-classic/desktop/help/tone-control-adjustment.html)
-gives the controls different purposes without prescribing those bands.
+places Whites in the 90–100% histogram region and describes setting
+the white clipping point. It gives no numerical EV response curve.
 
 Decide what Whites should move. A retune needs a legacy flag for edits and
 masks with non-zero Whites.

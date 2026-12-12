@@ -525,6 +525,9 @@ fn haze_depth_share(removal: f32) -> f32 {
 struct DehazeAmount {
     amount: f32,
     legacy_share: f32,
+    // Fraction from schema 9 or later. The remainder uses schema 7's
+    // ordered transmission without highlight protection.
+    protected_share: f32,
 }
 
 // Removes haze for a positive amount and adds it for a negative one.
@@ -548,8 +551,16 @@ fn apply_dehaze(pos: vec2<i32>, rgb: vec3<f32>, dehaze: DehazeAmount) -> vec3<f3
         // migration: remove in v2.0.0, with LEGACY_DEHAZE, leaving the
         // ordered transmission.
         if dehaze.legacy_share < 1.0 {
-            let ordered = haze_ordered_transmission(estimate, guide, veil.w / airlight.w, -amount);
+            let veil_guide = veil.w / airlight.w;
+            let ordered = haze_ordered_transmission(estimate, guide, veil_guide, -amount);
             added = mix(ordered, added, dehaze.legacy_share);
+            // At the airlight the dark channel cannot distinguish white
+            // surfaces from dense haze. Above the dimmed veil, fade the
+            // ordered share towards unit transmission. This lift increases
+            // with guide luminance, so it preserves the ordering bound.
+            let end = max(1.0 - HAZE_AIRLIGHT_NEAR, veil_guide + HAZE_AIRLIGHT_NEAR);
+            let protect = smoothstep(veil_guide, end, guide);
+            added = added + dehaze.protected_share * protect * (1.0 - ordered);
         }
         return veil.xyz + (rgb - veil.xyz) * pow(added, -amount);
     }

@@ -66,17 +66,17 @@ fn lch_recovered_rgb(r: f32, g_min: f32, g_max: f32, b: f32) -> vec3<f32> {
     let clipped_chroma = DARKTABLE_SQRT3 * (ro - go);
     let clipped_hue_axis = 2.0 * bo - go - ro;
 
-    if r != g_max && g_max != b {
-        let denominator = chroma * chroma + hue_axis * hue_axis;
-        if denominator > 1e-12 {
-            let numerator = max(
-                clipped_chroma * clipped_chroma + clipped_hue_axis * clipped_hue_axis,
-                0.0,
-            );
-            let ratio = sqrt(numerator / denominator);
-            chroma = chroma * ratio;
-            hue_axis = hue_axis * ratio;
-        }
+    // Two equal channels can still carry chroma on the other axis.
+    // Only the squared norm decides whether the ratio is defined.
+    let denominator = chroma * chroma + hue_axis * hue_axis;
+    if denominator > 1e-12 {
+        let numerator = max(
+            clipped_chroma * clipped_chroma + clipped_hue_axis * clipped_hue_axis,
+            0.0,
+        );
+        let ratio = sqrt(numerator / denominator);
+        chroma = chroma * ratio;
+        hue_axis = hue_axis * ratio;
     }
 
     return vec3<f32>(

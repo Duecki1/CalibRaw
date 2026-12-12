@@ -329,17 +329,17 @@ fn color_grade_tonal_weights(luminance: f32, options: vec4<f32>) -> vec3<f32> {
 const COLOR_GRADE_LUMINANCE_MAX_FALL: f32 = 0.75;
 
 // The width in EV of a Luminance transition from the darker wheel's amount
-// to the brighter one's (each with Global's, -1 to 1), at least `width`.
+// to the brighter one's (each including Global), at least `width`.
 // smoothstep's steepest slope is 1.5 / width, and the gain moves by up to
 // 1.45 EV per unit of amount below zero and 1.20 above (mixer_luminance_ev),
 // so a transition whose gain falls is widened until it falls no steeper than
 // COLOR_GRADE_LUMINANCE_MAX_FALL. A rising gain only steepens the ramp and
 // keeps `width`, as do falls that are gentle enough already.
 fn color_grade_luminance_width(darker: f32, brighter: f32, width: f32) -> f32 {
-    let from_amount = clamp(darker, -1.0, 1.0);
-    let to_amount = clamp(brighter, -1.0, 1.0);
-    let endpoint_ev = select(1.20, 1.45, to_amount < 0.0);
-    let fall_ev = max(from_amount - to_amount, 0.0) * endpoint_ev;
+    // Global shifts the whole transition. mixer_luminance_ev clamps only
+    // after blending, so even the unclipped part has the full wheel slope.
+    let endpoint_ev = select(1.20, 1.45, brighter < 0.0);
+    let fall_ev = max(darker - brighter, 0.0) * endpoint_ev;
     return max(width, fall_ev * 1.5 / COLOR_GRADE_LUMINANCE_MAX_FALL);
 }
 

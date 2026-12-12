@@ -198,6 +198,8 @@ impl ExposureParams {
             film,
             highlights,
             shadows,
+            legacy_highlights,
+            legacy_whites,
             legacy_shadows,
             whites,
             blacks,
@@ -205,7 +207,7 @@ impl ExposureParams {
             texture,
             clarity,
             dehaze,
-            legacy_dehaze,
+            added_haze_response,
             sharpen_amount,
             sharpen_radius,
             sharpen_detail,
@@ -233,6 +235,8 @@ impl ExposureParams {
                 self.contrast = contrast;
                 self.highlights = highlights;
                 self.shadows = shadows;
+                self.legacy_highlights = legacy_highlights;
+                self.legacy_whites = legacy_whites;
                 self.legacy_shadows = legacy_shadows;
                 self.whites = whites;
                 self.blacks = blacks;
@@ -275,7 +279,7 @@ impl ExposureParams {
                 self.texture = texture;
                 self.clarity = clarity;
                 self.dehaze = dehaze;
-                self.legacy_dehaze = legacy_dehaze;
+                self.added_haze_response = added_haze_response;
             }
             ExposureSection::Group(AdjustmentGroup::ColorMixer) => {
                 self.hsl_hue = hsl_hue;
@@ -326,6 +330,8 @@ impl LocalAdjustments {
                 self.contrast_response = defaults.contrast_response;
                 self.highlights = defaults.highlights;
                 self.shadows = defaults.shadows;
+                self.legacy_highlights = defaults.legacy_highlights;
+                self.legacy_whites = defaults.legacy_whites;
                 self.legacy_shadows = defaults.legacy_shadows;
                 self.whites = defaults.whites;
                 self.blacks = defaults.blacks;
@@ -354,7 +360,7 @@ impl LocalAdjustments {
                 self.texture = defaults.texture;
                 self.clarity = defaults.clarity;
                 self.dehaze = defaults.dehaze;
-                self.legacy_dehaze = defaults.legacy_dehaze;
+                self.added_haze_response = defaults.added_haze_response;
             }
             AdjustmentGroup::ColorMixer => {
                 self.hsl_hue = defaults.hsl_hue;

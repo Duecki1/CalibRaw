@@ -81,6 +81,8 @@ impl ExposureParams {
             film: _,
             highlights,
             shadows,
+            legacy_highlights: _,
+            legacy_whites: _,
             legacy_shadows: _,
             whites,
             blacks,
@@ -88,7 +90,7 @@ impl ExposureParams {
             texture,
             clarity,
             dehaze,
-            legacy_dehaze: _,
+            added_haze_response: _,
             sharpen_amount,
             sharpen_radius,
             sharpen_detail,
@@ -154,6 +156,8 @@ impl ExposureParams {
             // How the source is read is one choice.
             film: target.film,
             highlights: highlights.blend(target.highlights, amount),
+            legacy_highlights: target.legacy_highlights,
+            legacy_whites: target.legacy_whites,
             legacy_shadows: target.legacy_shadows,
             shadows: shadows.blend(target.shadows, amount),
             whites: whites.blend(target.whites, amount),
@@ -162,7 +166,7 @@ impl ExposureParams {
             texture: texture.blend(target.texture, amount),
             clarity: clarity.blend(target.clarity, amount),
             dehaze: dehaze.blend(target.dehaze, amount),
-            legacy_dehaze: target.legacy_dehaze,
+            added_haze_response: target.added_haze_response,
             sharpen_amount: sharpening(sharpen_amount, target.sharpen_amount),
             // A radius of 0 is the photo's own, which no other radius fades to.
             sharpen_radius: if sharpen_radius > 0.0 && target.sharpen_radius > 0.0 {
