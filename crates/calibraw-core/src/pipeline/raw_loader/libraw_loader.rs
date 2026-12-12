@@ -644,6 +644,19 @@ fn validate_opened_raw_geometry(ctx: &LibRawContext) -> Result<()> {
     Ok(())
 }
 
+/// The decoded image's zero-based opcode list, which LibRaw keeps unparsed; empty
+/// without one.
+fn opcode_list(color: &ffi::libraw_colordata_t, index: usize) -> &[u8] {
+    let list = &color.dng_levels.rawopcodes[index];
+    if list.data.is_null() || list.len == 0 {
+        return &[];
+    }
+    // SAFETY: a non-null `data` is LibRaw's copy of the list, `len` bytes it
+    // allocated while parsing the file and frees when its context is recycled
+    // or closed; `color` belongs to that context, which outlives this borrow.
+    unsafe { std::slice::from_raw_parts(list.data.cast::<u8>(), list.len as usize) }
+}
+
 /// Builds the `LoadedRaw` from a context that has been unpacked, with
 /// `dcp_profile`, read from `profile_source` and matched against
 /// `signature`, or the RAW's own colour data. `as_shot_white_xy` is the
@@ -662,6 +675,10 @@ fn loaded_raw_from_context(
     let iparams = &rawdata.iparams;
     let lens = &raw.lens;
     let other = &raw.other;
+
+    if iparams.dng_version != 0 {
+        super::dng_opcodes::require_optional(opcode_list(color, 2), 3)?;
+    }
 
     if rawdata.raw_image.is_null() {
         return Err(anyhow!(
@@ -752,6 +769,30 @@ fn loaded_raw_from_context(
             cblack: &color.cblack,
         })
     }?;
+    let [active_width, active_height] = active_area.dimensions;
+    let lens_shading = super::dng_gain_map::lens_shading(
+        opcode_list(color, 1),
+        active_area.dimensions,
+        cfa_kind,
+        |x, y| {
+            let (x, y) = oriented_target_pos(x, y, active_width, active_height, sizes.flip);
+            color_indices[y * width as usize + x]
+        },
+        |u, v| {
+            // Inverse orientation on the continuous pixel-centre extent,
+            // as oriented_source_pos maps integer positions.
+            let (u, v) = match sizes.flip {
+                3 => (1.0 - u, 1.0 - v),
+                5 => (1.0 - v, u),
+                6 => (v, 1.0 - u),
+                _ => (u, v),
+            };
+            (
+                u * (active_width - 1) as f64,
+                v * (active_height - 1) as f64,
+            )
+        },
+    )?;
     let canonical = |values: [f32; 4]| {
         if monochrome {
             [values[0]; 4]
@@ -779,8 +820,9 @@ fn loaded_raw_from_context(
             nominal_white_levels,
         ),
         &mut raw_pixels,
-    );
-    let baseline_exposure = valid_baseline_exposure(color.dng_levels.baseline_exposure);
+    )?;
+    let baseline_exposure = valid_baseline_exposure(color.dng_levels.baseline_exposure)
+        .or_else(|| (iparams.dng_version != 0).then_some(0.0));
     let (wb_coeffs, decoder_color, dcp_profile, profile_source) = if monochrome {
         // No colour: no white balance and no camera profile.
         (
@@ -876,7 +918,7 @@ fn loaded_raw_from_context(
         color_source: Some(Arc::new(color_source)),
         available_camera_profiles: Vec::new(),
         lens_geometry: None,
-        lens_shading: None,
+        lens_shading,
         lateral_chromatic_aberration: LateralChromaticAberration::NONE,
         capture_radius: crate::pipeline::FALLBACK_CAPTURE_RADIUS,
         ai_denoised: Arc::new(std::sync::RwLock::new(None)),

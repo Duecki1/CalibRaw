@@ -27,7 +27,12 @@ pub(super) struct FinalSizeOutputSharpen {
 
 /// How strongly the final output is sharpened when `source` pixels (width, height) become
 /// `output` pixels: more after a reduction, less after an enlargement.
-pub(super) fn output_sharpen_strength(source: [u32; 2], output: [u32; 2]) -> f32 {
+pub(super) fn output_sharpen_strength(source: [u32; 2], output: [u32; 2], developed: bool) -> f32 {
+    // At native size a developed photo has already been sharpened. Repeating
+    // this step changes even an unedited sRGB round trip at colour edges.
+    if developed && source == output {
+        return 0.0;
+    }
     let [source_width, source_height] = source;
     let [output_width, output_height] = output;
     let scale_x = source_width as f32 / output_width.max(1) as f32;
@@ -42,36 +47,17 @@ pub(super) fn output_sharpen_strength(source: [u32; 2], output: [u32; 2]) -> f32
 }
 
 impl FinalSizeOutputSharpen {
-    pub(super) fn new(
-        source_width: u32,
-        source_height: u32,
-        output_width: u32,
-        output_height: u32,
-    ) -> Self {
+    pub(super) fn new(width: u32, strength: f32, format: ExportRowFormat) -> Self {
         Self {
-            width: output_width,
-            strength: output_sharpen_strength(
-                [source_width, source_height],
-                [output_width, output_height],
-            ),
+            width,
+            strength,
             previous: None,
             current: None,
             pending: Vec::new(),
             encoded_rows: 0,
-            passthrough: false,
+            passthrough: strength == 0.0 || format == ExportRowFormat::RgbF32Le,
             watermark: None,
         }
-    }
-
-    /// Rows are `width` pixels wide: a window of the output whose size [`Self::new`] was given.
-    pub(super) fn with_row_width(mut self, width: u32) -> Self {
-        self.width = width;
-        self
-    }
-
-    pub(super) fn with_passthrough(mut self, passthrough: bool) -> Self {
-        self.passthrough = passthrough;
-        self
     }
 
     /// Blends `watermark` over the sharpened rows.
@@ -82,7 +68,7 @@ impl FinalSizeOutputSharpen {
 
     pub(super) fn push_row<W: Write>(
         &mut self,
-        row: Vec<f32>,
+        mut row: Vec<f32>,
         output_transform: Option<&OutputTransform>,
         row_format: ExportRowFormat,
         output: &mut W,
@@ -91,6 +77,13 @@ impl FinalSizeOutputSharpen {
             row.len() == checked_rgb_len(self.width, 1)?,
             "final-size sharpen row length does not match output width"
         );
+        // Geometry can ring below black. Keep the integer output floor
+        // even when we skip the sharpening pass. Float exports retain negatives.
+        if self.passthrough && row_format != ExportRowFormat::RgbF32Le {
+            for value in &mut row {
+                *value = value.max(0.0);
+            }
+        }
         let row = Arc::new(row);
         if self.passthrough {
             self.pending.push([Arc::clone(&row), Arc::clone(&row), row]);
@@ -271,6 +264,7 @@ impl LinearLightResizer {
         output_width: u32,
         output_height: u32,
         row_format: ExportRowFormat,
+        developed: bool,
     ) -> Result<Self> {
         validate_export_dimensions(output_width, output_height)?;
         anyhow::ensure!(
@@ -298,12 +292,14 @@ impl LinearLightResizer {
             next_output_row: 0,
             row_format,
             output_sharpen: FinalSizeOutputSharpen::new(
-                source_width,
-                source_height,
                 output_width,
-                output_height,
-            )
-            .with_passthrough(row_format == ExportRowFormat::RgbF32Le),
+                output_sharpen_strength(
+                    [source_width, source_height],
+                    [output_width, output_height],
+                    developed,
+                ),
+                row_format,
+            ),
         })
     }
 

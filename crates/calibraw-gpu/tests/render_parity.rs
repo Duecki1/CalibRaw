@@ -208,6 +208,7 @@ const PROFILE_TONE_CURVE: [[f32; 2]; 7] = [
 ];
 
 /// The synthetic photo a case develops:
+/// - `png-<stem>` and `dng-<stem>`: the corresponding image in `data/formats/image`;
 /// - `scene`: the test scene as scene-linear Rec.2020, which skips the sensor
 ///   stages;
 /// - `bayer` and `xtrans`: the scene seen through an RGGB or X-Trans mosaic,
@@ -226,6 +227,19 @@ const PROFILE_TONE_CURVE: [[f32; 2]; 7] = [
 /// - `<input>-<colour space>`: any of these exported in a colour space other
 ///   than sRGB, named by its `OutputColorSpace::id` (`scene-display-p3`).
 fn input(name: &str) -> Input {
+    // File-backed cases exercise the same decode as the editor, including
+    // colour metadata and DNG sensor corrections.
+    if let Some((format @ ("png" | "dng"), stem)) = name.split_once('-') {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/formats/image")
+            .join(format!("{stem}.{format}"));
+        return Input {
+            raw: calibraw_core::pipeline::load_raw_file(&path)
+                .unwrap_or_else(|error| panic!("{}: {error:#}", path.display())),
+            binned: false,
+            color_space: OutputColorSpace::Srgb,
+        };
+    }
     for space in OutputColorSpace::ALL {
         if let Some(input_name) = name.strip_suffix(&format!("-{}", space.id())) {
             return Input {

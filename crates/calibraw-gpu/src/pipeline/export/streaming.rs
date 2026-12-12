@@ -44,6 +44,7 @@ fn render_photo_rows<W: Write + Send>(
         request.window.width,
         request.window.height,
         row_format,
+        request.raw.uses_display_tones(request.exposure),
     )?
     .with_watermark(PreparedWatermark::for_request(&request)?);
     let whole = NativeRect {

@@ -15,9 +15,10 @@ use super::*;
 
 /// `@workgroup_size` of output_finish.wgsl's entry point.
 pub(super) const OUTPUT_FINISH_WORKGROUP_EDGE: u32 = 8;
-/// `FINISH_OVERLAY` and `FINISH_SIXTEEN_BIT` in output_finish.wgsl.
+/// Flags in output_finish.wgsl.
 pub(super) const FINISH_OVERLAY: u32 = 1;
 pub(super) const FINISH_SIXTEEN_BIT: u32 = 2;
+pub(super) const FINISH_DEVELOPED: u32 = 4;
 /// Interleaved f32 RGB.
 const RGB_BYTES: u64 = 12;
 /// A watermark pixel: premultiplied RGB and alpha.
@@ -73,6 +74,7 @@ pub(crate) struct OutputFinishSpec<'a> {
     /// `output_sharpen_strength` of the export.
     pub(crate) sharpen_strength: f32,
     pub(crate) samples: FinishedSamples,
+    pub(crate) developed: bool,
     pub(crate) watermark: Option<&'a dyn FinishOverlay>,
 }
 
@@ -353,6 +355,9 @@ impl ResampledBands for OutputFinish<'_> {
             FinishedSamples::Eight => 0,
             FinishedSamples::Sixteen => FINISH_SIXTEEN_BIT,
         };
+        if self.spec.developed {
+            flags |= FINISH_DEVELOPED;
+        }
         if self.upload_watermark(queue, finished) {
             flags |= FINISH_OVERLAY;
         }

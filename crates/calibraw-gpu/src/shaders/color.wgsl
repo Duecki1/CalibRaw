@@ -285,6 +285,24 @@ fn compress_display_gamut_srgb(rgb: vec3<f32>) -> vec3<f32> {
     return compress_display_distances_srgb(compress_display_brightness_srgb(rgb));
 }
 
+// Match map_developed_rgb in output_color.rs. Already-developed pixels
+// keep the full sRGB cube. Across the next 10% outside each boundary,
+// blend in the scene mapping in linear light to avoid a jump at the edge.
+fn compress_developed_srgb(rgb: vec3<f32>) -> vec3<f32> {
+    let peak = max(rgb.r, max(rgb.g, rgb.b));
+    let low = min(rgb.r, min(rgb.g, rgb.b));
+    if peak <= 0.0 || (low >= 0.0 && peak <= 1.0) {
+        return rgb;
+    }
+    let excess = max(peak - 1.0, -low / peak);
+    let mapped = compress_display_gamut_srgb(rgb);
+    if excess >= 0.1 {
+        return mapped;
+    }
+    let clipped = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    return mix(clipped, mapped, smoothstep(0.0, 0.1, excess));
+}
+
 fn gamut_project_nonnegative(rgb: vec3<f32>, lightness: f32) -> vec3<f32> {
     let neutral_value = max(lightness, 0.0);
     let neutral = vec3<f32>(neutral_value);

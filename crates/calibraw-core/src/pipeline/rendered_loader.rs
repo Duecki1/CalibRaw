@@ -49,7 +49,7 @@ pub(super) fn load_rendered_thumbnail(
     let pixels = crate::thumbnail_cache::downscale_to_fit(pixels, maximum_edge);
     let (width, height) = (pixels.width(), pixels.height());
     let rgb = DecodedImage { pixels, color }.into_scene_linear_rec2020(path)?;
-    Ok(scene_linear_thumbnail(width, height, &rgb))
+    Ok(scene_linear_thumbnail(width, height, &rgb, true))
 }
 
 pub(super) fn load_rendered_display_metadata(
@@ -80,16 +80,16 @@ struct DecodedImage {
     color: SourceColor,
 }
 
-enum SourceColor {
-    Icc(Vec<u8>),
-    Coded {
-        primaries: Primaries,
-        transfer: Transfer,
-    },
+struct SourceColor {
+    icc: Option<Vec<u8>>,
+    // Used directly or as the fallback for an unsupported matrix/TRC profile.
+    primaries: Primaries,
+    transfer: Transfer,
 }
 
 impl SourceColor {
-    const SRGB: Self = Self::Coded {
+    const SRGB: Self = Self {
+        icc: None,
         primaries: Primaries::Srgb,
         transfer: Transfer::Srgb,
     };
@@ -98,26 +98,23 @@ impl SourceColor {
 impl DecodedImage {
     fn into_scene_linear_rec2020(self, path: &Path) -> Result<Vec<f32>> {
         let mut rgb = self.pixels.into_rgb32f().into_raw();
-        let space = match &self.color {
-            SourceColor::Icc(profile) => EncodedColorSpace::Icc(profile),
-            SourceColor::Coded {
-                primaries,
-                transfer,
-            } => EncodedColorSpace::Coded {
-                primaries: *primaries,
-                transfer: *transfer,
-            },
+        let coded = EncodedColorSpace::Coded {
+            primaries: self.color.primaries,
+            transfer: self.color.transfer,
         };
+        let space = self
+            .color
+            .icc
+            .as_deref()
+            .map_or(coded, EncodedColorSpace::Icc);
         if let Err(error) = encoded_rgb_to_scene_linear_rec2020(&mut rgb, space) {
-            // Photos commonly carry LUT or CMYK profiles CalibRaw cannot
-            // evaluate. Showing them as sRGB beats refusing to open them.
             let message = format!(
-                "embedded ICC profile in {} is not supported; assuming sRGB: {error:#}",
+                "embedded ICC profile in {} is not supported; using fallback colour information: {error:#}",
                 path.display()
             );
             log::warn!("{message}");
             crate::diagnostics::record(message);
-            encoded_rgb_to_scene_linear_rec2020(&mut rgb, EncodedColorSpace::SRGB)?;
+            encoded_rgb_to_scene_linear_rec2020(&mut rgb, coded)?;
         }
         ensure_finite(&rgb)?;
         Ok(rgb)
@@ -137,13 +134,65 @@ fn decode_with_image(path: &Path, format: RenderedImageFormat) -> Result<Decoded
     let (width, height) = decoder.dimensions();
     validate_raw_dimensions(width, height)?;
     let icc = decoder.icc_profile().ok().flatten();
+    let color = if format == RenderedImageFormat::Png {
+        png_color(path, icc)?
+    } else {
+        SourceColor {
+            icc,
+            ..SourceColor::SRGB
+        }
+    };
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut pixels = DynamicImage::from_decoder(decoder)?;
     pixels.apply_orientation(orientation);
-    Ok(DecodedImage {
-        pixels,
-        color: icc.map_or(SourceColor::SRGB, SourceColor::Icc),
-    })
+    Ok(DecodedImage { pixels, color })
+}
+
+/// The image decoder exposes the ICC profile and orientation but not all
+/// PNG colour chunks. Read just the header again without inflating the
+/// profile or text. PNG 3 precedence is cICP, iCCP, sRGB, then gAMA/cHRM.
+fn png_color(path: &Path, icc: Option<Vec<u8>>) -> Result<SourceColor> {
+    let mut decoder = png::Decoder::new(BufReader::new(File::open(path)?));
+    decoder.set_ignore_iccp_chunk(true);
+    decoder.set_ignore_text_chunk(true);
+    let reader = decoder.read_info()?;
+    let info = reader.info();
+    if let Some(codes) = info.coding_independent_code_points {
+        if let (0, true, Some(primaries), Some(transfer)) = (
+            codes.matrix_coefficients,
+            codes.is_video_full_range_image,
+            Primaries::from_h273(codes.color_primaries.into()),
+            Transfer::from_h273(codes.transfer_function.into()),
+        ) {
+            return Ok(SourceColor {
+                icc: None,
+                primaries,
+                transfer,
+            });
+        }
+    }
+    let mut color = SourceColor {
+        icc,
+        ..SourceColor::SRGB
+    };
+    if info.srgb.is_none() {
+        if let Some(gamma) = info.gama_chunk.map(|g| g.into_scaled()).filter(|g| *g > 0) {
+            // gAMA is the encoding exponent, the inverse of our decoding curve.
+            color.transfer = if gamma == 100_000 {
+                Transfer::Linear
+            } else {
+                Transfer::Gamma(100_000.0 / gamma as f32)
+            };
+        }
+        if let Some(c) = info.chrm_chunk {
+            let xy = [c.white, c.red, c.green, c.blue]
+                .map(|(x, y)| [x, y].map(|value| f64::from(value.into_scaled()) / 100_000.0));
+            if let Some(matrix) = super::output_color::rgb_to_rec2020(xy) {
+                color.primaries = Primaries::ToRec2020(matrix);
+            }
+        }
+    }
+    Ok(color)
 }
 
 fn open_decoder(path: &Path, format: RenderedImageFormat) -> Result<impl ImageDecoder> {
@@ -206,12 +255,16 @@ fn heif_color(bytes: &[u8]) -> Result<SourceColor> {
     for item in items {
         let props = context.props(item)?;
         if let Some(profile) = context.icc(&props) {
-            return Ok(SourceColor::Icc(profile.to_vec()));
+            return Ok(SourceColor {
+                icc: Some(profile.to_vec()),
+                ..SourceColor::SRGB
+            });
         }
         if let Some(nclx) = props.nclx {
-            return Ok(SourceColor::Coded {
-                primaries: Primaries::from_h273(nclx.primaries),
-                transfer: Transfer::from_h273(nclx.transfer),
+            return Ok(SourceColor {
+                icc: None,
+                primaries: Primaries::from_h273(nclx.primaries).unwrap_or(Primaries::Srgb),
+                transfer: Transfer::from_h273(nclx.transfer).unwrap_or(Transfer::Srgb),
             });
         }
     }

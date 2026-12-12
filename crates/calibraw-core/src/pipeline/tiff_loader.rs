@@ -459,7 +459,7 @@ pub(super) fn load_raster_tiff_dimensions(path: &Path) -> Result<[u32; 2]> {
 
 pub(super) fn load_raster_tiff_thumbnail(path: &Path, maximum_edge: u32) -> Result<RawThumbnail> {
     anyhow::ensure!(maximum_edge > 0, "thumbnail edge must be non-zero");
-    let (width, height, rgb, _) = decode_scene_linear_rec2020(path)?;
+    let (width, height, rgb, scene_referred) = decode_scene_linear_rec2020(path)?;
     let image = image::DynamicImage::ImageRgb32F(
         image::Rgb32FImage::from_raw(width, height, rgb)
             .ok_or_else(|| anyhow!("TIFF RGB buffer size does not match its dimensions"))?,
@@ -470,6 +470,7 @@ pub(super) fn load_raster_tiff_thumbnail(path: &Path, maximum_edge: u32) -> Resu
         width,
         height,
         &image.into_rgb32f().into_raw(),
+        !scene_referred,
     ))
 }
 

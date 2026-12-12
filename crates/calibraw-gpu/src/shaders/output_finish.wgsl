@@ -26,7 +26,7 @@ struct OutputFinishParams {
     region: vec2<u32>,
     // FinalSizeOutputSharpen's strength.
     strength: f32,
-    // FINISH_OVERLAY | FINISH_SIXTEEN_BIT.
+    // FINISH_OVERLAY | FINISH_SIXTEEN_BIT | FINISH_DEVELOPED.
     flags: u32,
     padding: vec2<u32>,
 }
@@ -35,6 +35,8 @@ struct OutputFinishParams {
 const FINISH_OVERLAY: u32 = 1u;
 // Two 16-bit samples per word, two words a pixel; otherwise four 8-bit samples, one word.
 const FINISH_SIXTEEN_BIT: u32 = 2u;
+// The source has already been developed.
+const FINISH_DEVELOPED: u32 = 4u;
 
 @group(0) @binding(0) var<uniform> params: OutputFinishParams;
 // Interleaved RGB of the band, `size.x` pixels a row.
@@ -127,14 +129,17 @@ fn finish_rows(@builtin(global_invocation_id) id: vec3<u32>) {
     let last_column = width - 1u;
     let last_row = params.size.y - 1u;
     let center = input_rgb(x, y);
-    let gain = sharpen_gain(
-        luminance(center),
-        luminance(input_rgb(max(x, 1u) - 1u, y)),
-        luminance(input_rgb(min(x + 1u, last_column), y)),
-        luminance(input_rgb(x, max(y, 1u) - 1u)),
-        luminance(input_rgb(x, min(y + 1u, last_row))),
-    );
-    var rgb = max(center * gain, vec3<f32>(0.0));
+    var rgb = max(center, vec3<f32>(0.0));
+    if params.strength > 0.0 {
+        let gain = sharpen_gain(
+            luminance(center),
+            luminance(input_rgb(max(x, 1u) - 1u, y)),
+            luminance(input_rgb(min(x + 1u, last_column), y)),
+            luminance(input_rgb(x, max(y, 1u) - 1u)),
+            luminance(input_rgb(x, min(y + 1u, last_row))),
+        );
+        rgb = max(center * gain, vec3<f32>(0.0));
+    }
 
     let pixel = id.y * width + x;
     if ((params.flags & FINISH_OVERLAY) != 0u) {
@@ -147,7 +152,7 @@ fn finish_rows(@builtin(global_invocation_id) id: vec3<u32>) {
         atomicStore(&status, 1u);
     }
 
-    let encoded = Profile::apply_output_encoding(rgb);
+    let encoded = Profile::apply_output_encoding(rgb, (params.flags & FINISH_DEVELOPED) != 0u);
     if ((params.flags & FINISH_SIXTEEN_BIT) != 0u) {
         let samples = vec3<u32>(
             u32(round_half_away(encoded.x * 65535.0)),

@@ -53,7 +53,8 @@ fn cache_file(app: &AndroidApp, identity: &str, suffix: &str) -> Result<PathBuf,
 /// previews made before TIFF colour and tone handling settled; "raw-v3" those
 /// left unrotated because the embedded preview stated no orientation; "raw-v4"
 /// those a DNG's first, often 160-pixel, thumbnail or preview made in place of
-/// a preview covering the thumbnail edge.
+/// a preview covering the thumbnail edge. "raw-v5" refreshes rendered colour
+/// and lossy DNG samples.
 fn raw_preview_path(
     app: &AndroidApp,
     uri: &str,
@@ -63,7 +64,7 @@ fn raw_preview_path(
 ) -> Result<PathBuf, String> {
     cache_file(
         app,
-        &format!("raw-v4\n{uri}\n{bytes}\n{modified_seconds}\n{maximum_edge}"),
+        &format!("raw-v5\n{uri}\n{bytes}\n{modified_seconds}\n{maximum_edge}"),
         ".raw.jpg",
     )
 }

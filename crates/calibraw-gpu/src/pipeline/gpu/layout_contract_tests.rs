@@ -870,7 +870,8 @@ fn geometry_resample_matches_its_wgsl_declarations() {
 #[test]
 fn output_finish_matches_its_wgsl_declarations() {
     use super::output_finish::{
-        OutputFinishParams, FINISH_OVERLAY, FINISH_SIXTEEN_BIT, OUTPUT_FINISH_WORKGROUP_EDGE,
+        OutputFinishParams, FINISH_DEVELOPED, FINISH_OVERLAY, FINISH_SIXTEEN_BIT,
+        OUTPUT_FINISH_WORKGROUP_EDGE,
     };
     let rust = rust_layout!(OutputFinishParams {
         size,
@@ -891,6 +892,10 @@ fn output_finish_matches_its_wgsl_declarations() {
         assert!(
             check_struct_layout(module, "OutputFinishParams", &rust, context),
             "{context} declares OutputFinishParams"
+        );
+        assert_eq!(
+            u32_constant(module, "FINISH_DEVELOPED"),
+            Some(FINISH_DEVELOPED)
         );
         assert_eq!(u32_constant(module, "FINISH_OVERLAY"), Some(FINISH_OVERLAY));
         assert_eq!(

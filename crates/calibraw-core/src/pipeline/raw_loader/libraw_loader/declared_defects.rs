@@ -52,7 +52,7 @@ pub(super) fn repair_declared_defects(
     area: &ActiveArea,
     layout: &MosaicLayout<'_>,
     raw_pixels: &mut [u16],
-) {
+) -> Result<()> {
     let color = &raw.rawdata.color;
     let mut defects = SensorDefects::none(raw_pixels.len());
     let mut sources = Vec::new();
@@ -60,21 +60,17 @@ pub(super) fn repair_declared_defects(
         defects.add(&SensorDefects::where_sample_is(raw_pixels, 0));
         sources.push("zero samples");
     }
-    let opcodes = opcode_list_1(color);
+    let opcodes = opcode_list(color, 0);
     if !opcodes.is_empty() {
-        match dng_bad_pixels(opcodes, area, &color.curve, raw_pixels) {
-            Ok(Some(declared)) => {
-                defects.add(&declared);
-                sources.push("DNG bad pixel opcodes");
-            }
-            Ok(None) => {}
-            Err(error) => crate::diagnostics::record(format!(
-                "DNG OpcodeList1 is unreadable, so its bad pixels are not repaired: {error:#}"
-            )),
+        if let Some(declared) = dng_bad_pixels(opcodes, area, &color.curve, raw_pixels)
+            .context("apply DNG OpcodeList1")?
+        {
+            defects.add(&declared);
+            sources.push("DNG bad pixel opcodes");
         }
     }
     if defects.is_empty() {
-        return;
+        return Ok(());
     }
     let declared = defects.count();
     let repaired = repair(layout, raw_pixels, &defects);
@@ -82,19 +78,7 @@ pub(super) fn repair_declared_defects(
         "Repaired {repaired} of {declared} photosites the RAW declares defective ({})",
         sources.join(", ")
     ));
-}
-
-/// The decoded image's OpcodeList1, which LibRaw keeps unparsed; empty
-/// without one.
-fn opcode_list_1(color: &ffi::libraw_colordata_t) -> &[u8] {
-    let list = &color.dng_levels.rawopcodes[0];
-    if list.data.is_null() || list.len == 0 {
-        return &[];
-    }
-    // SAFETY: a non-null `data` is LibRaw's copy of the list, `len` bytes it
-    // allocated while parsing the file and frees when its context is recycled
-    // or closed; `color` belongs to that context, which outlives this borrow.
-    unsafe { std::slice::from_raw_parts(list.data.cast::<u8>(), list.len as usize) }
+    Ok(())
 }
 
 /// The photosites the bad pixel opcodes of `list`, an OpcodeList1, declare
@@ -112,8 +96,8 @@ fn dng_bad_pixels(
     let mut skipped = Vec::new();
     for opcode in dng_opcodes::opcodes(list)? {
         let mut params = Reader::new(opcode.params);
-        match opcode.id {
-            FIX_BAD_PIXELS_CONSTANT => {
+        match (opcode.id, opcode.version) {
+            (FIX_BAD_PIXELS_CONSTANT, ..=0x0103_0000) => {
                 let constant = params.u32()?;
                 // The decode's CFA places the colours, as rawspeed does too.
                 let _bayer_phase = params.u32()?;
@@ -123,7 +107,7 @@ fn dng_bad_pixels(
                     defects.add(&SensorDefects::where_sample_is(raw_pixels, value));
                 }
             }
-            FIX_BAD_PIXELS_LIST => {
+            (FIX_BAD_PIXELS_LIST, ..=0x0103_0000) => {
                 let _bayer_phase = params.u32()?;
                 let points = params.u32()?;
                 let rectangles = params.u32()?;
@@ -155,7 +139,10 @@ fn dng_bad_pixels(
                     }
                 }
             }
-            id => skipped.push(id),
+            (id, _) if opcode.optional => skipped.push(id),
+            (id, version) => {
+                anyhow::bail!("unsupported required opcode {id} (version {version:#010x})")
+            }
         }
     }
     if !skipped.is_empty() {

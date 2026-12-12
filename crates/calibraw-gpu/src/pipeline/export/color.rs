@@ -239,6 +239,7 @@ pub(in crate::pipeline) fn linear_rec2020_icc() -> Vec<u8> {
 pub(super) fn resolve_export_color(
     bit_depth: ExportBitDepth,
     space: OutputColorSpace,
+    developed: bool,
 ) -> Result<ResolvedExportColor> {
     if bit_depth.is_float() {
         return Ok(ResolvedExportColor {
@@ -249,7 +250,7 @@ pub(super) fn resolve_export_color(
     }
 
     Ok(ResolvedExportColor {
-        transform: Some(OutputTransform::new(space)),
+        transform: Some(OutputTransform::new(space).with_display_tones(developed)),
         embedded_icc: (space != OutputColorSpace::Srgb).then(|| output_icc(space)),
         color_space: Some(space),
     })

@@ -14,10 +14,12 @@ use std::time::UNIX_EPOCH;
 /// RAW thumbnail. Generation 2 drops thumbnails left unrotated because their embedded preview
 /// stated no orientation of its own; generation 3 those a DNG's first, often 160-pixel,
 /// thumbnail or preview made in place of a preview covering the thumbnail edge.
-const RAW_STAMP_GENERATION: u32 = 3;
+/// Generation 4 refreshes rendered colour and lossy DNG samples.
+const RAW_STAMP_GENERATION: u32 = 4;
 /// Generation for TIFFs, which render through the float raster path. Generation 3 drops
 /// thumbnails whose float downscale lifted black.
-const TIFF_STAMP_GENERATION: u32 = 3;
+/// Generation 4 preserves saturated colours in developed TIFFs.
+const TIFF_STAMP_GENERATION: u32 = 4;
 const RAW_THUMBNAIL_SUFFIX: &str = ".calibraw-raw-thumb.jpg";
 const RAW_THUMBNAIL_FINGERPRINT_SUFFIX: &str = ".calibraw-raw-thumb.fingerprint";
 pub const DESKTOP_THUMBNAIL_CACHE_DIR: &str = "library-thumbnails";

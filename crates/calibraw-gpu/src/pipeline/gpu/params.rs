@@ -213,18 +213,12 @@ impl ViewTransformMode {
         raw: &LoadedRaw,
         profile: &CameraProfile,
         exposure: &ExposureParams,
-        camera_linear_raster: bool,
     ) -> Self {
         let at_reference_curve = same_tone_curve(
             tone_sigmoid_coefficients(exposure),
             reference_sigmoid_coefficients(),
         );
-        // The positive of a negative scan is scene radiance, whatever the
-        // scan's own encoding.
-        let scene_radiance = camera_linear_raster
-            || !raw.is_pre_demosaiced_raster()
-            || raw.scene_referred_raster
-            || !exposure.film.is_positive();
+        let scene_radiance = !raw.uses_display_tones(exposure);
         let profile_tone = profile.tone_curve.is_some()
             && exposure.profile_tone_curve == ProfileToneCurve::Applied;
         match (scene_radiance, profile_tone, at_reference_curve) {

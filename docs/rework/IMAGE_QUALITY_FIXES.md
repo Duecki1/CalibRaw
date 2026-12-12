@@ -26,11 +26,11 @@ reaches the exported image. How often each issue occurs is largely unknown.
 
 | Rank | Issue | Item | Kind | Since | Observed effect or test input | Status |
 | ---: | ---: | --- | --- | --- | --- | --- |
-| 1 | 10 | Lossy DNGs get black and coloured dots in their brightest areas | defect, in rawler | ≤ 1.5.1 | when dither exceeds 65535 | open |
-| 2 | 17 | Required DNG gain ignored | defect | not dated | one stop on synthetic Bayer | reproduced |
-| 3 | 20 | Missing DNG BaselineExposure adds 1.25 EV | defect | fallback raised in `3646080b` | DNGs without the tag | reproduced |
-| 4 | 13 | Linear PNG treated as sRGB | defect | not dated | −1.22 EV at half light | reproduced |
-| 5 | 15 | Unedited sRGB round trips lose saturation | defect | not dated | saturated patches | reproduced |
+| 1 | 10 | Lossy DNGs get black and coloured dots in their brightest areas | defect, in rawler | ≤ 1.5.1 | when dither exceeds 65535 | fixed in CalibRaw |
+| 2 | 17 | Required DNG gain ignored | defect | not dated | one stop on synthetic Bayer | fixed for full-area mosaics |
+| 3 | 20 | Missing DNG BaselineExposure adds 1.25 EV | defect | fallback raised in `3646080b` | DNGs without the tag | fixed |
+| 4 | 13 | Linear PNG treated as sRGB | defect | not dated | −1.22 EV at half light | fixed |
+| 5 | 15 | Unedited sRGB round trips lose saturation | defect | not dated | saturated patches | fixed |
 | 6 | 12 | Rendered TIFF ignores orientation | defect | not dated | sideways export for tag 6 | reproduced |
 | 7 | 14 | Highlights reverses a shallow ramp | defect | not dated | synthetic ramp | reproduced |
 | 8 | 3 | Color Grading Luminance reverses tones | defect | ≤ 1.5.1 | current failure measured on ramp with Global | **partly fixed**, Global still reverses |
@@ -54,6 +54,64 @@ reaches the exported image. How often each issue occurs is largely unknown.
 | 8 | Blacks reaches the midtones | intended | ≤ 1.5.1 | revisit only with issues 5 and 6 | no change |
 | 9 | ~~Pale colours change hue in the default rendering~~ | measurement error | | no | dropped |
 | 22 | [Color Mixer Hue loses range](https://github.com/Duecki1/CalibRaw/issues/235) | regression | 1.6.0 | yellow and green at ±200 | fixed, schema 8 |
+
+## Follow-up on ranks 1–5
+
+The measurements below the follow-up describe the earlier builds. The next
+open item is rank 6, rendered TIFF orientation. For local checks, use the
+camera files and their existing sidecars in
+`/run/media/duecki/Shutter_Chan/TestFiles/`. Write exports to a scratch
+directory. The separate lossy sample is
+`/data/Downloads/Bright-4k/Bright 4k.dng`.
+
+The local folder contained 49 DNGs, all with BaselineExposure. Forty had
+four optional pitch-two GainMaps, one had four required pitch-two maps
+and eight had none. The missing-tag and pitch-one checks use synthetic
+inputs. These counts describe the local collection only.
+
+Checked with the development CLI on Linux, Vulkan, RTX 4070 Ti, NVIDIA
+620.85.02. All RGB codes below are from 16-bit sRGB exports unless noted.
+
+1. **Lossy DNG highlights (10).** CalibRaw detects tables that can overflow
+   in rawler 0.8. For those files it decodes the original JPEG codes a second
+   time and saturates wrapped samples only. The dependency is unchanged.
+   In `Bright 4k.dng`, rawler returned 1,533 channels at JPEG code 255.
+   The correction raised 754 wrapped channels in 730 pixels from 0–144 to
+   65535. Every other decoded sample stayed identical. The independent
+   imagecodecs JPEG decoder found 1,397 channels at 255. Of these, 685
+   exported below 35000 before the fix and none after. The circular mean
+   hue of pixels with OKLab chroma above 0.02 moved by less than 0.05°.
+2. **Required DNG gains (17).** Rawler and LibRaw now use the same lens
+   shading grid. Full-area single-plane maps and per-position Bayer maps
+   multiply in file order. Unsupported optional operations can be skipped.
+   Unsupported required layouts, including partial areas and RGB LinearRaw
+   gains, stop development. A 2× common map, four equivalent Bayer maps
+   and doubling the sensor code all produced 42834. The phone DNG starting
+   with `20261024_152433` now gets its gains through LibRaw and retains its
+   2186 × 2914 export size.
+3. **DNG exposure (20).** An absent tag and explicit zero both gave 30456.
+   With a +0.5 EV profile offset both gave 36594. An explicit +1.25 EV
+   still gave 45838 without the offset. The fallback for other RAW formats
+   is unchanged. Existing edits load as saved, so a manual correction for a
+   previously missing tag may need adjustment.
+4. **PNG colour (13).** Full images and thumbnails use supported full-range
+   RGB cICP, then ICC, sRGB, gAMA/cHRM and finally assumed sRGB. Linear
+   half-grey encoded as 48192 with cICP, gAMA or a matrix ICC profile.
+   Tagged sRGB and untagged controls stayed at 32768. The 8-bit thumbnails
+   gave 188 for the two linear chunks and 128 for the sRGB control.
+5. **Developed colours (15).** Preview and export preserve colours inside
+   the target gamut and gradually apply compression outside it. Native-size
+   integer exports of developed photos also skip automatic output sharpening,
+   including after edits. Resizing and scene rendering retain sharpening.
+   All 4,096 colours in the 64 × 64 sRGB cube survived five cycles exactly.
+   The larger fixture also matched exactly after a quarter turn. GPU preview
+   readback of the cube differed from the export by at most one 8-bit level.
+
+Eight render cases load synthetic images from `data/formats/image/`.
+Re-blessing changed 105 of 153 existing goldens, all developed `scene`
+cases including wide-gamut outputs. Existing camera-input goldens were
+unchanged. With their saved sidecars, `2026-10-09_21-09-24.dng`,
+`Monochrome/3247430364.dng` and `1D3A9830.cr3` exported byte-identically.
 
 ## Current audit at `9644bcbf`
 

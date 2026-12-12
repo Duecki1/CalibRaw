@@ -626,7 +626,7 @@ impl IosLibrary {
             return Err("thumbnail edge must be non-zero".to_owned());
         }
         let raw = self.photo(uri)?;
-        let stamp = format!("{}:{maximum_edge}", raw_stamp(&raw)?);
+        let stamp = format!("v2:{}:{maximum_edge}", raw_stamp(&raw)?);
         let path = self.cache_path(uri, ".raw.jpg")?;
         let fingerprint = self.cache_path(uri, ".raw.fingerprint")?;
         if read_optional_text(&fingerprint)?.as_deref() == Some(&stamp) {

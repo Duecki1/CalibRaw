@@ -673,6 +673,15 @@ impl LoadedRaw {
         self.is_pre_demosaiced_raster() && !self.is_camera_linear_raster()
     }
 
+    /// Whether this render starts from an already developed photo. A
+    /// scene-linear master or the positive of a negative scan still needs
+    /// the scene view transform and its full gamut compression.
+    pub fn uses_display_tones(&self, exposure: &ExposureParams) -> bool {
+        self.is_display_referred_raster()
+            && !self.scene_referred_raster
+            && exposure.film.is_positive()
+    }
+
     pub fn scene_linear_raster(&self) -> Option<&[f32]> {
         self.scene_linear_raster.as_deref()
     }
@@ -1165,6 +1174,8 @@ pub fn prewarm_dcp_profile_index(folder: &Path) {
 #[cfg(not(libraw_available))]
 pub fn prewarm_dcp_profile_index(_folder: &Path) {}
 
+#[cfg(libraw_available)]
+mod dng_gain_map;
 #[cfg(libraw_available)]
 mod dng_opcodes;
 #[cfg(libraw_available)]
