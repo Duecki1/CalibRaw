@@ -22,8 +22,8 @@ use super::{
     HAZE_CELL_BYTES, HAZE_GRID_LONG, IMAGE_LIGHT_BANDS, IMAGE_LIGHT_GRID_LONG, LEGACY_DEHAZE,
     LEGACY_GRADING_LUMINANCE, LEGACY_LUMINANCE_BLACKS, LEGACY_LUMINANCE_CONTRAST,
     LEGACY_LUMINANCE_TONE_CURVE, LEGACY_MIXER_HUE, LEGACY_MIXER_SATURATION, LEGACY_SHADOWS,
-    MASK_EFFECT_ID_SHIFT, MASK_SCENE_BAKE_LIGHT_BITS, MAX_RENDER_MASK_SLOTS, MEDIUM_CELLS,
-    SCENE_EMISSION_GRID_LONG, SCENE_EMISSION_SURFACE_GRID_LONG, SCENE_SHADOW_LIGHTS,
+    LIMITED_MIXER_HUE, MASK_EFFECT_ID_SHIFT, MASK_SCENE_BAKE_LIGHT_BITS, MAX_RENDER_MASK_SLOTS,
+    MEDIUM_CELLS, SCENE_EMISSION_GRID_LONG, SCENE_EMISSION_SURFACE_GRID_LONG, SCENE_SHADOW_LIGHTS,
     TONE_HISTOGRAM_BIN_COUNT, TONE_STATS_SIZE_BYTES, TREATMENT_MONOCHROME,
 };
 use super::{DETAIL_PYRAMID_LEVELS, DETAIL_PYRAMID_TEXTURE_LEVELS};
@@ -490,6 +490,30 @@ fn shared_constants_and_effect_ids_match_rust() {
     );
     assert_eq!(constant("LEGACY_SHADOWS"), LEGACY_SHADOWS);
     assert_eq!(constant("LEGACY_MIXER_HUE"), LEGACY_MIXER_HUE);
+    assert_eq!(constant("LIMITED_MIXER_HUE"), LIMITED_MIXER_HUE);
+    for (band, expected) in [
+        "RED", "ORANGE", "YELLOW", "GREEN", "AQUA", "BLUE", "PURPLE", "MAGENTA",
+    ]
+    .into_iter()
+    .zip(super::mixer_hue::ANCHORS)
+    {
+        let name = format!("MIXER_HUE_{band}");
+        let mut found = false;
+        for (context, module) in &modules {
+            for (_, c) in module.constants.iter() {
+                if c.name.as_deref().map(undecorated) == Some(name.as_str()) {
+                    let naga::Expression::Literal(naga::Literal::F32(value)) =
+                        module.global_expressions[c.init]
+                    else {
+                        panic!("{context}: expected {name} to be an f32 literal");
+                    };
+                    assert_eq!(value, expected, "{context}: {name}");
+                    found = true;
+                }
+            }
+        }
+        assert!(found, "missing {name}");
+    }
     assert_eq!(constant("LEGACY_MIXER_SATURATION"), LEGACY_MIXER_SATURATION);
     assert_eq!(
         constant("LEGACY_GRADING_LUMINANCE"),
@@ -545,7 +569,7 @@ fn shared_constants_and_effect_ids_match_rust() {
     // An adjustment slot keeps them between its view flags and its effect ID.
     const {
         assert!(LEGACY_LUMINANCE_TONE_CURVE > 4);
-        assert!(LEGACY_DEHAZE < 1 << MASK_EFFECT_ID_SHIFT);
+        assert!(LIMITED_MIXER_HUE < 1 << MASK_EFFECT_ID_SHIFT);
     }
     // The image-light grid buffer and textures are sized from these.
     assert_eq!(constant("IMAGE_LIGHT_GRID_LONG"), IMAGE_LIGHT_GRID_LONG);

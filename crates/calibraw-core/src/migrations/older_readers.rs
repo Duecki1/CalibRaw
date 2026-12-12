@@ -66,6 +66,8 @@ pub(crate) const V5_SCHEMA_VERSION: u32 = 5;
 /// Saturation, of the Color Grading wheels' Luminance and of negative
 /// Dehaze, read by v1.6.
 pub(crate) const V6_SCHEMA_VERSION: u32 = 6;
+/// Last schema with limited travel for new Color Mixer Hue edits.
+pub(crate) const V7_SCHEMA_VERSION: u32 = 7;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -129,14 +131,17 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// depth, for Relight's and Fog's scene controls, for cards switched off and
 /// for the effects no earlier reader knows: the Glow with styles, the legacy
 /// highlight Glow, Light Shafts, Lens Blur (`Defocus`) and Color Fringe. Versioned Shadows and Hue require schema 6,
-/// and negative mixer Saturation, grading Luminance or negative Dehaze with their schema 7 responses the
-/// current schema.
+/// negative mixer Saturation, grading Luminance and negative Dehaze can
+/// require schema 7. Wide Color Mixer Hue needs schema 8.
 pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
+    if super::mixer_hue::uses_versioned_control(edits) {
+        return current;
+    }
     if super::mixer_saturation::uses_versioned_control(edits)
         || super::grading_luminance::uses_versioned_control(edits)
         || super::negative_dehaze::uses_versioned_control(edits)
     {
-        return current;
+        return V7_SCHEMA_VERSION;
     }
     if super::mixer_and_shadows::uses_versioned_controls(edits) {
         return V6_SCHEMA_VERSION;

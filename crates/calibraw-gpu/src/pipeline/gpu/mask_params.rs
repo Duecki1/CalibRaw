@@ -114,7 +114,8 @@ pub(super) fn pack_adjustment_mask(mask: &LocalMask, monochrome: bool) -> MaskDa
     let curve_flags = adjustment.curve_feature_flags();
     let has_grading = adjustment.has_color_grading();
     let has_hue = adjustment.hue.abs() > 1e-6;
-    let (hsl_hue_0, hsl_hue_1) = split_eight(adjustment.hsl_hue);
+    let (hsl_hue_0, hsl_hue_1, hue_flags) =
+        mixer_hue::pack_mixer_hue(adjustment.hsl_hue, adjustment.mixer_hue_response);
     let (hsl_saturation_0, hsl_saturation_1) = split_eight(adjustment.hsl_saturation);
     let (hsl_luminance_0, hsl_luminance_1) = split_eight(adjustment.hsl_luminance);
     let mut point_colors = [PackedPointColor::zeroed(); MAX_POINT_COLORS];
@@ -135,7 +136,7 @@ pub(super) fn pack_adjustment_mask(mask: &LocalMask, monochrome: bool) -> MaskDa
                     adjustment.blacks_response,
                 )
                 | (u32::from(adjustment.legacy_shadows) * LEGACY_SHADOWS)
-                | (u32::from(adjustment.legacy_hsl_hue) * LEGACY_MIXER_HUE)
+                | hue_flags
                 | (u32::from(adjustment.legacy_hsl_saturation) * LEGACY_MIXER_SATURATION)
                 | (u32::from(adjustment.color_grading.legacy_luminance) * LEGACY_GRADING_LUMINANCE)
                 | (u32::from(adjustment.legacy_dehaze) * LEGACY_DEHAZE),

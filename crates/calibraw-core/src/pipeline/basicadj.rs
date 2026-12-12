@@ -377,6 +377,20 @@ pub enum WhiteBalance {
     LegacyOffset { temperature: f32, tint: f32 },
 }
 
+/// How the eight Color Mixer Hue sliders move colours around the OKLab wheel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MixerHueResponse {
+    /// Weighted, potentially crossing bands from v1.5.1 and earlier.
+    /// migration: remove in v2.0.0
+    Original,
+    /// Ordered anchors with 45% travel from v1.6.0.
+    /// migration: remove in v2.0.0
+    Limited,
+    /// Ordered anchors that carry neighbouring hues along on large moves.
+    #[default]
+    Wide,
+}
+
 pub const HSL_HUE_LIMIT: f32 = 200.0;
 pub const HUE_ROTATION_LIMIT_DEGREES: f32 = 180.0;
 
@@ -506,9 +520,13 @@ pub struct ExposureParams {
     pub sharpen_method: SharpenMethod,
 
     pub hsl_hue: [f32; 8],
-    /// The response of this control in edits saved through schema 5.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub legacy_hsl_hue: bool,
+    #[serde(
+        default,
+        rename = "legacy_hsl_hue",
+        with = "crate::migrations::mixer_hue",
+        skip_serializing_if = "crate::migrations::mixer_hue::is_wide"
+    )]
+    pub mixer_hue_response: MixerHueResponse,
     pub hsl_saturation: [f32; 8],
     /// The response of negative [`Self::hsl_saturation`] in edits saved
     /// through schema 6, which spares pale colours.
@@ -646,7 +664,7 @@ impl Default for ExposureParams {
             sharpen_masking: 0.0,
             sharpen_method: SharpenMethod::Deconvolution,
             hsl_hue: [0.0; 8],
-            legacy_hsl_hue: false,
+            mixer_hue_response: MixerHueResponse::Wide,
             hsl_saturation: [0.0; 8],
             legacy_hsl_saturation: false,
             hsl_luminance: [0.0; 8],

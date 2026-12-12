@@ -159,6 +159,10 @@ pub(super) const LEGACY_GRADING_LUMINANCE: u32 = 1 << 9;
 ///
 /// migration: remove in v2.0.0, with `legacy_dehaze`.
 pub(super) const LEGACY_DEHAZE: u32 = 1 << 10;
+/// Ordered mixer Hue saved in schemas 6 and 7, in the same places.
+///
+/// migration: remove in v2.0.0, with `MixerHueResponse::Limited`.
+pub(super) const LIMITED_MIXER_HUE: u32 = 1 << 11;
 
 /// The `LEGACY_LUMINANCE_*` bits of the controls set to
 /// [`ToneResponse::Luminance`](crate::pipeline::ToneResponse::Luminance).

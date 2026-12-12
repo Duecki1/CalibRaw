@@ -468,8 +468,11 @@ fn same_depth_result(a: Option<&SceneDepth>, b: Option<&SceneDepth>) -> bool {
 
 /// The legacy bits of the controls only the view node renders: Blacks, the
 /// colour mixer's Hue and Saturation and the grading wheels' Luminance.
-const VIEW_LEGACY_BITS: u32 =
-    LEGACY_LUMINANCE_BLACKS | LEGACY_MIXER_HUE | LEGACY_MIXER_SATURATION | LEGACY_GRADING_LUMINANCE;
+const VIEW_LEGACY_BITS: u32 = LEGACY_LUMINANCE_BLACKS
+    | LEGACY_MIXER_HUE
+    | LIMITED_MIXER_HUE
+    | LEGACY_MIXER_SATURATION
+    | LEGACY_GRADING_LUMINANCE;
 
 /// `scene_tone` without what only the view node reads. Blacks is the fourth
 /// lane of `basic_tone`: the scene tone pass does not read it

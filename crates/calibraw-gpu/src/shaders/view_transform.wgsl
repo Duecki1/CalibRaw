@@ -91,14 +91,16 @@ fn mixer_hue_shift_values(weights: MixerBandWeights, first_values: vec4<f32>, se
     return (dot(weights.first, first) + dot(weights.second, second)) / max(weights.total, 1e-6);
 }
 
-// Hue coordinates are turns in OKLab. Each named anchor can travel 45% of
-// the gap to its neighbour. Even opposing edits leave 10% of the interval.
+// OKLab turns. Shared with mixer_hue.rs, checked by the layout contract.
 const MIXER_ANCHORS = array<f32, 8>(
     MIXER_HUE_RED, MIXER_HUE_ORANGE, MIXER_HUE_YELLOW, MIXER_HUE_GREEN,
     MIXER_HUE_AQUA, MIXER_HUE_BLUE, MIXER_HUE_PURPLE, MIXER_HUE_MAGENTA,
 );
 
-fn mixer_anchor_offset(index: u32, values: array<vec4<f32>, 2>) -> f32 {
+fn mixer_anchor_offset(index: u32, values: array<vec4<f32>, 2>, limited: bool) -> f32 {
+    // The CPU has already resolved the wide offsets around the full circle.
+    if !limited { return values[index / 4u][index % 4u]; }
+    // migration: remove in v2.0.0, with LIMITED_MIXER_HUE.
     let amount = clamp(values[index / 4u][index % 4u] / 200.0, -1.0, 1.0);
     let anchor = MIXER_ANCHORS[index];
     let backward = fract(anchor - MIXER_ANCHORS[(index + 7u) % 8u] + 1.0);
@@ -106,17 +108,26 @@ fn mixer_anchor_offset(index: u32, values: array<vec4<f32>, 2>) -> f32 {
     return 0.45 * amount * select(backward, forward, amount >= 0.0);
 }
 
-fn ordered_mixer_hue_shift(hue: f32, values: array<vec4<f32>, 2>) -> f32 {
+fn ordered_mixer_hue_shift(hue: f32, values: array<vec4<f32>, 2>, limited: bool) -> f32 {
     var left = 7u;
     for (var i = 0u; i < 8u; i++) {
         if hue >= MIXER_ANCHORS[i] { left = i; }
     }
     let right = (left + 1u) % 8u;
-    let a = mixer_anchor_offset(left, values);
-    let b = mixer_anchor_offset(right, values);
+    let a = mixer_anchor_offset(left, values, limited);
+    let b = mixer_anchor_offset(right, values, limited);
     if a == b { return a; }
     let width = fract(MIXER_ANCHORS[right] - MIXER_ANCHORS[left] + 1.0);
     let t = clamp(fract(hue - MIXER_ANCHORS[left] + 1.0) / width, 0.0, 1.0);
+    if !limited && b > a {
+        // On expanding intervals, ramp the offset slope up and down over
+        // the outer tenths. Its integral is 0.9 times the peak. With
+        // b - a <= 0.9 * width the total hue slope stays between 1 and 2.
+        let u = min(t, 1.0 - t);
+        let ramp = min(u, 0.1);
+        let eased = (u - ramp + 5.0 * ramp * ramp) / 0.9;
+        return mix(a, b, select(eased, 1.0 - eased, t > 0.5));
+    }
     // Monotone rational quadratic between the moved anchors, with slope 1
     // on both ends so the rate of rotation joins smoothly across bands.
     let slope = (width + b - a) / width;
@@ -426,15 +437,19 @@ fn apply_color_mixer_values(
     saturation_1: vec4<f32>,
     luminance_0: vec4<f32>,
     luminance_1: vec4<f32>,
-    legacy_hue: bool,
-    legacy_saturation: bool,
+    flags: u32,
 ) -> vec3<f32> {
+    let legacy_hue = (flags & Common::LEGACY_MIXER_HUE) != 0u;
+    let limited = (flags & Common::LIMITED_MIXER_HUE) != 0u;
+    let legacy_saturation = (flags & Common::LEGACY_MIXER_SATURATION) != 0u;
     let strengths = vec3<f32>(
         max(max_abs_vec4(hue_0), max_abs_vec4(hue_1)),
         max(max_abs_vec4(saturation_0), max_abs_vec4(saturation_1)),
         max(max_abs_vec4(luminance_0), max_abs_vec4(luminance_1)),
     );
-    if max(strengths.x, max(strengths.y, strengths.z)) < 1e-6 {
+    // Older edits pack slider units. Wide edits pack much smaller turns.
+    let hue_idle = select(strengths.x == 0.0, strengths.x < 1e-6, legacy_hue || limited);
+    if hue_idle && max(strengths.y, strengths.z) < 1e-6 {
         return rgb;
     }
 
@@ -466,7 +481,7 @@ fn apply_color_mixer_values(
             // Rotate the actual input hue, including earlier mixer edits in
             // this pass. Neighbourhood selection still governs S and L.
             let hue = fract(atan2(sample.lab.z, sample.lab.y) / (2.0 * 3.14159265359) + 1.0);
-            hue_shift = ordered_mixer_hue_shift(hue, array<vec4<f32>, 2>(hue_0, hue_1));
+            hue_shift = ordered_mixer_hue_shift(hue, array<vec4<f32>, 2>(hue_0, hue_1), limited);
         }
         hue_shift *= sample.confidence;
     }
@@ -509,8 +524,7 @@ fn apply_color_mixer(pos: vec2<i32>, rgb: vec3<f32>) -> vec3<f32> {
         Common::scene_tone_uniforms.hsl_saturation_1_field,
         Common::scene_tone_uniforms.hsl_luminance_0_field,
         Common::scene_tone_uniforms.hsl_luminance_1_field,
-        (Common::scene_tone_uniforms.legacy_luminance_tone & Common::LEGACY_MIXER_HUE) != 0u,
-        (Common::scene_tone_uniforms.legacy_luminance_tone & Common::LEGACY_MIXER_SATURATION) != 0u,
+        Common::scene_tone_uniforms.legacy_luminance_tone,
     );
 }
 
@@ -855,8 +869,7 @@ fn apply_local_color_mixer(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f32> {
             Common::mask_hsl_saturation_1_field(index),
             Common::mask_hsl_luminance_0_field(index),
             Common::mask_hsl_luminance_1_field(index),
-            (Common::mask_metadata(index).w & Common::LEGACY_MIXER_HUE) != 0u,
-            (Common::mask_metadata(index).w & Common::LEGACY_MIXER_SATURATION) != 0u,
+            Common::mask_metadata(index).w,
         );
         rgb = mix(rgb, adjusted, weight);
     }

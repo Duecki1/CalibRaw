@@ -6,11 +6,20 @@
 //! the new curve. Group resets also return to the new response.
 
 use super::older_readers::V5_SCHEMA_VERSION;
+use crate::pipeline::MixerHueResponse;
 use crate::sidecar::EditState;
 use std::sync::Arc;
 
 fn active_hue(values: &[f32; 8]) -> bool {
     values.iter().any(|&value| value != 0.0)
+}
+
+fn original_hue(values: &[f32; 8]) -> MixerHueResponse {
+    if active_hue(values) {
+        MixerHueResponse::Original
+    } else {
+        MixerHueResponse::Wide
+    }
 }
 
 /// Older readers can still open files that do not use either control.
@@ -19,10 +28,13 @@ pub(crate) fn uses_versioned_controls(edits: &EditState) -> bool {
     photo.shadows != 0.0
         || active_hue(&photo.hsl_hue)
         || photo.legacy_shadows
-        || photo.legacy_hsl_hue
+        || photo.mixer_hue_response != MixerHueResponse::Wide
         || edits.masks.masks.iter().any(|mask| {
             let a = &mask.adjustments;
-            a.shadows != 0.0 || active_hue(&a.hsl_hue) || a.legacy_shadows || a.legacy_hsl_hue
+            a.shadows != 0.0
+                || active_hue(&a.hsl_hue)
+                || a.legacy_shadows
+                || a.mixer_hue_response != MixerHueResponse::Wide
         })
 }
 
@@ -32,11 +44,11 @@ pub(crate) fn migrate(edits: &mut EditState, schema: u32) -> bool {
     }
     let photo = &mut edits.exposure;
     photo.legacy_shadows = photo.shadows != 0.0;
-    photo.legacy_hsl_hue = active_hue(&photo.hsl_hue);
+    photo.mixer_hue_response = original_hue(&photo.hsl_hue);
     for mask in &mut Arc::make_mut(&mut edits.masks).masks {
         let a = &mut mask.adjustments;
         a.legacy_shadows = a.shadows != 0.0;
-        a.legacy_hsl_hue = active_hue(&a.hsl_hue);
+        a.mixer_hue_response = original_hue(&a.hsl_hue);
     }
     true
 }

@@ -212,7 +212,7 @@ impl ExposureParams {
             sharpen_masking,
             sharpen_method,
             hsl_hue,
-            legacy_hsl_hue,
+            mixer_hue_response,
             hsl_saturation,
             legacy_hsl_saturation,
             hsl_luminance,
@@ -279,7 +279,7 @@ impl ExposureParams {
             }
             ExposureSection::Group(AdjustmentGroup::ColorMixer) => {
                 self.hsl_hue = hsl_hue;
-                self.legacy_hsl_hue = legacy_hsl_hue;
+                self.mixer_hue_response = mixer_hue_response;
                 self.hsl_saturation = hsl_saturation;
                 self.legacy_hsl_saturation = legacy_hsl_saturation;
                 self.hsl_luminance = hsl_luminance;
@@ -358,7 +358,7 @@ impl LocalAdjustments {
             }
             AdjustmentGroup::ColorMixer => {
                 self.hsl_hue = defaults.hsl_hue;
-                self.legacy_hsl_hue = defaults.legacy_hsl_hue;
+                self.mixer_hue_response = defaults.mixer_hue_response;
                 self.hsl_saturation = defaults.hsl_saturation;
                 self.legacy_hsl_saturation = defaults.legacy_hsl_saturation;
                 self.hsl_luminance = defaults.hsl_luminance;

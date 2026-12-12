@@ -98,6 +98,7 @@ mod tests;
 
 mod effect_wgsl;
 mod mask_params;
+mod mixer_hue;
 mod params;
 mod remove_scene;
 mod stage_params;

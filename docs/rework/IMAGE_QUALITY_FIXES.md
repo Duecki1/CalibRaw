@@ -1,35 +1,748 @@
 # Image quality fixes after 1.6.0
 
-Rendering problems found while checking an outside review (Codex and Qwen) of
-1.6.0, verified by measurement, for the release after 1.6.0. Each item says
-what is wrong, how much, where in the code, since when, and what a fix has to
-respect. Items marked **decision** are not bugs until the intended behaviour
-is chosen.
+Review at `9644bcbf` with earlier measurements retained for comparison.
 
-Measured on v1.5.1 and on 1.6.0 at `eab76329`. The only rendering change since,
-in `708705c8`, skips lens profiles when no Lensfun database is installed, which
-does not affect these results. Checked again at `f3ffc202` ([Second
-check](#second-check)): items 1 to 3 are resolved, item 9 was a measurement
-error, and the numbers below are the second check's where they differed.
+The evidence supports individual conclusions. Overall parity with
+Lightroom, darktable or other editors remains unproven. Lightroom
+was not run. The darktable comparisons below use real exports. Older
+photo statistics, including the original 78-file survey, remain historical.
+Items 22 and 23 report follow-up measurements on the working tree.
 
 ## Priority
 
-| # | Item | Kind | Since | Visible on real photos | Status |
-| --- | --- | --- | --- | --- | --- |
+Work from rank 1 down. The issue numbers stay fixed throughout the audit.
+The ranking weighs the severity of the measured error and whether it
+reaches the exported image. How often each issue occurs is largely unknown.
+
+- **1–6** affect decoding or unedited output. Start with the lossy DNG
+  overflow seen on a real photo, then the missing gain and exposure errors.
+- **7–10** affect edits. Fix tonal reversals, then highlight colour
+  and local haze artifacts.
+- **11–15** cover preview and thumbnail errors, the X-Trans AI comparison
+  and two slider decisions. Resolve the Highlights reversal in issue 14
+  before judging the slider’s reach in issue 6.
+- **16** comes last. Revisit Camera Match once the processing changes
+  above have settled. They change the reference image used for fitting.
+
+| Rank | Issue | Item | Kind | Since | Observed effect or test input | Status |
+| ---: | ---: | --- | --- | --- | --- | --- |
+| 1 | 10 | Lossy DNGs get black and coloured dots in their brightest areas | defect, in rawler | ≤ 1.5.1 | when dither exceeds 65535 | open |
+| 2 | 17 | Required DNG gain ignored | defect | not dated | one stop on synthetic Bayer | reproduced |
+| 3 | 20 | Missing DNG BaselineExposure adds 1.25 EV | defect | fallback raised in `3646080b` | DNGs without the tag | reproduced |
+| 4 | 13 | Linear PNG treated as sRGB | defect | not dated | −1.22 EV at half light | reproduced |
+| 5 | 15 | Unedited sRGB round trips lose saturation | defect | not dated | saturated patches | reproduced |
+| 6 | 12 | Rendered TIFF ignores orientation | defect | not dated | sideways export for tag 6 | reproduced |
+| 7 | 14 | Highlights reverses a shallow ramp | defect | not dated | synthetic ramp | reproduced |
+| 8 | 3 | Color Grading Luminance reverses tones | defect | ≤ 1.5.1 | current failure measured on ramp with Global | **partly fixed**, Global still reverses |
+| 9 | 21 | LCh tints fully clipped areas when two channels tie | defect | not dated | synthetic clipped Bayer | reproduced |
+| 10 | 11 | Negative Dehaze greys large bright areas | defect | not checked | on a clipped neon sign, from −50 | reproduced |
+| 11 | 18 | Uneven fractional preview reduction | defect | not dated | fine repeating detail | proved by counterexample |
+| 12 | 19 | Integer thumbnails average encoded light | defect | not dated | fine repeating detail | proved by counterexample |
+| 13 | 16 | X-Trans AI denoise exceeds tolerance | investigate | `05343fcb` | visual impact unknown | isolated |
+| 14 | 5 | Whites reaches the midtones | decision | ≤ 1.5.1 | yes | open, recommended: narrow |
+| 15 | 6 | Highlights reaches the midtones | decision | ≤ 1.5.1 | mildly | reach decision open, see issue 14 |
+| 16 | 23 | Camera Match consistency and colour loss | investigate | current fit | 78 RAW files, mixed results with Temperature and Tint | deferred until processing is stable |
+
+### Closed or no change planned
+
+| Issue | Item | Kind | Since | Observed effect or test input | Status |
+| ---: | --- | --- | --- | --- | --- |
 | 1 | One DNG changes colour overall between 1.5.1 and 1.6.0 | intended | 1.6.0 | yes, the whole image | resolved: a white balance fix |
 | 2 | Color Mixer Saturation −100 leaves pale colours tinted | defect | ≤ 1.5.1 | yes, when a band is desaturated | fixed, schema 7 |
-| 3 | Color Grading Luminance reverses tones | defect | ≤ 1.5.1 | at strong settings, at any Blending for opposite adjacent wheels | fixed, schema 7 |
 | 4 | sRGB output moves the hue of colours outside sRGB | refine | 1.6.0 | stage and LED light (as intended), saturated surfaces (slightly) | fixed |
-| 5 | Whites reaches the midtones | decision | ≤ 1.5.1 | yes | open, recommended: narrow |
-| 6 | Highlights reaches the midtones | decision | ≤ 1.5.1 | mildly | open, recommended: keep |
 | 7 | Negative Dehaze reverses the brightest tones | defect, minor | ≤ 1.5.1 | in bright skies at −100, not at −50 | fixed, schema 7 |
-| 8 | Blacks reaches the midtones | intended | ≤ 1.5.1 | revisit only with 5 and 6 | no change |
+| 8 | Blacks reaches the midtones | intended | ≤ 1.5.1 | revisit only with issues 5 and 6 | no change |
 | 9 | ~~Pale colours change hue in the default rendering~~ | measurement error | | no | dropped |
-| 10 | Lossy DNGs get black and coloured dots in their brightest areas | defect, in rawler | ≤ 1.5.1 | on DNGs with a linearization table ending at 65535 | open |
-| 11 | Negative Dehaze greys large bright areas | defect | not checked | on a clipped neon sign, from −50 | open |
+| 22 | [Color Mixer Hue loses range](https://github.com/Duecki1/CalibRaw/issues/235) | regression | 1.6.0 | yellow and green at ±200 | fixed, schema 8 |
 
-Items 2, 3, 5, 6 and 7 change how existing edits render, so each fix keeps
-the old response for edits saved before it: a `legacy_*` flag per edit and
+## Current audit at `9644bcbf`
+
+The original review measured v1.5.1 and 1.6.0 at `eab76329`, with a
+[second check](#second-check) at `f3ffc202`. This section reports fresh
+checks. See also the [pipeline evidence](#pipeline-evidence) for the
+limits of each conclusion.
+
+### Recheck of the original list
+
+The fresh measurements below use the production GPU export on Linux,
+Vulkan, RTX 4070 Ti, NVIDIA 620.85.02. For the parity scene I compiled
+the existing `crates/calibraw-gpu/tests/render_parity.rs` unchanged with
+scratch data and output directories. Its `scene` input is 288 × 192.
+Use a case of the form
+`{"schema_version":7,"edits":{"exposure":{"whites":100}}}`,
+changing only the named values and schema. The 73 additional exports
+are measurements, separate from the 151 existing regression cases.
+Eight further binned Bayer probes are described under pipeline evidence.
+
+Read row 24 of each 16-bit PNG. Undo the sRGB transfer, form
+Y = 0.2126 R + 0.7152 G + 0.0722 B, then take log₂ Y. The input EV
+is (x + 0.5)/24 − 8 relative to 0.18. Interpolate the difference from
+default in EV at the stated stops. For reversals use the maximum of
+the running peak minus the current value, including intermediate pixels.
+
+| Item | Current observation | Conclusion |
+| --- | --- | --- |
+| 1 | Original white point and matrix give gains within 0.000054 of unity, detailed below. | Keep the AsShotWhiteXY correction. |
+| 2 | All eight `hsl_saturation` values −100, maximum OKLab chroma over all 55,296 pixels 0.01482 at schema 6 and 0.0000091 at schema 7. Global −100 gives 0.0000081. | The residual tint is gone at the precision tested. Keep the legacy branch for old edits. |
+| 3 | Shadows +100, Midtones −100, Global 0. At Blending 0/25/50/75/100 the schema 6 drops were 2.072/1.588/1.149/0.762/0.434 EV. Schema 7 had zero drops, minimum slope 0.249 over x = 0…234. | Fixed for the original pair. [Global reopens it](#reopened-at-9644bcbf-with-global-luminance). |
+| 4 | Both `compress_display_distances_srgb` and `compress_gamut_distances` now use one factor f. For maximum M each output is M − f(M − channel). The maximum stays M and all channel differences scale by f. | The independent-channel distortion is removed. This proves direction in linear RGB for this step only. It guarantees neither constant OKLab hue nor identity near the boundary. See 15. |
+| 5 | Whites +100 gives +0.253 EV at −4, +0.929 at grey, +0.917 at +1. Whites −100 gives −0.294 at grey. | Broad reach confirmed. The suggested 0.15 EV is a design target. |
+| 6 | Highlights −100 gives 0 at −1, −0.142 EV at grey, −0.821 at +1 and −1.338 at +2. At +100 the corresponding values are 0, +0.105, +0.608 and +0.474. | Mild at grey on this scene. The claim that all shadows are untouched does not generalise across histograms. See 14. |
+| 7 | Exposure −3, Dehaze −100. Schema 6 drops 0.00521 EV between x = 270 and 273, schema 7 gives no drop. At −50 both images match exactly. | The original parity ramp passes. Spatial variation remains in 11. |
+| 8 | Blacks −100 gives −1.133 EV at −1 and −0.643 at grey. +100 gives +0.050 at grey. Both ramps are ordered. | Consistent with the stated toe design. No evidence here for retuning it. |
+| 9 | Sample the twelve pale patch centres (12 + 24k, 84) in `scene/default.png`. Reconstruct `hue_color(k/12, 0.35, 0.25)` in float64. Use the decimal coefficients of `common.wgsl::REC2020_TO_SRGB` on the reference and `color.wgsl::linear_srgb_to_oklab` on both linear sRGB values. Mean absolute circular hue error is 0.0015°, maximum 0.00498° at k = 7. Omitting the Rec.2020 conversion gives 7.85° mean. | The original conversion error is independently reproduced. Keep this closed. |
+| 10 | Original file, decoder arithmetic and independent JPEG comparison agree on the failure, with narrower trigger conditions below. | Open. |
+| 11 | Flat white surrounded by yellow darkens more at its centre than at its edge. | Open under the current response. |
+
+[Adobe's Lightroom Classic guide](https://helpx.adobe.com/lightroom-classic/desktop/process-and-develop-photos/image-tone-color.html)
+describes the white and black clipping points and bright and dark regions.
+It supplies no fixed percentile boundaries or EV response for these sliders.
+The [ACES gamut compression specification](https://docs.acescentral.com/rgc/specification/)
+explains the neutral-axis distance used in 4. CalibRaw changes the curve
+and shares the scale. The 0.02 ΔE_OK threshold below is a screening
+convention from [CSS Color 4](https://www.w3.org/TR/2026/CRD-css-color-4-20260728/).
+Spatial structure, brightness, viewing conditions and patch size matter.
+
+### Independent Bayer and darktable measurements
+
+The camera-independent inputs here are uncompressed RGGB DNGs, 16-bit
+storage, black 0, white 16383, AsShotNeutral (1,1,1), illuminant D50,
+ColorMatrix1 rows (3.1339,−1.6169,−0.4906), (−0.9788,1.9161,0.0335),
+(0.0719,−0.2290,1.4052). No lens or camera-specific profile. Compare
+`calibraw-develop-export --input FILE --output OUT.png` against
+`darktable-cli FILE OUT.png --apply-custom-presets 0 --icc-type sRGB`
+using a clean darktable 5.6.2 configuration, CPU, no sidecar. CalibRaw
+wrote 16-bit PNG and darktable 8-bit. Default tones differ, so use each
+render's own plateaus. This compares complete default pipelines and
+includes their different quantisation. The first inputs omit
+BaselineExposure. Item 20 shows why the explicit-zero control matters.
+
+- **Uniform fields.** 288 × 192, every photosite 3000, then repeat
+  with RGGB levels (6000,3000,3000,1200). Every output pixel including
+  the corners matched the centre in both applications. CalibRaw gave
+  (45838,45838,45838) and (57972,44185,32126). darktable gave
+  (155,155,155) and (209,156,108). This rules out a border tint in
+  this export test, without establishing absolute colour accuracy.
+- **Slanted edge.** 576 × 384, distance d = x − 288 − 0.1(y − 192),
+  sample `round(1500 + 7000 Φ(d/0.85))` with Φ the normal CDF.
+  Centre the 0.1-pixel bins on multiples of 0.1. Use the integer index
+  `i = 10(x − 288) − (y − 192)` to avoid floating-point boundary errors.
+  For each i from −100 to 100, average linear luminance over rows 16…367
+  at that index. Scale the left and right plateaus to 0 and 1 using the
+  median luminance of the first and last 100 columns respectively.
+  Width is 0.1 px times the number of bin means strictly between 0.1
+  and 0.9. Undershoot is the distance of the lowest mean below zero as
+  a percentage of the step. The input Gaussian predicts 2.18 px
+  horizontally. Smaller widths can come from sharpening.
+- **Noise.** Same dimensions, code 3000 plus independent Gaussian
+  noise σ = 75 codes, NumPy `default_rng(42)`, rounded row-major.
+  Measure standard deviation of log₂ Y and RMS OKLab chroma over
+  the entire frame. This tests a neutral field with known noise,
+  without a real camera noise profile.
+
+| Pipeline | Edge width | Largest undershoot of step | Noise, EV | RMS chroma |
+| --- | ---: | ---: | ---: | ---: |
+| CalibRaw, Sharpen and both denoisers 0 | 2.1 px | 0.004% | 0.02434 | 0.00230 |
+| CalibRaw default | 1.8 px | 0.168% | 0.02890 | 0.00230 |
+| CalibRaw, both denoisers 80 | 1.8 px | 0.755% | 0.01426 | 0.00024 |
+| darktable default | 2.1 px | 0% | 0.02912 | 0.00262 |
+
+The default edge had no bright overshoot. Denoising at 80 reduced noise
+on the flat input and increased undershoot on the edge. The two defaults
+are close on noise **only for this exposure setup**.
+
+Repeating with explicit BaselineExposure 0 left all three CalibRaw
+edge widths unchanged. In table order, undershoot became 0.002%,
+0.057% and 0.330%, and noise became 0.03652, **0.04341** and 0.02127 EV.
+Default RMS chroma was 0.00251. darktable's default results remained
+unchanged. A comparison of output noise without controlling the local
+tone slope is particularly sensitive to item 20. The Highlights −100
+reversal in 14 persisted at 0.171 EV, and the rim grew to 0.262 EV.
+
+A lower number on one synthetic input cannot establish a better
+demosaicer. [darktable's capture sharpening guide](https://docs.darktable.org/usermanual/development/en/darktable_user_manual.pdf#page=140)
+also calls out noise amplification. Compare fine coloured fabric, foliage,
+star fields and skin at matched tone and detail before changing defaults.
+
+### Decoder checks
+
+- **1 remains resolved for this file.** Re-read the original 674 × 1201
+  `Bright 4k.dng`. The root IFD has AsShotWhiteXY (0.3457, 0.3585),
+  ColorMatrix1, no second matrix and no AsShotNeutral. Multiplying
+  (x/y, 1, (1−x−y)/y) by that matrix gives (1.000038, 0.999985, 1.000028).
+  Green-normalised inverse gains are (0.999947, 1, 0.999957). The
+  `rawler_loader.rs` AsShotWhiteXY branch still calls `xy_white_balance`.
+  This checks the neutral target independently of the appearance of the water.
+- **10 is still open.** The first SubIFD has compression 34892 and the
+  stated table tail. Cargo.lock pins rawler 0.8.0. Its
+  [integer decoder](https://docs.rs/crate/rawler/0.8.0/source/src/decoders/mod.rs)
+  calls `apply_linearization` after cropping. In
+  [bits.rs](https://docs.rs/crate/rawler/0.8.0/source/src/bits.rs) the
+  exact final code is `65389 + ((583*r + 1024) >> 12)` before narrowing.
+  Enumerating r = 0…2047 gives 1,016 overflowing states and a maximum of
+  65,680. This is a count of low-bit states, not a probability model for
+  image pixels. A flat tail or a last step of 1, 2 or 3 ending at 65,535
+  never overflows in this calculation.
+
+  The file check used a second JPEG decoder (imagecodecs) on the raw
+  tile and replayed rawler's row seed and recurrence. Of 1,397 channels
+  at code 255, 686 in 661 pixels predict overflow. At those channels
+  the median in an actual default CalibRaw export was 15,474.5/65,535,
+  versus 57,324/65,535 for the others at 255. In darktable 5.6.2 the
+  corresponding medians were 239 and 242 out of 255. The earlier 666
+  was a decoded-raster measurement. The independent decoder may round
+  differently. The five-pixel discrepancy remains unexplained.
+  [Adobe DNG specification and SDK](https://www.adobe.com/support/downloads/dng/dng_sdk.html)
+  describe the table and the camera white used for 1 and 10.
+
+### 11. Added haze still darkens a flat white centre
+
+Reproduced independently without a camera profile. In a 512 × 512 RGB16
+sRGB PNG set the background to (11000,11000,11000), the central 256 × 256
+square to (65535,65535,4000) and the central 128 × 128 square to white.
+Export through `calibraw-develop-export` to sRGB PNG, changing only
+`--adjust dehaze=…`. At y = 256 compare x = 192 and 256, zero-based.
+
+| Dehaze | First white pixel | Centre | Centre minus edge in linear light |
+| --- | ---: | ---: | ---: |
+| 0 | 65535 | 65535 | 0 EV |
+| −50 | 56151 | 54112 | −0.120 EV |
+| −100 | 47854 | 43341 | −0.318 EV |
+
+All three channels agree. Here the rim is narrow. This confirms the
+spatial defect independently of the earlier neon photo. The magnitude
+depends on the surround. In `haze.wgsl::apply_dehaze` the veil is shared
+but the multiplier on RGB minus veil depends on the local estimate.
+Ordering samples along one guide line cannot enforce equal output at two
+positions with different estimates. [He, chapter 3](https://people.csail.mit.edu/kaiming/publications/thesis.pdf#page=63)
+describes the white-surface failure of the prior. Its role on the original
+photo remains an inference. Use the flat square and the ordered ramp together when evaluating
+a fix.
+
+### 12. Rendered TIFF orientation is lost on export
+
+A 192 × 128 RGB16 TIFF with tag 274 = 6 and a 40 × 32 coloured patch
+in the stored top left exported at 192 × 128 with the patch still at top
+left. [TIFF 6.0, Orientation](https://printtechnologies.org/standards/files/tiff-v6.pdf#page=36)
+requires the first row at the right and first column at the top. The upright
+PNG should be 128 × 192 with the patch at top right. A fresh darktable
+5.6.2 export gave exactly that geometry. Repeating the CalibRaw export
+with orientations 2, 3, 4, 5, 7 and 8 gave the same pixel array as 6
+in all six cases.
+
+`tiff_loader.rs::decode_tiff` calls `reader.decode()` without applying
+orientation. `load_raster_tiff_dimensions` also needs to agree with the
+oriented raster. Read and apply all eight transforms once, including
+mirrors, before establishing crop and mask coordinates. Check thumbnails,
+cached dimensions, output metadata and existing sidecars that may already
+rotate the stored raster. This check covers rendered TIFF, separate from
+the DNG path.
+
+### 13. Linear PNG mid-grey opens over a stop too dark
+
+Three otherwise identical 192 × 128 RGB16 PNGs contained grey code 32768.
+One had no colour chunks, one only gAMA = 100000 and one only cICP =
+(1,8,0,1), meaning BT.709 primaries, linear transfer, RGB, full range.
+All three exported **32768** through the unedited CLI. Linear 32768/65535
+should encode to about **48192** in sRGB. Decoding the actual result
+gives 0.214 instead of 0.500, an error of −1.22 EV.
+[PNG 3, §§11.3.2 and 13.13](https://www.w3.org/TR/png-3/) defines the
+chunk meanings and precedence. darktable gave 188/255 for all three,
+including the untagged control. The transfer equation supplies the
+reference here.
+
+`rendered_loader.rs::decode_with_image` selects ICC or assumes sRGB.
+Use the highest supported colour information, including cICP and the
+gAMA/cHRM pair where present, for both full images and thumbnails. Retain
+the untagged fallback. Check against an explicitly sRGB-tagged control
+and the same linear ramp with a matrix ICC profile. The defect is silent
+misinterpretation of tagged data. No claim about every PNG decoder's
+conformance follows from optional chunk support.
+
+### 14. Highlights reverses a low-contrast ramp
+
+This is separate from the reach decision in item 6. Write a 1024 × 96
+RGB16 PNG with identical rows. At column x the linear grey is
+`0.18 × 2^(x/1023 − 0.5)`, encoded as sRGB and rounded to the nearest
+16-bit code. Export with only Highlights changed. At y = 48, compare
+each output to the brightest earlier output in log₂ linear luminance.
+
+| Highlights | −50 | −70 | −80 | −90 | −100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Largest drop, EV | 0 | 0 | 0.0018 | 0.0529 | 0.1307 |
+
+At −100, x = 277 and 1010 go from **28067 < 35349** to
+**26014 > 24917**. The wider parity ramp hides this. In
+`tonemap.wgsl::apply_local_basic_tone_controls` the width W of the
+smoothstep is p95 − p50 + 1.05 EV. At −100 the maximum fall in gain is
+1.35 × 1.5 / W per guide EV. For a guide tracking a one-stop ramp,
+W ≈ 1.50 and this exceeds one. The guide is spatially filtered, so this
+derivative explains the risk and the export establishes the reversal.
+Bound the fall for narrow spans. Check global and masked variants, wider
+ramps and real fog or low-contrast skies before choosing the response.
+
+The 576 × 384 Bayer DNG with sensor code
+`round(16383 × 0.18 × 2^(x/575 − 0.5))` also reversed by 0.184 EV
+at −100 (row 192, x = 150 → 564), zero at default. On the slanted edge
+above, the same control put x = 289 **0.168 EV above** the bright
+plateau at x = 500 on row 192. The default had no such bright rim.
+Check that edge separately because the guide there departs from the
+pixel luminance.
+
+### 15. Unedited sRGB photos lose saturated colours on each export
+
+`rendered_loader.rs` promises an unchanged appearance for a developed
+photo. Export a 128 × 128 sRGB-tagged RGB16 PNG filled with (0,0,65535)
+without an edit. Every pixel became **(9730,11877,63929)**, ΔE_OK 0.0458.
+darktable 5.6.2 kept (0,0,255) at 8 bits on the same input. A neutral
+control, all 1,024 grey codes 64x, x = 0…1023, survived exactly.
+
+On a 64 × 64 RGB cube (each channel 0, 4369, …, 65535, blue varying
+fastest), 110 of 4,096 colours moved by more than 0.02 in one cycle.
+The tagged and untagged inputs gave identical first exports. Reopening
+and exporting the untagged input's successive PNG outputs gave 739
+above 0.02 relative to the original by cycle five, maximum 0.0857.
+This is cumulative and visible on flat fields, independent of edge filters.
+
+The two soft knees in `color_profile.rs` and `color.wgsl` begin **inside**
+the target gamut. The distance function alone starts acting when the
+weakest linear channel falls below 10% of the strongest. The common
+scale in item 4 works as designed, but neither knee is an identity
+transform on the sRGB cube. Preserve already-developed, unmodified
+same-space colours. Check a smooth transition when edits take them out
+of gamut, preview versus export agreement and the original neon RAWs.
+Simply removing the scene rendering's protection would risk item 4.
+
+### 16. X-Trans AI denoise differs from its pinned output
+
+`calibraw-ai/tests/parity.rs::denoise_xtrans` failed in the full CPU
+inference run and alone with the same errors. The 384² centre crop of
+`Demo1/DSCF3284.raf` gave mean absolute linear RGB error 0.000363
+(limit 0.0002), maximum 0.0825 (limit 0.02). The input and golden hash
+checks passed. The other 13 ignored AI cases passed, including bit-identical
+Bayer denoise. Run with `CALIBRAW_PARITY_PHOTOS` pointing to Demo and
+`cargo test --locked -p calibraw-ai --test parity -- --ignored --nocapture`.
+
+The golden hash dates to `6f9cee65`. Two archived builds on the same
+4070 Ti and CPU runtime isolate the change. The parent `95bf3ec1`
+passed (mean 0.00000414, max 0.00659). The Markesteijn replacement
+`05343fcb` failed (0.000392, 0.0837). Only core, GPU and AI were
+built in these scratch workspaces, omitting the historical UI dependency
+and using system Lensfun 0.3.4. The change predates the current release.
+This identifies a stale comparison across algorithms, without showing
+that the new denoised photo looks worse. `models/denoise/inference.rs::infer_linear` demosaics on the
+GPU even for CPU inference, transforms into Rec.2020, runs the model
+and matches gain. The test notes adapter dependence. Inspect the same crop before
+inference and after gain matching for detail loss, false colour and noise
+before considering a new golden.
+
+### 17. DNG drops a required full-plane gain map
+
+On the flat Bayer DNG described above, put a constant 2× GainMap in
+OpcodeList2 (tag 51009). Use opcode 9, version 1.3, flags 0, plane 0,
+one plane, full image bounds, both pitches 1, 2 × 2 grid, spacing 1,
+origin 0 and one map plane. The DNG backward version is 1.3. Give a
+second copy four equivalent maps with pitch 2 on both axes, one for
+each (top,left) in {0,1}². All measured PNGs were uniform.
+
+| Sensor code | Correction | Output code per channel |
+| ---: | --- | ---: |
+| 3000 | None | 45838 |
+| 3000 | One map, pitch 1 | **45838** |
+| 3000 | Four maps, pitch 2 | 55775 |
+| 6000 | None | 55775 |
+
+The first map loses one stop **before** the tone curve. The other
+layout matches the doubled sensor control exactly. The log says the
+map does not cover one Bayer position and decoding continues without
+it. This is a limitation of the supported layout, independent of the
+decoder overflow in item 10. [DNG 1.6, chapter 6](https://paulbourke.org/dataformats/dng/dng_spec_1_6_0_0.pdf#page=89)
+defines the optional flag and [GainMap](https://paulbourke.org/dataformats/dng/dng_spec_1_6_0_0.pdf#page=99)
+permits pitch 1. `raw_loader/dng_opcodes.rs` discards version and flags.
+`rawler_loader/gain_map.rs` accepts four disjoint Bayer positions only.
+Handle common-plane gains, preserve opcode order and distinguish
+optional operations from required ones. Where a required operation
+cannot be honoured, surface that limitation before publishing the image.
+Actual prevalence in camera files remains unmeasured.
+
+### 18. Preview reductions give unequal weight to source pixels
+
+A direct counterexample for `processing/display_downscale.rs::partition`
+is repeating black, white, black at a 3→2 reduction, for example 6000
+columns → 4000. Boundaries floor to 0, 1, 3. Averaging the full pixels
+in each interval yields linear (0, ½), encoded (0,188) in 8-bit sRGB.
+The output mean is ¼ instead of ⅓. Shifting the white stripe to the first
+column gives (1,0) and mean ½. Exact box integration splits the middle
+pixel equally and returns (⅓,⅓), codes (156,156), for the first phase.
+
+This is arithmetic on the implementation, before the screen sampler.
+`app/full_resolution.rs::render_full_resolution` calls it. The same
+floor partition occurs in `processing/proxy.rs::average_rgb_region_of`
+and `thumbnail_cache.rs::area_average_f32`. Check fractional coverage
+in both axes for raster, clipping and denoised planes together. The
+per-colour mosaic binning and Lanczos export use different kernels.
+No claim of a measured screen artifact on a specific photo.
+
+### 19. Integer thumbnails average encoded light
+
+With an equal black/white checkerboard reduced 2× in each direction,
+`GpuOutputSnapshot::read_thumbnail_blocking` takes RGBA8 through
+`thumbnail_cache::downscale_to_fit` and
+[image 0.25.10's thumbnail operation](https://docs.rs/image/0.25.10/image/enum.DynamicImage.html#method.thumbnail_exact).
+The locked `thumbnail_sample_block` computes (510 + 2) / 4 = 128
+for every grey channel. That displays at 0.216 linear. Averaging linear
+light gives 0.5, or 188. This persists across a whole patch even at an
+integer ratio where item 18 does not occur. Rendered JPEG and PNG
+thumbnails also shrink before colour conversion in `rendered_loader.rs`.
+This is a numerical counterexample to the comment that the difference
+is invisible. Measure the library cost of decoding the transfer before
+averaging and compare grid thumbnails with Develop at the same size.
+
+### 20. Missing DNG BaselineExposure differs from explicit zero
+
+[DNG 1.4, BaselineExposure](https://www.kronometric.org/phot/processing/DNG/dng_spec_1.4.0.0.pdf#page=38)
+and [DNG 1.6, pp. 34–35](https://paulbourke.org/dataformats/dng/dng_spec_1_6_0_0.pdf#page=34)
+define zero as the default for tag 50730. Make three copies of the
+uniform Bayer field at sensor code 3000. Change only this IFD 0 tag.
+
+| BaselineExposure (SRATIONAL) | CalibRaw RGB16 grey | darktable 5.6.2 RGB8 grey |
+| --- | ---: | ---: |
+| Absent | **45838** | 155 |
+| 0/4 | **30456** | 155 |
+| 5/4 | 45838 | 155 |
+
+The missing tag selects exactly the +1.25 EV result. That is the
+difference **before** rendering. All pixels were uniform. darktable
+also ignored the positive control in this setup, so its output cannot
+establish the correct absolute brightness. The equivalence of missing
+and zero follows from the file format.
+
+`raw_loader/rawler_loader.rs::from_dng` passes the absence through as
+`None`. In `raw_loader/libraw_loader.rs::resolve_default_exposure_ev`
+the shared fallback adds 1.25 before applying the profile offset and
+clamping to ±5 EV. Resolve the DNG default at the format boundary.
+Keep the decision about undetermined exposure in other RAW formats
+separate. Check existing edits, profile offsets and monochrome DNGs
+before changing the response. The prevalence of missing tags in
+camera DNGs remains unknown. Commit `3646080b` raised the shared
+fallback from 0.25 to 1.25 EV. The discrepancy already existed before
+that increase.
+
+### 21. LCh reconstruction tints clipped highlights at an exact channel tie
+
+Use the 288 × 192 Bayer DNG with BaselineExposure 0 and AsShotNeutral
+(1,1,½). Set both greens and blue to 16383, vary only red, set Exposure
+−2 EV to see into the highlights, reconstruction strength and clip 1,
+sharpening and denoise off. Every pixel matched the indicated RGB16.
+
+| Red sensor code | Lch | InpaintOpposed |
+| ---: | --- | --- |
+| 16382 | (41157,41157,41157) | (48118,48118,48118) |
+| 16383 | **(35748,35856,47567)** | (48118,48118,48118) |
+| 16384 | (41157,41157,41157) | (48118,48118,48118) |
+
+All samples are above the clipping threshold. A one-code step introduces
+OKLab chroma 0.0675 and the next step removes it. White balance gives
+the tied block (1,1,2). In `highlights.wgsl::lch_recovered_rgb`, the
+test `r != g_max && g_max != b` skips chroma reduction when red equals
+green. The squared chroma denominator is **4**, well above the existing
+1e−12 guard. All three limited channels are equal so the numerator is
+zero. The intended result is their original mean lightness in all three
+channels.
+
+Swap the test to AsShotNeutral (½,1,1) and vary blue instead. The
+green/blue tie gave **(45340,35850,35943)**, chroma 0.0450, with the
+same neutral neighbours as above. The function also serves binned
+inputs. Use the actual norm to guard division. Check partial clips and
+both sides of a blown contour. This changes existing LCh edits.
+
+### 22. Color Mixer Hue loses range in 1.6.0 (fixed)
+
+[GitHub #235](https://github.com/Duecki1/CalibRaw/issues/235) reports
+that yellow and green no longer reach red and blue on new edits. In
+`view_transform.wgsl`, v1.5.1 requested 1.8 times the adjacent hue gap
+at ±200 before band weighting. The v1.6.0 ordered curve allows only
+0.45 times that gap. This is separate from Saturation in 2 and output
+gamut compression in 4.
+
+New photo and mask adjustments request 1.8 gaps again. Older active edits
+keep their original response. This also explains why the same slider can
+behave differently on different files. The report provides screenshots.
+The following measurements use a synthetic chart, without the reporter’s RAW.
+
+**Range.** Export a 1440 × 288 sRGB PNG at 16 bits per channel through
+`calibraw-develop-export` with neutral edits and one Hue slider moved.
+Top 96 rows have OKLab L = 0.68, C = 0.075 and hue x/4 degrees. Decode
+the exported sRGB to OKLab at y = 48. The yellow sample at x = 439
+starts at 109.805° and the green at x = 570 at 142.464°. All three
+columns use the same current exporter with different sidecar responses.
+
+| Slider | Original (schema 5) | Limited (schema 6) | Wide (schema 8) |
+| --- | ---: | ---: | ---: |
+| Green +200 | 225.88° | 165.99° | 236.55° |
+| Green −200 | 90.24° | 127.74° | 83.56° |
+| Yellow +200 | 164.33° | 124.53° | 168.71° |
+| Yellow −200 | 14.86° | 84.16° | 7.22° |
+
+**Order and trade-off.** In `gpu/mixer_hue.rs` each offset bounds every
+other by ±0.9 times the shortest circular distance. Taking minima, maxima
+and the final average of the bounding functions preserves this slope
+bound. An interval of width w therefore maps to between 0.1w and 1.9w.
+Moving green past aqua must carry aqua along. Opposing sliders can limit
+one another. The old weighted bands could cross.
+
+As a numerical cross-check, enumerate all 3⁸ combinations of −200, 0
+and +200 using the Rust anchor values and a float32 transcription of the
+two passes. Across all 52,488 adjacent gaps, including the wrap, the
+minimum and maximum width ratios were 0.09999907 and 1.9000009.
+No gap closed.
+
+In `view_transform.wgsl` compressed intervals retain the monotone rational
+quadratic. For expansion the offset slope ramps up and down over the
+outer tenths, so its peak is at most 0.9w/(0.9w) = 1. The hue slope stays
+between 1 and 2 there. Both meet at slope 1 at each anchor. This argument
+applies at fixed lightness and chroma before gamut mapping.
+
+On row 48, count circular differences including last to first. Original
+Green +200 reversed 111 steps, worst −0.845°. Wide reversed two, both
+under 0.001°. Across the four single sliders above, alternating ±200
+and Red +200 with Magenta −200, the largest backwards step for Wide
+was 0.0028°, also seen with Limited on the alternating case.
+
+**Noise.** In rows 96–191 put twelve 120 px patches at 53, 85, 110, 120,
+130, 142.5, 160, 180, 210, 266, 300 and 340 degrees. Add independent
+hue jitter with NumPy `default_rng(42).normal(0, 2, (96, 1440))`.
+Measure the central 100 × 88 pixels of each patch. For Green +200 the
+142.5° patch has standard deviation 2.84° / 2.07° / 2.11° in column order
+above. The 130° transition has 4.10° / 4.11° / 3.99°. Some colours still
+show more noise than in 1.6. With Yellow −200 the 142.5° patch reaches
+2.80° versus 2.19°. In the bottom sweep at C = 0.004, rows 200–287
+match neutral edits exactly across these settings.
+
+**Compatibility checks.** Compare all 151 previous RGB16 render references
+pixel by pixel with the rerender on the same Vulkan GPU. All matched.
+The new `scene/mixer-wide-hue` and `scene/mask-mixer-wide-hue` cases
+cover the global and radial-mask paths. On the final workspace run all
+153 renders matched their local PNGs exactly. The `mixer-hue-v1.6` sidecar
+fixture checks that both active edits keep the limited response on save.
+
+### 23. Camera Match consistency and colour loss (last, deferred)
+
+Leave the current fit and the user’s white balance unchanged. Recheck
+after the other processing changes. Camera Match starts from the as-shot
+reference, matches median luminance with exposure, then fits a shared tone
+curve, a linear RGB matrix and optionally a 9³ residual table. The decision
+uses the baked 33³ tables in `pipeline/camera_look/fit.rs`.
+
+**Exploratory trial.** Run `calibraw-camera-match` on Demo1, Demo2,
+Demo2.5 and Demo3.5. All 78 files fitted, including duplicate photos.
+Use the same alignment, exposure and sample positions for both runs.
+At the fitted exposure, render two probes through the editor’s real
+white-balance conversion, +10 mired offset and +10 displayed tint.
+Estimate the change in Lab a* and b* from each. On training pixels only,
+solve for the two offsets by weighted least squares against the preview.
+For rendered chroma C and distance d in a*, b*, use
+1/(1 + (C/20)² + (d/10)²). Limit the result to ±30 mired and ±20 tint.
+Render once more with both offsets before fitting the curve and matrix.
+The experimental code was removed.
+
+| Measure across 78 files | Current | Temperature and Tint trial |
+| --- | ---: | ---: |
+| Mean CIEDE2000 before curve and matrix | 2.128 | 1.965 |
+| Mean after selection | 0.986 | 0.996 |
+| Mean of per-file 90th percentiles after selection | 1.824 | 1.847 |
+| Files using the residual table | 9 | 12 |
+| Files with no accepted look | 5 | 5 |
+
+The first three rows average per-file CLI scores rounded to hundredths.
+Selection uses the accepted table or the reference on rejection. Scores
+use the held-out 16 px blocks, which also drive model selection. The
+white-balance trial improved the starting mean on 59 files. After selection
+23 improved, 34 worsened and 21 tied at printed precision. This measures
+preview agreement, without measuring full-resolution detail or clipping.
+
+**Final task.** Repeat on the finished pipeline with distinct scenes,
+mixed illumination, skin, neutrals and saturated highlights. Compare
+as-shot and a bounded white-balance candidate per photo. Reserve separate
+evaluation photos, measure highlight clipping, shadow noise, hue and
+fine detail on full exports, and verify amount, reset, custom white
+balance and saved edits. Check whether a large reduction in the 90th
+percentile justifies a residual when mean gain misses the current gate.
+Compare the actual accepted result. The current CLI `--dump` always shows
+the full model, even when the editor rejects it. Reuse the best exposure
+render if the repeated render proves identical.
+
+## Pipeline evidence
+
+### What the regression run establishes
+
+At `9644bcbf` all 79 application WGSL files under
+`crates/calibraw-gpu/src/shaders/` are accounted for below, grouped by
+the property checked. Names omit `.wgsl`. The checks use the assembled
+programs, including generated declarations. Vendor examples and compiler
+polyfills are outside this inventory.
+
+- `CALIBRAW_SPIRV_VAL=/usr/bin/spirv-val cargo test --locked -p calibraw-gpu`
+  passed all 27 library checks and render parity. This includes Preview
+  and High shader validation, Vulkan SPIR-V validation, effect dispatch,
+  GPU draws or dispatches across sensor layouts, Rust/WGSL layouts,
+  bindings and selected halo bounds. These catch implementation errors.
+  A valid program can still produce the wrong photograph.
+- Independently decode each pair of 16-bit PNGs from
+  `data/render-parity/GROUP/CASE.png` and
+  `target/tmp/render-parity/GROUP-CASE.png`. **151 of 151 matched in
+  every RGB channel of every pixel** on this GPU, stronger than the test's
+  tolerance on block means. Of 97 same-size sRGB scene outputs, all 96
+  alternatives differed from default. Two cases matched their own
+  group's default exactly, `bayer/hot-pixels` on a clean input and
+  `bayer-binned/capture-sharpening`. Matching stored output proves
+  repeatability here. It also preserves existing errors such as the
+  schema 6 reversals.
+- **Binned capture sharpening.** Repeated with explicit schema 7
+  deconvolution on the 144 × 96 binned Bayer input. Compare against
+  default. Turning Amount off changed 4,210 pixels by up to 25 codes.
+  At Amount 150, Radius Auto, 0.4, 0.5, 0.6, 0.8, 1 and 2 gave maximum
+  absolute differences of 0, 24, 0, 256, 3286, 10314 and 32725 codes.
+  The identical pair therefore does not imply a disabled pass. Auto
+  uses the synthetic source's 0.5 px fallback, giving σ = 0.25 after
+  binning. The nearest axial Gaussian weight relative to the centre is
+  exp(−8) ≈ 0.000335. Use a larger explicit radius to exercise a change
+  in iteration count, keeping the auto case as a separate control.
+
+### Sensor to display
+
+| WGSL files | Evidence and limits |
+| --- | --- |
+| `common`, `raw_sampling`, `highlights`, `cfa_linear`, `raster_finish` | With calibrated black B below white W, (sample − B)/(W − B) maps B to 0 and W to 1. The [−1,4] clamp retains some below-black values and headroom. Clipping is tested in sensor coordinates before lens shading. Mono replicates a single value across RGB. Items 1, 10 and 17 test what reaches this stage. In the guided two-known estimate, equal positive inputs v and zero chroma give (∛v)³ = v above the numerical floor. See 21 for the separate LCh failure. |
+| `pass1`, `pass2`, `pass3`, `pass4` | The two uniform Bayer fields remained uniform through the four-pass RCD pipeline including the borders. The edge and noise measurements above bound the combined default result. Separating demosaic, capture sharpening and the tone curve requires intermediate camera RGB. |
+| `xtrans/markesteijn`, `xtrans_demosaic`, `xtrans_finish` | The GPU check `xtrans_demosaic_matches_darktable_markesteijn` passed on a shifted 64² X-Trans pattern. Twelve selected interior points, two per class, agree within 0.00001 in camera RGB with the double-precision transcription of darktable 5.6.1, three passes and one smoothing pass. Ties, edges, false colour on fabrics and the AI path in 16 remain separate questions. |
+| `dual_demosaic`, `dual_demosaic_detail` | Replay the 19 `dual_order` comparisons from `dual_median9` on all 512 binary inputs. Output index 4 agreed with “at least five ones” in every case. Thresholding commutes with min and max, so this proves the median for finite inputs. It says nothing about the choice of blend threshold. |
+| `noise`, `color_denoise`, `noise_ca_finish`, `chromatic_aberration` | For s = (r+2g+b)/4, u = (r−b)/2 and v = (r−2g+b)/4, substitution recovers (s+v+u, s−v, s+v−u) = (r,g,b). Squared coefficients propagate independent variances. See the measured noise and edge tradeoff above. CA holds green fixed and its reach passes the tile contract. The fit to a particular lens remains unverified. |
+| `capture_deconvolution`, `detail_capture`, `detail_scale_space`, `detail_utils` | Zero detail gives zero signed threshold response. The support contract, edge measurements, uniform sharpen case and repeated tiles below cover different failure modes. The observed undershoot warrants checking high-contrast contours. |
+| `scene_source`, `profile` | Film density is zero at the film base and a transmittance floor of 1/16384 caps the log range at 14 stops. Profile lookup wraps hue, bounds the other axes and restores the headroom scale. The shoulder 1 − r exp(−(x−start)/r) joins at start = 1−r with slope 1. Colour accuracy still depends on the profile. |
+| `color`, `basic_adjustments`, `scene_adjustments`, `view_transform`, `tonemap`, `tone_common`, `tone_analysis`, `haze`, `haze_analysis` | A 256-bin histogram spanning −16 to +12 EV has midpoint error at most 0.0546875 EV **inside** that range. Exposure factor 2^(EV × weight) gives unity at zero weight and the specified gain at one. See 2–9, 11, 14 and 15 for tests of the composed transforms. A wide ordered ramp missed both narrow-range and spatial failures. |
+| `look_lut`, `remove_composite` | For ordered cell fractions 1 ≥ a ≥ b ≥ c ≥ 0, tetrahedral weights (1−a, a−b, b−c, c) sum to one and reconstruct the fractions along the selected axes. This preserves affine LUTs in the interpolation domain. Base + α(patch − base) gives the two endpoints at α = 0 and 1. Real LUT domains and inpainting boundaries need separate comparisons. |
+| `geometry_resample`, `output_finish` | The homography guards the vanishing line. Dividing the Mitchell sum by the nonzero sum of weights preserves constants. CPU Lanczos3 resize also normalises truncated support. See the output ramp below for quantisation. Constant preservation alone cannot exclude aliasing or ringing. |
+| `preview_histogram`, `preview_clipping` | Each accepted sample increments one bin in each of four disjoint 256-bin ranges. Luminance uses linear sRGB weights and returns to the display axis. The shadow predicate needs all channels ≤ 0 and the highlight predicate any channel ≥ 1. Pure red therefore triggers highlights alone. This is developed display clipping, separate from sensor clipping. |
+
+### Effects and scene depth
+
+| WGSL files under `mask_effects/` unless stated | Evidence and limits |
+| --- | --- |
+| Root `creative_effects`, `effect_api` | Blending by coverage gives the incoming value at zero and the effect at one for ordinary interpolation. The dispatch and slot checks cover IDs and settings. `submask-opacity`, `mask-shaping` and `masks` differ from default. This leaves real brush feathering and segmentation boundaries to inspect. |
+| `blur`, `motion_blur`, `radial_blur`, `tilt_shift`, `defocus`, `pixelate`, `edge_glow`, `color_fringe`, `film_finish` | See the uniform input and seam measurements below. Uniformity tests normalisation and border handling. It cannot establish the shape of the blur disc or quality at depth discontinuities. |
+| `glow`, `styled_glow`, `neon`, `scene_emission`, `scene_environment`, `scene_lights` | Disabling scene light gates the emitter contribution to zero. The radial term 1/(1+d²/reach²) halves at one reach. `glow-split`, `glow-star`, `glow-scene-light` and `neon-scene-light` reproduced their references. No absolute radiometry is implied. |
+| `fog`, `smoke`, `medium` | The derivative of the onset integral is 3u²−2u³ over the rise, joining the zero and constant-density segments with slopes 0 and 1. Zero optical thickness gives unit transmission. `fog-silhouette-sky` and `smoke` check repeatability at boundaries. |
+| `light_shafts`, `light_shafts_flat`, `relight` | The flat path bounds integration to 32…192 taps. Relight aggregates lights at instance zero. `light-shafts-2d-rotation` and `relight-eight-lights-shadows` reproduce the stored rotations and multiple-light result. Convergence against a denser integral remains unmeasured. |
+| `legacy/halation`, `legacy/highlight_glow`, `legacy/lens_blur`, `legacy/light_rays` | Highlight glow sums 80 opposite pairs divided by 160, preserving a constant emitter. See `halation`, `lens-blur` and `light-rays-sources` for current parity. This run did not compare every legacy effect to an original release binary. |
+
+| WGSL files under `scene/` | Evidence and limits |
+| --- | --- |
+| `camera` | For Q away from 1, log(1+(Q−1)t)/log Q inverts t = (Q^c−1)/(Q−1). Both use the identity in the near-one branch. This checks control coordinates. |
+| `bake_common`, `bake_accumulate`, `bake_depth`, `bake_mips` | Core-only sums and counts exclude halo duplicates. Separable extrema give rectangular extrema. Including the odd last child preserves constants at odd extents. Successive means over unequal groups need not be area averages. |
+| `bake_focus` | For an ideal Gaussian-blurred step the peak gradient scales as inverse width. Reblur at σ = 1 and 3 gives σ² = (9−R²)/(R²−1) for gradient ratio R. The 1.005 guard avoids the singularity at one. Texture and depth errors violate the step assumption. |
+| `bake_coverage`, `bake_layers`, `geometry` | Adding the same residual to near and far changes their composite by α residual + (1−α) residual, exactly the residual. This checks recomposition before nonlinear clipping. `relight-silhouette-sky` and `lens-blur-depth` cover specific boundaries. |
+| `shadow_raster`, `visibility`, `lights_common`, `air_light` | Reverse depth near/z inverts to z at positive depth. Normalised visibility weights return 1 for an unblocked footprint. Sky rejection and occlusion have regression examples in `relight-sky` and `relight-cast-shadow`. Light leaks and thin occluders still need ground truth. |
+
+### Additional export measurements
+
+- **Hot pixels.** Compare each hot-input output with the clean default
+  for that sensor at the same binning. Count pixels with ΔE_OK > 0.02
+  before and after enabling correction. Bayer went from 41 to 4, X-Trans
+  51 to 5, mono 41 to 12 and binned Bayer 32 to 3. Enabling correction
+  on clean Bayer gave exactly its default. This is improvement with
+  residual differences, including the challenge of pairs and borders.
+  `sensor_defects.rs` estimates from sound neighbours of the same colour.
+  A normalised weighted mean preserves a constant among those neighbours.
+- **Ramps.** In the 73 scratch cases above, the 20 individual extremes
+  (±100 each of Blacks, Clarity, Contrast, Dehaze, Highlights, Saturation,
+  Shadows, Texture, Vibrance and Whites) all preserved nondecreasing
+  luminance on row 24. Clipping can hide a reversal, hence the −3 EV
+  check for 7. A neutral ramp tests no chromatic discrimination.
+- **Flat fields.** Use a 291 × 193 sRGB PNG, RGB16 (30000,35000,25000),
+  with neutral schema 7 edits and the named global effect settings from
+  `data/render-parity/scene/`. Every pixel matched input at default and
+  for `blur`, `motion-blur`, `radial-blur`, `tilt-shift`, `pixelate`,
+  `color-fringe-lens`, `color-fringe-shift`, `sharpen` and `edge-glow`.
+  `lens-blur-even` drifted by at most 22 codes, maximum ΔE_OK 0.000175
+  rounded up. With `grain` the mean differences were (−3.48,−2.80,−1.23)
+  codes. One field cannot establish unbiased noise across seeds.
+- **Tile boundaries.** In a 2112 × 96 RGB16 PNG repeat the same row
+  R = 30000 + 11000 sin(2πx/64) + 3000 cos(2πx/8),
+  G = 35000 + 0.2(R−30000), B = 55000−R, rounded to integers. Compare
+  the 32 columns centred at each core boundary (704 and 1408) with
+  those 64 columns to the right, all rows. Default, Texture +80,
+  Clarity +80 and both denoisers at 80 matched exactly. Motion blur
+  (amount 100, angle 20°) matched **within one 16-bit code** across
+  runs. Two local reruns matched exactly in both windows. The independent
+  check reported a one-code difference in each. Local reruns also found
+  one-code differences in 13 of 1,600 columns at x = 256…1855, outside
+  both windows. This is consistent with rounding. There is no evidence
+  of a motion-blur seam in this comparison.
+
+  Dehaze +80 differed by up to 1151 codes. Its 160-cell
+  analysis grid has 13.2 px per cell here, so one period shifts the
+  sampling phase. At width 2560, 16 px per cell, the same comparison
+  at 856 and 1712 gave maxima of 1 and 0 codes. The first difference
+  warrants checking grid sensitivity. It does not isolate a tile seam.
+- **Output colour and codecs.** A tagged 1024 × 96 sRGB PNG with
+  neutral code 64x, x = 0…1023, gave ordered PNG ramps in all five
+  output spaces. sRGB and Display P3 matched input exactly. Adobe RGB,
+  ProPhoto RGB and Rec.2020 were within one code of
+  `round(65535 × linear^(256/g))`, using g = 563, 461 and 614 from
+  `output_color.rs`. Maximum channel spread was one code. This checks
+  agreement with the declared tone curves. It cannot validate primaries.
+  Independent imagecodecs decoding of default sRGB TIFF and JPEG XL
+  recovered the original RGB16. JPEG stayed neutral within 1.24 levels
+  of the fractional 8-bit input, with 20 downward steps on row 48.
+  Lossy output is unsuitable as an oracle for small tone reversals.
+
+### CPU processing and multiple images
+
+Paths below refer to `crates/calibraw-core/src/pipeline/` unless stated.
+
+| Area | Check and remaining risk |
+| --- | --- |
+| Sensor data, white balance and profiles | `raw_loader/white_balance.rs` returns the as-shot gains and transform directly at zero offsets. This preserves a measured white without a temperature round trip. Item 1 checks one such white. `raw_loader/raster_clipping.rs` excludes float rasters with a maximum above 1 plus tolerance from its pile-up heuristic, protecting HDR values like those below. A lone outlier could also suppress genuine clipping detection. Items 10, 17 and 20 limit confidence in DNG input. No camera-by-camera equivalence of LibRaw and rawler is claimed. |
+| Calibration | In `calibration.rs` both adjusted A and original W map (1,1,1) to the same white, so W⁻¹A preserves the neutral axis. Compute each primary's angle about white with atan2, take the positive cyclic gaps R→G, G→B and B→R, then add the allowed openings of 36°, 36° and 27°. The maximum gaps are approximately 148.3045°, 166.3403° and 144.3552°. Each remains below 180° and every radial multiplier is at least 0.5. Thus white stays strictly inside the triangle even with opposed sliders. This rules out a singular primary triangle in exact arithmetic. |
+| Tone curves and colour selection | In `sigmoid.rs` the scalar response for valid coefficients composes a positive power, x/(1+x) for nonnegative x, another positive power and positive scale. Each is nondecreasing. In `camera_look/mod.rs` consecutive knot maxima make each linear segment nondecreasing. A following matrix or residual can still move a colour. `point_color.rs` and `view_transform.wgsl` give unit weight inside the selected interval. For nonzero tapers at least 1e−5 wide, both use the same smoothstep. Narrower GPU spans have a floor, so equality at hard edges is unproved. |
+| Manual lens correction | In `lens_correction.rs`, the derivative of r(1+kr²) is 1+3kr² ≥ 1−3 × 0.15 × 1.4² = 0.118 over the zoom search. Hence the radial model cannot fold. Vignetting adds zero stops at the centre and up to ±2 at a full-radius corner. This tests the continuous manual model before grid sampling. |
+| Sampling, lens and proxies | `processing/tiles.rs` reflects mosaic samples with their CFA and black pattern and clamps raster borders. `processing/binning.rs` normalises triangle weights by colour, preserving a constant of each colour. For independent equal-variance sites the variance factor is Σw²/(Σw)² by linearity. See 17–19 for paths where input or weighting changes. The seam test leaves real lens distortion calibration and vignetting unmeasured. |
+| Colour management | `color_profile/icc.rs` adapts white with Bradford and extends curves outside the unit interval. The identity curve preserves negative and HDR values. `rendered_loader.rs` warns and assumes sRGB for unsupported ICC profiles. LUT-based profiles therefore need dedicated colour references. In `display_raster.rs`, PQ divides absolute luminance by 203 and HLG divides by the inverse transfer at 0.75. Both reference whites map to 1 by construction. No physical HDR display or HEIF chart was measured. |
+| Masks, remove and AI | Bilinear interpolation of bounded coverage stays bounded inside a cell because its coefficients are nonnegative and sum to one. The CPU AI run in 16 returned bit-identical reference outputs for sky, object and subject masks. Remove measured 117.60 dB PSNR against its reference, minimum 40 dB. These results test model reproducibility. They cannot establish accuracy against hand-labelled hair or subject edges. |
+| `hdr.rs` | If every covered exposure-normalised value equals v, the primary sum is Wv and fallback mean v. The quotient (Wv+εv)/(W+ε) returns v even at W = 0 for positive ε and valid fallback. No moving-scene deghosting conclusion follows. |
+| `focus_stack.rs` | For identical aligned, fully covered inputs every choice of detail gives the same residual I − expand(reduce I). The common base plus residuals reconstructs the signal in pyramid coordinates before final range handling, up to rounding. Focus breathing and moving edges require separate inputs. |
+
+Two fresh cylindrical merges through `calibraw-panorama` verified all
+three pairs in each triplet. Both TIFFs had ICC profiles.
+
+| Input under `TestFiles/panorama/` | Correspondences | Median alignment residual | TIFF |
+| --- | ---: | ---: | --- |
+| `realraw/UWU05129.ARW` through `UWU05131.ARW` | 460 | 5.47 px | 8127 × 3568 float32 |
+| `20261121_000455.jpg`, `…458.jpg`, `…500.jpg` | 394 | 2.08 px | 5759 × 2288 uint16 |
+
+Every float was finite, range −0.26175…10.64429, with 9,236,689 channel
+values above one. The RAW stitch preserves headroom. The alignment
+residuals justify checking fine seams, especially in the RAW set. They
+are correspondence errors, not measurements of ghosting in the blend.
+
+### Limits of the comparison
+
+The strongest independent results here are the known-input calculations,
+the DNG and TIFF controls and the matched darktable runs. To rank overall
+quality, compare identical RAWs at matched white balance, tone, crop,
+output size, gamut and sharpening. Include chart patches under known
+illumination, fine detail at several orientations, clipped coloured
+lights, skin, textured shadows and high ISO. Measure colour error,
+aliasing, detail and noise together, then inspect full-resolution crops
+blind. Lightroom, other GPU backends, mobile previews and the full
+historical photo set remain unmeasured in this pass. No shader receives
+a general exemption from future fixes on the basis of regression parity.
+
+## Compatibility of the original fixes
+
+Items 2, 3 and 7 changed how edits render. Each fix keeps the old
+response for edits saved before it with a `legacy_*` flag per edit and
 per mask, set by a migration in `crates/calibraw-core/src/migrations/` and
 marked `migration: remove in v2.0.0`, as `mixer_and_shadows.rs` does for
 Shadows and the mixer's Hue. Each fix adds a render-parity case and re-blesses
@@ -43,9 +756,15 @@ old response renders the same in 1.6, so it is still written with the oldest
 schema that holds it (`older_readers::schema_version`). On the GPU the flags
 are bits of `legacy_luminance_tone` and of an adjustment slot's
 `metadata[3]`, which made room for them by moving the effect ID up to bit 16
-(`MASK_EFFECT_ID_SHIFT`). Fixes for items 5, 6 and 7 shipped in the same
-release join schema 7 with a bit each (item 7: `LEGACY_DEHAZE`, bit 10); a
-later release needs schema 8.
+(`MASK_EFFECT_ID_SHIFT`). Item 7 also uses schema 7
+(`LEGACY_DEHAZE`, bit 10). Items 5 and 6 remain proposals.
+
+Item 22 reserves schema 8 for active wide Hue edits, including masks.
+The serialized `legacy_hsl_hue` field keeps its boolean type. True selects
+the original response and false selects the limited one. For omitted flags
+the migration restores active Hue edits through schema 5 as original and
+schemas 6–7 as limited. In schema 8 omission selects wide. The GPU uses
+bit 11 for the limited response. A Color Mixer group reset returns to wide.
 
 ## Release notes
 
@@ -61,8 +780,8 @@ For the release with items 2 and 3:
 
 - Color Mixer Saturation below 0 now also desaturates pale colours, so all
   bands at −100 give a grey image. Edits saved before keep their look.
-- Strong Color Grading Luminance no longer makes darker tones brighter than
-  lighter ones. Edits saved before keep their look.
+- Color Grading Luminance preserves tonal order for the tested opposing
+  wheels with Global at zero. The Global interaction in item 3 is open.
 - Sidecars and presets that use either change are saved as schema 7, which
   1.6 cannot open.
 
@@ -81,6 +800,13 @@ For the release with item 7:
   Edits saved before keep their look.
 - Sidecars and presets that add haze with the new response are saved as
   schema 7, which 1.6 cannot open.
+
+For the release with item 22
+
+- Color Mixer Hue can reach blue from green and red from yellow again.
+  Large changes also move neighbouring colours. Existing active Hue edits
+  keep their look. Reset the Color Mixer group to use the wider range.
+  Sidecars and presets using the new range require a schema 8 reader.
 
 ## How it was measured
 
@@ -200,7 +926,7 @@ Result, against the done criteria:
 Parity cases: `scene/mixer-desaturate` and `scene/mask-mixer-desaturate`.
 The old response stays covered by `scene/color`, which decodes as schema 1.
 
-## 3. Color Grading Luminance reverses tones (fixed)
+## 3. Color Grading Luminance reverses tones (partly fixed)
 
 Strong wheel Luminance made darker tones end up brighter than lighter ones.
 Minimum slope and largest reversal on the parity scene's ramp (v1.5.1 and
@@ -213,11 +939,11 @@ Minimum slope and largest reversal on the parity scene's ramp (v1.5.1 and
 | Shadows +100 with Midtones −100 | −6.06, 2.07 EV | −2.75, 1.59 EV | −1.55, 1.15 EV | −0.93, 0.76 EV | −0.55, 0.43 EV |
 | Midtones +100 with Highlights −100 | −6.06, 2.07 EV | −2.76, 1.59 EV | −1.55, 1.15 EV | −0.93, 0.76 EV | −0.55, 0.43 EV |
 
-Shadows −, Highlights + and Global never reverse. The first check had the
-worst pair the wrong way round: Midtones +100 with Shadows −100 reverses no
-more than Midtones +100 alone, because its gain rises with the input. A pair
-whose gain falls from the darker wheel to the brighter one reverses at every
-Blending.
+In isolation, Shadows −, Highlights + and Global did not reverse this
+ramp. The first check had the worst pair the wrong way round. Midtones
++100 with Shadows −100 reverses no more than Midtones +100 alone,
+because its gain rises with the input over the lower transition. Both
+opposing pairs in the last two rows reversed at every Blending tested.
 
 Cause: `color_grade_tonal_weights` fades each wheel over
 `width = mix(0.60, 2.80, blending)` EV, a smoothstep whose steepest slope is
@@ -226,26 +952,50 @@ up to 1.20 EV up or 1.45 EV down. The output reverses where the gain falls
 by more than width / 1.5 EV across a transition. Masks use the same function
 (`apply_local_color_grading`).
 
-Fix: Luminance takes its own weights (`color_grade_luminance_width`). A
-transition whose gain falls is widened until it falls no steeper than 0.75 EV
-per EV (`COLOR_GRADE_LUMINANCE_MAX_FALL`), so the ramp keeps a slope of at
-least 0.25. Rising transitions, falls that are gentle enough already and the
-colour shift keep the Blending width, so settings that never reversed render
-bit-identically; at Blending 50 that is Highlights or Midtones down to about
-−58 and Shadows or Midtones up to about +71 against a neutral neighbour. The
-price of a strong fall is reach: Highlights −100 at Blending 0 now fades in
+The original fix gave Luminance its own weights (`color_grade_luminance_width`).
+It targets a maximum fall of 0.75 EV per EV (`COLOR_GRADE_LUMINANCE_MAX_FALL`)
+and thus a minimum slope of 0.25 before rounding. Global can defeat this
+bound as shown below. Rising transitions, sufficiently gentle falls and
+the colour shift keep the Blending width. At Blending 50 with Global
+neutral that covers Highlights or Midtones down to about −58 and Shadows
+or Midtones up to about +71 against a neutral neighbour.
+A strong fall reaches further. Highlights −100 at Blending 0 now fades in
 over 2.9 EV instead of 0.6 EV. Edits and masks of schema 6 and older with any
 wheel Luminance keep the old response (`ColorGrading::legacy_luminance`,
 `migrations/grading_luminance.rs`, `LEGACY_GRADING_LUMINANCE`).
 
-Result: the smallest slope over every single wheel, adjacent pair and the
-three-wheel peaks and valleys at ±100, Blending 0, 25, 50, 75 and 100 and
-Balance −100, 0 and +100 is +0.246, with no reversal. Schema 6 edits render
-bit-identically to before.
+The original sweep reported a minimum slope of +0.246 across single
+wheels, adjacent pairs and three-wheel peaks and valleys at ±100,
+Blending 0, 25, 50, 75 and 100 and Balance −100, 0 and +100.
+That report did not document the Global
+combinations below. It also reported unchanged schema 6 renders.
 
 Parity cases: `scene/grading-luminance`, `scene/grading-luminance-legacy`
 (the same edit as schema 6, which keeps its reversal) and
 `scene/mask-grading-luminance`.
+
+### Reopened at `9644bcbf` with Global Luminance
+
+The original pair with Global at zero is fixed. With Global active,
+`color_grade_luminance_width` clamps each wheel plus Global **before**
+calculating the transition width. `apply_color_grading_wheels` instead
+blends the original wheels and adds Global **before the final clamp**
+in `mixer_luminance_ev`. Clamping and interpolation do not commute.
+
+Set Shadows +100, Midtones −100 and Global −100, Balance 0, all other
+wheels and saturations zero, schema 7. The lower transition is sized for
+0 → −1 (2.9 EV), but its actual unclamped amount runs 0 → −2. The
+fall just before clipping can approach 1.45 × 2 × 1.5 / 2.9 = 1.5
+EV per EV. On the parity ramp at y = 24, x = 142 and 162, output fell
+from 13387 to 12105, **0.272 EV**, at both Blending 0 and 50. With
+Global +100 the maximum drop was 0.218 EV.
+
+Of 36 schema 7 combinations, **13 reversed**. Cross Global ±50, ±75 and
+±100 with (Shadows, Midtones) = (+100,−100), (+100,0) and (0,−100)
+at Blending 0 and 50. Even Global −50 and Midtones −100 alone at
+Blending 50 reversed by 0.070 EV. Bound the derivative of the actual
+weighted amount on its unclipped interval, including Global. Check the
+shared masked path and preserve the original schema 6 behaviour.
 
 ## 4. sRGB output moves the hue of colours outside sRGB (fixed)
 
@@ -361,10 +1111,9 @@ whose mask rises from the 5th percentile − 0.15 EV to the median + 0.55 EV
 (`basic_positive_whites_offset_ev`, tonemap.wgsl:119-139). A pixel at the
 scene median already gets about 95 % of it.
 
-Reference: an Adobe-hosted community article on the tone controls places
-Whites at about the 90–100 % levels, Highlights at 70–90 %, Shadows at
-10–30 % and Blacks at 0–10 %. It also says they overlap and interact, and
-Lightroom's controls are image-adaptive, so these are not exact targets.
+The earlier review quoted approximate bands from a community article.
+Adobe's [tone control procedure](https://helpx.adobe.com/lightroom-classic/desktop/help/tone-control-adjustment.html)
+gives the controls different purposes without prescribing those bands.
 
 Decide what Whites should move. A retune needs a legacy flag for edits and
 masks with non-zero Whites.
@@ -376,8 +1125,8 @@ middle grey moves by about 0.15 EV or less, and most of the effect lies in
 the top two stops up to the scene's white. Keep the mask's adaptation to the
 scene's percentiles. Narrow negative Whites (−0.29 EV at grey) the same way,
 for symmetry. Edits and masks saved before keep their response through the
-legacy flag. If a Lightroom export of a grey ramp at Whites ±100 is at hand,
-take the target from it instead: the reference ranges are approximate.
+legacy flag. Compare matched Lightroom grey ramps at Whites ±100 across
+several histograms before choosing a final target.
 
 ## 6. Highlights reaches the midtones (decision)
 
@@ -386,18 +1135,12 @@ take the target from it instead: the reference ranges are approximate.
 | Highlights −100 | −0.13 | −0.80 | −1.33 | −0.84 |
 | Highlights +100 | +0.10 | +0.59 | +0.49 | 0.00 |
 
-Shadows and darker are untouched. The mask runs from the median − 0.60 EV to
-the 95th percentile + 0.45 EV of the tone guide (tonemap.wgsl:217). Less reach
-than Whites, but its −0.80 EV at +1 EV lands below the 70–90 % band of the
-reference above. Decide together with item 5.
-
-Recommendation (until decided otherwise): keep Highlights. It already acts as
-a highlights control: shadows untouched, middle grey moved by 0.13 EV, the
-strong effect above it, and −0.80 EV at +1 EV only at −100. It is among the
-most used sliders, so a retune would split nearly every edit into an old and
-a new response for little gain. Revisit only if narrowing Whites leaves a gap
-between the two, and check then, with item 8, that the four controls divide
-the range consistently.
+On this ramp the shadows are untouched. The mask runs from the median
+− 0.60 EV to the 95th percentile + 0.45 EV of the tone guide in
+`tonemap.wgsl`. It reaches less far than Whites. Keep the broad-scene
+reach pending the decision in item 5. Fix the reversal in item 14
+separately. If narrowing Whites leaves a gap, check with item 8 that
+the four controls divide the range consistently.
 
 ## 7. Negative Dehaze reverses the brightest tones (fixed)
 
@@ -563,8 +1306,8 @@ about half of those samples to 0–144 (0 to 0.002 of white).
 
 Since rawler was adopted (`dfc7e47e`, 2026-09-19), so in 1.5.1 too. Of the
 DNGs on the measuring machine only this one carries a linearization table;
-any DNG whose table ends at 65535 is affected, such as the lossy DNGs
-Lightroom writes.
+the risk depends on the neighbouring table values, the codes present and
+the dither sequence. A final entry of 65535 alone is insufficient.
 
 Fix direction: saturate in `LookupTable::dither` (`pixel.min(65535)`), and
 better, skip the dither at the table's ends. That is a change to rawler: report

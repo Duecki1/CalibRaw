@@ -49,9 +49,13 @@ pub struct LocalAdjustments {
     pub tone_curve_green: crate::pipeline::PointCurve,
     pub tone_curve_blue: crate::pipeline::PointCurve,
     pub hsl_hue: [f32; 8],
-    /// The response of this control in edits saved through schema 5.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub legacy_hsl_hue: bool,
+    #[serde(
+        default,
+        rename = "legacy_hsl_hue",
+        with = "crate::migrations::mixer_hue",
+        skip_serializing_if = "crate::migrations::mixer_hue::is_wide"
+    )]
+    pub mixer_hue_response: crate::pipeline::MixerHueResponse,
     pub hsl_saturation: [f32; 8],
     /// The response of negative [`Self::hsl_saturation`] in edits saved
     /// through schema 6, which spares pale colours.
@@ -102,7 +106,7 @@ impl Default for LocalAdjustments {
             tone_curve_green: crate::pipeline::PointCurve::linear(),
             tone_curve_blue: crate::pipeline::PointCurve::linear(),
             hsl_hue: [0.0; 8],
-            legacy_hsl_hue: false,
+            mixer_hue_response: crate::pipeline::MixerHueResponse::Wide,
             hsl_saturation: [0.0; 8],
             legacy_hsl_saturation: false,
             hsl_luminance: [0.0; 8],

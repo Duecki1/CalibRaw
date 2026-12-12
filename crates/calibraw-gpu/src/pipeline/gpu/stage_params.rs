@@ -330,7 +330,8 @@ pub(super) fn pack_scene_tone_params(ctx: &GpuParamContext<'_>) -> SceneToneUnif
     let (sigmoid_curve, sigmoid_power) = pack_sigmoid(tone_sigmoid_coefficients(exposure));
     let (reference_sigmoid_curve, reference_sigmoid_power) =
         pack_sigmoid(reference_sigmoid_coefficients());
-    let (hsl_hue_0, hsl_hue_1) = split_eight(exposure.hsl_hue);
+    let (hsl_hue_0, hsl_hue_1, hue_flags) =
+        mixer_hue::pack_mixer_hue(exposure.hsl_hue, exposure.mixer_hue_response);
     let (hsl_saturation_0, hsl_saturation_1) = split_eight(exposure.hsl_saturation);
     let (hsl_luminance_0, hsl_luminance_1) = split_eight(exposure.hsl_luminance);
     // Whether any active adjustment mask, as its photo's treatment packs it,
@@ -371,7 +372,7 @@ pub(super) fn pack_scene_tone_params(ctx: &GpuParamContext<'_>) -> SceneToneUnif
             ToneResponse::Rgb,
             exposure.blacks_response,
         ) | (u32::from(exposure.legacy_shadows) * LEGACY_SHADOWS)
-            | (u32::from(exposure.legacy_hsl_hue) * LEGACY_MIXER_HUE)
+            | hue_flags
             | (u32::from(exposure.legacy_hsl_saturation) * LEGACY_MIXER_SATURATION)
             | (u32::from(exposure.color_grading.legacy_luminance) * LEGACY_GRADING_LUMINANCE)
             | (u32::from(exposure.legacy_dehaze) * LEGACY_DEHAZE),

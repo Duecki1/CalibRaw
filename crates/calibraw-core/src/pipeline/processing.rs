@@ -131,7 +131,7 @@ impl RawStageControls {
             sharpen_masking: _,
             sharpen_method: _,
             hsl_hue: _,
-            legacy_hsl_hue: _,
+            mixer_hue_response: _,
             hsl_saturation: _,
             legacy_hsl_saturation: _,
             hsl_luminance: _,

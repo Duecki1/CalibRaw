@@ -32,6 +32,8 @@
 //! - The legacy Shadows and mixer Hue responses (global and masked) in
 //!   tonemap.wgsl and view_transform.wgsl, selected by the flags set in
 //!   mixer_and_shadows for schemas through 5.
+//! - The limited ordered mixer Hue response in GPU parameter packing for
+//!   active bands saved in schemas 6 and 7 (`mixer_hue`).
 //! - The legacy response of negative mixer Saturation (global and masked) in
 //!   view_transform.wgsl, selected by the flags set in mixer_saturation for
 //!   schemas through 6.
@@ -78,6 +80,7 @@ mod effect_sliders;
 pub(crate) mod grading_luminance;
 mod highlight_glow;
 pub(crate) mod mixer_and_shadows;
+pub(crate) mod mixer_hue;
 pub(crate) mod mixer_saturation;
 pub(crate) mod negative_dehaze;
 pub(crate) mod older_readers;
@@ -161,6 +164,7 @@ pub(crate) fn migrate_edits(
 ) -> bool {
     // First, while every mask is where the document saved it.
     let mixer_and_shadows = mixer_and_shadows::migrate(edits, schema_version);
+    let mixer_hue = mixer_hue::migrate(edits, schema_version);
     let mixer_saturation = mixer_saturation::migrate(edits, schema_version);
     let grading_luminance = grading_luminance::migrate(edits, schema_version);
     let negative_dehaze = negative_dehaze::migrate(edits, schema_version);
@@ -172,6 +176,7 @@ pub(crate) fn migrate_edits(
     let scene_controls = legacy.scene_controls.migrate(edits);
     let names = component_names::migrate(edits);
     mixer_and_shadows
+        || mixer_hue
         || mixer_saturation
         || grading_luminance
         || negative_dehaze

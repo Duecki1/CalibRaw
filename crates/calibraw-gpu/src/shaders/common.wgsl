@@ -81,6 +81,8 @@ const LEGACY_GRADING_LUMINANCE: u32 = 512u;
 // Negative Dehaze saved through schema 6, which can reverse the brightest
 // tones (`dehaze_amount_at` in scene_adjustments.wgsl), in the same places.
 const LEGACY_DEHAZE: u32 = 1024u;
+// Ordered mixer Hue with 45% travel saved in schemas 6 and 7.
+const LIMITED_MIXER_HUE: u32 = 2048u;
 
 // `SceneToneUniforms::treatment.x` of a black-and-white photo (Rust
 // `Treatment::Monochrome`, `apply_monochrome_mix` in view_transform.wgsl); a
