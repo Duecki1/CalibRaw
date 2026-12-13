@@ -5,15 +5,16 @@
 //! Earlier readers can still render edits that only use the original gain.
 
 use super::older_readers::V8_SCHEMA_VERSION;
+use crate::pipeline::HighlightsResponse;
 use crate::sidecar::EditState;
 use std::sync::Arc;
 
 pub(crate) fn uses_versioned_control(edits: &EditState) -> bool {
     let photo = &edits.exposure;
-    (photo.highlights < 0.0 && !photo.legacy_highlights)
+    (photo.highlights < 0.0 && photo.highlights_response != HighlightsResponse::Original)
         || edits.masks.masks.iter().any(|mask| {
             let a = &mask.adjustments;
-            a.highlights < 0.0 && !a.legacy_highlights
+            a.highlights < 0.0 && a.highlights_response != HighlightsResponse::Original
         })
 }
 
@@ -22,7 +23,7 @@ pub(crate) fn migrate(edits: &mut EditState, schema: u32) -> bool {
         return false;
     }
     if edits.exposure.highlights < 0.0 {
-        edits.exposure.legacy_highlights = true;
+        edits.exposure.highlights_response = HighlightsResponse::Original;
     }
     if edits
         .masks
@@ -32,7 +33,7 @@ pub(crate) fn migrate(edits: &mut EditState, schema: u32) -> bool {
     {
         for mask in &mut Arc::make_mut(&mut edits.masks).masks {
             if mask.adjustments.highlights < 0.0 {
-                mask.adjustments.legacy_highlights = true;
+                mask.adjustments.highlights_response = HighlightsResponse::Original;
             }
         }
     }

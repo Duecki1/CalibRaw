@@ -212,8 +212,19 @@ fn apply_local_basic_tone_controls(
         // exhausting slider travel on a low-contrast scene.
         shadow_ev = shadows * min(2.2, 0.54 * (upper - lower)) * weight;
     }
-    let lower_ev = percentiles.p50_field - 0.60;
-    let upper_ev = percentiles.p95_field + 0.45;
+    var lower_ev = percentiles.p50_field - 0.60;
+    var upper_ev = percentiles.p95_field + 0.45;
+    var highlight_guide = guide_ev;
+    let pixel_ev = log2(Common::safe_luma(rgb) / ToneCommon::SCENE_MIDDLE_GREY);
+    if (legacy_flags & (Common::LEGACY_HIGHLIGHTS | Common::BROAD_HIGHLIGHTS)) == 0u {
+        // EV relative to 18% grey. Keep the end at least one stop above
+        // grey on low-key photos. At grey the smoothstep is at most 20%
+        // through its domain, limiting even -100 to 1.35 * 0.104 EV.
+        upper_ev = max(upper_ev, 1.0);
+        lower_ev = max(lower_ev, -0.25 * upper_ev);
+        // A bright neighbour must not lift a darker pixel into Highlights.
+        highlight_guide = min(guide_ev, pixel_ev);
+    }
     // Negative Highlights must follow the pixel's own EV. A filtered guide
     // can lag a bright edge and put a rim above the brighter plateau.
     // Smoothstep's maximum slope is 1.5 / width. As for Shadows, cap the
@@ -221,13 +232,12 @@ fn apply_local_basic_tone_controls(
     var highlight_ev = 0.0;
     var highlight_fall = 0.0;
     if highlights < 0.0 && (legacy_flags & Common::LEGACY_HIGHLIGHTS) == 0u {
-        let pixel_ev = log2(Common::safe_luma(rgb) / ToneCommon::SCENE_MIDDLE_GREY);
         let range_ev = min(1.35, 0.54 * (upper_ev - lower_ev));
         highlight_fall = -highlights * range_ev * 1.5 / (upper_ev - lower_ev);
         highlight_ev = highlights * range_ev * ToneCommon::tone_smoothstep(lower_ev, upper_ev, pixel_ev);
     } else {
         // migration: remove in v2.0.0, leaving only positive Highlights here.
-        let mask = ToneCommon::tone_smoothstep(lower_ev, upper_ev, guide_ev);
+        let mask = ToneCommon::tone_smoothstep(lower_ev, upper_ev, highlight_guide);
         highlight_ev = signed_tone_range(highlights, 1.35, 1.00) * mask;
     }
     var white_ev = 0.0;
@@ -243,7 +253,6 @@ fn apply_local_basic_tone_controls(
         // cannot push the transition above diffuse white. On dark scenes
         // the floor limits middle grey to 0.95 * smoothstep(0,1,0.2) EV.
         let white = clamp(percentiles.p995_field, 1.60, log2(1.0 / ToneCommon::SCENE_MIDDLE_GREY));
-        let pixel_ev = log2(Common::safe_luma(rgb) / ToneCommon::SCENE_MIDDLE_GREY);
         let weight = ToneCommon::tone_smoothstep(white - 2.0, white, pixel_ev);
         // Two negative gains add in EV. Reserve 0.05 EV per EV of slope
         // even where the Highlights and Whites transitions coincide.

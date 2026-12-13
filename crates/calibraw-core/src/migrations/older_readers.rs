@@ -74,6 +74,8 @@ pub(crate) const V8_SCHEMA_VERSION: u32 = 8;
 pub(crate) const V9_SCHEMA_VERSION: u32 = 9;
 /// Last schema without the Text and Image effects.
 pub(crate) const V10_SCHEMA_VERSION: u32 = 10;
+/// Last schema with broad Highlights.
+pub(crate) const V11_SCHEMA_VERSION: u32 = 11;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -141,7 +143,7 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// require schema 7. Wide Color Mixer Hue needs schema 8 and ordered
 /// negative Highlights or protected added haze needs schema 9. Narrow Whites
 /// needs schema 10, and the Text and Image effects, which no earlier reader
-/// decodes, need schema 11.
+/// decodes, need schema 11. Protected Highlights requires schema 12.
 pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {
@@ -155,8 +157,11 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
                 .iter()
                 .any(|mask| effects.contains(&mask.effect))
     };
-    if uses_effect(&[MaskEffect::Text, MaskEffect::Image]) {
+    if super::highlights_reach::uses_versioned_control(edits) {
         return current;
+    }
+    if uses_effect(&[MaskEffect::Text, MaskEffect::Image]) {
+        return V11_SCHEMA_VERSION;
     }
     if super::whites::uses_versioned_control(edits) {
         return V10_SCHEMA_VERSION;

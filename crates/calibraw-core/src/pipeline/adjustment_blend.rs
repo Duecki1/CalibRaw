@@ -81,7 +81,7 @@ impl ExposureParams {
             film: _,
             highlights,
             shadows,
-            legacy_highlights: _,
+            highlights_response: _,
             legacy_whites: _,
             legacy_shadows: _,
             whites,
@@ -156,7 +156,7 @@ impl ExposureParams {
             // How the source is read is one choice.
             film: target.film,
             highlights: highlights.blend(target.highlights, amount),
-            legacy_highlights: target.legacy_highlights,
+            highlights_response: target.highlights_response,
             legacy_whites: target.legacy_whites,
             legacy_shadows: target.legacy_shadows,
             shadows: shadows.blend(target.shadows, amount),

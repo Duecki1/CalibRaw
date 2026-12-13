@@ -198,7 +198,7 @@ impl ExposureParams {
             film,
             highlights,
             shadows,
-            legacy_highlights,
+            highlights_response,
             legacy_whites,
             legacy_shadows,
             whites,
@@ -235,7 +235,7 @@ impl ExposureParams {
                 self.contrast = contrast;
                 self.highlights = highlights;
                 self.shadows = shadows;
-                self.legacy_highlights = legacy_highlights;
+                self.highlights_response = highlights_response;
                 self.legacy_whites = legacy_whites;
                 self.legacy_shadows = legacy_shadows;
                 self.whites = whites;
@@ -330,7 +330,7 @@ impl LocalAdjustments {
                 self.contrast_response = defaults.contrast_response;
                 self.highlights = defaults.highlights;
                 self.shadows = defaults.shadows;
-                self.legacy_highlights = defaults.legacy_highlights;
+                self.highlights_response = defaults.highlights_response;
                 self.legacy_whites = defaults.legacy_whites;
                 self.legacy_shadows = defaults.legacy_shadows;
                 self.whites = defaults.whites;

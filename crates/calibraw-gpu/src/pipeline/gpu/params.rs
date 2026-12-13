@@ -166,7 +166,7 @@ pub(super) const LEGACY_DEHAZE: u32 = 1 << 10;
 pub(super) const LIMITED_MIXER_HUE: u32 = 1 << 11;
 /// Negative Highlights saved through schema 8, in the same places.
 ///
-/// migration: remove in v2.0.0, with `legacy_highlights`.
+/// migration: remove in v2.0.0, with `HighlightsResponse::Original`.
 pub(super) const LEGACY_HIGHLIGHTS: u32 = 1 << 12;
 /// Added haze saved in schemas 7 and 8, in the same places.
 /// migration: remove in v2.0.0, with `AddedHazeResponse::Ordered`.
@@ -174,6 +174,18 @@ pub(super) const ORDERED_DEHAZE: u32 = 1 << 13;
 /// Broad Whites saved through schema 9, in the same places.
 /// migration: remove in v2.0.0, with `legacy_whites`.
 pub(super) const LEGACY_WHITES: u32 = 1 << 14;
+
+/// migration: remove in v2.0.0, with `HighlightsResponse::Broad`.
+pub(super) const BROAD_HIGHLIGHTS: u32 = 1 << 15;
+
+pub(super) fn highlights_flags(response: crate::pipeline::HighlightsResponse) -> u32 {
+    use crate::pipeline::HighlightsResponse;
+    match response {
+        HighlightsResponse::Original => LEGACY_HIGHLIGHTS,
+        HighlightsResponse::Broad => BROAD_HIGHLIGHTS,
+        HighlightsResponse::Protected => 0,
+    }
+}
 
 pub(super) fn added_haze_flags(response: crate::pipeline::AddedHazeResponse) -> u32 {
     use crate::pipeline::AddedHazeResponse;

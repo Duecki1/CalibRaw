@@ -705,7 +705,7 @@
     "format": "CalibRaw preset",
     "group": "User Presets",
     "name": "Masks",
-    "schema_version": 10,
+    "schema_version": 12,
     "selection": {
       "adjustment_groups": [
         "light"

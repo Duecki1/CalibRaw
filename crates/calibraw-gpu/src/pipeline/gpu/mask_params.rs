@@ -138,7 +138,7 @@ pub(super) fn pack_adjustment_mask(mask: &LocalMask, monochrome: bool) -> MaskDa
                     adjustment.blacks_response,
                 )
                 | (u32::from(adjustment.legacy_shadows) * LEGACY_SHADOWS)
-                | (u32::from(adjustment.legacy_highlights) * LEGACY_HIGHLIGHTS)
+                | highlights_flags(adjustment.highlights_response)
                 | (u32::from(adjustment.legacy_whites) * LEGACY_WHITES)
                 | hue_flags
                 | (u32::from(adjustment.legacy_hsl_saturation) * LEGACY_MIXER_SATURATION)

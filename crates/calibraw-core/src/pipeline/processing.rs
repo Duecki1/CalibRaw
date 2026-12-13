@@ -117,7 +117,7 @@ impl RawStageControls {
             film,
             highlights: _,
             shadows: _,
-            legacy_highlights: _,
+            highlights_response: _,
             legacy_whites: _,
             legacy_shadows: _,
             whites: _,

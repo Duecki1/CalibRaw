@@ -48,6 +48,8 @@
 //!   per adjustment in scene_adjustments.wgsl and haze.wgsl.
 //! - Broad Whites in tonemap.wgsl for edits and masks saved through schema 9,
 //!   selected by the flags set in whites.
+//! - Broad Highlights in tonemap.wgsl for active adjustments saved through
+//!   schema 11 (`highlights_reach`).
 //! - Negative Highlights in tonemap.wgsl for edits and masks saved through
 //!   schema 8, selected by the flags set in negative_highlights.
 //! - Tone controls that render with the luminance response
@@ -87,6 +89,7 @@ pub(crate) mod edit_fingerprints;
 mod effect_sliders;
 pub(crate) mod grading_luminance;
 mod highlight_glow;
+pub(crate) mod highlights_reach;
 pub(crate) mod mixer_and_shadows;
 pub(crate) mod mixer_hue;
 pub(crate) mod mixer_saturation;
@@ -180,6 +183,7 @@ pub(crate) fn migrate_edits(
     let negative_dehaze = negative_dehaze::migrate(edits, schema_version);
     let whites = whites::migrate(edits, schema_version);
     let negative_highlights = negative_highlights::migrate(edits, schema_version);
+    let highlights_reach = highlights_reach::migrate(edits, schema_version);
     let added_haze = added_haze::migrate(edits, schema_version);
     let tone_responses = legacy.tone_responses.migrate(edits);
     let capture_sharpening = legacy.capture_sharpening.migrate(edits);
@@ -194,6 +198,7 @@ pub(crate) fn migrate_edits(
         || grading_luminance
         || negative_dehaze
         || whites
+        || highlights_reach
         || negative_highlights
         || added_haze
         || highlight_glows

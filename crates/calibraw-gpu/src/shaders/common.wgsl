@@ -89,6 +89,8 @@ const LEGACY_HIGHLIGHTS: u32 = 4096u;
 const ORDERED_DEHAZE: u32 = 8192u;
 // migration: remove in v2.0.0, with the schema 9 Whites response.
 const LEGACY_WHITES: u32 = 16384u;
+// migration: remove in v2.0.0, with HighlightsResponse::Broad.
+const BROAD_HIGHLIGHTS: u32 = 32768u;
 
 // `SceneToneUniforms::treatment.x` of a black-and-white photo (Rust
 // `Treatment::Monochrome`, `apply_monochrome_mix` in view_transform.wgsl); a

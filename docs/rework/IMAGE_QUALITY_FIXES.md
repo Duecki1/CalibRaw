@@ -40,7 +40,7 @@ reaches the exported image. How often each issue occurs is largely unknown.
 | 12 | 19 | Integer thumbnails average encoded light | defect | not dated | fine repeating detail | fixed |
 | 13 | 16 | X-Trans AI denoise exceeds tolerance | investigate | `05343fcb` | reference predates Markesteijn | reference updated after crop review |
 | 14 | 5 | Whites reaches the midtones | decision | ≤ 1.5.1 | yes | narrowed in schema 10 |
-| 15 | 6 | Highlights reaches the midtones | decision | ≤ 1.5.1 | mildly | reach decision open, see issue 14 |
+| 15 | 6 | Highlights reaches the midtones | decision | ≤ 1.5.1 | −0.995 EV median near grey on the boat JPEG | narrowed in schema 12 |
 | 16 | 23 | Camera Match consistency and colour loss | investigate | current fit | 78 RAW files, mixed results with Temperature and Tint | deferred until processing is stable |
 
 ### Closed or no change planned
@@ -176,10 +176,9 @@ The 18 new render cases bring the total to 179. Re-blessing changed two
 of the 161 existing references, `scene/tone` and `scene/tone-rgb`, by
 at most one 16-bit code value.
 
-## Follow-up on ranks 12–14
+## Follow-up on ranks 12–15
 
-The next open item is rank 15, the reach of Highlights. The same Linux
-machine and Vulkan adapter were used for this follow-up.
+These checks used the same Linux machine and Vulkan adapter.
 
 ### 12. Integer thumbnails (19)
 
@@ -288,6 +287,51 @@ Whites exported byte-identically before and after the change.
 
 The six new cases bring render parity to 185. All 179 previous reference
 images were unchanged.
+
+### 15. Highlights (6)
+
+New Highlights edits retain the scene percentile range where it already
+selects bright tones. On a dark scene the upper end is at least +1 EV
+relative to 18% grey. The lower end places grey at most one fifth of the
+way through the smoothstep. This bounds the scene gain at grey to +0.104
+or −0.141 EV at full slider travel. For positive Highlights the pixel's
+own luminance also limits the guide weight at a bright edge. Negative
+Highlights uses the ordered response from rank 7.
+
+Lightroom assigns Highlights to bright regions below the white-point
+region. Darktable's tone equalizer offers shadow/highlight compression
+presets centered on middle grey. With darktable 5.6.2 on CPU, toggling
+its “compress shadows/highlights | EIGF | soft” preset moved middle grey
+by −0.194 EV and a patch two stops above by −0.445 EV. This used a
+16-bit linear gAMA PNG ramp from −8 to +2.4 EV and a 16-bit sRGB export.
+The CalibRaw bound is a design choice. Lightroom contributed the control
+description only. [Lightroom tone control procedure](https://helpx.adobe.com/lightroom-classic/desktop/help/tone-control-adjustment.html)
+and [darktable tone equalizer](https://docs.darktable.org/usermanual/5.6/en/module-reference/processing-modules/tone-equalizer/).
+
+On `amsterdam_moving_boat_1-CalibRaw.jpg`, sample every third row and
+column. Group samples by unedited linear sRGB luminance within 0.1 EV
+of each level. The table gives median shifts in the 16-bit export, in EV.
+
+| Highlights | Middle grey, before | Middle grey, after | +1 EV, after | +2 EV, after |
+| --- | ---: | ---: | ---: | ---: |
+| −100 | −0.995 | −0.100 | −0.832 | −1.132 |
+| +100 | +0.701 | +0.039 | +0.698 | +0.492 |
+
+On the camera PEF of the same scene the new shifts near middle grey
+were −0.153 and +0.094 EV in the final display rendering. On the wide
+sRGB parity ramp, at +1 EV, Highlights −100 gave −0.740 EV and Whites
+−100 gave −0.074 EV. Highlights still reaches the bright tones below
+Whites. Both signs of Highlights and the combined Highlights/Whites −100
+kept all five ramps from rank 14 ordered on their centre rows. The
+full-coverage negative mask matched the global wide ramp byte for byte.
+
+Sidecars and presets through schema 11 retain each active Highlights
+response independently on the photo and its masks. New active Highlights
+edits require schema 12. With schema 11 sidecars at −100 and +100,
+the wide ramp and boat JPEG matched their pre-change exports at every
+16-bit channel. The four new render cases cover both signs, a full mask
+and combined negative Highlights and Whites on the shallow ramp. All
+186 previous local render references retained their SHA-256 digests.
 
 ## Current audit at `9644bcbf`
 
@@ -991,7 +1035,7 @@ schema that holds it (`older_readers::schema_version`). On the GPU the flags
 are bits of `legacy_luminance_tone` and of an adjustment slot's
 `metadata[3]`, which made room for them by moving the effect ID up to bit 16
 (`MASK_EFFECT_ID_SHIFT`). Item 7 also uses schema 7
-(`LEGACY_DEHAZE`, bit 10). Items 5 and 6 remain proposals.
+(`LEGACY_DEHAZE`, bit 10). The follow-ups for items 5 and 6 use schemas 10 and 12 respectively.
 
 Item 22 reserves schema 8 for active wide Hue edits, including masks.
 The serialized `legacy_hsl_hue` field keeps its boolean type. True selects
@@ -1371,10 +1415,9 @@ several histograms before choosing a final target.
 
 On this ramp the shadows are untouched. The mask runs from the median
 − 0.60 EV to the 95th percentile + 0.45 EV of the tone guide in
-`tonemap.wgsl`. It reaches less far than Whites. Keep the broad-scene
-reach pending the decision in item 5. Fix the reversal in item 14
-separately. If narrowing Whites leaves a gap, check with item 8 that
-the four controls divide the range consistently.
+`tonemap.wgsl`. It reaches less far than Whites. The [rank 15 follow-up](#15-highlights-6) measures the reach after
+narrowing Whites and records the schema 12 response. Item 14 covers
+the separate ramp reversal.
 
 ## 7. Negative Dehaze reverses the brightest tones (fixed)
 

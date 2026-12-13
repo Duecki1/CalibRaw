@@ -377,6 +377,20 @@ pub enum WhiteBalance {
     LegacyOffset { temperature: f32, tint: f32 },
 }
 
+/// Which luminance range a Highlights adjustment affects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HighlightsResponse {
+    /// Broad, guide-based response used through schema 8.
+    /// migration: remove in v2.0.0
+    Original,
+    /// Broad range with ordered negative gain in schemas 9 through 11.
+    /// migration: remove in v2.0.0
+    Broad,
+    /// Scene-adaptive bright range with limited gain at middle grey.
+    #[default]
+    Protected,
+}
+
 /// How negative Dehaze responds to the estimated scene transmission.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AddedHazeResponse {
@@ -493,9 +507,13 @@ pub struct ExposureParams {
     pub film: FilmSource,
 
     pub highlights: f32,
-    /// Negative Highlights saved through schema 8 used the filtered tone guide.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub legacy_highlights: bool,
+    #[serde(
+        default,
+        rename = "legacy_highlights",
+        with = "crate::migrations::highlights_reach",
+        skip_serializing_if = "crate::migrations::highlights_reach::is_protected"
+    )]
+    pub highlights_response: HighlightsResponse,
     pub shadows: f32,
     /// The response of this control in edits saved through schema 5.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -673,7 +691,7 @@ impl Default for ExposureParams {
             highlights: 0.0,
             shadows: 0.0,
             legacy_shadows: false,
-            legacy_highlights: false,
+            highlights_response: HighlightsResponse::Protected,
             legacy_whites: false,
             whites: 0.0,
             blacks: 0.0,

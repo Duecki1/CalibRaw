@@ -14,9 +14,13 @@ pub struct LocalAdjustments {
     #[serde(default)]
     pub contrast_response: crate::pipeline::ToneResponse,
     pub highlights: f32,
-    /// Negative Highlights saved through schema 8 used the filtered tone guide.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub legacy_highlights: bool,
+    #[serde(
+        default,
+        rename = "legacy_highlights",
+        with = "crate::migrations::highlights_reach",
+        skip_serializing_if = "crate::migrations::highlights_reach::is_protected"
+    )]
+    pub highlights_response: crate::pipeline::HighlightsResponse,
     pub shadows: f32,
     /// The response of this control in edits saved through schema 5.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -97,7 +101,7 @@ impl Default for LocalAdjustments {
             highlights: adjustment::HIGHLIGHTS.default,
             shadows: adjustment::SHADOWS.default,
             legacy_shadows: false,
-            legacy_highlights: false,
+            highlights_response: crate::pipeline::HighlightsResponse::Protected,
             legacy_whites: false,
             whites: adjustment::WHITES.default,
             blacks: adjustment::BLACKS.default,
