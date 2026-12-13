@@ -871,6 +871,28 @@ impl GpuParams {
         self
     }
 
+    /// Apply relative gains to demosaiced linear camera RGB, just before
+    /// conversion to working RGB. The same columns also carry the user's
+    /// sensor gains on LinearRaw rasters. Sensor clipping and noise statistics
+    /// continue to use their original white balance.
+    pub fn with_camera_balance(
+        mut self,
+        balance: crate::pipeline::camera_look::CameraBalance,
+    ) -> Self {
+        if !balance.is_neutral() {
+            let [red, blue] = balance.red_blue_ev().map(f32::exp2);
+            for row in [
+                &mut self.camera.cam_to_srgb_0,
+                &mut self.camera.cam_to_srgb_1,
+                &mut self.camera.cam_to_srgb_2,
+            ] {
+                row[0] *= red;
+                row[2] *= blue;
+            }
+        }
+        self
+    }
+
     /// Applies `look`'s LUT at its amount after tone mapping (look_lut.wgsl)
     /// and its scene exposure offset, a camera look's, where the profile's
     /// default exposure applies ([`Self::with_profile_exposure_offset`]).
@@ -878,7 +900,9 @@ impl GpuParams {
     /// without a LUT.
     pub fn with_look_lut(mut self, look: Option<&ResolvedLook>) -> Self {
         if let Some(look) = look {
-            self = self.with_profile_exposure_offset(look.exposure_ev);
+            self = self
+                .with_profile_exposure_offset(look.exposure_ev)
+                .with_camera_balance(look.balance);
         }
         let look = look.filter(|look| look.amount > 0.0);
         self.look_lut = look.map(|look| Arc::clone(&look.lut));

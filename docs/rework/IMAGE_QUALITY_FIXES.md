@@ -21,8 +21,7 @@ reaches the exported image. How often each issue occurs is largely unknown.
 - **11–15** cover preview and thumbnail errors, the X-Trans AI comparison
   and two slider decisions. Judge Highlights reach in issue 6
   with the ordered response from issue 14.
-- **16** comes last. Revisit Camera Match once the processing changes
-  above have settled. They change the reference image used for fitting.
+- **16** uses the reference render after the processing changes above.
 
 | Rank | Issue | Item | Kind | Since | Observed effect or test input | Status |
 | ---: | ---: | --- | --- | --- | --- | --- |
@@ -41,7 +40,7 @@ reaches the exported image. How often each issue occurs is largely unknown.
 | 13 | 16 | X-Trans AI denoise exceeds tolerance | investigate | `05343fcb` | reference predates Markesteijn | reference updated after crop review |
 | 14 | 5 | Whites reaches the midtones | decision | ≤ 1.5.1 | yes | narrowed in schema 10 |
 | 15 | 6 | Highlights reaches the midtones | decision | ≤ 1.5.1 | −0.995 EV median near grey on the boat JPEG | narrowed in schema 12 |
-| 16 | 23 | Camera Match consistency and colour loss | investigate | current fit | 78 RAW files, mixed results with Temperature and Tint | deferred until processing is stable |
+| 16 | 23 | Camera Match consistency and colour loss | improvement | previous fit | colour cast when as-shot gains are unavailable | per-photo selection, schema 13 |
 
 ### Closed or no change planned
 
@@ -804,13 +803,12 @@ cover the global and radial-mask paths. On the final workspace run all
 153 renders matched their local PNGs exactly. The `mixer-hue-v1.6` sidecar
 fixture checks that both active edits keep the limited response on save.
 
-### 23. Camera Match consistency and colour loss (last, deferred)
+### 23. Camera Match consistency and colour loss
 
-Leave the current fit and the user’s white balance unchanged. Recheck
-after the other processing changes. Camera Match starts from the as-shot
-reference, matches median luminance with exposure, then fits a shared tone
-curve, a linear RGB matrix and optionally a 9³ residual table. The decision
-uses the baked 33³ tables in `pipeline/camera_look/fit.rs`.
+The original fit started from the as-shot reference, matched median
+luminance with exposure, then fitted a shared tone curve, a linear RGB
+matrix and optionally a 9³ residual table. Selection uses the baked 33³
+tables in `pipeline/camera_look/fit.rs`.
 
 **Exploratory trial.** Run `calibraw-camera-match` on Demo1, Demo2,
 Demo2.5 and Demo3.5. All 78 files fitted, including duplicate photos.
@@ -839,16 +837,69 @@ white-balance trial improved the starting mean on 59 files. After selection
 23 improved, 34 worsened and 21 tied at printed precision. This measures
 preview agreement, without measuring full-resolution detail or clipping.
 
-**Final task.** Repeat on the finished pipeline with distinct scenes,
-mixed illumination, skin, neutrals and saturated highlights. Compare
-as-shot and a bounded white-balance candidate per photo. Reserve separate
-evaluation photos, measure highlight clipping, shadow noise, hue and
-fine detail on full exports, and verify amount, reset, custom white
-balance and saved edits. Check whether a large reduction in the 90th
-percentile justifies a residual when mean gain misses the current gate.
-Compare the actual accepted result. The current CLI `--dump` always shows
-the full model, even when the editor rejects it. Reuse the best exposure
-render if the repeated render proves identical.
+**Implemented after rank 15.** Compare two complete fits per photo.
+[RawTherapee's colour temperature code](https://github.com/RawTherapee/RawTherapee/blob/dev/rtengine/colortemp.cc)
+converts between temperature, green and multipliers.
+[darktable's colour calibration](https://docs.darktable.org/usermanual/5.6/en/module-reference/processing-modules/color-calibration/)
+separates sensor white balance from later colour correction. CalibRaw
+estimates relative camera gains directly from the embedded preview. This
+works without a reliable Kelvin value. Temperature and Tint remain the
+user's controls. The gains apply after sensor reconstruction and before
+the camera-to-working transform. They scale in stops with Camera Match
+amount. Only a look with nonzero gains needs sidecar schema 13.
+
+Reuse the best exposure render. Probe red and blue separately at +⅛ EV
+relative to green through the same renderer. Use the trial's least squares
+weights with preview chroma, clamp each correction to ±1 EV and skip the
+second fit if both are below 0.02 EV. Monochrome renders skip the probes.
+Use the same alignment, exposure and sample positions for both fits,
+including pixels the correction clips. Keep the correction only when
+mean error falls, p90 does not rise and the mean falls by at least 0.05
+or p90 by at least 0.10. These are selection margins for near ties.
+The CLI now reports and dumps the selected render, including the canonical
+render on rejection. Two probes and a possible extra fit increase load time.
+
+**Measurements against `bc79ab43`.** Deduplicate the TestFiles RAWs by
+content. Of 76, 37 lacked a usable preview and one failed alignment
+(correlation 0.941). The 38 remaining photos include the requested Canon
+example and ten evaluation photos from taking every fourth sorted path.
+Seven selected the correction. The other 31 selected PNGs and all 38
+canonical PNGs matched the old renders byte for byte. Another run on
+Demo1, Demo2, Demo2.5 and Demo3.5 gave 59 more distinct RAWs after
+excluding duplicates within Demo and across both sets. Neither metric
+increased for any of the 97 photos at printed precision. The held-out
+blocks drive selection, so these numbers measure preview agreement.
+
+| Set | Photos | Old mean / p90 | New mean / p90 | Improved |
+| --- | ---: | ---: | ---: | ---: |
+| TestFiles | 38 | 1.130 / 2.151 | 1.087 / 2.062 | 7 |
+| TestFiles evaluation subset | 10 | 1.182 / 2.003 | 1.174 / 1.983 | 1 |
+| Additional Demo photos | 59 | 1.026 / 1.901 | 1.016 / 1.886 | 6 |
+| All distinct fitted photos | 97 | 1.067 / 1.999 | 1.044 / 1.955 | 13 |
+
+Each number averages per-file CIEDE2000 scores printed to hundredths.
+Keep the residual acceptance threshold. On `069A9253.CR3` the corrected
+residual would reduce p90 from 6.68 to 6.12 but mean error by only 0.18
+(6.5%). A single example gives limited evidence for relaxing the guard.
+
+**Full exports.** On `069A9162.CR3`, LibRaw's derived D65 multipliers
+match the loader's starting ratios. The selected correction is −0.274 EV
+red and +0.261 EV blue. Mean / p90 fell from 2.18 / 4.43 to 1.73 / 3.12.
+In the 6022×4024 export, a forehead patch (46–51% across, 24.5–29% down)
+moved from 64.1° to 53.9° in Lab hue, against 54.1° in the JPEG.
+The shadow patch's median absolute luma Laplacian stayed at 0.00354.
+The shirt's p95 horizontal luma difference rose from 0.0437 to 0.0488.
+These are local proxies for noise and detail in encoded sRGB. No channel
+reached the 16-bit ceiling on this photo, `069A9253.CR3` or the neon DNG
+`20261009_231516.dng` in either export. On the saturated `IMG_5660.CR2`,
+five pixels reached the ceiling before and zero after. Its p95 Lab chroma
+changed from 119.95 to 119.71.
+
+Reloading the Canon fit, half amount gave 56.7° on the same patch.
+Zero amount matched the disabled export byte for byte. Custom temperature
+and tint still changed the export. Reset with Camera Match enabled restored
+the same fit at full amount. Reset with it disabled removed the fit.
+Remove and add Camera Match to refit a photo with a saved look.
 
 ## Pipeline evidence
 

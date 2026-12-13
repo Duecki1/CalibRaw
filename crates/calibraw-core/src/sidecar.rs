@@ -46,8 +46,9 @@ pub use size_limits::*;
 // Schema 10 narrows Whites to the bright end of the scene.
 // Schema 11 adds the Text and Image effects.
 // Schema 12 limits Highlights at middle grey.
+// Schema 13 stores per-photo Camera Match white-balance gains.
 // Edits use the oldest schema that holds them (`migrations::older_readers`).
-pub const SIDECAR_SCHEMA_VERSION: u32 = 12;
+pub const SIDECAR_SCHEMA_VERSION: u32 = 13;
 pub const DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT: u64 = 0x4155_5241_5700_000c;
 pub const SIDECAR_SUFFIX: &str = ".calibraw";
 /// The AI-denoise result saved next to a RAW. It is large derived data, so it
@@ -629,6 +630,7 @@ fn decode_versioned_document(
         | migrations::older_readers::V9_SCHEMA_VERSION
         | migrations::older_readers::V10_SCHEMA_VERSION
         | migrations::older_readers::V11_SCHEMA_VERSION
+        | migrations::older_readers::V12_SCHEMA_VERSION
         | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
         version if version > SIDECAR_SCHEMA_VERSION => Err(SidecarError::Unsupported(format!(
             "sidecar schema {version} is newer than supported schema {SIDECAR_SCHEMA_VERSION}"

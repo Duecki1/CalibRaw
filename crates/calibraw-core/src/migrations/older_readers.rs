@@ -76,6 +76,8 @@ pub(crate) const V9_SCHEMA_VERSION: u32 = 9;
 pub(crate) const V10_SCHEMA_VERSION: u32 = 10;
 /// Last schema with broad Highlights.
 pub(crate) const V11_SCHEMA_VERSION: u32 = 11;
+/// Last schema without fitted Camera Match white-balance gains.
+pub(crate) const V12_SCHEMA_VERSION: u32 = 12;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -157,8 +159,15 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
                 .iter()
                 .any(|mask| effects.contains(&mask.effect))
     };
-    if super::highlights_reach::uses_versioned_control(edits) {
+    if edits
+        .camera_match
+        .look()
+        .is_some_and(|look| !look.balance().is_neutral())
+    {
         return current;
+    }
+    if super::highlights_reach::uses_versioned_control(edits) {
+        return V12_SCHEMA_VERSION;
     }
     if uses_effect(&[MaskEffect::Text, MaskEffect::Image]) {
         return V11_SCHEMA_VERSION;

@@ -116,6 +116,8 @@ pub struct ResolvedLook {
     /// a camera look's offset at its amount
     /// ([`CameraLook::applied_exposure_ev`]), 0 for a creative LUT alone.
     pub exposure_ev: f32,
+    /// Camera-space white-balance correction at the applied camera-match amount.
+    pub balance: crate::pipeline::camera_look::CameraBalance,
 }
 
 impl ResolvedLook {
@@ -125,6 +127,7 @@ impl ResolvedLook {
             lut,
             amount,
             exposure_ev: 0.0,
+            balance: crate::pipeline::camera_look::CameraBalance::NEUTRAL,
         }
     }
 

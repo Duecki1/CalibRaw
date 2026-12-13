@@ -1,10 +1,11 @@
 //! Camera match: a look fitted so the canonical render of a RAW matches the
 //! camera's embedded JPEG preview.
 //!
-//! The look has four parts, applied in this order:
+//! The look applies these corrections in order.
 //!
-//! 1. a scene exposure offset in EV, added to the camera profile's default
-//!    exposure before tone mapping;
+//! 1. optional relative red and blue gains in camera RGB and a scene
+//!    exposure offset in EV before tone mapping, added to the profile's
+//!    default exposure;
 //! 2. a monotone tone curve on the sRGB-encoded display values the tone
 //!    mapper produces, the same curve on each channel;
 //! 3. a 3×3 matrix on the curve's result in linear sRGB;
@@ -53,12 +54,56 @@ pub const MAX_RESIDUAL: f32 = 0.25;
 /// ±0.5, beyond [`MAX_RESIDUAL`].
 const RESIDUAL_STEP: f32 = 1.0 / 65_536.0;
 
+/// Camera Match white-balance correction in stops of linear camera red and
+/// blue relative to green, applied before the input profile. It composes
+/// with the user's white balance. No Kelvin estimate is required.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "[f32; 2]", into = "[f32; 2]")]
+pub struct CameraBalance([f32; 2]);
+
+impl CameraBalance {
+    pub const NEUTRAL: Self = Self([0.0; 2]);
+    // Bound the fit's channel amplification and attenuation to a factor of two.
+    const MAX_EV: f32 = 1.0;
+
+    pub fn red_blue_ev(self) -> [f32; 2] {
+        self.0
+    }
+
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::NEUTRAL
+    }
+
+    fn scaled(self, amount: f32) -> Self {
+        Self(self.0.map(|ev| ev * amount))
+    }
+}
+
+impl TryFrom<[f32; 2]> for CameraBalance {
+    type Error = &'static str;
+
+    fn try_from(ev: [f32; 2]) -> Result<Self, Self::Error> {
+        if ev.iter().all(|v| v.is_finite() && v.abs() <= Self::MAX_EV) {
+            Ok(Self(ev))
+        } else {
+            Err("invalid camera match white-balance gains")
+        }
+    }
+}
+
+impl From<CameraBalance> for [f32; 2] {
+    fn from(balance: CameraBalance) -> Self {
+        balance.0
+    }
+}
+
 /// The camera's look as fitted for one photo, with the amount the edit
 /// applies it at.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(try_from = "CameraLookFile", into = "CameraLookFile")]
 pub struct CameraLook {
     exposure_ev: f32,
+    balance: CameraBalance,
     curve: LookCurve,
     /// Row-major, linear sRGB in and out.
     matrix: Matrix3,
@@ -72,6 +117,7 @@ pub struct CameraLook {
 impl PartialEq for CameraLook {
     fn eq(&self, other: &Self) -> bool {
         self.exposure_ev == other.exposure_ev
+            && self.balance == other.balance
             && self.curve == other.curve
             && self.matrix == other.matrix
             && self.residual == other.residual
@@ -89,6 +135,7 @@ impl CameraLook {
         residual: Option<ResidualGrid>,
     ) -> Self {
         Self {
+            balance: CameraBalance::NEUTRAL,
             exposure_ev: exposure_ev.clamp(-MAX_LOOK_EXPOSURE_EV, MAX_LOOK_EXPOSURE_EV),
             curve,
             matrix,
@@ -96,6 +143,11 @@ impl CameraLook {
             amount: Self::DEFAULT_AMOUNT,
             bakes: Arc::default(),
         }
+    }
+
+    /// The fitted red and blue gains at full amount.
+    pub fn balance(&self) -> CameraBalance {
+        self.balance
     }
 
     /// The scene exposure offset in EV at full amount.
@@ -289,6 +341,8 @@ pub(crate) fn trilinear_corners(rgb: [f32; 3]) -> ([usize; 8], [f32; 8]) {
 #[derive(Serialize, Deserialize)]
 struct CameraLookFile {
     exposure_ev: f32,
+    #[serde(default, skip_serializing_if = "CameraBalance::is_neutral")]
+    balance: CameraBalance,
     curve: Vec<f32>,
     matrix: Matrix3,
     /// Base64 of little-endian `i16` steps of `RESIDUAL_STEP`, three per
@@ -340,6 +394,7 @@ impl TryFrom<CameraLookFile> for CameraLook {
             .map(ResidualGrid::decode)
             .transpose()?;
         let mut look = Self::new(file.exposure_ev, curve, file.matrix, residual);
+        look.balance = file.balance;
         look.set_amount(file.amount);
         Ok(look)
     }
@@ -349,6 +404,7 @@ impl From<CameraLook> for CameraLookFile {
     fn from(look: CameraLook) -> Self {
         Self {
             exposure_ev: look.exposure_ev,
+            balance: look.balance,
             curve: look.curve.knots().to_vec(),
             matrix: look.matrix,
             residual: look.residual.as_ref().map(ResidualGrid::encode),

@@ -72,6 +72,7 @@ impl CameraLook {
                 lut: self.baked(),
                 amount: self.amount,
                 exposure_ev,
+                balance: self.balance.scaled(self.amount),
             };
         };
         let creative_amount = creative.amount.min(1.0);
@@ -106,6 +107,7 @@ impl CameraLook {
             lut: table,
             amount: 1.0,
             exposure_ev,
+            balance: self.balance.scaled(self.amount),
         }
     }
 

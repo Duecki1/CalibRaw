@@ -70,8 +70,8 @@ fn run() -> Result<()> {
         print!(" {:>11}", stage.label());
     }
     println!(
-        " {:>5} {:>5} {:>8} {:>16}",
-        "folds", "fullF", "verdict", "setup/renders/fit ms"
+        " {:>11} {:>13} {:>5} {:>5} {:>8} {:>16}",
+        "selected", "R/B EV", "folds", "fullF", "verdict", "setup/renders/fit ms"
     );
     println!("{:>69}  (held-out CIEDE2000 mean/p90)", "");
 
@@ -155,9 +155,10 @@ impl Harness {
         if template.is_none() {
             self.templates.push(pipeline.program_template());
         }
-        let render = |ev: f32, look: Option<&ResolvedLook>| -> Result<RawThumbnail> {
+        let render = |ev: f32, balance, look: Option<&ResolvedLook>| -> Result<RawThumbnail> {
             let params = GpuParams::new(&exposure, &masks, &raw)
                 .with_profile_exposure_offset(ev)
+                .with_camera_balance(balance)
                 .with_look_lut(look);
             pipeline.recompute(&self.queue, &self.device, &params);
             let rgba = pipeline.read_output_region_blocking(
@@ -178,9 +179,9 @@ impl Harness {
         let render_time = Cell::new(Duration::ZERO);
         let renders = Cell::new(0_u32);
         let fit_started = Instant::now();
-        let fit = fit_camera_look(&preview, |ev| {
+        let fit = fit_camera_look(&preview, |ev, balance| {
             let render_started = Instant::now();
-            let image = render(ev, None);
+            let image = render(ev, balance, None);
             render_time.set(render_time.get() + render_started.elapsed());
             renders.set(renders.get() + 1);
             image
@@ -200,14 +201,14 @@ impl Harness {
                 .file_stem()
                 .and_then(|stem| stem.to_str())
                 .unwrap_or("photo");
-            let lut = fit.full_look.resolved(None);
+            let lut = fit.look.as_ref().map(|look| look.resolved(None));
             save_png(&preview, &directory.join(format!("{stem}-1-camera.png")))?;
             save_png(
-                &render(0.0, None)?,
+                &render(0.0, Default::default(), None)?,
                 &directory.join(format!("{stem}-2-canonical.png")),
             )?;
             save_png(
-                &render(0.0, Some(&lut))?,
+                &render(0.0, Default::default(), lut.as_ref())?,
                 &directory.join(format!("{stem}-3-matched.png")),
             )?;
         }
@@ -245,6 +246,7 @@ fn display_name(path: &Path) -> String {
 
 fn print_row(name: &str, fit: &CameraLookFit, preview: &RawThumbnail, timing: &Timing) {
     let ev = fit.full_look.exposure_ev();
+    let [red, blue] = fit.full_look.balance().red_blue_ev();
     print!(
         "{name:<34} {:>9} {:>6.3} {:>5.3} {:>+6.2}",
         format!("{}x{}", preview.width, preview.height),
@@ -259,7 +261,9 @@ fn print_row(name: &str, fit: &CameraLookFit, preview: &RawThumbnail, timing: &T
         }
     }
     println!(
-        " {:>5} {:>5} {:>8} {:>16}",
+        " {:>5.2}/{:<5.2} {red:+6.3}/{blue:+6.3} {:>5} {:>5} {:>8} {:>16}",
+        fit.selected.mean,
+        fit.selected.p90,
         fit.curve_matrix_bake.folded_cells,
         fit.full_bake.folded_cells,
         verdict_label(fit.verdict),
@@ -285,22 +289,22 @@ fn print_summary(fits: &[(String, CameraLookFit)], failures: usize) {
         return;
     }
     println!("stage        mean of means   median of means   mean p90");
-    for stage in STAGES {
-        let mut means: Vec<f32> = fits
+    for stage in STAGES.into_iter().map(Some).chain([None]) {
+        let (mut means, p90): (Vec<_>, Vec<_>) = fits
             .iter()
-            .filter_map(|(_, fit)| fit.score(stage).map(|score| score.mean))
-            .collect();
-        let p90: Vec<f32> = fits
-            .iter()
-            .filter_map(|(_, fit)| fit.score(stage).map(|score| score.p90))
-            .collect();
+            .filter_map(|(_, fit)| match stage {
+                Some(stage) => fit.score(stage),
+                None => Some(fit.selected),
+            })
+            .map(|score| (score.mean, score.p90))
+            .unzip();
         let mean = means.iter().sum::<f32>() / means.len().max(1) as f32;
         means.sort_by(f32::total_cmp);
         let median = means.get(means.len() / 2).copied().unwrap_or(0.0);
         let p90_mean = p90.iter().sum::<f32>() / p90.len().max(1) as f32;
         println!(
             "{:<12} {mean:>13.2} {median:>17.2} {p90_mean:>10.2}",
-            stage.label()
+            stage.map_or("selected", FitStage::label)
         );
     }
     let gain = |fit: &CameraLookFit, from: FitStage, to: FitStage| {
@@ -384,7 +388,7 @@ fn print_help() {
         "preview and prints the held-out CIEDE2000 (mean/p90) after each model\n",
         "stage, the alignment, the folded cells of the baked tables and the\n",
         "guard's verdict. --dump writes the camera preview, the canonical render\n",
-        "and the render with the full model for each photo. Sidecars are\n",
+        "and the selected render for each photo. Sidecars are\n",
         "neither read nor written."
     ));
 }

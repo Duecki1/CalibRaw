@@ -688,9 +688,11 @@ then run `target/debug/calibraw-wb-diagnostics RAW [--dcp PROFILE]
 `calibraw-camera-match` fits the Camera match look of every RAW in the given
 folders against its embedded preview, as the editor does, and prints the
 held-out CIEDE2000 (mean and 90th percentile) after each model stage, the
-alignment, folded cells of the baked tables and the guard's verdict. `--dump
-DIRECTORY` also writes the camera preview, the canonical render and the matched
-render of each photo. It neither reads nor writes sidecars. Run it in release:
+alignment, fitted red and blue gains in EV, folded cells of the baked tables
+and the guard's verdict. The `selected` column scores the accepted look or
+the canonical render on rejection. `--dump DIRECTORY` writes the camera
+preview, the canonical render and that selected render. It neither reads
+nor writes sidecars. Run it in release with
 `cargo run --release -p calibraw-cli --bin calibraw-camera-match -- FOLDER`.
 The guard's thresholds in `pipeline/camera_look/fit.rs` were set from its
 numbers; measure again before changing them.

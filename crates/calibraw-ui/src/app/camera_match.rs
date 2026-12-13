@@ -71,9 +71,10 @@ pub(in crate::app) fn fit_on_pipeline(
 ) -> Result<CameraLookFit, CameraLookFitError> {
     let reference = exposure.source_reference();
     let masks = MaskStack::default();
-    fit_camera_look(preview, |exposure_ev| {
-        let params =
-            GpuParams::new(&reference, &masks, raw).with_profile_exposure_offset(exposure_ev);
+    fit_camera_look(preview, |exposure_ev, balance| {
+        let params = GpuParams::new(&reference, &masks, raw)
+            .with_profile_exposure_offset(exposure_ev)
+            .with_camera_balance(balance);
         pipeline.recompute(queue, device, &params);
         let rgba = pipeline.read_output_region_blocking(
             device,
@@ -117,13 +118,16 @@ pub(in crate::app) fn automatic_look(
 /// The verdict and held-out CIEDE2000 of a fit, for diagnostics.
 fn fit_summary(fit: &CameraLookFit) -> String {
     let mean = |stage| fit.score(stage).map_or(f32::NAN, |score| score.mean);
+    let [red, blue] = fit.full_look.balance().red_blue_ev();
     format!(
-        "{:?}; held-out CIEDE2000 {:.2} canonical, {:.2} curve and matrix, {:.2} with residual; \
-         exposure {:+.2} EV",
+        "{:?}, held-out CIEDE2000 {:.2} canonical, {:.2} curve and matrix, {:.2} with residual, \
+         {:.2}/{:.2} selected mean/p90, exposure {:+.2} EV, R/B {red:+.3}/{blue:+.3} EV",
         fit.verdict,
         mean(FitStage::Canonical),
         mean(FitStage::BakedMatrix),
         mean(FitStage::BakedResidual),
+        fit.selected.mean,
+        fit.selected.p90,
         fit.full_look.exposure_ev(),
     )
 }

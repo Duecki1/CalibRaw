@@ -129,16 +129,18 @@ change that establishes a boundary, not in advance.
   `DecodedRawCache` entry therefore serves every camera-profile request; only
   a decode with the embedded matrix alone, which did not read the RAW's
   calibration signature, cannot serve requests that match DCPs.
-- Camera match (`pipeline/camera_look/` in `calibraw-core`) is a look fitted
-  so the canonical render matches the RAW's embedded JPEG: a scene exposure
-  offset, a tone curve, a matrix and a residual grid. It renders through the
-  look-LUT stage like a creative LUT and needs no pass of its own: the curve,
-  matrix and residual are baked into a 33³ table (composed on the CPU with the
-  edit's LUT when there is one, `CameraLook::resolved`), and the offset rides
-  on `ResolvedLook::exposure_ev`, added where the profile's default exposure
-  is packed. Fitting renders the photo, so callers pass a render closure and
-  the fit stays in `calibraw-core`. The look belongs to the photo: presets
-  and pastes never carry it, and a reset keeps it.
+- Camera match (`pipeline/camera_look/` in `calibraw-core`) fits a RAW to its
+  embedded JPEG. It compares the as-shot fit with a fit using bounded red
+  and blue gains relative to green. Both use the same held-out pixels.
+  Callers supply a render closure so the fit can measure the effect of the
+  gains through the actual profile and tone mapping. `ResolvedLook` carries
+  the gains and scene exposure offset at the chosen amount. The gains scale
+  the camera-to-working matrix columns and the offset adds to the profile's
+  default exposure. The curve, matrix and optional residual grid render
+  through the look-LUT stage as a 33³ table, composed on the CPU with the
+  edit's LUT when present (`CameraLook::resolved`). The look belongs to
+  the photo. Presets and pastes never carry it, and a reset keeps it when
+  Camera match is enabled.
 - A sidebar card's switch turns its edits off without clearing them
   (`pipeline/card_switches.rs` in `calibraw-core`). The states are part of
   the edit, so they are saved, undone and compared (edit fingerprints, the
@@ -241,7 +243,7 @@ not ready (`effect_programs_ready`).
 | Job | Queue | Cancellation | Document change | Failure / disconnect |
 |---|---|---|---|---|
 | Document load | single receiver; a new load replaces it | the replaced receiver is dropped and its result discarded | the load installs the new document and bumps `document_generation` | notice or unsupported-file dialog; a disconnected worker is reported |
-| Camera match fit | runs inside the document load for a photo without a sidecar while the setting is on, and inside a camera-profile reload of a photo with a look; by hand, in the `ForegroundOperation` slot | the load's own; by hand, the slot's `AtomicBool` is not checked mid-fit (under a second on desktop) and a cancelled result is discarded | a fit inside the load installs with it, before the new-photo preset and before the start settles; by hand, applied only if `document_id` equals the current `document_generation` | inside the load, no look and a diagnostics line; by hand, error dialog |
+| Camera match fit | runs inside the document load for a photo without a sidecar while the setting is on, and inside a camera-profile reload of a photo with a look; by hand, in the `ForegroundOperation` slot | the load's own; by hand, the slot's `AtomicBool` is not checked mid-fit and a cancelled result is discarded | a fit inside the load installs with it, before the new-photo preset and before the start settles; by hand, applied only if `document_id` equals the current `document_generation` | inside the load, no look and a diagnostics line; by hand, error dialog |
 | Neighbour prefetch (desktop) | one thread after each interactive load; prepares the library neighbours into `DecodedRawCache` | `AtomicBool` checked between steps; a new load or a profile-settings change cancels it | results only fill caches; an open of a photo being prefetched waits for that decode | ignored; the open reports its own failure |
 | Preview rebuild / detail | single receiver each; latest request wins | replaced receiver discards the stale result; `PreviewState::revision` rejects outdated detail renders. The zoomed crop's worker (`DetailRebuild`) also holds an `AtomicBool`, set when the view moves (`note_preview_motion`): it checks it every few rows it resamples (`build_region_proxy_until`) and ends with `Cancelled`; the next crop starts once that is reported and the view has settled. A finished crop is not installed while a drag is followed by the reduced preview | receivers cleared with the preview (`drop_detail_rebuild` also sets the flag) | disconnect clears the pending state |
 | Reduced preview warm-up | one receiver in `InteractiveState`, started when the editor is quiet and the GPU is slow | none; short | the result is used only while its source is still the fitted proxy or the zoomed crop's raw (`Arc::ptr_eq`); the graph is dropped when that changes (the fitted proxy, or the zoomed crop's raw), when an export starts, or when the GPU is no longer slow | a dead worker is an error dialog; a graph the budget cannot hold is skipped with a diagnostics line; neither is retried for that proxy |
