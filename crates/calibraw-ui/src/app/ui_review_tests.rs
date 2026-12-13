@@ -152,6 +152,10 @@ enum Document {
     /// The landscape with several masks, components and effects, and photo
     /// effects.
     LandscapeEdited,
+    /// The landscape with editable text overlays.
+    TextOverlays,
+    /// The landscape with editable image overlays.
+    ImageOverlays,
     /// A vertical photo with the same edits as [`Self::LandscapeEdited`].
     VerticalEdited,
     /// The landscape from a monochrome sensor, with the same edits as
@@ -159,9 +163,11 @@ enum Document {
     MonochromeEdited,
 }
 
-const DOCUMENTS: [Document; 4] = [
+const DOCUMENTS: [Document; 6] = [
     Document::Landscape,
     Document::LandscapeEdited,
+    Document::TextOverlays,
+    Document::ImageOverlays,
     Document::VerticalEdited,
     Document::MonochromeEdited,
 ];
@@ -192,6 +198,7 @@ enum Setup {
     MasksCollapsed,
     /// The selected mask shows the 2D Light Rays controls.
     LightRays,
+    Graphic(MaskEffect),
     /// New mask is open from the populated mask selector or desktop list.
     MaskPicker,
     /// The photo has no masks: the Masks panel offers every kind.
@@ -241,7 +248,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 54] = [
+const CASES: [Case; 56] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -335,6 +342,16 @@ const CASES: [Case; 54] = [
         ..case("settings-search", AppTab::Settings, SidebarTab::Adjustments)
     },
     case("library", AppTab::Library, SidebarTab::Adjustments),
+    Case {
+        document: Document::TextOverlays,
+        setup: Setup::Graphic(MaskEffect::Text),
+        ..case("text-overlay", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        document: Document::ImageOverlays,
+        setup: Setup::Graphic(MaskEffect::Image),
+        ..case("image-overlay", AppTab::Develop, SidebarTab::Adjustments)
+    },
     Case {
         setup: Setup::PresetCreate,
         ..case("preset-create", AppTab::Develop, SidebarTab::Presets)
@@ -513,7 +530,7 @@ impl Case {
             // tablet keeps the brush settings in its side sheet.
             Setup::MaskBrushRail => caps.is_mobile() && size[0] < size[1],
             Setup::MaskPicker | Setup::MaskStroke | Setup::LightRays | Setup::Compare(_) => true,
-            Setup::Adjustment(AdjustmentSection::ColorMixer) => true,
+            Setup::Adjustment(AdjustmentSection::ColorMixer) | Setup::Graphic(_) => true,
             Setup::Adjustment(_) => caps.is_mobile(),
             Setup::MasksDocked
             | Setup::MasksCollapsed
@@ -694,6 +711,20 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 edited_masks(),
                 "Generated landscape",
             ),
+            Document::TextOverlays | Document::ImageOverlays => {
+                let fixture = include_bytes!("../../../../data/formats/sidecar/text-image.json");
+                let edit = calibraw_core::sidecar::decode(fixture).expect("load overlay fixture");
+                let effect = if document == Document::TextOverlays {
+                    MaskEffect::Text
+                } else {
+                    MaskEffect::Image
+                };
+                let mut masks = Arc::unwrap_or_clone(edit.edits.masks);
+                masks
+                    .global_effects
+                    .retain(|component| component.effect == effect);
+                (review_scene(768, 512), masks, "Generated landscape")
+            }
             Document::VerticalEdited => {
                 (review_scene(512, 768), edited_masks(), "Generated portrait")
             }
@@ -871,9 +902,15 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     (case.setup == Setup::LightRays).then_some(MaskEffect::LightShafts);
                 // With Close other cards off every effect card starts open, so
                 // the docked panel scrolled to its end shows Light Rays.
-                app.preferences.close_other_cards = case.setup != Setup::LightRays;
+                app.preferences.close_other_cards =
+                    !matches!(case.setup, Setup::LightRays | Setup::Graphic(_));
+                app.develop_ui.effect_component = match case.setup {
+                    Setup::Graphic(effect) => Some(effect),
+                    _ => None,
+                };
                 app.develop_ui.adjustment_section = match case.setup {
                     Setup::Adjustment(section) => section,
+                    Setup::Graphic(_) => AdjustmentSection::Effects,
                     _ => AdjustmentSection::Light,
                 };
                 let mut original_color_raw = None;
@@ -1085,6 +1122,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         app.set_compare(true);
                     }
                     Setup::None
+                    | Setup::Graphic(_)
                     | Setup::SettingsPage(_)
                     | Setup::SettingsSearch
                     | Setup::Adjustment(_)
@@ -1101,7 +1139,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let settle_frames = match case.setup {
                     Setup::MaskPicker if !docked => SETTLE_FRAMES + 5,
                     Setup::PortraitMenu | Setup::MaskPicker => SETTLE_FRAMES + 2,
-                    Setup::MaskCurve | Setup::LightRays => SETTLE_FRAMES + 5,
+                    Setup::MaskCurve | Setup::LightRays | Setup::Graphic(_) => SETTLE_FRAMES + 5,
                     Setup::MaskBrush | Setup::MaskStroke => SETTLE_FRAMES + 3,
                     Setup::MaskBrushRail => SETTLE_FRAMES + 7,
                     // A view of its own lays the photo out smaller, which
@@ -1240,7 +1278,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             let end = drag_start.expect("brush press") + egui::vec2(24.0, 12.0);
                             vec![pointer_button(end, false), egui::Event::PointerGone]
                         }
-                        (Setup::LightRays, 2) if docked => {
+                        (Setup::LightRays | Setup::Graphic(_), 2) if docked => {
                             vec![
                                 egui::Event::PointerMoved(egui::pos2(screen.x - 140.0, 280.0)),
                                 egui::Event::MouseWheel {

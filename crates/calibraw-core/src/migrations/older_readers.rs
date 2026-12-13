@@ -72,6 +72,8 @@ pub(crate) const V7_SCHEMA_VERSION: u32 = 7;
 pub(crate) const V8_SCHEMA_VERSION: u32 = 8;
 /// Last schema with broad Whites.
 pub(crate) const V9_SCHEMA_VERSION: u32 = 9;
+/// Last schema without the Text and Image effects.
+pub(crate) const V10_SCHEMA_VERSION: u32 = 10;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -137,10 +139,27 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// highlight Glow, Light Shafts, Lens Blur (`Defocus`) and Color Fringe. Versioned Shadows and Hue require schema 6,
 /// negative mixer Saturation, grading Luminance and negative Dehaze can
 /// require schema 7. Wide Color Mixer Hue needs schema 8 and ordered
-/// negative Highlights or protected added haze needs schema 9. Narrow Whites needs schema 10.
+/// negative Highlights or protected added haze needs schema 9. Narrow Whites
+/// needs schema 10, and the Text and Image effects, which no earlier reader
+/// decodes, need schema 11.
 pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
-    if super::whites::uses_versioned_control(edits) {
+    let masks = &edits.masks;
+    let uses_effect = |effects: &[MaskEffect]| {
+        masks
+            .global_effects
+            .iter()
+            .chain(masks.masks.iter().flat_map(|mask| &mask.effect_components))
+            .any(|component| effects.contains(&component.effect))
+            || masks
+                .masks
+                .iter()
+                .any(|mask| effects.contains(&mask.effect))
+    };
+    if uses_effect(&[MaskEffect::Text, MaskEffect::Image]) {
         return current;
+    }
+    if super::whites::uses_versioned_control(edits) {
+        return V10_SCHEMA_VERSION;
     }
     if super::negative_highlights::uses_versioned_control(edits)
         || super::added_haze::uses_versioned_control(edits)
@@ -159,18 +178,6 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
     if super::mixer_and_shadows::uses_versioned_controls(edits) {
         return V6_SCHEMA_VERSION;
     }
-    let masks = &edits.masks;
-    let uses_effect = |effects: &[MaskEffect]| {
-        masks
-            .global_effects
-            .iter()
-            .chain(masks.masks.iter().flat_map(|mask| &mask.effect_components))
-            .any(|component| effects.contains(&component.effect))
-            || masks
-                .masks
-                .iter()
-                .any(|mask| effects.contains(&mask.effect))
-    };
     let cards_off = !edits.exposure.cards_off.is_empty()
         || masks.has_cards_off()
         || edits

@@ -466,6 +466,37 @@ fn the_look_lut_texture_matches_the_view_layout() {
     assert!(seen, "the view pass reads the LUT");
 }
 
+#[test]
+fn the_graphics_atlas_matches_the_view_layout() {
+    let modules = production_modules();
+    let mut seen = false;
+    for (context, module) in &modules {
+        for (_, global) in module.global_variables.iter() {
+            if global.name.as_deref().map(undecorated) != Some("graphics_atlas_tex") {
+                continue;
+            }
+            let resource = global.binding.as_ref().expect("textures are bound");
+            assert_eq!((resource.group, resource.binding), (0, 62), "{context}");
+            assert!(
+                matches!(
+                    module.types[global.ty].inner,
+                    naga::TypeInner::Image {
+                        dim: naga::ImageDimension::D2,
+                        arrayed: false,
+                        class: naga::ImageClass::Sampled {
+                            kind: naga::ScalarKind::Float,
+                            multi: false,
+                        },
+                    }
+                ),
+                "{context}: graphics_atlas_tex is a 2D float texture"
+            );
+            seen = true;
+        }
+    }
+    assert!(seen, "the view pass reads the graphics atlas");
+}
+
 /// The value of a u32 constant, which every module that keeps it must agree on.
 fn shared_u32_constant(modules: &[(String, naga::Module)], name: &str) -> u32 {
     let values = modules
@@ -877,7 +908,7 @@ fn geometry_resample_matches_its_wgsl_declarations() {
 #[test]
 fn output_finish_matches_its_wgsl_declarations() {
     use super::output_finish::{
-        OutputFinishParams, FINISH_DEVELOPED, FINISH_OVERLAY, FINISH_SIXTEEN_BIT,
+        OutputFinishParams, FINISH_DEVELOPED, FINISH_OVERLAY, FINISH_PROTECT, FINISH_SIXTEEN_BIT,
         OUTPUT_FINISH_WORKGROUP_EDGE,
     };
     let rust = rust_layout!(OutputFinishParams {
@@ -905,6 +936,7 @@ fn output_finish_matches_its_wgsl_declarations() {
             Some(FINISH_DEVELOPED)
         );
         assert_eq!(u32_constant(module, "FINISH_OVERLAY"), Some(FINISH_OVERLAY));
+        assert_eq!(u32_constant(module, "FINISH_PROTECT"), Some(FINISH_PROTECT));
         assert_eq!(
             u32_constant(module, "FINISH_SIXTEEN_BIT"),
             Some(FINISH_SIXTEEN_BIT)

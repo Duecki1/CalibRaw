@@ -2,11 +2,7 @@
 
 use super::*;
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct SampleWeight {
-    pub(super) index: u32,
-    pub(super) weight: f32,
-}
+use crate::pipeline::lanczos::{build_lanczos_contributions, SampleWeight};
 
 #[derive(Clone, Copy, Debug)]
 struct OutputSampleWeight {
@@ -23,6 +19,8 @@ pub(super) struct FinalSizeOutputSharpen {
     pub(super) encoded_rows: u32,
     passthrough: bool,
     watermark: Option<PreparedWatermark>,
+    /// Where Text and Image draw, which the sharpening leaves alone.
+    protection: Option<GraphicsProtection>,
 }
 
 /// How strongly the final output is sharpened when `source` pixels (width, height) become
@@ -57,7 +55,14 @@ impl FinalSizeOutputSharpen {
             encoded_rows: 0,
             passthrough: strength == 0.0 || format == ExportRowFormat::RgbF32Le,
             watermark: None,
+            protection: None,
         }
+    }
+
+    /// Leaves the pixels `protection` covers unsharpened.
+    pub(super) fn with_protection(mut self, protection: Option<GraphicsProtection>) -> Self {
+        self.protection = protection;
+        self
     }
 
     /// Blends `watermark` over the sharpened rows.
@@ -148,12 +153,17 @@ impl FinalSizeOutputSharpen {
                 let mut row = if self.passthrough {
                     Cow::Borrowed(center.as_slice())
                 } else {
-                    Cow::Owned(output_sharpen_linear_row(
-                        top,
-                        center,
-                        bottom,
-                        self.strength,
-                    )?)
+                    let mut sharpened =
+                        output_sharpen_linear_row(top, center, bottom, self.strength)?;
+                    if let Some(protection) = &self.protection {
+                        protect_sharpened_row(
+                            protection,
+                            first_row + index as u32,
+                            center,
+                            &mut sharpened,
+                        );
+                    }
+                    Cow::Owned(sharpened)
                 };
                 if let Some(watermark) = &self.watermark {
                     watermark.blend_row(first_row + index as u32, row.to_mut());
@@ -169,6 +179,32 @@ impl FinalSizeOutputSharpen {
         }
         self.pending.clear();
         Ok(())
+    }
+}
+
+/// Takes the pixels of window row `y` that `protection` covers back toward
+/// `center`, the row before sharpening, as far as they are covered.
+/// `finish_rows` in output_finish.wgsl mirrors it.
+fn protect_sharpened_row(
+    protection: &GraphicsProtection,
+    y: u32,
+    center: &[f32],
+    sharpened: &mut [f32],
+) {
+    let mut protect = vec![0.0f32; center.len() / 3];
+    if !protection.protect_row(y, &mut protect) {
+        return;
+    }
+    for ((amount, original), value) in protect
+        .iter()
+        .zip(center.chunks_exact(3))
+        .zip(sharpened.chunks_exact_mut(3))
+    {
+        if *amount > 0.0 {
+            for (value, original) in value.iter_mut().zip(original) {
+                *value += (original.max(0.0) - *value) * amount;
+            }
+        }
     }
 }
 
@@ -304,6 +340,14 @@ impl LinearLightResizer {
     }
 
     /// Blends `watermark` over the output rows.
+    pub(super) fn with_graphics_protection(
+        mut self,
+        protection: Option<GraphicsProtection>,
+    ) -> Self {
+        self.output_sharpen = self.output_sharpen.with_protection(protection);
+        self
+    }
+
     pub(super) fn with_watermark(mut self, watermark: Option<PreparedWatermark>) -> Self {
         self.output_sharpen = self.output_sharpen.with_watermark(watermark);
         self
@@ -476,74 +520,6 @@ fn invert_vertical_contributions(
         }
     }
     Ok((by_source, output_last_source))
-}
-
-pub(super) fn build_lanczos_contributions(
-    source: u32,
-    output: u32,
-) -> Result<Vec<Vec<SampleWeight>>> {
-    anyhow::ensure!(
-        source > 0 && output > 0,
-        "resize dimensions must be non-zero"
-    );
-    let mut all = Vec::new();
-    all.try_reserve_exact(output as usize)
-        .context("reserve resize contribution table")?;
-    if source == output {
-        for index in 0..output {
-            all.push(vec![SampleWeight { index, weight: 1.0 }]);
-        }
-        return Ok(all);
-    }
-
-    let scale = source as f64 / output as f64;
-    let filter_scale = scale.max(1.0);
-    let support = 3.0 * filter_scale;
-    for destination in 0..output {
-        let center = (destination as f64 + 0.5) * scale - 0.5;
-        let first = ((center - support).floor() as i64 + 1).max(0);
-        let last = ((center + support).ceil() as i64 - 1).min(i64::from(source) - 1);
-        anyhow::ensure!(first <= last, "resize kernel contains no source samples");
-        let capacity = usize::try_from(last - first + 1)
-            .context("resize kernel is too large for this platform")?;
-        let mut samples = Vec::<SampleWeight>::new();
-        samples
-            .try_reserve_exact(capacity)
-            .context("reserve resize kernel")?;
-        for source_index in first..=last {
-            let distance = (center - source_index as f64) / filter_scale;
-            let weight = lanczos3(distance) / filter_scale;
-            if weight.abs() <= 1e-15 {
-                continue;
-            }
-            samples.push(SampleWeight {
-                index: source_index as u32,
-                weight: weight as f32,
-            });
-        }
-        let sum: f32 = samples.iter().map(|sample| sample.weight).sum();
-        anyhow::ensure!(
-            sum.is_finite() && sum.abs() > 1e-12,
-            "invalid resize kernel"
-        );
-        for sample in &mut samples {
-            sample.weight /= sum;
-        }
-        all.push(samples);
-    }
-    Ok(all)
-}
-
-fn lanczos3(value: f64) -> f64 {
-    let value = value.abs();
-    if value < 1e-12 {
-        return 1.0;
-    }
-    if value >= 3.0 {
-        return 0.0;
-    }
-    let pi_value = std::f64::consts::PI * value;
-    (pi_value.sin() / pi_value) * ((pi_value / 3.0).sin() / (pi_value / 3.0))
 }
 
 fn resize_horizontal_row(source: &[f32], weights: &[Vec<SampleWeight>]) -> Result<Vec<f32>> {

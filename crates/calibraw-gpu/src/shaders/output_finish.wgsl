@@ -1,6 +1,7 @@
 #import calibraw::profile as Profile
 
-// Export output finishing: the final-size sharpening, the watermark and the sRGB encoding of
+// Export output finishing: the final-size sharpening, which leaves the pixels of the Text and
+// Image effects alone, the watermark and the sRGB encoding of
 // display-linear rows, packed into 8- or 16-bit samples (pipeline/gpu/output_finish.rs drives
 // the pass). It mirrors `output_sharpen_linear_row` (export/resize.rs),
 // `PreparedWatermark::blend_row` (export/watermark.rs) and `encode_output_row` with an sRGB
@@ -37,6 +38,8 @@ const FINISH_OVERLAY: u32 = 1u;
 const FINISH_SIXTEEN_BIT: u32 = 2u;
 // The source has already been developed.
 const FINISH_DEVELOPED: u32 = 4u;
+// `protect` holds how much of each pixel of the finished rows the sharpening leaves alone.
+const FINISH_PROTECT: u32 = 8u;
 
 @group(0) @binding(0) var<uniform> params: OutputFinishParams;
 // Interleaved RGB of the band, `size.x` pixels a row.
@@ -50,6 +53,9 @@ const FINISH_DEVELOPED: u32 = 4u;
 @group(0) @binding(4) var<storage, read_write> finished: array<u32>;
 // Set to 1 when a finished pixel is not finite, which the CPU reports as an error.
 @group(0) @binding(5) var<storage, read_write> status: atomic<u32>;
+// Per pixel of the finished rows: how much of it the sharpening leaves alone, 0 to 1
+// (`GraphicsProtection` in export/graphics_protection.rs).
+@group(0) @binding(6) var<storage, read> protect: array<f32>;
 
 // Image row y, column x of the band or of the history above it.
 fn input_rgb(x: u32, y: u32) -> vec3<f32> {
@@ -142,6 +148,13 @@ fn finish_rows(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     let pixel = id.y * width + x;
+    // `protect_sharpened_row` in export/resize.rs.
+    if ((params.flags & FINISH_PROTECT) != 0u) {
+        let amount = protect[pixel];
+        if (amount > 0.0) {
+            rgb += (max(center, vec3<f32>(0.0)) - rgb) * amount;
+        }
+    }
     if ((params.flags & FINISH_OVERLAY) != 0u) {
         let watermark = overlay[pixel];
         if (watermark.w > 0.0) {

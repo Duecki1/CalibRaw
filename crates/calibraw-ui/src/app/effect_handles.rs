@@ -1,8 +1,8 @@
 //! Edits of effect components made outside their own cards.
 //!
 //! On-canvas controls for effects with a place in the photo: Relight's
-//! lights and Light Rays' sources, the Radial Blur and Vignette centers and
-//! the Tilt-Shift focus band. The preview (`ui::preview::tools::effect_handles`)
+//! lights and Light Rays' sources, the Radial Blur and Vignette centers, the
+//! Tilt-Shift focus band and the frames of Text's blocks and Image's images. The preview (`ui::preview::tools::effect_handles`)
 //! draws them for each such effect whose card is on screen and returns these
 //! actions; `apply_effect_handle_actions` edits the settings within the same
 //! parameter ranges as the card's sliders. The handles are the only place a
@@ -66,16 +66,18 @@ impl SelectedInstances {
 }
 
 /// Effects with on-canvas controls.
-pub(crate) const EFFECTS_WITH_HANDLES: [MaskEffect; 5] = [
+pub(crate) const EFFECTS_WITH_HANDLES: [MaskEffect; 7] = [
     MaskEffect::Relight,
     MaskEffect::LightShafts,
     MaskEffect::RadialBlur,
     MaskEffect::TiltShift,
     MaskEffect::Vignette,
+    MaskEffect::Text,
+    MaskEffect::Image,
 ];
 
 /// An effect the preview shows controls for, with a copy of its settings.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct EffectHandle {
     pub(crate) target: EffectComponentRef,
     pub(crate) effect: MaskEffect,
@@ -101,6 +103,8 @@ pub(crate) enum EffectHandleEdit {
     FocusWidth(f32),
     /// Tilt-Shift's transition width.
     Feather(f32),
+    /// A Text block's font size or an Image's size.
+    Size(f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -178,7 +182,7 @@ impl CalibRawApp {
                 EffectHandle {
                     target,
                     effect: component.effect,
-                    settings: component.settings,
+                    settings: component.settings.clone(),
                     selected: self.develop_ui.effect_instances.get(
                         target.list(),
                         component.effect,
@@ -205,7 +209,7 @@ impl CalibRawApp {
             return false;
         };
         let effect = component.effect;
-        let before = component.settings;
+        let before = component.settings.clone();
         apply_edit(
             effect,
             &mut component.settings,
@@ -262,8 +266,10 @@ fn apply_edit(
     instance: usize,
     edit: EffectHandleEdit,
 ) {
-    use effect_params::{light_shafts, radial_blur, relight, tilt_shift, vignette};
-    use EffectHandleEdit::{Angle, Depth, Feather, FocusWidth, Position, Select};
+    use effect_params::{
+        graphic, image, light_shafts, radial_blur, relight, text, tilt_shift, vignette,
+    };
+    use EffectHandleEdit::{Angle, Depth, Feather, FocusWidth, Position, Select, Size};
     let place =
         |slot: &mut [f32; 2], specs: [effect_params::FloatParamSpec; 2], position: [f32; 2]| {
             *slot = [specs[0].clamp(position[0]), specs[1].clamp(position[1])];
@@ -316,6 +322,34 @@ fn apply_edit(
         }
         (MaskEffect::TiltShift, Feather(width)) => {
             settings.tilt_shift.feather = tilt_shift::FEATHER.clamp(width);
+        }
+        (MaskEffect::Text, Position(position)) => {
+            if let Some(block) = settings.text.blocks.get_mut(instance) {
+                place(
+                    &mut block.position,
+                    [graphic::POSITION_X, graphic::POSITION_Y],
+                    position,
+                );
+            }
+        }
+        (MaskEffect::Text, Size(size)) => {
+            if let Some(block) = settings.text.blocks.get_mut(instance) {
+                block.size = text::SIZE.clamp(size);
+            }
+        }
+        (MaskEffect::Image, Position(position)) => {
+            if let Some(item) = settings.image.items.get_mut(instance) {
+                place(
+                    &mut item.position,
+                    [graphic::POSITION_X, graphic::POSITION_Y],
+                    position,
+                );
+            }
+        }
+        (MaskEffect::Image, Size(size)) => {
+            if let Some(item) = settings.image.items.get_mut(instance) {
+                item.size = image::SIZE.clamp(size);
+            }
         }
         _ => {}
     }

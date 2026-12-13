@@ -244,6 +244,7 @@ impl Sidebar {
         let mut geometry_changed = false;
         let mut adjustments_changed = false;
         let mut outline_changed = false;
+        let mut graphic = None;
         let full_image_mask_changed;
         let selected_is_subject = app.masks.stack.masks[mask_index]
             .components
@@ -383,6 +384,7 @@ impl Sidebar {
                         &mut mask.effect_components,
                         crate::app::EffectList::Mask(mask_index),
                         &mut app.develop_ui.effect_instances,
+                        &mut graphic,
                     );
                 }
                 MaskStripOrientation::Vertical => {
@@ -423,6 +425,7 @@ impl Sidebar {
                                 crate::app::EffectList::Mask(mask_index),
                                 &mut app.develop_ui.effect_instances,
                                 &mut app.develop_ui.mask_effect_component,
+                                &mut graphic,
                             );
                         }
                         section => {
@@ -517,6 +520,9 @@ impl Sidebar {
             app.mark_mask_geometry_dirty(mask_index);
         } else if adjustments_changed {
             app.mark_mask_adjustments_dirty();
+        }
+        if let Some(request) = graphic {
+            app.request_effect_graphic(request);
         }
         // The section headings' eyes and menus act through the mask list's
         // commands, after the controls' edits.

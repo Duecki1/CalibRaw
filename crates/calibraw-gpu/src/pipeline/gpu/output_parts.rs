@@ -23,8 +23,8 @@
 //! - the view node alone reads the global and mask colour mixer, the
 //!   treatment (black and white), colour grading, hue rotation, brightness,
 //!   Blacks, point colours and the LUT
-//!   (view_transform.wgsl, look_lut.wgsl), and Vignette's frame in the
-//!   cropped output (film_finish.wgsl, the only caller of
+//!   (view_transform.wgsl, look_lut.wgsl), and the frame in the cropped
+//!   output (film_finish.wgsl and graphics.wgsl read it with
 //!   `effect_output_uv`), which a crop or straighten changes;
 //! - the view node reads the display tone curve (Contrast and the curve's
 //!   shape, `sigmoid_*` in tonemap.wgsl); before it only the Glow's core

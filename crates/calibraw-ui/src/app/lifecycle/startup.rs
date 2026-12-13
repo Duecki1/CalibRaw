@@ -217,6 +217,7 @@ impl CalibRawApp {
                 mask_effect_component: None,
                 mask_effect_mask: None,
                 effect_instances: Default::default(),
+                effect_graphics: Default::default(),
                 tone_curve_tab: ToneCurveTab::default(),
                 color_grade_tab: ColorGradeTab::default(),
                 hsl_mixer_color: HslMixerColor::default(),
@@ -504,6 +505,7 @@ impl CalibRawApp {
         };
         let mut app = app;
         app.load_saved_watermark();
+        app.load_imported_fonts();
         app.ui.onboarding_step = OnboardingStep::pending(&app).first().copied();
         if caps.has_folders() {
             if let Some(folder) = last_library_folder.filter(|folder| folder.is_dir()) {

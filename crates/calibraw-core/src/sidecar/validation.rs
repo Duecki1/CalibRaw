@@ -194,6 +194,7 @@ pub(super) fn validate_edit_state(edits: &EditState) -> Result<(), SidecarError>
     }
 
     validate_effect_components(&stack.global_effects)?;
+    validate_graphic_images(stack)?;
 
     for (mask_index, mask) in stack.masks.iter().enumerate() {
         finite("mask opacity", &[mask.opacity])?;

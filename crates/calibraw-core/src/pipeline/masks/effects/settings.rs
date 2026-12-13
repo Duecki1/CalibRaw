@@ -3,9 +3,10 @@
 
 use super::lanes::{EffectLanes, PackContext};
 use super::params::{ColorParamSpec, FloatParamSpec, ToggleSpec};
+use crate::pipeline::graphics::GraphicContent;
 
 /// The settings of one effect (`MaskEffectSettings` holds one of each).
-pub trait EffectSettings: Copy + Default + PartialEq {
+pub trait EffectSettings: Clone + Default + PartialEq {
     /// The lanes [`Self::pack`] fills, for the shaders (`effect_lanes!`).
     const LANES: &'static [super::lanes::LaneName];
 
@@ -45,6 +46,13 @@ pub trait EffectSettings: Copy + Default + PartialEq {
     /// Writes the values the shader reads into [`Self::LANES`], for the slot
     /// of instance `context.instance`.
     fn pack(&self, lanes: &mut EffectLanes, context: &PackContext);
+
+    /// What instance `instance` draws over the photo, for Text and Image,
+    /// whose renderers draw it into the slot's place (calibraw-gpu's graphics
+    /// atlas); none for every other effect.
+    fn graphic(&self, _instance: usize) -> Option<GraphicContent> {
+        None
+    }
 }
 
 /// One stored value with its spec.

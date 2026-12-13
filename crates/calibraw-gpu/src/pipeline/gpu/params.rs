@@ -1,6 +1,7 @@
 //! `GpuParams`: edit parameters packed into the uniform layouts the WGSL stages read.
 
 use super::defocus::{defocus_reaches_map, is_defocus};
+use super::graphics_atlas::SlotGraphic;
 use super::styled_glow::{
     is_styled_glow, styled_glow_near_top, styled_glow_splits_spread, styled_glow_streaks,
     styled_glow_streaks_of, StyledGlowStreaks,
@@ -477,6 +478,18 @@ impl MaskData {
         row[lane.index() % 4]
     }
 
+    /// Sets an effect slot's lane, for values the GPU pipeline adds as it
+    /// uploads the slot (the graphics atlas's `ATLAS_*`).
+    pub(super) fn set_lane(&mut self, lane: Lane, value: f32) {
+        let row = match lane.index() / 4 {
+            0 => &mut self.adjust_0,
+            1 => &mut self.adjust_1,
+            2 => &mut self.adjust_2,
+            _ => &mut self.adjust_3,
+        };
+        row[lane.index() % 4] = value;
+    }
+
     /// A percentage lane as a fraction in [0, 1] (`mask_effect_percent`).
     pub(super) fn percent(&self, lane: Lane) -> f32 {
         (self.lane(lane) / 100.0).clamp(0.0, 1.0)
@@ -505,6 +518,9 @@ pub struct GpuParams {
     pub(super) scene_tone: SceneToneUniforms,
     pub(super) effects: EffectsUniforms,
     mask_data: Box<[MaskData]>,
+    /// What the Text and Image slots of `mask_data` draw, which the pipeline
+    /// uploads to its graphics atlas with the parameters.
+    graphics: Vec<SlotGraphic>,
     /// The depth result the scene bake is made from (`scene`).
     pub(super) depth_result: Option<SceneDepth>,
     /// How carefully the costly effects render.
@@ -560,6 +576,18 @@ impl GpuParams {
     pub(super) fn mask_slots(&self) -> &[MaskData] {
         let count = (self.scene_tone.mask_counts[0] as usize).min(MAX_RENDER_MASK_SLOTS);
         &self.mask_data[..count]
+    }
+
+    /// What the Text and Image slots draw.
+    pub(super) fn graphics(&self) -> &[SlotGraphic] {
+        &self.graphics
+    }
+
+    /// The output frame in pixels (`effect_output_size`), which the graphics
+    /// atlas draws its blocks for.
+    pub(super) fn output_frame(&self) -> [f32; 2] {
+        let [width, height, ..] = self.effects.vignette_frame;
+        [width.max(1.0), height.max(1.0)]
     }
 }
 
@@ -802,7 +830,7 @@ impl GpuParams {
                 full_height,
             },
         };
-        let mask_data = pack_mask_params(masks, exposure.renders_monochrome());
+        let (mask_data, graphics) = pack_mask_params(masks, exposure.renders_monochrome());
         let capture = processing_capture_deconvolution(&context);
         let (camera, highlight_model) = pack_camera_params(&context, capture);
         Self {
@@ -812,6 +840,7 @@ impl GpuParams {
             scene_tone: pack_scene_tone_params(&context),
             effects: pack_effect_params(&context, &mask_data),
             mask_data,
+            graphics,
             depth_result: masks.scene_depth.clone(),
             render_tier: RenderTier::default(),
             look_lut: None,

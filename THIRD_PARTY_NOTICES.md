@@ -230,6 +230,10 @@ included.
 
 ## Bundled data
 
+The Text effect bundles Noto Sans, Noto Serif and Noto Sans Mono under the
+SIL Open Font License 1.1. The license and copyright notice are in
+`crates/calibraw-core/fonts/OFL.txt` and reproduced in `THIRD_PARTY_LICENSES.md`.
+
 `data/wb_presets.json` is a compact snapshot derived from darktable's white
 balance preset database. It is covered by the darktable GPL-3.0-or-later notice
 above. The exact CalibRaw snapshot has SHA-256

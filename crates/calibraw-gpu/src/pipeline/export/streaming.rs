@@ -46,7 +46,8 @@ fn render_photo_rows<W: Write + Send>(
         row_format,
         request.raw.uses_display_tones(request.exposure),
     )?
-    .with_watermark(PreparedWatermark::for_request(&request)?);
+    .with_watermark(PreparedWatermark::for_request(&request)?)
+    .with_graphics_protection(GraphicsProtection::for_request(&request));
     let whole = NativeRect {
         x: 0,
         y: 0,
@@ -264,6 +265,9 @@ where
     tile_pipeline
         .prepare_look_lut(queue, first_params.look_lut())
         .context("upload the LUT")?;
+    tile_pipeline
+        .prepare_export_graphics(queue, &first_params)
+        .context("prepare Text and Image overlays")?;
     tile_pipeline
         .update_full_image_mask_layers(
             queue,

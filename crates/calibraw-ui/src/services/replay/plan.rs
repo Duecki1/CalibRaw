@@ -281,7 +281,7 @@ fn effects_used(masks: &MaskStack) -> bool {
                         && EffectComponent {
                             effect: mask.effect,
                             enabled: true,
-                            settings: mask.effect_settings,
+                            settings: mask.effect_settings.clone(),
                         }
                         .is_active())
             })

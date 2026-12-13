@@ -71,6 +71,7 @@ mod brush_adjust;
 mod carousel;
 mod compare;
 mod develop_state;
+mod effect_graphics;
 mod effect_handles;
 mod export_state;
 mod frame;
@@ -98,6 +99,9 @@ pub(crate) use compare::{
 };
 pub(crate) use decoded_raw_cache::{DecodeKey, DecodeRequest, DecodedRaw, DecodedRawCache};
 pub(crate) use develop_state::*;
+pub(crate) use effect_graphics::{
+    EffectGraphicRequest, EffectGraphicsState, GraphicPick, GraphicPickKind,
+};
 pub(crate) use effect_handles::{
     EffectComponentRef, EffectHandle, EffectHandleAction, EffectHandleEdit, EffectList,
     SelectedInstances,

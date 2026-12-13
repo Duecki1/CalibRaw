@@ -30,6 +30,7 @@ mod diagnostics;
 mod effect_inputs;
 mod effect_programs;
 mod geometry_resample;
+mod graphics_atlas;
 mod histogram;
 mod mask_layers;
 mod output_finish;
@@ -70,7 +71,9 @@ pub(crate) use geometry_resample::{
     resample_geometry, GeometryFootprint, GeometrySource, LinearRows, ResampledBands,
 };
 pub use histogram::{PreviewHistogram, PreviewHistogramGpu};
-pub(crate) use output_finish::{FinishOverlay, FinishedSamples, OutputFinish, OutputFinishSpec};
+pub(crate) use output_finish::{
+    FinishOverlay, FinishProtection, FinishedSamples, OutputFinish, OutputFinishSpec,
+};
 use output_parts::{
     BuildRevision, OutputInputs, OutputPart, OutputResume, OutputStart, OutputTextures,
     SharedMapBuilds,
@@ -921,7 +924,8 @@ impl RawGpuPipeline {
                 );
             }
         }
-        self.upload_mask_slots(queue, params.mask_slots());
+        let slots = self.slots_with_graphics(queue, params);
+        self.upload_mask_slots(queue, &slots);
         self.uploaded_effects.store(
             EffectSet::of_slots(params.mask_slots()).bits(),
             Ordering::Release,
@@ -934,6 +938,53 @@ impl RawGpuPipeline {
             scene_tone,
             effects,
         }
+    }
+
+    /// `params`' mask slots with the places of their text and images in the
+    /// graphics atlas, which is uploaded first. Slots that draw neither are
+    /// returned as they are.
+    fn slots_with_graphics<'a>(
+        &self,
+        queue: &wgpu::Queue,
+        params: &'a GpuParams,
+    ) -> std::borrow::Cow<'a, [MaskData]> {
+        match self.prepare_graphic_slots(queue, params) {
+            Ok(slots) => slots,
+            Err(error) => {
+                log::error!("rendering without text and images: {error:#}");
+                calibraw_core::diagnostics::record(format!("Graphics atlas failed: {error:#}"));
+                std::borrow::Cow::Borrowed(params.mask_slots())
+            }
+        }
+    }
+
+    fn prepare_graphic_slots<'a>(
+        &self,
+        queue: &wgpu::Queue,
+        params: &'a GpuParams,
+    ) -> Result<std::borrow::Cow<'a, [MaskData]>> {
+        let slots = params.mask_slots();
+        if params.graphics().is_empty() {
+            self.effect_inputs.clear_graphics();
+            return Ok(std::borrow::Cow::Borrowed(slots));
+        }
+        let mut slots = slots.to_vec();
+        self.effect_inputs.prepare_graphics(
+            queue,
+            &mut slots,
+            params.graphics(),
+            params.output_frame(),
+        )?;
+        Ok(std::borrow::Cow::Owned(slots))
+    }
+
+    /// Validates and prepares the graphics before an export starts writing.
+    pub(crate) fn prepare_export_graphics(
+        &self,
+        queue: &wgpu::Queue,
+        params: &GpuParams,
+    ) -> Result<()> {
+        self.prepare_graphic_slots(queue, params).map(|_| ())
     }
 
     /// Uploads `slots`, the mask slots in use, unless the buffer already

@@ -1,5 +1,6 @@
 // Film effects use the same full-image coordinates in previews and export tiles.
-// Grain and vignette are applied after the display transform. Every module
+// Grain and vignette are applied after the display transform, then Text and
+// Image draw over them (graphics.wgsl). Every module
 // retains its own controls. Grain and Vignette read the photo only through the
 // effect API (effect_api.wgsl); Vignette's calibration (`vignette_*_fit`) is its
 // own input.
@@ -213,5 +214,6 @@ fn apply_film_finish_modules(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f32> 
             rgb = mix(rgb, adjusted, weight);
         }
     }
-    return rgb;
+    // Text and images go over the finished photo (graphics.wgsl).
+    return apply_graphics(pos, rgb);
 }

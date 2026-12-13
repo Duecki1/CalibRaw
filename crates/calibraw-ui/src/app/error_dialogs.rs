@@ -31,6 +31,8 @@ pub(crate) enum ErrorKind {
     Presets,
     Luts,
     Watermark,
+    /// A Text font or Image picture could not be imported.
+    EffectGraphic,
     AiDenoise,
     AiDenoiseNotSaved,
     AiMask,
@@ -80,6 +82,7 @@ impl ErrorKind {
             Self::Presets => tr("Presets failed"),
             Self::Luts => tr("LUTs failed"),
             Self::Watermark => tr("Watermark failed"),
+            Self::EffectGraphic => tr("Import failed"),
             Self::AiDenoise => tr("AI denoise failed"),
             Self::AiDenoiseNotSaved => tr("AI denoise not saved"),
             Self::AiMask => tr("AI mask failed"),

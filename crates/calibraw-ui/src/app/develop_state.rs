@@ -593,6 +593,8 @@ pub(crate) struct DevelopUiState {
     /// The light or ray source each effect card with several shows, and
     /// whose canvas handle is active.
     pub(crate) effect_instances: crate::app::SelectedInstances,
+    /// The Text or Image file being picked or read.
+    pub(crate) effect_graphics: crate::app::EffectGraphicsState,
     pub(crate) tone_curve_tab: ToneCurveTab,
     pub(crate) color_grade_tab: ColorGradeTab,
     pub(crate) hsl_mixer_color: HslMixerColor,

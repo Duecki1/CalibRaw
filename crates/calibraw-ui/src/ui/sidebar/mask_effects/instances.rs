@@ -1,5 +1,5 @@
 //! The row of an effect card that lists its instances (Relight's lights, Light
-//! Rays' sources): one chip per instance in its colour, then Add and Remove.
+//! Rays' sources, Text's blocks, Image's images): one chip per instance in its colour, then Add and Remove.
 //! The card shows the controls of the selected instance below the row.
 
 use super::{egui, Ui};
@@ -30,6 +30,20 @@ pub(super) const SOURCES: InstanceNames = InstanceNames {
     no_room: "No room for another source",
 };
 
+pub(super) const TEXT_BLOCKS: InstanceNames = InstanceNames {
+    item: "Text {number}",
+    add: "Add text",
+    remove: "Remove text",
+    no_room: "No room for more text",
+};
+
+pub(super) const IMAGES: InstanceNames = InstanceNames {
+    item: "Image {number}",
+    add: "Add image",
+    remove: "Remove image",
+    no_room: "No room for another image",
+};
+
 /// Which instance the card shows, and whether its effect list has a place
 /// for one more ([`crate::pipeline::effect_places`]).
 pub(crate) struct InstanceSelection<'a> {
@@ -41,7 +55,7 @@ pub(crate) struct InstanceSelection<'a> {
 /// selected instance after it and selects the copy; Remove deletes the
 /// selected instance, unless it is the last. Returns whether the instances
 /// changed.
-pub(super) fn instance_row<T: Copy + Default>(
+pub(super) fn instance_row<T: Clone + Default>(
     ui: &mut Ui,
     instances: &mut EffectInstances<T>,
     selection: &mut InstanceSelection<'_>,

@@ -20,14 +20,15 @@ pub use effects::{
     EdgeGlowEffectSettings, EffectControl, EffectControls, EffectDetails, EffectFamily,
     EffectInstances, EffectLanes, EffectOption, EffectPass, EffectReach, EffectSettings,
     EffectSettingsVisitor, EffectStyle, FogEffectSettings, GlowEffectSettings, GlowSplitMode,
-    GlowStyle, GrainEffectSettings, HalationEffectSettings, Lane, LaneName,
-    LegacyHighlightGlowEffectSettings, LensBlurEffectSettings, LightColorMode,
+    GlowStyle, GrainEffectSettings, HalationEffectSettings, ImageEffectSettings, ImageItem, Lane,
+    LaneName, LegacyHighlightGlowEffectSettings, LensBlurEffectSettings, LightColorMode,
     LightRaysEffectSettings, LightShaftSource, LightShaftsEffectSettings, LightShaftsMode,
     MaskEffect, MaskEffectCategory, MaskEffectSettings, MotionBlurEffectSettings,
     NeonEffectSettings, PackContext, PixelateEffectSettings, RadialBlurEffectSettings,
     RadialBlurMode, ReachGroup, RelightEffectSettings, RelightLight, SceneNeed, SceneNeeds,
-    SharpenEffectSettings, SmokeEffectSettings, StarPoints, StyledGlowEffectSettings,
-    TiltShiftEffectSettings, VignetteEffectSettings, MAX_EFFECT_INSTANCES, OPTION_COUNT,
+    SharpenEffectSettings, SmokeEffectSettings, StarPoints, StyledGlowEffectSettings, TextBlock,
+    TextEffectSettings, TiltShiftEffectSettings, VignetteEffectSettings, MAX_EFFECT_INSTANCES,
+    OPTION_COUNT,
 };
 
 mod area;
@@ -476,7 +477,7 @@ impl MaskStack {
                         || active(&EffectComponent {
                             effect: mask.effect,
                             enabled: true,
-                            settings: mask.effect_settings,
+                            settings: mask.effect_settings.clone(),
                         }))
             })
     }

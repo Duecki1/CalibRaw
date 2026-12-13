@@ -16,6 +16,7 @@ mod families;
 mod fog;
 mod glow;
 mod grain;
+mod image;
 mod instances;
 mod lanes;
 mod legacy;
@@ -31,6 +32,7 @@ mod settings;
 mod sharpen;
 mod smoke;
 mod styled_glow;
+mod text;
 mod tilt_shift;
 mod vignette;
 mod warmth;
@@ -43,6 +45,7 @@ pub use families::{EffectFamily, EffectStyle};
 pub use fog::FogEffectSettings;
 pub use glow::GlowEffectSettings;
 pub use grain::GrainEffectSettings;
+pub use image::{ImageEffectSettings, ImageItem};
 pub use instances::{EffectInstances, MAX_EFFECT_INSTANCES};
 pub use lanes::{ColorLane, EffectLanes, EffectOption, Lane, LaneName, PackContext, OPTION_COUNT};
 pub use legacy::halation::HalationEffectSettings;
@@ -60,6 +63,7 @@ pub use settings::{EffectControl, EffectControls, EffectDetails, EffectSettings}
 pub use sharpen::SharpenEffectSettings;
 pub use smoke::SmokeEffectSettings;
 pub use styled_glow::{GlowSplitMode, GlowStyle, StarPoints, StyledGlowEffectSettings};
+pub use text::{TextBlock, TextEffectSettings};
 pub use tilt_shift::TiltShiftEffectSettings;
 pub use vignette::VignetteEffectSettings;
 pub use warmth::LightColorMode;
@@ -68,6 +72,7 @@ pub use warmth::LightColorMode;
 // registry names them.
 use legacy::{halation, highlight_glow as legacy_highlight_glow, lens_blur, light_rays};
 
+use crate::pipeline::graphics::GraphicContent;
 use crate::pipeline::processing::{
     CAPTURE_SHARPEN_SUPPORT, COLOR_FRINGE_SUPPORT, EDGE_GLOW_SUPPORT, FOCUS_BLUR_SUPPORT,
     GLOW_SUPPORT, MASK_BLUR_SUPPORT, NEON_SUPPORT, PIXELATE_SUPPORT,
@@ -230,7 +235,7 @@ macro_rules! mask_effects {
             }
         }
 
-        #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+        #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
         pub struct MaskEffectSettings {
             $(
                 #[serde(default, skip_serializing_if = "is_default")]
@@ -285,6 +290,16 @@ macro_rules! mask_effects {
                 Some(slot)
             }
 
+            /// What instance `instance` of `effect` draws, for the effects
+            /// that draw text or images over the photo
+            /// ([`EffectSettings::graphic`]).
+            pub fn graphic(&self, effect: MaskEffect, instance: usize) -> Option<GraphicContent> {
+                match effect {
+                    MaskEffect::Adjustment => None,
+                    $(MaskEffect::$variant => self.$field.graphic(instance),)+
+                }
+            }
+
             /// Runs `visitor` on the settings of `effect`; `None` for an
             /// adjustment.
             pub fn visit_mut<V: EffectSettingsVisitor>(
@@ -303,7 +318,7 @@ macro_rules! mask_effects {
             fn fields(&self, effect: MaskEffect) -> Option<serde_json::Value> {
                 match effect {
                     MaskEffect::Adjustment => None,
-                    $(MaskEffect::$variant => serde_json::to_value(self.$field).ok(),)+
+                    $(MaskEffect::$variant => serde_json::to_value(&self.$field).ok(),)+
                 }
             }
 
@@ -563,6 +578,26 @@ mask_effects! {
         passes: [Creative],
         reach: Creative(COLOR_FRINGE_SUPPORT),
     }
+    Text {
+        label: "Text",
+        description: "Write text over the photo, such as a title or a credit. Each block has its own font, size, color and place in the frame; the mask controls where it shows.",
+        shader_id: 25,
+        category: TextAndImage,
+        family: Text,
+        settings: text: TextEffectSettings,
+        passes: [DisplayFinish],
+        reach: Pixel,
+    }
+    Image {
+        label: "Image",
+        description: "Place an image over the photo, such as a logo or a signature. Transparent parts of the image let the photo show through; the mask controls where it shows.",
+        shader_id: 26,
+        category: TextAndImage,
+        family: Image,
+        settings: image: ImageEffectSettings,
+        passes: [DisplayFinish],
+        reach: Pixel,
+    }
 }
 
 impl MaskEffect {
@@ -587,6 +622,8 @@ impl MaskEffect {
         Self::Smoke,
         Self::Grain,
         Self::Vignette,
+        Self::Text,
+        Self::Image,
         Self::Halation,
         Self::LegacyHighlightGlow,
         Self::LightRays,
@@ -652,15 +689,17 @@ pub enum MaskEffectCategory {
     Stylize,
     Texture,
     FilmAndFinish,
+    TextAndImage,
 }
 
 impl MaskEffectCategory {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::BlurAndFocus,
         Self::GlowAndLight,
         Self::Stylize,
         Self::Texture,
         Self::FilmAndFinish,
+        Self::TextAndImage,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -670,6 +709,7 @@ impl MaskEffectCategory {
             Self::Stylize => "Stylize",
             Self::Texture => "Atmosphere",
             Self::FilmAndFinish => "Film & Finish",
+            Self::TextAndImage => "Text & Image",
         }
     }
 }

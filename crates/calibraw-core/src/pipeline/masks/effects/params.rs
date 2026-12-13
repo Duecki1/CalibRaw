@@ -1222,3 +1222,83 @@ pub mod smoke {
         "Choose the color of the smoke plumes.",
     );
 }
+
+/// Where Text and Image place a block over the photo, and how strongly.
+/// Positions are the block's center in percent of the cropped and rotated
+/// frame, as Vignette's center is.
+pub mod graphic {
+    use super::*;
+
+    float_param!(
+        POSITION_X,
+        "Position X",
+        0.0,
+        100.0,
+        50.0,
+        0.5,
+        1,
+        Some("Places the center horizontally, as a percentage of the cropped and rotated frame width."),
+    );
+    float_param!(
+        POSITION_Y,
+        "Position Y",
+        0.0,
+        100.0,
+        50.0,
+        0.5,
+        1,
+        Some("Places the center vertically, as a percentage of the cropped and rotated frame height."),
+    );
+    float_param!(
+        ROTATION,
+        "Rotation",
+        -180.0,
+        180.0,
+        0.0,
+        0.5,
+        1,
+        Some("Turns the block around its center, clockwise for positive angles."),
+    );
+    float_param!(OPACITY, "Opacity", 0.0, 100.0, 100.0, 1.0, 0, None);
+}
+
+pub mod text {
+    use super::*;
+
+    pub use super::graphic::{OPACITY, POSITION_X, POSITION_Y, ROTATION};
+
+    float_param!(
+        SIZE,
+        "Size",
+        0.5,
+        50.0,
+        6.0,
+        0.1,
+        1,
+        Some("The font size, as a percentage of the frame's shorter side."),
+    );
+    color_param!(
+        COLOR,
+        "Color",
+        "Text color",
+        [1.0, 1.0, 1.0],
+        "Choose the color of the text.",
+    );
+}
+
+pub mod image {
+    use super::*;
+
+    pub use super::graphic::{OPACITY, POSITION_X, POSITION_Y, ROTATION};
+
+    float_param!(
+        SIZE,
+        "Size",
+        1.0,
+        200.0,
+        30.0,
+        0.5,
+        1,
+        Some("The image's longer side, as a percentage of the frame's shorter side."),
+    );
+}

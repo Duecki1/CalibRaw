@@ -629,6 +629,7 @@ impl Sidebar {
                 mask_effects::reveal_effect_card(ui.ctx(), effect);
             }
         }
+        let mut graphic = None;
         let changed = if layout == ScreenLayout::Vertical {
             Self::show_selected_effect_component(
                 ui,
@@ -636,6 +637,7 @@ impl Sidebar {
                 crate::app::EffectList::Global,
                 &mut app.develop_ui.effect_instances,
                 &mut app.develop_ui.effect_component,
+                &mut graphic,
             )
         } else {
             Self::show_effect_components(
@@ -643,10 +645,14 @@ impl Sidebar {
                 &mut app.masks.stack.global_effects,
                 crate::app::EffectList::Global,
                 &mut app.develop_ui.effect_instances,
+                &mut graphic,
             )
         };
         if changed {
             app.mark_mask_adjustments_dirty();
+        }
+        if let Some(request) = graphic {
+            app.request_effect_graphic(request);
         }
     }
 

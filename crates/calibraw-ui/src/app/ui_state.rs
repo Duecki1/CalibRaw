@@ -18,6 +18,8 @@ pub(crate) enum DesktopPickerEvent {
     PresetFiles(Option<Vec<PathBuf>>),
     LutFiles(Option<Vec<PathBuf>>),
     WatermarkImage(Option<PathBuf>),
+    /// A Text font or Image picture for the open effect-graphic request.
+    EffectGraphic(Option<PathBuf>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

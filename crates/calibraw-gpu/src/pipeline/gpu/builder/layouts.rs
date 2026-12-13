@@ -684,6 +684,8 @@ pub(in crate::pipeline::gpu) fn create_bind_group_layouts(
             storage_texture_entry(29, work_format, wgpu::StorageTextureAccess::WriteOnly),
             storage_buffer_entry(33, true),
             texture_3d_entry(61),
+            // The graphics atlas, read with textureLoad (graphics.wgsl).
+            texture_entry(62, wgpu::TextureSampleType::Float { filterable: false }),
         ],
     );
     let bgl_adjust_render =

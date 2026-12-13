@@ -145,7 +145,7 @@ pub(in crate::ui::sidebar) fn effect_picker_menu(
 struct Tile {
     pick: EffectPick,
     label: &'static str,
-    icon: moduwu_design::Icon,
+    icon: moduwu_design::Glyph<'static>,
     help: Option<&'static str>,
     added: bool,
     enabled: bool,
@@ -197,7 +197,7 @@ fn effect_picker(
                 tiles.push(Tile {
                     pick,
                     label: super::super::adjustment_cards::card_title_text(title),
-                    icon,
+                    icon: icon.into(),
                     help: Some(help),
                     added,
                     enabled: !added,
@@ -277,10 +277,14 @@ fn effect_tile(ui: &mut Ui, tile: &Tile, width: f32) -> egui::Response {
     ui.add_enabled(tile.enabled, icon_tile)
 }
 
-pub(in crate::ui::sidebar) fn effect_icon(effect: MaskEffect) -> moduwu_design::Icon {
+/// The effect's icon: Moduwu's, or a Phosphor glyph for Text, which Moduwu
+/// has no icon for.
+pub(in crate::ui::sidebar) fn effect_icon(effect: MaskEffect) -> moduwu_design::Glyph<'static> {
     use moduwu_design::Icon;
 
-    match effect {
+    let icon = match effect {
+        MaskEffect::Text => return moduwu_design::Glyph::Text(egui_phosphor::bold::TEXT_T),
+        MaskEffect::Image => Icon::Image,
         MaskEffect::Adjustment => Icon::Sliders,
         MaskEffect::Blur => Icon::Blur,
         MaskEffect::Defocus | MaskEffect::LensBlur => Icon::Hexagon,
@@ -301,5 +305,6 @@ pub(in crate::ui::sidebar) fn effect_icon(effect: MaskEffect) -> moduwu_design::
         MaskEffect::Grain => Icon::Grain,
         MaskEffect::Halation => Icon::Radial,
         MaskEffect::Vignette => Icon::Vignette,
-    }
+    };
+    icon.into()
 }

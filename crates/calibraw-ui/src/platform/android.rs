@@ -282,6 +282,18 @@ impl Platform for AndroidPlatform {
         calibraw_ffi::open_watermark_image(&self.app)
     }
 
+    fn take_effect_graphic_result(&self) -> Option<StagedFilesResult> {
+        calibraw_ffi::take_effect_graphic_result().map(staged_files_result)
+    }
+
+    fn open_effect_image(&self) -> Result<(), String> {
+        calibraw_ffi::open_effect_image(&self.app)
+    }
+
+    fn open_font_file(&self) -> Result<(), String> {
+        calibraw_ffi::open_font_file(&self.app)
+    }
+
     fn remove_camera_profile_mirror(&self, path: &Path) -> Result<(), String> {
         calibraw_ffi::remove_camera_profile_mirror(&self.app, path)
     }

@@ -147,6 +147,8 @@ static CAMERA_PROFILE_FOLDER_RESULTS: OnceLock<Mutex<VecDeque<CameraProfileFolde
     OnceLock::new();
 static LUT_FILES_RESULTS: OnceLock<Mutex<VecDeque<StagedFilesResult>>> = OnceLock::new();
 static WATERMARK_IMAGE_RESULTS: OnceLock<Mutex<VecDeque<StagedFilesResult>>> = OnceLock::new();
+/// Text fonts and Image pictures, one picker open at a time.
+static EFFECT_GRAPHIC_RESULTS: OnceLock<Mutex<VecDeque<StagedFilesResult>>> = OnceLock::new();
 static EXPORT_RESULTS: OnceLock<Mutex<VecDeque<ExportPublishResult>>> = OnceLock::new();
 static LINK_FOLDER_RESULTS: OnceLock<Mutex<VecDeque<LinkFolderResult>>> = OnceLock::new();
 /// Set when sync changed the selected linked folder while the app was away.
@@ -185,6 +187,10 @@ fn lut_files_results() -> &'static Mutex<VecDeque<StagedFilesResult>> {
 
 fn watermark_image_results() -> &'static Mutex<VecDeque<StagedFilesResult>> {
     WATERMARK_IMAGE_RESULTS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn effect_graphic_results() -> &'static Mutex<VecDeque<StagedFilesResult>> {
+    EFFECT_GRAPHIC_RESULTS.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
 fn export_results() -> &'static Mutex<VecDeque<ExportPublishResult>> {
@@ -294,6 +300,10 @@ pub fn take_watermark_image_result() -> Option<StagedFilesResult> {
     take_queued(watermark_image_results())
 }
 
+pub fn take_effect_graphic_result() -> Option<StagedFilesResult> {
+    take_queued(effect_graphic_results())
+}
+
 pub fn take_export_publish_result() -> Option<ExportPublishResult> {
     take_queued(export_results())
 }
@@ -399,6 +409,32 @@ pub fn open_watermark_image(app: &AndroidApp) -> Result<(), String> {
         Ok(())
     })
     .map_err(|error| format!("could not open Android's image picker: {error:#}"))
+}
+
+pub fn open_effect_image(app: &AndroidApp) -> Result<(), String> {
+    with_activity(app, |env, activity| {
+        env.call_method(
+            activity,
+            jni::jni_str!("openEffectImage"),
+            jni::jni_sig!(() -> void),
+            &[],
+        )?;
+        Ok(())
+    })
+    .map_err(|error| format!("could not open Android's image picker: {error:#}"))
+}
+
+pub fn open_font_file(app: &AndroidApp) -> Result<(), String> {
+    with_activity(app, |env, activity| {
+        env.call_method(
+            activity,
+            jni::jni_str!("openFontFile"),
+            jni::jni_sig!(() -> void),
+            &[],
+        )?;
+        Ok(())
+    })
+    .map_err(|error| format!("could not open Android's font picker: {error:#}"))
 }
 
 pub fn remove_camera_profile_mirror(app: &AndroidApp, path: &Path) -> Result<(), String> {

@@ -3,6 +3,7 @@ pub use calibraw_core::pipeline::*;
 mod export;
 pub mod focus_stack;
 mod gpu;
+mod lanczos;
 pub(crate) use gpu::in_flight_summary;
 mod gpu_cache;
 pub mod hdr;
@@ -20,13 +21,14 @@ pub use export::{
     ExportFormat, ExportFrame, ExportMetadata, ExportPlan, ExportResizeMode, ExportSettings,
     ExportStep, ExportStepProgress, ExportTarget, ExportWatermark, FrameColor, FramePlacement,
     FrameShape, FrameSides, OutputLayout, OutputRatio, ProgramEdits, ResizedRemoveSceneCrop,
-    TiledExportJob, WatermarkAnchor, WatermarkImage, WatermarkOpacity, WatermarkPlacement,
-    MAX_EXPORT_EDGE, MAX_EXPORT_PIXELS,
+    TiledExportJob, WatermarkAnchor, WatermarkOpacity, WatermarkPlacement, MAX_EXPORT_EDGE,
+    MAX_EXPORT_PIXELS,
 };
 pub(crate) use gpu::{
     gpu_working_set_is_limited, resample_geometry, scale_with_mobile_export_tile, ExportTileShape,
-    FinishOverlay, FinishedSamples, GeometryFootprint, GeometrySource, LinearRows, OutputFinish,
-    OutputFinishSpec, PendingSceneReadback, ResampledBands, SceneRows, SLOW_GPU_WAIT,
+    FinishOverlay, FinishProtection, FinishedSamples, GeometryFootprint, GeometrySource,
+    LinearRows, OutputFinish, OutputFinishSpec, PendingSceneReadback, ResampledBands, SceneRows,
+    SLOW_GPU_WAIT,
 };
 pub use gpu::{
     preview_mask_layer_capacity, GpuOutputSnapshot, GpuParams, GpuProgramPrewarm, GpuWait,

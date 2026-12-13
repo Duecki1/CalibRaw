@@ -122,6 +122,7 @@ pub(super) const MASK_MEDIUM: ShaderSource = wgsl!("mask_effects/medium.wgsl");
 pub(super) const MASK_FOG: ShaderSource = wgsl!("mask_effects/fog.wgsl");
 pub(super) const MASK_SMOKE: ShaderSource = wgsl!("mask_effects/smoke.wgsl");
 pub(super) const MASK_RELIGHT: ShaderSource = wgsl!("mask_effects/relight.wgsl");
+pub(super) const MASK_GRAPHICS: ShaderSource = wgsl!("mask_effects/graphics.wgsl");
 pub(super) const MASK_FILM_FINISH: ShaderSource = wgsl!("mask_effects/film_finish.wgsl");
 
 /// Every mask effect and the scene they read (`MASK_SCENE_*`), compiled as one
@@ -153,6 +154,7 @@ pub(super) const CREATIVE_EFFECTS: ShaderSource = wgsl!(
         MASK_FOG,
         MASK_SMOKE,
         MASK_RELIGHT,
+        MASK_GRAPHICS,
         MASK_FILM_FINISH,
         // Legacy effects (mask_effects/legacy/), replaced by rebuilt ones.
         MASK_LEGACY_HIGHLIGHT_GLOW,
