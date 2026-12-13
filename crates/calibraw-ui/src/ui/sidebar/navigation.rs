@@ -609,7 +609,7 @@ impl Sidebar {
             app.lens_correction_edited();
         }
         if let Some(enabled) = ai_denoise_request {
-            app.set_ai_denoise_enabled(enabled, frame);
+            app.set_ai_denoise_enabled(enabled);
         }
     }
 

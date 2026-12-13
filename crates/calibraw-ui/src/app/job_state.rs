@@ -203,6 +203,10 @@ pub(crate) struct AiState {
     pub(crate) people_mask_quality: calibraw_ai::models::people::PeopleMaskQuality,
     /// Object masks made from now on; Remove's parts always use Low.
     pub(crate) object_mask_quality: calibraw_ai::models::object::ObjectMaskQuality,
+    pub(crate) ai_denoise_quality: calibraw_ai::models::denoise::AiDenoiseQuality,
+    /// The last model run in this session for the current document.
+    /// Saved results from other versions have no recorded quality.
+    pub(super) denoise_run: Option<(u64, calibraw_ai::models::denoise::AiDenoiseQuality)>,
     pub(crate) scene_depth_quality: calibraw_ai::models::scene_geometry::SceneDepthQuality,
     pub(crate) gpu_acceleration: bool,
     /// Content results (AI masks, scene depth, range sources) were made from an

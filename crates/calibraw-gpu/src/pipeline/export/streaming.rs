@@ -165,7 +165,7 @@ where
     ensure_export_not_cancelled(cancellation)?;
     anyhow::ensure!(
         !exposure.ai_denoise_enabled || raw.ai_denoised_image().is_some(),
-        "AI denoise is enabled but its full-resolution RawNIND result is not ready"
+        "AI denoise is enabled but its full-resolution Greycard result is not ready"
     );
     validate_export_dimensions(window.width, window.height)?;
     anyhow::ensure!(

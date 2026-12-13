@@ -1,7 +1,7 @@
 use super::worker::megabytes_detail;
 use super::*;
 use crate::i18n::{tr, tr_fmt};
-use calibraw_ai::models::denoise::{AiDenoiseProgress, RawNindJob};
+use calibraw_ai::models::denoise::{AiDenoiseJob, AiDenoiseProgress};
 use calibraw_ai::{AiDownloads, AiFeature};
 use std::{
     path::PathBuf,
@@ -15,8 +15,12 @@ impl CalibRawApp {
         self.foreground_operation_is(DENOISE_JOB)
     }
 
-    pub(in crate::app) fn rawnind_model_dir(&self) -> PathBuf {
-        calibraw_ai::models::denoise::model_cache_dir()
+    pub(crate) fn set_ai_denoise_quality(
+        &mut self,
+        quality: calibraw_ai::models::denoise::AiDenoiseQuality,
+    ) {
+        self.ai.ai_denoise_quality = quality;
+        self.persist_performance_settings();
     }
 
     /// The AI-denoise result saved next to the RAW. `None` when the RAW has no
@@ -59,7 +63,7 @@ impl CalibRawApp {
             .and_then(|target| self.ai_denoise_result_path_for_target(target))
     }
 
-    pub(crate) fn set_ai_denoise_enabled(&mut self, enabled: bool, frame: &eframe::Frame) {
+    pub(crate) fn set_ai_denoise_enabled(&mut self, enabled: bool) {
         if !enabled {
             if self.ai_consent_is_for(AiFeature::Denoise) {
                 self.ai.consent = None;
@@ -79,10 +83,10 @@ impl CalibRawApp {
             self.egui_ctx.request_repaint();
             return;
         }
-        self.enable_ai_denoise(frame, AiJobOrigin::Requested);
+        self.enable_ai_denoise(AiJobOrigin::Requested);
     }
 
-    pub(in crate::app) fn enable_ai_denoise(&mut self, frame: &eframe::Frame, origin: AiJobOrigin) {
+    pub(in crate::app) fn enable_ai_denoise(&mut self, origin: AiJobOrigin) {
         if self.foreground_operation_active() {
             self.ui.notice =
                 Some(tr("Finish or cancel the current editing operation first.").to_owned());
@@ -114,11 +118,20 @@ impl CalibRawApp {
             self.egui_ctx.request_repaint();
             return;
         }
-        if self
-            .develop
-            .loaded_raw
-            .as_ref()
-            .is_some_and(|raw| raw.ai_denoised_image().is_some())
+        // Restoring an edit always honours its saved pixels. An explicit
+        // toggle requests the selected model, even for an older saved edit.
+        let restore = origin == AiJobOrigin::Restore;
+        let same_model = self.ai.denoise_run
+            == Some((
+                self.persistence.document_generation,
+                self.ai.ai_denoise_quality,
+            ));
+        if (restore || same_model)
+            && self
+                .develop
+                .loaded_raw
+                .as_ref()
+                .is_some_and(|raw| raw.ai_denoised_image().is_some())
         {
             self.develop.exposure.ai_denoise_enabled = true;
             self.note_edit_changed();
@@ -126,19 +139,18 @@ impl CalibRawApp {
             self.discard_auxiliary_previews();
             return;
         }
-        let saved_result_exists = self
+        let saved = self
             .ai_denoise_result_path()
-            .is_some_and(|path| path.is_file());
-        // A saved result restores without running the model, so it never asks.
-        if saved_result_exists || self.ai_job_may_start_from(AiFeature::Denoise, origin) {
-            self.start_ai_denoise(frame, AiDownloads::NONE);
+            .filter(|path| restore && path.is_file());
+        if saved.is_some() || self.ai_job_may_start_from(AiFeature::Denoise, origin) {
+            self.start_ai_denoise(AiDownloads::NONE, saved);
         }
     }
 
     pub(in crate::app) fn start_ai_denoise(
         &mut self,
-        frame: &eframe::Frame,
         downloads: AiDownloads,
+        restore: Option<PathBuf>,
     ) {
         if self.foreground_operation_active() {
             return;
@@ -147,8 +159,7 @@ impl CalibRawApp {
             self.ui.notice = Some(tr("Open a photo before enabling AI denoise.").to_owned());
             return;
         };
-        let result_path = self.ai_denoise_result_path();
-        let saved_result_exists = result_path.as_ref().is_some_and(|path| path.is_file());
+        let saved_result_exists = restore.is_some();
         if self.caps().configurable_ai_runtime
             && !saved_result_exists
             && !self.validate_onnx_runtime_for_ai()
@@ -170,21 +181,12 @@ impl CalibRawApp {
                     ),
                 );
                 calibraw_core::diagnostics::record(format!(
-                    "Android RawNIND runtime initialization failed before worker start: {error:#}"
+                    "Android Greycard runtime initialization failed before worker start: {error:#}"
                 ));
                 self.egui_ctx.request_repaint();
                 return;
             }
         }
-        let Some(render_state) = frame.wgpu_render_state() else {
-            self.report_error(
-                ErrorKind::AiDenoise,
-                tr("AI denoise requires CalibRaw's wgpu renderer.").to_owned(),
-            );
-            self.develop.exposure.ai_denoise_enabled = false;
-            self.develop.target_exposure.ai_denoise_enabled = false;
-            return;
-        };
         raw.clear_ai_denoised_image();
         // Constrained memory frees the whole preview for the denoise worker.
         if self.caps().constrained_memory() {
@@ -199,15 +201,22 @@ impl CalibRawApp {
         self.preview.detail_urgent = false;
         self.preview.quality_dirty = false;
         let cancellation = Arc::new(AtomicBool::new(false));
-        let receiver = calibraw_ai::models::denoise::spawn_rawnind_denoise(
-            self.rawnind_model_dir(),
-            raw,
-            Some(render_state.device.clone()),
-            Some(render_state.queue.clone()),
-            match result_path {
-                Some(path) if saved_result_exists => RawNindJob::Restore { path },
-                save_to => RawNindJob::Infer { save_to, downloads },
+        let job = match restore {
+            Some(path) => AiDenoiseJob::Restore { path },
+            None => AiDenoiseJob::Infer {
+                quality: self.ai.ai_denoise_quality,
+                save_to: self.ai_denoise_result_path(),
+                downloads,
             },
+        };
+        self.ai.denoise_run = (!saved_result_exists).then_some((
+            self.persistence.document_generation,
+            self.ai.ai_denoise_quality,
+        ));
+        let receiver = calibraw_ai::models::denoise::spawn_ai_denoise(
+            calibraw_ai::models::denoise::model_cache_dir(),
+            raw,
+            job,
             Arc::clone(&cancellation),
         );
         if self.ai_consent_is_for(AiFeature::Denoise) {
@@ -216,7 +225,7 @@ impl CalibRawApp {
         let progress = ForegroundProgress::indeterminate(if saved_result_exists {
             tr("Restoring saved AI denoise…")
         } else {
-            tr("Preparing RawNIND models…")
+            tr("Preparing Greycard models…")
         });
         self.begin_foreground_operation(ForegroundOperation {
             kind: DENOISE_JOB,
@@ -235,7 +244,7 @@ impl CalibRawApp {
             self.note_edit_changed();
         }
         calibraw_core::diagnostics::record(format!(
-            "RawNIND worker started for document {} on {}",
+            "Greycard worker started for document {} on {}",
             self.persistence.document_generation,
             if self.caps().is_mobile() {
                 "Android"
@@ -262,7 +271,7 @@ impl CalibRawApp {
         let finished = poll_ai_job(
             self.platform.as_ref(),
             receiver,
-            || tr("RawNIND worker stopped unexpectedly.").to_owned(),
+            || tr("Greycard worker stopped unexpectedly.").to_owned(),
             |update| match update {
                 AiJobUpdate::Progress(AiDenoiseProgress::SavedResultUnusable) => {
                     saved_result_unusable = true;
@@ -275,7 +284,7 @@ impl CalibRawApp {
                         progress.downloaded,
                         progress.total,
                         Some("bytes".to_owned()),
-                        tr("Downloading verified RawNIND model package"),
+                        tr("Downloading verified Greycard model package"),
                     )
                     .with_detail(megabytes_detail(progress));
                 }
@@ -389,7 +398,7 @@ impl CalibRawApp {
         }
     }
 
-    pub(crate) fn resume_persisted_ai_denoise(&mut self, frame: &eframe::Frame) {
+    pub(crate) fn resume_persisted_ai_denoise(&mut self) {
         self.ai.denoise_resume_pending = false;
         if self.develop.exposure.ai_denoise_enabled && self.develop.loaded_raw.is_some() {
             if self.foreground_operation_active() {
@@ -405,7 +414,7 @@ impl CalibRawApp {
                 self.develop.target_exposure.ai_denoise_enabled =
                     self.preview_exposure().ai_denoise_enabled;
                 calibraw_core::diagnostics::record(
-                    "Restored the persisted AI-denoise scene without rerunning RawNIND",
+                    "Restored the persisted AI-denoise scene without rerunning Greycard",
                 );
                 return;
             }
@@ -415,15 +424,15 @@ impl CalibRawApp {
             if self.document_load_is_background() {
                 return;
             }
-            self.enable_ai_denoise(frame, AiJobOrigin::Restore);
+            self.enable_ai_denoise(AiJobOrigin::Restore);
         }
     }
 
     /// Restores AI denoise that an undo or paste turned on, once the image is
     /// on screen so the prompt clearly refers to it.
-    pub(crate) fn resume_pending_ai_denoise(&mut self, frame: &eframe::Frame) {
+    pub(crate) fn resume_pending_ai_denoise(&mut self) {
         if self.ai.denoise_resume_pending && self.ui.active_tab == AppTab::Develop {
-            self.resume_persisted_ai_denoise(frame);
+            self.resume_persisted_ai_denoise();
         }
     }
 }

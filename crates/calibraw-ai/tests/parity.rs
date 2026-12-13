@@ -39,7 +39,7 @@
 //! patterns, so it round-trips exactly. `SHA256SUMS` pins every golden in
 //! `sha256sum` format.
 
-use calibraw_ai::models::denoise::{spawn_rawnind_denoise, RawNindJob};
+use calibraw_ai::models::denoise::{spawn_ai_denoise, AiDenoiseJob, AiDenoiseQuality};
 use calibraw_ai::models::masks::{spawn_ai_mask, AiMaskModel, AiMaskResult, AiMaskWorkerRequest};
 use calibraw_ai::models::object::{
     spawn_object_mask, ObjectInferenceCache, ObjectMaskQuality, ObjectMaskRequest,
@@ -112,9 +112,8 @@ const XTRANS_RAW: Photo = Photo {
 /// app passes to mask jobs.
 const SCENE_EDGE: u32 = 1024;
 /// Edge of the RAW crops. A multiple of 6, so crops keep the X-Trans phase,
-/// and small enough for a quick CPU run while still spanning several
-/// RawNIND tiles' overlap.
-const DENOISE_CROP_EDGE: u32 = 384;
+/// and large enough to cross both tile boundaries.
+const DENOISE_CROP_EDGE: u32 = 504;
 const REMOVE_CROP_EDGE: u32 = 768;
 
 // ---------------------------------------------------------------------------
@@ -386,36 +385,47 @@ fn remove() {
 }
 
 #[test]
-#[ignore = "needs CALIBRAW_PARITY_PHOTOS, the RawNIND models and ONNX Runtime"]
+#[ignore = "needs CALIBRAW_PARITY_PHOTOS, the Greycard models and ONNX Runtime"]
 fn denoise_bayer() {
     let harness = Harness::lock();
     let raw = harness.centre_crop(&BAYER_RAW, CfaKind::Bayer, DENOISE_CROP_EDGE);
-    let output = harness.denoise_job(raw);
-    harness.check(
-        "denoise-bayer",
-        Tolerance::Codes {
-            mean: 2.0,
-            max: 256,
-        },
-        &output,
-    );
+    let raw = Arc::new(raw);
+    for (quality, name) in [
+        (AiDenoiseQuality::GreycardFast, "denoise-bayer"),
+        (AiDenoiseQuality::GreycardBest, "denoise-best-bayer"),
+    ] {
+        let output = harness.denoise_job(Arc::clone(&raw), quality);
+        harness.check(
+            name,
+            Tolerance::Codes {
+                mean: 2.0,
+                max: 256,
+            },
+            &output,
+        );
+    }
 }
 
-/// The linear model; X-Trans is demosaiced on the GPU before inference.
 #[test]
-#[ignore = "needs CALIBRAW_PARITY_PHOTOS, the RawNIND models, ONNX Runtime and a wgpu adapter"]
+#[ignore = "needs CALIBRAW_PARITY_PHOTOS, the Greycard models and ONNX Runtime"]
 fn denoise_xtrans() {
     let harness = Harness::lock();
     let raw = harness.centre_crop(&XTRANS_RAW, CfaKind::XTrans, DENOISE_CROP_EDGE);
-    let output = harness.denoise_job(raw);
-    harness.check(
-        "denoise-xtrans",
-        Tolerance::Linear {
-            mean: 2e-4,
-            max: 2e-2,
-        },
-        &output,
-    );
+    let raw = Arc::new(raw);
+    for (quality, name) in [
+        (AiDenoiseQuality::GreycardFast, "denoise-xtrans"),
+        (AiDenoiseQuality::GreycardBest, "denoise-best-xtrans"),
+    ] {
+        let output = harness.denoise_job(Arc::clone(&raw), quality);
+        harness.check(
+            name,
+            Tolerance::Linear {
+                mean: 2e-4,
+                max: 2e-2,
+            },
+            &output,
+        );
+    }
 }
 
 fn subject_case(name: &str, quality: SubjectMaskQuality, precision: SubjectModelPrecision) {
@@ -711,17 +721,13 @@ impl Harness {
         (output, anchors, ran_models)
     }
 
-    fn denoise_job(&self, raw: LoadedRaw) -> Output {
+    fn denoise_job(&self, raw: Arc<LoadedRaw>, quality: AiDenoiseQuality) -> Output {
         let (width, height) = (raw.width, raw.height);
-        // `ai_denoise::model_cache_dir()` is this folder in the desktop model folder.
-        let model_dir = self.models.join("rawdenoise-nind-1.0");
-        let gpu = self.gpu_device();
-        let events = spawn_rawnind_denoise(
-            model_dir,
-            Arc::new(raw),
-            Some(gpu.device.clone()),
-            Some(gpu.queue),
-            RawNindJob::Infer {
+        let events = spawn_ai_denoise(
+            self.models.clone(),
+            raw,
+            AiDenoiseJob::Infer {
+                quality,
                 save_to: None,
                 downloads: self.downloads(),
             },
@@ -732,7 +738,7 @@ impl Harness {
             _ => None,
         });
         assert_eq!((image.width, image.height), (width, height));
-        // The Bayer model returns denoised sensor codes, the linear model
+        // The Bayer model returns denoised sensor codes, the X-Trans model
         // camera RGB.
         match (image.bayer_cfa(), image.camera_rgb16f()) {
             (Some(codes), _) => Output::Cfa(Codes {

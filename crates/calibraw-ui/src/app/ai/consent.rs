@@ -234,24 +234,20 @@ impl CalibRawApp {
             },
             AiFeature::Denoise => AiJobDescription {
                 label: tr("AI denoise"),
-                model: tr_fmt(
-                    "RawNIND (~{size} MB)",
-                    &[(
-                        "size",
-                        &format!("{:.1}", megabytes(calibraw_ai::models::denoise::PACKAGE_BYTES)),
-                    )],
+                model: format!(
+                    "{} (~{:.1} MB)",
+                    self.ai.ai_denoise_quality.label(),
+                    megabytes(self.ai.ai_denoise_quality.download_bytes()),
                 ),
                 purpose: tr("apply AI denoise"),
                 details_id: "denoise-download-details",
-                artifact: (tr("RawNIND model artifact"), format!("{ARTIFACTS_URL}/rawnind")),
-                details: "RawNIND handles Bayer denoise/demosaic and X-Trans images. The \
-                          verified models are cached locally under GPL-3.0."
-                    .to_owned(),
+                artifact: (tr("Greycard model artifact"), format!("{ARTIFACTS_URL}/greycard")),
+                details: tr("Greycard denoises Bayer and X-Trans RAWs locally. Both models are verified and cached under GPL-3.0-or-later.").to_owned(),
                 terms: None,
                 restore: Some(AiRestorePrompt {
                     title: tr("Re-apply AI denoise?"),
                     explanation: "AI denoise is turned on for this image, but there is no saved \
-                                  AI-denoise result for it. Applying it runs RawNIND on this \
+                                  AI-denoise result for it. Applying it runs Greycard on this \
                                   device again, which can take a few minutes.",
                     accept: tr("Re-apply"),
                     decline: tr("Turn off AI denoise"),

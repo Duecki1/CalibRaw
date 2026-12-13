@@ -702,6 +702,7 @@ impl CalibRawApp {
             subject_mask_quality: self.ai.subject_mask_quality,
             people_mask_quality: self.ai.people_mask_quality,
             object_mask_quality: self.ai.object_mask_quality,
+            ai_denoise_quality: self.ai.ai_denoise_quality,
             scene_depth_quality: self.ai.scene_depth_quality,
             // The default where it is not read.
             ai_gpu_acceleration: self.caps().gpu_ai != GpuAi::Setting || self.ai.gpu_acceleration,

@@ -241,6 +241,7 @@ fn cfa_cache_code(kind: CfaKind) -> u32 {
 
 fn source_fingerprint(raw: &LoadedRaw, cancellation: Option<&AtomicBool>) -> Result<[u8; 32]> {
     let mut digest = Sha256Context::new(&SHA256);
+    // This domain separator is part of the persisted format, including older results.
     digest.update(b"CalibRaw RawNIND source fingerprint v1\0");
     digest.update(&raw.width.to_le_bytes());
     digest.update(&raw.height.to_le_bytes());
@@ -262,7 +263,7 @@ fn source_fingerprint(raw: &LoadedRaw, cancellation: Option<&AtomicBool>) -> Res
     digest.update(bytemuck::bytes_of(&raw.profile_color.cam_to_srgb));
     digest.update(bytemuck::bytes_of(&raw.black_levels));
     digest.update(bytemuck::bytes_of(&raw.white_levels));
-    // The X-Trans model denoises the demosaiced scene, which the GPU renders
+    // The X-Trans result stores demosaiced camera RGB
     // with the lens shading gains; the Bayer model denoises the mosaic before
     // them. Photos without lens shading keep their fingerprint. X-Trans has no
     // second green, so only the red, green and blue gains are hashed.
@@ -303,12 +304,4 @@ fn update_digest_cancelable(
         digest.update(chunk);
     }
     Ok(())
-}
-
-/// Whether both models are on disk, without hashing them
-/// (`ModelSpec::is_present`).
-pub fn models_are_present(model_dir: &Path) -> bool {
-    [AiModel::RawNindBayer, AiModel::RawNindLinear]
-        .into_iter()
-        .all(|model| model.spec().is_present(&model_path(model_dir, model)))
 }

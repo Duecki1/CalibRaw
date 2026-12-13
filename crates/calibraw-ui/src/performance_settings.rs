@@ -217,6 +217,8 @@ pub(crate) struct PerformanceSettings {
     pub subject_mask_quality: calibraw_ai::models::subject::SubjectMaskQuality,
     pub people_mask_quality: calibraw_ai::models::people::PeopleMaskQuality,
     pub object_mask_quality: calibraw_ai::models::object::ObjectMaskQuality,
+    #[serde(deserialize_with = "lenient")]
+    pub ai_denoise_quality: calibraw_ai::models::denoise::AiDenoiseQuality,
     /// The normal model that runs with the depth model.
     pub scene_depth_quality: calibraw_ai::models::scene_geometry::SceneDepthQuality,
     // The fields below are read only where the platform offers what they
@@ -775,6 +777,7 @@ impl PerformanceSettings {
             subject_mask_quality: calibraw_ai::models::subject::SubjectMaskQuality::default(),
             people_mask_quality: calibraw_ai::models::people::PeopleMaskQuality::default(),
             object_mask_quality: calibraw_ai::models::object::ObjectMaskQuality::default(),
+            ai_denoise_quality: Default::default(),
             scene_depth_quality: calibraw_ai::models::scene_geometry::SceneDepthQuality::default(),
             ai_gpu_acceleration: true,
             experimental_gpu_ai: false,

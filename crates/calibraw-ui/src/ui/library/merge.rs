@@ -53,7 +53,7 @@ impl MergeKind {
 pub(super) struct MergeChoices {
     options: MergeOptions,
     panorama: PanoramaOptions,
-    /// AI-denoise every source with RawNIND before it develops.
+    /// AI-denoise every source with Greycard before it develops.
     ai_denoise: bool,
 }
 
@@ -65,7 +65,7 @@ const PROJECTION_WIDTH: f32 = 340.0;
 enum MergeAiDenoise {
     Off,
     /// `downloads` is what the user accepted to download in the consent
-    /// dialog: the RawNIND models and the ONNX Runtime.
+    /// dialog: the Greycard models and the ONNX Runtime.
     On {
         downloads: AiDownloads,
     },
@@ -122,7 +122,7 @@ pub(super) fn ask(app: &mut CalibRawApp, kind: MergeKind, assets: Vec<LibraryAss
 
 /// The open merge dialog: one switch per option, each starting from the
 /// choice of the previous merge. A merge with AI denoise first passes the AI
-/// consent dialog, which asks when RawNIND or the ONNX Runtime must be
+/// consent dialog, which asks when Greycard or the ONNX Runtime must be
 /// downloaded; declining it returns to this dialog.
 pub(super) fn show_dialog(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     let Some(dialog) = &app.library.merge_dialog else {
@@ -317,6 +317,7 @@ fn start(
     };
     let device = render_state.device.clone();
     let queue = render_state.queue.clone();
+    let ai_denoise_quality = app.ai.ai_denoise_quality;
     let prewarm = app.export.gpu_prewarm.clone();
     let platform = Arc::clone(&app.library.platform);
     let (sender, receiver) = mpsc::channel();
@@ -347,7 +348,7 @@ fn start(
                 MergeAiDenoise::Off => AiDownloads::NONE,
             };
             let mut denoise_source = |raw: &Arc<LoadedRaw>| -> Result<()> {
-                // RawNIND has no model for monochrome sensors: their sources
+                // Greycard has no model for monochrome sensors: their sources
                 // merge without AI denoise.
                 if raw.is_monochrome_sensor() {
                     return Ok(());
@@ -356,14 +357,13 @@ fn start(
                     raw,
                     None,
                     downloads,
-                    &device,
-                    &queue,
+                    ai_denoise_quality,
                     &cancelled,
                     |status| match status {
                         AiDenoiseStatus::Downloading(download) => {
                             report(format!(
                                 "{} ({:.1} / {:.1} MB)",
-                                tr("Downloading verified RawNIND model package"),
+                                tr("Downloading verified Greycard model package"),
                                 download.downloaded as f64 / 1_000_000.0,
                                 download.total as f64 / 1_000_000.0,
                             ));

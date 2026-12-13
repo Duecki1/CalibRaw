@@ -483,7 +483,7 @@ impl CalibRawApp {
                     loaded.sidecar_needs_rewrite,
                 );
                 self.cancel_document_bound_foreground_operation();
-                self.resume_persisted_ai_denoise(frame);
+                self.resume_persisted_ai_denoise();
                 if loaded.starts_unedited && !self.document_load_is_background() {
                     self.apply_new_photo_preset(frame);
                 }

@@ -264,6 +264,8 @@ impl CalibRawApp {
                 subject_mask_quality: performance.subject_mask_quality,
                 people_mask_quality: performance.people_mask_quality,
                 object_mask_quality: performance.object_mask_quality,
+                ai_denoise_quality: performance.ai_denoise_quality,
+                denoise_run: None,
                 scene_depth_quality: performance.scene_depth_quality,
                 gpu_acceleration: match caps.gpu_ai {
                     GpuAi::Setting => performance.ai_gpu_acceleration,

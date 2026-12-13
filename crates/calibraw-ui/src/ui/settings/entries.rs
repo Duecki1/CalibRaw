@@ -388,6 +388,8 @@ const AI: &[Setting] = &[
     Setting::view("object-quality", "Object mask quality", "", |ui, app| {
         object_mask_quality_control(ui, app, "settings-object-mask-quality");
     }).when(|_| calibraw_ai::models::object::ObjectMaskQuality::AVAILABLE.len() >= 2).in_setup(OnboardingStep::AiQuality),
+    Setting::view("denoise-quality", "AI denoise quality", "", super::denoise_quality_control)
+        .in_setup(OnboardingStep::AiQuality),
     Setting::view("depth-quality", "Scene depth quality", "", |ui, app| {
         scene_depth_quality_control(ui, app, "settings-scene-depth-quality");
     }).when(|_| calibraw_ai::models::scene_geometry::SceneDepthQuality::AVAILABLE.len() >= 2).in_setup(OnboardingStep::AiQuality),

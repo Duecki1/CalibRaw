@@ -1,12 +1,12 @@
 //! The AI denoise an export needs, installed before it renders. A photo
 //! exported from the Library is not open, and an open one may have its
-//! result missing, so the export restores the saved result or runs RawNIND
+//! result missing, so the export restores the saved result or runs Greycard
 //! itself instead of failing ([`crate::services::ai_denoise`]).
 
 use super::*;
 
 /// Whether `raw` must be denoised before `exposure` can render. Rendered
-/// photos have no sensor data for RawNIND, and RawNIND has no model for
+/// photos have no sensor data for Greycard, and Greycard has no model for
 /// monochrome sensors, so both export without AI denoise, as they show in
 /// Develop.
 pub(super) fn export_needs_ai_denoise(raw: &LoadedRaw, exposure: &ExposureParams) -> bool {

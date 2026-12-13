@@ -31,8 +31,10 @@ pub(crate) enum AiModel {
     SamHqDecoder,
     CascadePsp,
     BigLama,
-    RawNindBayer,
-    RawNindLinear,
+    GreycardFastBayer,
+    GreycardFastXTrans,
+    GreycardBestBayer,
+    GreycardBestXTrans,
     PersonDetector,
     BodyParts,
 }
@@ -54,8 +56,10 @@ impl AiModel {
             Self::SamHqDecoder => &SAM_HQ_DECODER,
             Self::CascadePsp => &CASCADE_PSP,
             Self::BigLama => &BIG_LAMA,
-            Self::RawNindBayer => &RAWNIND_BAYER,
-            Self::RawNindLinear => &RAWNIND_LINEAR,
+            Self::GreycardFastBayer => &GREYCARD_FAST_BAYER,
+            Self::GreycardFastXTrans => &GREYCARD_FAST_XTRANS,
+            Self::GreycardBestBayer => &GREYCARD_BEST_BAYER,
+            Self::GreycardBestXTrans => &GREYCARD_BEST_XTRANS,
             Self::PersonDetector => &PERSON_DETECTOR,
             Self::BodyParts => &BODY_PARTS,
         }
@@ -141,7 +145,7 @@ pub(crate) enum ModelSource {
         options: DownloadOptions,
         progress_label: &'static str,
     },
-    /// Extracted from `RAWNIND_PACKAGE`, where it is stored as `member`.
+    /// Extracted from a denoise package, where it is stored as `member`.
     Package { member: &'static str },
 }
 
@@ -220,7 +224,7 @@ const BIG_LAMA_DOWNLOAD: DownloadOptions = DownloadOptions {
     attempts: 5,
     resume: true,
 };
-const RAWNIND_DOWNLOAD: DownloadOptions = DownloadOptions {
+const DENOISE_DOWNLOAD: DownloadOptions = DownloadOptions {
     connect_timeout: Duration::from_secs(45),
     response_timeout: Duration::from_secs(60),
     body_timeout: Duration::from_secs(30 * 60),
@@ -626,64 +630,6 @@ const BIG_LAMA: ModelSpec = ModelSpec {
     retention: ModelRetention::WhileWarm,
 };
 
-/// The package holding both RawNIND models. Its cache file is removed once
-/// both are extracted.
-pub(crate) const RAWNIND_PACKAGE: ModelInstallSpec = ModelInstallSpec {
-    artifact: ModelArtifact {
-        name: "RawNIND model package",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/91085ce0ec322a4a7cbd20059688690218e52f9a/models/rawnind/rawdenoise-nind.dtmodel"),
-        sha256: "d71b5f1e727c85a359e6f74dca9e2016c9d8fc3e2f7ac3e9b347d80ceca969af",
-        bytes: 57_700_134,
-        cache_filename: "rawdenoise-nind.dtmodel",
-    },
-    download: RAWNIND_DOWNLOAD,
-    progress_label: "RawNIND model package",
-};
-
-/// RawNIND tiles: 512 x 512 pixels with a 64-pixel overlap on each side.
-const RAWNIND_INPUT: InputShape = InputShape::Tiled {
-    tile: 512,
-    overlap: 64,
-};
-
-const RAWNIND_BAYER: ModelSpec = ModelSpec {
-    id: AiModel::RawNindBayer,
-    feature: AiFeature::Denoise,
-    artifact: ModelArtifact {
-        name: "RawNIND Bayer model",
-        url: None,
-        sha256: "da27509dab6a2915da67e988acd86cf71f9d5bbc8d1aa0ed32933578a887b901",
-        bytes: 31_056_425,
-        cache_filename: "model_bayer.onnx",
-    },
-    source: ModelSource::Package {
-        member: "rawdenoise-nind/model_bayer.onnx",
-    },
-    input: RAWNIND_INPUT,
-    // Measured 310 MiB, one tile per run.
-    session: SessionOptions::new("RawNIND Bayer").with_gpu_memory(measured_peak(400)),
-    retention: ModelRetention::OneShot,
-};
-
-const RAWNIND_LINEAR: ModelSpec = ModelSpec {
-    id: AiModel::RawNindLinear,
-    feature: AiFeature::Denoise,
-    artifact: ModelArtifact {
-        name: "RawNIND linear model",
-        url: None,
-        sha256: "df957efadcc152c007d5d3b0917bdff9e41c0d4a0efe56584ef30b36393cd181",
-        bytes: 31_053_823,
-        cache_filename: "model_linear.onnx",
-    },
-    source: ModelSource::Package {
-        member: "rawdenoise-nind/model_linear.onnx",
-    },
-    input: RAWNIND_INPUT,
-    // Measured 290 MiB, one tile per run.
-    session: SessionOptions::new("RawNIND linear").with_gpu_memory(measured_peak(300)),
-    retention: ModelRetention::OneShot,
-};
-
 /// RF-DETR-Seg Medium (Apache-2.0), exported by
 /// `packaging/models/rfdetr_seg_export.py`: finds the people in a photo and
 /// outlines them coarsely, which decides whose a body part is. It takes the
@@ -741,4 +687,109 @@ const BODY_PARTS: ModelSpec = ModelSpec {
     // RF-DETR-Seg loaded beside it; 4550 MiB with whole score tensors.
     session: SessionOptions::new("Sapiens2 0.4B body parts").with_gpu_memory(measured_peak(3500)),
     retention: ModelRetention::WhileWarm,
+};
+
+// The two sensors share a download per quality. Check the original ONNX
+// digests as well as the ZIP before using either model.
+pub(crate) const GREYCARD_FAST_PACKAGE: ModelInstallSpec = ModelInstallSpec {
+    artifact: ModelArtifact {
+        name: "Greycard Fast",
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/d602d7c85d44ec9ac598c9c689b3300fa84243b9/models/greycard/greycard-fast-1.zip"),
+        sha256: "41f5f8b8f0bdab815b737c7359d278dfb54f38c26ccee4490f902ce2e3556487",
+        bytes: 9_223_095,
+        cache_filename: "greycard-fast-1.zip",
+    },
+    download: DENOISE_DOWNLOAD,
+    progress_label: "Greycard Fast denoise models",
+};
+
+pub(crate) const GREYCARD_BEST_PACKAGE: ModelInstallSpec = ModelInstallSpec {
+    artifact: ModelArtifact {
+        name: "Greycard Best",
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/d602d7c85d44ec9ac598c9c689b3300fa84243b9/models/greycard/greycard-best-1.zip"),
+        sha256: "43d135241033c1bfc8a7b58ba0c316dc050f25c4ea15532adaa915904b9e1b12",
+        bytes: 37_810_827,
+        cache_filename: "greycard-best-1.zip",
+    },
+    download: DENOISE_DOWNLOAD,
+    progress_label: "Greycard Best denoise models",
+};
+
+// Tile and margin in full-resolution sensor samples. The core and
+// margin span whole CFA periods and strides of both networks.
+const GREYCARD_INPUT: InputShape = InputShape::Tiled {
+    tile: 672,
+    overlap: 96,
+};
+
+const GREYCARD_FAST_BAYER: ModelSpec = ModelSpec {
+    id: AiModel::GreycardFastBayer,
+    feature: AiFeature::Denoise,
+    artifact: ModelArtifact {
+        name: "Greycard Fast Bayer",
+        url: None,
+        sha256: "319d024a39d3e31c95e99c91bb5c089691707cbf13f4f077c1c6e49d10235c49",
+        bytes: 4_932_834,
+        cache_filename: "denoise-v19.onnx",
+    },
+    source: ModelSource::Package {
+        member: "denoise-v19.onnx",
+    },
+    input: GREYCARD_INPUT,
+    session: SessionOptions::new("Greycard Fast Bayer").with_gpu_memory(400 * MIB),
+    retention: ModelRetention::OneShot,
+};
+
+const GREYCARD_FAST_XTRANS: ModelSpec = ModelSpec {
+    id: AiModel::GreycardFastXTrans,
+    feature: AiFeature::Denoise,
+    artifact: ModelArtifact {
+        name: "Greycard Fast X-Trans",
+        url: None,
+        sha256: "ee4100d7899ee523b73b4c1dcc874455d088969ef04484f3c6f7b3fd34a0138f",
+        bytes: 4_959_937,
+        cache_filename: "xtrans-fast.onnx",
+    },
+    source: ModelSource::Package {
+        member: "xtrans-fast.onnx",
+    },
+    input: GREYCARD_INPUT,
+    session: SessionOptions::new("Greycard Fast X-Trans").with_gpu_memory(400 * MIB),
+    retention: ModelRetention::OneShot,
+};
+
+const GREYCARD_BEST_BAYER: ModelSpec = ModelSpec {
+    id: AiModel::GreycardBestBayer,
+    feature: AiFeature::Denoise,
+    artifact: ModelArtifact {
+        name: "Greycard Best Bayer",
+        url: None,
+        sha256: "c20aed71a45b2a984570e09d8456c54ce8eff43a334b54c7ebb480c21518f9be",
+        bytes: 20_297_204,
+        cache_filename: "denoise-v20.onnx",
+    },
+    source: ModelSource::Package {
+        member: "denoise-v20.onnx",
+    },
+    input: GREYCARD_INPUT,
+    session: SessionOptions::new("Greycard Best Bayer").with_gpu_memory(800 * MIB),
+    retention: ModelRetention::OneShot,
+};
+
+const GREYCARD_BEST_XTRANS: ModelSpec = ModelSpec {
+    id: AiModel::GreycardBestXTrans,
+    feature: AiFeature::Denoise,
+    artifact: ModelArtifact {
+        name: "Greycard Best X-Trans",
+        url: None,
+        sha256: "3b483e25841561db314c9f864df3c6179271a9c278f18bdf83e25d9ac02654f0",
+        bytes: 20_345_043,
+        cache_filename: "xtrans-best.onnx",
+    },
+    source: ModelSource::Package {
+        member: "xtrans-best.onnx",
+    },
+    input: GREYCARD_INPUT,
+    session: SessionOptions::new("Greycard Best X-Trans").with_gpu_memory(800 * MIB),
+    retention: ModelRetention::OneShot,
 };

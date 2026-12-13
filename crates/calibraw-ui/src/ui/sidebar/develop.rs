@@ -933,7 +933,7 @@ impl Sidebar {
                             ui,
                             &mut ai_enabled,
                             tr("AI Denoise"),
-                            tr("Runs the pinned darktable-ai RawNIND model locally. Bayer uses joint denoise/demosaic; X-Trans uses the linear Rec.2020 variant."),
+                            tr("Runs Greycard locally on Bayer and X-Trans RAWs."),
                         )
                     })
                     .inner
@@ -1192,10 +1192,10 @@ pub(super) enum AiDenoiseOffer {
     /// A linear DNG, which the camera demosaiced before saving: the switch
     /// shows, turned off, with why on hover.
     UnavailableForLinearDng,
-    /// A monochrome sensor, which RawNIND does not denoise yet: the switch
+    /// A monochrome sensor, which Greycard does not denoise yet: the switch
     /// shows, turned off, with why on hover.
     UnavailableForMonochrome,
-    /// A rendered photo or raster TIFF, which has no sensor data for RawNIND.
+    /// A rendered photo or raster TIFF, which has no sensor data for Greycard.
     Hidden,
 }
 

@@ -1050,7 +1050,7 @@ fn apply_saved_source_corrections(
     (lens_correction, full_raw)
 }
 
-/// Installs the RawNIND result saved next to the RAW when AI denoise is
+/// Installs the Greycard result saved next to the RAW when AI denoise is
 /// enabled, or drops any installed result when it is not. A result that no
 /// longer matches the RAW is deleted; after the open the user is asked before
 /// the model runs again.

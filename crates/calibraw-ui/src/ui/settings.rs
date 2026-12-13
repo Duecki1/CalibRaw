@@ -390,6 +390,24 @@ pub(crate) fn object_mask_quality_control(
     app.set_object_mask_quality(quality);
 }
 
+fn denoise_quality_control(ui: &mut Ui, app: &mut CalibRawApp) {
+    use calibraw_ai::models::denoise::AiDenoiseQuality;
+    let current = app.ai.ai_denoise_quality;
+    let mut chosen = current;
+    ui.add_enabled_ui(!app.ai_denoise_running() && app.ai.consent.is_none(), |ui| {
+        moduwu_design::form_combo_with_help(ui,tr("AI denoise quality"),"settings-ai-denoise-quality",current.label(),160.0,
+            tr("Applies to new results. To update this photo, turn AI denoise off and back on."),
+            |ui| {
+                for option in AiDenoiseQuality::ALL {
+                    moduwu_design::combo_value(ui,&mut chosen,option,option.label());
+                }
+            });
+    });
+    if chosen != current {
+        app.set_ai_denoise_quality(chosen);
+    }
+}
+
 /// Scene-depth quality, below the people-mask quality where the device
 /// offers a choice.
 pub(crate) fn scene_depth_quality_control(

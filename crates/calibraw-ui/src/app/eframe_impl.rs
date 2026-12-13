@@ -230,7 +230,7 @@ impl CalibRawApp {
         self.poll_merge(frame);
         self.poll_library_review_saves();
         self.poll_adjustment_job(frame);
-        self.resume_pending_ai_denoise(frame);
+        self.resume_pending_ai_denoise();
         if caps.tasks_need_foreground {
             self.sync_android_export_notification();
         }
