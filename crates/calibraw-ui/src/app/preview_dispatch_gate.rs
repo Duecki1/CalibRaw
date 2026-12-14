@@ -11,6 +11,8 @@
 //! The gate also times the batches it waits for, which tells how fast the GPU
 //! is at the size the preview is rendered (`median_latency_ms`).
 
+use super::CalibRawApp;
+use crate::pipeline::GpuParams;
 use eframe::{egui, wgpu};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -73,6 +75,7 @@ pub(crate) enum Batch {
 #[derive(Clone, Debug)]
 pub(crate) struct PreviewDispatchGate {
     open: Arc<AtomicBool>,
+    compiling_scene: Arc<AtomicBool>,
     /// The windows of the timed kinds (`Batch::window`).
     latency: Arc<Mutex<[LatencyWindow; TIMED_BATCH_KINDS]>>,
 }
@@ -81,8 +84,65 @@ impl Default for PreviewDispatchGate {
     fn default() -> Self {
         Self {
             open: Arc::new(AtomicBool::new(true)),
+            compiling_scene: Arc::default(),
             latency: Arc::default(),
         }
+    }
+}
+
+/// Release the slot even if the worker unwinds or fails to start. Back off
+/// on failure so a system short on threads does not spin trying to start one.
+struct SceneCompile {
+    running: Arc<AtomicBool>,
+    repaint: egui::Context,
+    finished: bool,
+}
+
+impl Drop for SceneCompile {
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::Release);
+        if self.finished {
+            self.repaint.request_repaint();
+        } else {
+            self.repaint
+                .request_repaint_after(std::time::Duration::from_secs(1));
+        }
+    }
+}
+
+impl CalibRawApp {
+    /// Android's pause callback waits for this thread. A cold scene pass can
+    /// spend seconds inside the driver, including during a reduced preview
+    /// drag. Leave the stage pending and recheck the latest edit on wakeup.
+    pub(super) fn scene_programs_ready(&self, params: &GpuParams) -> bool {
+        if !self.caps().is_mobile() {
+            return true;
+        }
+        let Some(template) = self.preview.program_template.as_ref() else {
+            return true;
+        };
+        let Some(compile) = template.pending_scene_programs(params) else {
+            return true;
+        };
+        let running = &self.preview.dispatch_gate.compiling_scene;
+        if !running.swap(true, Ordering::AcqRel) {
+            let job = SceneCompile {
+                running: Arc::clone(running),
+                repaint: self.egui_ctx.clone(),
+                finished: false,
+            };
+            if let Err(error) = std::thread::Builder::new()
+                .name("calibraw-preview-compile".to_owned())
+                .spawn(move || {
+                    let mut job = job;
+                    compile();
+                    job.finished = true;
+                })
+            {
+                log::error!("Could not start preview program compilation: {error}");
+            }
+        }
+        false
     }
 }
 

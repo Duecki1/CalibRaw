@@ -321,7 +321,7 @@ impl CalibRawApp {
         if self.foreground_operation_active()
             || self.export.task.is_some()
             || self.export.publish_pending
-            || self.preview.rebuild_receiver.is_some()
+            || self.preview.fitted_rebuild.is_some()
             || self.preview.detail_rebuild.is_some()
             || self.preview.fitted_rendering()
             || self.inpaint_processing()

@@ -350,6 +350,55 @@ fn assert_planned_programs(pipeline: &RawGpuPipeline) {
     assert_eq!(pipeline.passes.len(), indices.pass_count);
 }
 
+/// A drag starts on the reduced graph, then the fitted graph takes over
+/// with a newer edit while the first edit's program is still outstanding.
+#[test]
+fn preview_scene_compilation_follows_the_latest_edit() -> anyhow::Result<()> {
+    let Some((device, queue)) = request_test_device() else {
+        eprintln!("Scene compilation check skipped: no headless wgpu adapter");
+        return Ok(());
+    };
+    let raw = tone_consistency_scene(96, 96);
+    let masks = MaskStack::default();
+    let params = |exposure: ExposureParams| GpuParams::new(&exposure, &masks, &raw);
+    let initial = params(ExposureParams::default());
+    let options = PipelineOptions::new(ProcessingQuality::Preview);
+    let fitted = RawGpuPipeline::new(&device, &queue, &raw, &initial, options)?;
+    let template = fitted.program_template();
+    let reduced =
+        RawGpuPipeline::new(&device, &queue, &raw, &initial, options.programs(&template))?;
+    let drag = params(ExposureParams {
+        saturation: 20.0,
+        ..Default::default()
+    });
+    let latest = params(ExposureParams {
+        clarity: 30.0,
+        ..Default::default()
+    });
+    let compile = reduced
+        .program_template()
+        .pending_scene_programs(&drag)
+        .expect("the neutral preview did not need scene effects");
+    drop(reduced);
+    assert!(template.pending_scene_programs(&initial).is_none());
+    let worker = std::thread::spawn(compile);
+    let next = template
+        .pending_scene_programs(&latest)
+        .expect("saturation never compiles the clarity pyramid");
+    worker.join().unwrap();
+    assert!(template.pending_scene_programs(&drag).is_none());
+    assert!(template.pending_scene_programs(&latest).is_some());
+    std::thread::spawn(next).join().unwrap();
+    assert!(template.pending_scene_programs(&latest).is_none());
+    fitted.recompute(&queue, &device, &latest);
+    let actual = fitted.read_output_region_blocking(&device, &queue, 0, 0, 96, 96)?;
+    let direct = RawGpuPipeline::new(&device, &queue, &raw, &latest, options)?;
+    direct.recompute(&queue, &device, &latest);
+    let expected = direct.read_output_region_blocking(&device, &queue, 0, 0, 96, 96)?;
+    assert!(actual == expected, "the preview must render the last edit");
+    Ok(())
+}
+
 /// Builds and runs the whole graph for each sensor and pixel layout and
 /// quality, so wgpu checks every entry shader against the Rust bind group
 /// layouts it is given. Naga validation alone checks each shader in

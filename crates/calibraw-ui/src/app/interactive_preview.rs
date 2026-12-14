@@ -32,6 +32,7 @@ use super::preview_dispatch_gate::Batch;
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::RenderTier;
+use std::task::Poll;
 
 /// Minimum long edge of a temporary drag image. The M11's fitted proxy can
 /// itself be only 640 pixels long and still take seconds with Lens Blur.
@@ -645,6 +646,7 @@ impl CalibRawApp {
     fn maintain_interactive_graph(&mut self, frame: &eframe::Frame, wanted: bool) {
         let reduction = self.reduction().filter(|_| wanted);
         let needed_layers = self.preview_mask_stack().masks.len().max(1);
+        let waiting_for_render = self.caps().is_mobile() && self.preview.processing_pending();
         let state = &mut self.preview.interactive;
         let Some(reduction) = reduction else {
             if state.graph.is_some() || state.warm.is_some() {
@@ -666,7 +668,10 @@ impl CalibRawApp {
         {
             state.warm = None;
         }
-        if state.graph.is_some() {
+        // A drag can start while the proxy is being prepared. Constructing a
+        // graph warms the current edit, so wait for the sharp render to have
+        // compiled its programs before consuming the proxy.
+        if state.graph.is_some() || waiting_for_render {
             return;
         }
         if let Some(warm) = state.warm.as_ref() {
@@ -883,6 +888,9 @@ impl CalibRawApp {
                 &full_raw,
             ),
         };
+        let Poll::Ready(result) = result else {
+            return;
+        };
         let state = &mut self.preview.interactive;
         if result.is_ok() && (state.masks_pending || stage == ProcessingStage::Output) {
             // Every mask went up, or the ones a drag changed did.
@@ -928,7 +936,14 @@ impl CalibRawApp {
         stage: ProcessingStage,
         masks: &MaskStack,
         full_raw: &LoadedRaw,
-    ) -> anyhow::Result<()> {
+    ) -> Poll<anyhow::Result<()>> {
+        let params = GpuParams::new(&self.develop.target_exposure, masks, raw)
+            .with_vignette_geometry(self.develop.geometry)
+            .with_look_lut(self.develop.target_look.as_ref())
+            .with_render_tier(RenderTier::Draft);
+        if stage == ProcessingStage::Output && !self.scene_programs_ready(&params) {
+            return Poll::Pending;
+        }
         if self.preview.interactive.masks_pending() {
             Self::upload_preview_masks(pipeline.gpu(), &render_state.queue, masks, raw)
                 .map_err(anyhow::Error::msg)?;
@@ -946,10 +961,6 @@ impl CalibRawApp {
             )
             .map_err(anyhow::Error::msg)?;
         }
-        let params = GpuParams::new(&self.develop.target_exposure, masks, raw)
-            .with_vignette_geometry(self.develop.geometry)
-            .with_look_lut(self.develop.target_look.as_ref())
-            .with_render_tier(RenderTier::Draft);
         pipeline.gpu().dispatch_stage_with_remove(
             &render_state.queue,
             &render_state.device,
@@ -960,7 +971,8 @@ impl CalibRawApp {
                 full_raw,
                 &self.develop.target_exposure,
             ),
-        )
+        )?;
+        Poll::Ready(Ok(()))
     }
 }
 

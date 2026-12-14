@@ -412,6 +412,41 @@ impl<'a> PipelineOptions<'a> {
     }
 }
 
+impl StageIndices {
+    /// The output stage up to the scene effects: scene preparation and tone
+    /// into the second work texture, then only the passes `params` give work
+    /// to. The mask tone pass moves the image to the first work texture and
+    /// the scene effects pass, which reads it there, back to the second. A
+    /// pass left out would have copied its input unchanged, so the image is
+    /// the same wherever it ends. Returns whether that is the second work
+    /// texture.
+    fn visit_scene_adjustments(&self, params: &GpuParams, mut visit: impl FnMut(usize)) -> bool {
+        visit(self.adjustment_prepare_pass_index);
+        visit(self.adjustment_tone_pass_index);
+        if !params.needs_intermediate_adjustment_passes() {
+            return true;
+        }
+        let scene_effects = params.needs_scene_effects_pass();
+        if !scene_effects && !params.needs_local_tone_pass() {
+            return true;
+        }
+        // Without mask tone it copies, which the scene effects pass needs:
+        // it and the detail pyramid read the first work texture.
+        visit(self.adjustment_local_tone_pass_index);
+        if !scene_effects {
+            return false;
+        }
+        if let Some(levels) = params.detail_pyramid_levels() {
+            let start = self.detail_pyramid_start_index;
+            for index in start..start + levels {
+                visit(index);
+            }
+        }
+        visit(self.adjustment_effects_pass_index);
+        true
+    }
+}
+
 #[derive(Clone)]
 pub struct RawGpuProgramTemplate {
     cfa_kind: CfaKind,
@@ -438,6 +473,27 @@ impl RawGpuProgramTemplate {
         for program in self.bayer_demosaic_programs() {
             program.for_demosaic_params(&params.camera);
         }
+    }
+
+    /// Work for a preview worker when an edit first needs a scene adjustment.
+    /// Checking a shared program never waits, even while another graph compiles
+    /// it. The job owns only the missing programs, never the graph or the edit.
+    pub fn pending_scene_programs(
+        &self,
+        params: &GpuParams,
+    ) -> Option<impl FnOnce() + Send + 'static> {
+        let mut missing = Vec::new();
+        StageIndices::plan(self.cfa_kind).visit_scene_adjustments(params, |index| {
+            let program = &self.pipelines[index];
+            if program.compiled.get().is_none() {
+                missing.push(Arc::clone(program));
+            }
+        });
+        (!missing.is_empty()).then_some(move || {
+            for program in missing {
+                program.get();
+            }
+        })
     }
 
     /// Whether the effect programs that rendering `params` encodes are ready,
@@ -2093,35 +2149,9 @@ impl RawGpuPipeline {
         image_in_tex2
     }
 
-    /// The output stage up to the scene effects: scene preparation and tone
-    /// into the second work texture, then only the passes `params` give work
-    /// to. The mask tone pass moves the image to the first work texture and
-    /// the scene effects pass, which reads it there, back to the second. A
-    /// pass left out would have copied its input unchanged, so the image is
-    /// the same wherever it ends. Returns whether that is the second work
-    /// texture.
     fn encode_scene_adjustments(&self, encoder: &mut WorkEncoder<'_>, params: &GpuParams) -> bool {
-        self.encode_pass(encoder, self.indices.adjustment_prepare_pass_index);
-        self.encode_pass(encoder, self.indices.adjustment_tone_pass_index);
-        if !params.needs_intermediate_adjustment_passes() {
-            return true;
-        }
-        let scene_effects = params.needs_scene_effects_pass();
-        if !scene_effects && !params.needs_local_tone_pass() {
-            return true;
-        }
-        // Without mask tone it copies, which the scene effects pass needs:
-        // it and the detail pyramid read the first work texture.
-        self.encode_pass(encoder, self.indices.adjustment_local_tone_pass_index);
-        if !scene_effects {
-            return false;
-        }
-        if let Some(levels) = params.detail_pyramid_levels() {
-            let start = self.indices.detail_pyramid_start_index;
-            self.encode_pass_range(encoder, start, start + levels);
-        }
-        self.encode_pass(encoder, self.indices.adjustment_effects_pass_index);
-        true
+        self.indices
+            .visit_scene_adjustments(params, |index| self.encode_pass(encoder, index))
     }
 
     /// Puts the image in the first work texture, where the first Blur stage

@@ -9,6 +9,7 @@ use super::*;
 use crate::i18n::tr;
 use crate::pipeline::RenderTier;
 use anyhow::Context as _;
+use std::task::Poll;
 
 impl CalibRawApp {
     /// The reduced crop of `sharp`, made from `reduced`, a reduction of
@@ -103,8 +104,21 @@ impl CalibRawApp {
         stage: ProcessingStage,
         masks: &MaskStack,
         full_raw: &LoadedRaw,
-    ) -> anyhow::Result<()> {
+    ) -> Poll<anyhow::Result<()>> {
         let placement = reduced.placement();
+        let params = placement
+            .params(
+                &self.develop.target_exposure,
+                masks,
+                self.develop.geometry,
+                &reduced.raw,
+                &reduced.raw.profile_color,
+            )
+            .with_look_lut(self.develop.target_look.as_ref())
+            .with_render_tier(RenderTier::Draft);
+        if stage == ProcessingStage::Output && !self.scene_programs_ready(&params) {
+            return Poll::Pending;
+        }
         if self.preview.interactive.masks_pending() {
             Self::upload_detail_masks(
                 reduced.pipeline.gpu(),
@@ -130,16 +144,6 @@ impl CalibRawApp {
             )
             .map_err(anyhow::Error::msg)?;
         }
-        let params = placement
-            .params(
-                &self.develop.target_exposure,
-                masks,
-                self.develop.geometry,
-                &reduced.raw,
-                &reduced.raw.profile_color,
-            )
-            .with_look_lut(self.develop.target_look.as_ref())
-            .with_render_tier(RenderTier::Draft);
         let full_frame = full_frame_tone_pipeline(
             self.preview
                 .gpu_pipeline
@@ -156,6 +160,7 @@ impl CalibRawApp {
             stage,
             full_frame,
             reduced.remove_scene(&self.inpaint.edits, full_raw, &self.develop.target_exposure),
-        )
+        )?;
+        Poll::Ready(Ok(()))
     }
 }
