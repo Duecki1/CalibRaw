@@ -29,6 +29,10 @@ impl FeatheredRange for DepthRangeSettings {
             match edit.resolve(self.near + half, round) {
                 (full_from, None) => self.near = full_from - half,
                 (full_from, Some(fade_in)) => {
+                    // A fade dropped on its solid point keeps the stored,
+                    // unrounded point; rounding the fade can put it a hair
+                    // past that point, a negative feather the sidecar refuses.
+                    let fade_in = fade_in.min(full_from);
                     self.near_feather = full_from - fade_in;
                     self.near = (fade_in + full_from) * 0.5;
                 }
@@ -39,6 +43,7 @@ impl FeatheredRange for DepthRangeSettings {
             match edit.resolve(self.far - half, round) {
                 (full_to, None) => self.far = full_to + half,
                 (full_to, Some(fade_out)) => {
+                    let fade_out = fade_out.max(full_to);
                     self.far_feather = fade_out - full_to;
                     self.far = (full_to + fade_out) * 0.5;
                 }

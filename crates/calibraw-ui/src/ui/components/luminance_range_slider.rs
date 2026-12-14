@@ -113,7 +113,12 @@ fn apply_end_edit(edit: EndEdit, bound: &mut f32, feather: &mut f32, direction: 
         }
     };
     let fade = round_to(fade, DECIMALS);
-    *feather = direction * (fade - luminance_to_lightness(*bound)) / LUMINANCE_FEATHER_WIDTH;
+    // The drag keeps the fade on the outer side of its bound, but rounding it
+    // can move it a hair past the bound: clamp, as the mask does, so a fade
+    // dropped on its bound stores 0 rather than a negative feather the
+    // sidecar refuses.
+    *feather =
+        (direction * (fade - luminance_to_lightness(*bound)) / LUMINANCE_FEATHER_WIDTH).max(0.0);
 }
 
 /// Shows the luminance range and returns whether it changed.
