@@ -195,7 +195,12 @@ the same-size linear Develop proxy byte for byte on the checkerboards,
 stripes, six colour-tag cases, `amsterdam_moving_boat_1-CalibRaw.jpg`
 and `Screenshot_20261211_173308.png`. The latter two had a 256-pixel
 long edge. Cache generations changed for embedded, rendered and developed
-previews.
+previews. Thumbnails 1.6 cached stay in use where this release renders
+the photo alike apart from slight differences, such as this averaging
+(`thumbnail_cache::rendered_as_in_1_6`). Only DNGs whose header shows a
+decoding change, oriented TIFFs and PNGs render again. Of the 54 local
+DNGs, `Bright 4k.dng` and the LibRaw-decoded `20261024_152433` qualify;
+all seven local TIFFs are untagged.
 
 For the same JPEG and PNG, three batches of eight calls to
 `load_raw_thumbnail` at 256 pixels took 155–157 ms and 4.9–5.3 ms

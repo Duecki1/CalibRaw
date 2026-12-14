@@ -717,6 +717,7 @@ pub(crate) trait Platform: Send + Sync {
     fn load_cached_library_preview(
         &self,
         _uri: &str,
+        _display_name: &str,
         _bytes: u64,
         _modified_seconds: u64,
         _maximum_edge: u32,
@@ -834,6 +835,7 @@ pub(crate) trait Platform: Send + Sync {
     fn load_current_developed_thumbnail(
         &self,
         _raw_uri: &str,
+        _display_name: &str,
         _render_fingerprint: u64,
         _maximum_edge: u32,
     ) -> Result<Option<RawThumbnail>, String> {

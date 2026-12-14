@@ -43,6 +43,7 @@ pub mod source_format;
 mod tiff_loader;
 pub(crate) use tiff_loader::is_tiff_path;
 pub use tiff_loader::DEVELOP_TIFF_SOFTWARE;
+pub(crate) use tiff_loader::{dng_decodes_as_in_1_6, tiff_stored_upright};
 pub mod white_balance_presets;
 
 pub use basicadj::{

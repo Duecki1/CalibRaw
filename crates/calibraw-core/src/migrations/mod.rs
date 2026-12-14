@@ -73,6 +73,15 @@
 //!   check for edits, which compares a sidecar saved without a method with
 //!   those versions' defaults (`sidecar/files.rs`,
 //!   `load_photo_preview_info`).
+//! - Library thumbnails 1.6 cached, kept for photos it rendered as this
+//!   version does (`thumbnail_cache::rendered_as_in_1_6`, with the probes
+//!   `dng_decodes_as_in_1_6` and `tiff_stored_upright` in
+//!   `pipeline/tiff_loader.rs`): developed thumbnails saved with 1.6's salt
+//!   (`DevelopedThumbnailStamp::From1_6`, `sidecar.rs`, read by
+//!   `sidecar/desktop.rs`, `calibraw-ffi`'s `android/thumbnail_cache.rs` and
+//!   `calibraw-ui`'s `platform/ios_library.rs`), desktop previews stamped
+//!   with generation 3 (`STAMP_GENERATION_1_6`, `thumbnail_cache.rs`) and
+//!   Android previews stored as "raw-v4" (`load_cached_library_preview`).
 //! - Depth Anything V2 Small, the depth model before Distill-Any-Depth
 //!   Small, removed from the model folder on start-up (`calibraw-ui`,
 //!   `app/ai/models.rs`).

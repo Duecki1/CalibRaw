@@ -579,6 +579,7 @@ impl Platform for AndroidPlatform {
     fn load_cached_library_preview(
         &self,
         uri: &str,
+        display_name: &str,
         bytes: u64,
         modified_seconds: u64,
         maximum_edge: u32,
@@ -586,6 +587,7 @@ impl Platform for AndroidPlatform {
         calibraw_ffi::load_cached_library_preview(
             &self.app,
             uri,
+            display_name,
             bytes,
             modified_seconds,
             maximum_edge,
@@ -672,12 +674,14 @@ impl Platform for AndroidPlatform {
     fn load_current_developed_thumbnail(
         &self,
         raw_uri: &str,
+        display_name: &str,
         render_fingerprint: u64,
         maximum_edge: u32,
     ) -> Result<Option<RawThumbnail>, String> {
         calibraw_ffi::load_current_developed_thumbnail(
             &self.app,
             raw_uri,
+            display_name,
             render_fingerprint,
             maximum_edge,
         )

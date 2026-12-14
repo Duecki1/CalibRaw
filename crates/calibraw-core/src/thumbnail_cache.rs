@@ -24,6 +24,11 @@ const RAW_STAMP_GENERATION: u32 = 5;
 /// Generation 4 preserves saturated colours in developed TIFFs.
 /// Generation 5 applies TIFF orientation before resizing.
 const TIFF_STAMP_GENERATION: u32 = 5;
+/// The generation 1.6 stamped RAW and TIFF thumbnails with. Such a thumbnail
+/// is kept, and stamped again, while [`rendered_as_in_1_6`] holds.
+///
+/// migration: remove in v1.9.0, with `rendered_as_in_1_6`.
+const STAMP_GENERATION_1_6: u32 = 3;
 const RAW_THUMBNAIL_SUFFIX: &str = ".calibraw-raw-thumb.jpg";
 const RAW_THUMBNAIL_FINGERPRINT_SUFFIX: &str = ".calibraw-raw-thumb.fingerprint";
 pub const DESKTOP_THUMBNAIL_CACHE_DIR: &str = "library-thumbnails";
@@ -390,11 +395,63 @@ pub fn load_desktop_raw_thumbnail(
         )
     })?;
     if cached.trim() != expected {
-        let _ = fs::remove_file(&cache_path);
-        let _ = fs::remove_file(&fingerprint_path);
-        return Ok(None);
+        // migration: remove in v1.9.0, with STAMP_GENERATION_1_6.
+        let from_1_6 = cached.trim() == desktop_stamp(raw_path, STAMP_GENERATION_1_6)?
+            && rendered_as_in_1_6(raw_path, raw_path).unwrap_or(false);
+        if !from_1_6 {
+            let _ = fs::remove_file(&cache_path);
+            let _ = fs::remove_file(&fingerprint_path);
+            return Ok(None);
+        }
+        // Failing only repeats this check on the next read.
+        let _ = write_bytes_atomically(&fingerprint_path, format!("{expected}\n").as_bytes());
     }
     load_jpeg(&cache_path, maximum_edge)
+}
+
+/// Whether a thumbnail 1.6 saved for the photo named `name`, unedited or
+/// with the same saved edits, still shows it as this version renders it, so
+/// an update keeps the thumbnail instead of rendering it again.
+///
+/// Differences that are slight at thumbnail size do not count: averaging in
+/// linear light, saturated colours that developed JPEG, HEIF and TIFF photos
+/// now keep, and the gamut map's shared factor for very saturated colours.
+/// Edits saved before a response changed keep their old response anyway.
+/// What 1.6 decoded differently does count: a DNG's exposure, lens shading
+/// or lossy highlights (`dng_decodes_as_in_1_6`), a TIFF's orientation and a
+/// PNG's colour chunks. `file` is read only for a DNG or a TIFF
+/// ([`comparing_with_1_6_reads_file`]); it is the photo itself, or on Android
+/// its descriptor. A name of unknown kind counts as changed.
+///
+/// migration: remove in v1.9.0, with the 1.6 salt and stamps that call it.
+pub fn rendered_as_in_1_6(name: &Path, file: &Path) -> Result<bool, String> {
+    use crate::pipeline::RenderedImageFormat;
+    if is_dng_name(name) {
+        return crate::pipeline::dng_decodes_as_in_1_6(file)
+            .map_err(|error| format!("could not inspect DNG {}: {error:#}", file.display()));
+    }
+    if crate::pipeline::is_tiff_path(name) {
+        return crate::pipeline::tiff_stored_upright(file)
+            .map_err(|error| format!("could not inspect TIFF {}: {error:#}", file.display()));
+    }
+    Ok(match RenderedImageFormat::from_path(name) {
+        Some(RenderedImageFormat::Jpeg | RenderedImageFormat::Heif) => true,
+        Some(RenderedImageFormat::Png) => false,
+        None => crate::pipeline::is_supported_raw_path(name),
+    })
+}
+
+/// Whether [`rendered_as_in_1_6`] reads the photo named `name`.
+///
+/// migration: remove in v1.9.0, with `rendered_as_in_1_6`.
+pub fn comparing_with_1_6_reads_file(name: &Path) -> bool {
+    is_dng_name(name) || crate::pipeline::is_tiff_path(name)
+}
+
+fn is_dng_name(name: &Path) -> bool {
+    name.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("dng"))
 }
 
 pub fn save_desktop_raw_thumbnail(raw_path: &Path, thumbnail: &RawThumbnail) -> Result<(), String> {
@@ -568,6 +625,15 @@ fn desktop_path_fingerprint(path: &Path) -> u64 {
 }
 
 fn desktop_raw_stamp(raw_path: &Path) -> Result<String, String> {
+    let generation = if crate::pipeline::is_tiff_path(raw_path) {
+        TIFF_STAMP_GENERATION
+    } else {
+        RAW_STAMP_GENERATION
+    };
+    desktop_stamp(raw_path, generation)
+}
+
+fn desktop_stamp(raw_path: &Path, generation: u32) -> Result<String, String> {
     let metadata = fs::metadata(raw_path)
         .map_err(|error| format!("could not inspect RAW {}: {error}", raw_path.display()))?;
     if !metadata.is_file() {
@@ -579,10 +645,5 @@ fn desktop_raw_stamp(raw_path: &Path) -> Result<String, String> {
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map(|duration| duration.as_nanos())
         .unwrap_or_default();
-    let generation = if crate::pipeline::is_tiff_path(raw_path) {
-        TIFF_STAMP_GENERATION
-    } else {
-        RAW_STAMP_GENERATION
-    };
     Ok(format!("v{generation}:{}:{modified}", metadata.len()))
 }

@@ -3,8 +3,9 @@ use super::PEOPLE_ANALYSIS_SUFFIX;
 use super::SIDECAR_SUFFIX;
 use super::XMP_SIDECAR_SUFFIX;
 use super::{
-    atomic_write, read_bounded, SidecarError, DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT,
-    DEVELOPED_THUMBNAIL_FINGERPRINT_SUFFIX, DEVELOPED_THUMBNAIL_SUFFIX,
+    atomic_write, developed_thumbnail_fingerprint_line, developed_thumbnail_stamp, read_bounded,
+    DevelopedThumbnailStamp, SidecarError, DEVELOPED_THUMBNAIL_FINGERPRINT_SUFFIX,
+    DEVELOPED_THUMBNAIL_SUFFIX,
 };
 use crate::pipeline::RawThumbnail;
 use std::ffi::OsString;
@@ -144,13 +145,8 @@ pub fn developed_thumbnail_cache_is_fresh(raw_path: &Path) -> Result<bool, Strin
         return Ok(false);
     }
 
-    let cached_fingerprint = match fs::read_to_string(&fingerprint_path) {
-        Ok(value) => match u64::from_str_radix(value.trim(), 16) {
-            Ok(value) => value,
-            Err(_) => {
-                return Ok(false);
-            }
-        },
+    let saved = match fs::read_to_string(&fingerprint_path) {
+        Ok(value) => value,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => {
             return Err(format!(
@@ -159,10 +155,26 @@ pub fn developed_thumbnail_cache_is_fresh(raw_path: &Path) -> Result<bool, Strin
             ))
         }
     };
-    let fresh = desktop_sidecar_fingerprint(raw_path)?
-        .map(|fingerprint| fingerprint ^ DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT)
-        == Some(cached_fingerprint);
-    Ok(fresh)
+    let Some(fingerprint) = desktop_sidecar_fingerprint(raw_path)? else {
+        return Ok(false);
+    };
+    Ok(match developed_thumbnail_stamp(&saved, fingerprint) {
+        DevelopedThumbnailStamp::Current => true,
+        DevelopedThumbnailStamp::Stale => false,
+        // migration: remove in v1.9.0, with DevelopedThumbnailStamp::From1_6.
+        DevelopedThumbnailStamp::From1_6 => {
+            let kept =
+                crate::thumbnail_cache::rendered_as_in_1_6(raw_path, raw_path).unwrap_or(false);
+            if kept {
+                // Failing only repeats this check on the next read.
+                let _ = atomic_write(
+                    &fingerprint_path,
+                    developed_thumbnail_fingerprint_line(fingerprint).as_bytes(),
+                );
+            }
+            kept
+        }
+    })
 }
 
 pub fn save_developed_thumbnail_cache(
@@ -183,11 +195,7 @@ pub fn save_developed_thumbnail_cache(
     })?;
     atomic_write(
         &fingerprint_path,
-        format!(
-            "{:016x}\n",
-            expected_sidecar_fingerprint ^ DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT
-        )
-        .as_bytes(),
+        developed_thumbnail_fingerprint_line(expected_sidecar_fingerprint).as_bytes(),
     )
     .map_err(|error| {
         format!(

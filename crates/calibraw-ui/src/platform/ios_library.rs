@@ -655,14 +655,24 @@ impl IosLibrary {
         let Some(fingerprint) = sidecar::desktop_sidecar_fingerprint(&raw)? else {
             return Ok(None);
         };
-        let expected = format!(
-            "{:016x}\n",
-            fingerprint ^ sidecar::DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT
-        );
-        if read_optional_text(&self.cache_path(uri, ".calibraw-thumb.fingerprint")?)?.as_deref()
-            != Some(&expected)
-        {
+        let fingerprint_path = self.cache_path(uri, ".calibraw-thumb.fingerprint")?;
+        let Some(saved) = read_optional_text(&fingerprint_path)? else {
             return Ok(None);
+        };
+        match sidecar::developed_thumbnail_stamp(&saved, fingerprint) {
+            sidecar::DevelopedThumbnailStamp::Current => {}
+            sidecar::DevelopedThumbnailStamp::Stale => return Ok(None),
+            // migration: remove in v1.9.0, with DevelopedThumbnailStamp::From1_6.
+            sidecar::DevelopedThumbnailStamp::From1_6 => {
+                if !thumbnail_cache::rendered_as_in_1_6(&raw, &raw).unwrap_or(false) {
+                    return Ok(None);
+                }
+                // Failing only repeats this check on the next read.
+                let _ = calibraw_core::file_ops::write_bytes_atomically(
+                    &fingerprint_path,
+                    sidecar::developed_thumbnail_fingerprint_line(fingerprint).as_bytes(),
+                );
+            }
         }
         let path = self.cache_path(uri, ".calibraw-thumb.jpg")?;
         let metadata = match fs::metadata(&path) {
@@ -697,11 +707,7 @@ impl IosLibrary {
         thumbnail_cache::save_jpeg(&self.cache_path(uri, ".calibraw-thumb.jpg")?, thumbnail)?;
         calibraw_core::file_ops::write_bytes_atomically(
             &self.cache_path(uri, ".calibraw-thumb.fingerprint")?,
-            format!(
-                "{:016x}\n",
-                fingerprint ^ sidecar::DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT
-            )
-            .as_bytes(),
+            sidecar::developed_thumbnail_fingerprint_line(fingerprint).as_bytes(),
         )
         .map_err(|error| error.to_string())
     }

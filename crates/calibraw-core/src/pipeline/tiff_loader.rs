@@ -38,6 +38,14 @@ const TAG_CFA_PATTERN: u16 = 33422;
 const TAG_ICC_PROFILE: u16 = 34675;
 /// Four-byte DNG version tuple; present in every DNG.
 const TAG_DNG_VERSION: u16 = 50706;
+const TAG_ORIENTATION: u16 = 274;
+const TAG_BASELINE_EXPOSURE: u16 = 50730;
+const TAG_OPCODE_LIST_1: u16 = 51008;
+const TAG_OPCODE_LIST_2: u16 = 51009;
+const TAG_OPCODE_LIST_3: u16 = 51022;
+/// DNG 1.4's lossy JPEG compression of sensor data.
+const COMPRESSION_LOSSY_JPEG: u64 = 34892;
+const MAX_TIFF_OPCODE_LIST_BYTES: u64 = 64 * 1024 * 1024;
 /// Photometric interpretations of sensor data: colour filter array and linear raw.
 pub(super) const PHOTOMETRIC_CFA: u64 = 32803;
 pub(super) const PHOTOMETRIC_LINEAR_RAW: u64 = 34892;
@@ -191,6 +199,117 @@ pub(super) fn has_dng_version(path: &Path) -> Result<bool> {
         Ok((tag == TAG_DNG_VERSION && field.field_type == 1 && field.count == 4).then_some(()))
     })?;
     Ok(version.is_some())
+}
+
+/// Whether the primary image of the TIFF at `path` is stored upright, as 1.6
+/// rendered every raster TIFF: no Orientation tag, or orientation 1.
+///
+/// migration: remove in v1.9.0, with `thumbnail_cache::rendered_as_in_1_6`.
+pub(crate) fn tiff_stored_upright(path: &Path) -> Result<bool> {
+    let turned = walk_tiff_fields(path, Directories::Primary, |file, tag, field| {
+        Ok(
+            (tag == TAG_ORIENTATION && scalar_u64(file, field)?.is_some_and(|value| value != 1))
+                .then_some(()),
+        )
+    })?;
+    Ok(turned.is_none())
+}
+
+/// Whether 1.6 decoded the DNG at `path` to the same sensor values and lens
+/// shading as this version. False when the file has no BaselineExposure (1.6
+/// added 1.25 EV), lossy JPEG data (rawler's wrapped highlights), GainMaps
+/// that 1.6 skipped (anything but four pitch-two Bayer maps, or maps next to
+/// OpcodeList1 or 3, which decode through LibRaw) or a required OpcodeList2
+/// operation this version refuses. Every IFD counts, which can only report a
+/// change that did not happen.
+///
+/// migration: remove in v1.9.0, with `thumbnail_cache::rendered_as_in_1_6`.
+pub(crate) fn dng_decodes_as_in_1_6(path: &Path) -> Result<bool> {
+    let mut baseline_exposure = false;
+    let mut gain_maps = false;
+    let mut libraw_lists = false;
+    let changed = walk_tiff_fields(path, Directories::All, |file, tag, field| {
+        match tag {
+            TAG_COMPRESSION if scalar_u64(file, field)? == Some(COMPRESSION_LOSSY_JPEG) => {
+                return Ok(Some(()));
+            }
+            TAG_BASELINE_EXPOSURE => baseline_exposure = true,
+            TAG_OPCODE_LIST_1 | TAG_OPCODE_LIST_3 => libraw_lists = true,
+            TAG_OPCODE_LIST_2 => match bayer_gain_maps_as_in_1_6(&byte_values(file, field)?) {
+                Some(maps) => gain_maps |= maps,
+                None => return Ok(Some(())),
+            },
+            _ => {}
+        }
+        Ok(None)
+    })?;
+    Ok(changed.is_none() && baseline_exposure && !(gain_maps && libraw_lists))
+}
+
+/// Whether an OpcodeList2 holds four pitch-two GainMaps, applied by 1.6 and
+/// now alike, or none. `None` when its GainMaps, or a required operation,
+/// decode differently now (`raw_loader::dng_gain_map`). Opcode lists are
+/// big-endian in every file (DNG 1.4, chapter 6).
+fn bayer_gain_maps_as_in_1_6(list: &[u8]) -> Option<bool> {
+    const GAIN_MAP: u32 = 9;
+    const GAIN_MAP_VERSION: u32 = 0x0103_0000;
+    let word = |bytes: &[u8], at: usize| -> Option<u32> {
+        Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+    };
+    if list.is_empty() {
+        return Some(false);
+    }
+    let count = word(list, 0)?;
+    let mut at = 4usize;
+    let mut maps = 0u32;
+    for _ in 0..count {
+        let [id, version, flags, size] = [0, 4, 8, 12].map(|offset| word(list, at + offset));
+        let (id, version, flags, size) = (id?, version?, flags?, size? as usize);
+        let params = list.get(at + 16..(at + 16).checked_add(size)?)?;
+        at += 16 + size;
+        if id != GAIN_MAP {
+            // 1.6 skipped every other operation; now only optional ones are.
+            if flags & 1 == 0 {
+                return None;
+            }
+            continue;
+        }
+        // plane, planes, row and column pitch, then map planes at byte 72.
+        let layout = [16, 20, 24, 28, 72].map(|offset| word(params, offset));
+        if version > GAIN_MAP_VERSION || layout != [Some(0), Some(1), Some(2), Some(2), Some(1)] {
+            return None;
+        }
+        maps += 1;
+    }
+    match maps {
+        0 => Some(false),
+        4 => Some(true),
+        _ => None,
+    }
+}
+
+/// The bytes of a BYTE or UNDEFINED field.
+fn byte_values(file: &mut File, field: TiffFieldRef) -> Result<Vec<u8>> {
+    if !matches!(field.field_type, 1 | 7) {
+        return Ok(Vec::new());
+    }
+    anyhow::ensure!(
+        field.count <= MAX_TIFF_OPCODE_LIST_BYTES,
+        "TIFF opcode list is too large"
+    );
+    let data_offset = field.data_offset(field.count);
+    anyhow::ensure!(
+        data_offset
+            .checked_add(field.count)
+            .is_some_and(|end| end <= field.file_len),
+        "TIFF tag data extends outside the file"
+    );
+    let current = file.stream_position()?;
+    file.seek(SeekFrom::Start(data_offset))?;
+    let mut bytes = vec![0u8; field.count as usize];
+    file.read_exact(&mut bytes)?;
+    file.seek(SeekFrom::Start(current))?;
+    Ok(bytes)
 }
 
 fn inspect_tiff_container(path: &Path) -> Result<TiffContainerKind> {
