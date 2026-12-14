@@ -226,6 +226,8 @@ enum Setup {
     ExportFrame,
     /// The Subject mask's model downloading, in the blocking progress dialog.
     AiProgress,
+    /// A Nikon HE* photo opened in a build that leaves its decoder out.
+    FormatLeftOut,
 }
 
 struct Case {
@@ -248,7 +250,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 56] = [
+const CASES: [Case; 57] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -509,6 +511,10 @@ const CASES: [Case; 56] = [
         setup: Setup::AiProgress,
         ..case("ai-progress", AppTab::Develop, SidebarTab::Masks)
     },
+    Case {
+        setup: Setup::FormatLeftOut,
+        ..case("format-left-out", AppTab::Develop, SidebarTab::Adjustments)
+    },
 ];
 
 impl Case {
@@ -538,7 +544,7 @@ impl Case {
             | Setup::SidePanelInfo => caps.is_desktop(),
             Setup::ExportProgress => caps.tasks_need_foreground,
             Setup::ExportFrame | Setup::MasksEmpty => true,
-            Setup::AiProgress => true,
+            Setup::AiProgress | Setup::FormatLeftOut => true,
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
         }
     }
@@ -1114,6 +1120,17 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             cancelling: false,
                             receiver: ForegroundOperationReceiver::AiMask(receiver),
                             context: ForegroundOperationContext::AiMask,
+                        });
+                    }
+                    Setup::FormatLeftOut => {
+                        app.ui.unsupported_file_dialog = Some(UnsupportedFileDialog {
+                            label: "DSC_0042.NEF".to_owned(),
+                            detail: "LibRaw failed to unpack RAW file: this build of CalibRaw \
+                                     leaves out the Nikon HE/HE* decoder"
+                                .to_owned(),
+                            format: UnsupportedFormat::LeftOut(
+                                crate::pipeline::ExcludedFormat::NikonHighEfficiency,
+                            ),
                         });
                     }
                     Setup::CompareOn => app.set_compare(true),

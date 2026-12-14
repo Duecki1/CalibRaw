@@ -2343,5 +2343,9 @@
   "the picked file could not be read": "選択したファイルを読み取れませんでした",
   "there is no folder to keep fonts in": "フォントを保存するフォルダーがありません",
   "{font} (missing)": "{font}(見つかりません)",
-  "{name} size": "{name} のサイズ"
+  "{name} size": "{name} のサイズ",
+  "Format not included in this build": "このビルドに含まれない形式",
+  "This build of CalibRaw leaves out the Nikon HE and HE* decoder because the format is patent-licensed. To open this file, build CalibRaw yourself with the decoder turned on.": "このCalibRawのビルドには、Nikon HE/HE*のデコーダーが含まれていません。この形式は特許ライセンスの対象であるためです。このファイルを開くには、デコーダーを有効にしてCalibRawをご自身でビルドしてください。",
+  "This build of CalibRaw leaves out HEIC and HEIF decoding because their HEVC codec is patent-licensed. To open this file, build CalibRaw yourself with HEIC turned on.": "このCalibRawのビルドには、HEIC/HEIFのデコードが含まれていません。これらのHEVCコーデックは特許ライセンスの対象であるためです。このファイルを開くには、HEICを有効にしてCalibRawをご自身でビルドしてください。",
+  "How to build CalibRaw": "CalibRawのビルド方法"
 }

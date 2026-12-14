@@ -2343,5 +2343,9 @@
   "the picked file could not be read": "impossible de lire le fichier choisi",
   "there is no folder to keep fonts in": "aucun dossier où conserver les polices",
   "{font} (missing)": "{font} (manquante)",
-  "{name} size": "Taille de {name}"
+  "{name} size": "Taille de {name}",
+  "Format not included in this build": "Format non inclus",
+  "This build of CalibRaw leaves out the Nikon HE and HE* decoder because the format is patent-licensed. To open this file, build CalibRaw yourself with the decoder turned on.": "Cette version de CalibRaw n’inclut pas le décodeur Nikon HE et HE*, car ce format est soumis à des licences de brevets. Pour ouvrir ce fichier, compilez vous-même CalibRaw avec le décodeur activé.",
+  "This build of CalibRaw leaves out HEIC and HEIF decoding because their HEVC codec is patent-licensed. To open this file, build CalibRaw yourself with HEIC turned on.": "Cette version de CalibRaw n’inclut pas le décodage HEIC et HEIF, car leur codec HEVC est soumis à des licences de brevets. Pour ouvrir ce fichier, compilez vous-même CalibRaw avec HEIC activé.",
+  "How to build CalibRaw": "Comment compiler CalibRaw"
 }

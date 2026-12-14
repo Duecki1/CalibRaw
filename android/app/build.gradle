@@ -118,6 +118,18 @@ if (calibrawAbis.isEmpty() || !supportedAbis.containsAll(calibrawAbis)) {
     )
 }
 
+// `on` (default) or `off`: whether LibRaw keeps its Nikon HE/HE* decoder, which
+// reads intoPIX TicoRAW (JPEG XS), a patent-licensed codec. Google Play and
+// F-Droid builds pass `off`; those files then open as unsupported.
+def calibrawLibrawNikonHe = providers.gradleProperty("calibrawLibrawNikonHe")
+    .getOrElse("on")
+    .trim()
+if (!(calibrawLibrawNikonHe in ["on", "off"])) {
+    throw new GradleException(
+        "calibrawLibrawNikonHe must be 'on' or 'off'; found '${calibrawLibrawNikonHe}'"
+    )
+}
+
 def nativeStageRoot = new File(repositoryRoot, "android/native")
 // Lensfun's XML database is architecture-independent. All ABI builds install
 // the same pinned database, so package the copy staged by the first requested ABI.
@@ -150,6 +162,7 @@ android {
                     "-DCALIBRAW_LIBRAW_VERSION=${calibrawLibrawRevision}",
                     "-DCALIBRAW_LENSFUN_VERSION=${calibrawLensfunRevision}",
                     "-DCALIBRAW_ONNXRUNTIME_CMAKE_VERSION=${calibrawOnnxRuntimeCmakeVersion}",
+                    "-DCALIBRAW_LIBRAW_NIKON_HE=${calibrawLibrawNikonHe == "on" ? "ON" : "OFF"}",
                     "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
                 )
             }

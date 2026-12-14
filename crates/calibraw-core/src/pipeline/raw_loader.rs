@@ -42,9 +42,23 @@ pub use raster_clipping::{LinearSampleFormat, RasterClipping};
 pub use sensor_samples::SensorSamples;
 pub use sensor_saturation::SensorSaturation;
 
+/// A format CalibRaw can decode, left out of this build because its codec is
+/// patent-licensed. Store builds leave these out; a self-built CalibRaw can
+/// include them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExcludedFormat {
+    /// Nikon HE/HE* RAW (intoPIX TicoRAW), when LibRaw was built with
+    /// `CALIBRAW_LIBRAW_NIKON_HE=off`.
+    NikonHighEfficiency,
+    /// HEVC-coded HEIC/HEIF, when calibraw-core was built without its `heic`
+    /// feature.
+    Heic,
+}
+
 #[derive(Debug)]
 struct UnsupportedRawFormat {
     detail: String,
+    excluded: Option<ExcludedFormat>,
 }
 
 impl fmt::Display for UnsupportedRawFormat {
@@ -55,12 +69,30 @@ impl fmt::Display for UnsupportedRawFormat {
 
 impl std::error::Error for UnsupportedRawFormat {}
 
+/// The error for a file whose format this build leaves out. It also counts as
+/// an unsupported format for [`is_unsupported_raw_error`].
+pub(super) fn excluded_format_error(format: ExcludedFormat, detail: String) -> anyhow::Error {
+    anyhow::Error::new(UnsupportedRawFormat {
+        detail,
+        excluded: Some(format),
+    })
+}
+
 /// Reports whether a decoder failure has been explicitly categorized as an
 /// unsupported RAW format. Callers should not infer this from display text.
 pub fn is_unsupported_raw_error(error: &anyhow::Error) -> bool {
     error
         .chain()
         .any(|cause| cause.downcast_ref::<UnsupportedRawFormat>().is_some())
+}
+
+/// The format this build leaves out, when that is why decoding failed.
+pub fn excluded_format(error: &anyhow::Error) -> Option<ExcludedFormat> {
+    error.chain().find_map(|cause| {
+        cause
+            .downcast_ref::<UnsupportedRawFormat>()
+            .and_then(|unsupported| unsupported.excluded)
+    })
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -940,10 +972,18 @@ fn try_with_fallback<T>(
             crate::diagnostics::record(format!(
                 "{primary_name} {operation} failed; retrying through {fallback_name}: {primary_detail}"
             ));
-            fallback().with_context(|| {
-                format!(
-                    "{primary_name} {operation} failed first ({primary_detail}); {fallback_name} fallback also failed"
-                )
+            fallback().map_err(|fallback_error| {
+                // A format this build leaves out is the reason to report,
+                // not the fallback that never decoded it.
+                if excluded_format(&primary_error).is_some() {
+                    primary_error.context(format!(
+                        "{fallback_name} fallback also failed: {fallback_error:#}"
+                    ))
+                } else {
+                    fallback_error.context(format!(
+                        "{primary_name} {operation} failed first ({primary_detail}); {fallback_name} fallback also failed"
+                    ))
+                }
             })
         }
     }

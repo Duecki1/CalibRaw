@@ -25,6 +25,9 @@ path = "src/main.rs"
 fdroid = []
 flathub = []
 googleplay = []
+# HEIC/HEIF decoding (HEVC, a patent-licensed codec). Off in official builds;
+# enable it in a self-built CalibRaw to open those files.
+heic = ["calibraw-core/heic"]
 
 [dependencies]
 calibraw-ai.workspace = true

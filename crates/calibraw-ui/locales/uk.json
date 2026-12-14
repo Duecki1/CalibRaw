@@ -2343,5 +2343,9 @@
   "the picked file could not be read": "не вдалося прочитати вибраний файл",
   "there is no folder to keep fonts in": "немає теки для зберігання шрифтів",
   "{font} (missing)": "{font} (відсутній)",
-  "{name} size": "Розмір: {name}"
+  "{name} size": "Розмір: {name}",
+  "Format not included in this build": "Формат не входить до збірки",
+  "This build of CalibRaw leaves out the Nikon HE and HE* decoder because the format is patent-licensed. To open this file, build CalibRaw yourself with the decoder turned on.": "Ця збірка CalibRaw не містить декодера Nikon HE і HE*, бо формат потребує патентної ліцензії. Щоб відкрити цей файл, зберіть CalibRaw самостійно з увімкненим декодером.",
+  "This build of CalibRaw leaves out HEIC and HEIF decoding because their HEVC codec is patent-licensed. To open this file, build CalibRaw yourself with HEIC turned on.": "Ця збірка CalibRaw не містить декодування HEIC і HEIF, бо їхній кодек HEVC потребує патентної ліцензії. Щоб відкрити цей файл, зберіть CalibRaw самостійно з увімкненим HEIC.",
+  "How to build CalibRaw": "Як зібрати CalibRaw"
 }

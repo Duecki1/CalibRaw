@@ -2341,5 +2341,9 @@
   "the picked file could not be read": "nie udało się odczytać wybranego pliku",
   "there is no folder to keep fonts in": "brak folderu, w którym można przechowywać czcionki",
   "{font} (missing)": "{font} (brak)",
-  "{name} size": "Rozmiar: {name}"
+  "{name} size": "Rozmiar: {name}",
+  "Format not included in this build": "Format niedostępny",
+  "This build of CalibRaw leaves out the Nikon HE and HE* decoder because the format is patent-licensed. To open this file, build CalibRaw yourself with the decoder turned on.": "Ta wersja CalibRaw nie zawiera dekodera Nikon HE i HE*, ponieważ format wymaga licencji patentowej. Aby otworzyć ten plik, zbuduj CalibRaw samodzielnie z włączonym dekoderem.",
+  "This build of CalibRaw leaves out HEIC and HEIF decoding because their HEVC codec is patent-licensed. To open this file, build CalibRaw yourself with HEIC turned on.": "Ta wersja CalibRaw nie zawiera dekodowania HEIC i HEIF, ponieważ ich kodek HEVC wymaga licencji patentowej. Aby otworzyć ten plik, zbuduj CalibRaw samodzielnie z włączonym HEIC.",
+  "How to build CalibRaw": "Jak zbudować CalibRaw"
 }

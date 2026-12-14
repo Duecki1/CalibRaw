@@ -166,7 +166,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         &decode_gate,
         DecodePriority::Interactive,
     );
-    let decode_is_unsupported = decoded.as_ref().err().is_some_and(is_unsupported_raw_error);
+    let unsupported_format = decoded.as_ref().err().and_then(UnsupportedFormat::of);
     match &decoded {
         Ok(decoded) => {
             calibraw_core::diagnostics::record(format!(
@@ -538,7 +538,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         LoadFailure {
             label,
             message,
-            unsupported: decode_is_unsupported,
+            unsupported: unsupported_format,
         }
     })
 }

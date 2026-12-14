@@ -2343,5 +2343,9 @@
   "the picked file could not be read": "無法讀取所選檔案",
   "there is no folder to keep fonts in": "沒有用來保存字型的資料夾",
   "{font} (missing)": "{font}（缺少）",
-  "{name} size": "{name}大小"
+  "{name} size": "{name}大小",
+  "Format not included in this build": "此版本未包含這個格式",
+  "This build of CalibRaw leaves out the Nikon HE and HE* decoder because the format is patent-licensed. To open this file, build CalibRaw yourself with the decoder turned on.": "此 CalibRaw 版本未包含 Nikon HE 和 HE* 解碼器，因為該格式需要專利授權。若要開啟此檔案，請自行建置 CalibRaw 並啟用該解碼器。",
+  "This build of CalibRaw leaves out HEIC and HEIF decoding because their HEVC codec is patent-licensed. To open this file, build CalibRaw yourself with HEIC turned on.": "此 CalibRaw 版本未包含 HEIC 和 HEIF 解碼，因為其 HEVC 編解碼器需要專利授權。若要開啟此檔案，請自行建置 CalibRaw 並啟用 HEIC。",
+  "How to build CalibRaw": "如何建置 CalibRaw"
 }

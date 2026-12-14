@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::pipeline::ExcludedFormat;
 
 impl CalibRawApp {
     /// The current document was opened by a batch job (library AI refresh or
@@ -506,10 +507,11 @@ impl CalibRawApp {
                     ),
                 );
                 let interactive_open = !self.document_load_is_background();
-                if error.unsupported && interactive_open {
+                if let Some(format) = error.unsupported.filter(|_| interactive_open) {
                     self.ui.unsupported_file_dialog = Some(UnsupportedFileDialog {
                         label: error.label.clone(),
                         detail: error.message.clone(),
+                        format,
                     });
                 }
                 log::error!("RAW load failed: {}", error.message);
@@ -535,23 +537,49 @@ impl CalibRawApp {
     }
 }
 
+/// Build steps for the formats official builds leave out.
+const SELF_BUILD_GUIDE: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "#patent-licensed-formats");
+
 impl CalibRawApp {
     pub(in crate::app) fn show_unsupported_file_dialog(&mut self, ctx: &egui::Context) {
         let Some(dialog) = self.ui.unsupported_file_dialog.clone() else {
             return;
         };
 
+        let (title, explanation) = match dialog.format {
+            UnsupportedFormat::Unknown => (
+                "Unsupported RAW file",
+                "CalibRaw could not decode this file with the available RAW decoders. \
+                 The camera or RAW variant may not be supported yet.",
+            ),
+            UnsupportedFormat::LeftOut(ExcludedFormat::NikonHighEfficiency) => (
+                tr("Format not included in this build"),
+                tr(
+                    "This build of CalibRaw leaves out the Nikon HE and HE* decoder because \
+                    the format is patent-licensed. To open this file, build CalibRaw yourself \
+                    with the decoder turned on.",
+                ),
+            ),
+            UnsupportedFormat::LeftOut(ExcludedFormat::Heic) => (
+                tr("Format not included in this build"),
+                tr(
+                    "This build of CalibRaw leaves out HEIC and HEIF decoding because their \
+                    HEVC codec is patent-licensed. To open this file, build CalibRaw yourself \
+                    with HEIC turned on.",
+                ),
+            ),
+        };
         let mut close = false;
-        moduwu_design::Dialog::new("unsupported-file", "Unsupported RAW file")
+        moduwu_design::Dialog::new("unsupported-file", title)
             .size(moduwu_design::DialogSize::Wide)
             .show_with_footer(
                 ctx,
                 |ui| {
                     ui.add(egui::Label::new(egui::RichText::new(&dialog.label).strong()).wrap());
-                    ui.label(
-                        "CalibRaw could not decode this file with the available RAW decoders. \
-                         The camera or RAW variant may not be supported yet.",
-                    );
+                    ui.label(explanation);
+                    if matches!(dialog.format, UnsupportedFormat::LeftOut(_)) {
+                        ui.hyperlink_to(tr("How to build CalibRaw"), SELF_BUILD_GUIDE);
+                    }
                     let details = tr("Technical details");
                     moduwu_design::disclosure(ui, details, details, false, |ui| {
                         ui.add(

@@ -2343,5 +2343,9 @@
   "the picked file could not be read": "fișierul ales nu a putut fi citit",
   "there is no folder to keep fonts in": "nu există niciun dosar în care să fie păstrate fonturile",
   "{font} (missing)": "{font} (lipsă)",
-  "{name} size": "Mărimea pentru {name}"
+  "{name} size": "Mărimea pentru {name}",
+  "Format not included in this build": "Format neinclus",
+  "This build of CalibRaw leaves out the Nikon HE and HE* decoder because the format is patent-licensed. To open this file, build CalibRaw yourself with the decoder turned on.": "Această versiune CalibRaw nu include decodorul Nikon HE și HE*, deoarece formatul necesită licență de brevet. Pentru a deschide acest fișier, compilează singur CalibRaw cu decodorul activat.",
+  "This build of CalibRaw leaves out HEIC and HEIF decoding because their HEVC codec is patent-licensed. To open this file, build CalibRaw yourself with HEIC turned on.": "Această versiune CalibRaw nu include decodarea HEIC și HEIF, deoarece codecul lor HEVC necesită licență de brevet. Pentru a deschide acest fișier, compilează singur CalibRaw cu HEIC activat.",
+  "How to build CalibRaw": "Cum compilezi CalibRaw"
 }

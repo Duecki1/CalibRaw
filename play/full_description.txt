@@ -36,7 +36,7 @@ LIBRARY, PRESETS AND EXPORT
 • Edit Replay: export a 30 FPS video of your edit, step by step, for Reels and Shorts
 
 SUPPORTED FILES
-RAW files from a wide range of cameras through LibRaw and Rawler, including Canon, Nikon, Sony, Fujifilm (X-Trans), Panasonic, OM System/Olympus, Pentax, Leica and DNG. JPEG, PNG, HEIC/HEIF and TIFF files open with the same tools.
+RAW files from a wide range of cameras through LibRaw and Rawler, including Canon, Nikon, Sony, Fujifilm (X-Trans), Panasonic, OM System/Olympus, Pentax, Leica and DNG. JPEG, PNG and TIFF files open with the same tools.
 
 PRIVACY
 Editing, AI masks, AI Remove and AI Denoise all run on your device, and your photos never leave it. CalibRaw only goes online to download AI models, once and only after you agree; each model is verified before use. AI tools need a recent, capable device.

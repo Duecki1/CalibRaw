@@ -437,7 +437,27 @@ impl LensCorrectionState {
 pub(crate) struct LoadFailure {
     pub(super) label: String,
     pub(super) message: String,
-    pub(super) unsupported: bool,
+    /// Set when the decoders refused the file's format.
+    pub(super) unsupported: Option<UnsupportedFormat>,
+}
+
+/// Why the decoders refused a file's format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UnsupportedFormat {
+    /// No decoder in CalibRaw reads it.
+    Unknown,
+    /// This build leaves the decoder out; a self-built CalibRaw can open it.
+    LeftOut(crate::pipeline::ExcludedFormat),
+}
+
+impl UnsupportedFormat {
+    pub(crate) fn of(error: &anyhow::Error) -> Option<Self> {
+        if let Some(format) = crate::pipeline::excluded_format(error) {
+            Some(Self::LeftOut(format))
+        } else {
+            crate::pipeline::is_unsupported_raw_error(error).then_some(Self::Unknown)
+        }
+    }
 }
 
 pub(crate) enum LoadEvent {

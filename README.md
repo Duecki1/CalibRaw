@@ -172,7 +172,7 @@ of the frame) are not marked, and neither are Clone and Heal. The Remove and Exp
 On start, CalibRaw tries to automatically detect DCP files on your machine (windows, macOS only).
 
 **Which cameras and files are supported?**
-Anything LibRaw or Rawler supports, as well as JPEG, PNG, HEIC and TIFF; see [Supported Formats](#supported-formats).
+Anything LibRaw or Rawler supports, as well as JPEG, PNG and TIFF, and HEIC in self-built copies; see [Supported Formats](#supported-formats).
 
 ---
 
@@ -181,6 +181,8 @@ Anything LibRaw or Rawler supports, as well as JPEG, PNG, HEIC and TIFF; see [Su
 ### RAW
 
 CalibRaw uses **LibRaw (master at a9a14b1)** for broad camera compatibility, paired with **Rawler (0.8.0)** for DNG and JPEG-XL DNG streams. When LibRaw cannot open a camera RAW (for example a camera newer than its colour tables), CalibRaw retries it with Rawler. Together, they support RAW files from a wide range of camera models; check their maintained lists for specific compatibility.
+
+Nikon HE/HE\* RAWs open in the GitHub downloads and in self-built copies, but not in the Google Play, F-Droid or Flathub builds; see [Patent-licensed formats](#patent-licensed-formats).
 
 Supported cameras: [LibRaw](https://www.libraw.org/supported-cameras) and [Rawler](https://github.com/dnglab/dnglab/blob/main/SUPPORTED_CAMERAS.md) (maintained by the dnglab project). Supported file extensions:
 
@@ -194,7 +196,7 @@ Supported cameras: [LibRaw](https://www.libraw.org/supported-cameras) and [Rawle
 
 ### Rendered images
 
-JPEG, PNG, HEIC/HEIF and rendered TIFF files are edited with the same tools. They open looking exactly as captured, with embedded ICC profiles, Display P3, HLG/PQ HDR HEIF and EXIF orientation honored:
+JPEG, PNG and rendered TIFF files are edited with the same tools, and so are HEIC/HEIF files in a CalibRaw built with HEIC turned on ([Patent-licensed formats](#patent-licensed-formats)). They open looking exactly as captured, with embedded ICC profiles, Display P3, HLG/PQ HDR HEIF and EXIF orientation honored:
 
 ```text
 .jpg   .jpeg  .jpe   .png   .heic  .heif  .hif   .tif   .tiff
@@ -259,6 +261,26 @@ rustup target add aarch64-linux-android
 cargo install cargo-ndk --version 4.1.2 --locked
 ./gradlew assembleDebug
 ```
+
+### Patent-licensed formats
+
+Two formats CalibRaw can decode use patent-licensed codecs, so some official builds leave them out and show a notice when you open such a file:
+
+| Format | GitHub downloads | Google Play, F-Droid, Flathub |
+|---|---|---|
+| Nikon HE/HE\* RAW (intoPIX TicoRAW) | included | left out |
+| HEIC/HEIF (HEVC) | left out | left out |
+
+A self-built CalibRaw includes Nikon HE/HE\* by default. To leave it out, build LibRaw with `CALIBRAW_LIBRAW_NIKON_HE=off scripts/build_libraw.sh PREFIX` on desktop, or pass `-PcalibrawLibrawNikonHe=off` to Gradle on Android.
+
+HEIC/HEIF is off by default. Turn it on with the `heic` Cargo feature:
+
+```sh
+cargo run -p calibraw-ui --bin calibraw --release --features heic
+./gradlew assembleDebug -PcalibrawRustFeatures=heic   # Android
+```
+
+Whether you may use these codecs where you live is your responsibility.
 
 ---
 

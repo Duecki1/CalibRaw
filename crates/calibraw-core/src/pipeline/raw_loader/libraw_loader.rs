@@ -234,10 +234,7 @@ pub(super) fn load_raw_file_with_profile_selection(
     ));
 
     let unpack_started = Instant::now();
-    // SAFETY: `ctx` is a live context with a file opened (type invariant).
-    crate::serialized_reads::run(|| {
-        check_libraw(unsafe { ffi::libraw_unpack(ctx.raw) }, "unpack RAW file")
-    })?;
+    crate::serialized_reads::run(|| unpack(&ctx, "unpack RAW file"))?;
     crate::diagnostics::record(format!(
         "LibRaw sensor unpack finished in {:.3}s",
         unpack_started.elapsed().as_secs_f64()
@@ -381,8 +378,7 @@ fn load_raw_file_with_selected_profile(
 
             open_libraw_file(&ctx, path, "open RAW file")?;
             validate_opened_raw_geometry(&ctx)?;
-            // SAFETY: `ctx` is a live context with a file opened (type invariant).
-            check_libraw(unsafe { ffi::libraw_unpack(ctx.raw) }, "unpack RAW file")?;
+            unpack(&ctx, "unpack RAW file")?;
             Ok((source_metadata, as_shot_white_xy, ctx))
         })?;
 
@@ -428,8 +424,7 @@ pub(super) fn unpack_dng_samples(
         let ctx = LibRawContext::new()?;
         open_libraw_file(&ctx, path, "open DNG")?;
         validate_opened_raw_geometry(&ctx)?;
-        // SAFETY: `ctx` is a live context with a file opened (type invariant).
-        check_libraw(unsafe { ffi::libraw_unpack(ctx.raw) }, "unpack DNG")?;
+        unpack(&ctx, "unpack DNG")?;
         Ok(ctx)
     })?;
     let rawdata = &ctx.data().rawdata;
@@ -987,6 +982,45 @@ fn finite_positive_or_zero(value: f32) -> f32 {
     }
 }
 
+/// Unpacks the sensor data of the file opened in `ctx`. A Nikon HE/HE* file in
+/// a LibRaw built without that decoder (`CALIBRAW_LIBRAW_NIKON_HE=off`, which
+/// compiles packaging/libraw/nikonhe-disabled.cpp) fails as
+/// [`ExcludedFormat::NikonHighEfficiency`].
+fn unpack(ctx: &LibRawContext, action: &str) -> Result<()> {
+    const LIBRAW_UNSUPPORTED_FILE: i32 = -2;
+    // LibRaw forgets the decoder when a failed unpack recycles the context, so
+    // it is read first.
+    let nikon_he = decoder_is_nikon_he(ctx);
+    // SAFETY: `ctx` is a live context with a file opened (type invariant).
+    let result = unsafe { ffi::libraw_unpack(ctx.raw) };
+    if result == LIBRAW_UNSUPPORTED_FILE && nikon_he {
+        return Err(super::excluded_format_error(
+            super::ExcludedFormat::NikonHighEfficiency,
+            format!(
+                "LibRaw failed to {action}: this build of CalibRaw leaves out the Nikon HE/HE* decoder"
+            ),
+        ));
+    }
+    check_libraw(result, action)
+}
+
+/// Whether LibRaw picked its Nikon HE/HE* decoder for the opened file.
+fn decoder_is_nikon_he(ctx: &LibRawContext) -> bool {
+    let mut info = ffi::libraw_decoder_info_t {
+        decoder_name: std::ptr::null(),
+        decoder_flags: 0,
+    };
+    // SAFETY: `ctx` is a live context (type invariant) and `info` is a valid
+    // place for LibRaw to write the decoder's name and flags.
+    let result = unsafe { ffi::libraw_get_decoder_info(ctx.raw, &mut info) };
+    if result != 0 || info.decoder_name.is_null() {
+        return false;
+    }
+    // SAFETY: a non-null decoder name is a static NUL-terminated string in
+    // LibRaw (src/utils/decoder_info.cpp).
+    unsafe { CStr::from_ptr(info.decoder_name) }.to_bytes() == b"nikon_he_load_raw()"
+}
+
 fn check_libraw(err: i32, action: &str) -> Result<()> {
     const LIBRAW_UNSUPPORTED_FILE: i32 = -2;
 
@@ -1006,7 +1040,10 @@ fn check_libraw(err: i32, action: &str) -> Result<()> {
 
     let detail = format!("LibRaw failed to {action}: {message} ({err})");
     if err == LIBRAW_UNSUPPORTED_FILE {
-        Err(anyhow::Error::new(super::UnsupportedRawFormat { detail }))
+        Err(anyhow::Error::new(super::UnsupportedRawFormat {
+            detail,
+            excluded: None,
+        }))
     } else {
         Err(anyhow!("{detail}"))
     }

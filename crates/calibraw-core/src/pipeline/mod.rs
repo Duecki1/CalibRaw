@@ -120,16 +120,16 @@ pub use processing::{
     TONE_GUIDE_RADIUS_CELLS,
 };
 pub use raw_loader::{
-    decodes_as_raster, is_supported_raw_path, is_unsupported_raw_error,
+    decodes_as_raster, excluded_format, is_supported_raw_path, is_unsupported_raw_error,
     load_raw_display_dimensions, load_raw_display_metadata, load_raw_embedded_thumbnail,
     load_raw_file, load_raw_file_with_dcp, load_raw_file_with_profile_config,
     load_raw_file_with_profile_selection, load_raw_thumbnail,
     load_raw_thumbnail_with_display_metadata, reflect_index, AiDenoisedImage, BinnedClipping,
     BinnedSensor, CameraColorModel, CameraProfileCandidate, CameraProfileMode,
-    CameraWhiteBalanceModel, CfaKind, CompactPixelMap, DngColorEndpoint, HighlightModel,
-    LinearSampleFormat, LoadedRaw, PixelLayout, ProfileColor, ProfileColorSource, RasterClipping,
-    RawDisplayMetadata, RawThumbnail, SensorSamples, SensorSaturation, WhiteBalanceRanges,
-    SUPPORTED_RAW_EXTENSIONS,
+    CameraWhiteBalanceModel, CfaKind, CompactPixelMap, DngColorEndpoint, ExcludedFormat,
+    HighlightModel, LinearSampleFormat, LoadedRaw, PixelLayout, ProfileColor, ProfileColorSource,
+    RasterClipping, RawDisplayMetadata, RawThumbnail, SensorSamples, SensorSaturation,
+    WhiteBalanceRanges, SUPPORTED_RAW_EXTENSIONS,
 };
 pub use raw_loader::{
     invalidate_dcp_profile_index, prewarm_dcp_profile_index, profiles_share_style,

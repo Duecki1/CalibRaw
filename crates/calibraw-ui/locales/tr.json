@@ -2343,5 +2343,9 @@
   "the picked file could not be read": "seçilen dosya okunamadı",
   "there is no folder to keep fonts in": "yazı tiplerinin saklanacağı bir klasör yok",
   "{font} (missing)": "{font} (eksik)",
-  "{name} size": "{name} boyutu"
+  "{name} size": "{name} boyutu",
+  "Format not included in this build": "Bu sürümde bulunmayan biçim",
+  "This build of CalibRaw leaves out the Nikon HE and HE* decoder because the format is patent-licensed. To open this file, build CalibRaw yourself with the decoder turned on.": "CalibRaw'ın bu sürümü, biçim patent lisansına tabi olduğu için Nikon HE ve HE* kod çözücüsünü içermez. Bu dosyayı açmak için CalibRaw'ı kod çözücü açık olarak kendiniz derleyin.",
+  "This build of CalibRaw leaves out HEIC and HEIF decoding because their HEVC codec is patent-licensed. To open this file, build CalibRaw yourself with HEIC turned on.": "CalibRaw'ın bu sürümü, HEVC kodekleri patent lisansına tabi olduğu için HEIC ve HEIF kod çözmeyi içermez. Bu dosyayı açmak için CalibRaw'ı HEIC açık olarak kendiniz derleyin.",
+  "How to build CalibRaw": "CalibRaw nasıl derlenir"
 }

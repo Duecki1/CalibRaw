@@ -164,6 +164,8 @@ jobs:
       - name: Build pinned LibRaw
         env:
           MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
+          # GitHub releases keep LibRaw's Nikon HE/HE* decoder; store builds leave it out.
+          CALIBRAW_LIBRAW_NIKON_HE: "on"
         run: |
           set -euxo pipefail
 
