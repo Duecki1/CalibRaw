@@ -93,10 +93,35 @@ pub fn load_saved_result(path: &Path, raw: &LoadedRaw) -> Result<Option<AiDenois
     .map(Some)
 }
 
+/// The model that made the result saved at `path`, without reading its
+/// pixels. `None` when there is no readable result, or it predates version 4,
+/// which began recording the model. It does not check that the result belongs
+/// to the open RAW; [`load_saved_result`] does.
+pub fn saved_result_quality(path: &Path) -> Option<AiDenoiseQuality> {
+    let mut archive = ZipArchive::new(File::open(path).ok()?).ok()?;
+    let mut header = [0u8; RESULT_FILE_HEADER_BYTES];
+    archive
+        .by_name(RESULT_FILE_MANIFEST)
+        .ok()?
+        .read_exact(&mut header)
+        .ok()?;
+    if ResultCacheManifest::decode(&header).ok()?.version != RESULT_FILE_VERSION {
+        return None;
+    }
+    let entry = archive.by_name(RESULT_FILE_MODEL).ok()?;
+    let mut id = String::new();
+    // An id is a few bytes; anything longer is not one.
+    entry.take(64).read_to_string(&mut id).ok()?;
+    AiDenoiseQuality::ALL
+        .into_iter()
+        .find(|quality| quality.result_id() == id)
+}
+
 pub fn save_result(
     path: &Path,
     raw: &LoadedRaw,
     image: &AiDenoisedImage,
+    quality: AiDenoiseQuality,
     cancellation: &AtomicBool,
 ) -> Result<()> {
     anyhow::ensure!(
@@ -140,6 +165,12 @@ pub fn save_result(
         archive
             .write_all(&manifest)
             .context("write AI-denoise result manifest")?;
+        archive
+            .start_file(RESULT_FILE_MODEL, stored)
+            .context("start AI-denoise result model record")?;
+        archive
+            .write_all(quality.result_id().as_bytes())
+            .context("write AI-denoise result model record")?;
         let compressed = SimpleFileOptions::default()
             .compression_method(CompressionMethod::Deflated)
             .compression_level(Some(3));
@@ -158,6 +189,14 @@ pub fn save_result(
     .with_context(|| format!("write AI-denoise result {}", path.display()))
 }
 
+/// The result version before results recorded their model. It is read like
+/// the current version, and its model counts as unknown, so switching AI
+/// denoise back on runs the selected model again.
+///
+/// migration: remove in v2.0.0; version 3 results are then rejected as stale and denoised again.
+/// Listed in `calibraw_core`'s `migrations`.
+const MODEL_UNRECORDED_VERSION: u32 = 3;
+
 /// The result version that limited Bayer samples to the white level.
 ///
 /// migration: remove in v2.0.0, with `restore_samples_above_white`; version 2 results are then
@@ -166,7 +205,7 @@ const SATURATION_LIMITED_VERSION: u32 = 2;
 
 /// Gives a version 2 Bayer result back the samples it limited to the white level.
 ///
-/// `infer_bayer` keeps a sample's recorded code wherever it lies above `CLIP_THRESHOLD` of the
+/// `finish_bayer` keeps a sample's recorded code wherever it lies above `CLIP_THRESHOLD` of the
 /// white level, so a recorded code above the white level is exactly what the current writer
 /// stores there; version 2 stored the white level instead, which hid samples of sensors that
 /// saturate above it from highlight reconstruction. Every other sample is unchanged.
@@ -216,7 +255,12 @@ impl ResultCacheManifest {
         };
         let version = read_u32(8);
         anyhow::ensure!(
-            version == RESULT_FILE_VERSION || version == SATURATION_LIMITED_VERSION,
+            [
+                RESULT_FILE_VERSION,
+                MODEL_UNRECORDED_VERSION,
+                SATURATION_LIMITED_VERSION
+            ]
+            .contains(&version),
             "AI-denoise result format version {version} is stale"
         );
         Ok(Self {

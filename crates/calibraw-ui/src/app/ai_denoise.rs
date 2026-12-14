@@ -119,19 +119,16 @@ impl CalibRawApp {
             return;
         }
         // Restoring an edit always honours its saved pixels. An explicit
-        // toggle requests the selected model, even for an older saved edit.
+        // toggle requests the selected model: it reuses a result only when
+        // that model made it, and runs it again for an older saved edit.
         let restore = origin == AiJobOrigin::Restore;
-        let same_model = self.ai.denoise_run
-            == Some((
-                self.persistence.document_generation,
-                self.ai.ai_denoise_quality,
-            ));
-        if (restore || same_model)
-            && self
-                .develop
-                .loaded_raw
-                .as_ref()
-                .is_some_and(|raw| raw.ai_denoised_image().is_some())
+        let selected = Some(self.ai.ai_denoise_quality);
+        if self
+            .develop
+            .loaded_raw
+            .as_ref()
+            .is_some_and(|raw| raw.ai_denoised_image().is_some())
+            && (restore || self.ai_denoise_result_quality() == selected)
         {
             self.develop.exposure.ai_denoise_enabled = true;
             self.note_edit_changed();
@@ -139,11 +136,26 @@ impl CalibRawApp {
             self.discard_auxiliary_previews();
             return;
         }
-        let saved = self
-            .ai_denoise_result_path()
-            .filter(|path| restore && path.is_file());
+        let saved = self.ai_denoise_result_path().filter(|path| {
+            path.is_file()
+                && (restore || calibraw_ai::models::denoise::saved_result_quality(path) == selected)
+        });
         if saved.is_some() || self.ai_job_may_start_from(AiFeature::Denoise, origin) {
             self.start_ai_denoise(AiDownloads::NONE, saved);
+        }
+    }
+
+    /// The model that made the open photo's AI-denoise result: this
+    /// session's run, or else what the saved result records. `None` for a
+    /// result saved before results recorded their model.
+    fn ai_denoise_result_quality(&self) -> Option<calibraw_ai::models::denoise::AiDenoiseQuality> {
+        match self.ai.denoise_run {
+            Some((document, quality)) if document == self.persistence.document_generation => {
+                Some(quality)
+            }
+            _ => self
+                .ai_denoise_result_path()
+                .and_then(|path| calibraw_ai::models::denoise::saved_result_quality(&path)),
         }
     }
 

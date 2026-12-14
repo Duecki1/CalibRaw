@@ -29,6 +29,10 @@
 //! - Saved AI-denoise results of version 2, whose Bayer samples above the
 //!   white level are restored from the RAW when they are loaded
 //!   (`calibraw-ai`, `models/denoise/result_cache.rs`).
+//! - Saved AI-denoise results of version 3, which do not record the model
+//!   that made them, read as results of an unknown model
+//!   (`MODEL_UNRECORDED_VERSION`, `calibraw-ai`,
+//!   `models/denoise/result_cache.rs`).
 //! - The legacy Shadows and mixer Hue responses (global and masked) in
 //!   tonemap.wgsl and view_transform.wgsl, selected by the flags set in
 //!   mixer_and_shadows for schemas through 5.

@@ -1,11 +1,38 @@
 # AI Denoise and Remove model comparison
 
-13 December 2026 · Local ONNX inference on Linux
+13–14 December 2026 · Local ONNX inference on Linux
 
-## What changed in Bayer denoise
+## Greycard integration
+
+Greycard Fast is the default in Settings → AI → AI denoise quality.
+Greycard Best is optional. Each package includes a Bayer network and
+a separate X-Trans network. CalibRaw checks the archive and each ONNX
+file against pinned SHA-256 digests. Both networks use the measured
+shot and read noise of the photo. The stabilizer cancels white balance
+when signal and noise scale together. The Bayer path keeps the predicted
+sensor site for highlight recovery and demosaicing. The X-Trans path
+stores camera RGB with white balance and lens shading applied once.
+
+The CPU parity crops are now 504 × 504 to cross tile boundaries. On
+`DSC00950.arw`, the black-subtracted channel means gave these ratios.
+
+| Result | Red / green | Blue / green | Mean code above black |
+|---|---:|---:|---:|
+| Sensor | 0.3740 | 0.7240 | 655.96 |
+| Fast | 0.3747 | 0.7230 | 655.79 |
+| Best | 0.3732 | 0.7238 | 656.67 |
+
+On the RTX 4070 Ti, WebGPU differed from CPU by at most one Bayer
+code and 0.000122 in X-Trans camera RGB on the parity crops. Existing
+saved edits still load their original pixels. Switching AI denoise off
+and back on applies the selected quality to a previously saved edit. A
+saved result records its model from result version 4 on, so switching
+back on reuses it when it matches the selected quality.
+
+## Previous Bayer colour shift
 
 The [RawNIND model contract](https://github.com/darktable-org/darktable-ai/blob/master/models/rawdenoise-nind/README.md)
-and the pinned package's `rawdenoise-nind/config.json` specify
+and the former package's `rawdenoise-nind/config.json` specify
 `wb_norm: none`. CalibRaw multiplied the input by daylight white balance
 and divided it out after inference. The network is nonlinear, so this
 changed channel ratios.
@@ -13,8 +40,8 @@ changed channel ratios.
 The model also needs a scalar gain correction. Averaging RGGB on input
 and RGB on output gave green a different weight on each side. With
 unbalanced sensor data, that raised brightness by about 10% on many of
-the crops below. CalibRaw now picks the predicted channel at each
-sensor site first, then matches the means of the two mosaics. A single
+the crops below. The comparison fix picked the predicted channel at each
+sensor site first, then matched the means of the two mosaics. A single
 gain preserves the predicted colour ratios.
 
 On the 384 × 384 `DSC00950.arw` crop through the actual CalibRaw job,
@@ -26,24 +53,17 @@ the mean sensor codes after subtracting black gave these ratios.
 | Blue / green | 0.7250 | 0.7118 | 0.7232 |
 | Mean code above black | 650.47 | 648.68 | 650.38 |
 
-Only the Bayer AI parity reference changed. The linear X-Trans path
-still matches its CPU reference exactly. Existing saved denoise results
-keep their original pixels. To regenerate one on desktop, turn AI
-Denoise off, let the edit save, close and reopen the photo, then turn
-AI Denoise on.
-
 ## Denoise candidates
 
-**Trial Greycard v19 first.** The 4.9 MB fast model came within 0.21 dB
+The 4.9 MB Greycard v19 Bayer model came within 0.21 dB
 of the 20.3 MB v20 model on the native crops at about a sixth of its
 single-thread CPU cost. The [weight registry](https://github.com/jessolmstead/greycard/blob/master/crates/greycard-ai/src/registry.rs)
 specifies GPL-3.0-or-later, matching CalibRaw. Its
 [inference code](https://github.com/jessolmstead/greycard/blob/master/crates/greycard-ai/src/denoise.rs)
 uses a per-channel noise estimate and a variance-stabilising transform.
 CalibRaw already estimates shot and read noise, but the estimators differ.
-Verify that substitution on high-ISO photos before choosing a default.
 Greycard's separate X-Trans network takes a phase-aligned mosaic, so the
-current linear RGB input would be wrong. Only Bayer was benchmarked here.
+old linear RGB input would be wrong. The comparison below covers Bayer.
 
 [Okeinla 1.1](https://huggingface.co/AyedaOk/okeinla) takes the same
 packed Bayer shape as RawNIND. The author specifies GPL-3.0-only for the
@@ -119,12 +139,154 @@ restoration, feathering and repeated passes. Reconstructing hidden pixels
 does not measure whether an invented background looks plausible or
 whether a particular object leaves a visible seam.
 
-For large objects, the [FLUX.2 Klein 4B removal export](https://huggingface.co/crispin81/rapidone-gpu-remove)
-is a candidate for a desktop trial. Both the [base model](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B)
-and the [removal adapter](https://huggingface.co/fal/flux-2-klein-4B-object-remove-lora)
-specify Apache-2.0. The ONNX files total about 4.35 GB and require a VAE,
-four sampling steps, quantised matrix multiplication and fused attention.
-I did not benchmark this export.
+### FLUX.2 Klein 4B removal benchmark
+
+**Keep Big-LaMa as the default.** At 512 × 512 it reconstructed the
+hidden region more accurately on 28 of 30 cases against full-reference
+FLUX and 29 of 30 against half-reference FLUX. It also had lower
+inner-border error in every comparison. The full-reference FLUX model
+was better at inventing complex details in one of the real object
+removals below. Neither model reliably reconstructs a scene it cannot see.
+
+| Model | Mask PSNR ↑ | Inner border MAE ↓ | Edge jump | Outside MAE | Warm median | Extra VRAM |
+|---|---:|---:|---:|---:|---:|---:|
+| Big-LaMa | 16.66 dB | 13.02 | 9.07 | 0.00 | 0.059 s | 849 MiB |
+| FLUX, 256 px reference | 14.41 dB | 29.07 | 27.54 | 19.96 | 1.157 s | 8,724 MiB |
+| FLUX, 512 px reference | 15.29 dB | 20.43 | 15.30 | 6.54 | 1.624 s | 7,536 MiB |
+
+All three used Linux, RTX 4070 Ti and ONNX Runtime 1.32.0 with CUDA
+and CPU fallback. cuDNN logged unsupported execution plans during
+initialization, but all 90 jobs returned finite pixels. Timing is for
+these provider settings only. Errors and jumps are in 8-bit RGB levels.
+
+**Original FP16 export.** With CalibRaw’s ONNX Runtime 1.30.0 and
+WebGPU plugin 0.4.0, Big-LaMa completed all 30 cases with a 0.242 s
+warm median. Both FLUX reference sizes returned non-finite transformer
+output on the first photo. A retry with graph optimizations and memory
+patterns disabled also failed. The driver logged an NVVM compile failure
+on the retry. The cause remains unconfirmed. The [CalibRaw conversion](../../packaging/models/flux_remove.py) promotes
+transformer arithmetic to FP32 and separates projection rows without
+changing the quantized weights. On the same WebGPU runtime, both output
+sizes then produced finite images. Separating the projections reduced the
+1024 peak from about 9.6 to 8.4 thousand MiB and gave an identical PNG
+on the support example.
+
+**Desktop choices.** Each FLUX pass generates an image the size of its
+crop, rounded to 16px latent cells, from a reference of the same pixels at
+the same size. Reference and result tokens share their positions. FLUX 512
+plans native passes up to 512px like Big-LaMa, FLUX 1024 up to 1024px.
+Only a larger crop is scaled down to fit. A native pass is not resampled.
+Both use four Euler steps and deterministic Gaussian noise. Above 512px the
+VAE runs on overlapping 512px tiles, which keeps it within WebGPU buffer
+limits. On a discrete GPU with free memory for all three models, a Remove
+job keeps them loaded through its passes. Otherwise each stage loads its
+model alone. The [BFL demo](https://huggingface.co/spaces/black-forest-labs/FLUX.2-klein-4B/blob/main/app.py)
+defaults to 1024px. Both sizes and Big-LaMa write only the original mask.
+Context padding affects inference alone.
+
+An earlier version encoded a 512px reference for both sizes and drew 4096
+result tokens for FLUX 1024 even on a 512px crop. Its reference tokens
+took the positions of the result's top-left quarter. On the three hand-masked
+examples, 512 preserved alignment better, especially at the platform edge,
+and the 1024 result could shift details within a selection. These
+examples have not been repeated with matching sizes.
+
+The shared compositor matches the edge in model sRGB before restoring
+grain. It measures the difference between neighbouring background and
+generated colours, then uses the Heal Laplace solver to carry that
+offset up to 16 native pixels inward. A hard cut and the blended result
+were compared on the same three JPEG crops for each model, before RAW
+conversion and grain restoration. The mean absolute step across the
+mask edge fell from 5.67–52.26 to 2.32–10.24 RGB levels across the nine
+cases. No pixels outside the selection or beyond the inner band changed.
+This corrects colour discontinuities but cannot realign misplaced objects.
+
+The following methodology and scores describe the earlier reference-size
+comparison, with output fixed at 512px.
+
+Used the same 30 masks and 512 × 512 crops as the MI-GAN comparison.
+The [per-case results](REMOVE_FLUX_BENCHMARK.csv) name each photo and mask.
+The FLUX runs used the uploader’s five files and followed the
+[RapidOne sampler](https://github.com/crispin81/RapidOne/blob/e0c186ccdc984596abf7e39dadabe233ca45ef7c/src-tauri/src/gpumax.rs).
+I filled the mask with RGB 128, encoded a Lanczos-resized 256 × 256
+reference or the full 512 × 512 reference, then ran four shifted Euler
+steps with the fixed instruction. Initial noise was NumPy float32
+standard normal with seed 42, drawn in channel-first order for each
+case. The generator differs from RapidOne’s. All runs used the same
+source pixels and included preprocessing and output transfer. Warm
+medians exclude session load and the first case. VRAM is the peak
+increase in total device memory sampled every 100 ms, so it is approximate.
+
+The inner border is the first five pixels inside the hole, measured by
+five erosions using four neighbours. The edge jump is the mean absolute
+RGB step across adjacent pixels on opposite sides of the mask, using
+the generated pixels inside and the original outside. An unedited image
+averaged 9.12 levels on those edges. This measures the risk of a seam
+before blending. No feathering, surrounding colour matching, automatic
+mask growth or grain restoration was applied. FLUX regenerates the
+entire canvas. Its outside-mask errors measure what would change if
+the caller used the whole frame.
+
+Three additional hand-masked trials tested object removal without
+a known clean reference. These were excluded from the scores.
+
+- On `DSC08110-preview2.jpg`, removing a vertical overhead support
+  exposed the train and fence. Big-LaMa smeared the windows and railings.
+  Full-reference FLUX reconstructed a much more convincing row of
+  windows and a continuous fence.
+- In the same photo, removing a yellow trackside sign left a faint
+  vertical remnant with Big-LaMa. Full-reference FLUX cleared the sign.
+  Half-reference FLUX also replaced the unmasked train with background
+  and a small vehicle. Strict compositing would prevent that outside edit.
+- On `DSC05111-preview2.jpg`, all three removed a person behind the
+  platform barrier. The half-reference output distorted the train
+  and platform markings outside the mask.
+
+### FLUX.2 Klein 4B ONNX provenance
+
+Checked on 14 December 2026. The [RapidOne conversion](https://huggingface.co/crispin81/rapidone-gpu-remove/tree/9de6e5f8e47825a06307dc0f8542d4cdc36bc54c)
+by Chris Cork includes an Apache-2.0 licence, upstream credits and a
+description of its changes. All five non-Mac inference files matched
+the pinned revision’s SHA-256 digests. The download is 4,350,347,556
+bytes, including the fixed prompt embedding.
+
+- Black Forest Labs publishes [FLUX.2 Klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md)
+  under Apache-2.0. Its [VAE configuration](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/config.json)
+  mentions FLUX.2-dev. To check the actual weights, compared the ONNX
+  initializers to the [VAE distributed with Klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/tree/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae).
+  All 108 encoder and 140 decoder initializers matched after FP16
+  conversion, squeezing singleton axes and allowing matrix transposition.
+  This check excludes folded constants and graph operations.
+- [fal’s object removal adapter](https://huggingface.co/fal/flux-2-klein-4B-object-remove-lora/tree/0e3f58790356bf1319b263fc56b333c294b42ff7)
+  is Apache-2.0. Its default safetensors file failed validation even
+  with the published digest. Its header expects 76,039,072 bytes and the
+  file contains 58,441,728. For the comparison I used the complete
+  76,038,936-byte ComfyUI conversion from the same revision (SHA-256
+  `dc197de62e174863f83fc4052465603f4389de7c3a78e17f3d41a1f6f11488ec`).
+- I compared the first 64 rows of nine transformer matrices to
+  [Klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/tree/e7b7dc27f91deacad38e78976d1f2b499d76a294/transformer)
+  plus fal’s low-rank updates. These include the two timestep projections,
+  three modulation layers, image and text input projections, the first
+  double block’s image query and single block 19’s output. After
+  dequantizing 8-bit blocks where applicable, the least-squares adapter
+  scale ranged from 0.9923 to 1.0004. Root mean squared residuals divided
+  by the RMS of the base weights were 0.17–0.68% with the adapter and
+  1.07–7.26% without it. This supports the uploader’s stated scale of 1.
+  I did not reconstruct every layer or independently regenerate the
+  fixed prompt embedding.
+
+The uploader’s Apache-2.0 claim is consistent with the named upstream
+releases and the weights checked. [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)
+permits changes and redistribution subject to its conditions. It is
+[compatible with GPLv3](https://www.apache.org/licenses/GPL-compatibility.html).
+CalibRaw is GPL-3.0-or-later. If distributing the conversion, preserve
+the Apache licence, relevant upstream notices, credits and prominent
+change notices, including the ONNX conversion and quantization. The
+artifact folder `models/flux-remove-1` contains the five files, original
+model card, and change notice. The mirror supplies the Apache licence.
+
+### Other licence checks
+
 [MAT's noncommercial licence](https://github.com/fenglinglwb/MAT/blob/main/LICENSE)
 rules it out for general distribution with CalibRaw.
 

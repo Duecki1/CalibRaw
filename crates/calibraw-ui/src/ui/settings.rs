@@ -408,6 +408,26 @@ fn denoise_quality_control(ui: &mut Ui, app: &mut CalibRawApp) {
     }
 }
 
+fn remove_quality_control(ui: &mut Ui, app: &mut CalibRawApp) {
+    use calibraw_ai::models::remove::RemoveQuality;
+    let current = app.ai.ai_remove_quality;
+    let mut chosen = current;
+    ui.add_enabled_ui(!app.inpaint_processing() && app.ai.consent.is_none(), |ui| {
+        moduwu_design::form_combo_with_help(
+            ui, tr("Remove quality"), "settings-remove-quality", current.label(), 160.0,
+            tr("Applies to new fills. Both FLUX sizes share a 4.35 GB download. FLUX 1024 can preserve more detail but requires more memory and time."),
+            |ui| {
+                for &option in RemoveQuality::available() {
+                    moduwu_design::combo_value(ui, &mut chosen, option, option.label());
+                }
+            },
+        );
+    });
+    if chosen != current {
+        app.set_ai_remove_quality(chosen);
+    }
+}
+
 /// Scene-depth quality, below the people-mask quality where the device
 /// offers a choice.
 pub(crate) fn scene_depth_quality_control(

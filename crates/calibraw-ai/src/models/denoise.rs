@@ -65,6 +65,15 @@ impl AiDenoiseQuality {
         }
     }
 
+    /// The name a saved result records for the model that made it. Persisted
+    /// in result files; never change one.
+    const fn result_id(self) -> &'static str {
+        match self {
+            Self::GreycardFast => "greycard_fast",
+            Self::GreycardBest => "greycard_best",
+        }
+    }
+
     const fn cache_folder(self) -> &'static str {
         match self {
             Self::GreycardFast => "greycard-fast-1",
@@ -82,10 +91,14 @@ impl AiDenoiseQuality {
 }
 
 const RESULT_FILE_MAGIC: [u8; 8] = *b"CALIBRAW";
-/// Version 3 keeps Bayer samples above the white level; version 2 limited them to it.
-const RESULT_FILE_VERSION: u32 = 3;
+/// Version 4 records the model that made the result (`RESULT_FILE_MODEL`);
+/// version 3 does not. Version 3 keeps Bayer samples above the white level;
+/// version 2 limited them to it.
+const RESULT_FILE_VERSION: u32 = 4;
 const RESULT_FILE_MANIFEST: &str = "manifest.bin";
 const RESULT_FILE_PAYLOAD: &str = "denoised-pixels.bin";
+/// UTF-8 [`AiDenoiseQuality::result_id`] of the model that made the result.
+const RESULT_FILE_MODEL: &str = "model.txt";
 const RESULT_FILE_HEADER_BYTES: usize = 96;
 const RESULT_FILE_IO_CHUNK: usize = 1024 * 1024;
 
@@ -193,7 +206,7 @@ pub fn spawn_ai_denoise(
                 completed: 0,
                 total: 0,
             });
-            if let Err(error) = save_result(path, &raw, &image, job.cancellation()) {
+            if let Err(error) = save_result(path, &raw, &image, quality, job.cancellation()) {
                 job.ensure_not_cancelled()?;
                 log::warn!(
                     "could not persist AI-denoise result {}: {error:#}",

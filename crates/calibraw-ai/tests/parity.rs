@@ -28,9 +28,9 @@
 //!
 //! Goldens are CPU outputs at the revision that blessed them, so CPU runs of
 //! unchanged code report "bit-identical". The tolerances are for GPU
-//! sessions and for float reordering in restructured code. The Remove and
-//! X-Trans denoise cases render or demosaic on the GPU before inference, so
-//! their goldens are specific to the adapter that blessed them.
+//! sessions and for float reordering in restructured code. Only Remove renders
+//! on the GPU before inference, so its goldens are specific to the
+//! adapter that blessed them.
 //!
 //! Golden formats: masks, sky, normals and alpha are 8-bit grayscale PNGs;
 //! scene disparity and Bayer denoise output are 16-bit grayscale PNGs of
@@ -326,10 +326,10 @@ fn people() {
     harness.check("people-entire-outline", Tolerance::MaskIou(0.98), &output);
 }
 
-/// Big-LaMa through the Remove job: a short stroke on a RAW crop. Scene
+/// Each model through the Remove job: a short stroke on a RAW crop. Scene
 /// rendering runs on the GPU in every mode.
 #[test]
-#[ignore = "needs CALIBRAW_PARITY_PHOTOS, the Big-LaMa model, ONNX Runtime and a wgpu adapter"]
+#[ignore = "needs CALIBRAW_PARITY_PHOTOS, the Remove models, ONNX Runtime and a wgpu adapter"]
 fn remove() {
     let harness = Harness::lock();
     let raw = Arc::new(harness.centre_crop(&BAYER_RAW, CfaKind::Bayer, REMOVE_CROP_EDGE));
@@ -342,46 +342,53 @@ fn remove() {
             .collect(),
         dilation_radius: 0,
     };
-    let events = spawn_remove(RemoveRequest {
-        device: gpu.device.clone(),
-        queue: gpu.queue,
-        raw,
-        geometry: GeometryTransform::default(),
-        exposure: ExposureParams::default(),
-        masks: MaskStack::default(),
-        existing: RemoveEditState::default(),
-        selection: RemoveSelection::Brush(brush),
-        opacity: 1.0,
-        model_path: harness.models.join(remove::MODEL.cache_filename),
-        downloads: harness.downloads(),
-        program_prewarm: None,
-        cancellation: Arc::new(AtomicBool::new(false)),
-    });
-    let stroke = finish(events, |event| match event {
-        AiJobEvent::Finished(result) => Some(result),
-        _ => None,
-    });
-    let [patch] = stroke.patches.as_slice() else {
-        panic!(
-            "the parity stroke must plan one Remove pass, found {}",
-            stroke.patches.len()
-        );
-    };
-    let bounds = patch.bounds;
-    let output = Output::Inpaint {
-        origin: [bounds.x, bounds.y],
-        rgb: LinearRgb {
-            width: bounds.width,
-            height: bounds.height,
-            bits: patch.rgb_scene16f.to_vec(),
-        },
-        alpha: Plane {
-            width: bounds.width,
-            height: bounds.height,
-            values: patch.alpha.to_vec(),
-        },
-    };
-    harness.check("remove", Tolerance::Psnr(40.0), &output);
+    for (quality, name) in [
+        (remove::RemoveQuality::BigLama, "remove"),
+        (remove::RemoveQuality::Flux512, "remove-flux-512"),
+        (remove::RemoveQuality::Flux1024, "remove-flux-1024"),
+    ] {
+        let events = spawn_remove(RemoveRequest {
+            device: gpu.device.clone(),
+            queue: gpu.queue.clone(),
+            raw: Arc::clone(&raw),
+            geometry: GeometryTransform::default(),
+            exposure: ExposureParams::default(),
+            masks: MaskStack::default(),
+            existing: RemoveEditState::default(),
+            selection: RemoveSelection::Brush(brush.clone()),
+            opacity: 1.0,
+            model_root: harness.models.clone(),
+            quality,
+            downloads: harness.downloads(),
+            program_prewarm: None,
+            cancellation: Arc::new(AtomicBool::new(false)),
+        });
+        let stroke = finish(events, |event| match event {
+            AiJobEvent::Finished(result) => Some(result),
+            _ => None,
+        });
+        let [patch] = stroke.patches.as_slice() else {
+            panic!(
+                "the parity stroke must plan one Remove pass, found {}",
+                stroke.patches.len()
+            );
+        };
+        let bounds = patch.bounds;
+        let output = Output::Inpaint {
+            origin: [bounds.x, bounds.y],
+            rgb: LinearRgb {
+                width: bounds.width,
+                height: bounds.height,
+                bits: patch.rgb_scene16f.to_vec(),
+            },
+            alpha: Plane {
+                width: bounds.width,
+                height: bounds.height,
+                values: patch.alpha.to_vec(),
+            },
+        };
+        harness.check(name, Tolerance::Psnr(40.0), &output);
+    }
 }
 
 #[test]

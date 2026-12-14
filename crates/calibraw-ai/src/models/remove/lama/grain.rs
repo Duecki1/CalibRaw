@@ -19,7 +19,7 @@ pub(super) struct Grain {
 impl Grain {
     /// `None` when the surroundings hold no block of pure grain to copy.
     pub(super) fn sample(
-        surroundings: &NativeSurroundings,
+        surroundings: &NativeSurroundings<'_>,
         unfilled: &RemoveMask,
         raw: &LoadedRaw,
         exposure: &ExposureParams,

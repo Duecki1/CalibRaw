@@ -29,8 +29,9 @@ impl ModelSpec {
     /// Whether `path` holds a file of the model's size that no hash in this
     /// process found invalid: whether a job may run without downloading it.
     /// Reads only metadata, so the UI thread can ask; the job hashes the file
-    /// before loading it ([`Self::ensure_installed`]) and reports a mismatch,
-    /// after which this is false.
+    /// before loading it ([`Self::ensure_installed`]), unless this process
+    /// already hashed it unchanged, and reports a mismatch, after which this
+    /// is false.
     pub(crate) fn is_present(&self, path: &Path) -> bool {
         artifact_is_present(path, self.artifact)
     }

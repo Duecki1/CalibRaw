@@ -83,17 +83,22 @@ fn paint_disc(pixels: &mut [u8], bounds: NativeRect, center_x: f32, center_y: f3
             .min(bounds.right() as f32) as u32;
         let row = (y - bounds.y) as usize * bounds.width as usize;
         for x in x_start..x_end {
-            pixels[row + (x - bounds.x) as usize] = 255;
+            let dx = x as f32 + 0.5 - center_x;
+            if dx * dx + dy * dy <= radius_sq {
+                pixels[row + (x - bounds.x) as usize] = 255;
+            }
         }
     }
 }
 
 /// Native pixels a Big-LaMa pass sends to the model: exactly its fixed input,
-/// so a pass of this size is inferred without any resampling.
+/// so a pass of this size is inferred without any resampling. The other
+/// planning limits are tuned for this edge.
 pub(super) const NATIVE_PASS_EDGE: u32 = BIG_LAMA_INPUT_EDGE;
 /// Context kept around a target before it no longer fits a native pass.
 pub(super) const MIN_CONTEXT_MARGIN: u32 = 64;
-/// Thin strokes too long for one native pass are filled in tiles of this edge.
+/// Thin strokes too long for one native pass are filled in tiles of this
+/// edge, at `NATIVE_PASS_EDGE`.
 pub(super) const REMOVE_TILE_EDGE: u32 = 320;
 /// Only strokes at most this many native pixels from edge to centre are thin
 /// enough to tile: every tile then still sees background right beside the
@@ -108,7 +113,7 @@ pub(super) const MAX_MASKED_FRACTION: f32 = 0.4;
 /// Context edge of a downscaled pass relative to its target's edge.
 pub(super) const DOWNSCALED_CONTEXT_FACTOR: f32 = 1.75;
 
-/// One Big-LaMa inference within a Remove stroke.
+/// One model inference within a Remove stroke.
 ///
 /// `target` holds the mask pixels this pass fills. Stroke pixels inside `crop`
 /// that later passes fill stay masked, so the model never copies the object

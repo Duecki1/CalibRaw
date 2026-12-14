@@ -1,6 +1,8 @@
-//! Big-LaMa inference for one Remove pass.
+//! Shared Remove pass, including the Big-LaMa inference path. A pass maps its
+//! native crop onto the model's input size: Big-LaMa's fixed square, or for
+//! FLUX the crop's own size ([`FillModel::input_size`]).
 //!
-//! The ONNX export takes a fixed 512x512 image in [0, 1] with a binary mask,
+//! The Big-LaMa ONNX export takes a fixed 512x512 image in [0, 1] with a binary mask,
 //! masks the image itself, and returns `mask * prediction + (1 - mask) *
 //! image` scaled to [0, 255]. A pass maps its native crop onto that input, so
 //! a 512px crop runs without any resampling.
@@ -13,13 +15,13 @@
 
 use super::*;
 
+mod blend;
 mod grain;
 use grain::*;
 
-/// Native pixels feathered outside the filled target, where the model also
-/// generated content, so the patch blends into the photo without a seam.
-const MIN_FEATHER: f32 = 2.0;
-const FEATHER_PER_MODEL_PIXEL: f32 = 1.5;
+/// Extra context hidden from inference, never added to patch coverage.
+const MIN_PADDING: f32 = 2.0;
+const PADDING_PER_MODEL_PIXEL: f32 = 1.5;
 /// The view gain is metered on context pixels only; with fewer than this many
 /// the whole crop is used.
 const MIN_METERED_PIXELS: usize = 64;
@@ -65,19 +67,24 @@ const DENOISE_RANGE_PER_NOISE: f32 = 2.0;
 
 /// Native pixels around a pass, rendered like the model's context, that the
 /// photo's grain is sampled from.
-pub(super) struct NativeSurroundings {
+pub(super) struct NativeSurroundings<'a> {
+    /// Native selection still to fill, without model padding.
+    pub pending: &'a RemoveMask,
+    pub cancellation: &'a AtomicBool,
     pub bounds: NativeRect,
     /// Interleaved pipeline-scene RGB.
     pub scene: Vec<f32>,
 }
 
-/// The native region to render as [`NativeSurroundings`] for `pass`.
+/// The native region to render as [`NativeSurroundings`] for `pass`, whose
+/// model input is `input_size` pixels.
 pub(super) fn surroundings_region(
     pass: &RemovePass,
+    input_size: [u32; 2],
     image_width: u32,
     image_height: u32,
 ) -> NativeRect {
-    let margin = PassGeometry::new(pass.crop).feather().ceil() as u32 + 1 + GRAIN_RING;
+    let margin = PassGeometry::new(pass.crop, input_size).padding().ceil() as u32 + 1 + GRAIN_RING;
     let bounds = pass.target.bounds;
     let x = bounds.x.saturating_sub(margin);
     let y = bounds.y.saturating_sub(margin);
@@ -89,29 +96,30 @@ pub(super) fn surroundings_region(
     }
 }
 
-/// Fills `pass.target` from `scene`, a render of `pass.crop`. `unfilled` holds
-/// every stroke pixel not filled yet; all of them inside the crop stay masked,
-/// so the model never sees the object it removes.
+/// Fills `pass.target` from `scene`, a render of `pass.crop` fitting the
+/// model's input size. `unfilled` holds every stroke pixel not filled yet;
+/// all of them inside the crop stay masked, so the model never sees the
+/// object it removes.
 pub(super) fn infer_pass(
-    model_path: &Path,
+    model: &mut FillModel<'_>,
     pass: &RemovePass,
     unfilled: &RemoveMask,
     raw: &LoadedRaw,
     exposure: &ExposureParams,
     scene: &ResizedRemoveSceneCrop,
-    surroundings: &NativeSurroundings,
+    surroundings: &NativeSurroundings<'_>,
 ) -> Result<RemovePatch> {
-    let geometry = PassGeometry::new(pass.crop);
+    let input_size = model.input_size(pass.crop);
+    let geometry = PassGeometry::new(pass.crop, input_size);
     let model_mask = geometry.model_mask(unfilled);
     anyhow::ensure!(
         model_mask.iter().any(|masked| *masked),
         "Remove mask vanished at the model resolution"
     );
-    let scene = scene_at_model_resolution(scene)?;
+    let scene = scene_at_model_resolution(scene, input_size)?;
     let view_gain = metered_view_gain(raw, &scene, &model_mask);
 
-    let edge = BIG_LAMA_INPUT_EDGE as usize;
-    let plane = edge * edge;
+    let plane = geometry.size[0] * geometry.size[1];
     let mut image_values = vec![0.0f32; plane * 3];
     for (index, pixel) in scene.pixels().enumerate() {
         let srgb = remove_scene_to_model_srgb(raw, [pixel[0], pixel[1], pixel[2]], view_gain);
@@ -119,59 +127,152 @@ pub(super) fn infer_pass(
             image_values[channel * plane + index] = srgb[channel].clamp(0.0, 1.0);
         }
     }
-    denoise_model_input(&mut image_values, &model_mask);
-    let mask_values = model_mask
-        .iter()
-        .map(|masked| f32::from(u8::from(*masked)))
-        .collect::<Vec<_>>();
-    let output = run_big_lama(model_path, image_values, mask_values)?;
+    denoise_model_input(&mut image_values, &model_mask, geometry.size);
+    let output = match model {
+        FillModel::BigLama(path) => {
+            let mask_values = model_mask
+                .iter()
+                .map(|&masked| f32::from(u8::from(masked)))
+                .collect();
+            run_big_lama(path, image_values, mask_values)?
+        }
+        FillModel::Flux(flux) => flux.fill(&image_values, &model_mask, input_size)?,
+    };
+    anyhow::ensure!(
+        [output.width(), output.height()] == input_size,
+        "Remove model output does not match its input size"
+    );
 
-    let alpha = geometry.feather_alpha(&pass.target, &model_mask);
-    let bounds = alpha.bounds;
+    let bounds = pass.target.bounds;
     let grain = Grain::sample(surroundings, unfilled, raw, exposure, bounds);
-    let mut rgb16f = Vec::with_capacity(bounds.width as usize * bounds.height as usize * 3);
-    for y in bounds.y..bounds.bottom() {
-        for x in bounds.x..bounds.right() {
-            let [model_x, model_y] = geometry.native_to_model(x, y);
-            let srgb = sample_catmull_rom(&output, model_x, model_y).map(|v| v.clamp(0.0, 1.0));
+    // Interleaved canonical-scene RGB over the target's bounds.
+    let mut generated_scene = vec![0.0f32; pass.target.pixels.len() * 3];
+    let prediction = |x, y| {
+        let [mx, my] = geometry.native_to_model(x, y);
+        sample_catmull_rom(&output, mx, my).map(|v| v.clamp(0.0, 1.0))
+    };
+    let context = |x, y| {
+        let rect = surroundings.bounds;
+        let i = ((y - rect.y) as usize * rect.width as usize + (x - rect.x) as usize) * 3;
+        let rgb = std::array::from_fn(|c| surroundings.scene[i + c]);
+        remove_scene_to_model_srgb(raw, rgb, view_gain).map(|v| v.clamp(0.0, 1.0))
+    };
+    blend::fill(
+        &pass.target,
+        surroundings,
+        prediction,
+        context,
+        |x, y, srgb| {
             let mut generated =
                 remove_model_srgb_to_canonical_scene(raw, exposure, srgb, view_gain);
             if let Some(grain) = &grain {
                 grain.add(x, y, &mut generated);
             }
-            for value in generated {
+            let i = ((y - bounds.y) as usize * bounds.width as usize + (x - bounds.x) as usize) * 3;
+            generated_scene[i..i + 3].copy_from_slice(&generated);
+        },
+    )?;
+    rimmed_patch(&pass.target, &generated_scene, raw.width, raw.height)
+}
+
+/// The patch covering exactly `target`, with `scene` its interleaved
+/// canonical-scene RGB over the target's bounds. It reaches one transparent
+/// pixel beyond the target, within the image, coloured like the target
+/// pixels beside it. The renderer samples a patch bilinearly where its
+/// rounded pixel is covered and clamps to the patch's bounds
+/// (`calibraw-gpu`, `remove_scene.rs`): the colour keeps an uncovered
+/// neighbour from darkening the edge, and the transparent rim keeps a
+/// preview pixel whose centre lies outside the target from being covered.
+/// Older patches already had both, so they render as they always have.
+fn rimmed_patch(
+    target: &RemoveMask,
+    scene: &[f32],
+    image_width: u32,
+    image_height: u32,
+) -> Result<RemovePatch> {
+    let inner = target.bounds;
+    let x0 = inner.x.saturating_sub(1);
+    let y0 = inner.y.saturating_sub(1);
+    let bounds = NativeRect {
+        x: x0,
+        y: y0,
+        width: (inner.right() + 1).min(image_width) - x0,
+        height: (inner.bottom() + 1).min(image_height) - y0,
+    };
+    let (width, height) = (bounds.width as usize, bounds.height as usize);
+    let mut alpha = vec![0u8; width * height];
+    let mut covered = vec![0.0f32; alpha.len() * 3];
+    for (row, y) in (inner.y..inner.bottom()).enumerate() {
+        for (column, x) in (inner.x..inner.right()).enumerate() {
+            let source = row * inner.width as usize + column;
+            if target.pixels[source] == 0 {
+                continue;
+            }
+            let index = (y - y0) as usize * width + (x - x0) as usize;
+            alpha[index] = target.pixels[source];
+            covered[index * 3..][..3].copy_from_slice(&scene[source * 3..][..3]);
+        }
+    }
+    let mut rgb16f = vec![0u16; covered.len()];
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            let rgb: [f32; 3] = if alpha[index] != 0 {
+                std::array::from_fn(|c| covered[index * 3 + c])
+            } else {
+                // The mean of the covered pixels among its eight neighbours.
+                let mut sum = [0.0f32; 3];
+                let mut count = 0.0f32;
+                for ny in y.saturating_sub(1)..(y + 2).min(height) {
+                    for nx in x.saturating_sub(1)..(x + 2).min(width) {
+                        let neighbour = ny * width + nx;
+                        if alpha[neighbour] != 0 {
+                            for (total, value) in sum.iter_mut().zip(&covered[neighbour * 3..]) {
+                                *total += value;
+                            }
+                            count += 1.0;
+                        }
+                    }
+                }
+                if count == 0.0 {
+                    continue;
+                }
+                sum.map(|total| total / count)
+            };
+            for (bits, value) in rgb16f[index * 3..][..3].iter_mut().zip(rgb) {
                 let finite = if value.is_finite() { value } else { 0.0 };
-                rgb16f.push(half::f16::from_f32(finite.clamp(-65_504.0, 65_504.0)).to_bits());
+                *bits = half::f16::from_f32(finite.clamp(-65_504.0, 65_504.0)).to_bits();
             }
         }
     }
-    RemovePatch::new_scene(bounds, rgb16f, alpha.pixels).map_err(anyhow::Error::msg)
+    RemovePatch::new_scene(bounds, rgb16f, alpha).map_err(anyhow::Error::msg)
 }
 
-/// Maps a native crop onto the square model input.
+/// Maps a native crop onto the model input.
 #[derive(Clone, Copy, Debug)]
 struct PassGeometry {
     crop: NativeRect,
+    /// Model input width and height in pixels.
+    size: [usize; 2],
     /// Native pixels per model pixel along each axis.
     scale: [f32; 2],
 }
 
 impl PassGeometry {
-    fn new(crop: NativeRect) -> Self {
-        let edge = BIG_LAMA_INPUT_EDGE as f32;
+    fn new(crop: NativeRect, size: [u32; 2]) -> Self {
         Self {
             crop,
+            size: size.map(|side| side.max(1) as usize),
             scale: [
-                crop.width.max(1) as f32 / edge,
-                crop.height.max(1) as f32 / edge,
+                crop.width.max(1) as f32 / size[0].max(1) as f32,
+                crop.height.max(1) as f32 / size[1].max(1) as f32,
             ],
         }
     }
 
-    /// Feather width in native pixels: wider when the model ran downscaled,
-    /// so the softer upsampled fill fades in over a few of its own pixels.
-    fn feather(self) -> f32 {
-        (FEATHER_PER_MODEL_PIXEL * self.scale[0].max(self.scale[1])).max(MIN_FEATHER)
+    /// Input padding in native pixels, scaled for a downsampled crop.
+    fn padding(self) -> f32 {
+        (PADDING_PER_MODEL_PIXEL * self.scale[0].max(self.scale[1])).max(MIN_PADDING)
     }
 
     /// Continuous model coordinates of a native pixel centre.
@@ -183,18 +284,18 @@ impl PassGeometry {
     }
 
     fn model_index(self, x: u32, y: u32) -> usize {
-        let edge = BIG_LAMA_INPUT_EDGE as usize;
-        let model_x = (((x - self.crop.x) as f32 / self.scale[0]) as usize).min(edge - 1);
-        let model_y = (((y - self.crop.y) as f32 / self.scale[1]) as usize).min(edge - 1);
-        model_y * edge + model_x
+        let [width, height] = self.size;
+        let model_x = (((x - self.crop.x) as f32 / self.scale[0]) as usize).min(width - 1);
+        let model_y = (((y - self.crop.y) as f32 / self.scale[1]) as usize).min(height - 1);
+        model_y * width + model_x
     }
 
     /// Model-resolution mask: a model pixel is masked when any native pixel
     /// it covers is unfilled, so no fragment of the object stays visible.
-    /// It is then grown by the feather width, which the model fills too.
+    /// Grow the input mask to hide downsampling bleed at the edge.
     fn model_mask(self, unfilled: &RemoveMask) -> Vec<bool> {
-        let edge = BIG_LAMA_INPUT_EDGE as usize;
-        let mut mask = vec![false; edge * edge];
+        let [width, height] = self.size;
+        let mut mask = vec![false; width * height];
         if let Some(overlap) = unfilled.bounds.intersect(self.crop) {
             for y in overlap.y..overlap.bottom() {
                 for x in overlap.x..overlap.right() {
@@ -204,139 +305,11 @@ impl PassGeometry {
                 }
             }
         }
-        let radius = (self.feather() / self.scale[0].min(self.scale[1]))
+        let radius = (self.padding() / self.scale[0].min(self.scale[1]))
             .ceil()
             .max(1.0) as usize;
-        dilate_square(&mask, edge, edge, radius)
+        dilate_square(&mask, width, height, radius)
     }
-
-    /// Alpha for the patch: opaque on the target and fading to zero over the
-    /// feather width outside it, never beyond what the model generated.
-    fn feather_alpha(self, target: &RemoveMask, model_mask: &[bool]) -> FeatherAlpha {
-        let feather = self.feather();
-        let margin = feather.ceil() as u32 + 1;
-        let region = NativeRect {
-            x: target.bounds.x.saturating_sub(margin),
-            y: target.bounds.y.saturating_sub(margin),
-            width: target.bounds.width + 2 * margin,
-            height: target.bounds.height + 2 * margin,
-        }
-        .intersect(self.crop)
-        .unwrap_or(target.bounds);
-        let distance = chamfer_distance(region, target);
-        let mut alpha = vec![0u8; distance.len()];
-        for (index, (value, distance)) in alpha.iter_mut().zip(&distance).enumerate() {
-            let x = region.x + (index % region.width as usize) as u32;
-            let y = region.y + (index / region.width as usize) as u32;
-            if !model_mask[self.model_index(x, y)] {
-                continue;
-            }
-            let coverage = (1.0 - distance / (feather + 1.0)).clamp(0.0, 1.0);
-            *value = (coverage * 255.0).round() as u8;
-        }
-        FeatherAlpha::shrunk(region, alpha)
-    }
-}
-
-struct FeatherAlpha {
-    bounds: NativeRect,
-    pixels: Vec<u8>,
-}
-
-impl FeatherAlpha {
-    fn shrunk(region: NativeRect, alpha: Vec<u8>) -> Self {
-        let width = region.width as usize;
-        let (mut left, mut top, mut right, mut bottom) = (usize::MAX, usize::MAX, 0, 0);
-        for (index, value) in alpha.iter().enumerate() {
-            if *value != 0 {
-                let (x, y) = (index % width, index / width);
-                left = left.min(x);
-                top = top.min(y);
-                right = right.max(x + 1);
-                bottom = bottom.max(y + 1);
-            }
-        }
-        if right <= left {
-            return Self {
-                bounds: NativeRect::default(),
-                pixels: Vec::new(),
-            };
-        }
-        let mut pixels = Vec::with_capacity((right - left) * (bottom - top));
-        for y in top..bottom {
-            pixels.extend_from_slice(&alpha[y * width + left..y * width + right]);
-        }
-        Self {
-            bounds: NativeRect {
-                x: region.x + left as u32,
-                y: region.y + top as u32,
-                width: (right - left) as u32,
-                height: (bottom - top) as u32,
-            },
-            pixels,
-        }
-    }
-}
-
-/// Approximate Euclidean distance (3-4 chamfer) in native pixels from each
-/// pixel of `region` to the nearest target pixel.
-fn chamfer_distance(region: NativeRect, target: &RemoveMask) -> Vec<f32> {
-    const ORTHOGONAL: u32 = 3;
-    const DIAGONAL: u32 = 4;
-    let width = region.width as usize;
-    let height = region.height as usize;
-    let mut distance = vec![u32::MAX / 2; width * height];
-    for y in 0..height {
-        for x in 0..width {
-            if target.contains_global(region.x + x as u32, region.y + y as u32) {
-                distance[y * width + x] = 0;
-            }
-        }
-    }
-    let relax = |distance: &mut [u32], index: usize, neighbor: usize, step: u32| {
-        let candidate = distance[neighbor] + step;
-        if candidate < distance[index] {
-            distance[index] = candidate;
-        }
-    };
-    for y in 0..height {
-        for x in 0..width {
-            let index = y * width + x;
-            if x > 0 {
-                relax(&mut distance, index, index - 1, ORTHOGONAL);
-            }
-            if y > 0 {
-                relax(&mut distance, index, index - width, ORTHOGONAL);
-                if x > 0 {
-                    relax(&mut distance, index, index - width - 1, DIAGONAL);
-                }
-                if x + 1 < width {
-                    relax(&mut distance, index, index - width + 1, DIAGONAL);
-                }
-            }
-        }
-    }
-    for y in (0..height).rev() {
-        for x in (0..width).rev() {
-            let index = y * width + x;
-            if x + 1 < width {
-                relax(&mut distance, index, index + 1, ORTHOGONAL);
-            }
-            if y + 1 < height {
-                relax(&mut distance, index, index + width, ORTHOGONAL);
-                if x + 1 < width {
-                    relax(&mut distance, index, index + width + 1, DIAGONAL);
-                }
-                if x > 0 {
-                    relax(&mut distance, index, index + width - 1, DIAGONAL);
-                }
-            }
-        }
-    }
-    distance
-        .into_iter()
-        .map(|value| value as f32 / ORTHOGONAL as f32)
-        .collect()
 }
 
 /// Separable Gaussian blur of interleaved RGB with clamped edges.
@@ -381,12 +354,13 @@ fn gaussian_blur_rgb(rgb: &[f32], width: usize, height: usize, sigma: f32) -> Ve
     pass(&pass(rgb, true), false)
 }
 
-/// Edge-preserving bilateral denoise of the planar model input, over context
-/// pixels only. The range sigma follows the measured noise, so clean images
-/// are left nearly untouched while grain is removed without softening edges.
-fn denoise_model_input(planar: &mut [f32], model_mask: &[bool]) {
-    let edge = BIG_LAMA_INPUT_EDGE as usize;
-    let plane = edge * edge;
+/// Edge-preserving bilateral denoise of the planar model input of `size`,
+/// over context pixels only. The range sigma follows the measured noise, so
+/// clean images are left nearly untouched while grain is removed without
+/// softening edges.
+fn denoise_model_input(planar: &mut [f32], model_mask: &[bool], size: [usize; 2]) {
+    let [width, height] = size;
+    let plane = width * height;
     let luma_at = |values: &[f32], index: usize| {
         luma([
             values[index],
@@ -396,14 +370,14 @@ fn denoise_model_input(planar: &mut [f32], model_mask: &[bool]) {
     };
     // Robust noise estimate: median absolute deviation from the 3x3 mean.
     let mut deviations = Vec::new();
-    for y in 1..edge - 1 {
-        for x in 1..edge - 1 {
-            let index = y * edge + x;
+    for y in 1..height.saturating_sub(1) {
+        for x in 1..width.saturating_sub(1) {
+            let index = y * width + x;
             if model_mask[index] {
                 continue;
             }
             let mean = (0..9)
-                .map(|tap| luma_at(planar, (y + tap / 3 - 1) * edge + x + tap % 3 - 1))
+                .map(|tap| luma_at(planar, (y + tap / 3 - 1) * width + x + tap % 3 - 1))
                 .sum::<f32>()
                 / 9.0;
             deviations.push((luma_at(planar, index) - mean).abs());
@@ -425,9 +399,9 @@ fn denoise_model_input(planar: &mut [f32], model_mask: &[bool]) {
             (-(distance * distance) / (2.0 * DENOISE_SPATIAL_SIGMA * DENOISE_SPATIAL_SIGMA)).exp()
         })
         .collect::<Vec<_>>();
-    for y in 0..edge {
-        for x in 0..edge {
-            let index = y * edge + x;
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
             if model_mask[index] {
                 continue;
             }
@@ -438,11 +412,12 @@ fn denoise_model_input(planar: &mut [f32], model_mask: &[bool]) {
             ];
             let mut sum = [0.0f32; 3];
             let mut total = 0.0f32;
-            for neighbor_y in y.saturating_sub(DENOISE_RADIUS)..(y + DENOISE_RADIUS + 1).min(edge) {
+            for neighbor_y in y.saturating_sub(DENOISE_RADIUS)..(y + DENOISE_RADIUS + 1).min(height)
+            {
                 for neighbor_x in
-                    x.saturating_sub(DENOISE_RADIUS)..(x + DENOISE_RADIUS + 1).min(edge)
+                    x.saturating_sub(DENOISE_RADIUS)..(x + DENOISE_RADIUS + 1).min(width)
                 {
-                    let neighbor = neighbor_y * edge + neighbor_x;
+                    let neighbor = neighbor_y * width + neighbor_x;
                     if model_mask[neighbor] {
                         continue;
                     }
@@ -495,11 +470,16 @@ fn dilate_square(mask: &[bool], width: usize, height: usize, radius: usize) -> V
     out
 }
 
-/// The rendered crop as a 512x512 linear scene image.
-fn scene_at_model_resolution(scene: &ResizedRemoveSceneCrop) -> Result<Rgb32FImage> {
+/// The rendered crop as a linear scene image of the model input's `size`.
+/// The render fits the longer side, so only Big-LaMa's square stretches it.
+fn scene_at_model_resolution(
+    scene: &ResizedRemoveSceneCrop,
+    size: [u32; 2],
+) -> Result<Rgb32FImage> {
+    let longest = size[0].max(size[1]);
     anyhow::ensure!(
-        scene.width <= BIG_LAMA_INPUT_EDGE
-            && scene.height <= BIG_LAMA_INPUT_EDGE
+        scene.width <= longest
+            && scene.height <= longest
             && scene.pixels.len() == scene.width as usize * scene.height as usize * 3,
         "Remove working scene {}x{} is invalid",
         scene.width,
@@ -507,13 +487,13 @@ fn scene_at_model_resolution(scene: &ResizedRemoveSceneCrop) -> Result<Rgb32FIma
     );
     let image: Rgb32FImage = ImageBuffer::from_raw(scene.width, scene.height, scene.pixels.clone())
         .context("construct Remove working scene")?;
-    if scene.width == BIG_LAMA_INPUT_EDGE && scene.height == BIG_LAMA_INPUT_EDGE {
+    if [scene.width, scene.height] == size {
         return Ok(image);
     }
     Ok(image::imageops::resize(
         &image,
-        BIG_LAMA_INPUT_EDGE,
-        BIG_LAMA_INPUT_EDGE,
+        size[0],
+        size[1],
         FilterType::Lanczos3,
     ))
 }

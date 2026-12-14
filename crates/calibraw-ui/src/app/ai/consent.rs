@@ -212,7 +212,7 @@ impl CalibRawApp {
                     restore: None,
                 }
             }
-            AiFeature::Remove => AiJobDescription {
+            AiFeature::Remove if self.ai.ai_remove_quality == calibraw_ai::models::remove::RemoveQuality::BigLama => AiJobDescription {
                 label: tr("Remove"),
                 model: tr_fmt(
                     "Big-LaMa (~{size} MB)",
@@ -229,6 +229,16 @@ impl CalibRawApp {
                 artifact: (tr("Big-LaMa model artifact"), format!("{ARTIFACTS_URL}/lama")),
                 details: tr_fmt("Big-LaMa Places2 ONNX repairs a local context crop. License: {model_license}. \
                      Source: {model_provenance}. CalibRaw verifies its pinned size and SHA-256 ({sha}).", &[("model_license", &calibraw_ai::models::remove::MODEL_LICENSE), ("model_provenance", &calibraw_ai::models::remove::MODEL_PROVENANCE), ("sha", &&calibraw_ai::models::remove::MODEL.sha256[..12])]),
+                terms: None,
+                restore: None,
+            },
+            AiFeature::Remove => AiJobDescription {
+                label: tr("Remove"),
+                model: format!("{} (~{:.0} MB)", self.ai.ai_remove_quality.label(), megabytes(self.ai.ai_remove_quality.download_bytes())),
+                purpose: tr("remove unwanted content"),
+                details_id: "remove-download-details",
+                artifact: (tr("FLUX model files"), format!("{ARTIFACTS_URL}/flux-remove-1")),
+                details: tr("Both sizes use the same verified FLUX.2 Klein 4B files with fal’s removal adapter (Apache-2.0). Processing runs locally.").to_owned(),
                 terms: None,
                 restore: None,
             },

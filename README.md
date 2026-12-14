@@ -74,7 +74,7 @@ Where more than one graphics API works, such as Direct3D 12 and Vulkan on Window
 ## Why CalibRaw
 
 - **Photo-development controls:** Light, Tone Curve, Color, Color Mixer, Color Grading, Detail, Optics, Effects and Masks panels, with a scene-referred pipeline, Sigmoid tone mapping and highlight recovery.
-- **Offline AI:** Subject, sky, depth and click-to-select object masks, AI Remove (Big-LaMa) that blends its fill into your photo's grain, and RawNIND denoise for Bayer and X-Trans RAWs.
+- **Offline AI:** Subject, sky, depth and click-to-select object masks, AI Remove (Big-LaMa or optional FLUX on desktop) that blends its fill into your photo's grain, and Greycard denoise for Bayer and X-Trans RAWs.
 - **Native interface and GPU processing:** Written in Rust with `wgpu`, WGSL compute shaders and an `egui` interface.
 - **Android support:** The Android app uses the same engine and `.calibraw` sidecars as the desktop app, with layouts for touch controls.
 - **Broad camera support:** Opens RAW files supported by LibRaw and Rawler, covering a wide range of camera makers and models; see the linked support lists below.
@@ -124,9 +124,9 @@ Where more than one graphics API works, such as Direct3D 12 and Vulkan on Window
 ### Masking & AI
 - **Masks:** Brush, Linear Gradient, Radial Gradient, and Shape masks with independent curves and adjustments.
 - **AI Masks:** Subject and background (BiRefNet), sky (SkySeg U2Net), depth range (experimental; Distill-Any-Depth, with MoGe-2 normals and sky), click-to-select objects (SAM 2.1), and people with their face, skin, hair, clothes, lips, teeth or glasses on desktop (RF-DETR-Seg and Sapiens2, with BiRefNet outlines at High quality).
-- **AI Remove:** Big-LaMa fills removed objects at native resolution where possible and restores the photo's own grain around the fill.
+- **AI Remove:** Big-LaMa is the default. On desktop, AI model quality also offers FLUX 512 and FLUX 1024. Both use a shared 4.35 GB download. Only selected pixels are filled, and the original photo supplies the grain.
 - **Clone & Heal:** Classic retouching brushes with aligned, fixed and registered source modes.
-- **AI Denoise:** RawNIND denoises Bayer RAWs while demosaicing them and X-Trans RAWs in linear RGB.
+- **AI Denoise:** Greycard works directly on Bayer and X-Trans sensor data. Choose Greycard Fast (default, 9.2 MB) or Greycard Best (37.8 MB) in Settings → AI → AI denoise quality. Saved results keep their pixels. To apply a different model to a photo, switch AI Denoise off and back on.
 - **Privacy:** Every model runs on your device. Models are downloaded only after you agree, and verified by SHA-256.
 
 ### Creative Effects
@@ -213,7 +213,7 @@ CalibRaw/
 ├── crates/
 │   ├── calibraw-core/  # Color transforms, decoders (LibRaw/Rawler), metadata, sidecars
 │   ├── calibraw-gpu/   # wgpu pipelines, WGSL compute shaders, tiled renderer
-│   ├── calibraw-ai/    # ONNX Runtime models (BiRefNet, SAM 2.1, LaMa, RawNIND)
+│   ├── calibraw-ai/    # ONNX Runtime models (BiRefNet, SAM 2.1, LaMa, Greycard)
 │   ├── calibraw-ui/    # egui/eframe interface for desktop and touch
 │   ├── calibraw-cli/   # Headless batch export CLI tool
 │   └── calibraw-ffi/   # Android JNI and NativeActivity bridge

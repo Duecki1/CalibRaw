@@ -117,9 +117,10 @@ impl CalibRawApp {
             }
             AiFeature::Object => !self.object_models().are_present(),
             AiFeature::People => !self.people_models().are_present(),
-            AiFeature::Remove => {
-                !calibraw_ai::models::remove::big_lama_model_is_present(&self.big_lama_model_path())
-            }
+            AiFeature::Remove => !self
+                .ai
+                .ai_remove_quality
+                .models_are_present(&self.ai_model_root()),
             AiFeature::Denoise => !self.ai.ai_denoise_quality.models_are_present(),
         }
     }

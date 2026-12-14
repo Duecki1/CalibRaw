@@ -253,6 +253,7 @@ from CalibRaw's GPL license; users must comply with the model terms for their us
 | Feature | Packaged model artifact | License |
 | --- | --- | --- |
 | Remove | [Big-LaMa ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/lama) | Apache-2.0 |
+| Remove on desktop | [FLUX.2 Klein 4B with fal’s object removal adapter](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/flux-remove-1), [RapidOne conversion and CalibRaw changes](docs/rework/DENOISE_REMOVE_MODELS.md#flux2-klein-4b-onnx-provenance) | Apache-2.0 |
 | Subject selection | [BiRefNet ONNX checkpoint](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/briefnet) | MIT |
 | Sky selection | [SkySeg U2Net FP32 ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/skyseg) | MIT; training image provenance is not published |
 | Object selection | [SAM 2.1 Hiera Tiny ONNX encoder and decoder](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/sam2) | Apache-2.0 |
@@ -260,9 +261,16 @@ from CalibRaw's GPL license; users must comply with the model terms for their us
 | Object selection, High quality: edge refinement | [CascadePSP ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/cascadepsp) | MIT |
 | Depth masks, fog and Relight | [Distill-Any-Depth Small FP32 ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/distill) | Apache-2.0 (weights); MIT (code) |
 | Depth effects: surface normals and sky | [MoGe-2 ViT-S and ViT-L ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/moge), the authors' exports | MIT (Microsoft) |
-| RAW denoise | [RawNIND package](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/rawnind) | GPL-3.0 |
+| RAW denoise | [Greycard Fast and Best, Bayer and X-Trans](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/d602d7c85d44ec9ac598c9c689b3300fa84243b9/models/greycard) | GPL-3.0-or-later |
 | People selection: finding people | [RF-DETR-Seg Medium ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/rfdetr) | Apache-2.0 |
 | People selection: body parts | [Sapiens2 0.4B body-part segmentation ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/sapiens2) | [Sapiens2 License](https://github.com/facebookresearch/sapiens2/blob/main/LICENSE.md) |
+
+CalibRaw adapts the variance stabilizer and mosaic packing from
+[Jess Olmstead’s Greycard](https://github.com/jessolmstead/greycard/tree/8a40035f71b4e3c5a35f0f4918d3f35c8980f733)
+under GPL-3.0-or-later. The [model card](https://huggingface.co/jessolmstead/greycard-denoise/blob/39bced6dec9a9d61ff07b888d55c814fa3cc9064/README.md)
+and [weight registry](https://github.com/jessolmstead/greycard/blob/8a40035f71b4e3c5a35f0f4918d3f35c8980f733/crates/greycard-ai/src/registry.rs#L595-L722)
+give the same licence for the models. The downloads include the original
+FP32 ONNX files, licence, model card and training and export scripts.
 
 The people models are exported by `packaging/models/rfdetr_seg_export.py`
 from Roboflow's RF-DETR-Seg Medium COCO checkpoint (`rfdetr` 1.11.2) and by

@@ -31,6 +31,9 @@ pub(crate) enum AiModel {
     SamHqDecoder,
     CascadePsp,
     BigLama,
+    FluxEncoder,
+    FluxTransformer,
+    FluxDecoder,
     GreycardFastBayer,
     GreycardFastXTrans,
     GreycardBestBayer,
@@ -56,6 +59,9 @@ impl AiModel {
             Self::SamHqDecoder => &SAM_HQ_DECODER,
             Self::CascadePsp => &CASCADE_PSP,
             Self::BigLama => &BIG_LAMA,
+            Self::FluxEncoder => &FLUX_ENCODER,
+            Self::FluxTransformer => &FLUX_TRANSFORMER,
+            Self::FluxDecoder => &FLUX_DECODER,
             Self::GreycardFastBayer => &GREYCARD_FAST_BAYER,
             Self::GreycardFastXTrans => &GREYCARD_FAST_XTRANS,
             Self::GreycardBestBayer => &GREYCARD_BEST_BAYER,
@@ -792,4 +798,102 @@ const GREYCARD_BEST_XTRANS: ModelSpec = ModelSpec {
     input: GREYCARD_INPUT,
     session: SessionOptions::new("Greycard Best X-Trans").with_gpu_memory(800 * MIB),
     retention: ModelRetention::OneShot,
+};
+
+// Both output sizes share the exact same five files. The transformer
+// resolves its external data by filename next to the graph.
+const FLUX_DOWNLOAD: DownloadOptions = DownloadOptions {
+    body_timeout: Duration::from_secs(3 * 60 * 60),
+    ..BIG_LAMA_DOWNLOAD
+};
+
+const FLUX_ENCODER: ModelSpec = ModelSpec {
+    id: AiModel::FluxEncoder,
+    feature: AiFeature::Remove,
+    artifact: ModelArtifact {
+        name: "FLUX VAE encoder",
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/flux-remove-1/vae_encoder.onnx"),
+        sha256: "dde2ce543c578b91c35e8dfbb07839b8c4cac161d25829319ccd409fc826ce5c",
+        bytes: 68_956_547,
+        cache_filename: "vae_encoder.onnx",
+    },
+    source: ModelSource::Download {
+        options: FLUX_DOWNLOAD,
+        progress_label: "FLUX VAE encoder",
+    },
+    input: InputShape::Square { edge: 512 },
+    session: SessionOptions::new("FLUX VAE encoder").with_gpu_memory(1200 * MIB),
+    retention: ModelRetention::OneShot,
+};
+
+const FLUX_TRANSFORMER: ModelSpec = ModelSpec {
+    id: AiModel::FluxTransformer,
+    feature: AiFeature::Remove,
+    artifact: ModelArtifact {
+        name: "FLUX removal transformer",
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/flux-remove-1/transformer.onnx"),
+        sha256: "6fa9b31a85ea2420f947beba4505f3b78890f02bb643f1f0860ca905661c625f",
+        bytes: 4_047_548,
+        cache_filename: "transformer.onnx",
+    },
+    source: ModelSource::Download {
+        options: FLUX_DOWNLOAD,
+        progress_label: "FLUX removal transformer",
+    },
+    input: InputShape::Square { edge: 512 },
+    // Inputs larger than 512px replace this with
+    // `FLUX_TRANSFORMER_1024_GPU_MEMORY`.
+    session: SessionOptions::new("FLUX removal transformer").with_gpu_memory(7200 * MIB),
+    retention: ModelRetention::OneShot,
+};
+
+/// The transformer's GPU memory for inputs larger than 512px: up to 4096
+/// result and 4096 reference tokens at 1024px, with projection rows split by
+/// `packaging/models/flux_remove.py`. Measured 9883 MiB as the device's used
+/// memory above idle (RTX 4070 Ti, WebGPU, models loaded one at a time),
+/// sampled every 100 ms through a parity-harness run of a 1024px crop. That
+/// includes the harness's own scene render.
+pub(crate) const FLUX_TRANSFORMER_1024_GPU_MEMORY: u64 = measured_peak(9900);
+
+const FLUX_DECODER: ModelSpec = ModelSpec {
+    id: AiModel::FluxDecoder,
+    feature: AiFeature::Remove,
+    artifact: ModelArtifact {
+        name: "FLUX VAE decoder",
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/flux-remove-1/vae_decoder.onnx"),
+        sha256: "4431cd8129e1bd9636e43db0f07735648fe0f73f42fe0c75b06ffb7727e33a72",
+        bytes: 99_358_749,
+        cache_filename: "vae_decoder.onnx",
+    },
+    source: ModelSource::Download {
+        options: FLUX_DOWNLOAD,
+        progress_label: "FLUX VAE decoder",
+    },
+    input: InputShape::Square { edge: 512 },
+    session: SessionOptions::new("FLUX VAE decoder").with_gpu_memory(2000 * MIB),
+    retention: ModelRetention::OneShot,
+};
+
+pub(crate) const FLUX_WEIGHTS: ModelInstallSpec = ModelInstallSpec {
+    artifact: ModelArtifact {
+        name: "FLUX transformer weights",
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/flux-remove-1/transformer.onnx.data"),
+        sha256: "f5a217f9073fee85f18f62665f33cc35e88f00a861b8717ea4f22375a3a22b02",
+        bytes: 4_162_222_080,
+        cache_filename: "transformer.onnx.data",
+    },
+    download: FLUX_DOWNLOAD,
+    progress_label: "FLUX transformer weights",
+};
+
+pub(crate) const FLUX_PROMPT: ModelInstallSpec = ModelInstallSpec {
+    artifact: ModelArtifact {
+        name: "FLUX removal prompt",
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/flux-remove-1/remove_prompt.f32"),
+        sha256: "46ef6396bd4a9c9d6d006ebefc757c83406f85e0b58ff338ddc651ad1d8e7687",
+        bytes: 15_728_640,
+        cache_filename: "remove_prompt.f32",
+    },
+    download: FLUX_DOWNLOAD,
+    progress_label: "FLUX removal prompt",
 };

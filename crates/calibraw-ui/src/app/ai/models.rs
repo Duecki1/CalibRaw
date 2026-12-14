@@ -318,11 +318,6 @@ impl CalibRawApp {
         }
     }
 
-    pub(in crate::app) fn big_lama_model_path(&self) -> PathBuf {
-        self.ai_model_root()
-            .join(calibraw_ai::models::remove::MODEL.cache_filename)
-    }
-
     /// The file naming the manually selected ONNX Runtime, beside the
     /// settings file at `settings_path` as the presets are.
     fn onnx_runtime_selection_path(settings_path: Option<&std::path::Path>) -> Option<PathBuf> {

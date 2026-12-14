@@ -172,11 +172,20 @@ ones and a missing automatic ONNX Runtime. `CALIBRAW_PARITY_RUNTIME` loads a spe
 `CALIBRAW_PARITY_GPU=1` keeps GPU acceleration on to compare GPU sessions
 with the CPU goldens. `CALIBRAW_PARITY_BLESS=1` rewrites the goldens and
 their pins from CPU sessions; do it only for an intended output change, and
-review the new goldens like code. The Remove and X-Trans denoise cases
-render or demosaic on the GPU first, so their goldens hold only on the
-adapter that blessed them. The file header documents the formats.
+review the new goldens like code. Only the Remove case renders on the GPU
+before inference, so its goldens hold only on the adapter that blessed
+them. Both denoise cases run directly on sensor data. The file header documents the formats.
 
 ### AI quality ratings
+
+Desktop Remove defaults to Big-LaMa. FLUX 512 and 1024 share the five files in
+`flux-remove-1/` under the model root. Each pass generates at its crop's
+size, up to 512px or 1024px. On CPU, the four transformer steps can take
+several minutes per crop.
+
+AI denoise offers Greycard Fast by default and Greycard Best. Its cost
+depends on the number of RAW sensor tiles, so it has no fixed per-photo
+time rating. Each download covers both Bayer and X-Trans.
 
 Settings and setup rate each Subject, People, Object and Scene depth quality
 for the device (`calibraw_ai::suitability`): green Recommended or Runs well,

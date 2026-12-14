@@ -10,6 +10,7 @@ use crate::slot::acquire_model_session;
 use anyhow::{Context, Result};
 use calibraw_core::pipeline::LensShadingMap;
 use ort::value::Tensor;
+use rayon::prelude::*;
 use std::{path::Path, sync::atomic::AtomicBool};
 
 fn run_model_tile(
@@ -60,14 +61,17 @@ fn finish_bayer(raw: &LoadedRaw, normalized_cfa: &[f32]) -> Result<AiDenoisedIma
     const CLIP_FEATHER_RADIUS: u8 = 32;
     let width = raw.width as usize;
     let height = raw.height as usize;
-    let mut clip_distance = vec![u8::MAX; output_elements];
-    for y in 0..height {
-        for x in 0..width {
-            if normalized_sensor_site(raw, y * width + x) >= CLIP_THRESHOLD {
-                clip_distance[y * width + x] = 0;
+    // City-block distance to the nearest clipped site, saturating at 255.
+    let mut clip_distance = (0..output_elements)
+        .into_par_iter()
+        .map(|index| {
+            if normalized_sensor_site(raw, index) >= CLIP_THRESHOLD {
+                0
+            } else {
+                u8::MAX
             }
-        }
-    }
+        })
+        .collect::<Vec<_>>();
     for y in 0..height {
         for x in 0..width {
             let index = y * width + x;
@@ -95,35 +99,38 @@ fn finish_bayer(raw: &LoadedRaw, normalized_cfa: &[f32]) -> Result<AiDenoisedIma
         }
     }
     let mut stored = vec![0u16; output_elements];
-    for (index, destination) in stored.iter_mut().enumerate() {
-        let cfa = raw.color_indices[index] as usize;
-        let black = raw.black_levels_per_pixel[index];
-        let white = raw.white_levels[cfa].max(black + 1.0);
-        // Not limited to the white level: a sensor can saturate above it
-        // (`SensorSaturation`), and highlight reconstruction finds clipped
-        // samples at that level in this mosaic. Above `CLIP_THRESHOLD` the
-        // source weight is 1, so such samples keep their recorded code.
-        let original = ((f32::from(raw.raw_pixels[index]) - black) / (white - black)).max(0.0);
-        let distance = clip_distance[index];
-        let proximity = if distance <= CLIP_CORE_RADIUS {
-            1.0
-        } else if distance < CLIP_FEATHER_RADIUS {
-            let t = f32::from(CLIP_FEATHER_RADIUS - distance)
-                / f32::from(CLIP_FEATHER_RADIUS - CLIP_CORE_RADIUS);
-            t * t * (3.0 - 2.0 * t)
-        } else {
-            0.0
-        };
-        let shoulder_t = ((original - HIGH_SNR_SHOULDER_START)
-            / (CLIP_THRESHOLD - HIGH_SNR_SHOULDER_START))
-            .clamp(0.0, 1.0);
-        let shoulder = shoulder_t * shoulder_t * (3.0 - 2.0 * shoulder_t);
-        let source_weight = proximity.max(shoulder);
-        let normalized = normalized_cfa[index].clamp(0.0, 1.0) * (1.0 - source_weight)
-            + original * source_weight;
-        let code = black + normalized * (white - black);
-        *destination = code.round().clamp(0.0, f32::from(u16::MAX)) as u16;
-    }
+    stored
+        .par_iter_mut()
+        .enumerate()
+        .for_each(|(index, destination)| {
+            let cfa = raw.color_indices[index] as usize;
+            let black = raw.black_levels_per_pixel[index];
+            let white = raw.white_levels[cfa].max(black + 1.0);
+            // Not limited to the white level: a sensor can saturate above it
+            // (`SensorSaturation`), and highlight reconstruction finds clipped
+            // samples at that level in this mosaic. Above `CLIP_THRESHOLD` the
+            // source weight is 1, so such samples keep their recorded code.
+            let original = ((f32::from(raw.raw_pixels[index]) - black) / (white - black)).max(0.0);
+            let distance = clip_distance[index];
+            let proximity = if distance <= CLIP_CORE_RADIUS {
+                1.0
+            } else if distance < CLIP_FEATHER_RADIUS {
+                let t = f32::from(CLIP_FEATHER_RADIUS - distance)
+                    / f32::from(CLIP_FEATHER_RADIUS - CLIP_CORE_RADIUS);
+                t * t * (3.0 - 2.0 * t)
+            } else {
+                0.0
+            };
+            let shoulder_t = ((original - HIGH_SNR_SHOULDER_START)
+                / (CLIP_THRESHOLD - HIGH_SNR_SHOULDER_START))
+                .clamp(0.0, 1.0);
+            let shoulder = shoulder_t * shoulder_t * (3.0 - 2.0 * shoulder_t);
+            let source_weight = proximity.max(shoulder);
+            let normalized = normalized_cfa[index].clamp(0.0, 1.0) * (1.0 - source_weight)
+                + original * source_weight;
+            let code = black + normalized * (white - black);
+            *destination = code.round().clamp(0.0, f32::from(u16::MAX)) as u16;
+        });
     AiDenoisedImage::new_bayer_cfa(raw.width, raw.height, stored)
 }
 
