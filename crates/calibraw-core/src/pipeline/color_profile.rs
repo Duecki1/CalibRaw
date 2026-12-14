@@ -17,7 +17,7 @@ const PROFILE_TONE_LUT_SIZE: usize = 4096;
 const MAX_DCP_TAG_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_DCP_MAP_ENTRIES: usize = 1_000_000;
 const MAX_DCP_TONE_POINTS: usize = 65_536;
-pub(super) use icc::convert_input_rgb_to_rec2020;
+pub(super) use icc::{convert_input_rgb_to_rec2020, input_transfer_table};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProfileEncoding {
@@ -645,30 +645,43 @@ pub(super) fn gamut_reach(rec2020_to_target: impl Fn([f32; 3]) -> [f32; 3]) -> [
 }
 
 /// Moves the out-of-gamut chroma of linear RGB `rgb` into its unit cube's
-/// non-negative range, after ACES Reference Gamut Compression (Academy, ACES
-/// RGC specification). Each channel's distance from the largest channel,
-/// `d = (max - c) / max`, is 0 on the achromatic axis and 1 on the boundary.
-/// Distances up to [`DISPLAY_GAMUT_THRESHOLD`] `t` are kept exactly; larger
-/// ones follow `t + s·x / (1 + x³)^(1/3)` with `x = (d - t) / s`, where `s`
-/// maps the channel's `reach` ([`gamut_reach`]) to 1, so the whole Rec.2020
-/// gamut lands inside and keeps its saturation order. The power 3 matches
-/// the scene compression (`compress_scene_gamut` in color.wgsl).
+/// non-negative range, with the curve of ACES Reference Gamut Compression
+/// (Academy, ACES RGC specification). Each channel's distance from the largest
+/// channel, `d = (max - c) / max`, is 0 on the achromatic axis and 1 on the
+/// boundary. Distances up to [`DISPLAY_GAMUT_THRESHOLD`] `t` are kept exactly;
+/// larger ones follow `t + s·x / (1 + x³)^(1/3)` with `x = (d - t) / s`, where
+/// `s` maps the channel's `reach` ([`gamut_reach`]) to 1. Every distance is
+/// then scaled by the smallest ratio any channel's curve asks for, so the
+/// colour moves straight towards the grey of its largest channel, as when
+/// white light is added, and keeps its dominant wavelength; the whole Rec.2020
+/// gamut lands inside and keeps its saturation order. The power 3 matches the
+/// scene compression (`compress_scene_gamut` in color.wgsl).
 ///
-/// A map at constant OKLab hue is ill-conditioned at the cube's corners: next
-/// to sRGB blue its largest chroma at a given lightness halves within 5° of
-/// hue, so noise around the hue of a neon blue flips pixels between saturated
-/// blue and dull teal. Channel distances have no corners. The largest channel
-/// is kept, and the map is scale invariant.
+/// Moving each channel by its own curve, as ACES does, turns cyan, azure and
+/// green by up to 23° of OKLab hue. A map at constant OKLab hue is
+/// ill-conditioned at the cube's corners: next to sRGB blue its largest chroma
+/// at a given lightness halves within 5° of hue, so noise around the hue of a
+/// neon blue flips pixels between saturated blue and dull teal. Lines to the
+/// grey meet the cube's faces without corners, and Rec.2020 blue renders at
+/// sRGB blue's hue. The largest channel is kept, and the map is scale
+/// invariant.
 pub(super) fn compress_gamut_distances(rgb: [f32; 3], reach: [f32; 3]) -> [f32; 3] {
     let achromatic = rgb[0].max(rgb[1]).max(rgb[2]);
     // Without a positive channel there is no colour to keep.
     if achromatic <= 0.0 {
         return rgb;
     }
-    std::array::from_fn(|channel| {
-        let distance = (achromatic - rgb[channel]) / achromatic;
-        achromatic - compress_gamut_distance(distance, reach[channel]) * achromatic
-    })
+    let distances = rgb.map(|value| (achromatic - value) / achromatic);
+    let factor = distances
+        .into_iter()
+        .zip(reach)
+        .filter(|&(distance, _)| distance > DISPLAY_GAMUT_THRESHOLD)
+        .map(|(distance, limit)| compress_gamut_distance(distance, limit) / distance)
+        .fold(1.0_f32, f32::min);
+    if factor >= 1.0 {
+        return rgb;
+    }
+    distances.map(|distance| achromatic - factor * distance * achromatic)
 }
 
 /// One channel's distance through [`compress_gamut_distances`]' curve, which

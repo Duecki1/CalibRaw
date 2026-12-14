@@ -26,3 +26,6 @@ trap 'rm -f "$temporary"' EXIT
 LC_ALL=C cargo about generate --locked --workspace --fail \
   -c "$config_dir/about.toml" -o "$temporary" "$config_dir/about.hbs"
 sed 's/\r$//' "$temporary" > "$output"
+printf '\n## Noto fonts bundled with the Text effect\n\n```text\n' >> "$output"
+cat "$config_dir/../crates/calibraw-core/fonts/OFL.txt" >> "$output"
+printf '\n```\n' >> "$output"

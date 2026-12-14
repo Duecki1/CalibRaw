@@ -74,8 +74,10 @@ pub(super) fn render_geometry_output<W: Write + Send>(
     let sharpen_strength = output_sharpen_strength(
         [geometry_width, geometry_height],
         [window.raster_width, window.raster_height],
+        request.raw.uses_display_tones(request.exposure),
     );
     let watermark = PreparedWatermark::for_request(&request)?;
+    let protection = GraphicsProtection::for_request(&request);
     let finalize_started = Instant::now();
     report_export_step(
         context.events,
@@ -91,6 +93,7 @@ pub(super) fn render_geometry_output<W: Write + Send>(
         row_format,
         sharpen_strength,
         watermark.as_ref(),
+        protection.as_ref(),
     );
     let (encoding, finishing) = match gpu_finish {
         Some(mut finish) => {
@@ -103,15 +106,10 @@ pub(super) fn render_geometry_output<W: Write + Send>(
             (writing, "finished on the GPU, written")
         }
         None => {
-            let mut output_sharpen = FinalSizeOutputSharpen::new(
-                geometry_width,
-                geometry_height,
-                window.raster_width,
-                window.raster_height,
-            )
-            .with_row_width(window.width)
-            .with_passthrough(row_format == ExportRowFormat::RgbF32Le)
-            .with_watermark(watermark);
+            let mut output_sharpen =
+                FinalSizeOutputSharpen::new(window.width, sharpen_strength, row_format)
+                    .with_watermark(watermark)
+                    .with_protection(protection);
             let output_transform = request.color.transform.as_ref();
             let mut rows = LinearRows::new(context.device, &footprint)?;
             let encoding =
@@ -144,6 +142,7 @@ fn gpu_output_finish<'a>(
     row_format: ExportRowFormat,
     sharpen_strength: f32,
     watermark: Option<&'a PreparedWatermark>,
+    protection: Option<&'a GraphicsProtection>,
 ) -> Option<OutputFinish<'a>> {
     let samples = row_format.finished_samples()?;
     if !request.color.is_srgb() {
@@ -156,7 +155,9 @@ fn gpu_output_finish<'a>(
         height: request.window.height,
         sharpen_strength,
         samples,
+        developed: request.raw.uses_display_tones(request.exposure),
         watermark: watermark.map(|watermark| watermark as &dyn FinishOverlay),
+        protection: protection.map(|protection| protection as &dyn FinishProtection),
     };
     OutputFinish::new(device, footprint, spec)
         .inspect_err(|error| {

@@ -10,8 +10,8 @@ use super::{
 };
 use super::{
     export_mask_atlas_edge_limit, resample_geometry, ExportTileShape, FinishOverlay,
-    FinishedSamples, GeometryFootprint, GeometrySource, LinearRows, OutputFinish, OutputFinishSpec,
-    ResampledBands, PREVIEWED_PROFILE_BYTES,
+    FinishProtection, FinishedSamples, GeometryFootprint, GeometrySource, LinearRows, OutputFinish,
+    OutputFinishSpec, ResampledBands, PREVIEWED_PROFILE_BYTES,
 };
 use anyhow::{Context, Result};
 use calibraw_core::file_ops::{move_file_to_free_name, replace_file, sync_parent_directory};
@@ -34,6 +34,7 @@ mod diagnostics;
 mod encoders;
 mod frame;
 mod geometry_output;
+mod graphics_protection;
 mod handoff;
 mod intermediate;
 mod mask_ahead;
@@ -48,6 +49,7 @@ use encoders::*;
 pub use frame::{ExportFrame, FrameColor, FramePlacement, FrameShape, FrameSides, OutputLayout};
 use frame::{FrameWriter, PlacedFrame};
 use geometry_output::*;
+use graphics_protection::GraphicsProtection;
 use handoff::*;
 pub(super) use intermediate::intermediate_allowance;
 use intermediate::*;
@@ -66,9 +68,7 @@ use rows::*;
 pub use settings::*;
 use streaming::*;
 use watermark::PreparedWatermark;
-pub use watermark::{
-    ExportWatermark, WatermarkAnchor, WatermarkImage, WatermarkOpacity, WatermarkPlacement,
-};
+pub use watermark::{ExportWatermark, WatermarkAnchor, WatermarkOpacity, WatermarkPlacement};
 pub use worker::*;
 
 const EXPORT_CPU_ROW_BATCH: usize = 32;

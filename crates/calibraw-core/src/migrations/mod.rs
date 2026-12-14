@@ -29,9 +29,33 @@
 //! - Saved AI-denoise results of version 2, whose Bayer samples above the
 //!   white level are restored from the RAW when they are loaded
 //!   (`calibraw-ai`, `models/denoise/result_cache.rs`).
+//! - Saved AI-denoise results of version 3, which do not record the model
+//!   that made them, read as results of an unknown model
+//!   (`MODEL_UNRECORDED_VERSION`, `calibraw-ai`,
+//!   `models/denoise/result_cache.rs`).
 //! - The legacy Shadows and mixer Hue responses (global and masked) in
 //!   tonemap.wgsl and view_transform.wgsl, selected by the flags set in
 //!   mixer_and_shadows for schemas through 5.
+//! - The limited ordered mixer Hue response in GPU parameter packing for
+//!   active bands saved in schemas 6 and 7 (`mixer_hue`).
+//! - The legacy response of negative mixer Saturation (global and masked) in
+//!   view_transform.wgsl, selected by the flags set in mixer_saturation for
+//!   schemas through 6.
+//! - The legacy response of the Color Grading wheels' Luminance (global and
+//!   masked) in view_transform.wgsl, selected by the flags set in
+//!   grading_luminance for schemas through 6.
+//! - The legacy response of negative Dehaze (global and masked) in haze.wgsl
+//!   and its share in scene_adjustments.wgsl (`dehaze_amount_at`), selected
+//!   by the flags set in negative_dehaze for schemas through 6.
+//! - Added haze in schemas 7 and 8 uses ordered transmission without
+//!   highlight protection (`added_haze`). Both older responses are selected
+//!   per adjustment in scene_adjustments.wgsl and haze.wgsl.
+//! - Broad Whites in tonemap.wgsl for edits and masks saved through schema 9,
+//!   selected by the flags set in whites.
+//! - Broad Highlights in tonemap.wgsl for active adjustments saved through
+//!   schema 11 (`highlights_reach`).
+//! - Negative Highlights in tonemap.wgsl for edits and masks saved through
+//!   schema 8, selected by the flags set in negative_highlights.
 //! - Tone controls that render with the luminance response
 //!   (`ToneResponse::Luminance`, `pipeline/basicadj.rs`), set by
 //!   `tone_responses`, and the shader branches that render it, chosen by
@@ -49,6 +73,15 @@
 //!   check for edits, which compares a sidecar saved without a method with
 //!   those versions' defaults (`sidecar/files.rs`,
 //!   `load_photo_preview_info`).
+//! - Library thumbnails 1.6 cached, kept for photos it rendered as this
+//!   version does (`thumbnail_cache::rendered_as_in_1_6`, with the probes
+//!   `dng_decodes_as_in_1_6` and `tiff_stored_upright` in
+//!   `pipeline/tiff_loader.rs`): developed thumbnails saved with 1.6's salt
+//!   (`DevelopedThumbnailStamp::From1_6`, `sidecar.rs`, read by
+//!   `sidecar/desktop.rs`, `calibraw-ffi`'s `android/thumbnail_cache.rs` and
+//!   `calibraw-ui`'s `platform/ios_library.rs`), desktop previews stamped
+//!   with generation 3 (`STAMP_GENERATION_1_6`, `thumbnail_cache.rs`) and
+//!   Android previews stored as "raw-v4" (`load_cached_library_preview`).
 //! - Depth Anything V2 Small, the depth model before Distill-Any-Depth
 //!   Small, removed from the model folder on start-up (`calibraw-ui`,
 //!   `app/ai/models.rs`).
@@ -61,13 +94,20 @@
 //! `older_readers` works the other way: it writes sidecars and presets so
 //! that v1.2 and older can still open them.
 
+pub(crate) mod added_haze;
 pub(crate) mod capture_sharpening;
 mod component_names;
 pub(crate) mod depth_range_feather;
 pub(crate) mod edit_fingerprints;
 mod effect_sliders;
+pub(crate) mod grading_luminance;
 mod highlight_glow;
+pub(crate) mod highlights_reach;
 pub(crate) mod mixer_and_shadows;
+pub(crate) mod mixer_hue;
+pub(crate) mod mixer_saturation;
+pub(crate) mod negative_dehaze;
+pub(crate) mod negative_highlights;
 pub(crate) mod older_readers;
 pub mod onnx_runtime_selection;
 pub(crate) mod point_curve_slots;
@@ -76,6 +116,7 @@ mod scene_depth_controls;
 mod scene_depth_layout;
 mod tone_responses;
 pub(crate) mod white_balance_offsets;
+pub(crate) mod whites;
 
 pub(crate) use effect_sliders::LegacyEffectSliders;
 pub(crate) use scene_depth_layout::LegacySceneDepth;
@@ -149,6 +190,14 @@ pub(crate) fn migrate_edits(
 ) -> bool {
     // First, while every mask is where the document saved it.
     let mixer_and_shadows = mixer_and_shadows::migrate(edits, schema_version);
+    let mixer_hue = mixer_hue::migrate(edits, schema_version);
+    let mixer_saturation = mixer_saturation::migrate(edits, schema_version);
+    let grading_luminance = grading_luminance::migrate(edits, schema_version);
+    let negative_dehaze = negative_dehaze::migrate(edits, schema_version);
+    let whites = whites::migrate(edits, schema_version);
+    let negative_highlights = negative_highlights::migrate(edits, schema_version);
+    let highlights_reach = highlights_reach::migrate(edits, schema_version);
+    let added_haze = added_haze::migrate(edits, schema_version);
     let tone_responses = legacy.tone_responses.migrate(edits);
     let capture_sharpening = legacy.capture_sharpening.migrate(edits);
     // Before the sliders, which then find the highlight Glows they would add.
@@ -157,6 +206,14 @@ pub(crate) fn migrate_edits(
     let scene_controls = legacy.scene_controls.migrate(edits);
     let names = component_names::migrate(edits);
     mixer_and_shadows
+        || mixer_hue
+        || mixer_saturation
+        || grading_luminance
+        || negative_dehaze
+        || whites
+        || highlights_reach
+        || negative_highlights
+        || added_haze
         || highlight_glows
         || effects
         || scene_controls

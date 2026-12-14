@@ -398,38 +398,6 @@ impl LoadedRaw {
         (f32::from(self.raw_pixels[index]) - calibrated_black) / (white - calibrated_black)
     }
 
-    pub fn rawnind_daylight_white_balance(&self) -> [f32; 3] {
-        #[cfg(libraw_available)]
-        if let Some(model) = &self.profile_color.white_balance_model {
-            if let Some(daylight) = libraw_loader::daylight_white_balance(model) {
-                return daylight;
-            }
-        }
-
-        let green = [self.wb_coeffs[1], self.wb_coeffs[3]]
-            .into_iter()
-            .filter(|value| value.is_finite() && *value > 0.0)
-            .fold((0.0, 0u32), |(sum, count), value| (sum + value, count + 1));
-        let green = if green.1 > 0 {
-            green.0 / green.1 as f32
-        } else {
-            1.0
-        };
-        let normalize = |value: f32| {
-            let value = value / green.max(1e-8);
-            if value.is_finite() && value > 0.0 {
-                value
-            } else {
-                1.0
-            }
-        };
-        [
-            normalize(self.wb_coeffs[0]),
-            1.0,
-            normalize(self.wb_coeffs[2]),
-        ]
-    }
-
     /// White-balance multipliers, camera-to-working transform and
     /// hue/saturation table weight for temperature and tint offsets from the
     /// as-shot white ([`ProfileColor::adjusted_white_balance_and_camera_transform`]).

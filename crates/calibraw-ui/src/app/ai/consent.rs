@@ -212,7 +212,7 @@ impl CalibRawApp {
                     restore: None,
                 }
             }
-            AiFeature::Remove => AiJobDescription {
+            AiFeature::Remove if self.ai.ai_remove_quality == calibraw_ai::models::remove::RemoveQuality::BigLama => AiJobDescription {
                 label: tr("Remove"),
                 model: tr_fmt(
                     "Big-LaMa (~{size} MB)",
@@ -232,26 +232,32 @@ impl CalibRawApp {
                 terms: None,
                 restore: None,
             },
+            AiFeature::Remove => AiJobDescription {
+                label: tr("Remove"),
+                model: format!("{} (~{:.0} MB)", self.ai.ai_remove_quality.label(), megabytes(self.ai.ai_remove_quality.download_bytes())),
+                purpose: tr("remove unwanted content"),
+                details_id: "remove-download-details",
+                artifact: (tr("FLUX model files"), format!("{ARTIFACTS_URL}/flux-remove-1")),
+                details: tr("Both sizes use the same verified FLUX.2 Klein 4B files with fal’s removal adapter (Apache-2.0). Processing runs locally.").to_owned(),
+                terms: None,
+                restore: None,
+            },
             AiFeature::Denoise => AiJobDescription {
                 label: tr("AI denoise"),
-                model: tr_fmt(
-                    "RawNIND (~{size} MB)",
-                    &[(
-                        "size",
-                        &format!("{:.1}", megabytes(calibraw_ai::models::denoise::PACKAGE_BYTES)),
-                    )],
+                model: format!(
+                    "{} (~{:.1} MB)",
+                    self.ai.ai_denoise_quality.label(),
+                    megabytes(self.ai.ai_denoise_quality.download_bytes()),
                 ),
                 purpose: tr("apply AI denoise"),
                 details_id: "denoise-download-details",
-                artifact: (tr("RawNIND model artifact"), format!("{ARTIFACTS_URL}/rawnind")),
-                details: "RawNIND handles Bayer denoise/demosaic and X-Trans images. The \
-                          verified models are cached locally under GPL-3.0."
-                    .to_owned(),
+                artifact: (tr("Greycard model artifact"), format!("{ARTIFACTS_URL}/greycard")),
+                details: tr("Greycard denoises Bayer and X-Trans RAWs locally. Both models are verified and cached under GPL-3.0-or-later.").to_owned(),
                 terms: None,
                 restore: Some(AiRestorePrompt {
                     title: tr("Re-apply AI denoise?"),
                     explanation: "AI denoise is turned on for this image, but there is no saved \
-                                  AI-denoise result for it. Applying it runs RawNIND on this \
+                                  AI-denoise result for it. Applying it runs Greycard on this \
                                   device again, which can take a few minutes.",
                     accept: tr("Re-apply"),
                     decline: tr("Turn off AI denoise"),

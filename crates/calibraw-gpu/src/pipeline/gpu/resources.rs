@@ -273,7 +273,8 @@ fn texture_format_bytes_per_texel(format: wgpu::TextureFormat) -> Result<u64> {
         wgpu::TextureFormat::R32Float
         | wgpu::TextureFormat::R32Uint
         | wgpu::TextureFormat::Rg16Uint
-        | wgpu::TextureFormat::Rgba8Unorm => Ok(4),
+        | wgpu::TextureFormat::Rgba8Unorm
+        | wgpu::TextureFormat::Rgba8UnormSrgb => Ok(4),
         wgpu::TextureFormat::Rgba16Float => Ok(8),
         wgpu::TextureFormat::Rgba32Float => Ok(16),
         _ => Err(anyhow!("unaccounted GPU texture format {format:?}")),
@@ -287,6 +288,16 @@ pub(super) const LOOK_LUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb
 /// Bytes of a look LUT texture with `size`³ texels.
 pub(super) fn look_lut_texture_bytes(size: u32) -> Result<u64> {
     texture_allocation_bytes(size, size, size, 1, LOOK_LUT_FORMAT)
+}
+
+/// The texel format of the graphics atlas (graphics_atlas.rs): premultiplied
+/// linear sRGB, stored sRGB-encoded so 8 bits keep dark tones, and decoded as
+/// it is loaded.
+pub(super) const GRAPHICS_ATLAS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+/// Bytes of a graphics atlas of `width` × `height` texels.
+pub(super) fn graphics_atlas_texture_bytes(width: u32, height: u32) -> Result<u64> {
+    texture_allocation_bytes(width, height, 1, 1, GRAPHICS_ATLAS_FORMAT)
 }
 
 fn texture_allocation_bytes(

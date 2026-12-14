@@ -553,7 +553,7 @@ impl CalibRawApp {
         self.develop.target_look = self.preview_look();
         self.preview.pending_stage = None;
         self.ui.notice = None;
-        self.resume_persisted_ai_denoise(frame);
+        self.resume_persisted_ai_denoise();
         self.egui_ctx.request_repaint();
         Ok(())
     }

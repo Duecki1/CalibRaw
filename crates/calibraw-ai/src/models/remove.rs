@@ -17,6 +17,7 @@ use crate::registry::{AiModel, ModelInfo};
 use crate::runtime::initialize_runtime;
 use crate::slot::with_model_session;
 
+mod flux;
 mod lama;
 use anyhow::{Context, Result};
 use calibraw_core::color_math::{srgb_decode_signed, srgb_encode_signed};
@@ -39,7 +40,7 @@ pub const MODEL_PROVENANCE: &str =
     "Carve/LaMa-ONNX port of the original PyTorch big-lama inpainting model";
 
 const REMOVE_JOB: JobKind = JobKind {
-    thread: "calibraw-big-lama-remove",
+    thread: "calibraw-ai-remove",
     worker: "Remove worker",
     panicked: "Remove stopped unexpectedly",
     cancelled: "Remove operation cancelled",
@@ -63,7 +64,8 @@ pub struct RemoveRequest {
     /// What to fill, in native pixels or native normalized coordinates.
     pub selection: RemoveSelection,
     pub opacity: f32,
-    pub model_path: PathBuf,
+    pub model_root: PathBuf,
+    pub quality: RemoveQuality,
     pub downloads: AiDownloads,
     pub program_prewarm: Option<Arc<GpuProgramPrewarm>>,
     pub cancellation: Arc<AtomicBool>,
@@ -118,9 +120,73 @@ pub type RemoveEvent = AiJobEvent<RemoveStroke, RemoveProgress>;
 /// Events of a retouch job, which reports no progress.
 pub type RetouchEvent = AiJobEvent<RetouchOutcome, ()>;
 
-/// Whether the model is on disk, without hashing it (`ModelSpec::is_present`).
-pub fn big_lama_model_is_present(path: &Path) -> bool {
-    AiModel::BigLama.spec().is_present(path)
+/// The model that fills new strokes. The FLUX sizes share their weights and
+/// take crops up to their edge at native resolution. Saved strokes contain
+/// the finished pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoveQuality {
+    #[default]
+    BigLama,
+    Flux512,
+    Flux1024,
+}
+
+impl RemoveQuality {
+    pub const fn available() -> &'static [Self] {
+        match crate::config::CAPABILITIES.memory {
+            crate::config::MemoryClass::Standard => &[Self::BigLama, Self::Flux512, Self::Flux1024],
+            crate::config::MemoryClass::Constrained => &[Self::BigLama],
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::BigLama => "Big-LaMa",
+            Self::Flux512 => "FLUX 512",
+            Self::Flux1024 => "FLUX 1024",
+        }
+    }
+
+    pub fn models_are_present(self, root: &Path) -> bool {
+        match self {
+            Self::BigLama => AiModel::BigLama
+                .spec()
+                .is_present(&root.join(MODEL.cache_filename)),
+            Self::Flux512 | Self::Flux1024 => flux::present(root),
+        }
+    }
+
+    pub fn download_bytes(self) -> u64 {
+        match self {
+            Self::BigLama => MODEL.download_bytes,
+            Self::Flux512 | Self::Flux1024 => flux::download_bytes(),
+        }
+    }
+
+    /// The longest native crop a pass sends to the model unscaled.
+    const fn pass_edge(self) -> u32 {
+        match self {
+            Self::BigLama | Self::Flux512 => BIG_LAMA_INPUT_EDGE,
+            Self::Flux1024 => 1024,
+        }
+    }
+}
+
+enum FillModel<'a> {
+    BigLama(PathBuf),
+    Flux(flux::Flux<'a>),
+}
+
+impl FillModel<'_> {
+    /// The model input a pass over `crop` renders, in pixels: Big-LaMa's
+    /// fixed square, or for FLUX the crop's own size.
+    fn input_size(&self, crop: NativeRect) -> [u32; 2] {
+        match self {
+            Self::BigLama(_) => [BIG_LAMA_INPUT_EDGE; 2],
+            Self::Flux(flux) => flux.input_size(crop),
+        }
+    }
 }
 
 pub fn spawn_remove(request: RemoveRequest) -> mpsc::Receiver<RemoveEvent> {
@@ -150,18 +216,37 @@ fn run_remove(
 ) -> Result<RemoveStroke> {
     job.ensure_not_cancelled()?;
     initialize_runtime(request.downloads.runtime)?;
-    job.install(
-        AiModel::BigLama.spec(),
-        &request.model_path,
-        request.downloads.model,
-    )?;
+    let mut model = match request.quality {
+        RemoveQuality::BigLama => {
+            let path = request.model_root.join(MODEL.cache_filename);
+            job.install(AiModel::BigLama.spec(), &path, request.downloads.model)?;
+            FillModel::BigLama(path)
+        }
+        quality => {
+            anyhow::ensure!(
+                RemoveQuality::available().contains(&quality),
+                "FLUX Remove requires a desktop runtime"
+            );
+            FillModel::Flux(flux::Flux::prepare(
+                &request.model_root,
+                quality,
+                request.downloads.model,
+                job,
+            )?)
+        }
+    };
     job.ensure_not_cancelled()?;
 
-    let (area, mask) = request
+    let (area, mut mask) = request
         .selection
         .into_target(request.raw.width, request.raw.height)
         .context("Remove selection produced no native image mask")?;
-    let passes = plan_remove_passes(request.raw.width, request.raw.height, &mask);
+    let passes = plan_remove_passes(
+        request.raw.width,
+        request.raw.height,
+        &mask,
+        request.quality.pass_edge(),
+    );
     anyhow::ensure!(!passes.is_empty(), "Remove mask produced no inference pass");
     // Replaces any finished download progress before the first pass runs.
     job.progress(RemoveProgress {
@@ -171,7 +256,8 @@ fn run_remove(
 
     // Passes run in order: each one sees earlier fills as real context, while
     // the stroke pixels still to fill stay masked.
-    let mut unfilled = mask;
+    let mut unfilled = mask.inference_context(&area, request.raw.width, request.raw.height);
+
     let mut patches = Vec::with_capacity(passes.len());
     for (index, pass) in passes.iter().enumerate() {
         ensure_not_cancelled(&request.cancellation)?;
@@ -185,8 +271,9 @@ fn run_remove(
             });
         }
         let crop = pass.crop;
+        let input_size = model.input_size(crop);
         let surroundings_bounds =
-            lama::surroundings_region(pass, request.raw.width, request.raw.height);
+            lama::surroundings_region(pass, input_size, request.raw.width, request.raw.height);
         let surroundings = render_remove_scene_crop(
             DevelopedCropJob {
                 device: request.device.clone(),
@@ -214,17 +301,17 @@ fn run_remove(
                 crop,
                 program_prewarm: request.program_prewarm.clone(),
             },
-            BIG_LAMA_INPUT_EDGE,
+            input_size[0].max(input_size[1]),
         )
         .with_context(|| {
             format!(
-                "render Big-LaMa context {}x{} at {},{}",
+                "render Remove context {}x{} at {},{}",
                 crop.width, crop.height, crop.x, crop.y,
             )
         })?;
         ensure_not_cancelled(&request.cancellation)?;
         patches.push(lama::infer_pass(
-            &request.model_path,
+            &mut model,
             pass,
             &unfilled,
             &request.raw,
@@ -232,9 +319,12 @@ fn run_remove(
             &scene,
             &lama::NativeSurroundings {
                 bounds: surroundings_bounds,
+                pending: &mask,
+                cancellation: &request.cancellation,
                 scene: surroundings,
             },
         )?);
+        mask.subtract(&pass.target);
         unfilled.subtract(&pass.target);
         job.progress(RemoveProgress {
             completed: index + 1,

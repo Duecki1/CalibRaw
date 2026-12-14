@@ -75,6 +75,8 @@ discord-rich-presence = "1.1.0"
 exif = { package = "kamadak-exif", version = "0.6.1" }
 flate2 = "1.1"
 half = "2.7"
+# Text shaping for the Text effect and text watermark; the version egui's epaint uses.
+harfrust = { version = "0.12", default-features = false, features = ["std"] }
 # Young pure-Rust HEIC decoder: pinned so updates are reviewed before use.
 heic-rs = "=0.1.1"
 hex = "0.4"

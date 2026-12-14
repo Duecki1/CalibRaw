@@ -3,12 +3,8 @@
 
 use super::*;
 use crate::pipeline::{Area, MaskCombineMode, MaskGeometry};
-use rayon::prelude::*;
-
-/// The longest edge, in pixels, at which a selection's bounds are
-/// rasterized. Larger selections are rasterized smaller and sampled up: an
-/// edge a few native pixels off is covered by the dilation.
-const SELECTION_RASTER_EDGE: u32 = 2048;
+/// Bound temporary coverage buffers without downsampling the final selection.
+const COVERAGE_CHUNK_PIXELS: u32 = 2048 * 2048;
 /// The longest edge of the whole-image pass that finds a selection's bounds.
 const BOUNDS_RASTER_EDGE: u32 = 1024;
 /// Coverage at least this strong is filled.
@@ -31,7 +27,7 @@ pub enum RemoveSelection {
 }
 
 impl RemoveSelection {
-    /// The stroke's saved area and the dilated native mask to fill, in an
+    /// The stroke's saved area and the original native mask to fill, in an
     /// image of `width` by `height` pixels; `None` when nothing is selected.
     ///
     /// A selection made only of added brush strokes fills as a brush stroke
@@ -46,8 +42,6 @@ impl RemoveSelection {
         }
         let kind = area.parts().first()?.kind;
         let mask = selection_mask(&area, width, height)?;
-        let dilation = (mask.max_half_width() * 0.06).round().clamp(1.0, 12.0) as u32;
-        let mask = mask.dilated(dilation, width, height);
         Some((RemoveArea::Selection { kind }, mask))
     }
 }
@@ -57,9 +51,8 @@ fn brush_target(
     width: u32,
     height: u32,
 ) -> Option<(RemoveArea, RemoveMask)> {
-    if brush.dilation_radius == 0 {
-        brush.dilation_radius = adaptive_remove_dilation(&brush.points);
-    }
+    // The mask used for compositing must match the painted area.
+    brush.dilation_radius = 0;
     let mask = rasterize_remove_brush(width, height, &brush)?;
     Some((RemoveArea::Brush(brush), mask))
 }
@@ -73,10 +66,13 @@ fn brushed_only(area: &Area, width: u32, height: u32) -> Option<RemoveBrushStrok
         let MaskGeometry::Brush { dabs, .. } = &part.geometry else {
             return None;
         };
-        if part.combine != MaskCombineMode::Add
+        if !part.enabled
+            || part.combine != MaskCombineMode::Add
             || part.invert
             || part.opacity < 1.0
-            || dabs.iter().any(|dab| dab.opacity <= 0.0)
+            || dabs
+                .iter()
+                .any(|dab| dab.opacity < 1.0 || dab.feather > 0.0 || dab.size > 0.5)
         {
             return None;
         }
@@ -97,64 +93,22 @@ fn brushed_only(area: &Area, width: u32, height: u32) -> Option<RemoveBrushStrok
 /// The pixels of an image of `width` by `height` that `area` selects.
 fn selection_mask(area: &Area, width: u32, height: u32) -> Option<RemoveMask> {
     let bounds = selection_bounds(area, width, height)?;
-    let scale = (SELECTION_RASTER_EDGE as f32 / bounds.width.max(bounds.height) as f32).min(1.0);
-    let extent = [
-        ((bounds.width as f32 * scale).round() as u32).max(1),
-        ((bounds.height as f32 * scale).round() as u32).max(1),
-    ];
-    let coverage = area.coverage(
-        extent,
-        [bounds.x, bounds.y, bounds.width, bounds.height],
-        [width, height],
-    );
-    let pixels = if extent == [bounds.width, bounds.height] {
-        coverage
-            .iter()
-            .map(|&value| selected(value))
-            .collect::<Vec<_>>()
-    } else {
-        sample_up(&coverage, extent, bounds)
-    };
-    RemoveMask { bounds, pixels }.shrunk()
-}
-
-fn selected(coverage: f32) -> u8 {
-    if coverage >= SELECTED_COVERAGE {
-        255
-    } else {
-        0
+    let mut pixels = Vec::with_capacity(bounds.width as usize * bounds.height as usize);
+    let rows = (COVERAGE_CHUNK_PIXELS / bounds.width).max(1);
+    for y in (bounds.y..bounds.bottom()).step_by(rows as usize) {
+        let n = rows.min(bounds.bottom() - y);
+        let coverage = area.coverage(
+            [bounds.width, n],
+            [bounds.x, y, bounds.width, n],
+            [width, height],
+        );
+        pixels.extend(
+            coverage
+                .into_iter()
+                .map(|value| if value >= SELECTED_COVERAGE { 255 } else { 0 }),
+        );
     }
-}
-
-/// Bilinear `coverage` of `extent` pixels over `bounds`, thresholded at
-/// each native pixel of `bounds`.
-fn sample_up(coverage: &[f32], extent: [u32; 2], bounds: NativeRect) -> Vec<u8> {
-    let axis = |index: u32, native: u32, raster: u32| {
-        let position = ((index as f32 + 0.5) * raster as f32 / native as f32 - 0.5)
-            .clamp(0.0, (raster - 1) as f32);
-        let lower = position.floor() as usize;
-        let upper = (lower + 1).min(raster as usize - 1);
-        (lower, upper, position - lower as f32)
-    };
-    let columns = (0..bounds.width)
-        .map(|x| axis(x, bounds.width, extent[0]))
-        .collect::<Vec<_>>();
-    let row_stride = extent[0] as usize;
-    let mut pixels = vec![0u8; bounds.width as usize * bounds.height as usize];
-    pixels
-        .par_chunks_mut(bounds.width as usize)
-        .enumerate()
-        .for_each(|(y, row)| {
-            let (y0, y1, fy) = axis(y as u32, bounds.height, extent[1]);
-            let top = &coverage[y0 * row_stride..][..row_stride];
-            let bottom = &coverage[y1 * row_stride..][..row_stride];
-            for (pixel, &(x0, x1, fx)) in row.iter_mut().zip(&columns) {
-                let upper = top[x0] + (top[x1] - top[x0]) * fx;
-                let lower = bottom[x0] + (bottom[x1] - bottom[x0]) * fx;
-                *pixel = selected(upper + (lower - upper) * fy);
-            }
-        });
-    pixels
+    RemoveMask { bounds, pixels }.shrunk()
 }
 
 /// The native bounds of what `area` covers, found on a small whole-image
@@ -199,9 +153,21 @@ fn selection_bounds(area: &Area, width: u32, height: u32) -> Option<NativeRect> 
 }
 
 impl RemoveMask {
+    /// Extra context hidden from the model only. The patch alpha still comes
+    /// from the exact selected pixels, including subtractions and holes.
+    pub fn inference_context(&self, area: &RemoveArea, width: u32, height: u32) -> Self {
+        let radius = match area {
+            RemoveArea::Brush(brush) => adaptive_remove_dilation(&brush.points),
+            RemoveArea::Selection { .. } => {
+                (self.max_half_width() * 0.06).round().clamp(1.0, 12.0) as u32
+            }
+        };
+        self.dilated(radius, width, height)
+    }
+
     /// The mask grown by `radius` native pixels, within an image of `width`
     /// by `height` pixels.
-    pub fn dilated(&self, radius: u32, width: u32, height: u32) -> Self {
+    fn dilated(&self, radius: u32, width: u32, height: u32) -> Self {
         if radius == 0 {
             return self.clone();
         }

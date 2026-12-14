@@ -198,6 +198,8 @@ impl ExposureParams {
             film,
             highlights,
             shadows,
+            highlights_response,
+            legacy_whites,
             legacy_shadows,
             whites,
             blacks,
@@ -205,14 +207,16 @@ impl ExposureParams {
             texture,
             clarity,
             dehaze,
+            added_haze_response,
             sharpen_amount,
             sharpen_radius,
             sharpen_detail,
             sharpen_masking,
             sharpen_method,
             hsl_hue,
-            legacy_hsl_hue,
+            mixer_hue_response,
             hsl_saturation,
+            legacy_hsl_saturation,
             hsl_luminance,
             monochrome_mix,
             point_colors,
@@ -231,6 +235,8 @@ impl ExposureParams {
                 self.contrast = contrast;
                 self.highlights = highlights;
                 self.shadows = shadows;
+                self.highlights_response = highlights_response;
+                self.legacy_whites = legacy_whites;
                 self.legacy_shadows = legacy_shadows;
                 self.whites = whites;
                 self.blacks = blacks;
@@ -273,11 +279,13 @@ impl ExposureParams {
                 self.texture = texture;
                 self.clarity = clarity;
                 self.dehaze = dehaze;
+                self.added_haze_response = added_haze_response;
             }
             ExposureSection::Group(AdjustmentGroup::ColorMixer) => {
                 self.hsl_hue = hsl_hue;
-                self.legacy_hsl_hue = legacy_hsl_hue;
+                self.mixer_hue_response = mixer_hue_response;
                 self.hsl_saturation = hsl_saturation;
+                self.legacy_hsl_saturation = legacy_hsl_saturation;
                 self.hsl_luminance = hsl_luminance;
                 self.monochrome_mix = monochrome_mix;
                 self.point_colors = point_colors;
@@ -322,6 +330,8 @@ impl LocalAdjustments {
                 self.contrast_response = defaults.contrast_response;
                 self.highlights = defaults.highlights;
                 self.shadows = defaults.shadows;
+                self.highlights_response = defaults.highlights_response;
+                self.legacy_whites = defaults.legacy_whites;
                 self.legacy_shadows = defaults.legacy_shadows;
                 self.whites = defaults.whites;
                 self.blacks = defaults.blacks;
@@ -350,11 +360,13 @@ impl LocalAdjustments {
                 self.texture = defaults.texture;
                 self.clarity = defaults.clarity;
                 self.dehaze = defaults.dehaze;
+                self.added_haze_response = defaults.added_haze_response;
             }
             AdjustmentGroup::ColorMixer => {
                 self.hsl_hue = defaults.hsl_hue;
-                self.legacy_hsl_hue = defaults.legacy_hsl_hue;
+                self.mixer_hue_response = defaults.mixer_hue_response;
                 self.hsl_saturation = defaults.hsl_saturation;
+                self.legacy_hsl_saturation = defaults.legacy_hsl_saturation;
                 self.hsl_luminance = defaults.hsl_luminance;
                 self.monochrome_mix = defaults.monochrome_mix;
                 self.point_colors = defaults.point_colors;

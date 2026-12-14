@@ -90,6 +90,18 @@ change that establishes a boundary, not in advance.
   the frame while the Export panel is open; the watermark is placed against
   the whole file. A carousel's slides have no frame. The frame is an app
   setting, not part of any sidecar.
+- Text and Image (`effects/text.rs`, `effects/image.rs`) are mask effects drawn
+  last in the Display finish (`graphics.wgsl`), over the photo after the view
+  transform. `calibraw-core` owns what they draw (`pipeline/graphics/`): the
+  bundled Noto fonts and the imported ones, text laid out with harfrust and
+  skrifa into a coverage raster, and images (`GraphicImage`, also the
+  watermark's). Each `RawGpuPipeline` rasterizes them at the output's scale
+  into its graphics atlas (`gpu/graphics_atlas.rs`) as their slots are
+  uploaded. Final-size output sharpening leaves them unsharpened: export
+  computes their coverage at the final size (`export/graphics_protection.rs`)
+  and mixes sharpened pixels back by it, on the CPU and in
+  `output_finish.wgsl`. The watermark and the graphics share one Lanczos-3
+  resampler (`pipeline/lanczos.rs`).
 - An export's colour space changes only how its pixels are encoded, on the
   CPU, after the GPU's display-linear Rec.2020 readback (`OutputTransform` in
   `calibraw-core`): GPU passes and the preview are the same for every space,
@@ -117,16 +129,18 @@ change that establishes a boundary, not in advance.
   `DecodedRawCache` entry therefore serves every camera-profile request; only
   a decode with the embedded matrix alone, which did not read the RAW's
   calibration signature, cannot serve requests that match DCPs.
-- Camera match (`pipeline/camera_look/` in `calibraw-core`) is a look fitted
-  so the canonical render matches the RAW's embedded JPEG: a scene exposure
-  offset, a tone curve, a matrix and a residual grid. It renders through the
-  look-LUT stage like a creative LUT and needs no pass of its own: the curve,
-  matrix and residual are baked into a 33³ table (composed on the CPU with the
-  edit's LUT when there is one, `CameraLook::resolved`), and the offset rides
-  on `ResolvedLook::exposure_ev`, added where the profile's default exposure
-  is packed. Fitting renders the photo, so callers pass a render closure and
-  the fit stays in `calibraw-core`. The look belongs to the photo: presets
-  and pastes never carry it, and a reset keeps it.
+- Camera match (`pipeline/camera_look/` in `calibraw-core`) fits a RAW to its
+  embedded JPEG. It compares the as-shot fit with a fit using bounded red
+  and blue gains relative to green. Both use the same held-out pixels.
+  Callers supply a render closure so the fit can measure the effect of the
+  gains through the actual profile and tone mapping. `ResolvedLook` carries
+  the gains and scene exposure offset at the chosen amount. The gains scale
+  the camera-to-working matrix columns and the offset adds to the profile's
+  default exposure. The curve, matrix and optional residual grid render
+  through the look-LUT stage as a 33³ table, composed on the CPU with the
+  edit's LUT when present (`CameraLook::resolved`). The look belongs to
+  the photo. Presets and pastes never carry it, and a reset keeps it when
+  Camera match is enabled.
 - A sidebar card's switch turns its edits off without clearing them
   (`pipeline/card_switches.rs` in `calibraw-core`). The states are part of
   the edit, so they are saved, undone and compared (edit fingerprints, the
@@ -229,9 +243,10 @@ not ready (`effect_programs_ready`).
 | Job | Queue | Cancellation | Document change | Failure / disconnect |
 |---|---|---|---|---|
 | Document load | single receiver; a new load replaces it | the replaced receiver is dropped and its result discarded | the load installs the new document and bumps `document_generation` | notice or unsupported-file dialog; a disconnected worker is reported |
-| Camera match fit | runs inside the document load for a photo without a sidecar while the setting is on, and inside a camera-profile reload of a photo with a look; by hand, in the `ForegroundOperation` slot | the load's own; by hand, the slot's `AtomicBool` is not checked mid-fit (under a second on desktop) and a cancelled result is discarded | a fit inside the load installs with it, before the new-photo preset and before the start settles; by hand, applied only if `document_id` equals the current `document_generation` | inside the load, no look and a diagnostics line; by hand, error dialog |
+| Camera match fit | runs inside the document load for a photo without a sidecar while the setting is on, and inside a camera-profile reload of a photo with a look; by hand, in the `ForegroundOperation` slot | the load's own; by hand, the slot's `AtomicBool` is not checked mid-fit and a cancelled result is discarded | a fit inside the load installs with it, before the new-photo preset and before the start settles; by hand, applied only if `document_id` equals the current `document_generation` | inside the load, no look and a diagnostics line; by hand, error dialog |
 | Neighbour prefetch (desktop) | one thread after each interactive load; prepares the library neighbours into `DecodedRawCache` | `AtomicBool` checked between steps; a new load or a profile-settings change cancels it | results only fill caches; an open of a photo being prefetched waits for that decode | ignored; the open reports its own failure |
 | Preview rebuild / detail | single receiver each; latest request wins | replaced receiver discards the stale result; `PreviewState::revision` rejects outdated detail renders. The zoomed crop's worker (`DetailRebuild`) also holds an `AtomicBool`, set when the view moves (`note_preview_motion`): it checks it every few rows it resamples (`build_region_proxy_until`) and ends with `Cancelled`; the next crop starts once that is reported and the view has settled. A finished crop is not installed while a drag is followed by the reduced preview | receivers cleared with the preview (`drop_detail_rebuild` also sets the flag) | disconnect clears the pending state |
+| Mobile scene adjustment compilation | One `calibraw-preview-compile` worker per preview dispatch gate. The worker shares only the missing programs selected by `StageIndices::visit_scene_adjustments` with the renderer. | The driver call runs to completion. The next frame rechecks the latest edit before submitting the pending stage. | No image or edit is returned. A replaced graph only reuses programs from its own template. | Dropping the job releases the slot and requests a frame, with a delay if the worker failed to start or unwound. |
 | Reduced preview warm-up | one receiver in `InteractiveState`, started when the editor is quiet and the GPU is slow | none; short | the result is used only while its source is still the fitted proxy or the zoomed crop's raw (`Arc::ptr_eq`); the graph is dropped when that changes (the fitted proxy, or the zoomed crop's raw), when an export starts, or when the GPU is no longer slow | a dead worker is an error dialog; a graph the budget cannot hold is skipped with a diagnostics line; neither is retried for that proxy |
 | Full-resolution preview (desktop) | one `RunningRender` in `PreviewState::full_resolution`, started after the editor has been idle; no second one starts until its result arrives | `AtomicBool`, set by `FullResolutionState::observe` when the fitted preview shows another `FittedOutput` (texture and `output_revision`), and at once by an edit, a moved view or a pressed pointer. The worker renders one stage at a time and waits for the GPU between them (`wait_for_gpu`), so a cancel is noticed before the next stage | the result is installed only when `FittedOutput` and `document_generation` still match | a photo whose graph does not fit the adapter's free memory or texture limit is skipped with a diagnostics line; a failed render is an error dialog; neither is retried for the document |
 | Open program compile (`compile_preview_programs_ahead`) | one `calibraw-open-program-compile` thread per open, started once the sidecar's edit is resolved after the decode; it compiles the edit's preview programs into the template the open reuses, from a 64 px tile of a proxy like the preview's | none; nothing waits for it, and a program both compile is compiled once (`OnceLock`) | the open builds its pipeline from the same template and waits only for programs still compiling | a diagnostics line; the pipeline compiles what is missing |
@@ -243,6 +258,7 @@ not ready (`effect_programs_ready`).
 | Export / batch export / replay | one `ExportTask`; batch items run sequentially. A RAW-stage scene staged on storage (`export/raw_stage_store.rs`) is read one tile ahead on a `calibraw-export-scene-read` thread, which the export joins before it uploads that tile and before the staged file is removed. Output rows are resized, sharpened and colour-encoded on a `calibraw-export-encode` thread (an sRGB export with geometry is finished on the GPU and only repacked there) and a single JPEG is compressed on a `calibraw-export-jpeg` thread (`export/handoff.rs`): each takes its work in order through a bounded queue and is joined before the export returns; the first to fail stops the others | `AtomicBool`; partial files are removed and never reported as success | export works on an immutable snapshot of the edit | notice; temporary output removed |
 | Edit In (`app/edit_in.rs`) | the open photo's render is a single export, a library photo's a one-item batch, so it shares the `ExportTask` slot; the editor starts once the file is saved (`ExportState::edit_in`, `LibraryBatchExportState::edit_in`). A started editor is waited on by a `calibraw-edit-in-reaper` thread; the Flatpak chooser is asked on a `calibraw-edit-in-portal` thread. At start-up a `calibraw-edit-in-cleanup` thread deletes app-cache Edit In files unchanged for seven days | the export's; a cancelled or failed render opens nothing | as the export | error dialog; the rendered file stays in the Edit In folder |
 | Compare reference photo (`app/compare.rs`) | one receiver in `CompareState`; choosing another photo replaces it. A `calibraw-reference-preview` thread renders the photo's saved edits at 2048 px (`load_reference_preview`), or reads its camera preview | none; the replaced receiver is dropped and its result discarded | none; the reference stays while other photos open | error dialog; the reference keeps its filmstrip thumbnail, or the canvas shows the error without one |
+| Text font / Image picture (`app/effect_graphics.rs`) | one request in `EffectGraphicsState`: its picker, then one receiver reading the file (an image is decoded; a font is copied into `fonts/` beside the settings and registered) | another request is refused while one is open | the file goes to the instance that asked while the document and edit revision still match | error dialog |
 | Export watermark image | one receiver in `WatermarkState`: the saved image read at start-up, or a newly chosen one decoded and kept as `watermark.png` beside the settings | none; the card cannot choose another image while a load runs, and a picker result that arrives meanwhile replaces it | none; the watermark is an app setting, not part of a document, and each export takes the image it holds when it starts | error dialog; a saved image that cannot be read turns the watermark off |
 | Sidecar save | `VecDeque` of requests, one write in flight | none; writes are short | requests carry `generation` and `revision`; stale completions are ignored | failure keeps a recovery request and shows a dialog |
 | Library adjustment actions | one media-library job waits for earlier sidecar and rating saves, then reads or updates the selected photos on a worker. The UI captures the open edit and applies a transfer to the open photo last | a modal holds conflicting input while the job runs | the open photo is checked again on completion | each failed photo is reported alongside the successful count |
@@ -280,10 +296,12 @@ GPU readbacks wait on one-slot channels.
 | AI run times (`STORE`) | `calibraw_ai::run_times` | AI jobs when one ends; the quality ratings | each quality's model times on this device and their file, written while held; a leaf lock |
 | quality-rating snapshot | `calibraw_ai::suitability` | the UI thread rating qualities | the forecast placement and RAM the ratings read, kept two seconds; reads the acceleration settings and the loaded runtime's providers while held, never loads a runtime or a session |
 | AI settings (`RwLock`) | `calibraw_ai::config` | the UI thread writes at startup and on Settings changes; AI jobs read | runtime source and model root; never held across a load or download |
-| effect inputs (`EffectInputs`) | each `RawGpuPipeline` | threads encoding that pipeline | allocates the image-light map, haze map, contour grid or scene emission textures, and the scene bake and its light bake (`calibraw_gpu::pipeline::gpu::scene`, shared by `Arc` with views of part of the image), the first time an effect reads them, and the LUT texture when a LUT is uploaded, and rebinds the passes that read them; encoding holds it only to clone a bind group, never while waiting on the GPU |
+| effect inputs (`EffectInputs`) | each `RawGpuPipeline` | threads encoding that pipeline | allocates the image-light map, haze map, contour grid or scene emission textures, and the scene bake and its light bake (`calibraw_gpu::pipeline::gpu::scene`, shared by `Arc` with views of part of the image), the first time an effect reads them, the LUT texture when a LUT is uploaded, and the graphics atlas when Text or Image slots are uploaded, and rebinds the passes that read them; encoding holds it only to clone a bind group, never while waiting on the GPU |
 | camera look bakes | each fitted `CameraLook`, shared by its clones | the UI thread, document loads, exports and thumbnail workers | the baked table (`OnceLock`) and the last composition with a creative LUT; a leaf lock, never held while a table is computed |
 | highlight model cache (`RwLock`) | each full source's `LoadedRaw::highlight_model_cache`, shared by `Arc` with its crops, proxies and tiles | the highlight-fit worker, preview dispatch, preview and detail rebuilds, exports and edited-thumbnail renders | the last sensor statistics and fitted models by black point, clip, AI input and white balance; a leaf lock, never held while measuring or fitting |
 | LUT cache | `calibraw_core::luts::LutStore`, shared by its clones | the UI thread, document loads, batch export and thumbnail workers | the recently parsed LUTs; a leaf lock, never held while a file is read or parsed |
+| font registry (`RwLock`) | `calibraw_core::pipeline::graphics::fonts` | the UI thread writes at startup and the import worker when a font is imported; previews, exports and thumbnails read while laying out text | the imported fonts by id; never held while a font file is read or parsed |
+| text layout cache (`Mutex`) | `calibraw_core::pipeline::graphics::text_layout` | every thread that packs or draws Text | the last 16 laid-out blocks; held only to look one up or store it, never while shaping |
 | `SIDECAR_SAVE_LOCK` | `calibraw_core::sidecar::files` | sidecar writers | one sidecar write at a time |
 | Lensfun lock (`DATABASE`) | `calibraw_core::pipeline::lensfun` | every lens correction and lens catalog | Lensfun keeps unsynchronized global state, so one thread at a time loads, looks up and configures; the database loads once and stays; a configured correction's pixel passes run without it. A leaf lock |
 | decoded-RAW cache state and condvar | `DecodedRawCache` | document loads and the prefetch worker | short critical sections; decodes run unlocked, and a second request for a decoding entry waits on the condvar |

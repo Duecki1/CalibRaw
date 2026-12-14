@@ -18,6 +18,8 @@
 //! the residual only if it improves the held-out CIEDE2000 enough and the
 //! baked table has no folds, falls back to the curve and matrix under the
 //! same test against the canonical render, and otherwise fits no look.
+//! The fit repeats with a bounded camera-space correction estimated from
+//! training pixels. Both candidates compete on the same held-out pixels.
 
 use super::bake::BakeCheck;
 use super::delta_e::{ciede2000, linear_srgb_to_lab};
@@ -26,8 +28,8 @@ use super::image::{
 };
 use super::solve::SymmetricMatrix;
 use super::{
-    trilinear_corners, CameraLook, LookCurve, ResidualGrid, LOOK_CURVE_KNOTS, MAX_LOOK_EXPOSURE_EV,
-    RESIDUAL_GRID_POINTS, RESIDUAL_GRID_SIZE,
+    trilinear_corners, CameraBalance, CameraLook, LookCurve, ResidualGrid, LOOK_CURVE_KNOTS,
+    MAX_LOOK_EXPOSURE_EV, RESIDUAL_GRID_POINTS, RESIDUAL_GRID_SIZE,
 };
 use crate::color_math::{srgb_decode_signed, srgb_encode, srgb_encode_signed};
 use crate::matrix::{self, Matrix3, IDENTITY3};
@@ -150,7 +152,7 @@ impl std::error::Error for CameraLookFitError {}
 pub enum FitStage {
     /// The canonical render without a look.
     Canonical,
-    /// With the exposure offset.
+    /// With the exposure offset and any camera-space correction.
     Exposure,
     /// With the exposure offset and the tone curve.
     Curve,
@@ -168,7 +170,7 @@ impl FitStage {
     pub fn label(self) -> &'static str {
         match self {
             Self::Canonical => "canonical",
-            Self::Exposure => "+exposure",
+            Self::Exposure => "+exp/WB",
             Self::Curve => "+curve",
             Self::Matrix => "+matrix",
             Self::Residual => "+residual",
@@ -211,6 +213,8 @@ pub struct CameraLookFit {
     /// The bake of the curve and matrix, and of the full model.
     pub curve_matrix_bake: BakeCheck,
     pub full_bake: BakeCheck,
+    /// Held-out error of the look that actually renders, or the canonical render on rejection.
+    pub selected: StageScore,
     /// The full model, whatever the verdict, for diagnostics.
     pub full_look: CameraLook,
 }
@@ -224,20 +228,20 @@ impl CameraLookFit {
     }
 }
 
-/// Fits the camera's look from its embedded `preview`. `render` renders the
-/// canonical edit of the photo with a scene exposure offset in EV, as the
-/// look's offset applies it, as an sRGB-encoded RGBA8 image of the whole
-/// photo, oriented as the preview, at about the preview's size; the fit
-/// calls it a few times.
+/// Fits the camera's look from its embedded `preview`. For each trial
+/// `render` applies a scene exposure offset in EV and relative camera gains
+/// to the canonical edit, exactly as for a saved look. It returns an
+/// sRGB-encoded RGBA8 image of the whole photo, oriented as the preview,
+/// at about the preview's size.
 pub fn fit_camera_look(
     preview: &RawThumbnail,
-    mut render: impl FnMut(f32) -> anyhow::Result<RawThumbnail>,
+    mut render: impl FnMut(f32, CameraBalance) -> anyhow::Result<RawThumbnail>,
 ) -> Result<CameraLookFit, CameraLookFitError> {
     let edge = preview.width.max(preview.height);
     if edge < MIN_PREVIEW_EDGE {
         return Err(CameraLookFitError::PreviewTooSmall { edge });
     }
-    let canonical = render(0.0).map_err(CameraLookFitError::Render)?;
+    let canonical = render(0.0, CameraBalance::NEUTRAL).map_err(CameraLookFitError::Render)?;
     let preview = &trim_preview_borders(
         preview,
         canonical.width as f32 / canonical.height.max(1) as f32,
@@ -254,20 +258,99 @@ pub fn fit_camera_look(
     }
     let aligned = AlignedPreview::new(&canonical_plane, &preview_plane, &alignment);
 
-    let exposure_ev = search_exposure(&frame, &aligned, &canonical_plane, &mut render)?;
-    let exposed_plane = if exposure_ev == 0.0 {
-        canonical_plane.clone()
-    } else {
-        frame.render_plane(&render(exposure_ev).map_err(CameraLookFitError::Render)?)
-    };
+    let (exposure_ev, best) = search_exposure(&frame, &aligned, &canonical_plane, &mut |ev| {
+        render(ev, CameraBalance::NEUTRAL)
+    })?;
+    let exposed_plane = best.as_ref().unwrap_or(&canonical_plane);
 
-    let (training, held_out) = aligned.samples(&canonical_plane, &exposed_plane);
+    let (mut training, mut held_out) = aligned.samples(&canonical_plane, exposed_plane);
     if training.len() < MIN_TRAINING_SAMPLES {
         return Err(CameraLookFitError::TooFewSamples {
             samples: training.len(),
         });
     }
 
+    let baseline = fit_model(exposure_ev, alignment, &training, &held_out)?;
+    if training.iter().all(|sample| is_achromatic(sample.render)) {
+        return Ok(baseline);
+    }
+    let mut probe = |balance| {
+        render(exposure_ev, balance)
+            .map(|image| frame.render_plane(&image))
+            .map_err(CameraLookFitError::Render)
+    };
+    let Some(balance) = estimate_balance(&training, &mut probe)? else {
+        return Ok(baseline);
+    };
+    // Use identical sample positions for both fits, including newly clipped
+    // pixels. Otherwise losing a difficult colour could improve the score.
+    let balanced = probe(balance)?;
+    for sample in training.iter_mut().chain(&mut held_out) {
+        sample.render = balanced.pixels[sample.index].map(srgb_encode);
+    }
+    let Ok(mut candidate) = fit_model(exposure_ev, alignment, &training, &held_out) else {
+        return Ok(baseline);
+    };
+    // Keep the original white balance for near-ties. Require a clear
+    // reduction in at least one error measure and no loss in the other.
+    let mean_gain = baseline.selected.mean - candidate.selected.mean;
+    let p90_gain = baseline.selected.p90 - candidate.selected.p90;
+    if mean_gain <= 0.0 || p90_gain < 0.0 || (mean_gain < 0.05 && p90_gain < 0.10) {
+        return Ok(baseline);
+    }
+    candidate.full_look.balance = balance;
+    if let Some(look) = &mut candidate.look {
+        look.balance = balance;
+    }
+    Ok(candidate)
+}
+
+/// A finite difference of each channel through the actual render gives
+/// the local change of Lab a* and b* per probe. Solve for a global cast on
+/// training pixels only. Favour neutrals and downweight colour outliers.
+fn estimate_balance(
+    training: &[Sample],
+    probe: &mut impl FnMut(CameraBalance) -> Result<RgbPlane, CameraLookFitError>,
+) -> Result<Option<CameraBalance>, CameraLookFitError> {
+    const STEP: f32 = 0.125;
+    let red = probe(CameraBalance([STEP, 0.0]))?;
+    let blue = probe(CameraBalance([0.0, STEP]))?;
+    let mut normal = SymmetricMatrix::zeros(2);
+    let mut rhs = [0.0; 2];
+    for sample in training {
+        let lab = linear_srgb_to_lab(sample.render.map(srgb_decode_signed));
+        let target = sample.preview_lab;
+        let chroma = target[1].hypot(target[2]);
+        let error = (target[1] - lab[1]).hypot(target[2] - lab[2]);
+        let weight = 1.0 / (1.0 + (chroma / 20.0).powi(2) + (error / 10.0).powi(2));
+        let probes = [&red, &blue].map(|plane| linear_srgb_to_lab(plane.pixels[sample.index]));
+        for channel in 1..=2 {
+            let gradient = probes.map(|p| f64::from(p[channel] - lab[channel]));
+            for i in 0..2 {
+                let w = f64::from(weight) * gradient[i];
+                rhs[i] += w * f64::from(target[channel] - lab[channel]);
+                for (j, value) in gradient.iter().enumerate() {
+                    normal.add(i, j, w * value);
+                }
+            }
+        }
+    }
+    if normal.solve(&mut rhs, 1).is_none() {
+        return Ok(None);
+    }
+    let ev = rhs.map(|v| (v as f32 * STEP).clamp(-CameraBalance::MAX_EV, CameraBalance::MAX_EV));
+    Ok(CameraBalance::try_from(ev)
+        .ok()
+        .filter(|_| ev.iter().any(|v| v.abs() >= 0.02)))
+}
+
+/// The same model and acceptance tests apply to either white balance.
+fn fit_model(
+    exposure_ev: f32,
+    alignment: FitAlignment,
+    training: &[Sample],
+    held_out: &[Sample],
+) -> Result<CameraLookFit, CameraLookFitError> {
     // A grey render (a monochrome sensor's) shows only the neutral axis: the
     // matrix and the residual grid would be fitted to colours the photo never
     // has, and would bend toning added later. Only the exposure and the
@@ -278,7 +361,7 @@ pub fn fit_camera_look(
     let mut curve_only = None;
     let mut curve_matrix = identity.clone();
     for round in 0..CURVE_MATRIX_ROUNDS {
-        let curve = fit_curve(&training, &weights, &curve_matrix.matrix)?;
+        let curve = fit_curve(training, &weights, &curve_matrix.matrix)?;
         if round == 0 {
             curve_only = Some(CameraLook::new(exposure_ev, curve.clone(), IDENTITY3, None));
         }
@@ -286,23 +369,23 @@ pub fn fit_camera_look(
         let matrix = if achromatic {
             IDENTITY3
         } else {
-            fit_matrix(&training, &weights, &with_curve.curve)?
+            fit_matrix(training, &weights, &with_curve.curve)?
         };
         curve_matrix = CameraLook::new(exposure_ev, with_curve.curve, matrix, None);
-        weights = robust_weights(&training, |sample| curve_matrix.map_display(sample.render));
+        weights = robust_weights(training, |sample| curve_matrix.map_display(sample.render));
     }
     let curve_only = curve_only.unwrap_or_else(|| identity.clone());
 
     let mut full = curve_matrix.clone();
     for _ in 0..if achromatic { 0 } else { RESIDUAL_ROUNDS } {
-        let grid = fit_residual(&training, &weights, &curve_matrix)?;
+        let grid = fit_residual(training, &weights, &curve_matrix)?;
         full = CameraLook::new(
             exposure_ev,
             curve_matrix.curve.clone(),
             curve_matrix.matrix,
             Some(grid),
         );
-        weights = robust_weights(&training, |sample| full.map_display(sample.render));
+        weights = robust_weights(training, |sample| full.map_display(sample.render));
     }
 
     let curve_matrix_lut = curve_matrix.bake();
@@ -311,21 +394,21 @@ pub fn fit_camera_look(
     let full_bake = full.check_folds();
 
     let scores = vec![
-        score(FitStage::Canonical, &held_out, |sample| sample.canonical),
-        score(FitStage::Exposure, &held_out, |sample| sample.render),
-        score(FitStage::Curve, &held_out, |sample| {
+        score(FitStage::Canonical, held_out, |sample| sample.canonical),
+        score(FitStage::Exposure, held_out, |sample| sample.render),
+        score(FitStage::Curve, held_out, |sample| {
             curve_only.map_display(sample.render)
         }),
-        score(FitStage::Matrix, &held_out, |sample| {
+        score(FitStage::Matrix, held_out, |sample| {
             curve_matrix.map_display(sample.render)
         }),
-        score(FitStage::Residual, &held_out, |sample| {
+        score(FitStage::Residual, held_out, |sample| {
             full.map_display(sample.render)
         }),
-        score(FitStage::BakedMatrix, &held_out, |sample| {
+        score(FitStage::BakedMatrix, held_out, |sample| {
             curve_matrix_lut.sample_tetrahedral(sample.render)
         }),
-        score(FitStage::BakedResidual, &held_out, |sample| {
+        score(FitStage::BakedResidual, held_out, |sample| {
             full_lut.sample_tetrahedral(sample.render)
         }),
     ];
@@ -364,7 +447,13 @@ pub fn fit_camera_look(
     } else {
         (FitVerdict::Rejected, None)
     };
+    let selected = match verdict {
+        FitVerdict::Full => baked_full,
+        FitVerdict::CurveAndMatrix => baked_curve_matrix,
+        FitVerdict::Rejected => canonical,
+    };
     Ok(CameraLookFit {
+        selected,
         look,
         verdict,
         alignment,
@@ -447,7 +536,8 @@ fn is_achromatic([red, green, blue]: [f32; 3]) -> bool {
 }
 
 struct Sample {
-    /// The render with the look's exposure offset.
+    index: usize,
+    /// The render with the trial exposure and balance.
     render: [f32; 3],
     /// The canonical render, without it.
     canonical: [f32; 3],
@@ -553,6 +643,7 @@ impl AlignedPreview {
                 continue;
             }
             let sample = Sample {
+                index: y * self.width + x,
                 render,
                 canonical,
                 preview_lab: linear_srgb_to_lab(preview.map(srgb_decode_signed)),
@@ -577,7 +668,7 @@ fn search_exposure(
     aligned: &AlignedPreview,
     canonical: &RgbPlane,
     render: &mut impl FnMut(f32) -> anyhow::Result<RawThumbnail>,
-) -> Result<f32, CameraLookFitError> {
+) -> Result<(f32, Option<RgbPlane>), CameraLookFitError> {
     let luminance = |rgb: [f32; 3]| 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
     // The pixels compared stay those unclipped in the canonical render.
     let mut indices = Vec::new();
@@ -612,8 +703,9 @@ fn search_exposure(
 
     let mut previous = (0.0_f32, difference(canonical));
     let mut best = previous;
+    let mut best_plane = None;
     if previous.1.abs() <= EXPOSURE_TOLERANCE {
-        return Ok(0.0);
+        return Ok((0.0, None));
     }
     // The tone mapper's mid-tone slope is near 1.3 in log display luminance
     // per EV; the secant steps refine that first guess.
@@ -623,6 +715,7 @@ fn search_exposure(
         let current = (current_ev, difference(&plane));
         if current.1.abs() < best.1.abs() {
             best = current;
+            best_plane = Some(plane);
         }
         if current.1.abs() <= EXPOSURE_TOLERANCE {
             break;
@@ -636,7 +729,7 @@ fn search_exposure(
         previous = current;
         current_ev = next;
     }
-    Ok(best.0)
+    Ok((best.0, best_plane))
 }
 
 fn median(values: &mut [f32]) -> f32 {

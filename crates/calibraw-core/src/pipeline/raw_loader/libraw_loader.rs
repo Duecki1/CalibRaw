@@ -234,10 +234,7 @@ pub(super) fn load_raw_file_with_profile_selection(
     ));
 
     let unpack_started = Instant::now();
-    // SAFETY: `ctx` is a live context with a file opened (type invariant).
-    crate::serialized_reads::run(|| {
-        check_libraw(unsafe { ffi::libraw_unpack(ctx.raw) }, "unpack RAW file")
-    })?;
+    crate::serialized_reads::run(|| unpack(&ctx, "unpack RAW file"))?;
     crate::diagnostics::record(format!(
         "LibRaw sensor unpack finished in {:.3}s",
         unpack_started.elapsed().as_secs_f64()
@@ -381,8 +378,7 @@ fn load_raw_file_with_selected_profile(
 
             open_libraw_file(&ctx, path, "open RAW file")?;
             validate_opened_raw_geometry(&ctx)?;
-            // SAFETY: `ctx` is a live context with a file opened (type invariant).
-            check_libraw(unsafe { ffi::libraw_unpack(ctx.raw) }, "unpack RAW file")?;
+            unpack(&ctx, "unpack RAW file")?;
             Ok((source_metadata, as_shot_white_xy, ctx))
         })?;
 
@@ -428,8 +424,7 @@ pub(super) fn unpack_dng_samples(
         let ctx = LibRawContext::new()?;
         open_libraw_file(&ctx, path, "open DNG")?;
         validate_opened_raw_geometry(&ctx)?;
-        // SAFETY: `ctx` is a live context with a file opened (type invariant).
-        check_libraw(unsafe { ffi::libraw_unpack(ctx.raw) }, "unpack DNG")?;
+        unpack(&ctx, "unpack DNG")?;
         Ok(ctx)
     })?;
     let rawdata = &ctx.data().rawdata;
@@ -644,6 +639,19 @@ fn validate_opened_raw_geometry(ctx: &LibRawContext) -> Result<()> {
     Ok(())
 }
 
+/// The decoded image's zero-based opcode list, which LibRaw keeps unparsed; empty
+/// without one.
+fn opcode_list(color: &ffi::libraw_colordata_t, index: usize) -> &[u8] {
+    let list = &color.dng_levels.rawopcodes[index];
+    if list.data.is_null() || list.len == 0 {
+        return &[];
+    }
+    // SAFETY: a non-null `data` is LibRaw's copy of the list, `len` bytes it
+    // allocated while parsing the file and frees when its context is recycled
+    // or closed; `color` belongs to that context, which outlives this borrow.
+    unsafe { std::slice::from_raw_parts(list.data.cast::<u8>(), list.len as usize) }
+}
+
 /// Builds the `LoadedRaw` from a context that has been unpacked, with
 /// `dcp_profile`, read from `profile_source` and matched against
 /// `signature`, or the RAW's own colour data. `as_shot_white_xy` is the
@@ -662,6 +670,10 @@ fn loaded_raw_from_context(
     let iparams = &rawdata.iparams;
     let lens = &raw.lens;
     let other = &raw.other;
+
+    if iparams.dng_version != 0 {
+        super::dng_opcodes::require_optional(opcode_list(color, 2), 3)?;
+    }
 
     if rawdata.raw_image.is_null() {
         return Err(anyhow!(
@@ -752,6 +764,30 @@ fn loaded_raw_from_context(
             cblack: &color.cblack,
         })
     }?;
+    let [active_width, active_height] = active_area.dimensions;
+    let lens_shading = super::dng_gain_map::lens_shading(
+        opcode_list(color, 1),
+        active_area.dimensions,
+        cfa_kind,
+        |x, y| {
+            let (x, y) = oriented_target_pos(x, y, active_width, active_height, sizes.flip);
+            color_indices[y * width as usize + x]
+        },
+        |u, v| {
+            // Inverse orientation on the continuous pixel-centre extent,
+            // as oriented_source_pos maps integer positions.
+            let (u, v) = match sizes.flip {
+                3 => (1.0 - u, 1.0 - v),
+                5 => (1.0 - v, u),
+                6 => (v, 1.0 - u),
+                _ => (u, v),
+            };
+            (
+                u * (active_width - 1) as f64,
+                v * (active_height - 1) as f64,
+            )
+        },
+    )?;
     let canonical = |values: [f32; 4]| {
         if monochrome {
             [values[0]; 4]
@@ -779,8 +815,9 @@ fn loaded_raw_from_context(
             nominal_white_levels,
         ),
         &mut raw_pixels,
-    );
-    let baseline_exposure = valid_baseline_exposure(color.dng_levels.baseline_exposure);
+    )?;
+    let baseline_exposure = valid_baseline_exposure(color.dng_levels.baseline_exposure)
+        .or_else(|| (iparams.dng_version != 0).then_some(0.0));
     let (wb_coeffs, decoder_color, dcp_profile, profile_source) = if monochrome {
         // No colour: no white balance and no camera profile.
         (
@@ -876,7 +913,7 @@ fn loaded_raw_from_context(
         color_source: Some(Arc::new(color_source)),
         available_camera_profiles: Vec::new(),
         lens_geometry: None,
-        lens_shading: None,
+        lens_shading,
         lateral_chromatic_aberration: LateralChromaticAberration::NONE,
         capture_radius: crate::pipeline::FALLBACK_CAPTURE_RADIUS,
         ai_denoised: Arc::new(std::sync::RwLock::new(None)),
@@ -945,6 +982,45 @@ fn finite_positive_or_zero(value: f32) -> f32 {
     }
 }
 
+/// Unpacks the sensor data of the file opened in `ctx`. A Nikon HE/HE* file in
+/// a LibRaw built without that decoder (`CALIBRAW_LIBRAW_NIKON_HE=off`, which
+/// compiles packaging/libraw/nikonhe-disabled.cpp) fails as
+/// [`ExcludedFormat::NikonHighEfficiency`].
+fn unpack(ctx: &LibRawContext, action: &str) -> Result<()> {
+    const LIBRAW_UNSUPPORTED_FILE: i32 = -2;
+    // LibRaw forgets the decoder when a failed unpack recycles the context, so
+    // it is read first.
+    let nikon_he = decoder_is_nikon_he(ctx);
+    // SAFETY: `ctx` is a live context with a file opened (type invariant).
+    let result = unsafe { ffi::libraw_unpack(ctx.raw) };
+    if result == LIBRAW_UNSUPPORTED_FILE && nikon_he {
+        return Err(super::excluded_format_error(
+            super::ExcludedFormat::NikonHighEfficiency,
+            format!(
+                "LibRaw failed to {action}: this build of CalibRaw leaves out the Nikon HE/HE* decoder"
+            ),
+        ));
+    }
+    check_libraw(result, action)
+}
+
+/// Whether LibRaw picked its Nikon HE/HE* decoder for the opened file.
+fn decoder_is_nikon_he(ctx: &LibRawContext) -> bool {
+    let mut info = ffi::libraw_decoder_info_t {
+        decoder_name: std::ptr::null(),
+        decoder_flags: 0,
+    };
+    // SAFETY: `ctx` is a live context (type invariant) and `info` is a valid
+    // place for LibRaw to write the decoder's name and flags.
+    let result = unsafe { ffi::libraw_get_decoder_info(ctx.raw, &mut info) };
+    if result != 0 || info.decoder_name.is_null() {
+        return false;
+    }
+    // SAFETY: a non-null decoder name is a static NUL-terminated string in
+    // LibRaw (src/utils/decoder_info.cpp).
+    unsafe { CStr::from_ptr(info.decoder_name) }.to_bytes() == b"nikon_he_load_raw()"
+}
+
 fn check_libraw(err: i32, action: &str) -> Result<()> {
     const LIBRAW_UNSUPPORTED_FILE: i32 = -2;
 
@@ -964,7 +1040,10 @@ fn check_libraw(err: i32, action: &str) -> Result<()> {
 
     let detail = format!("LibRaw failed to {action}: {message} ({err})");
     if err == LIBRAW_UNSUPPORTED_FILE {
-        Err(anyhow::Error::new(super::UnsupportedRawFormat { detail }))
+        Err(anyhow::Error::new(super::UnsupportedRawFormat {
+            detail,
+            excluded: None,
+        }))
     } else {
         Err(anyhow!("{detail}"))
     }

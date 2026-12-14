@@ -321,6 +321,11 @@ impl CalibRawApp {
                 GpuParams::new_with_profile_color(exposure, masks, raw, &profile_color(raw))
                     .with_vignette_geometry(self.develop.geometry)
                     .with_look_lut(look);
+            // The navigation and crop graphs below share these programs and
+            // restore the edit synchronously when the original is dismissed.
+            if !self.scene_programs_ready(&params) {
+                return;
+            }
             if self.delegate_fitted_render(&render_state.device, &params) {
                 fitted_job = Some(FittedJob {
                     first: ProcessingStage::Raw,

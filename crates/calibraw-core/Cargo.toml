@@ -15,12 +15,19 @@ build = "build.rs"
 name = "mask_rasterization"
 harness = false
 
+[features]
+# HEIC/HEIF decoding through heic-rs. HEVC is a patent-licensed codec, so
+# official builds leave it out and those files open as unsupported; a
+# self-built CalibRaw can enable it (calibraw-ui's `heic` feature).
+heic = ["dep:heic-rs"]
+
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
 exif.workspace = true
 half.workspace = true
-heic-rs.workspace = true
+harfrust.workspace = true
+heic-rs = { workspace = true, optional = true }
 image.workspace = true
 log.workspace = true
 png.workspace = true
@@ -29,6 +36,7 @@ rayon.workspace = true
 rawler.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+skrifa.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

@@ -32,6 +32,8 @@ pub enum EffectFamily {
     Grain,
     Halation,
     Vignette,
+    Text,
+    Image,
     LegacyHighlightGlow,
     LegacyLightRays,
     LegacyLensBlur,
@@ -271,7 +273,7 @@ impl EffectComponent {
                         }
                     }
                 }
-                let mut carried = settings;
+                let mut carried = settings.clone();
                 if carried.set_fields(style.effect, serde_json::Value::Object(fields)) {
                     carried.visit_mut(style.effect, ClampToSpecs);
                     settings = carried;

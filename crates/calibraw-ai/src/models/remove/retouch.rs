@@ -6,7 +6,7 @@ use rayon::prelude::*;
 mod heal_solver;
 mod source_search;
 
-use heal_solver::solve_heal_laplace;
+pub(super) use heal_solver::solve_heal_laplace;
 
 /// Pixels per rayon task when a Heal dab converts and composites its rows.
 const DAB_TASK_PIXELS: usize = 16_384;

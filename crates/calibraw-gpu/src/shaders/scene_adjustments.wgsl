@@ -126,9 +126,17 @@ fn apply_local_exposure_nodes(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f32>
 
 // The perceptual amount of global and mask Dehaze at a pixel. Amounts add up
 // in the exponent of the haze model (haze.wgsl), so one transmission serves
-// every mask.
-fn dehaze_amount_at(pos: vec2<i32>) -> f32 {
-    var amount = BasicAdjustments::perceptual_control(Common::effects_uniforms.presence.z);
+// every mask. The shares weight each response by its contribution
+// to added haze so mixed masks stay continuous at their feathered edges.
+fn dehaze_amount_at(pos: vec2<i32>) -> Haze::DehazeAmount {
+    let global = BasicAdjustments::perceptual_control(Common::effects_uniforms.presence.z);
+    var amount = global;
+    var added = max(-global, 0.0);
+    // migration: remove in v2.0.0, with LEGACY_DEHAZE and the legacy share.
+    let flags = Common::scene_tone_uniforms.legacy_luminance_tone;
+    let older = Common::LEGACY_DEHAZE | Common::ORDERED_DEHAZE;
+    var legacy_added = select(0.0, added, (flags & Common::LEGACY_DEHAZE) != 0u);
+    var protected_added = select(0.0, added, (flags & older) == 0u);
     let count = Common::mask_slot_count();
     for (var index = 0u; index < count; index = index + 1u) {
         let state = Common::mask_metadata(index);
@@ -137,9 +145,20 @@ fn dehaze_amount_at(pos: vec2<i32>) -> f32 {
         if abs(value) <= 1e-7 { continue; }
         let weight = local_mask_weight(pos, index);
         if weight <= 1e-5 { continue; }
-        amount = amount + weight * BasicAdjustments::perceptual_control(value);
+        let local = weight * BasicAdjustments::perceptual_control(value);
+        amount = amount + local;
+        added = added + max(-local, 0.0);
+        if (state.w & Common::LEGACY_DEHAZE) != 0u {
+            legacy_added = legacy_added + max(-local, 0.0);
+        } else if (state.w & older) == 0u {
+            protected_added = protected_added + max(-local, 0.0);
+        }
     }
-    return clamp(amount, -1.0, 1.0);
+    return Haze::DehazeAmount(
+        clamp(amount, -1.0, 1.0),
+        select(0.0, legacy_added / added, added > 0.0),
+        select(0.0, protected_added / added, added > 0.0),
+    );
 }
 
 fn adjustment_base_at(pos: vec2<i32>) -> vec3<f32> {
@@ -367,7 +386,7 @@ fn apply_local_scene_tone_nodes(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f3
                 guide = Tonemap::tone_guide_at(pos);
                 guide_sampled = true;
             }
-            rgb = Tonemap::apply_local_basic_tone_controls(rgb, pos, guide, low_controls, legacy_shadows);
+            rgb = Tonemap::apply_local_basic_tone_controls(rgb, pos, guide, low_controls, state.w);
         }
 
         var adjusted = rgb;
@@ -383,7 +402,7 @@ fn apply_local_scene_tone_nodes(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f3
                 guide = Tonemap::tone_guide_at(pos);
                 guide_sampled = true;
             }
-            adjusted = Tonemap::apply_local_basic_tone_controls(rgb, pos, guide, controls, false);
+            adjusted = Tonemap::apply_local_basic_tone_controls(rgb, pos, guide, controls, state.w);
         }
         // migration: remove in v2.0.0, with LEGACY_LUMINANCE_CONTRAST.
         let legacy_contrast = (state.w & Common::LEGACY_LUMINANCE_CONTRAST) != 0u;

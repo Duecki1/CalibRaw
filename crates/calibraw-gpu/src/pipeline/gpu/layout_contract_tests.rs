@@ -17,14 +17,15 @@ use super::{
     shader_manager::ShaderManager,
     shaders, work_shader_source, CameraUniforms, CfaKind, EffectsUniforms, MaskData,
     PackedPointColor, ProcessingQuality, RemoveCompositeParams, SceneToneUniforms,
-    ViewTransformMode, CONTOUR_BRIGHTNESS_BINS, CONTOUR_CELL_BYTES, CONTOUR_CONTRAST_BINS,
-    CONTOUR_GRID_LONG, FILM_MODE_MONOCHROME, FILM_MODE_POSITIVE, HAZE_AIRLIGHT_BYTES,
-    HAZE_CELL_BYTES, HAZE_GRID_LONG, IMAGE_LIGHT_BANDS, IMAGE_LIGHT_GRID_LONG,
-    LEGACY_LUMINANCE_BLACKS, LEGACY_LUMINANCE_CONTRAST, LEGACY_LUMINANCE_TONE_CURVE,
-    LEGACY_MIXER_HUE, LEGACY_SHADOWS, MASK_EFFECT_ID_SHIFT, MASK_SCENE_BAKE_LIGHT_BITS,
-    MAX_RENDER_MASK_SLOTS, MEDIUM_CELLS, SCENE_EMISSION_GRID_LONG,
-    SCENE_EMISSION_SURFACE_GRID_LONG, SCENE_SHADOW_LIGHTS, TONE_HISTOGRAM_BIN_COUNT,
-    TONE_STATS_SIZE_BYTES, TREATMENT_MONOCHROME,
+    ViewTransformMode, BROAD_HIGHLIGHTS, CONTOUR_BRIGHTNESS_BINS, CONTOUR_CELL_BYTES,
+    CONTOUR_CONTRAST_BINS, CONTOUR_GRID_LONG, FILM_MODE_MONOCHROME, FILM_MODE_POSITIVE,
+    HAZE_AIRLIGHT_BYTES, HAZE_CELL_BYTES, HAZE_GRID_LONG, IMAGE_LIGHT_BANDS, IMAGE_LIGHT_GRID_LONG,
+    LEGACY_DEHAZE, LEGACY_GRADING_LUMINANCE, LEGACY_HIGHLIGHTS, LEGACY_LUMINANCE_BLACKS,
+    LEGACY_LUMINANCE_CONTRAST, LEGACY_LUMINANCE_TONE_CURVE, LEGACY_MIXER_HUE,
+    LEGACY_MIXER_SATURATION, LEGACY_SHADOWS, LEGACY_WHITES, LIMITED_MIXER_HUE,
+    MASK_EFFECT_ID_SHIFT, MASK_SCENE_BAKE_LIGHT_BITS, MAX_RENDER_MASK_SLOTS, MEDIUM_CELLS,
+    ORDERED_DEHAZE, SCENE_EMISSION_GRID_LONG, SCENE_EMISSION_SURFACE_GRID_LONG,
+    SCENE_SHADOW_LIGHTS, TONE_HISTOGRAM_BIN_COUNT, TONE_STATS_SIZE_BYTES, TREATMENT_MONOCHROME,
 };
 use super::{DETAIL_PYRAMID_LEVELS, DETAIL_PYRAMID_TEXTURE_LEVELS};
 use crate::pipeline::{effect_lanes::options, MaskEffect, ReachGroup, OPTION_COUNT};
@@ -465,6 +466,37 @@ fn the_look_lut_texture_matches_the_view_layout() {
     assert!(seen, "the view pass reads the LUT");
 }
 
+#[test]
+fn the_graphics_atlas_matches_the_view_layout() {
+    let modules = production_modules();
+    let mut seen = false;
+    for (context, module) in &modules {
+        for (_, global) in module.global_variables.iter() {
+            if global.name.as_deref().map(undecorated) != Some("graphics_atlas_tex") {
+                continue;
+            }
+            let resource = global.binding.as_ref().expect("textures are bound");
+            assert_eq!((resource.group, resource.binding), (0, 62), "{context}");
+            assert!(
+                matches!(
+                    module.types[global.ty].inner,
+                    naga::TypeInner::Image {
+                        dim: naga::ImageDimension::D2,
+                        arrayed: false,
+                        class: naga::ImageClass::Sampled {
+                            kind: naga::ScalarKind::Float,
+                            multi: false,
+                        },
+                    }
+                ),
+                "{context}: graphics_atlas_tex is a 2D float texture"
+            );
+            seen = true;
+        }
+    }
+    assert!(seen, "the view pass reads the graphics atlas");
+}
+
 /// The value of a u32 constant, which every module that keeps it must agree on.
 fn shared_u32_constant(modules: &[(String, naga::Module)], name: &str) -> u32 {
     let values = modules
@@ -489,7 +521,41 @@ fn shared_constants_and_effect_ids_match_rust() {
         MAX_RENDER_MASK_SLOTS
     );
     assert_eq!(constant("LEGACY_SHADOWS"), LEGACY_SHADOWS);
+    assert_eq!(constant("LEGACY_HIGHLIGHTS"), LEGACY_HIGHLIGHTS);
+    assert_eq!(constant("BROAD_HIGHLIGHTS"), BROAD_HIGHLIGHTS);
+    assert_eq!(constant("LEGACY_WHITES"), LEGACY_WHITES);
     assert_eq!(constant("LEGACY_MIXER_HUE"), LEGACY_MIXER_HUE);
+    assert_eq!(constant("LIMITED_MIXER_HUE"), LIMITED_MIXER_HUE);
+    for (band, expected) in [
+        "RED", "ORANGE", "YELLOW", "GREEN", "AQUA", "BLUE", "PURPLE", "MAGENTA",
+    ]
+    .into_iter()
+    .zip(super::mixer_hue::ANCHORS)
+    {
+        let name = format!("MIXER_HUE_{band}");
+        let mut found = false;
+        for (context, module) in &modules {
+            for (_, c) in module.constants.iter() {
+                if c.name.as_deref().map(undecorated) == Some(name.as_str()) {
+                    let naga::Expression::Literal(naga::Literal::F32(value)) =
+                        module.global_expressions[c.init]
+                    else {
+                        panic!("{context}: expected {name} to be an f32 literal");
+                    };
+                    assert_eq!(value, expected, "{context}: {name}");
+                    found = true;
+                }
+            }
+        }
+        assert!(found, "missing {name}");
+    }
+    assert_eq!(constant("LEGACY_MIXER_SATURATION"), LEGACY_MIXER_SATURATION);
+    assert_eq!(
+        constant("LEGACY_GRADING_LUMINANCE"),
+        LEGACY_GRADING_LUMINANCE
+    );
+    assert_eq!(constant("LEGACY_DEHAZE"), LEGACY_DEHAZE);
+    assert_eq!(constant("ORDERED_DEHAZE"), ORDERED_DEHAZE);
     assert_eq!(constant("MASK_EFFECT_ID_SHIFT"), MASK_EFFECT_ID_SHIFT);
     assert_eq!(
         constant("MASK_SCENE_BAKE_LIGHT_BITS"),
@@ -539,7 +605,11 @@ fn shared_constants_and_effect_ids_match_rust() {
     // An adjustment slot keeps them between its view flags and its effect ID.
     const {
         assert!(LEGACY_LUMINANCE_TONE_CURVE > 4);
-        assert!(LEGACY_MIXER_HUE < 1 << MASK_EFFECT_ID_SHIFT);
+        assert!(LIMITED_MIXER_HUE < LEGACY_HIGHLIGHTS);
+        assert!(LEGACY_HIGHLIGHTS < ORDERED_DEHAZE);
+        assert!(ORDERED_DEHAZE < LEGACY_WHITES);
+        assert!(LEGACY_WHITES < BROAD_HIGHLIGHTS);
+        assert!(BROAD_HIGHLIGHTS < 1 << MASK_EFFECT_ID_SHIFT);
     }
     // The image-light grid buffer and textures are sized from these.
     assert_eq!(constant("IMAGE_LIGHT_GRID_LONG"), IMAGE_LIGHT_GRID_LONG);
@@ -840,7 +910,8 @@ fn geometry_resample_matches_its_wgsl_declarations() {
 #[test]
 fn output_finish_matches_its_wgsl_declarations() {
     use super::output_finish::{
-        OutputFinishParams, FINISH_OVERLAY, FINISH_SIXTEEN_BIT, OUTPUT_FINISH_WORKGROUP_EDGE,
+        OutputFinishParams, FINISH_DEVELOPED, FINISH_OVERLAY, FINISH_PROTECT, FINISH_SIXTEEN_BIT,
+        OUTPUT_FINISH_WORKGROUP_EDGE,
     };
     let rust = rust_layout!(OutputFinishParams {
         size,
@@ -862,7 +933,12 @@ fn output_finish_matches_its_wgsl_declarations() {
             check_struct_layout(module, "OutputFinishParams", &rust, context),
             "{context} declares OutputFinishParams"
         );
+        assert_eq!(
+            u32_constant(module, "FINISH_DEVELOPED"),
+            Some(FINISH_DEVELOPED)
+        );
         assert_eq!(u32_constant(module, "FINISH_OVERLAY"), Some(FINISH_OVERLAY));
+        assert_eq!(u32_constant(module, "FINISH_PROTECT"), Some(FINISH_PROTECT));
         assert_eq!(
             u32_constant(module, "FINISH_SIXTEEN_BIT"),
             Some(FINISH_SIXTEEN_BIT)

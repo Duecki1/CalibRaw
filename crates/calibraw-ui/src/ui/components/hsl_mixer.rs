@@ -1,5 +1,7 @@
 use crate::app::HslMixerColor;
-use crate::pipeline::{ExposureParams, LocalAdjustments, PointColors, HSL_HUE_LIMIT};
+use crate::pipeline::{
+    ExposureParams, LocalAdjustments, MixerHueResponse, PointColors, HSL_HUE_LIMIT,
+};
 use crate::ui::components::adjustment_slider::{AdjustmentSlider, SliderGradient};
 use crate::ui::components::point_color::{point_color, PointColorUiState};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Stroke, StrokeKind, Ui};
@@ -13,7 +15,7 @@ const SELECTOR_HEIGHT: f32 = 30.0;
 /// The settings a Color Mixer card edits: the photo's or a mask's.
 pub(crate) struct ColorMixerSettings<'a> {
     hue: &'a mut [f32; 8],
-    legacy_hue: bool,
+    limited_hue: bool,
     saturation: &'a mut [f32; 8],
     luminance: &'a mut [f32; 8],
     monochrome_mix: &'a mut [f32; 8],
@@ -24,7 +26,7 @@ impl<'a> ColorMixerSettings<'a> {
     pub(crate) fn of_photo(exposure: &'a mut ExposureParams) -> Self {
         Self {
             hue: &mut exposure.hsl_hue,
-            legacy_hue: exposure.legacy_hsl_hue,
+            limited_hue: exposure.mixer_hue_response == MixerHueResponse::Limited,
             saturation: &mut exposure.hsl_saturation,
             luminance: &mut exposure.hsl_luminance,
             monochrome_mix: &mut exposure.monochrome_mix,
@@ -35,7 +37,7 @@ impl<'a> ColorMixerSettings<'a> {
     pub(crate) fn of_mask(adjustments: &'a mut LocalAdjustments) -> Self {
         Self {
             hue: &mut adjustments.hsl_hue,
-            legacy_hue: adjustments.legacy_hsl_hue,
+            limited_hue: adjustments.mixer_hue_response == MixerHueResponse::Limited,
             saturation: &mut adjustments.hsl_saturation,
             luminance: &mut adjustments.hsl_luminance,
             monochrome_mix: &mut adjustments.monochrome_mix,
@@ -74,7 +76,7 @@ pub(crate) fn color_mixer_body(
             ui,
             selected_color,
             settings.hue,
-            settings.legacy_hue,
+            settings.limited_hue,
             settings.saturation,
             settings.luminance,
         )
@@ -85,7 +87,7 @@ fn hsl_mixer(
     ui: &mut Ui,
     selected: &mut HslMixerColor,
     hue: &mut [f32; 8],
-    legacy_hue: bool,
+    limited_hue: bool,
     saturation: &mut [f32; 8],
     luminance: &mut [f32; 8],
 ) -> bool {
@@ -137,16 +139,16 @@ fn hsl_mixer(
         changed = true;
     }
 
-    // The former response could cross two bands. Current anchors move up
-    // to 45% of the way towards the adjacent hue in either direction.
+    // Only v1.6's limited response stops short of the next colour.
+    // The original and wide mixers can reach a second band.
     let hue_stop = |direction: isize| {
-        let steps = if legacy_hue { 2 } else { 1 };
+        let steps = if limited_hue { 1 } else { 2 };
         let other = (index as isize + direction * steps).rem_euclid(CHANNELS.len() as isize);
         let color = CHANNELS[other as usize].1;
-        if legacy_hue {
-            color
-        } else {
+        if limited_hue {
             accent.lerp_to_gamma(color, 0.45)
+        } else {
+            color
         }
     };
     ui.push_id(("hsl-color", index), |ui| {

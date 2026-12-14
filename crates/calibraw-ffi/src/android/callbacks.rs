@@ -310,6 +310,25 @@ pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnWatermar
         });
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnEffectGraphicPicked<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    staging_directory: JString<'local>,
+    error: JString<'local>,
+) {
+    unowned_env
+        .with_env(|_env| -> jni::errors::Result<()> {
+            queue_staged_files(effect_graphic_results(), &staging_directory, &error);
+            Ok(())
+        })
+        .resolve_with::<LogContextErrorAndDefault, _>(|| {
+            "CalibRawActivity.nativeOnEffectGraphicPicked".to_owned()
+        });
+}
+
 /// Queues a staging importer's result: an error, a cancelled picker (an
 /// empty folder) or the folder the picked files were copied into.
 fn queue_staged_files(

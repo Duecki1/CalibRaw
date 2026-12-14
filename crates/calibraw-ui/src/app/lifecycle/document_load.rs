@@ -166,7 +166,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         &decode_gate,
         DecodePriority::Interactive,
     );
-    let decode_is_unsupported = decoded.as_ref().err().is_some_and(is_unsupported_raw_error);
+    let unsupported_format = decoded.as_ref().err().and_then(UnsupportedFormat::of);
     match &decoded {
         Ok(decoded) => {
             calibraw_core::diagnostics::record(format!(
@@ -538,7 +538,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         LoadFailure {
             label,
             message,
-            unsupported: decode_is_unsupported,
+            unsupported: unsupported_format,
         }
     })
 }
@@ -1050,7 +1050,7 @@ fn apply_saved_source_corrections(
     (lens_correction, full_raw)
 }
 
-/// Installs the RawNIND result saved next to the RAW when AI denoise is
+/// Installs the Greycard result saved next to the RAW when AI denoise is
 /// enabled, or drops any installed result when it is not. A result that no
 /// longer matches the RAW is deleted; after the open the user is asked before
 /// the model runs again.

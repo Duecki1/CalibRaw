@@ -18,6 +18,8 @@ pub(crate) enum DesktopPickerEvent {
     PresetFiles(Option<Vec<PathBuf>>),
     LutFiles(Option<Vec<PathBuf>>),
     WatermarkImage(Option<PathBuf>),
+    /// A Text font or Image picture for the open effect-graphic request.
+    EffectGraphic(Option<PathBuf>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -158,6 +160,7 @@ pub(crate) struct ShortcutRecording {
 pub(crate) struct UnsupportedFileDialog {
     pub(crate) label: String,
     pub(crate) detail: String,
+    pub(crate) format: crate::app::UnsupportedFormat,
 }
 
 pub(crate) struct UiState {

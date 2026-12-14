@@ -60,6 +60,22 @@ def validate_staged_manifest(manifest: dict) -> None:
     walk(manifest)
 
 
+NIKON_HE_STUB = ROOT / "packaging/libraw/nikonhe-disabled.cpp"
+
+
+def point_nikon_he_stub(manifest: dict, path: str) -> None:
+    """Point the LibRaw module's Nikon HE stub source at `path`.
+
+    Flathub builds leave out LibRaw's Nikon HE/HE* decoder (intoPIX TicoRAW, a
+    patent-licensed codec): the manifest copies the stub over its source.
+    """
+    libraw = next(module for module in manifest["modules"] if isinstance(module, dict) and module.get("name") == "libraw")
+    stubs = [source for source in libraw["sources"] if source.get("dest-filename") == "nikonhe.cpp"]
+    if len(stubs) != 1:
+        raise SystemExit("The libraw module must have exactly one nikonhe.cpp stub source")
+    stubs[0]["path"] = path
+
+
 def check_sources() -> None:
     lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
     sources = json.loads((PACKAGING / "cargo-sources.json").read_text())
@@ -98,6 +114,7 @@ def snapshot(profile: str) -> None:
     manifest = json.loads((PACKAGING / f"{APP_ID}.json").read_text())
     # Keep the source paths valid after moving the prepared manifest to .flatpak.
     manifest["modules"][2] = "../packaging/flatpak/onnxruntime-module.json"
+    point_nikon_he_stub(manifest, "../packaging/libraw/nikonhe-disabled.cpp")
     manifest["modules"][-1]["sources"] = [
         {"type": "dir", "path": "source"},
         "../packaging/flatpak/cargo-sources.json",
@@ -158,10 +175,12 @@ def stage_release(revision: str) -> None:
         {"type": "git", "url": public_origin_url(), "commit": commit},
         "cargo-sources.json",
     ]
+    point_nikon_he_stub(manifest, NIKON_HE_STUB.name)
     validate_staged_manifest(manifest)
     (output / f"{APP_ID}.json").write_text(json.dumps(manifest, indent=4) + "\n")
     for filename in ("cargo-sources.json", "onnxruntime-module.json", "onnxruntime-sources.json", "generate-onnx-sources.py"):
         shutil.copy2(PACKAGING / filename, output / filename)
+    shutil.copy2(NIKON_HE_STUB, output / NIKON_HE_STUB.name)
     print(f"Staged unpublished release files: {output}")
     print("The pinned commit must be publicly fetchable before anyone can build these files.")
 

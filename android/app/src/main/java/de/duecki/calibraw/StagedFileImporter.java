@@ -51,6 +51,14 @@ final class StagedFileImporter {
     // The size matches MAX_WATERMARK_FILE_BYTES in calibraw-ui.
     static final Spec WATERMARK = new Spec(
             "watermark", "image/*", 1, 64L * 1024L * 1024L, "watermark-import-", "watermark.png");
+    // The size matches MAX_WATERMARK_FILE_BYTES in calibraw-ui, which also
+    // reads Image effect pictures.
+    static final Spec EFFECT_IMAGE = new Spec(
+            "image", "image/*", 1, 64L * 1024L * 1024L, "image-import-", "image.png");
+    // Fonts are often typed application/octet-stream, so any file can be
+    // picked. The size matches MAX_FONT_FILE_BYTES in calibraw-core.
+    static final Spec FONT = new Spec(
+            "font", "*/*", 1, 64L * 1024L * 1024L, "font-import-", "font.ttf");
 
     interface Callbacks {
         /** An empty folder and error mean the picker was cancelled. */

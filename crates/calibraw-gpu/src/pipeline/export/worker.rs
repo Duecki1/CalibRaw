@@ -150,7 +150,11 @@ fn run_export_worker(
     } else {
         job.settings.bit_depth
     };
-    let color = resolve_export_color(bit_depth, format.output_color_space(&job.settings))?;
+    let color = resolve_export_color(
+        bit_depth,
+        format.output_color_space(&job.settings),
+        job.raw.uses_display_tones(&job.exposure),
+    )?;
 
     // The AI-edit mark does not follow Keep metadata: a switch that drops
     // it would leave the mark the AI Act asks for optional.

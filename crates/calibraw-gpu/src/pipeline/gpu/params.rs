@@ -1,6 +1,7 @@
 //! `GpuParams`: edit parameters packed into the uniform layouts the WGSL stages read.
 
 use super::defocus::{defocus_reaches_map, is_defocus};
+use super::graphics_atlas::SlotGraphic;
 use super::styled_glow::{
     is_styled_glow, styled_glow_near_top, styled_glow_splits_spread, styled_glow_streaks,
     styled_glow_streaks_of, StyledGlowStreaks,
@@ -144,6 +145,56 @@ pub(super) const LEGACY_LUMINANCE_CONTRAST: u32 = 1 << 4;
 pub(super) const LEGACY_LUMINANCE_BLACKS: u32 = 1 << 5;
 pub(super) const LEGACY_SHADOWS: u32 = 1 << 6;
 pub(super) const LEGACY_MIXER_HUE: u32 = 1 << 7;
+/// Negative mixer Saturation saved through schema 6, in the same places
+/// (`LEGACY_MIXER_SATURATION` in common.wgsl).
+///
+/// migration: remove in v2.0.0, with `legacy_hsl_saturation`.
+pub(super) const LEGACY_MIXER_SATURATION: u32 = 1 << 8;
+/// Color Grading wheel Luminance saved through schema 6, in the same places
+/// (`LEGACY_GRADING_LUMINANCE` in common.wgsl).
+///
+/// migration: remove in v2.0.0, with `ColorGrading::legacy_luminance`.
+pub(super) const LEGACY_GRADING_LUMINANCE: u32 = 1 << 9;
+/// Negative Dehaze saved through schema 6, in the same places
+/// (`LEGACY_DEHAZE` in common.wgsl).
+///
+/// migration: remove in v2.0.0, with `AddedHazeResponse::Original`.
+pub(super) const LEGACY_DEHAZE: u32 = 1 << 10;
+/// Ordered mixer Hue saved in schemas 6 and 7, in the same places.
+///
+/// migration: remove in v2.0.0, with `MixerHueResponse::Limited`.
+pub(super) const LIMITED_MIXER_HUE: u32 = 1 << 11;
+/// Negative Highlights saved through schema 8, in the same places.
+///
+/// migration: remove in v2.0.0, with `HighlightsResponse::Original`.
+pub(super) const LEGACY_HIGHLIGHTS: u32 = 1 << 12;
+/// Added haze saved in schemas 7 and 8, in the same places.
+/// migration: remove in v2.0.0, with `AddedHazeResponse::Ordered`.
+pub(super) const ORDERED_DEHAZE: u32 = 1 << 13;
+/// Broad Whites saved through schema 9, in the same places.
+/// migration: remove in v2.0.0, with `legacy_whites`.
+pub(super) const LEGACY_WHITES: u32 = 1 << 14;
+
+/// migration: remove in v2.0.0, with `HighlightsResponse::Broad`.
+pub(super) const BROAD_HIGHLIGHTS: u32 = 1 << 15;
+
+pub(super) fn highlights_flags(response: crate::pipeline::HighlightsResponse) -> u32 {
+    use crate::pipeline::HighlightsResponse;
+    match response {
+        HighlightsResponse::Original => LEGACY_HIGHLIGHTS,
+        HighlightsResponse::Broad => BROAD_HIGHLIGHTS,
+        HighlightsResponse::Protected => 0,
+    }
+}
+
+pub(super) fn added_haze_flags(response: crate::pipeline::AddedHazeResponse) -> u32 {
+    use crate::pipeline::AddedHazeResponse;
+    match response {
+        AddedHazeResponse::Original => LEGACY_DEHAZE,
+        AddedHazeResponse::Ordered => ORDERED_DEHAZE,
+        AddedHazeResponse::Protected => 0,
+    }
+}
 
 /// The `LEGACY_LUMINANCE_*` bits of the controls set to
 /// [`ToneResponse::Luminance`](crate::pipeline::ToneResponse::Luminance).
@@ -194,18 +245,12 @@ impl ViewTransformMode {
         raw: &LoadedRaw,
         profile: &CameraProfile,
         exposure: &ExposureParams,
-        camera_linear_raster: bool,
     ) -> Self {
         let at_reference_curve = same_tone_curve(
             tone_sigmoid_coefficients(exposure),
             reference_sigmoid_coefficients(),
         );
-        // The positive of a negative scan is scene radiance, whatever the
-        // scan's own encoding.
-        let scene_radiance = camera_linear_raster
-            || !raw.is_pre_demosaiced_raster()
-            || raw.scene_referred_raster
-            || !exposure.film.is_positive();
+        let scene_radiance = !raw.uses_display_tones(exposure);
         let profile_tone = profile.tone_curve.is_some()
             && exposure.profile_tone_curve == ProfileToneCurve::Applied;
         match (scene_radiance, profile_tone, at_reference_curve) {
@@ -445,6 +490,18 @@ impl MaskData {
         row[lane.index() % 4]
     }
 
+    /// Sets an effect slot's lane, for values the GPU pipeline adds as it
+    /// uploads the slot (the graphics atlas's `ATLAS_*`).
+    pub(super) fn set_lane(&mut self, lane: Lane, value: f32) {
+        let row = match lane.index() / 4 {
+            0 => &mut self.adjust_0,
+            1 => &mut self.adjust_1,
+            2 => &mut self.adjust_2,
+            _ => &mut self.adjust_3,
+        };
+        row[lane.index() % 4] = value;
+    }
+
     /// A percentage lane as a fraction in [0, 1] (`mask_effect_percent`).
     pub(super) fn percent(&self, lane: Lane) -> f32 {
         (self.lane(lane) / 100.0).clamp(0.0, 1.0)
@@ -473,6 +530,9 @@ pub struct GpuParams {
     pub(super) scene_tone: SceneToneUniforms,
     pub(super) effects: EffectsUniforms,
     mask_data: Box<[MaskData]>,
+    /// What the Text and Image slots of `mask_data` draw, which the pipeline
+    /// uploads to its graphics atlas with the parameters.
+    graphics: Vec<SlotGraphic>,
     /// The depth result the scene bake is made from (`scene`).
     pub(super) depth_result: Option<SceneDepth>,
     /// How carefully the costly effects render.
@@ -528,6 +588,18 @@ impl GpuParams {
     pub(super) fn mask_slots(&self) -> &[MaskData] {
         let count = (self.scene_tone.mask_counts[0] as usize).min(MAX_RENDER_MASK_SLOTS);
         &self.mask_data[..count]
+    }
+
+    /// What the Text and Image slots draw.
+    pub(super) fn graphics(&self) -> &[SlotGraphic] {
+        &self.graphics
+    }
+
+    /// The output frame in pixels (`effect_output_size`), which the graphics
+    /// atlas draws its blocks for.
+    pub(super) fn output_frame(&self) -> [f32; 2] {
+        let [width, height, ..] = self.effects.vignette_frame;
+        [width.max(1.0), height.max(1.0)]
     }
 }
 
@@ -770,7 +842,7 @@ impl GpuParams {
                 full_height,
             },
         };
-        let mask_data = pack_mask_params(masks, exposure.renders_monochrome());
+        let (mask_data, graphics) = pack_mask_params(masks, exposure.renders_monochrome());
         let capture = processing_capture_deconvolution(&context);
         let (camera, highlight_model) = pack_camera_params(&context, capture);
         Self {
@@ -780,6 +852,7 @@ impl GpuParams {
             scene_tone: pack_scene_tone_params(&context),
             effects: pack_effect_params(&context, &mask_data),
             mask_data,
+            graphics,
             depth_result: masks.scene_depth.clone(),
             render_tier: RenderTier::default(),
             look_lut: None,
@@ -798,6 +871,28 @@ impl GpuParams {
         self
     }
 
+    /// Apply relative gains to demosaiced linear camera RGB, just before
+    /// conversion to working RGB. The same columns also carry the user's
+    /// sensor gains on LinearRaw rasters. Sensor clipping and noise statistics
+    /// continue to use their original white balance.
+    pub fn with_camera_balance(
+        mut self,
+        balance: crate::pipeline::camera_look::CameraBalance,
+    ) -> Self {
+        if !balance.is_neutral() {
+            let [red, blue] = balance.red_blue_ev().map(f32::exp2);
+            for row in [
+                &mut self.camera.cam_to_srgb_0,
+                &mut self.camera.cam_to_srgb_1,
+                &mut self.camera.cam_to_srgb_2,
+            ] {
+                row[0] *= red;
+                row[2] *= blue;
+            }
+        }
+        self
+    }
+
     /// Applies `look`'s LUT at its amount after tone mapping (look_lut.wgsl)
     /// and its scene exposure offset, a camera look's, where the profile's
     /// default exposure applies ([`Self::with_profile_exposure_offset`]).
@@ -805,7 +900,9 @@ impl GpuParams {
     /// without a LUT.
     pub fn with_look_lut(mut self, look: Option<&ResolvedLook>) -> Self {
         if let Some(look) = look {
-            self = self.with_profile_exposure_offset(look.exposure_ev);
+            self = self
+                .with_profile_exposure_offset(look.exposure_ev)
+                .with_camera_balance(look.balance);
         }
         let look = look.filter(|look| look.amount > 0.0);
         self.look_lut = look.map(|look| Arc::clone(&look.lut));

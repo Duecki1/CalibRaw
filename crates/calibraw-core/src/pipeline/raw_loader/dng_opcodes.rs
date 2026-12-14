@@ -1,5 +1,5 @@
 //! DNG opcode lists (DNG specification 1.4, chapter 6), read for the GainMaps
-//! of OpcodeList2 (`rawler_loader::gain_map`) and the bad pixel opcodes of
+//! of OpcodeList2 (`dng_gain_map`) and the bad pixel opcodes of
 //! OpcodeList1 (`libraw_loader::declared_defects`). A list is a count, then
 //! each opcode's ID, DNG version, flags, parameter size and parameters; the
 //! specification stores opcode lists big-endian whatever the file's byte
@@ -10,23 +10,49 @@ use anyhow::{ensure, Result};
 /// One opcode of a list, with its parameters still unread.
 pub(super) struct Opcode<'a> {
     pub(super) id: u32,
+    pub(super) version: u32,
+    pub(super) optional: bool,
     pub(super) params: &'a [u8],
 }
 
 /// The opcodes of the list `bytes`, in order.
 pub(super) fn opcodes(bytes: &[u8]) -> Result<Vec<Opcode<'_>>> {
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut reader = Reader::new(bytes);
     let count = reader.u32()?;
     let mut opcodes = Vec::new();
     for _ in 0..count {
         let id = reader.u32()?;
-        let _version = reader.u32()?;
-        let _flags = reader.u32()?;
+        let version = reader.u32()?;
+        let flags = reader.u32()?;
         let size = reader.u32()? as usize;
         let params = reader.take(size)?;
-        opcodes.push(Opcode { id, params });
+        opcodes.push(Opcode {
+            id,
+            version,
+            optional: flags & 1 != 0,
+            params,
+        });
     }
     Ok(opcodes)
+}
+
+/// A decoder that cannot run this stage may only skip optional opcodes.
+pub(super) fn require_optional(bytes: &[u8], list: u8) -> Result<()> {
+    for opcode in opcodes(bytes)? {
+        ensure!(
+            opcode.optional,
+            "cannot apply required DNG OpcodeList{list} opcode {}",
+            opcode.id
+        );
+        crate::diagnostics::record(format!(
+            "Skipped optional DNG OpcodeList{list} opcode {}",
+            opcode.id
+        ));
+    }
+    Ok(())
 }
 
 /// Big-endian reader over an opcode list or an opcode's parameters.

@@ -240,15 +240,17 @@ jobs:
           CALIBRAW_ALLOW_NO_LIBRAW=1 cargo check --locked --workspace
           ./gradlew --version
 
-          feature_args=()
+          # GitHub APKs keep LibRaw's Nikon HE/HE* decoder.
+          feature_args=(-PcalibrawLibrawNikonHe=on)
           if [ "$CALIBRAW_DISTRIBUTION" = "googleplay" ]; then
             gradle_task=bundleRelease
             apk_path="android/app/build/outputs/bundle/release/app-release.aab"
             output_name="CalibRaw-googleplay-arm64-v8a.aab"
             artifact_name="calibraw-android-googleplay-arm64-v8a"
             signing_args=(-PcalibrawRequireReleaseSigning=true)
-            # Google Play delivers updates, so the GitHub update check is compiled out.
-            feature_args=(-PcalibrawRustFeatures=googleplay)
+            # Google Play delivers updates, so the GitHub update check is compiled
+            # out. Store builds also leave out LibRaw's Nikon HE/HE* decoder.
+            feature_args=(-PcalibrawRustFeatures=googleplay -PcalibrawLibrawNikonHe=off)
             # Same sequence as release APKs below. Play rejects a reused
             # versionCode, so upload only one bundle per commit.
             version_code=$((1000000 + $(git rev-list --count HEAD)))

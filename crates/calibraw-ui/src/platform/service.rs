@@ -383,6 +383,11 @@ pub(crate) trait Platform: Send + Sync {
     fn take_watermark_image_result(&self) -> Option<StagedFilesResult> {
         None
     }
+    /// The picture or font [`Self::open_effect_image`] or
+    /// [`Self::open_font_file`] asked for.
+    fn take_effect_graphic_result(&self) -> Option<StagedFilesResult> {
+        None
+    }
 
     // --- Files copied into app storage ---
 
@@ -396,6 +401,18 @@ pub(crate) trait Platform: Send + Sync {
     /// [`Self::take_watermark_image_result`]. Folder storage uses `FileDialog`.
     fn open_watermark_image(&self) -> Result<(), String> {
         Err(unavailable("the watermark image picker"))
+    }
+
+    /// Asks for an Image effect's picture; the result arrives through
+    /// [`Self::take_effect_graphic_result`]. Folder storage uses `FileDialog`.
+    fn open_effect_image(&self) -> Result<(), String> {
+        Err(unavailable("the image picker"))
+    }
+
+    /// Asks for a font file to import; the result arrives through
+    /// [`Self::take_effect_graphic_result`]. Folder storage uses `FileDialog`.
+    fn open_font_file(&self) -> Result<(), String> {
+        Err(unavailable("the font picker"))
     }
 
     fn open_camera_profile_folder(&self) -> Result<(), String> {
@@ -700,6 +717,7 @@ pub(crate) trait Platform: Send + Sync {
     fn load_cached_library_preview(
         &self,
         _uri: &str,
+        _display_name: &str,
         _bytes: u64,
         _modified_seconds: u64,
         _maximum_edge: u32,
@@ -817,6 +835,7 @@ pub(crate) trait Platform: Send + Sync {
     fn load_current_developed_thumbnail(
         &self,
         _raw_uri: &str,
+        _display_name: &str,
         _render_fingerprint: u64,
         _maximum_edge: u32,
     ) -> Result<Option<RawThumbnail>, String> {

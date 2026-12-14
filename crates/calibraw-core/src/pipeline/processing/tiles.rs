@@ -133,7 +133,7 @@ pub fn required_export_tile_halo(
                         || active(&crate::pipeline::EffectComponent {
                             effect: mask.effect,
                             enabled: true,
-                            settings: mask.effect_settings,
+                            settings: mask.effect_settings.clone(),
                         }))
             })
     };

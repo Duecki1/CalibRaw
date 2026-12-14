@@ -68,7 +68,7 @@ impl CalibRawApp {
     pub(crate) fn preview_is_preparing(&self) -> bool {
         self.develop.load_receiver.is_some()
             || self.ai_denoise_running()
-            || self.preview.rebuild_receiver.is_some()
+            || self.preview.fitted_rebuild.is_some()
             || self.preview.quality_dirty
     }
 
@@ -325,28 +325,25 @@ impl CalibRawApp {
         }
         let preview_masks = self.preview_mask_stack();
         let preview_source = self.develop.loaded_raw.clone();
-        let received = self
-            .preview
-            .rebuild_receiver
-            .as_ref()
-            .map(std::sync::mpsc::Receiver::try_recv);
-        let event = match received {
-            Some(Ok(event)) => Some(event),
-            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
-                self.preview.rebuild_receiver = None;
-                self.preview.quality_dirty = false;
-                self.report_error(
-                    ErrorKind::Preview,
-                    tr("Preview rebuild worker stopped unexpectedly.").to_owned(),
-                );
-                None
-            }
-            Some(Err(std::sync::mpsc::TryRecvError::Empty)) | None => None,
+        let result = match self.preview.fitted_rebuild.take() {
+            None => return,
+            Some(PreviewRebuild::WaitingForPrograms(prepared)) => Ok(prepared),
+            Some(PreviewRebuild::Preparing(receiver)) => match receiver.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.preview.fitted_rebuild = Some(PreviewRebuild::Preparing(receiver));
+                    return;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.preview.quality_dirty = false;
+                    self.report_error(
+                        ErrorKind::Preview,
+                        tr("Preview rebuild worker stopped unexpectedly.").to_owned(),
+                    );
+                    return;
+                }
+            },
         };
-        let Some(PreviewRebuildEvent::Finished(result)) = event else {
-            return;
-        };
-        self.preview.rebuild_receiver = None;
         let prepared = match result {
             Ok(prepared) => prepared,
             Err(error) => {
@@ -380,6 +377,10 @@ impl CalibRawApp {
         )
         .with_vignette_geometry(self.develop.geometry)
         .with_look_lut(self.preview_look().as_ref());
+        if !self.scene_programs_ready(&params) {
+            self.preview.fitted_rebuild = Some(PreviewRebuild::WaitingForPrograms(prepared));
+            return;
+        }
         let program_template = self
             .preview
             .pipeline()
@@ -563,7 +564,7 @@ impl CalibRawApp {
             return;
         }
         let preview_source = self.develop.loaded_raw.clone();
-        if self.preview.rebuild_receiver.is_some() {
+        if self.preview.fitted_rebuild.is_some() {
             return;
         }
         if !self.preview.quality_dirty
@@ -658,13 +659,13 @@ impl CalibRawApp {
                     )))
                 })
                 .map_err(|error| format!("{error:#}"));
-                let _ = sender.send(PreviewRebuildEvent::Finished(result));
+                let _ = sender.send(result);
                 context.request_repaint();
             });
         match spawn {
             Ok(_) => {
                 self.preview.quality_dirty = false;
-                self.preview.rebuild_receiver = Some(receiver);
+                self.preview.fitted_rebuild = Some(PreviewRebuild::Preparing(receiver));
                 self.egui_ctx
                     .request_repaint_after(Duration::from_millis(50));
             }

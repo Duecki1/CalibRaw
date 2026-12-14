@@ -167,7 +167,10 @@ impl OutputColorSpace {
     /// PCS white, neutral to every reader.
     pub fn pcs_colorants(self) -> Matrix3 {
         let space = self.chromaticities();
-        let adapted = multiply64(self.adaptation64(), native_rgb_to_xyz(&space));
+        let adapted = multiply64(
+            self.adaptation64(),
+            native_rgb_to_xyz(&space).unwrap_or(IDENTITY64),
+        );
         let mut colorants = adapted.map(|row| row.map(|value| (value * 65_536.0).round() as i64));
         for (row, white) in colorants.iter_mut().zip(ICC_PCS_D50_XYZ) {
             let target = (f64::from(white) * 65_536.0).round() as i64;
@@ -209,6 +212,7 @@ pub struct OutputTransform {
     /// ([`gamut_reach`]).
     reach: [f32; 3],
     transfer: OutputTransfer,
+    developed: bool,
 }
 
 impl OutputTransform {
@@ -227,7 +231,14 @@ impl OutputTransform {
             linear_srgb_to_output,
             reach: gamut_reach(|rgb| transform(linear_srgb_to_output, rec2020_to_linear_srgb(rgb))),
             transfer: space.transfer(),
+            developed: false,
         }
+    }
+
+    /// Preserve the entire target cube when re-encoding a developed photo.
+    pub fn with_display_tones(mut self, developed: bool) -> Self {
+        self.developed = developed;
+        self
     }
 
     pub fn color_space(&self) -> OutputColorSpace {
@@ -236,16 +247,28 @@ impl OutputTransform {
 
     /// Encoded output RGB in `[0, 1]` for display-linear Rec.2020 `rgb`.
     pub fn transform_rgb(&self, rgb: [f32; 3]) -> [f32; 3] {
-        if self.space == OutputColorSpace::Srgb {
+        if self.space == OutputColorSpace::Srgb && !self.developed {
             return display_linear_rec2020_to_srgb(rgb);
         }
-        // In the order and for the reason of `display_linear_rec2020_to_srgb`.
-        let to_output = self.linear_srgb_to_output;
-        let within_white = compress_display_brightness(rec2020_to_linear_srgb(rgb), |srgb| {
-            rgb_fits_display(transform(to_output, srgb))
-        });
-        compress_gamut_distances(transform(to_output, within_white), self.reach)
-            .map(|value| self.transfer.encode(value))
+        let srgb = rec2020_to_linear_srgb(rgb);
+        let to_output = |value| {
+            if self.space == OutputColorSpace::Srgb {
+                value
+            } else {
+                transform(self.linear_srgb_to_output, value)
+            }
+        };
+        let compress = || {
+            let within_white =
+                compress_display_brightness(srgb, |color| rgb_fits_display(to_output(color)));
+            compress_gamut_distances(to_output(within_white), self.reach)
+        };
+        let mapped = if self.developed {
+            map_developed_rgb(to_output(srgb), compress)
+        } else {
+            compress()
+        };
+        mapped.map(|value| self.transfer.encode(value))
     }
 
     /// Encoded output RGB in `[0, 1]` for `srgb`, an sRGB-encoded colour in
@@ -263,6 +286,30 @@ impl OutputTransform {
     }
 }
 
+/// A developed pixel must not move each time it is opened and saved.
+/// Fade in the existing mapping only *outside* the target cube, over the
+/// same 10% span as the scene knees. Measure negative excursions relative
+/// to the strongest channel so exposure alone does not change saturation.
+/// Mirrors `compress_developed_srgb` in color.wgsl.
+fn map_developed_rgb(rgb: [f32; 3], compress: impl FnOnce() -> [f32; 3]) -> [f32; 3] {
+    let peak = rgb[0].max(rgb[1]).max(rgb[2]);
+    let low = rgb[0].min(rgb[1]).min(rgb[2]);
+    if peak <= 0.0 || (low >= 0.0 && peak <= 1.0) {
+        return rgb;
+    }
+    let excess = (peak - 1.0).max(-low / peak);
+    let mapped = compress();
+    if excess >= 0.1 {
+        return mapped;
+    }
+    let t = excess * 10.0;
+    let weight = t * t * (3.0 - 2.0 * t);
+    std::array::from_fn(|i| {
+        let clipped = rgb[i].clamp(0.0, 1.0);
+        clipped + weight * (mapped[i] - clipped)
+    })
+}
+
 const IDENTITY64: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 fn s15_fixed16(value: f64) -> f32 {
@@ -273,8 +320,32 @@ fn xy_to_xyz([x, y]: [f64; 2]) -> [f64; 3] {
     [x / y, 1.0, (1.0 - x - y) / y]
 }
 
-/// RGB to XYZ relative to the space's own white (Y of white = 1).
-fn native_rgb_to_xyz(space: &Chromaticities) -> [[f64; 3]; 3] {
+/// Linear RGB with the supplied CIE xy chromaticities to the D65 working
+/// space. Reject degenerate input instead of treating it as a valid gamut.
+pub(super) fn rgb_to_rec2020([white, red, green, blue]: [[f64; 2]; 4]) -> Option<Matrix3> {
+    let source = Chromaticities {
+        white,
+        red,
+        green,
+        blue,
+    };
+    let to_xyz = native_rgb_to_xyz(&source)?;
+    let adaptation = bradford64(xy_to_xyz(white), xy_to_xyz(D65_XY));
+    let from_xyz = invert64(native_rgb_to_xyz(
+        &OutputColorSpace::Rec2020.chromaticities(),
+    )?)?;
+    let matrix = multiply64(from_xyz, multiply64(adaptation, to_xyz));
+    invert64(matrix)?;
+    let matrix = matrix.map(|row| row.map(|v| v as f32));
+    matrix
+        .iter()
+        .flatten()
+        .all(|v| v.is_finite())
+        .then_some(matrix)
+}
+
+/// RGB to XYZ relative to the space's white (Y of white = 1).
+fn native_rgb_to_xyz(space: &Chromaticities) -> Option<[[f64; 3]; 3]> {
     let [red, green, blue] = [space.red, space.green, space.blue].map(xy_to_xyz);
     let primaries = [
         [red[0], green[0], blue[0]],
@@ -282,8 +353,8 @@ fn native_rgb_to_xyz(space: &Chromaticities) -> [[f64; 3]; 3] {
         [red[2], green[2], blue[2]],
     ];
     let white = xy_to_xyz(space.white);
-    let scale = transform64(invert64(primaries).unwrap_or(IDENTITY64), white);
-    primaries.map(|row| std::array::from_fn(|column| row[column] * scale[column]))
+    let scale = transform64(invert64(primaries)?, white);
+    Some(primaries.map(|row| std::array::from_fn(|column| row[column] * scale[column])))
 }
 
 /// Linear Bradford adaptation from `source` to `target` white, in `f64`.

@@ -1,14 +1,16 @@
 use super::exif_metadata::ExifSummary;
 use super::raw_loader::{validate_raw_dimensions, LoadedRaw, RawThumbnail};
 use anyhow::{anyhow, Context, Result};
-use image::{ColorType, ImageFormat};
+use image::codecs::tiff::TiffDecoder;
+use image::{ColorType, ImageDecoder};
 use rayon::prelude::*;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use super::display_raster::{
-    encoded_rgb_to_scene_linear_rec2020, ensure_finite, scene_linear_thumbnail, EncodedColorSpace,
+    encoded_rgb_to_scene_linear_rec2020, ensure_finite, oriented_dimensions,
+    scene_linear_thumbnail, EncodedColorSpace,
 };
 
 #[cfg(target_os = "android")]
@@ -36,6 +38,14 @@ const TAG_CFA_PATTERN: u16 = 33422;
 const TAG_ICC_PROFILE: u16 = 34675;
 /// Four-byte DNG version tuple; present in every DNG.
 const TAG_DNG_VERSION: u16 = 50706;
+const TAG_ORIENTATION: u16 = 274;
+const TAG_BASELINE_EXPOSURE: u16 = 50730;
+const TAG_OPCODE_LIST_1: u16 = 51008;
+const TAG_OPCODE_LIST_2: u16 = 51009;
+const TAG_OPCODE_LIST_3: u16 = 51022;
+/// DNG 1.4's lossy JPEG compression of sensor data.
+const COMPRESSION_LOSSY_JPEG: u64 = 34892;
+const MAX_TIFF_OPCODE_LIST_BYTES: u64 = 64 * 1024 * 1024;
 /// Photometric interpretations of sensor data: colour filter array and linear raw.
 pub(super) const PHOTOMETRIC_CFA: u64 = 32803;
 pub(super) const PHOTOMETRIC_LINEAR_RAW: u64 = 34892;
@@ -189,6 +199,117 @@ pub(super) fn has_dng_version(path: &Path) -> Result<bool> {
         Ok((tag == TAG_DNG_VERSION && field.field_type == 1 && field.count == 4).then_some(()))
     })?;
     Ok(version.is_some())
+}
+
+/// Whether the primary image of the TIFF at `path` is stored upright, as 1.6
+/// rendered every raster TIFF: no Orientation tag, or orientation 1.
+///
+/// migration: remove in v1.9.0, with `thumbnail_cache::rendered_as_in_1_6`.
+pub(crate) fn tiff_stored_upright(path: &Path) -> Result<bool> {
+    let turned = walk_tiff_fields(path, Directories::Primary, |file, tag, field| {
+        Ok(
+            (tag == TAG_ORIENTATION && scalar_u64(file, field)?.is_some_and(|value| value != 1))
+                .then_some(()),
+        )
+    })?;
+    Ok(turned.is_none())
+}
+
+/// Whether 1.6 decoded the DNG at `path` to the same sensor values and lens
+/// shading as this version. False when the file has no BaselineExposure (1.6
+/// added 1.25 EV), lossy JPEG data (rawler's wrapped highlights), GainMaps
+/// that 1.6 skipped (anything but four pitch-two Bayer maps, or maps next to
+/// OpcodeList1 or 3, which decode through LibRaw) or a required OpcodeList2
+/// operation this version refuses. Every IFD counts, which can only report a
+/// change that did not happen.
+///
+/// migration: remove in v1.9.0, with `thumbnail_cache::rendered_as_in_1_6`.
+pub(crate) fn dng_decodes_as_in_1_6(path: &Path) -> Result<bool> {
+    let mut baseline_exposure = false;
+    let mut gain_maps = false;
+    let mut libraw_lists = false;
+    let changed = walk_tiff_fields(path, Directories::All, |file, tag, field| {
+        match tag {
+            TAG_COMPRESSION if scalar_u64(file, field)? == Some(COMPRESSION_LOSSY_JPEG) => {
+                return Ok(Some(()));
+            }
+            TAG_BASELINE_EXPOSURE => baseline_exposure = true,
+            TAG_OPCODE_LIST_1 | TAG_OPCODE_LIST_3 => libraw_lists = true,
+            TAG_OPCODE_LIST_2 => match bayer_gain_maps_as_in_1_6(&byte_values(file, field)?) {
+                Some(maps) => gain_maps |= maps,
+                None => return Ok(Some(())),
+            },
+            _ => {}
+        }
+        Ok(None)
+    })?;
+    Ok(changed.is_none() && baseline_exposure && !(gain_maps && libraw_lists))
+}
+
+/// Whether an OpcodeList2 holds four pitch-two GainMaps, applied by 1.6 and
+/// now alike, or none. `None` when its GainMaps, or a required operation,
+/// decode differently now (`raw_loader::dng_gain_map`). Opcode lists are
+/// big-endian in every file (DNG 1.4, chapter 6).
+fn bayer_gain_maps_as_in_1_6(list: &[u8]) -> Option<bool> {
+    const GAIN_MAP: u32 = 9;
+    const GAIN_MAP_VERSION: u32 = 0x0103_0000;
+    let word = |bytes: &[u8], at: usize| -> Option<u32> {
+        Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+    };
+    if list.is_empty() {
+        return Some(false);
+    }
+    let count = word(list, 0)?;
+    let mut at = 4usize;
+    let mut maps = 0u32;
+    for _ in 0..count {
+        let [id, version, flags, size] = [0, 4, 8, 12].map(|offset| word(list, at + offset));
+        let (id, version, flags, size) = (id?, version?, flags?, size? as usize);
+        let params = list.get(at + 16..(at + 16).checked_add(size)?)?;
+        at += 16 + size;
+        if id != GAIN_MAP {
+            // 1.6 skipped every other operation; now only optional ones are.
+            if flags & 1 == 0 {
+                return None;
+            }
+            continue;
+        }
+        // plane, planes, row and column pitch, then map planes at byte 72.
+        let layout = [16, 20, 24, 28, 72].map(|offset| word(params, offset));
+        if version > GAIN_MAP_VERSION || layout != [Some(0), Some(1), Some(2), Some(2), Some(1)] {
+            return None;
+        }
+        maps += 1;
+    }
+    match maps {
+        0 => Some(false),
+        4 => Some(true),
+        _ => None,
+    }
+}
+
+/// The bytes of a BYTE or UNDEFINED field.
+fn byte_values(file: &mut File, field: TiffFieldRef) -> Result<Vec<u8>> {
+    if !matches!(field.field_type, 1 | 7) {
+        return Ok(Vec::new());
+    }
+    anyhow::ensure!(
+        field.count <= MAX_TIFF_OPCODE_LIST_BYTES,
+        "TIFF opcode list is too large"
+    );
+    let data_offset = field.data_offset(field.count);
+    anyhow::ensure!(
+        data_offset
+            .checked_add(field.count)
+            .is_some_and(|end| end <= field.file_len),
+        "TIFF tag data extends outside the file"
+    );
+    let current = file.stream_position()?;
+    file.seek(SeekFrom::Start(data_offset))?;
+    let mut bytes = vec![0u8; field.count as usize];
+    file.read_exact(&mut bytes)?;
+    file.seek(SeekFrom::Start(current))?;
+    Ok(bytes)
 }
 
 fn inspect_tiff_container(path: &Path) -> Result<TiffContainerKind> {
@@ -447,19 +568,16 @@ fn decode_scene_linear_rec2020(path: &Path) -> Result<(u32, u32, Vec<f32>, bool)
 }
 
 pub(super) fn load_raster_tiff_dimensions(path: &Path) -> Result<[u32; 2]> {
-    let file = File::open(path).with_context(|| format!("open TIFF {}", path.display()))?;
-    let mut reader = image::ImageReader::with_format(BufReader::new(file), ImageFormat::Tiff);
-    configure_limits(&mut reader);
-    let (width, height) = reader
-        .into_dimensions()
-        .with_context(|| format!("inspect TIFF dimensions {}", path.display()))?;
-    validate_raw_dimensions(width, height)?;
-    Ok([width, height])
+    let mut decoder = open_raster_decoder(path)?;
+    Ok(oriented_dimensions(
+        decoder.dimensions(),
+        decoder.orientation()?,
+    ))
 }
 
 pub(super) fn load_raster_tiff_thumbnail(path: &Path, maximum_edge: u32) -> Result<RawThumbnail> {
     anyhow::ensure!(maximum_edge > 0, "thumbnail edge must be non-zero");
-    let (width, height, rgb, _) = decode_scene_linear_rec2020(path)?;
+    let (width, height, rgb, scene_referred) = decode_scene_linear_rec2020(path)?;
     let image = image::DynamicImage::ImageRgb32F(
         image::Rgb32FImage::from_raw(width, height, rgb)
             .ok_or_else(|| anyhow!("TIFF RGB buffer size does not match its dimensions"))?,
@@ -470,6 +588,7 @@ pub(super) fn load_raster_tiff_thumbnail(path: &Path, maximum_edge: u32) -> Resu
         width,
         height,
         &image.into_rgb32f().into_raw(),
+        !scene_referred,
     ))
 }
 
@@ -547,26 +666,34 @@ fn normalize_icc_profile(mut bytes: Vec<u8>) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn decode_tiff(path: &Path) -> Result<image::DynamicImage> {
+fn open_raster_decoder(path: &Path) -> Result<impl ImageDecoder> {
     let file = File::open(path).with_context(|| format!("open TIFF {}", path.display()))?;
-    let mut reader = image::ImageReader::with_format(BufReader::new(file), ImageFormat::Tiff);
-    configure_limits(&mut reader);
-    let image = reader
-        .decode()
-        .with_context(|| format!("decode TIFF {} in process", path.display()))?;
-    let pixels = validate_raw_dimensions(image.width(), image.height())? as u64;
+    let decoder = TiffDecoder::new(BufReader::new(file))
+        .with_context(|| format!("inspect TIFF {}", path.display()))?;
+    let (width, height) = decoder.dimensions();
+    validate_raw_dimensions(width, height)?;
+    Ok(decoder)
+}
+
+fn decode_tiff(path: &Path) -> Result<image::DynamicImage> {
+    let mut decoder = open_raster_decoder(path)?;
+    let (width, height) = decoder.dimensions();
     anyhow::ensure!(
-        pixels.saturating_mul(16) <= MAX_TIFF_DECODE_BYTES,
+        u64::from(width) * u64::from(height) * 16 <= MAX_TIFF_DECODE_BYTES,
         "TIFF {} requires too much decoded memory for this platform",
         path.display()
     );
-    Ok(image)
-}
-
-fn configure_limits<R: std::io::BufRead + Seek>(reader: &mut image::ImageReader<R>) {
+    // As in ImageReader::decode, reserve the output before handing the
+    // remaining budget to the strip/tile decoder.
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(super::raw_loader::MAX_RAW_EDGE);
-    limits.max_image_height = Some(super::raw_loader::MAX_RAW_EDGE);
     limits.max_alloc = Some(MAX_TIFF_DECODE_BYTES);
-    reader.limits(limits);
+    limits.reserve(decoder.total_bytes())?;
+    decoder.set_limits(limits)?;
+    let orientation = decoder.orientation()?;
+    let mut image = image::DynamicImage::from_decoder(decoder)
+        .with_context(|| format!("decode TIFF {} in process", path.display()))?;
+    // Only the stored raster is transformed here. User geometry is applied
+    // later in the same upright coordinates as masks and thumbnails.
+    image.apply_orientation(orientation);
+    Ok(image)
 }

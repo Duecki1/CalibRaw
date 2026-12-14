@@ -1,7 +1,9 @@
+use crate::color_math::{srgb_decode, srgb_encode};
 use crate::file_ops::write_bytes_atomically;
+use crate::pipeline::processing::AreaFilter;
 use crate::pipeline::RawThumbnail;
 use image::codecs::jpeg::JpegEncoder;
-use image::ImageFormat;
+use image::{DynamicImage, ImageBuffer, ImageFormat};
 use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use rayon::slice::ParallelSliceMut;
 use std::fs;
@@ -14,10 +16,19 @@ use std::time::UNIX_EPOCH;
 /// RAW thumbnail. Generation 2 drops thumbnails left unrotated because their embedded preview
 /// stated no orientation of its own; generation 3 those a DNG's first, often 160-pixel,
 /// thumbnail or preview made in place of a preview covering the thumbnail edge.
-const RAW_STAMP_GENERATION: u32 = 3;
+/// Generation 4 refreshes rendered colour and lossy DNG samples.
+/// Generation 5 averages encoded previews in linear light.
+const RAW_STAMP_GENERATION: u32 = 5;
 /// Generation for TIFFs, which render through the float raster path. Generation 3 drops
 /// thumbnails whose float downscale lifted black.
-const TIFF_STAMP_GENERATION: u32 = 3;
+/// Generation 4 preserves saturated colours in developed TIFFs.
+/// Generation 5 applies TIFF orientation before resizing.
+const TIFF_STAMP_GENERATION: u32 = 5;
+/// The generation 1.6 stamped RAW and TIFF thumbnails with. Such a thumbnail
+/// is kept, and stamped again, while [`rendered_as_in_1_6`] holds.
+///
+/// migration: remove in v1.9.0, with `rendered_as_in_1_6`.
+const STAMP_GENERATION_1_6: u32 = 3;
 const RAW_THUMBNAIL_SUFFIX: &str = ".calibraw-raw-thumb.jpg";
 const RAW_THUMBNAIL_FINGERPRINT_SUFFIX: &str = ".calibraw-raw-thumb.fingerprint";
 pub const DESKTOP_THUMBNAIL_CACHE_DIR: &str = "library-thumbnails";
@@ -91,83 +102,104 @@ impl Drop for RenderedThumbnailPermit {
     }
 }
 
-pub fn downscale_to_fit(image: image::DynamicImage, maximum_edge: u32) -> image::DynamicImage {
-    if image.width() <= maximum_edge && image.height() <= maximum_edge {
+/// Reduce an sRGB preview or a linear float raster, preserving its sample
+/// type. Tagged rendered images decode their own transfer in rendered_loader.
+pub fn downscale_to_fit(image: DynamicImage, maximum_edge: u32) -> DynamicImage {
+    let size = thumbnail_dimensions(image.width(), image.height(), maximum_edge);
+    if size == [image.width(), image.height()] {
         return image;
     }
-    // `imageops::thumbnail` rounds each block sum by adding half the block's
-    // pixel count, which lifts every float sample by 0.5, and `resize` clamps
-    // floats to [0, 1]. Float rasters are scene-linear and may exceed 1, so
-    // they take a plain area average instead.
+    use image::DynamicImage::{
+        ImageLuma16, ImageLuma8, ImageLumaA16, ImageLumaA8, ImageRgb16, ImageRgb32F, ImageRgb8,
+        ImageRgba16, ImageRgba32F, ImageRgba8,
+    };
     match image {
-        image::DynamicImage::ImageRgb32F(buffer) => {
-            image::DynamicImage::ImageRgb32F(area_average_f32(&buffer, maximum_edge))
-        }
-        image::DynamicImage::ImageRgba32F(buffer) => {
-            image::DynamicImage::ImageRgba32F(area_average_f32(&buffer, maximum_edge))
-        }
-        image => image.thumbnail(maximum_edge, maximum_edge),
+        ImageLuma8(src) => ImageLuma8(average_srgb::<_, 1>(&src, size)),
+        ImageLumaA8(src) => ImageLumaA8(average_srgb::<_, 2>(&src, size)),
+        ImageRgb8(src) => ImageRgb8(average_srgb::<_, 3>(&src, size)),
+        ImageRgba8(src) => ImageRgba8(average_srgb::<_, 4>(&src, size)),
+        ImageLuma16(src) => ImageLuma16(average_srgb::<_, 1>(&src, size)),
+        ImageLumaA16(src) => ImageLumaA16(average_srgb::<_, 2>(&src, size)),
+        ImageRgb16(src) => ImageRgb16(average_srgb::<_, 3>(&src, size)),
+        ImageRgba16(src) => ImageRgba16(average_srgb::<_, 4>(&src, size)),
+        ImageRgb32F(src) => ImageRgb32F(average_channels::<_, 3>(&src, size, |_, v| v, |_, v| v)),
+        ImageRgba32F(src) => ImageRgba32F(average_channels::<_, 4>(&src, size, |_, v| v, |_, v| v)),
+        other => ImageRgba8(average_srgb::<_, 4>(&other.into_rgba8(), size)),
     }
 }
 
-/// Box-filters `source` down to the size `DynamicImage::thumbnail` picks for
-/// a `maximum_edge` square. Each output pixel averages the source pixels whose
-/// index range maps onto it, so every source pixel contributes exactly once.
-/// Callers only downscale, which keeps every span at least one pixel wide.
-fn area_average_f32<P>(
-    source: &image::ImageBuffer<P, Vec<f32>>,
-    maximum_edge: u32,
-) -> image::ImageBuffer<P, Vec<f32>>
+pub(crate) fn thumbnail_dimensions(width: u32, height: u32, maximum_edge: u32) -> [u32; 2] {
+    if width.max(height) <= maximum_edge || width.min(height) == 0 {
+        return [width, height];
+    }
+    let ratio = f64::from(maximum_edge) / f64::from(width.max(height));
+    [width, height].map(|n| ((f64::from(n) * ratio).round() as u32).clamp(1, n))
+}
+
+/// Decode once per possible code, never once per tap. Alpha is coverage,
+/// already linear. Keep it independent of the stored straight RGB.
+fn average_srgb<P, const N: usize>(
+    source: &ImageBuffer<P, Vec<P::Subpixel>>,
+    size: [u32; 2],
+) -> ImageBuffer<P, Vec<P::Subpixel>>
 where
-    P: image::Pixel<Subpixel = f32>,
+    P: image::Pixel,
+    P::Subpixel: Into<usize> + TryFrom<usize> + Send + Sync,
+{
+    let max: usize = <P::Subpixel as image::Primitive>::DEFAULT_MAX_VALUE.into();
+    let decode: Vec<_> = (0..=max)
+        .map(|i| srgb_decode(i as f32 / max as f32))
+        .collect();
+    let alpha = |i| N.is_multiple_of(2) && i == N - 1;
+    average_channels::<_, N>(
+        source,
+        size,
+        |i, v| {
+            if alpha(i) {
+                v.into() as f32 / max as f32
+            } else {
+                decode[v.into()]
+            }
+        },
+        |i, v| {
+            let code = if alpha(i) { v } else { srgb_encode(v) };
+            P::Subpixel::try_from((code * max as f32).round() as usize)
+                .unwrap_or(<P::Subpixel as image::Primitive>::DEFAULT_MAX_VALUE)
+        },
+    )
+}
+
+fn average_channels<P, const N: usize>(
+    source: &ImageBuffer<P, Vec<P::Subpixel>>,
+    [output_width, output_height]: [u32; 2],
+    decode: impl Fn(usize, P::Subpixel) -> f32 + Sync,
+    encode: impl Fn(usize, f32) -> P::Subpixel + Sync,
+) -> ImageBuffer<P, Vec<P::Subpixel>>
+where
+    P: image::Pixel,
+    P::Subpixel: Send + Sync,
 {
     let (width, height) = source.dimensions();
-    let ratio = (f64::from(maximum_edge) / f64::from(width))
-        .min(f64::from(maximum_edge) / f64::from(height));
-    let output_width = ((f64::from(width) * ratio).round() as u32).clamp(1, width);
-    let output_height = ((f64::from(height) * ratio).round() as u32).clamp(1, height);
-    let spans = |source_len: u32, output_len: u32| -> Vec<(usize, usize)> {
-        (0..u64::from(output_len))
-            .map(|index| {
-                let start = index * u64::from(source_len) / u64::from(output_len);
-                let end = (index + 1) * u64::from(source_len) / u64::from(output_len);
-                (start as usize, end as usize)
-            })
-            .collect()
-    };
-    let column_spans = spans(width, output_width);
-    let row_spans = spans(height, output_height);
-    let channels = usize::from(P::CHANNEL_COUNT);
-    let source_stride = width as usize * channels;
+    debug_assert_eq!(N, usize::from(P::CHANNEL_COUNT));
+    let filter = AreaFilter::new([width, height], [output_width, output_height]);
     let samples = source.as_raw();
-
-    let mut output = vec![0.0f32; output_width as usize * output_height as usize * channels];
+    let mut output = ImageBuffer::<P, _>::new(output_width, output_height);
     output
-        .par_chunks_exact_mut(output_width as usize * channels)
-        .zip(&row_spans)
-        .for_each(|(output_row, &(top, bottom))| {
-            let mut column_sums = vec![0.0f64; source_stride];
-            for row in
-                samples[top * source_stride..bottom * source_stride].chunks_exact(source_stride)
-            {
-                for (sum, &value) in column_sums.iter_mut().zip(row) {
-                    *sum += f64::from(value);
-                }
-            }
-            for (output_pixel, &(left, right)) in
-                output_row.chunks_exact_mut(channels).zip(&column_spans)
-            {
-                let count = ((bottom - top) * (right - left)) as f64;
-                for (channel, value) in output_pixel.iter_mut().enumerate() {
-                    let sum: f64 = (left..right)
-                        .map(|column| column_sums[column * channels + channel])
-                        .sum();
-                    *value = (sum / count) as f32;
+        .as_mut()
+        .par_chunks_exact_mut(output_width as usize * N)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for (x, pixel) in row.chunks_exact_mut(N).enumerate() {
+                let mean: [f32; N] = filter.average(x, y, |sx, sy| {
+                    let start = (sy * width as usize + sx) * N;
+                    std::array::from_fn(|i| decode(i, samples[start + i]))
+                });
+                for (i, v) in mean.into_iter().enumerate() {
+                    pixel[i] = encode(i, v);
                 }
             }
         });
-    image::ImageBuffer::from_raw(output_width, output_height, output)
-        .expect("area average output length matches its dimensions")
+    output
 }
 
 fn discard_invalid_cache_file(path: &Path) {
@@ -363,11 +395,63 @@ pub fn load_desktop_raw_thumbnail(
         )
     })?;
     if cached.trim() != expected {
-        let _ = fs::remove_file(&cache_path);
-        let _ = fs::remove_file(&fingerprint_path);
-        return Ok(None);
+        // migration: remove in v1.9.0, with STAMP_GENERATION_1_6.
+        let from_1_6 = cached.trim() == desktop_stamp(raw_path, STAMP_GENERATION_1_6)?
+            && rendered_as_in_1_6(raw_path, raw_path).unwrap_or(false);
+        if !from_1_6 {
+            let _ = fs::remove_file(&cache_path);
+            let _ = fs::remove_file(&fingerprint_path);
+            return Ok(None);
+        }
+        // Failing only repeats this check on the next read.
+        let _ = write_bytes_atomically(&fingerprint_path, format!("{expected}\n").as_bytes());
     }
     load_jpeg(&cache_path, maximum_edge)
+}
+
+/// Whether a thumbnail 1.6 saved for the photo named `name`, unedited or
+/// with the same saved edits, still shows it as this version renders it, so
+/// an update keeps the thumbnail instead of rendering it again.
+///
+/// Differences that are slight at thumbnail size do not count: averaging in
+/// linear light, saturated colours that developed JPEG, HEIF and TIFF photos
+/// now keep, and the gamut map's shared factor for very saturated colours.
+/// Edits saved before a response changed keep their old response anyway.
+/// What 1.6 decoded differently does count: a DNG's exposure, lens shading
+/// or lossy highlights (`dng_decodes_as_in_1_6`), a TIFF's orientation and a
+/// PNG's colour chunks. `file` is read only for a DNG or a TIFF
+/// ([`comparing_with_1_6_reads_file`]); it is the photo itself, or on Android
+/// its descriptor. A name of unknown kind counts as changed.
+///
+/// migration: remove in v1.9.0, with the 1.6 salt and stamps that call it.
+pub fn rendered_as_in_1_6(name: &Path, file: &Path) -> Result<bool, String> {
+    use crate::pipeline::RenderedImageFormat;
+    if is_dng_name(name) {
+        return crate::pipeline::dng_decodes_as_in_1_6(file)
+            .map_err(|error| format!("could not inspect DNG {}: {error:#}", file.display()));
+    }
+    if crate::pipeline::is_tiff_path(name) {
+        return crate::pipeline::tiff_stored_upright(file)
+            .map_err(|error| format!("could not inspect TIFF {}: {error:#}", file.display()));
+    }
+    Ok(match RenderedImageFormat::from_path(name) {
+        Some(RenderedImageFormat::Jpeg | RenderedImageFormat::Heif) => true,
+        Some(RenderedImageFormat::Png) => false,
+        None => crate::pipeline::is_supported_raw_path(name),
+    })
+}
+
+/// Whether [`rendered_as_in_1_6`] reads the photo named `name`.
+///
+/// migration: remove in v1.9.0, with `rendered_as_in_1_6`.
+pub fn comparing_with_1_6_reads_file(name: &Path) -> bool {
+    is_dng_name(name) || crate::pipeline::is_tiff_path(name)
+}
+
+fn is_dng_name(name: &Path) -> bool {
+    name.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("dng"))
 }
 
 pub fn save_desktop_raw_thumbnail(raw_path: &Path, thumbnail: &RawThumbnail) -> Result<(), String> {
@@ -541,6 +625,15 @@ fn desktop_path_fingerprint(path: &Path) -> u64 {
 }
 
 fn desktop_raw_stamp(raw_path: &Path) -> Result<String, String> {
+    let generation = if crate::pipeline::is_tiff_path(raw_path) {
+        TIFF_STAMP_GENERATION
+    } else {
+        RAW_STAMP_GENERATION
+    };
+    desktop_stamp(raw_path, generation)
+}
+
+fn desktop_stamp(raw_path: &Path, generation: u32) -> Result<String, String> {
     let metadata = fs::metadata(raw_path)
         .map_err(|error| format!("could not inspect RAW {}: {error}", raw_path.display()))?;
     if !metadata.is_file() {
@@ -552,10 +645,5 @@ fn desktop_raw_stamp(raw_path: &Path) -> Result<String, String> {
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map(|duration| duration.as_nanos())
         .unwrap_or_default();
-    let generation = if crate::pipeline::is_tiff_path(raw_path) {
-        TIFF_STAMP_GENERATION
-    } else {
-        RAW_STAMP_GENERATION
-    };
     Ok(format!("v{generation}:{}:{modified}", metadata.len()))
 }

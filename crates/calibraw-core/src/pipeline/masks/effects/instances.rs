@@ -1,5 +1,5 @@
-//! Effects with several instances in one card: Relight's lights and Light
-//! Rays' sources.
+//! Effects with several instances in one card: Relight's lights, Light Rays'
+//! sources, and the blocks of Text and Image.
 //!
 //! An effect with instances keeps the values every instance shares (Relight's
 //! Ambient and Relief, the look of Light Rays) beside an [`EffectInstances`]
@@ -36,9 +36,9 @@ pub struct EffectInstances<T> {
     count: usize,
 }
 
-impl<T: Copy + Default> EffectInstances<T> {
+impl<T: Clone + Default> EffectInstances<T> {
     pub fn new(first: T) -> Self {
-        let mut items = [T::default(); MAX_EFFECT_INSTANCES];
+        let mut items: [T; MAX_EFFECT_INSTANCES] = std::array::from_fn(|_| T::default());
         items[0] = first;
         Self { items, count: 1 }
     }
@@ -75,7 +75,8 @@ impl<T: Copy + Default> EffectInstances<T> {
         if self.is_full() || index > self.count {
             return false;
         }
-        self.items.copy_within(index..self.count, index + 1);
+        // The unused instance at `count` moves to `index` and is replaced.
+        self.items[index..=self.count].rotate_right(1);
         self.items[index] = item;
         self.count += 1;
         true
@@ -87,7 +88,7 @@ impl<T: Copy + Default> EffectInstances<T> {
         if self.count == 1 || index >= self.count {
             return false;
         }
-        self.items.copy_within(index + 1..self.count, index);
+        self.items[index..self.count].rotate_left(1);
         self.count -= 1;
         self.items[self.count] = T::default();
         true
@@ -113,7 +114,7 @@ pub(super) fn mirrored_position(position: [f32; 2], specs: [FloatParamSpec; 2]) 
     [specs[0].clamp(x), specs[1].clamp(y)]
 }
 
-impl<T: Copy + Default> Default for EffectInstances<T> {
+impl<T: Clone + Default> Default for EffectInstances<T> {
     fn default() -> Self {
         Self::new(T::default())
     }
@@ -137,7 +138,7 @@ struct Stored<T> {
     additional: Vec<T>,
 }
 
-impl<T: Copy + Default + Serialize> Serialize for EffectInstances<T> {
+impl<T: Clone + Default + Serialize> Serialize for EffectInstances<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         StoredRef {
             first: &self.items[0],
@@ -147,7 +148,7 @@ impl<T: Copy + Default + Serialize> Serialize for EffectInstances<T> {
     }
 }
 
-impl<'de, T: Copy + Default + Deserialize<'de>> Deserialize<'de> for EffectInstances<T> {
+impl<'de, T: Clone + Default + Deserialize<'de>> Deserialize<'de> for EffectInstances<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let stored = Stored::<T>::deserialize(deserializer)?;
         let mut instances = Self::new(stored.first);

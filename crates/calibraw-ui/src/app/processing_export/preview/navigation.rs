@@ -59,6 +59,9 @@ impl CalibRawApp {
             let Some(template) = self.preview.pipeline() else {
                 return;
             };
+            if !self.scene_programs_ready(&params) {
+                return;
+            }
             let pipeline = match RawGpuPipeline::new(
                 &render_state.device,
                 &render_state.queue,
@@ -121,9 +124,20 @@ impl CalibRawApp {
         let Some(stage) = self.preview.navigation_pending_stage else {
             return;
         };
-        let Some(preview) = self.preview.navigation.as_mut() else {
+        let Some(preview) = self.preview.navigation.as_ref() else {
             return;
         };
+        let params = GpuParams::new_with_profile_color(
+            &self.develop.target_exposure,
+            &preview_masks,
+            &preview.raw,
+            self.preview_profile_color(&preview.raw),
+        )
+        .with_vignette_geometry(self.develop.geometry)
+        .with_look_lut(self.develop.target_look.as_ref());
+        if !self.scene_programs_ready(&params) {
+            return;
+        }
         if self
             .masks
             .navigation_dirty_layers
@@ -143,18 +157,6 @@ impl CalibRawApp {
             }
         }
 
-        let params = GpuParams::new_with_profile_color(
-            &self.develop.target_exposure,
-            &preview_masks,
-            &preview.raw,
-            // Not `preview_profile_color`, which would borrow all of `self`.
-            self.develop
-                .target_profile_color
-                .as_ref()
-                .unwrap_or(&preview.raw.profile_color),
-        )
-        .with_vignette_geometry(self.develop.geometry)
-        .with_look_lut(self.develop.target_look.as_ref());
         let stages = match stage {
             ProcessingStage::Raw => &[
                 ProcessingStage::Raw,

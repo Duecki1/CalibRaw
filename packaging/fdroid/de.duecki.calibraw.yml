@@ -35,7 +35,8 @@ Builds:
       - cd ..
       - export PATH="$HOME/.cargo/bin:$$SDK$$/cmake/3.22.1/bin:$PATH"
       - export ANDROID_HOME=$$SDK$$ ANDROID_SDK_ROOT=$$SDK$$ ANDROID_NDK_HOME=$$NDK$$
-      - gradle :app:externalNativeBuildRelease -PcalibrawBuildRust=false -PcalibrawVersionCode=$$VERCODE$$
+      - gradle :app:externalNativeBuildRelease -PcalibrawBuildRust=false -PcalibrawLibrawNikonHe=off
+        -PcalibrawVersionCode=$$VERCODE$$
       - export ORT_LIB_LOCATION="$PWD/android/native/onnxruntime/arm64-v8a/lib" ORT_PREFER_DYNAMIC_LINK=1
       - export CALIBRAW_LIBRAW_ROOT="$PWD/android/native/libraw/arm64-v8a" CALIBRAW_LENSFUN_ROOT="$PWD/android/native/lensfun/arm64-v8a"
       - export BINDGEN_EXTRA_CLANG_ARGS="--target=aarch64-linux-android26 --sysroot=$$NDK$$/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
@@ -50,6 +51,7 @@ Builds:
     timeout: 14400
     gradleprops:
       - calibrawBuildRust=false
+      - calibrawLibrawNikonHe=off
 
 MaintainerNotes: |-
   Update checks read fdroid_version_code and the workspace version from
@@ -63,6 +65,9 @@ MaintainerNotes: |-
   Dawn's DEPS file; protoc is built from the pinned protobuf source instead of
   ONNX Runtime's prebuilt download, and telemetry is not built. It needs the
   SDK CMake 4.1.2 package and takes most of an hour, hence the timeout.
+  LibRaw is built without its Nikon HE/HE* decoder (intoPIX TicoRAW, a
+  patent-licensed codec): calibrawLibrawNikonHe=off compiles
+  packaging/libraw/nikonhe-disabled.cpp in its place.
   Reproducible builds against GitHub binaries are not enabled. F-Droid signs
   the resulting APK.
   Optional AI models are downloaded only after user consent; their license and

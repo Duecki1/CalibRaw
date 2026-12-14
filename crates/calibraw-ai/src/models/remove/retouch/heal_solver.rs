@@ -51,7 +51,7 @@ const MULTIGRID_MIN_EDGE: usize = 256;
 ///
 /// `pixels` holds `width × height` interleaved RGB values; `mask` holds one
 /// entry per pixel.
-pub(super) fn solve_heal_laplace(
+pub(in crate::models::remove) fn solve_heal_laplace(
     pixels: &mut [f32],
     width: usize,
     height: usize,

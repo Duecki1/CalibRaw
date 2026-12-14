@@ -88,7 +88,7 @@ fn apply_look_lut(display_linear: vec3<f32>) -> vec3<f32> {
     if amount <= 0.0 {
         return display_linear;
     }
-    let encoded = Profile::apply_output_encoding(display_linear);
+    let encoded = Profile::apply_output_encoding(display_linear, !Common::view_transform_renders_scene());
     let domain_min = Common::scene_tone_uniforms.look_lut_domain_min.xyz;
     let domain_scale = Common::scene_tone_uniforms.look_lut_domain_scale.xyz;
     let coordinate = clamp((encoded - domain_min) * domain_scale, vec3<f32>(0.0), vec3<f32>(1.0));

@@ -170,7 +170,7 @@ impl CalibRawApp {
                 ),
                 interactive: InteractiveState::default(),
                 shrink_oversized: false,
-                rebuild_receiver: None,
+                fitted_rebuild: None,
                 detail_rebuild: None,
                 original_exposure: exposure,
                 original_requested: false,
@@ -217,6 +217,7 @@ impl CalibRawApp {
                 mask_effect_component: None,
                 mask_effect_mask: None,
                 effect_instances: Default::default(),
+                effect_graphics: Default::default(),
                 tone_curve_tab: ToneCurveTab::default(),
                 color_grade_tab: ColorGradeTab::default(),
                 hsl_mixer_color: HslMixerColor::default(),
@@ -263,6 +264,9 @@ impl CalibRawApp {
                 subject_mask_quality: performance.subject_mask_quality,
                 people_mask_quality: performance.people_mask_quality,
                 object_mask_quality: performance.object_mask_quality,
+                ai_denoise_quality: performance.ai_denoise_quality,
+                ai_remove_quality: performance.ai_remove_quality,
+                denoise_run: None,
                 scene_depth_quality: performance.scene_depth_quality,
                 gpu_acceleration: match caps.gpu_ai {
                     GpuAi::Setting => performance.ai_gpu_acceleration,
@@ -504,6 +508,7 @@ impl CalibRawApp {
         };
         let mut app = app;
         app.load_saved_watermark();
+        app.load_imported_fonts();
         app.ui.onboarding_step = OnboardingStep::pending(&app).first().copied();
         if caps.has_folders() {
             if let Some(folder) = last_library_folder.filter(|folder| folder.is_dir()) {

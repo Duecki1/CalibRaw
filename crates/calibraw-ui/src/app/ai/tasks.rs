@@ -117,12 +117,11 @@ impl CalibRawApp {
             }
             AiFeature::Object => !self.object_models().are_present(),
             AiFeature::People => !self.people_models().are_present(),
-            AiFeature::Remove => {
-                !calibraw_ai::models::remove::big_lama_model_is_present(&self.big_lama_model_path())
-            }
-            AiFeature::Denoise => {
-                !calibraw_ai::models::denoise::models_are_present(&self.rawnind_model_dir())
-            }
+            AiFeature::Remove => !self
+                .ai
+                .ai_remove_quality
+                .models_are_present(&self.ai_model_root()),
+            AiFeature::Denoise => !self.ai.ai_denoise_quality.models_are_present(),
         }
     }
 
@@ -249,7 +248,7 @@ impl CalibRawApp {
                     let _ = self.start_remove_request(frame, existing, selection, downloads);
                 }
             }
-            AiFeature::Denoise => self.start_ai_denoise(frame, downloads),
+            AiFeature::Denoise => self.start_ai_denoise(downloads, None),
             AiFeature::Subject
             | AiFeature::Sky
             | AiFeature::SceneDepth

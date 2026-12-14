@@ -261,6 +261,10 @@ pub struct ColorGrading {
     pub global: ColorGradeWheel,
     pub blending: f32,
     pub balance: f32,
+    /// The response of the wheels' Luminance in edits saved through schema
+    /// 6, which can reverse tones at strong settings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_luminance: bool,
 }
 
 impl Default for ColorGrading {
@@ -272,6 +276,7 @@ impl Default for ColorGrading {
             global: ColorGradeWheel::default(),
             blending: 50.0,
             balance: 0.0,
+            legacy_luminance: false,
         }
     }
 }
@@ -372,6 +377,47 @@ pub enum WhiteBalance {
     LegacyOffset { temperature: f32, tint: f32 },
 }
 
+/// Which luminance range a Highlights adjustment affects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HighlightsResponse {
+    /// Broad, guide-based response used through schema 8.
+    /// migration: remove in v2.0.0
+    Original,
+    /// Broad range with ordered negative gain in schemas 9 through 11.
+    /// migration: remove in v2.0.0
+    Broad,
+    /// Scene-adaptive bright range with limited gain at middle grey.
+    #[default]
+    Protected,
+}
+
+/// How negative Dehaze responds to the estimated scene transmission.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AddedHazeResponse {
+    /// Unbounded dark-channel estimate through schema 6.
+    /// migration: remove in v2.0.0
+    Original,
+    /// Ordered transmission without highlight protection in schemas 7 and 8.
+    /// migration: remove in v2.0.0
+    Ordered,
+    #[default]
+    Protected,
+}
+
+/// How the eight Color Mixer Hue sliders move colours around the OKLab wheel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MixerHueResponse {
+    /// Weighted, potentially crossing bands from v1.5.1 and earlier.
+    /// migration: remove in v2.0.0
+    Original,
+    /// Ordered anchors with 45% travel from v1.6.0.
+    /// migration: remove in v2.0.0
+    Limited,
+    /// Ordered anchors that carry neighbouring hues along on large moves.
+    #[default]
+    Wide,
+}
+
 pub const HSL_HUE_LIMIT: f32 = 200.0;
 pub const HUE_ROTATION_LIMIT_DEGREES: f32 = 180.0;
 
@@ -461,11 +507,21 @@ pub struct ExposureParams {
     pub film: FilmSource,
 
     pub highlights: f32,
+    #[serde(
+        default,
+        rename = "legacy_highlights",
+        with = "crate::migrations::highlights_reach",
+        skip_serializing_if = "crate::migrations::highlights_reach::is_protected"
+    )]
+    pub highlights_response: HighlightsResponse,
     pub shadows: f32,
     /// The response of this control in edits saved through schema 5.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legacy_shadows: bool,
     pub whites: f32,
+    /// Whites saved through schema 9 had a broad response around the median.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_whites: bool,
     pub blacks: f32,
     /// How [`Self::blacks`] treats colour, written like
     /// [`Self::tone_curve_response`].
@@ -474,6 +530,13 @@ pub struct ExposureParams {
     pub texture: f32,
     pub clarity: f32,
     pub dehaze: f32,
+    #[serde(
+        default,
+        rename = "legacy_dehaze",
+        with = "crate::migrations::added_haze",
+        skip_serializing_if = "crate::migrations::added_haze::is_protected"
+    )]
+    pub added_haze_response: crate::pipeline::AddedHazeResponse,
 
     /// Capture sharpening of the Detail card. With
     /// [`SharpenMethod::Deconvolution`] (`capture_deconvolution.wgsl`):
@@ -497,10 +560,18 @@ pub struct ExposureParams {
     pub sharpen_method: SharpenMethod,
 
     pub hsl_hue: [f32; 8],
-    /// The response of this control in edits saved through schema 5.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub legacy_hsl_hue: bool,
+    #[serde(
+        default,
+        rename = "legacy_hsl_hue",
+        with = "crate::migrations::mixer_hue",
+        skip_serializing_if = "crate::migrations::mixer_hue::is_wide"
+    )]
+    pub mixer_hue_response: MixerHueResponse,
     pub hsl_saturation: [f32; 8],
+    /// The response of negative [`Self::hsl_saturation`] in edits saved
+    /// through schema 6, which spares pale colours.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_hsl_saturation: bool,
     pub hsl_luminance: [f32; 8],
     /// The black-and-white mix, -100 to +100 per colour band of the mixer:
     /// how far the grey of each colour is darkened or brightened. Renders only
@@ -620,20 +691,24 @@ impl Default for ExposureParams {
             highlights: 0.0,
             shadows: 0.0,
             legacy_shadows: false,
+            highlights_response: HighlightsResponse::Protected,
+            legacy_whites: false,
             whites: 0.0,
             blacks: 0.0,
             blacks_response: ToneResponse::Rgb,
             texture: 0.0,
             clarity: 0.0,
             dehaze: 0.0,
+            added_haze_response: crate::pipeline::AddedHazeResponse::Protected,
             sharpen_amount: default_sharpen_amount(),
             sharpen_radius: default_sharpen_radius(),
             sharpen_detail: default_sharpen_detail(),
             sharpen_masking: 0.0,
             sharpen_method: SharpenMethod::Deconvolution,
             hsl_hue: [0.0; 8],
-            legacy_hsl_hue: false,
+            mixer_hue_response: MixerHueResponse::Wide,
             hsl_saturation: [0.0; 8],
+            legacy_hsl_saturation: false,
             hsl_luminance: [0.0; 8],
             monochrome_mix: [0.0; 8],
             point_colors: super::PointColors::default(),

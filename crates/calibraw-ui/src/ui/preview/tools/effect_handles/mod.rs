@@ -1,7 +1,8 @@
 //! On-canvas controls for effects with a place in the photo. Lights and
 //! centers are point handles (`point`); Tilt-Shift's focus band has its own
-//! handles for position, angle and widths (`band`). Positions are set only
-//! here; angles and widths edit the same settings as the card's sliders.
+//! handles for position, angle and widths (`band`); Text's blocks and Image's
+//! images are frames to move and size (`block`). Positions are set only here;
+//! angles, widths and sizes edit the same settings as the card's sliders.
 //!
 //! The handles are widgets registered after the canvas response, so a press,
 //! drag or scroll on one reaches it instead of panning, zooming or editing a
@@ -14,6 +15,7 @@ use crate::pipeline::MaskEffect;
 use moduwu_design::ScreenLayout;
 
 mod band;
+mod block;
 mod point;
 
 /// The effects shown this frame and how the image is projected.
@@ -111,6 +113,7 @@ impl Preview {
                     .into_iter()
                     .map(|edit| (0, edit))
                     .collect(),
+                MaskEffect::Text | MaskEffect::Image => block::show(ui, &painter, frames, handle),
                 _ => point::show(ui, &painter, frames, handle),
             };
             actions.extend(

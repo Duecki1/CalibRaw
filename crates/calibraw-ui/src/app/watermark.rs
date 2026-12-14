@@ -13,20 +13,20 @@ use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::performance_settings::SavedWatermark;
 use crate::pipeline::{
-    ExportSettings, ExportWatermark, WatermarkImage, WatermarkOpacity, WatermarkPlacement,
+    graphics::GraphicImage, ExportSettings, ExportWatermark, WatermarkOpacity, WatermarkPlacement,
 };
 
 /// Largest image file accepted as a watermark.
 const MAX_WATERMARK_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const WATERMARK_FILE_NAME: &str = "watermark.png";
 
-type WatermarkLoad = Result<Arc<WatermarkImage>, String>;
+type WatermarkLoad = Result<GraphicImage, String>;
 
 pub(crate) struct WatermarkState {
     enabled: bool,
     placement: WatermarkPlacement,
     opacity: WatermarkOpacity,
-    image: Option<Arc<WatermarkImage>>,
+    image: Option<GraphicImage>,
     /// The image, uploaded for the preview.
     texture: Option<egui::TextureHandle>,
     loading: Option<PendingWatermarkLoad>,
@@ -118,7 +118,7 @@ impl WatermarkState {
             .as_ref()
             .filter(|_| self.enabled)
             .map(|image| ExportWatermark {
-                image: Arc::clone(image),
+                image: image.clone(),
                 placement: self.placement,
                 opacity: self.opacity,
             });
@@ -137,7 +137,7 @@ impl CalibRawApp {
             self.export.watermark.enabled = false;
             return;
         };
-        self.start_watermark_load(WatermarkSource::Saved, move || read_watermark(&path));
+        self.start_watermark_load(WatermarkSource::Saved, move || read_image_file(&path));
     }
 
     pub(crate) fn apply_watermark_action(&mut self, action: WatermarkAction) {
@@ -203,7 +203,7 @@ impl CalibRawApp {
     pub(in crate::app) fn import_staged_watermark_image(&mut self, folder: PathBuf) {
         let destination = self.watermark_path();
         self.start_watermark_load(WatermarkSource::Chosen, move || {
-            let imported = staged_image(&folder)
+            let imported = super::effect_graphics::staged_file(&folder)
                 .and_then(|source| import_watermark(&source, destination.as_deref()));
             if let Err(error) = std::fs::remove_dir_all(&folder) {
                 log::warn!("could not delete the watermark import folder: {error}");
@@ -251,13 +251,17 @@ impl CalibRawApp {
     }
 
     fn finish_watermark_load(&mut self, source: WatermarkSource, result: WatermarkLoad) {
+        let result = result.and_then(|image| {
+            let rgba = image.rgba().map_err(|error| error.to_string())?;
+            Ok((image, rgba))
+        });
         match result {
-            Ok(image) => {
+            Ok((image, rgba)) => {
                 let texture = self.egui_ctx.load_texture(
                     "export-watermark",
                     egui::ColorImage::from_rgba_unmultiplied(
                         [image.width() as usize, image.height() as usize],
-                        image.rgba(),
+                        &rgba,
                     ),
                     egui::TextureOptions {
                         mipmap_mode: Some(egui::TextureFilter::Linear),
@@ -295,21 +299,9 @@ impl CalibRawApp {
     }
 }
 
-/// The file a platform picker staged in `folder`.
-fn staged_image(folder: &Path) -> Result<PathBuf, String> {
-    std::fs::read_dir(folder)
-        .map_err(|error| {
-            tr_fmt(
-                "could not read the picked image: {error}",
-                &[("error", &error)],
-            )
-        })?
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .find(|path| path.is_file())
-        .ok_or_else(|| tr("the picked image could not be read").to_owned())
-}
-
-fn read_watermark(path: &Path) -> WatermarkLoad {
+/// Reads the image file at `path`, as the watermark or an Image effect's
+/// picture.
+pub(super) fn read_image_file(path: &Path) -> WatermarkLoad {
     let size = std::fs::metadata(path)
         .map_err(|error| format!("{}: {error}", path.display()))?
         .len();
@@ -320,21 +312,20 @@ fn read_watermark(path: &Path) -> WatermarkLoad {
         ));
     }
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    WatermarkImage::decode(&bytes)
-        .map(Arc::new)
-        .map_err(|error| format!("{error:#}"))
+    GraphicImage::import(&bytes).map_err(|error| error.to_string())
 }
 
 /// Reads `source` and keeps it at `destination` as PNG, so the image
 /// survives the original being moved or its access being revoked.
 fn import_watermark(source: &Path, destination: Option<&Path>) -> WatermarkLoad {
     use image::ImageEncoder;
-    let image = read_watermark(source)?;
+    let image = read_image_file(source)?;
     if let Some(destination) = destination {
+        let rgba = image.rgba().map_err(|error| error.to_string())?;
         let mut png = Vec::new();
         image::codecs::png::PngEncoder::new(&mut png)
             .write_image(
-                image.rgba(),
+                &rgba,
                 image.width(),
                 image.height(),
                 image::ExtendedColorType::Rgba8,

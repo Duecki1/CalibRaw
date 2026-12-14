@@ -221,6 +221,9 @@ impl CalibRawApp {
             crate::app::DesktopPickerEvent::WatermarkImage(Some(path)) => {
                 self.import_watermark_image(path);
             }
+            crate::app::DesktopPickerEvent::EffectGraphic(path) => {
+                self.effect_graphic_picked(path);
+            }
             _ => {}
         }
     }
@@ -322,6 +325,10 @@ impl CalibRawApp {
                     ),
                 ),
             }
+        }
+
+        while let Some(result) = self.platform.take_effect_graphic_result() {
+            self.effect_graphic_staged(result);
         }
 
         while let Some(result) = self.platform.take_picker_result() {

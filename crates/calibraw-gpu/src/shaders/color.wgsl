@@ -181,18 +181,24 @@ fn perceptual_gamut_compress_nonnegative_rec2020(rgb: vec3<f32>) -> vec3<f32> {
 //
 // Colours brighter than the cube first keep their OKLab lightness and hue
 // while chroma rolls off towards it (compress_display_brightness_srgb). Their
-// out-of-gamut chroma then follows ACES Reference Gamut Compression: each
-// channel's distance from the largest, d = (max - c) / max, is 0 on the
-// neutral axis and 1 on the boundary. Distances up to DISPLAY_GAMUT_THRESHOLD
-// are kept exactly; larger ones follow t + s·x / (1 + x³)^(1/3) with
-// x = (d - t) / s, where s takes the channel's SRGB_GAMUT_REACH to 1, so all
-// of Rec.2020 lands inside sRGB in saturation order. A map at constant OKLab
-// hue is ill-conditioned at the cube's corners: next to sRGB blue its largest
-// chroma at a given lightness halves within 5° of hue, so noise around a neon
-// blue's hue flips pixels between saturated blue and dull teal. Channel
-// distances have no corners. Brightness comes first because it reads the
-// lightness, which lifting a negative channel would raise, whitening bright
-// saturated light; the distance compression never raises the largest channel.
+// out-of-gamut chroma then follows the curve of ACES Reference Gamut
+// Compression: each channel's distance from the largest, d = (max - c) / max,
+// is 0 on the neutral axis and 1 on the boundary. Distances up to
+// DISPLAY_GAMUT_THRESHOLD are kept exactly; larger ones follow
+// t + s·x / (1 + x³)^(1/3) with x = (d - t) / s, where s takes the channel's
+// SRGB_GAMUT_REACH to 1. Every distance is then scaled by the smallest ratio
+// any channel's curve asks for, so the colour moves straight towards the grey
+// of its largest channel, as when white light is added, and keeps its
+// dominant wavelength; all of Rec.2020 lands inside sRGB in saturation order.
+// Moving each channel by its own curve, as ACES does, turns cyan, azure and
+// green by up to 23° of OKLab hue. A map at constant OKLab hue is
+// ill-conditioned at the cube's corners: next to sRGB blue its largest chroma
+// at a given lightness halves within 5° of hue, so noise around a neon blue's
+// hue flips pixels between saturated blue and dull teal. Lines to the grey
+// meet the cube's faces without corners, and Rec.2020 blue renders at sRGB
+// blue's hue. Brightness comes first because it reads the lightness, which
+// lifting a negative channel would raise, whitening bright saturated light;
+// the distance compression never raises the largest channel.
 const DISPLAY_GAMUT_THRESHOLD: f32 = 0.9;
 // How far non-negative Rec.2020 reaches outside sRGB in each channel: the
 // largest distance any Rec.2020 colour has there (gamut_reach in
@@ -219,8 +225,13 @@ fn compress_display_distances_srgb(rgb: vec3<f32>) -> vec3<f32> {
         vec3<f32>(DISPLAY_GAMUT_MAX_EXCESS),
     );
     let compressed = threshold + scale * excess / pow(1.0 + excess * excess * excess, vec3<f32>(1.0 / 3.0));
-    let mapped = achromatic - compressed * achromatic;
-    return select(rgb, mapped, distance > vec3<f32>(threshold));
+    // Distances above the threshold are above 0, so the ratio is finite.
+    let ratio = select(vec3<f32>(1.0), compressed / distance, distance > vec3<f32>(threshold));
+    let factor = min(ratio.r, min(ratio.g, ratio.b));
+    if factor >= 1.0 {
+        return rgb;
+    }
+    return vec3<f32>(achromatic) - factor * distance * achromatic;
 }
 
 // Whether no channel exceeds 1. Negative channels are
@@ -272,6 +283,24 @@ fn compress_display_brightness_srgb(rgb: vec3<f32>) -> vec3<f32> {
 
 fn compress_display_gamut_srgb(rgb: vec3<f32>) -> vec3<f32> {
     return compress_display_distances_srgb(compress_display_brightness_srgb(rgb));
+}
+
+// Match map_developed_rgb in output_color.rs. Already-developed pixels
+// keep the full sRGB cube. Across the next 10% outside each boundary,
+// blend in the scene mapping in linear light to avoid a jump at the edge.
+fn compress_developed_srgb(rgb: vec3<f32>) -> vec3<f32> {
+    let peak = max(rgb.r, max(rgb.g, rgb.b));
+    let low = min(rgb.r, min(rgb.g, rgb.b));
+    if peak <= 0.0 || (low >= 0.0 && peak <= 1.0) {
+        return rgb;
+    }
+    let excess = max(peak - 1.0, -low / peak);
+    let mapped = compress_display_gamut_srgb(rgb);
+    if excess >= 0.1 {
+        return mapped;
+    }
+    let clipped = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    return mix(clipped, mapped, smoothstep(0.0, 0.1, excess));
 }
 
 fn gamut_project_nonnegative(rgb: vec3<f32>, lightness: f32) -> vec3<f32> {

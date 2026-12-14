@@ -1,12 +1,29 @@
-//! Colour helpers shared by the display-referred raster loaders (rendered
+//! Geometry and colour helpers shared by the display-referred raster loaders (rendered
 //! TIFF, JPEG, PNG and HEIF): decoding encoded RGB into the scene-linear
 //! Rec.2020 working space, and encoding it back for library thumbnails.
 
+use super::output_color::{OutputColorSpace, OutputTransform};
 use super::raw_loader::RawThumbnail;
 use crate::color_math::{srgb_decode, LINEAR_DISPLAY_P3_TO_REC2020, LINEAR_SRGB_TO_REC2020};
 use crate::matrix::{transform, Matrix3};
 use anyhow::{anyhow, Result};
+use image::metadata::Orientation;
 use rayon::prelude::*;
+
+/// Pixel dimensions after DynamicImage::apply_orientation, including
+/// the two diagonal reflections. Library probes need no pixel decode.
+pub(super) fn oriented_dimensions(
+    (width, height): (u32, u32),
+    orientation: Orientation,
+) -> [u32; 2] {
+    match orientation {
+        Orientation::Rotate90
+        | Orientation::Rotate270
+        | Orientation::Rotate90FlipH
+        | Orientation::Rotate270FlipH => [height, width],
+        _ => [width, height],
+    }
+}
 
 /// How the encoded RGB samples of a rendered image map to colour.
 #[derive(Clone, Copy, Debug)]
@@ -28,28 +45,30 @@ impl EncodedColorSpace<'_> {
     };
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Primaries {
     Srgb,
     DisplayP3,
     Rec2020,
+    ToRec2020(Matrix3),
 }
 
 impl Primaries {
-    /// Maps H.273 `colour_primaries`; unknown or unspecified codes are sRGB.
-    pub(super) fn from_h273(code: u16) -> Self {
+    pub(super) fn from_h273(code: u16) -> Option<Self> {
         match code {
-            9 => Self::Rec2020,
-            12 => Self::DisplayP3,
-            _ => Self::Srgb,
+            1 => Some(Self::Srgb),
+            9 => Some(Self::Rec2020),
+            12 => Some(Self::DisplayP3),
+            _ => None,
         }
     }
 
-    fn to_rec2020(self) -> Option<Matrix3> {
+    pub(super) fn to_rec2020(self) -> Option<Matrix3> {
         match self {
             Self::Srgb => Some(LINEAR_SRGB_TO_REC2020),
             Self::DisplayP3 => Some(LINEAR_DISPLAY_P3_TO_REC2020),
             Self::Rec2020 => None,
+            Self::ToRec2020(matrix) => Some(matrix),
         }
     }
 }
@@ -74,21 +93,20 @@ const PQ_REFERENCE_WHITE_NITS: f32 = 203.0;
 const HLG_REFERENCE_WHITE_SIGNAL: f32 = 0.75;
 
 impl Transfer {
-    /// Maps H.273 `transfer_characteristics`; unknown or unspecified codes
-    /// are sRGB, the convention for still images.
-    pub(super) fn from_h273(code: u16) -> Self {
-        match code {
+    pub(super) fn from_h273(code: u16) -> Option<Self> {
+        Some(match code {
             1 | 6 | 14 | 15 => Self::Bt709,
             4 => Self::Gamma(2.2),
             5 => Self::Gamma(2.8),
             8 => Self::Linear,
             16 => Self::Pq,
             18 => Self::Hlg,
-            _ => Self::Srgb,
-        }
+            13 => Self::Srgb,
+            _ => return None,
+        })
     }
 
-    fn decode(self, encoded: f32) -> f32 {
+    pub(super) fn decode(self, encoded: f32) -> f32 {
         match self {
             Self::Srgb => srgb_decode(encoded),
             Self::Bt709 => {
@@ -165,13 +183,17 @@ pub(super) fn ensure_finite(rgb: &[f32]) -> Result<()> {
 }
 
 /// Encodes scene-linear Rec.2020 pixels as an opaque sRGB thumbnail.
-pub(super) fn scene_linear_thumbnail(width: u32, height: u32, rgb: &[f32]) -> RawThumbnail {
+pub(super) fn scene_linear_thumbnail(
+    width: u32,
+    height: u32,
+    rgb: &[f32],
+    developed: bool,
+) -> RawThumbnail {
+    let transform = OutputTransform::new(OutputColorSpace::Srgb).with_display_tones(developed);
     let rgba = rgb
         .par_chunks_exact(3)
         .flat_map_iter(|pixel| {
-            let encoded = super::color_profile::display_linear_rec2020_to_srgb([
-                pixel[0], pixel[1], pixel[2],
-            ]);
+            let encoded = transform.transform_rgb([pixel[0], pixel[1], pixel[2]]);
             let [r, g, b] = encoded.map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8);
             [r, g, b, 255]
         })

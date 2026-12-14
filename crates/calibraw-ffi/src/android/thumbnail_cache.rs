@@ -53,7 +53,9 @@ fn cache_file(app: &AndroidApp, identity: &str, suffix: &str) -> Result<PathBuf,
 /// previews made before TIFF colour and tone handling settled; "raw-v3" those
 /// left unrotated because the embedded preview stated no orientation; "raw-v4"
 /// those a DNG's first, often 160-pixel, thumbnail or preview made in place of
-/// a preview covering the thumbnail edge.
+/// a preview covering the thumbnail edge. "raw-v5" refreshes rendered colour
+/// and lossy DNG samples. "raw-v6" applies TIFF orientation.
+/// "raw-v7" averages previews in linear light.
 fn raw_preview_path(
     app: &AndroidApp,
     uri: &str,
@@ -61,9 +63,20 @@ fn raw_preview_path(
     modified_seconds: u64,
     maximum_edge: u32,
 ) -> Result<PathBuf, String> {
+    raw_preview_path_of(app, "raw-v7", uri, bytes, modified_seconds, maximum_edge)
+}
+
+fn raw_preview_path_of(
+    app: &AndroidApp,
+    version: &str,
+    uri: &str,
+    bytes: u64,
+    modified_seconds: u64,
+    maximum_edge: u32,
+) -> Result<PathBuf, String> {
     cache_file(
         app,
-        &format!("raw-v4\n{uri}\n{bytes}\n{modified_seconds}\n{maximum_edge}"),
+        &format!("{version}\n{uri}\n{bytes}\n{modified_seconds}\n{maximum_edge}"),
         ".raw.jpg",
     )
 }
@@ -119,14 +132,28 @@ fn load_cached_jpeg(path: &Path, maximum_edge: u32) -> Result<Option<RawThumbnai
 pub fn load_cached_library_preview(
     app: &AndroidApp,
     uri: &str,
+    display_name: &str,
     bytes: u64,
     modified_seconds: u64,
     maximum_edge: u32,
 ) -> Result<Option<RawThumbnail>, String> {
-    load_cached_jpeg(
-        &raw_preview_path(app, uri, bytes, modified_seconds, maximum_edge)?,
-        maximum_edge,
-    )
+    let path = raw_preview_path(app, uri, bytes, modified_seconds, maximum_edge)?;
+    // migration: remove in v1.9.0, with rendered_as_in_1_6. Previews 1.6
+    // stored as "raw-v4" are kept for photos whose kind alone says they are
+    // unchanged; a DNG or TIFF is extracted again rather than read here.
+    if !path.is_file() {
+        use calibraw_core::thumbnail_cache::{comparing_with_1_6_reads_file, rendered_as_in_1_6};
+        let name = Path::new(display_name);
+        if !comparing_with_1_6_reads_file(name) && rendered_as_in_1_6(name, name).unwrap_or(false) {
+            let old =
+                raw_preview_path_of(app, "raw-v4", uri, bytes, modified_seconds, maximum_edge)?;
+            if old.is_file() {
+                // A failed rename leaves the photo to be extracted again.
+                let _ = fs::rename(&old, &path);
+            }
+        }
+    }
+    load_cached_jpeg(&path, maximum_edge)
 }
 
 /// Reads a library photo's preview, and with `read_display_metadata` its
@@ -220,29 +247,59 @@ fn open_library_descriptor(
     TransferredFileDescriptor::from_java(raw_fd, "Android returned an invalid RAW file descriptor")
 }
 
-/// The line the fingerprint file of a developed thumbnail holds.
-fn developed_fingerprint_line(render_fingerprint: u64) -> String {
-    format!(
-        "{:016x}\n",
-        render_fingerprint ^ calibraw_core::sidecar::DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT
-    )
-}
-
-/// Whether the developed thumbnail at `cache_path` was saved while the
-/// sidecar had `render_fingerprint`. False when it has no fingerprint.
+/// Whether the developed thumbnail at `cache_path` of the photo at `raw_uri`
+/// was saved while the sidecar had `render_fingerprint`. False when it has no
+/// fingerprint.
 fn developed_fingerprint_matches(
+    app: &AndroidApp,
+    raw_uri: &str,
+    display_name: &str,
     cache_path: &Path,
     render_fingerprint: u64,
 ) -> Result<bool, String> {
+    use calibraw_core::sidecar::{
+        developed_thumbnail_fingerprint_line, developed_thumbnail_stamp, DevelopedThumbnailStamp,
+    };
     let fingerprint_path = fingerprint_path(cache_path);
-    match fs::read_to_string(&fingerprint_path) {
-        Ok(saved) => Ok(saved.trim() == developed_fingerprint_line(render_fingerprint).trim()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(format!(
-            "could not read Android developed-thumbnail fingerprint {}: {error}",
-            fingerprint_path.display()
-        )),
-    }
+    let saved = match fs::read_to_string(&fingerprint_path) {
+        Ok(saved) => saved,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(format!(
+                "could not read Android developed-thumbnail fingerprint {}: {error}",
+                fingerprint_path.display()
+            ))
+        }
+    };
+    Ok(
+        match developed_thumbnail_stamp(&saved, render_fingerprint) {
+            DevelopedThumbnailStamp::Current => true,
+            DevelopedThumbnailStamp::Stale => false,
+            // migration: remove in v1.9.0, with DevelopedThumbnailStamp::From1_6.
+            DevelopedThumbnailStamp::From1_6 => {
+                use calibraw_core::thumbnail_cache::{
+                    comparing_with_1_6_reads_file, rendered_as_in_1_6,
+                };
+                let name = Path::new(display_name);
+                let kept = if comparing_with_1_6_reads_file(name) {
+                    read_library_photo(app, raw_uri, display_name, "format", |path| {
+                        rendered_as_in_1_6(name, path)
+                    })
+                } else {
+                    rendered_as_in_1_6(name, name)
+                }
+                .unwrap_or(false);
+                if kept {
+                    // Failing only repeats this check on the next read.
+                    let _ = calibraw_core::file_ops::write_bytes_atomically(
+                        &fingerprint_path,
+                        developed_thumbnail_fingerprint_line(render_fingerprint).as_bytes(),
+                    );
+                }
+                kept
+            }
+        },
+    )
 }
 
 fn remove_developed_thumbnail(cache_path: &Path) {
@@ -272,11 +329,13 @@ fn sidecar_render_fingerprint(
 pub fn load_current_developed_thumbnail(
     app: &AndroidApp,
     raw_uri: &str,
+    display_name: &str,
     render_fingerprint: u64,
     maximum_edge: u32,
 ) -> Result<Option<RawThumbnail>, String> {
     let cache_path = developed_thumbnail_cache_path(app, raw_uri)?;
-    if !developed_fingerprint_matches(&cache_path, render_fingerprint)? {
+    if !developed_fingerprint_matches(app, raw_uri, display_name, &cache_path, render_fingerprint)?
+    {
         return Ok(None);
     }
     load_cached_jpeg(&cache_path, maximum_edge)
@@ -295,7 +354,9 @@ pub fn load_developed_thumbnail_cache(
         return Ok(None);
     }
     let current = match sidecar_render_fingerprint(app, raw_uri, display_name)? {
-        Some(fingerprint) => developed_fingerprint_matches(&cache_path, fingerprint)?,
+        Some(fingerprint) => {
+            developed_fingerprint_matches(app, raw_uri, display_name, &cache_path, fingerprint)?
+        }
         None => false,
     };
     if !current {
@@ -352,7 +413,7 @@ fn store_developed_thumbnail(
     calibraw_core::thumbnail_cache::save_jpeg(&cache_path, thumbnail)?;
     calibraw_core::file_ops::write_bytes_atomically(
         &fingerprint_path,
-        developed_fingerprint_line(render_fingerprint).as_bytes(),
+        calibraw_core::sidecar::developed_thumbnail_fingerprint_line(render_fingerprint).as_bytes(),
     )
     .map_err(|error| {
         format!(

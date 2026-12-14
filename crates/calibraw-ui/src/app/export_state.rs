@@ -430,11 +430,12 @@ pub(super) struct PreparedExportSource {
     pub(super) review: crate::sidecar::PhotoReview,
     pub(super) gpu_export_prewarm: Option<Arc<GpuProgramPrewarm>>,
     /// Where the photo's AI-denoise result is saved, restored from there or
-    /// saved there when the export has to run RawNIND.
+    /// saved there when the export has to run Greycard.
     pub(super) ai_denoise_result: Option<PathBuf>,
 }
 
 pub(super) struct ExportItemRequest {
+    pub(super) ai_denoise_quality: calibraw_ai::models::denoise::AiDenoiseQuality,
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
     pub(super) source: PreparedExportSource,

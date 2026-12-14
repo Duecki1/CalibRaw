@@ -43,6 +43,7 @@ struct DesktopLibraryBatchExportRequest {
 }
 
 struct DesktopLibraryExportContext {
+    ai_denoise_quality: calibraw_ai::models::denoise::AiDenoiseQuality,
     device: wgpu::Device,
     queue: wgpu::Queue,
     format: ExportFormat,
@@ -403,6 +404,7 @@ fn prepare_desktop_library_export_item(
         crate::sidecar::PhotoReview::default()
     };
     Ok(ExportItemRequest {
+        ai_denoise_quality: context.ai_denoise_quality,
         device: device.clone(),
         queue: queue.clone(),
         source: PreparedExportSource {
@@ -904,6 +906,7 @@ impl CalibRawApp {
         let receiver = spawn_desktop_library_batch_export(DesktopLibraryBatchExportRequest {
             jobs: pending,
             context: DesktopLibraryExportContext {
+                ai_denoise_quality: self.ai.ai_denoise_quality,
                 device: render_state.device.clone(),
                 queue: render_state.queue.clone(),
                 format,

@@ -940,7 +940,7 @@ impl Changes {
             let listed = self.list.len();
             self.switch(part, name.clone(), before.enabled, after.enabled);
             let controls = |component: &EffectComponent| {
-                let mut settings = component.settings;
+                let mut settings = component.settings.clone();
                 settings
                     .visit_mut(component.effect, ControlValues)
                     .unwrap_or_default()

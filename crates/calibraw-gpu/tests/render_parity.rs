@@ -75,14 +75,29 @@ fn rendered_cases_match_their_goldens() {
             case.file_stem().unwrap().to_string_lossy()
         );
         let rendered = output.join(format!("{name}.png"));
-        render(
-            &gpu.device,
-            &gpu.queue,
-            input(&input_name),
-            edits(&case),
-            TileSpec::default(),
-            &rendered,
-        );
+        if let Some(stem) = input_name.strip_prefix("thumbnail-png-") {
+            // Library thumbnails are already display encoded. Compare them
+            // directly, without passing through a second view transform.
+            let path = root.join("../formats/image").join(format!("{stem}.png"));
+            let thumb = calibraw_core::pipeline::load_raw_thumbnail(&path, WIDTH / 2).unwrap();
+            image::save_buffer(
+                &rendered,
+                &thumb.rgba,
+                thumb.width,
+                thumb.height,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        } else {
+            render(
+                &gpu.device,
+                &gpu.queue,
+                input(&input_name),
+                edits(&case),
+                TileSpec::default(),
+                &rendered,
+            );
+        }
         let golden = case.with_extension("png");
         if bless {
             fs::copy(&rendered, &golden).unwrap();
@@ -208,6 +223,7 @@ const PROFILE_TONE_CURVE: [[f32; 2]; 7] = [
 ];
 
 /// The synthetic photo a case develops:
+/// - `png-<stem>`, `tif-<stem>` and `dng-<stem>`: the corresponding image in `data/formats/image`;
 /// - `scene`: the test scene as scene-linear Rec.2020, which skips the sensor
 ///   stages;
 /// - `bayer` and `xtrans`: the scene seen through an RGGB or X-Trans mosaic,
@@ -219,7 +235,7 @@ const PROFILE_TONE_CURVE: [[f32; 2]; 7] = [
 ///   already, with the mosaics' white balance, clipped highlights and noise;
 /// - `bayer-hot`, `xtrans-hot` and `mono-hot`: those mosaics with
 ///   [`HOT_PHOTOSITES`];
-/// - `<mosaic>-binned` and `linear-binned`: reduced as a preview proxy
+/// - `<mosaic>-binned`, `linear-binned` and file inputs with `-binned`: reduced as a preview proxy
 ///   ([`Input::binned`]);
 /// - `<mosaic>-profile-tone`: a mosaic whose camera profile has a tone curve
 ///   ([`PROFILE_TONE_CURVE`]);
@@ -246,6 +262,19 @@ fn input(name: &str) -> Input {
         return Input {
             binned: true,
             ..input(sensor)
+        };
+    }
+    // File-backed cases exercise the same decode as the editor, including
+    // colour metadata and DNG sensor corrections.
+    if let Some((format @ ("png" | "tif" | "dng"), stem)) = name.split_once('-') {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/formats/image")
+            .join(format!("{stem}.{format}"));
+        return Input {
+            raw: calibraw_core::pipeline::load_raw_file(&path)
+                .unwrap_or_else(|error| panic!("{}: {error:#}", path.display())),
+            binned: false,
+            color_space: OutputColorSpace::Srgb,
         };
     }
     if let Some(sensor) = name.strip_suffix("-hot") {

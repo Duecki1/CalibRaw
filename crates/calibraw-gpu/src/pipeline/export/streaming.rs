@@ -44,8 +44,10 @@ fn render_photo_rows<W: Write + Send>(
         request.window.width,
         request.window.height,
         row_format,
+        request.raw.uses_display_tones(request.exposure),
     )?
-    .with_watermark(PreparedWatermark::for_request(&request)?);
+    .with_watermark(PreparedWatermark::for_request(&request)?)
+    .with_graphics_protection(GraphicsProtection::for_request(&request));
     let whole = NativeRect {
         x: 0,
         y: 0,
@@ -163,7 +165,7 @@ where
     ensure_export_not_cancelled(cancellation)?;
     anyhow::ensure!(
         !exposure.ai_denoise_enabled || raw.ai_denoised_image().is_some(),
-        "AI denoise is enabled but its full-resolution RawNIND result is not ready"
+        "AI denoise is enabled but its full-resolution Greycard result is not ready"
     );
     validate_export_dimensions(window.width, window.height)?;
     anyhow::ensure!(
@@ -263,6 +265,9 @@ where
     tile_pipeline
         .prepare_look_lut(queue, first_params.look_lut())
         .context("upload the LUT")?;
+    tile_pipeline
+        .prepare_export_graphics(queue, &first_params)
+        .context("prepare Text and Image overlays")?;
     tile_pipeline
         .update_full_image_mask_layers(
             queue,

@@ -32,12 +32,19 @@ pub const PRESET_SUFFIX: &str = ".calibraw-preset";
 /// Relight effect, schema 3 the LUT, perspective correction and aspect stretch
 /// and schema 4 several lights or sources per effect. Schema 5 holds Relight's scene controls
 /// as `relief_scale` and `light_depth` (`migrations::scene_depth_controls`).
-/// Schema 6 versions Shadows and mixer Hue. Presets use the oldest schema that holds them
+/// Schema 6 versions Shadows and mixer Hue, schema 7 negative mixer Saturation,
+/// grading Luminance and negative Dehaze (`migrations::mixer_saturation`,
+/// `migrations::grading_luminance`, `migrations::negative_dehaze`). Schema 8 restores wide mixer Hue (`migrations::mixer_hue`).
+/// Schema 9 orders negative Highlights and protects bright areas in added haze.
+/// Schema 10 narrows Whites to the bright end of the scene.
+/// Schema 11 adds the Text and Image effects.
+/// Schema 12 limits Highlights at middle grey.
+/// Presets use the oldest schema that holds them
 /// (`migrations::older_readers`).
-pub const PRESET_SCHEMA_VERSION: u32 = 6;
+pub const PRESET_SCHEMA_VERSION: u32 = 12;
 pub const DEFAULT_PRESET_GROUP: &str = "User Presets";
 pub const MAX_PRESET_NAME_CHARS: usize = 64;
-/// Presets hold no image data, so anything larger is not a preset.
+/// Largest preset read or written, including any embedded overlay images.
 pub const MAX_PRESET_BYTES: u64 = 4 * 1024 * 1024;
 
 const PRESET_FORMAT: &str = "CalibRaw preset";
@@ -355,6 +362,12 @@ impl Preset {
             | migrations::older_readers::V3_SCHEMA_VERSION
             | migrations::older_readers::V4_SCHEMA_VERSION
             | migrations::older_readers::V5_SCHEMA_VERSION
+            | migrations::older_readers::V6_SCHEMA_VERSION
+            | migrations::older_readers::V7_SCHEMA_VERSION
+            | migrations::older_readers::V8_SCHEMA_VERSION
+            | migrations::older_readers::V9_SCHEMA_VERSION
+            | migrations::older_readers::V10_SCHEMA_VERSION
+        | migrations::older_readers::V11_SCHEMA_VERSION
             | PRESET_SCHEMA_VERSION => {
                 serde_json::from_slice::<PresetDocument>(bytes).map_err(|error| {
                     PresetError::Invalid(format!("invalid preset JSON: {error}"))

@@ -4,7 +4,12 @@
 # master supports, such as the Sony A7 V and its ARW6 compression, so every
 # platform builds this commit from source. Extra arguments go to ./configure.
 #
-# Usage: scripts/build_libraw.sh PREFIX [CONFIGURE_ARG...]
+# CALIBRAW_LIBRAW_NIKON_HE=on|off (default on) keeps or leaves out LibRaw's
+# Nikon HE/HE* decoder, which reads intoPIX TicoRAW (JPEG XS), a
+# patent-licensed codec. Off swaps in packaging/libraw/nikonhe-disabled.cpp,
+# so those files open as unsupported. Store builds set it off.
+#
+# Usage: [CALIBRAW_LIBRAW_NIKON_HE=on|off] scripts/build_libraw.sh PREFIX [CONFIGURE_ARG...]
 set -euo pipefail
 
 # Keep in sync with workspace.metadata.libraw_revision in Cargo.toml, the
@@ -23,13 +28,28 @@ if [ "$workspace_revision" != "$LIBRAW_SOURCE_REVISION" ]; then
   exit 1
 fi
 
+nikon_he="${CALIBRAW_LIBRAW_NIKON_HE:-on}"
+case "$nikon_he" in
+  on|off) ;;
+  *)
+    echo "error: CALIBRAW_LIBRAW_NIKON_HE must be 'on' or 'off', not '$nikon_he'" >&2
+    exit 1
+    ;;
+esac
+nikon_he_stub="$repository_root/packaging/libraw/nikonhe-disabled.cpp"
+
 # The pinned master commit reports version 0.23.0, which no release carries,
 # so this stamp rather than pkg-config identifies the source a cached prefix
-# was built from.
+# was built from, and whether its Nikon HE decoder was left out.
 stamp="$prefix/share/calibraw/libraw-revision"
+build_id="$LIBRAW_SOURCE_REVISION nikon-he=$nikon_he"
+if [ "$nikon_he" = "off" ]; then
+  build_id="$build_id stub=$(sha256sum "$nikon_he_stub" 2>/dev/null | cut -d' ' -f1 \
+    || shasum -a 256 "$nikon_he_stub" | cut -d' ' -f1)"
+fi
 if [ -f "$prefix/lib/pkgconfig/libraw.pc" ] \
-  && [ "$(cat "$stamp" 2>/dev/null || true)" = "$LIBRAW_SOURCE_REVISION" ]; then
-  echo "Using cached LibRaw $LIBRAW_SOURCE_REVISION from $prefix"
+  && [ "$(cat "$stamp" 2>/dev/null || true)" = "$build_id" ]; then
+  echo "Using cached LibRaw $build_id from $prefix"
   exit 0
 fi
 
@@ -41,6 +61,9 @@ python3 "$repository_root/scripts/bootstrap_download.py" \
   "$work/libraw.tar.gz" "$LIBRAW_ARCHIVE_SHA256"
 mkdir "$work/source"
 tar -xzf "$work/libraw.tar.gz" --strip-components=1 -C "$work/source"
+if [ "$nikon_he" = "off" ]; then
+  cp "$nikon_he_stub" "$work/source/src/decoders/nikonhe.cpp"
+fi
 
 jobs="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
 (
@@ -52,5 +75,5 @@ jobs="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
 )
 
 mkdir -p "$(dirname "$stamp")"
-printf '%s\n' "$LIBRAW_SOURCE_REVISION" > "$stamp"
-echo "Installed LibRaw $LIBRAW_SOURCE_REVISION into $prefix"
+printf '%s\n' "$build_id" > "$stamp"
+echo "Installed LibRaw $build_id into $prefix"

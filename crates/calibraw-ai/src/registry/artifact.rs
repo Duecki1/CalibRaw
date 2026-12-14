@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Mutex, PoisonError,
+        Mutex, MutexGuard, PoisonError,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -16,11 +16,27 @@ use std::{
 const IO_BUFFER_BYTES: usize = 256 * 1024;
 static NEXT_PARTIAL_ARTIFACT_ID: AtomicU64 = AtomicU64::new(0);
 
-/// Files whose SHA-256 did not match their artifact's when this process last
-/// hashed them, with their modification time then (`None` where the platform
-/// reports none). [`artifact_is_present`] counts such a file as missing until
-/// it changes or hashes correctly, so a corrupt model is downloaded again.
-static HASH_MISMATCHES: Mutex<BTreeMap<PathBuf, Option<SystemTime>>> = Mutex::new(BTreeMap::new());
+/// What this process found when it last hashed each file, with the file's
+/// modification time then (`None` where the platform reports none).
+/// [`artifact_is_present`] counts a mismatched file as missing until it
+/// changes or hashes correctly, so a corrupt model is downloaded again.
+/// [`verify_artifact`] does not read a matched file again while its size and
+/// modification time are unchanged: the FLUX weights alone are 4 GB.
+static HASHED: Mutex<BTreeMap<PathBuf, (Option<SystemTime>, HashOutcome)>> =
+    Mutex::new(BTreeMap::new());
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HashOutcome {
+    /// The file hashed to this pinned digest.
+    Matched(&'static str),
+    Mismatched,
+}
+
+/// Entries are inserted and replaced whole, so a panic elsewhere leaves the
+/// map usable.
+fn hashed() -> MutexGuard<'static, BTreeMap<PathBuf, (Option<SystemTime>, HashOutcome)>> {
+    HASHED.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ModelArtifact {
@@ -126,19 +142,19 @@ pub(crate) fn verify_artifact(path: &Path, artifact: ModelArtifact) -> Result<()
         metadata.len(),
         artifact.bytes
     );
-    let actual = sha256_file_hex(path)?;
-    let matches = actual == artifact.sha256;
-    // Entries are inserted and removed whole, so a panic elsewhere leaves the
-    // map usable.
-    let mut mismatches = HASH_MISMATCHES
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    if matches {
-        mismatches.remove(path);
-    } else {
-        mismatches.insert(path.to_owned(), metadata.modified().ok());
+    let modified = metadata.modified().ok();
+    let matched = (modified, HashOutcome::Matched(artifact.sha256));
+    // Without a modification time a replaced file could not be told apart.
+    if modified.is_some() && hashed().get(path) == Some(&matched) {
+        return Ok(());
     }
-    drop(mismatches);
+    let matches = sha256_file_hex(path)? == artifact.sha256;
+    let outcome = if matches {
+        matched
+    } else {
+        (modified, HashOutcome::Mismatched)
+    };
+    hashed().insert(path.to_owned(), outcome);
     anyhow::ensure!(
         matches,
         "{} SHA-256 mismatch (expected {})",
@@ -159,11 +175,11 @@ pub(crate) fn artifact_is_present(path: &Path, artifact: ModelArtifact) -> bool 
         return false;
     }
     let modified = metadata.modified().ok();
-    HASH_MISMATCHES
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+    hashed()
         .get(path)
-        .is_none_or(|hashed| *hashed != modified)
+        .is_none_or(|&(hashed_modified, outcome)| {
+            outcome != HashOutcome::Mismatched || hashed_modified != modified
+        })
 }
 
 pub(crate) fn sha256_file_hex(path: &Path) -> Result<String> {

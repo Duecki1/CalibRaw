@@ -230,6 +230,7 @@ pub(in crate::ui::library) fn load_media_library_thumbnail(
     if let Some(summary) = &sidecar {
         match platform.load_current_developed_thumbnail(
             uri,
+            &asset.display_name,
             summary.render_fingerprint,
             THUMBNAIL_EDGE,
         ) {
@@ -422,6 +423,7 @@ impl MediaPhoto<'_> {
         let metadata = &self.asset.metadata;
         match self.platform.load_cached_library_preview(
             self.uri,
+            &self.asset.display_name,
             metadata.bytes,
             metadata.modified_seconds,
             THUMBNAIL_EDGE,

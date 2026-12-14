@@ -81,6 +81,8 @@ impl ExposureParams {
             film: _,
             highlights,
             shadows,
+            highlights_response: _,
+            legacy_whites: _,
             legacy_shadows: _,
             whites,
             blacks,
@@ -88,14 +90,16 @@ impl ExposureParams {
             texture,
             clarity,
             dehaze,
+            added_haze_response: _,
             sharpen_amount,
             sharpen_radius,
             sharpen_detail,
             sharpen_masking,
             sharpen_method,
             hsl_hue,
-            legacy_hsl_hue: _,
+            mixer_hue_response: _,
             hsl_saturation,
+            legacy_hsl_saturation: _,
             hsl_luminance,
             monochrome_mix,
             point_colors,
@@ -152,6 +156,8 @@ impl ExposureParams {
             // How the source is read is one choice.
             film: target.film,
             highlights: highlights.blend(target.highlights, amount),
+            highlights_response: target.highlights_response,
+            legacy_whites: target.legacy_whites,
             legacy_shadows: target.legacy_shadows,
             shadows: shadows.blend(target.shadows, amount),
             whites: whites.blend(target.whites, amount),
@@ -160,6 +166,7 @@ impl ExposureParams {
             texture: texture.blend(target.texture, amount),
             clarity: clarity.blend(target.clarity, amount),
             dehaze: dehaze.blend(target.dehaze, amount),
+            added_haze_response: target.added_haze_response,
             sharpen_amount: sharpening(sharpen_amount, target.sharpen_amount),
             // A radius of 0 is the photo's own, which no other radius fades to.
             sharpen_radius: if sharpen_radius > 0.0 && target.sharpen_radius > 0.0 {
@@ -170,9 +177,10 @@ impl ExposureParams {
             sharpen_detail: sharpening(sharpen_detail, target.sharpen_detail),
             sharpen_masking: sharpening(sharpen_masking, target.sharpen_masking),
             sharpen_method: target.sharpen_method,
-            legacy_hsl_hue: target.legacy_hsl_hue,
+            mixer_hue_response: target.mixer_hue_response,
             hsl_hue: hsl_hue.blend(target.hsl_hue, amount),
             hsl_saturation: hsl_saturation.blend(target.hsl_saturation, amount),
+            legacy_hsl_saturation: target.legacy_hsl_saturation,
             hsl_luminance: hsl_luminance.blend(target.hsl_luminance, amount),
             monochrome_mix: monochrome_mix.blend(target.monochrome_mix, amount),
             point_colors: point_colors.blend(target.point_colors, amount),
@@ -356,6 +364,7 @@ impl Blend for ColorGrading {
             global: self.global.blend(target.global, amount),
             blending: self.blending.blend(target.blending, amount),
             balance: self.balance.blend(target.balance, amount),
+            legacy_luminance: target.legacy_luminance,
         }
     }
 }

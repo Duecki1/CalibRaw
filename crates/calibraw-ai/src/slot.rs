@@ -59,12 +59,16 @@ pub(crate) enum ModelRetention {
 /// The models the slot holds together: they load beside each other and
 /// unload as one. SAM's encoder and decoder are one unit: an object job runs
 /// the encoder for each new crop and the decoder after it, so held apart
-/// they would unload and load each other on every crop.
+/// they would unload and load each other on every crop. FLUX's three models
+/// are one unit so that a Remove job with GPU room for all of them keeps them
+/// loaded through its passes ([`ModelSessionGuard::switch_to`]); its leases
+/// are otherwise one-shot, so each model still loads alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LoadUnit {
     Model(AiModel),
     Sam,
     SamHq,
+    Flux,
 }
 
 impl LoadUnit {
@@ -72,6 +76,7 @@ impl LoadUnit {
         match model {
             AiModel::SamEncoder | AiModel::SamDecoder => Self::Sam,
             AiModel::SamHqEncoder | AiModel::SamHqDecoder => Self::SamHq,
+            AiModel::FluxEncoder | AiModel::FluxTransformer | AiModel::FluxDecoder => Self::Flux,
             _ => Self::Model(model),
         }
     }
@@ -365,20 +370,44 @@ impl Drop for ModelSessionGuard {
     }
 }
 
-pub(crate) fn acquire_model_session(
+impl ModelSessionGuard {
+    /// Points the lease at `model`, loading its session beside the sessions
+    /// of the unit the lease holds, or reusing a loaded one. The lease keeps
+    /// the slot locked, so every session it loads stays loaded until it ends.
+    /// A model of another unit unloads the held unit first. After an error,
+    /// drop the lease rather than run it.
+    pub(crate) fn switch_to(
+        &mut self,
+        model: AiModel,
+        source: impl AsRef<Path>,
+        options: SessionOptions,
+        retention: ModelRetention,
+    ) -> Result<()> {
+        // End the previous session's record before the next one begins.
+        drop(self.gpu_job.take());
+        let runtime = self
+            .runtime
+            .as_mut()
+            .expect("AI model session lease was already released");
+        self.gpu_job = ensure_session(runtime, model, source, options, retention)?.record_gpu_job();
+        self.model = model;
+        Ok(())
+    }
+}
+
+/// The session of `model` in `runtime`, loaded if it is not.
+fn ensure_session(
+    runtime: &mut RuntimeSlot<FallbackSession>,
     model: AiModel,
     source: impl AsRef<Path>,
     options: SessionOptions,
     retention: ModelRetention,
-) -> Result<ModelSessionGuard> {
-    let mut runtime = lock_runtime();
-    let provider_generation = provider_generation();
-    let acceleration_enabled = ai_acceleration_enabled();
-    let session = runtime.ensure_model(
+) -> Result<&mut FallbackSession> {
+    runtime.ensure_model(
         model,
         retention,
-        provider_generation,
-        acceleration_enabled,
+        provider_generation(),
+        ai_acceleration_enabled(),
         // A session on the CPU for lack of GPU memory moves to the GPU once
         // the GPU has room.
         |session| !session.gpu_now_fits(),
@@ -390,8 +419,17 @@ pub(crate) fn acquire_model_session(
             run_times::note_run(model, session.run_device(), started.elapsed());
             anyhow::Ok(session)
         },
-    )?;
-    let gpu_job = session.record_gpu_job();
+    )
+}
+
+pub(crate) fn acquire_model_session(
+    model: AiModel,
+    source: impl AsRef<Path>,
+    options: SessionOptions,
+    retention: ModelRetention,
+) -> Result<ModelSessionGuard> {
+    let mut runtime = lock_runtime();
+    let gpu_job = ensure_session(&mut runtime, model, source, options, retention)?.record_gpu_job();
     Ok(ModelSessionGuard {
         runtime: Some(runtime),
         model,

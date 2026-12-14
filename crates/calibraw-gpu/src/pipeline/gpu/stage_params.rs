@@ -159,13 +159,8 @@ pub(super) fn pack_camera_params(
         demosaic_mode: exposure.demosaic_mode.shader_value(),
         dual_threshold: exposure.dual_threshold.clamp(0.0, 100.0),
         frequency_chroma: exposure.frequency_chroma.clamp(0.0, 1.0),
-        view_transform_mode: ViewTransformMode::select(
-            raw,
-            &color.camera_profile,
-            exposure,
-            camera_linear_raster,
-        )
-        .shader_value(),
+        view_transform_mode: ViewTransformMode::select(raw, &color.camera_profile, exposure)
+            .shader_value(),
         padding_0: 0,
         padding_1: 0,
         highlight_options: [
@@ -330,7 +325,8 @@ pub(super) fn pack_scene_tone_params(ctx: &GpuParamContext<'_>) -> SceneToneUnif
     let (sigmoid_curve, sigmoid_power) = pack_sigmoid(tone_sigmoid_coefficients(exposure));
     let (reference_sigmoid_curve, reference_sigmoid_power) =
         pack_sigmoid(reference_sigmoid_coefficients());
-    let (hsl_hue_0, hsl_hue_1) = split_eight(exposure.hsl_hue);
+    let (hsl_hue_0, hsl_hue_1, hue_flags) =
+        mixer_hue::pack_mixer_hue(exposure.hsl_hue, exposure.mixer_hue_response);
     let (hsl_saturation_0, hsl_saturation_1) = split_eight(exposure.hsl_saturation);
     let (hsl_luminance_0, hsl_luminance_1) = split_eight(exposure.hsl_luminance);
     // Whether any active adjustment mask, as its photo's treatment packs it,
@@ -371,7 +367,12 @@ pub(super) fn pack_scene_tone_params(ctx: &GpuParamContext<'_>) -> SceneToneUnif
             ToneResponse::Rgb,
             exposure.blacks_response,
         ) | (u32::from(exposure.legacy_shadows) * LEGACY_SHADOWS)
-            | (u32::from(exposure.legacy_hsl_hue) * LEGACY_MIXER_HUE),
+            | highlights_flags(exposure.highlights_response)
+            | (u32::from(exposure.legacy_whites) * LEGACY_WHITES)
+            | hue_flags
+            | (u32::from(exposure.legacy_hsl_saturation) * LEGACY_MIXER_SATURATION)
+            | (u32::from(exposure.color_grading.legacy_luminance) * LEGACY_GRADING_LUMINANCE)
+            | added_haze_flags(exposure.added_haze_response),
         basic_tone: [
             exposure.highlights,
             exposure.shadows,

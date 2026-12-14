@@ -25,6 +25,7 @@ use super::defocus::{
     DefocusBindGroups, DefocusInputs, DefocusMap, DefocusRead, DefocusSources, DefocusSpans,
     DEFOCUS_PASSES, LOCAL_BINS,
 };
+use super::graphics_atlas::{GraphicsAtlas, GraphicsAtlasTexture, SlotGraphic};
 use super::scene::{
     air_light_layers, SceneAirLightKey, SceneAirLightRegion, SceneAirLightTarget,
     SceneAirLightUniform, SceneBakePrograms, SceneLightPrograms, SceneShadowLightsUniform,
@@ -421,6 +422,7 @@ struct BoundInputs<'a> {
     contours: &'a ContourInputs,
     scene_emission: &'a SceneEmissionInputs,
     look_lut: &'a LookLutInputs,
+    graphics: &'a GraphicsAtlasTexture,
     scene_bake: SceneBakeBindings<'a>,
     air_light: &'a AirLightInputs,
     styled_glow: &'a StyledGlowInputs,
@@ -758,6 +760,7 @@ impl InputBindingSources {
                     texture_binding(29, &self.display_linear),
                     buffer_binding(33, &self.mask_data),
                     texture_binding(61, &inputs.look_lut.view),
+                    texture_binding(62, &inputs.graphics.view),
                 ],
             )
         };
@@ -969,6 +972,8 @@ struct Allocated {
     /// The LUT that last failed to upload and why, so it is not retried for
     /// every render.
     look_lut_failure: Option<(LutId, String)>,
+    /// The text and images Text and Image draw.
+    graphics: GraphicsAtlas,
     /// This pipeline's scene bake, or the whole image's that a view of part
     /// of it shares.
     scene_bake: Option<Arc<SceneBake>>,
@@ -989,6 +994,7 @@ pub(super) struct EffectInputs {
     placeholder_contours: ContourInputs,
     placeholder_scene_emission: SceneEmissionInputs,
     placeholder_look_lut: LookLutInputs,
+    placeholder_graphics: GraphicsAtlasTexture,
     placeholder_scene_bake: PlaceholderSceneBake,
     placeholder_air_light: AirLightInputs,
     /// Compares with the shadow cubes (`SceneLightBindings`).
@@ -1011,6 +1017,8 @@ impl EffectInputs {
         let placeholder_scene_emission = SceneEmissionInputs::new(device, 1, 1, 1);
         // Never read: the view pass skips the LUT unless one was uploaded.
         let placeholder_look_lut = LookLutInputs::new(device, 1, None);
+        // Never read: the view pass draws no block without an atlas place.
+        let placeholder_graphics = GraphicsAtlasTexture::new(device, [1, 1], None);
         let scene_compare = scene_compare_sampler(device);
         let placeholder_scene_bake = PlaceholderSceneBake::new(device, &scene_compare);
         let placeholder_air_light = AirLightInputs::new(device, [1, 1], 1, None);
@@ -1024,6 +1032,7 @@ impl EffectInputs {
                 contours: &placeholder_contours,
                 scene_emission: &placeholder_scene_emission,
                 look_lut: &placeholder_look_lut,
+                graphics: &placeholder_graphics,
                 scene_bake: placeholder_scene_bake.bindings(),
                 air_light: &placeholder_air_light,
                 styled_glow: &styled_glow,
@@ -1038,6 +1047,7 @@ impl EffectInputs {
             placeholder_contours,
             placeholder_scene_emission,
             placeholder_look_lut,
+            placeholder_graphics,
             placeholder_scene_bake,
             placeholder_air_light,
             scene_compare,
@@ -1049,6 +1059,7 @@ impl EffectInputs {
                 scene_emission: None,
                 look_lut: None,
                 look_lut_failure: None,
+                graphics: GraphicsAtlas::default(),
                 scene_bake: None,
                 bound_lights_revision: 0,
                 air_light: None,
@@ -1163,6 +1174,35 @@ impl EffectInputs {
         Ok(())
     }
 
+    /// Uploads what `graphics` draw to the graphics atlas and writes their
+    /// places into `slots` (`GraphicsAtlas::prepare`), for an output frame of
+    /// `frame` pixels.
+    pub(super) fn prepare_graphics(
+        &self,
+        queue: &wgpu::Queue,
+        slots: &mut [MaskData],
+        graphics: &[SlotGraphic],
+        frame: [f32; 2],
+    ) -> Result<()> {
+        let mut allocated = self.lock();
+        let prepared = allocated
+            .graphics
+            .prepare(&self.device, queue, slots, graphics, frame);
+        // A failure may have released the texture.
+        if !matches!(prepared, Ok(false)) {
+            self.rebind(&mut allocated);
+        }
+        prepared.map(|_| ())
+    }
+
+    pub(super) fn clear_graphics(&self) {
+        let mut allocated = self.lock();
+        if allocated.graphics.texture().is_some() {
+            allocated.graphics = GraphicsAtlas::default();
+            self.rebind(&mut allocated);
+        }
+    }
+
     fn rebind(&self, allocated: &mut Allocated) {
         let revision = allocated
             .scene_bake
@@ -1192,6 +1232,10 @@ impl EffectInputs {
                     .look_lut
                     .as_ref()
                     .unwrap_or(&self.placeholder_look_lut),
+                graphics: allocated
+                    .graphics
+                    .texture()
+                    .unwrap_or(&self.placeholder_graphics),
                 scene_bake: match &scene_bake {
                     Some((bake, lights)) => bake.bindings(lights),
                     None => self.placeholder_scene_bake.bindings(),

@@ -49,6 +49,14 @@ impl InpaintState {
 }
 
 impl CalibRawApp {
+    pub(crate) fn set_ai_remove_quality(
+        &mut self,
+        quality: calibraw_ai::models::remove::RemoveQuality,
+    ) {
+        self.ai.ai_remove_quality = quality;
+        self.persist_performance_settings();
+    }
+
     /// Whether exporting the open edit marks it as AI-edited.
     pub(crate) fn exports_marked_ai_edited(&mut self) -> bool {
         let Some(raw) = self.develop.loaded_raw.as_ref() else {
@@ -179,7 +187,8 @@ impl CalibRawApp {
             existing,
             selection: selection.clone(),
             opacity: self.inpaint.brush_opacity,
-            model_path: self.big_lama_model_path(),
+            model_root: self.ai_model_root(),
+            quality: self.ai.ai_remove_quality,
             downloads,
             program_prewarm: self.export.gpu_prewarm.clone(),
             cancellation: Arc::clone(&cancellation),
@@ -412,11 +421,17 @@ impl CalibRawApp {
                                 completed as u64,
                                 total as u64,
                                 Some(tr("areas").to_owned()),
-                                tr("Applying Big-LaMa"),
+                                tr_fmt(
+                                    "Applying {model}",
+                                    &[("model", &self.ai.ai_remove_quality.label())],
+                                ),
                             )
                         }
                         AiJobUpdate::Progress(RemoveProgress { .. }) => {
-                            ForegroundProgress::indeterminate(tr("Applying Big-LaMa…"))
+                            ForegroundProgress::indeterminate(tr_fmt(
+                                "Applying {model}…",
+                                &[("model", &self.ai.ai_remove_quality.label())],
+                            ))
                         }
                     });
                 },
@@ -504,8 +519,7 @@ impl CalibRawApp {
                             requester: AiConsentRequester::Editor,
                         });
                         self.ui.notice = Some(
-                            tr("Big-LaMa needs to be installed or re-verified before Remove can continue.")
-                                .to_owned(),
+                            tr_fmt("{model} needs to be installed or re-verified before Remove can continue.", &[("model", &self.ai.ai_remove_quality.label())]),
                         );
                     } else if !error.contains("cancelled") {
                         let tool = pending_retouch

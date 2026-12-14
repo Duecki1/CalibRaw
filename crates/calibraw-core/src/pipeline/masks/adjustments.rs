@@ -14,11 +14,21 @@ pub struct LocalAdjustments {
     #[serde(default)]
     pub contrast_response: crate::pipeline::ToneResponse,
     pub highlights: f32,
+    #[serde(
+        default,
+        rename = "legacy_highlights",
+        with = "crate::migrations::highlights_reach",
+        skip_serializing_if = "crate::migrations::highlights_reach::is_protected"
+    )]
+    pub highlights_response: crate::pipeline::HighlightsResponse,
     pub shadows: f32,
     /// The response of this control in edits saved through schema 5.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legacy_shadows: bool,
     pub whites: f32,
+    /// Whites saved through schema 9 had a broad response around the median.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_whites: bool,
     pub blacks: f32,
     /// How [`Self::blacks`] treats colour, written like
     /// [`Self::contrast_response`].
@@ -32,6 +42,13 @@ pub struct LocalAdjustments {
     pub texture: f32,
     pub clarity: f32,
     pub dehaze: f32,
+    #[serde(
+        default,
+        rename = "legacy_dehaze",
+        with = "crate::migrations::added_haze",
+        skip_serializing_if = "crate::migrations::added_haze::is_protected"
+    )]
+    pub added_haze_response: crate::pipeline::AddedHazeResponse,
     /// As [`ExposureParams::brightness`](crate::pipeline::ExposureParams::brightness),
     /// inside the mask. Left out of files while zero.
     #[serde(default, skip_serializing_if = "crate::pipeline::geometry::is_zero")]
@@ -45,10 +62,18 @@ pub struct LocalAdjustments {
     pub tone_curve_green: crate::pipeline::PointCurve,
     pub tone_curve_blue: crate::pipeline::PointCurve,
     pub hsl_hue: [f32; 8],
-    /// The response of this control in edits saved through schema 5.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub legacy_hsl_hue: bool,
+    #[serde(
+        default,
+        rename = "legacy_hsl_hue",
+        with = "crate::migrations::mixer_hue",
+        skip_serializing_if = "crate::migrations::mixer_hue::is_wide"
+    )]
+    pub mixer_hue_response: crate::pipeline::MixerHueResponse,
     pub hsl_saturation: [f32; 8],
+    /// The response of negative [`Self::hsl_saturation`] in edits saved
+    /// through schema 6, which spares pale colours.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_hsl_saturation: bool,
     pub hsl_luminance: [f32; 8],
     /// As [`ExposureParams::monochrome_mix`](crate::pipeline::ExposureParams::monochrome_mix),
     /// inside the mask: the mix of a black-and-white photo, which renders
@@ -76,6 +101,8 @@ impl Default for LocalAdjustments {
             highlights: adjustment::HIGHLIGHTS.default,
             shadows: adjustment::SHADOWS.default,
             legacy_shadows: false,
+            highlights_response: crate::pipeline::HighlightsResponse::Protected,
+            legacy_whites: false,
             whites: adjustment::WHITES.default,
             blacks: adjustment::BLACKS.default,
             blacks_response: crate::pipeline::ToneResponse::Rgb,
@@ -86,6 +113,7 @@ impl Default for LocalAdjustments {
             texture: adjustment::TEXTURE.default,
             clarity: adjustment::CLARITY.default,
             dehaze: adjustment::DEHAZE.default,
+            added_haze_response: crate::pipeline::AddedHazeResponse::Protected,
             brightness: adjustment::BRIGHTNESS.default,
             tone_curve: crate::pipeline::PointCurve::linear(),
             tone_curve_response: crate::pipeline::ToneResponse::Rgb,
@@ -93,8 +121,9 @@ impl Default for LocalAdjustments {
             tone_curve_green: crate::pipeline::PointCurve::linear(),
             tone_curve_blue: crate::pipeline::PointCurve::linear(),
             hsl_hue: [0.0; 8],
-            legacy_hsl_hue: false,
+            mixer_hue_response: crate::pipeline::MixerHueResponse::Wide,
             hsl_saturation: [0.0; 8],
+            legacy_hsl_saturation: false,
             hsl_luminance: [0.0; 8],
             monochrome_mix: [0.0; 8],
             point_colors: crate::pipeline::PointColors::default(),

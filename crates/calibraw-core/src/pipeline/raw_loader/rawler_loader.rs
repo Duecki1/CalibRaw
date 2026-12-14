@@ -13,7 +13,6 @@ use super::{
 };
 use crate::pipeline::{color_profile::DcpProfile, noise::NoiseProfile, LateralChromaticAberration};
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use gain_map::BayerGainMaps;
 use rawler::decoders::{
     Decoder, FormatHint, Orientation, RawDecodeParams, RawMetadata, WellKnownIFD,
 };
@@ -30,8 +29,6 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
-
-mod gain_map;
 
 const TIFF_TAG_PLANAR_CONFIGURATION: u16 = 284;
 const TIFF_COMPRESSION_LOSSLESS_JPEG: usize = 7;
@@ -243,6 +240,27 @@ impl Geometry {
         )
     }
 
+    fn lens_shading(
+        self,
+        bytes: &[u8],
+        mosaic: CfaKind,
+        channel_at: impl Fn(usize, usize) -> u8,
+    ) -> Result<Option<crate::pipeline::LensShadingMap>> {
+        let [top, left, bottom, right] = self.active_area;
+        let [width, height] = self.dimensions();
+        super::dng_gain_map::lens_shading(
+            bytes,
+            [right - left, bottom - top],
+            mosaic,
+            |x, y| channel_at(left + x, top + y),
+            |u, v| {
+                let (x, y) =
+                    self.source_position(u * f64::from(width - 1), v * f64::from(height - 1));
+                (x - left as f64, y - top as f64)
+            },
+        )
+    }
+
     /// [`Self::source`] for a position between pixel centres.
     fn source_position(self, x: f64, y: f64) -> (f64, f64) {
         let (transpose, horizontal, vertical) = self.orientation.to_flips();
@@ -313,6 +331,14 @@ fn is_monochrome_dng(raw: &IFD) -> Result<bool> {
     )
 }
 
+fn opcode_list_2(raw: &IFD) -> Result<&[u8]> {
+    match entry(raw, DngTag::OpcodeList2 as u16).map(|e| &e.value) {
+        None => Ok(&[]),
+        Some(Value::Undefined(bytes) | Value::Byte(bytes)) => Ok(bytes),
+        _ => bail!("DNG OpcodeList2 is not a byte list"),
+    }
+}
+
 fn validate_layout(input: &Input) -> Result<SampleDecoder> {
     let raw = &*input.raw;
     let cpp =
@@ -345,14 +371,8 @@ fn validate_layout(input: &Input) -> Result<SampleDecoder> {
             "non-square DNG pixels are unsupported"
         );
     }
-    // Rawler 0.8 applies LinearizationTable and supported interleave factors,
-    // but no DNG opcode lists. OpcodeList2 GainMaps (phone lens shading) are
-    // applied as the photo's lens shading (`gain_map`); its other opcodes are
-    // skipped with a diagnostic rather than block the decode.
-    // Keep other unimplemented raw-stage corrections strict. Ignoring these
-    // could change the interpretation of the sensor samples in less predictable
-    // ways. A DNG with an OpcodeList1 decodes through LibRaw instead, whose
-    // loader repairs the bad pixels it lists (`libraw_loader::declared_defects`).
+    // Keep LibRaw's crop and bad-pixel handling for DNGs that need
+    // this fallback. Both backends apply OpcodeList2 to the active area.
     for tag in [DngTag::OpcodeList1, DngTag::OpcodeList3] {
         ensure!(
             entry(raw, tag as u16).is_none(),
@@ -438,7 +458,61 @@ fn decode(path: &Path, input: &Input, samples: SampleDecoder) -> Result<RawImage
             "DNG lossless JPEG uses restart markers; pixel samples decoded through LibRaw",
         );
     }
+    if number(&input.raw, TiffCommonTag::Compression as u16)?
+        == Some(CompressionMethod::LossyJPEG as usize)
+    {
+        saturate_lossy_dng(input, &mut image.data)?;
+    }
     Ok(image)
+}
+
+/// Rawler 0.8 narrows dithered LinearizationTable values to u16 without
+/// saturation. Probe the two ends of its 11-bit dither range for each JPEG
+/// code. Only tables whose maximum wraps below their minimum need a second
+/// decode. Keep every other sample, including the original dither, intact.
+fn saturate_lossy_dng(input: &Input, data: &mut RawImageData) -> Result<()> {
+    let tag = DngTag::LinearizationTable as u16;
+    let Some(Value::Short(points)) = entry(&input.raw, tag).map(|e| &e.value) else {
+        return Ok(());
+    };
+    if points.is_empty() {
+        return Ok(());
+    }
+    // Compression 34892 uses 8-bit JPEG. Short tables repeat the last entry.
+    let table = rawler::bits::LookupTable::new_with_bits(points, 8);
+    let minimum: [u16; 256] = std::array::from_fn(|i| {
+        let low = table.dither(i as u16, &mut 0);
+        let high = table.dither(i as u16, &mut 2047);
+        if high < low {
+            low
+        } else {
+            0
+        }
+    });
+    if minimum == [0; 256] {
+        return Ok(());
+    }
+
+    // Only the original code distinguishes a wrapped highlight from a real
+    // shadow. Remove the table from a private copy of the IFD, not the file.
+    let mut raw = (*input.raw).clone();
+    raw.entries.remove(&tag);
+    let codes = rawler::decoders::plain_image_from_ifd(&raw, &input.source)
+        .context("read lossy DNG codes before linearization")?;
+    let (RawImageData::Integer(samples), RawImageData::Integer(codes)) = (data, codes) else {
+        bail!("expected integer JPEG samples");
+    };
+    ensure!(
+        samples.len() == codes.len(),
+        "lossy DNG sample counts differ"
+    );
+    for (sample, code) in samples.iter_mut().zip(codes) {
+        let code = u8::try_from(code).context("invalid 8-bit JPEG code")?;
+        if *sample < minimum[usize::from(code)] {
+            *sample = u16::MAX;
+        }
+    }
+    Ok(())
 }
 
 fn embedded_profile(path: &Path, input: &Input) -> Result<DcpProfile> {
@@ -522,8 +596,9 @@ impl CameraColor {
     }
 
     fn from_dng(path: &Path, input: &Input) -> Result<Self> {
-        let baseline_exposure =
-            values::<1>(&input.raw, &input.root, DngTag::BaselineExposure)?.map(|v| v[0]);
+        // DNG defines a missing BaselineExposure as zero, including monochrome.
+        let [ev] = values::<1>(&input.raw, &input.root, DngTag::BaselineExposure)?.unwrap_or([0.0]);
+        let baseline_exposure = Some(ev);
         if is_monochrome_dng(&input.raw)? {
             return Ok(Self::monochrome(baseline_exposure));
         }
@@ -657,7 +732,7 @@ struct ChosenProfile {
 fn adapt(
     image: RawImage,
     geometry: Geometry,
-    gain_maps: Option<BayerGainMaps>,
+    opcodes: &[u8],
     color: CameraColor,
     md: RawMetadata,
     path: &Path,
@@ -898,24 +973,7 @@ fn adapt(
             }
             loaded.color_indices =
                 CompactPixelMap::repeating(width, height, tile_w as u32, tile_h as u32, indices);
-            if let Some(maps) = &gain_maps {
-                let shading = if period == 2 {
-                    maps.lens_shading(geometry, channel_at)
-                } else {
-                    Err(anyhow!("GainMaps of an X-Trans mosaic are not applied"))
-                };
-                match shading {
-                    Ok(shading) => {
-                        loaded.lens_shading = Some(shading);
-                        crate::diagnostics::record(
-                            "DNG OpcodeList2 GainMaps applied as lens shading",
-                        );
-                    }
-                    Err(error) => gain_map::skipped_opcodes(&format!(
-                        "{error:#}; decoding without its GainMaps"
-                    )),
-                }
-            }
+            loaded.lens_shading = geometry.lens_shading(opcodes, loaded.cfa_kind, channel_at)?;
             loaded.black_levels_per_pixel =
                 oriented_black_levels(geometry, [black.width, black.height], |x, y| {
                     black_at(x, y, 0)
@@ -959,9 +1017,8 @@ fn adapt(
                     "floating-point monochrome DNG is not supported by the integer GPU sensor path"
                 );
             };
-            if gain_maps.is_some() {
-                gain_map::skipped_opcodes("GainMaps of a monochrome sensor are not applied");
-            }
+            loaded.lens_shading = geometry
+                .lens_shading(opcodes, CfaKind::Monochrome, |_, _| MONOCHROME_COLOR_INDEX)?;
             loaded.cfa_kind = CfaKind::Monochrome;
             loaded.color_indices =
                 CompactPixelMap::repeating(width, height, 1, 1, vec![MONOCHROME_COLOR_INDEX]);
@@ -989,9 +1046,7 @@ fn adapt(
             );
         }
         RawPhotometricInterpretation::LinearRaw => {
-            if gain_maps.is_some() {
-                gain_map::skipped_opcodes("GainMaps of a LinearRaw image are not applied");
-            }
+            super::dng_opcodes::require_optional(opcodes, 2)?;
             ensure!(
                 image.cpp == 3,
                 "only three-channel RGB LinearRaw is supported"
@@ -1107,7 +1162,7 @@ pub(super) fn load_raw_file_with_profile_selection(
     guarded(|| {
         let input = open(path)?;
         let samples = validate_layout(&input)?;
-        let gain_maps = BayerGainMaps::read(&input.raw, input.geometry);
+        let opcodes = opcode_list_2(&input.raw)?;
         let image = decode(path, &input, samples)?;
         let (signature, selection) = shared::resolve_camera_profiles(
             path,
@@ -1124,7 +1179,7 @@ pub(super) fn load_raw_file_with_profile_selection(
             profile: selection.profile,
             source: selection.source,
         };
-        let mut loaded = adapt(image, input.geometry, gain_maps, color, md, path, chosen)?;
+        let mut loaded = adapt(image, input.geometry, opcodes, color, md, path, chosen)?;
         record_pentax_dng_lens(&mut loaded, &input.root);
         set_profile_candidates(&mut loaded, selection.candidates);
         crate::diagnostics::record("RAW decode completed through Rawler backend");
@@ -1155,7 +1210,7 @@ pub(super) fn load_proprietary_raw_file_with_profile_selection(
             profile: selection.profile,
             source: selection.source,
         };
-        let mut loaded = adapt(image, geometry, None, color, md, path, chosen)?;
+        let mut loaded = adapt(image, geometry, &[], color, md, path, chosen)?;
         set_profile_candidates(&mut loaded, selection.candidates);
         crate::diagnostics::record("RAW decode completed through Rawler fallback backend");
         Ok(loaded)
@@ -1177,7 +1232,7 @@ pub(super) fn load_proprietary_raw_file_with_dcp(
             profile: Some(profile),
             source: Some(candidate.path.clone()),
         };
-        let mut loaded = adapt(image, geometry, None, color, md, path, chosen)?;
+        let mut loaded = adapt(image, geometry, &[], color, md, path, chosen)?;
         set_profile_candidates(&mut loaded, vec![candidate]);
         crate::diagnostics::record(
             "DCP-backed RAW decode completed through Rawler fallback backend",
@@ -1230,7 +1285,7 @@ pub(super) fn load_raw_file_with_dcp(path: &Path, profile_path: &Path) -> Result
             DcpProfile::from_path(profile_path)?.context("not a DNG camera profile")?;
         let input = open(path)?;
         let samples = validate_layout(&input)?;
-        let gain_maps = BayerGainMaps::read(&input.raw, input.geometry);
+        let opcodes = opcode_list_2(&input.raw)?;
         let color = CameraColor::from_dng(path, &input)?;
         profile.camera_calibration_signature = color.embedded.camera_calibration_signature.clone();
         let name = profile.name.clone().unwrap_or_else(|| {
@@ -1249,7 +1304,7 @@ pub(super) fn load_raw_file_with_dcp(path: &Path, profile_path: &Path) -> Result
             profile: Some(profile),
             source: Some(profile_path.to_owned()),
         };
-        let mut loaded = adapt(image, input.geometry, gain_maps, color, md, path, chosen)?;
+        let mut loaded = adapt(image, input.geometry, opcodes, color, md, path, chosen)?;
         record_pentax_dng_lens(&mut loaded, &input.root);
         set_profile_candidates(
             &mut loaded,
@@ -1303,9 +1358,8 @@ fn thumbnail_from_dynamic_image(
     orientation: Orientation,
 ) -> Result<RawThumbnail> {
     ensure!(maximum_edge > 0, "thumbnail edge must be non-zero");
-    let resized = preview
-        .thumbnail(maximum_edge.min(8192), maximum_edge.min(8192))
-        .to_rgba8();
+    let resized =
+        crate::thumbnail_cache::downscale_to_fit(preview, maximum_edge.min(8192)).into_rgba8();
     ensure!(
         resized.width() > 0 && resized.height() > 0,
         "DNG preview has invalid dimensions"

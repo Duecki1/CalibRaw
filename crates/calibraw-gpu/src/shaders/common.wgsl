@@ -56,10 +56,10 @@ fn view_transform_renders_scene() -> bool {
         || mode == VIEW_TRANSFORM_PROFILE_TONE_RETONE;
 }
 
-// `metadata.w` packs the mask effect's shader ID above eight flag bits. Of
+// `metadata.w` packs the mask effect's shader ID above sixteen flag bits. Of
 // these, an effect slot's lowest four hold its light's channel of the light
 // bake plus one, or 0 (`assign_scene_bake_lights` in mask_params.rs).
-const MASK_EFFECT_ID_SHIFT: u32 = 8u;
+const MASK_EFFECT_ID_SHIFT: u32 = 16u;
 const MASK_SCENE_BAKE_LIGHT_BITS: u32 = 0xfu;
 
 // Tone controls saved before the RGB response, which map the luminance and
@@ -72,6 +72,25 @@ const LEGACY_LUMINANCE_CONTRAST: u32 = 16u;
 const LEGACY_LUMINANCE_BLACKS: u32 = 32u;
 const LEGACY_SHADOWS: u32 = 64u;
 const LEGACY_MIXER_HUE: u32 = 128u;
+// Negative mixer Saturation saved through schema 6, which spares pale colours
+// (`apply_color_mixer_values` in view_transform.wgsl), in the same places.
+const LEGACY_MIXER_SATURATION: u32 = 256u;
+// Color Grading wheel Luminance saved through schema 6, which can reverse tones
+// (`apply_color_grading_wheels` in view_transform.wgsl), in the same places.
+const LEGACY_GRADING_LUMINANCE: u32 = 512u;
+// Negative Dehaze saved through schema 6, which can reverse the brightest
+// tones (`dehaze_amount_at` in scene_adjustments.wgsl), in the same places.
+const LEGACY_DEHAZE: u32 = 1024u;
+// Ordered mixer Hue with 45% travel saved in schemas 6 and 7.
+const LIMITED_MIXER_HUE: u32 = 2048u;
+// Negative Highlights saved through schema 8 (tonemap.wgsl).
+const LEGACY_HIGHLIGHTS: u32 = 4096u;
+// Added haze saved in schemas 7 and 8, without protection near airlight.
+const ORDERED_DEHAZE: u32 = 8192u;
+// migration: remove in v2.0.0, with the schema 9 Whites response.
+const LEGACY_WHITES: u32 = 16384u;
+// migration: remove in v2.0.0, with HighlightsResponse::Broad.
+const BROAD_HIGHLIGHTS: u32 = 32768u;
 
 // `SceneToneUniforms::treatment.x` of a black-and-white photo (Rust
 // `Treatment::Monochrome`, `apply_monochrome_mix` in view_transform.wgsl); a

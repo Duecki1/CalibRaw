@@ -2,6 +2,7 @@ mod controls;
 pub(super) mod fog;
 mod generated;
 pub(super) mod glow;
+pub(super) mod image;
 mod instances;
 pub(super) mod legacy;
 pub(super) mod lens_blur;
@@ -9,6 +10,7 @@ pub(super) mod light_shafts;
 pub(in crate::ui::sidebar) mod picker;
 pub(super) mod radial_blur;
 pub(super) mod relight;
+pub(super) mod text;
 pub(super) mod tilt_shift;
 pub(super) mod vignette;
 

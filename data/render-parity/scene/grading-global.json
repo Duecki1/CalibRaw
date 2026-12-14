@@ -1,0 +1,32 @@
+{
+  "schema_version": 9,
+  "edits": {
+    "exposure": {
+      "sharpen_amount": 0,
+      "color_grading": {
+        "shadows": {
+          "hue": 0.0,
+          "saturation": 0.0,
+          "luminance": 100
+        },
+        "midtones": {
+          "hue": 0.0,
+          "saturation": 0.0,
+          "luminance": -100
+        },
+        "highlights": {
+          "hue": 0.0,
+          "saturation": 0.0,
+          "luminance": 0.0
+        },
+        "global": {
+          "hue": 0.0,
+          "saturation": 0.0,
+          "luminance": -100
+        },
+        "blending": 50,
+        "balance": 0.0
+      }
+    }
+  }
+}

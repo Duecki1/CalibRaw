@@ -431,8 +431,11 @@ pub(crate) struct PreparedPreviewRebuild {
     pub(super) ai_enabled: bool,
 }
 
-pub(crate) enum PreviewRebuildEvent {
-    Finished(Result<PreparedPreviewRebuild, String>),
+pub(crate) enum PreviewRebuild {
+    Preparing(mpsc::Receiver<Result<PreparedPreviewRebuild, String>>),
+    /// The proxy is ready. Building its graph must wait for the programs
+    /// selected by the latest edit.
+    WaitingForPrograms(PreparedPreviewRebuild),
 }
 
 pub(crate) struct PreparedPreviewDetail {
@@ -588,7 +591,7 @@ pub(crate) struct PreviewState {
     /// that is clearly larger than the new density asks for, instead of
     /// keeping it as sufficient.
     pub(crate) shrink_oversized: bool,
-    pub(crate) rebuild_receiver: Option<mpsc::Receiver<PreviewRebuildEvent>>,
+    pub(crate) fitted_rebuild: Option<PreviewRebuild>,
     pub(crate) detail_rebuild: Option<DetailRebuild>,
     pub(crate) original_exposure: ExposureParams,
     /// The original shows: Compare is on or a touch hold shows it

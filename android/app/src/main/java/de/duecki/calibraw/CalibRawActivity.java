@@ -53,6 +53,8 @@ public final class CalibRawActivity extends NativeActivity {
     private static final int OPEN_LUT_FILES = 1004;
     private static final int OPEN_WATERMARK_IMAGE = 1005;
     private static final int LINK_FOLDER = 1006;
+    private static final int OPEN_EFFECT_IMAGE = 1007;
+    private static final int OPEN_FONT_FILE = 1008;
     // A launch with this extra set to true times GPU processing stages
     // (`cargo xtask android-bench`).
     private static final String EXTRA_GPU_STAGE_TIMING = "de.duecki.calibraw.GPU_STAGE_TIMING";
@@ -61,6 +63,8 @@ public final class CalibRawActivity extends NativeActivity {
     private ProfileImporter profileImporter;
     private StagedFileImporter lutImporter;
     private StagedFileImporter watermarkImporter;
+    private StagedFileImporter effectImageImporter;
+    private StagedFileImporter fontImporter;
     private ExportPublisher exportPublisher;
     private TaskNotificationController taskNotificationController;
     // Created on first use; UI thread only.
@@ -161,6 +165,12 @@ public final class CalibRawActivity extends NativeActivity {
                 this,
                 StagedFileImporter.WATERMARK,
                 CalibRawActivity::nativeOnWatermarkImagePicked);
+        effectImageImporter = new StagedFileImporter(
+                this,
+                StagedFileImporter.EFFECT_IMAGE,
+                CalibRawActivity::nativeOnEffectGraphicPicked);
+        fontImporter = new StagedFileImporter(
+                this, StagedFileImporter.FONT, CalibRawActivity::nativeOnEffectGraphicPicked);
         exportPublisher = new ExportPublisher(this, CalibRawActivity::nativeOnExportPublished);
 
         configureSystemBarsAndInsets();
@@ -443,6 +453,7 @@ public final class CalibRawActivity extends NativeActivity {
     private static native void nativeOnLutFilesPicked(String stagingDirectory, String error);
     private static native void nativeOnWatermarkImagePicked(
             String stagingDirectory, String error);
+    private static native void nativeOnEffectGraphicPicked(String stagingDirectory, String error);
     private static native void nativeOnExportPublished(String location, String uri, String error);
 
     public void openRawDocument() {
@@ -470,6 +481,16 @@ public final class CalibRawActivity extends NativeActivity {
                 watermarkImporter.createFilePickerIntent(), OPEN_WATERMARK_IMAGE));
     }
 
+    public void openEffectImage() {
+        runOnUiThread(() -> startActivityForResult(
+                effectImageImporter.createFilePickerIntent(), OPEN_EFFECT_IMAGE));
+    }
+
+    public void openFontFile() {
+        runOnUiThread(() -> startActivityForResult(
+                fontImporter.createFilePickerIntent(), OPEN_FONT_FILE));
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -479,6 +500,10 @@ public final class CalibRawActivity extends NativeActivity {
             lutImporter.handleFilePickerResult(resultCode, data);
         } else if (requestCode == OPEN_WATERMARK_IMAGE) {
             watermarkImporter.handleFilePickerResult(resultCode, data);
+        } else if (requestCode == OPEN_EFFECT_IMAGE) {
+            effectImageImporter.handleFilePickerResult(resultCode, data);
+        } else if (requestCode == OPEN_FONT_FILE) {
+            fontImporter.handleFilePickerResult(resultCode, data);
         } else if (requestCode == OPEN_RAW_DOCUMENT) {
             storageManager.handleRawDocumentResult(resultCode, data);
         } else if (requestCode == LINK_FOLDER) {

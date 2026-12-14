@@ -341,7 +341,7 @@ fn apply(settings: &mut TiltShiftEffectSettings, edit: EffectHandleEdit) {
         EffectHandleEdit::Angle(angle) => settings.angle = angle,
         EffectHandleEdit::FocusWidth(width) => settings.focus_width = width,
         EffectHandleEdit::Feather(width) => settings.feather = width,
-        EffectHandleEdit::Depth(_) | EffectHandleEdit::Select => {}
+        EffectHandleEdit::Depth(_) | EffectHandleEdit::Size(_) | EffectHandleEdit::Select => {}
     }
 }
 

@@ -237,12 +237,16 @@ fn profile_tone_value(value: f32) -> f32 {
     return profile_tone_curve_value(profile_tone_shoulder(max(value, 0.0)));
 }
 
-// Encodes display-linear Rec.2020 as sRGB. Colours inside sRGB with room to
-// spare are converted exactly; others are compressed into it
-// (Color::compress_display_gamut_srgb). Mirrors
-// display_linear_rec2020_to_srgb in color_profile.rs.
-fn apply_output_encoding(rgb: vec3<f32>) -> vec3<f32> {
+// Display-linear Rec.2020 to sRGB, matching OutputTransform::transform_rgb.
+// The standalone export finisher has no camera uniforms, so its caller
+// supplies the same source classification as the preview.
+fn apply_output_encoding(rgb: vec3<f32>, developed: bool) -> vec3<f32> {
     let output_linear = Common::REC2020_TO_SRGB * rgb;
-    let mapped = Color::compress_display_gamut_srgb(output_linear);
+    var mapped: vec3<f32>;
+    if developed {
+        mapped = Color::compress_developed_srgb(output_linear);
+    } else {
+        mapped = Color::compress_display_gamut_srgb(output_linear);
+    }
     return clamp(Color::srgb_oetf(mapped), vec3<f32>(0.0), vec3<f32>(1.0));
 }

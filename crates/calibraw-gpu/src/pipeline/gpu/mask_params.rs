@@ -1,7 +1,9 @@
 //! Packing of local adjustment masks and mask effects into `MaskData` slots.
 
+use super::graphics_atlas::SlotGraphic;
 use super::*;
 use crate::pipeline::effect_lanes::{light_rays, light_shafts, options, relight};
+use crate::pipeline::MaskEffectSettings;
 use crate::pipeline::{EffectLanes, PackContext};
 
 /// Bits of `metadata[2]` of an effect slot that hold its instance; the bits
@@ -114,7 +116,8 @@ pub(super) fn pack_adjustment_mask(mask: &LocalMask, monochrome: bool) -> MaskDa
     let curve_flags = adjustment.curve_feature_flags();
     let has_grading = adjustment.has_color_grading();
     let has_hue = adjustment.hue.abs() > 1e-6;
-    let (hsl_hue_0, hsl_hue_1) = split_eight(adjustment.hsl_hue);
+    let (hsl_hue_0, hsl_hue_1, hue_flags) =
+        mixer_hue::pack_mixer_hue(adjustment.hsl_hue, adjustment.mixer_hue_response);
     let (hsl_saturation_0, hsl_saturation_1) = split_eight(adjustment.hsl_saturation);
     let (hsl_luminance_0, hsl_luminance_1) = split_eight(adjustment.hsl_luminance);
     let mut point_colors = [PackedPointColor::zeroed(); MAX_POINT_COLORS];
@@ -135,7 +138,12 @@ pub(super) fn pack_adjustment_mask(mask: &LocalMask, monochrome: bool) -> MaskDa
                     adjustment.blacks_response,
                 )
                 | (u32::from(adjustment.legacy_shadows) * LEGACY_SHADOWS)
-                | (u32::from(adjustment.legacy_hsl_hue) * LEGACY_MIXER_HUE),
+                | highlights_flags(adjustment.highlights_response)
+                | (u32::from(adjustment.legacy_whites) * LEGACY_WHITES)
+                | hue_flags
+                | (u32::from(adjustment.legacy_hsl_saturation) * LEGACY_MIXER_SATURATION)
+                | (u32::from(adjustment.color_grading.legacy_luminance) * LEGACY_GRADING_LUMINANCE)
+                | added_haze_flags(adjustment.added_haze_response),
         ],
         adjust_0: [
             effect_params::adjustment::EXPOSURE.clamp(adjustment.exposure),
@@ -198,27 +206,42 @@ pub(super) fn render_mask_slot_count(masks: &MaskStack) -> usize {
 }
 
 /// The slots of `masks`, of a photo that renders black and white when
-/// `monochrome` ([`ExposureParams::renders_monochrome`]).
-pub(super) fn pack_mask_params(masks: &MaskStack, monochrome: bool) -> Box<[MaskData]> {
+/// `monochrome` ([`ExposureParams::renders_monochrome`]), and what their
+/// active Text and Image slots draw (graphics_atlas.rs).
+pub(super) fn pack_mask_params(
+    masks: &MaskStack,
+    monochrome: bool,
+) -> (Box<[MaskData]>, Vec<SlotGraphic>) {
     let mut packed = vec![MaskData::zeroed(); MAX_RENDER_MASK_SLOTS].into_boxed_slice();
+    let mut graphics = Vec::new();
     let mut slot = 0;
     // Validation keeps every list within its places (MAX_EFFECT_COMPONENTS),
     // which MAX_RENDER_MASK_SLOTS covers; slots past it are left out rather
     // than written out of bounds.
-    let mut place = |data: MaskData, layer: u32| {
+    let mut place = |data: MaskData, layer: u32, settings: &MaskEffectSettings| {
         if let Some(destination) = packed.get_mut(slot) {
             *destination = data;
             destination.point_color_meta[2] = layer;
+            if let Some(effect) = data.active_effect() {
+                let instance = (data.metadata[2] & ((1 << INSTANCE_BITS) - 1)) as usize;
+                if let Some(content) = settings.graphic(effect, instance) {
+                    graphics.push(SlotGraphic { slot, content });
+                }
+            }
             slot += 1;
         }
     };
     for (layer, mask) in masks.masks.iter().enumerate() {
         let layer = layer as u32;
         if mask.effect == MaskEffect::Adjustment {
-            place(pack_adjustment_mask(mask, monochrome), layer);
+            place(
+                pack_adjustment_mask(mask, monochrome),
+                layer,
+                &mask.effect_settings,
+            );
         } else {
             for data in pack_effect_slots(mask.effect, &mask.effect_settings, mask.enabled) {
-                place(data, layer);
+                place(data, layer, &mask.effect_settings);
             }
         }
         for component in &mask.effect_components {
@@ -227,18 +250,18 @@ pub(super) fn pack_mask_params(masks: &MaskStack, monochrome: bool) -> Box<[Mask
                 &component.settings,
                 mask.enabled && component.enabled,
             ) {
-                place(data, layer);
+                place(data, layer, &component.settings);
             }
         }
     }
     for component in &masks.global_effects {
         for data in pack_effect_slots(component.effect, &component.settings, component.enabled) {
-            place(data, u32::MAX);
+            place(data, u32::MAX, &component.settings);
         }
     }
     let used = slot;
     assign_scene_bake_lights(&mut packed[..used]);
-    packed
+    (packed, graphics)
 }
 
 /// Gives the first Relight slots that light the scene and cast shadows, every

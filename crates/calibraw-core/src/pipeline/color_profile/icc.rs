@@ -182,6 +182,20 @@ fn device_to_rec2020_from_colorants(device_to_pcs: [[f32; 3]; 3]) -> Result<[[f3
     ))
 }
 
+/// A matrix/shaper profile has three independent curves. The linear matrix
+/// can be applied once to each average, after the thumbnail reduction.
+pub(in crate::pipeline) fn input_transfer_table(
+    bytes: &[u8],
+    max_code: usize,
+) -> Result<(Vec<[f32; 3]>, crate::matrix::Matrix3)> {
+    let profile = MatrixShaperProfile::parse_input(bytes)?;
+    let matrix = device_to_rec2020_from_colorants(profile.device_to_pcs)?;
+    let table = (0..=max_code)
+        .map(|code| profile.decode([code as f32 / max_code as f32; 3]))
+        .collect();
+    Ok((table, matrix))
+}
+
 pub(in crate::pipeline) fn convert_input_rgb_to_rec2020(
     bytes: &[u8],
     rgb: &mut [f32],

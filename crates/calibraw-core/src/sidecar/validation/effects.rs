@@ -1,15 +1,70 @@
 //! Validation of mask effect settings against their controls' specs.
 
 use super::*;
-use crate::pipeline::{EffectControl, EffectControls, MaskEffect, MaskEffectSettings};
+use crate::pipeline::graphics::fonts::MAX_FONT_ID_BYTES;
+use crate::pipeline::graphics::{MAX_TEXT_CHARS, MAX_TEXT_LINES};
+use crate::pipeline::{
+    EffectControl, EffectControls, MaskEffect, MaskEffectSettings, MaskStack, TextEffectSettings,
+};
 
 /// Checks every effect's settings, whichever effect the slot shows: each
 /// value must be finite and within its control's range.
 pub(super) fn validate_effect_settings(settings: &MaskEffectSettings) -> Result<(), SidecarError> {
     // Controls lend their values mutably, for the cards; validation reads a copy.
-    let mut settings = *settings;
+    validate_text_blocks(&settings.text)?;
+    let mut settings = settings.clone();
     for (effect, controls) in settings.all_controls() {
         validate_effect_controls(effect, &controls)?;
+    }
+    Ok(())
+}
+
+/// Checks what Text's controls do not hold: each block's text and font. An
+/// Image's file was checked as it decoded (`GraphicImage::from_encoded`).
+fn validate_text_blocks(settings: &TextEffectSettings) -> Result<(), SidecarError> {
+    for block in settings.blocks.as_slice() {
+        if block.text.chars().count() > MAX_TEXT_CHARS
+            || block.text.split('\n').count() > MAX_TEXT_LINES
+        {
+            return invalid("Text mask effect holds too much text");
+        }
+        let font = block.font.as_str();
+        let well_formed = !font.is_empty()
+            && font.len() <= MAX_FONT_ID_BYTES
+            && font
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+        if !well_formed {
+            return invalid("Text mask effect names an invalid font");
+        }
+    }
+    Ok(())
+}
+
+/// Checks that the Image effects' images of `stack` decode, all together,
+/// within the memory its other assets may take ([`MAX_DECODED_ASSET_BYTES`]).
+pub(super) fn validate_graphic_images(stack: &MaskStack) -> Result<(), SidecarError> {
+    let settings = stack
+        .global_effects
+        .iter()
+        .map(|component| &component.settings)
+        .chain(stack.masks.iter().flat_map(|mask| {
+            std::iter::once(&mask.effect_settings).chain(
+                mask.effect_components
+                    .iter()
+                    .map(|component| &component.settings),
+            )
+        }));
+    let mut decoded = 0u64;
+    for settings in settings {
+        for item in settings.image.items.as_slice() {
+            if let Some(image) = &item.image {
+                decoded = decoded.saturating_add(image.decoded_bytes());
+            }
+        }
+    }
+    if decoded > MAX_DECODED_ASSET_BYTES {
+        return invalid("Image mask effects exceed the decoded image memory safety limit");
     }
     Ok(())
 }

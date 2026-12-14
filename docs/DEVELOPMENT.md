@@ -20,6 +20,17 @@ export PKG_CONFIG_PATH="$HOME/.local/calibraw-libraw/lib/pkgconfig"
 export LD_LIBRARY_PATH="$HOME/.local/calibraw-libraw/lib"
 ```
 
+`CALIBRAW_LIBRAW_NIKON_HE=off` builds LibRaw without its Nikon HE/HE*
+decoder (intoPIX TicoRAW, a patent-licensed codec) by compiling
+`packaging/libraw/nikonhe-disabled.cpp` in its place; those files then fail
+to open with `ExcludedFormat::NikonHighEfficiency`. Android takes
+`-PcalibrawLibrawNikonHe=off`, and the Flatpak manifest always uses the stub.
+GitHub release workflows set it `on`; Google Play, F-Droid and Flathub builds
+leave it out. HEIC/HEIF decoding (HEVC) is the `heic` feature of
+`calibraw-ui`, off in every official build ([README](../README.md#patent-licensed-formats)).
+Keep the stub's functions in step with LibRaw's `nikonhe.cpp` when moving the
+pin; the Android build stops if `nikonhe.cpp` disappears.
+
 To move the pin, update `Cargo.toml`, `scripts/build_libraw.sh`,
 `android/app/src/main/cpp/CMakeLists.txt`, the Flatpak manifest and the
 `libraw-<commit>` cache key in `build-linux-appimage.yml` together.
@@ -172,11 +183,20 @@ ones and a missing automatic ONNX Runtime. `CALIBRAW_PARITY_RUNTIME` loads a spe
 `CALIBRAW_PARITY_GPU=1` keeps GPU acceleration on to compare GPU sessions
 with the CPU goldens. `CALIBRAW_PARITY_BLESS=1` rewrites the goldens and
 their pins from CPU sessions; do it only for an intended output change, and
-review the new goldens like code. The Remove and X-Trans denoise cases
-render or demosaic on the GPU first, so their goldens hold only on the
-adapter that blessed them. The file header documents the formats.
+review the new goldens like code. Only the Remove case renders on the GPU
+before inference, so its goldens hold only on the adapter that blessed
+them. Both denoise cases run directly on sensor data. The file header documents the formats.
 
 ### AI quality ratings
+
+Desktop Remove defaults to Big-LaMa. FLUX 512 and 1024 share the five files in
+`flux-remove-1/` under the model root. Each pass generates at its crop's
+size, up to 512px or 1024px. On CPU, the four transformer steps can take
+several minutes per crop.
+
+AI denoise offers Greycard Fast by default and Greycard Best. Its cost
+depends on the number of RAW sensor tiles, so it has no fixed per-photo
+time rating. Each download covers both Bayer and X-Trans.
 
 Settings and setup rate each Subject, People, Object and Scene depth quality
 for the device (`calibraw_ai::suitability`): green Recommended or Runs well,
@@ -301,8 +321,14 @@ without colour filters); a mosaic with `-hot`
 the source corrections; a mosaic
 with `-profile-tone` (`bayer-profile-tone`), whose camera profile has a tone
 curve; and any of these with a colour space suffix (`scene-display-p3`, named by
-`OutputColorSpace::id`), exported in that space instead of sRGB. Cases
-render on the
+`OutputColorSpace::id`), exported in that space instead of sRGB.
+For cases that exercise decoding, `<format>-<stem>` loads
+`data/formats/image/<stem>.<format>` through the editor's loader and
+exports in sRGB. Supported formats are `png`, `tif` and `dng`. Append
+`-binned` to the input name to exercise preview reduction to a 144-pixel
+long edge. A `thumbnail-png-<stem>/default.json` case uses an empty
+object and compares the library loader's 144-pixel sRGB thumbnail
+directly, before JPEG caching. Export cases render on the
 machine's GPU, or wgpu's software adapter without one (lavapipe in CI). GPUs
 round differently, so the mean colour of every 8×8 square must stay within
 two 8-bit levels of the golden; single-pixel rounding averages out, a changed
@@ -682,9 +708,11 @@ then run `target/debug/calibraw-wb-diagnostics RAW [--dcp PROFILE]
 `calibraw-camera-match` fits the Camera match look of every RAW in the given
 folders against its embedded preview, as the editor does, and prints the
 held-out CIEDE2000 (mean and 90th percentile) after each model stage, the
-alignment, folded cells of the baked tables and the guard's verdict. `--dump
-DIRECTORY` also writes the camera preview, the canonical render and the matched
-render of each photo. It neither reads nor writes sidecars. Run it in release:
+alignment, fitted red and blue gains in EV, folded cells of the baked tables
+and the guard's verdict. The `selected` column scores the accepted look or
+the canonical render on rejection. `--dump DIRECTORY` writes the camera
+preview, the canonical render and that selected render. It neither reads
+nor writes sidecars. Run it in release with
 `cargo run --release -p calibraw-cli --bin calibraw-camera-match -- FOLDER`.
 The guard's thresholds in `pipeline/camera_look/fit.rs` were set from its
 numbers; measure again before changing them.

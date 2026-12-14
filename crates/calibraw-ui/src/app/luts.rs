@@ -144,14 +144,16 @@ fn same_look(left: Option<&ResolvedLook>, right: Option<&ResolvedLook>) -> bool 
             Arc::ptr_eq(&left.lut, &right.lut)
                 && left.amount == right.amount
                 && left.exposure_ev == right.exposure_ev
+                && left.balance == right.balance
         }
         _ => false,
     }
 }
 
-/// The scene exposure offset a look applies, 0 without one.
-fn look_exposure(look: Option<&ResolvedLook>) -> f32 {
-    look.map_or(0.0, |look| look.exposure_ev)
+/// Scene corrections applied before tone analysis.
+fn look_scene(look: Option<&ResolvedLook>) -> (f32, crate::pipeline::camera_look::CameraBalance) {
+    look.map(|look| (look.exposure_ev, look.balance))
+        .unwrap_or_default()
 }
 
 /// The notice for a LUT the library does not hold.
@@ -481,10 +483,10 @@ impl CalibRawApp {
         if same_look(look.as_ref(), self.develop.target_look.as_ref()) {
             return;
         }
-        let exposure_changed =
-            look_exposure(look.as_ref()) != look_exposure(self.develop.target_look.as_ref());
+        let scene_changed =
+            look_scene(look.as_ref()) != look_scene(self.develop.target_look.as_ref());
         self.develop.target_look = look;
-        self.queue_preview_processing(if exposure_changed {
+        self.queue_preview_processing(if scene_changed {
             ProcessingStage::Tone
         } else {
             ProcessingStage::Output

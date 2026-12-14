@@ -16,6 +16,7 @@ pub use exif_metadata::{load_focal_length_35mm, ExifIfd, PreservedExifField};
 pub mod film_negative;
 pub mod focus_stack;
 pub mod geometry;
+pub mod graphics;
 pub mod hdr;
 mod lens_correction;
 mod lens_shading;
@@ -42,15 +43,17 @@ pub mod source_format;
 mod tiff_loader;
 pub(crate) use tiff_loader::is_tiff_path;
 pub use tiff_loader::DEVELOP_TIFF_SOFTWARE;
+pub(crate) use tiff_loader::{dng_decodes_as_in_1_6, tiff_stored_upright};
 pub mod white_balance_presets;
 
 pub use basicadj::{
     temperature_kelvin_from_offset, temperature_offset_from_kelvin, white_balance_tint_from_offset,
-    white_balance_tint_offset, ColorGradeWheel, ColorGrading, DemosaicMode, ExposureParams,
-    HighlightReconstructionMethod, PointCurve, ProfileToneCurve, SharpenMethod, ToneResponse,
-    Treatment, WhiteBalance, GLOBAL_TEMPERATURE_LIMIT, GLOBAL_TINT_OFFSET_LIMIT, HSL_HUE_LIMIT,
-    HUE_ROTATION_LIMIT_DEGREES, MAX_POINT_CURVE_POINTS, MAX_TEMPERATURE_KELVIN,
-    MAX_WHITE_BALANCE_TINT, MIN_TEMPERATURE_KELVIN, MIN_WHITE_BALANCE_TINT,
+    white_balance_tint_offset, AddedHazeResponse, ColorGradeWheel, ColorGrading, DemosaicMode,
+    ExposureParams, HighlightReconstructionMethod, HighlightsResponse, MixerHueResponse,
+    PointCurve, ProfileToneCurve, SharpenMethod, ToneResponse, Treatment, WhiteBalance,
+    GLOBAL_TEMPERATURE_LIMIT, GLOBAL_TINT_OFFSET_LIMIT, HSL_HUE_LIMIT, HUE_ROTATION_LIMIT_DEGREES,
+    MAX_POINT_CURVE_POINTS, MAX_TEMPERATURE_KELVIN, MAX_WHITE_BALANCE_TINT, MIN_TEMPERATURE_KELVIN,
+    MIN_WHITE_BALANCE_TINT,
 };
 pub use calibration::{Calibration, PrimaryCalibration, CALIBRATION_LIMIT};
 pub use capture_sharpening::{
@@ -87,18 +90,20 @@ pub use masks::{
     EffectControl, EffectControls, EffectDetails, EffectFamily, EffectInstances, EffectLanes,
     EffectOption, EffectPass, EffectReach, EffectSettings, EffectSettingsVisitor, EffectStyle,
     FogEffectSettings, GlowEffectSettings, GlowSplitMode, GlowStyle, GrainEffectSettings,
-    HalationEffectSettings, Lane, LaneName, LegacyHighlightGlowEffectSettings,
-    LensBlurEffectSettings, LightColorMode, LightRaysEffectSettings, LightShaftSource,
-    LightShaftsEffectSettings, LightShaftsMode, LocalAdjustments, LocalMask, MaskCombineMode,
-    MaskCommon, MaskComponent, MaskEffect, MaskEffectCategory, MaskEffectSettings, MaskGeometry,
-    MaskImage, MaskKind, MaskRegion, MaskRgbImage, MaskStack, MotionBlurEffectSettings,
-    NeonEffectSettings, ObjectSource, ObjectStroke, PackContext, PathPoint, PersonPart,
-    PixelateEffectSettings, RadialBlurEffectSettings, RadialBlurMode, ReachGroup, RefineArea,
-    RefineItem, RelightEffectSettings, RelightLight, SceneNeed, SceneNeeds, SceneNormals,
+    HalationEffectSettings, ImageEffectSettings, ImageItem, Lane, LaneName,
+    LegacyHighlightGlowEffectSettings, LensBlurEffectSettings, LightColorMode,
+    LightRaysEffectSettings, LightShaftSource, LightShaftsEffectSettings, LightShaftsMode,
+    LocalAdjustments, LocalMask, MaskCombineMode, MaskCommon, MaskComponent, MaskEffect,
+    MaskEffectCategory, MaskEffectSettings, MaskGeometry, MaskImage, MaskKind, MaskRegion,
+    MaskRgbImage, MaskStack, MotionBlurEffectSettings, NeonEffectSettings, ObjectSource,
+    ObjectStroke, PackContext, PathPoint, PersonPart, PixelateEffectSettings,
+    RadialBlurEffectSettings, RadialBlurMode, ReachGroup, RefineArea, RefineItem,
+    RelightEffectSettings, RelightLight, SceneNeed, SceneNeeds, SceneNormals,
     SharpenEffectSettings, SmokeEffectSettings, StarPoints, StyledGlowEffectSettings,
-    SubjectRefinement, TiltShiftEffectSettings, VignetteEffectSettings, DEFAULT_COLOR_TOLERANCE,
-    LUMINANCE_FEATHER_MAX, LUMINANCE_FEATHER_WIDTH, MAX_EFFECT_COMPONENTS, MAX_EFFECT_INSTANCES,
-    MAX_LOCAL_MASKS, MAX_MASK_COMPONENTS, MAX_MASK_PEOPLE, MAX_PATH_POINTS, OPTION_COUNT,
+    SubjectRefinement, TextBlock, TextEffectSettings, TiltShiftEffectSettings,
+    VignetteEffectSettings, DEFAULT_COLOR_TOLERANCE, LUMINANCE_FEATHER_MAX,
+    LUMINANCE_FEATHER_WIDTH, MAX_EFFECT_COMPONENTS, MAX_EFFECT_INSTANCES, MAX_LOCAL_MASKS,
+    MAX_MASK_COMPONENTS, MAX_MASK_PEOPLE, MAX_PATH_POINTS, OPTION_COUNT,
 };
 pub use noise::{AdaptiveDetailDefaults, DenoiseQuality, NoiseProfile};
 pub use output_color::{
@@ -116,16 +121,16 @@ pub use processing::{
     TONE_GUIDE_RADIUS_CELLS,
 };
 pub use raw_loader::{
-    decodes_as_raster, is_supported_raw_path, is_unsupported_raw_error,
+    decodes_as_raster, excluded_format, is_supported_raw_path, is_unsupported_raw_error,
     load_raw_display_dimensions, load_raw_display_metadata, load_raw_embedded_thumbnail,
     load_raw_file, load_raw_file_with_dcp, load_raw_file_with_profile_config,
     load_raw_file_with_profile_selection, load_raw_thumbnail,
     load_raw_thumbnail_with_display_metadata, reflect_index, AiDenoisedImage, BinnedClipping,
     BinnedSensor, CameraColorModel, CameraProfileCandidate, CameraProfileMode,
-    CameraWhiteBalanceModel, CfaKind, CompactPixelMap, DngColorEndpoint, HighlightModel,
-    LinearSampleFormat, LoadedRaw, PixelLayout, ProfileColor, ProfileColorSource, RasterClipping,
-    RawDisplayMetadata, RawThumbnail, SensorSamples, SensorSaturation, WhiteBalanceRanges,
-    SUPPORTED_RAW_EXTENSIONS,
+    CameraWhiteBalanceModel, CfaKind, CompactPixelMap, DngColorEndpoint, ExcludedFormat,
+    HighlightModel, LinearSampleFormat, LoadedRaw, PixelLayout, ProfileColor, ProfileColorSource,
+    RasterClipping, RawDisplayMetadata, RawThumbnail, SensorSamples, SensorSaturation,
+    WhiteBalanceRanges, SUPPORTED_RAW_EXTENSIONS,
 };
 pub use raw_loader::{
     invalidate_dcp_profile_index, prewarm_dcp_profile_index, profiles_share_style,

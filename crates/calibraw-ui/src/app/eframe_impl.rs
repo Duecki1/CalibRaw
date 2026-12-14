@@ -230,7 +230,7 @@ impl CalibRawApp {
         self.poll_merge(frame);
         self.poll_library_review_saves();
         self.poll_adjustment_job(frame);
-        self.resume_pending_ai_denoise(frame);
+        self.resume_pending_ai_denoise();
         if caps.tasks_need_foreground {
             self.sync_android_export_notification();
         }
@@ -321,7 +321,7 @@ impl CalibRawApp {
         if self.foreground_operation_active()
             || self.export.task.is_some()
             || self.export.publish_pending
-            || self.preview.rebuild_receiver.is_some()
+            || self.preview.fitted_rebuild.is_some()
             || self.preview.detail_rebuild.is_some()
             || self.preview.fitted_rendering()
             || self.inpaint_processing()
@@ -408,6 +408,7 @@ impl eframe::App for CalibRawApp {
         self.poll_look_lut_table();
         self.start_requested_camera_match(frame);
         self.poll_watermark();
+        self.poll_effect_graphics();
         self.poll_frame();
         self.poll_export_settings();
         if caps.is_mobile() {

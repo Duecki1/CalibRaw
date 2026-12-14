@@ -1,5 +1,5 @@
 //! Export rows finished on the GPU (`shaders/output_finish.wgsl`): the final-size sharpening,
-//! the watermark and the sRGB encoding, packed into 8- or 16-bit samples. A band is read back
+//! which leaves the Text and Image effects' pixels alone, the watermark and the sRGB encoding, packed into 8- or 16-bit samples. A band is read back
 //! at 4 or 8 bytes a pixel instead of 12, and the CPU only repacks it for the file.
 //!
 //! It takes the bands export geometry resamples, in order ([`ResampledBands`]). Row `y` is
@@ -15,13 +15,17 @@ use super::*;
 
 /// `@workgroup_size` of output_finish.wgsl's entry point.
 pub(super) const OUTPUT_FINISH_WORKGROUP_EDGE: u32 = 8;
-/// `FINISH_OVERLAY` and `FINISH_SIXTEEN_BIT` in output_finish.wgsl.
+/// Flags in output_finish.wgsl.
 pub(super) const FINISH_OVERLAY: u32 = 1;
 pub(super) const FINISH_SIXTEEN_BIT: u32 = 2;
+pub(super) const FINISH_DEVELOPED: u32 = 4;
+pub(super) const FINISH_PROTECT: u32 = 8;
 /// Interleaved f32 RGB.
 const RGB_BYTES: u64 = 12;
 /// A watermark pixel: premultiplied RGB and alpha.
 const OVERLAY_BYTES: u64 = 16;
+/// How much of a pixel the sharpening leaves alone.
+const PROTECT_BYTES: u64 = 4;
 /// The rows above a band that its first row reads, kept from the band before.
 const HISTORY_ROWS: u32 = 2;
 /// The status word the pass sets when a pixel is not finite.
@@ -66,6 +70,14 @@ pub(crate) trait FinishOverlay {
     fn overlay_row(&self, y: u32, overlay: &mut [[f32; 4]]) -> bool;
 }
 
+/// Pixels the sharpening leaves alone: those the Text and Image effects draw.
+pub(crate) trait FinishProtection {
+    /// Writes, for each pixel of output row `y` in `protect`, how much of it the sharpening
+    /// leaves alone (0 to 1) where that is above 0, and returns whether any is. The pass takes
+    /// a sharpened pixel back toward the unsharpened one by that much.
+    fn protect_row(&self, y: u32, protect: &mut [f32]) -> bool;
+}
+
 /// How [`OutputFinish`] finishes its rows.
 pub(crate) struct OutputFinishSpec<'a> {
     /// The output's height; rows are the window's width.
@@ -73,7 +85,9 @@ pub(crate) struct OutputFinishSpec<'a> {
     /// `output_sharpen_strength` of the export.
     pub(crate) sharpen_strength: f32,
     pub(crate) samples: FinishedSamples,
+    pub(crate) developed: bool,
     pub(crate) watermark: Option<&'a dyn FinishOverlay>,
+    pub(crate) protection: Option<&'a dyn FinishProtection>,
 }
 
 /// The finishing pass over the bands of a geometry window, with its buffers.
@@ -86,6 +100,7 @@ pub(crate) struct OutputFinish<'a> {
     band: wgpu::Buffer,
     history: wgpu::Buffer,
     overlay: wgpu::Buffer,
+    protect: wgpu::Buffer,
     finished: wgpu::Buffer,
     status: wgpu::Buffer,
     /// Each holds a band's finished rows and, after the most a band has, its status word.
@@ -97,6 +112,8 @@ pub(crate) struct OutputFinish<'a> {
     workgroup_limit: u32,
     /// The watermark over the rows being finished, reused from band to band.
     overlay_rows: Vec<[f32; 4]>,
+    /// The protection of the rows being finished, reused from band to band.
+    protect_rows: Vec<f32>,
     _budget: GpuBudgetReservation,
 }
 
@@ -130,11 +147,20 @@ impl<'a> OutputFinish<'a> {
         } else {
             OVERLAY_BYTES
         };
+        // Without protection the pass binds a value it never reads.
+        let protect_bytes = if spec.protection.is_some() {
+            row_pixels * finished_rows * PROTECT_BYTES
+        } else {
+            PROTECT_BYTES
+        };
         let limits = device.limits();
         let binding_limit = limits
             .max_buffer_size
             .min(limits.max_storage_buffer_binding_size);
-        let largest_binding = band_bytes.max(finished_bytes).max(overlay_bytes);
+        let largest_binding = band_bytes
+            .max(finished_bytes)
+            .max(overlay_bytes)
+            .max(protect_bytes);
         anyhow::ensure!(
             largest_binding <= binding_limit,
             "export output finishing needs a {largest_binding}-byte storage binding, device limit is {binding_limit} bytes"
@@ -143,13 +169,27 @@ impl<'a> OutputFinish<'a> {
         let budget = GpuBudgetReservation::acquire_bytes(
             device,
             "export output finishing",
-            band_bytes + history_bytes + overlay_bytes + finished_bytes + readback_bytes * 2,
+            band_bytes
+                + history_bytes
+                + overlay_bytes
+                + protect_bytes
+                + finished_bytes
+                + readback_bytes * 2,
         )?;
         let overlay_rows = match spec.watermark {
             Some(_) => {
                 let mut rows = Vec::new();
                 rows.try_reserve_exact((row_pixels * finished_rows) as usize)
                     .context("reserve the export watermark rows")?;
+                rows
+            }
+            None => Vec::new(),
+        };
+        let protect_rows = match spec.protection {
+            Some(_) => {
+                let mut rows = Vec::new();
+                rows.try_reserve_exact((row_pixels * finished_rows) as usize)
+                    .context("reserve the export protection rows")?;
                 rows
             }
             None => Vec::new(),
@@ -178,6 +218,11 @@ impl<'a> OutputFinish<'a> {
         let overlay = storage(
             "calibraw export output finishing watermark",
             overlay_bytes,
+            wgpu::BufferUsages::COPY_DST,
+        );
+        let protect = storage(
+            "calibraw export output finishing protection",
+            protect_bytes,
             wgpu::BufferUsages::COPY_DST,
         );
         let finished = storage(
@@ -215,6 +260,7 @@ impl<'a> OutputFinish<'a> {
                 storage_buffer_entry(3, true),
                 storage_buffer_entry(4, false),
                 storage_buffer_entry(5, false),
+                storage_buffer_entry(6, true),
             ],
         );
         let bind_group = create_bind_group(
@@ -228,6 +274,7 @@ impl<'a> OutputFinish<'a> {
                 buffer_binding(3, &overlay),
                 buffer_binding(4, &finished),
                 buffer_binding(5, &status),
+                buffer_binding(6, &protect),
             ],
         );
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -252,6 +299,7 @@ impl<'a> OutputFinish<'a> {
             band,
             history,
             overlay,
+            protect,
             finished,
             status,
             readbacks,
@@ -260,6 +308,7 @@ impl<'a> OutputFinish<'a> {
             pipeline,
             workgroup_limit: work::separate_dispatch_workgroups(&device.adapter_info()),
             overlay_rows,
+            protect_rows,
             _budget: budget,
         })
     }
@@ -296,6 +345,25 @@ impl<'a> OutputFinish<'a> {
             u64::from(finished) * row_bytes,
         );
         encoder.copy_buffer_to_buffer(&self.status, 0, readback, self.finished_bytes, STATUS_BYTES);
+    }
+
+    /// Writes the protection of `rows` (first image row, count) to its buffer; returns whether
+    /// any of them is protected.
+    fn upload_protection(&mut self, queue: &wgpu::Queue, [first_row, rows]: [u32; 2]) -> bool {
+        let Some(protection) = self.spec.protection else {
+            return false;
+        };
+        let width = self.width as usize;
+        self.protect_rows.clear();
+        self.protect_rows.resize(width * rows as usize, 0.0);
+        let mut protected = false;
+        for (y, row) in (first_row..).zip(self.protect_rows.chunks_exact_mut(width)) {
+            protected |= protection.protect_row(y, row);
+        }
+        if protected {
+            queue.write_buffer(&self.protect, 0, bytemuck::cast_slice(&self.protect_rows));
+        }
+        protected
     }
 
     fn upload_watermark(&mut self, queue: &wgpu::Queue, [first_row, rows]: [u32; 2]) -> bool {
@@ -353,8 +421,14 @@ impl ResampledBands for OutputFinish<'_> {
             FinishedSamples::Eight => 0,
             FinishedSamples::Sixteen => FINISH_SIXTEEN_BIT,
         };
+        if self.spec.developed {
+            flags |= FINISH_DEVELOPED;
+        }
         if self.upload_watermark(queue, finished) {
             flags |= FINISH_OVERLAY;
+        }
+        if self.spec.sharpen_strength > 0.0 && self.upload_protection(queue, finished) {
+            flags |= FINISH_PROTECT;
         }
         let base = OutputFinishParams {
             size: [width, height],

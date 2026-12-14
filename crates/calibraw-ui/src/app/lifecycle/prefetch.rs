@@ -30,7 +30,7 @@ impl CalibRawApp {
         if !self.develop.neighbour_prefetch.pending
             || self.develop.load_receiver.is_some()
             || self.preview.quality_dirty
-            || self.preview.rebuild_receiver.is_some()
+            || self.preview.fitted_rebuild.is_some()
             || self.preview.detail_rebuild.is_some()
             || self.preview.processing_pending()
             || self.export.task.is_some()

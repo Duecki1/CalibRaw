@@ -276,11 +276,7 @@ fn load_processed_thumbnail(
         params.output_color = 1;
         params.output_bps = 8;
         params.user_flip = -1;
-        // SAFETY: `ctx` is a live context with a file opened (type invariant).
-        check_libraw(
-            unsafe { ffi::libraw_unpack(ctx.raw) },
-            "unpack RAW thumbnail fallback",
-        )?;
+        unpack(&ctx, "unpack RAW thumbnail fallback")?;
         Ok((ctx, display_metadata))
     })?;
     // SAFETY: `ctx` is a live context whose sensor data was just unpacked.

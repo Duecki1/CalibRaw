@@ -4,8 +4,8 @@ use super::{
     COLOR_DENOISE_ENTRY_POINTS, DETAIL_PYRAMID_LEVELS,
 };
 use crate::pipeline::{
-    build_proxy, CameraColorModel, CameraProfile, CameraWhiteBalanceModel, CfaKind,
-    CompactPixelMap, ExposureParams, LinearSampleFormat, LoadedRaw, MaskEffect, MaskStack,
+    build_proxy, AiDenoisedImage, CameraColorModel, CameraProfile, CameraWhiteBalanceModel,
+    CfaKind, CompactPixelMap, ExposureParams, LinearSampleFormat, LoadedRaw, MaskEffect, MaskStack,
     ProfileColor, ProxySpec, RasterClipping, SensorSaturation,
 };
 
@@ -350,6 +350,55 @@ fn assert_planned_programs(pipeline: &RawGpuPipeline) {
     assert_eq!(pipeline.passes.len(), indices.pass_count);
 }
 
+/// A drag starts on the reduced graph, then the fitted graph takes over
+/// with a newer edit while the first edit's program is still outstanding.
+#[test]
+fn preview_scene_compilation_follows_the_latest_edit() -> anyhow::Result<()> {
+    let Some((device, queue)) = request_test_device() else {
+        eprintln!("Scene compilation check skipped: no headless wgpu adapter");
+        return Ok(());
+    };
+    let raw = tone_consistency_scene(96, 96);
+    let masks = MaskStack::default();
+    let params = |exposure: ExposureParams| GpuParams::new(&exposure, &masks, &raw);
+    let initial = params(ExposureParams::default());
+    let options = PipelineOptions::new(ProcessingQuality::Preview);
+    let fitted = RawGpuPipeline::new(&device, &queue, &raw, &initial, options)?;
+    let template = fitted.program_template();
+    let reduced =
+        RawGpuPipeline::new(&device, &queue, &raw, &initial, options.programs(&template))?;
+    let drag = params(ExposureParams {
+        saturation: 20.0,
+        ..Default::default()
+    });
+    let latest = params(ExposureParams {
+        clarity: 30.0,
+        ..Default::default()
+    });
+    let compile = reduced
+        .program_template()
+        .pending_scene_programs(&drag)
+        .expect("the neutral preview did not need scene effects");
+    drop(reduced);
+    assert!(template.pending_scene_programs(&initial).is_none());
+    let worker = std::thread::spawn(compile);
+    let next = template
+        .pending_scene_programs(&latest)
+        .expect("saturation never compiles the clarity pyramid");
+    worker.join().unwrap();
+    assert!(template.pending_scene_programs(&drag).is_none());
+    assert!(template.pending_scene_programs(&latest).is_some());
+    std::thread::spawn(next).join().unwrap();
+    assert!(template.pending_scene_programs(&latest).is_none());
+    fitted.recompute(&queue, &device, &latest);
+    let actual = fitted.read_output_region_blocking(&device, &queue, 0, 0, 96, 96)?;
+    let direct = RawGpuPipeline::new(&device, &queue, &raw, &latest, options)?;
+    direct.recompute(&queue, &device, &latest);
+    let expected = direct.read_output_region_blocking(&device, &queue, 0, 0, 96, 96)?;
+    assert!(actual == expected, "the preview must render the last edit");
+    Ok(())
+}
+
 /// Builds and runs the whole graph for each sensor and pixel layout and
 /// quality, so wgpu checks every entry shader against the Rust bind group
 /// layouts it is given. Naga validation alone checks each shader in
@@ -446,6 +495,36 @@ fn pipelines_build_and_render_for_every_sensor_layout_and_quality() -> anyhow::R
             );
         }
     }
+    // A later RAW dispatch must still find the cached X-Trans denoise
+    // source after the output stage has written the detail pyramid.
+    let bits = camera_raster
+        .scene_linear_raster()
+        .unwrap()
+        .iter()
+        .map(|&v| half::f16::from_f32(v).to_bits())
+        .collect();
+    xtrans.set_ai_denoised_image(AiDenoisedImage::new(EDGE, EDGE, bits)?)?;
+    let exposure = ExposureParams {
+        ai_denoise_enabled: true,
+        texture: 35.0,
+        ..ExposureParams::default()
+    };
+    let params = GpuParams::new(&exposure, &MaskStack::default(), &xtrans);
+    let pipeline = RawGpuPipeline::new(
+        &device,
+        &queue,
+        &xtrans,
+        &params,
+        PipelineOptions::new(ProcessingQuality::Preview),
+    )?;
+    pipeline.recompute(&queue, &device, &params);
+    let first = pipeline.read_output_region_blocking(&device, &queue, 0, 0, EDGE, EDGE)?;
+    pipeline.recompute(&queue, &device, &params);
+    let second = pipeline.read_output_region_blocking(&device, &queue, 0, 0, EDGE, EDGE)?;
+    assert!(
+        first == second,
+        "rendering again changed the AI-denoised scene"
+    );
     Ok(())
 }
 

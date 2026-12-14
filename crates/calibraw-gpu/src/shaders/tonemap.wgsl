@@ -116,6 +116,7 @@ fn basic_shadow_offset_ev(
     return sign(shadows) * min(requested, monotone_limit) * mask;
 }
 
+// migration: remove in v2.0.0, with LEGACY_WHITES.
 fn basic_positive_whites_offset_ev(
     whites: f32,
     low_ev: f32,
@@ -185,7 +186,7 @@ fn apply_local_basic_tone_controls(
     pos: vec2<i32>,
     guide: ToneGuide,
     controls: vec3<f32>,
-    legacy_shadows: bool,
+    legacy_flags: u32,
 ) -> vec3<f32> {
     let highlights = controls.x;
     let shadows = controls.y;
@@ -196,7 +197,7 @@ fn apply_local_basic_tone_controls(
     let masks = adaptive_tone_masks(low_ev, guide_ev, percentiles);
 
     var shadow_ev = 0.0;
-    if legacy_shadows {
+    if (legacy_flags & Common::LEGACY_SHADOWS) != 0u {
         // migration: remove in v2.0.0, with basic_shadow_offset_ev.
         shadow_ev = basic_shadow_offset_ev(shadows, masks.y, percentiles);
     } else if shadows != 0.0 {
@@ -211,36 +212,69 @@ fn apply_local_basic_tone_controls(
         // exhausting slider travel on a low-contrast scene.
         shadow_ev = shadows * min(2.2, 0.54 * (upper - lower)) * weight;
     }
-    // Highlights fades out fully below the median, so it leaves the deepest
-    // shadows untouched. The fade starts low enough that its steepest slope
-    // stays gentle even when p50 and p95 are close together.
-    let highlight_mask = ToneCommon::tone_smoothstep(
-        percentiles.p50_field - 0.60,
-        percentiles.p95_field + 0.45,
-        guide_ev,
-    );
-    let highlight_ev = signed_tone_range(highlights, 1.35, 1.00) * highlight_mask;
-    let white_ev = select(
-        signed_tone_range(whites, 0.30, 1.40) * masks.w,
-        basic_positive_whites_offset_ev(whites, low_ev, percentiles),
-        whites >= 0.0,
-    );
+    var lower_ev = percentiles.p50_field - 0.60;
+    var upper_ev = percentiles.p95_field + 0.45;
+    var highlight_guide = guide_ev;
+    let pixel_ev = log2(Common::safe_luma(rgb) / ToneCommon::SCENE_MIDDLE_GREY);
+    if (legacy_flags & (Common::LEGACY_HIGHLIGHTS | Common::BROAD_HIGHLIGHTS)) == 0u {
+        // EV relative to 18% grey. Keep the end at least one stop above
+        // grey on low-key photos. At grey the smoothstep is at most 20%
+        // through its domain, limiting even -100 to 1.35 * 0.104 EV.
+        upper_ev = max(upper_ev, 1.0);
+        lower_ev = max(lower_ev, -0.25 * upper_ev);
+        // A bright neighbour must not lift a darker pixel into Highlights.
+        highlight_guide = min(guide_ev, pixel_ev);
+    }
+    // Negative Highlights must follow the pixel's own EV. A filtered guide
+    // can lag a bright edge and put a rim above the brighter plateau.
+    // Smoothstep's maximum slope is 1.5 / width. As for Shadows, cap the
+    // range before scaling by the slider, leaving at least 0.19 EV per EV.
+    var highlight_ev = 0.0;
+    var highlight_fall = 0.0;
+    if highlights < 0.0 && (legacy_flags & Common::LEGACY_HIGHLIGHTS) == 0u {
+        let range_ev = min(1.35, 0.54 * (upper_ev - lower_ev));
+        highlight_fall = -highlights * range_ev * 1.5 / (upper_ev - lower_ev);
+        highlight_ev = highlights * range_ev * ToneCommon::tone_smoothstep(lower_ev, upper_ev, pixel_ev);
+    } else {
+        // migration: remove in v2.0.0, leaving only positive Highlights here.
+        let mask = ToneCommon::tone_smoothstep(lower_ev, upper_ev, highlight_guide);
+        highlight_ev = signed_tone_range(highlights, 1.35, 1.00) * mask;
+    }
+    var white_ev = 0.0;
+    if (legacy_flags & Common::LEGACY_WHITES) != 0u {
+        // migration: remove in v2.0.0, with basic_positive_whites_offset_ev.
+        white_ev = select(
+            signed_tone_range(whites, 0.30, 1.40) * masks.w,
+            basic_positive_whites_offset_ev(whites, low_ev, percentiles),
+            whites >= 0.0,
+        );
+    } else if whites != 0.0 {
+        // Fade in over the two stops below scene white. A few HDR lights
+        // cannot push the transition above diffuse white. On dark scenes
+        // the floor limits middle grey to 0.95 * smoothstep(0,1,0.2) EV.
+        let white = clamp(percentiles.p995_field, 1.60, log2(1.0 / ToneCommon::SCENE_MIDDLE_GREY));
+        let weight = ToneCommon::tone_smoothstep(white - 2.0, white, pixel_ev);
+        // Two negative gains add in EV. Reserve 0.05 EV per EV of slope
+        // even where the Highlights and Whites transitions coincide.
+        let negative_range = min(0.30, (0.95 - highlight_fall) * 2.0 / 1.5);
+        white_ev = signed_tone_range(whites, negative_range, 0.95) * weight;
+    }
     return rgb * exp2(clamp(shadow_ev + highlight_ev + white_ev, -6.5, 6.5));
 }
 
 fn apply_local_basic_tone(rgb: vec3<f32>, pos: vec2<i32>) -> vec3<f32> {
-    let legacy = (Common::scene_tone_uniforms.legacy_luminance_tone & Common::LEGACY_SHADOWS) != 0u;
+    let flags = Common::scene_tone_uniforms.legacy_luminance_tone;
     let controls = local_basic_tone_controls(
         Common::scene_tone_uniforms.basic_tone.x,
         Common::scene_tone_uniforms.basic_tone.y,
         Common::scene_tone_uniforms.basic_tone.z,
         1.0,
-        legacy,
+        (flags & Common::LEGACY_SHADOWS) != 0u,
     );
     if !local_basic_tone_active(controls) {
         return rgb;
     }
-    return apply_local_basic_tone_controls(rgb, pos, tone_guide_at(pos), controls, legacy);
+    return apply_local_basic_tone_controls(rgb, pos, tone_guide_at(pos), controls, flags);
 }
 
 // The gain a mask's Contrast `amount` (-1 to 1) gives a scene-linear

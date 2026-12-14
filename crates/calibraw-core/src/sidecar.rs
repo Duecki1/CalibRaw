@@ -38,11 +38,62 @@ pub use size_limits::*;
 // Schemas 2 to 4 share the layout of schema 1. Schema 2 adds the Relight effect and manual lens
 // correction, schema 3 the LUT, perspective correction and aspect stretch, schema 4 several
 // lights or sources per effect and the scene normals. Schema 5 stores scene depth as `SceneDepth` (`SidecarSceneDepth`), which schemas 1
-// to 4 held as an 8-bit map (`migrations::scene_depth_layout`). Schema 6 versions the Shadows and mixer Hue responses.
+// to 4 held as an 8-bit map (`migrations::scene_depth_layout`). Schema 6 versions the Shadows and mixer Hue responses,
+// schema 7 the responses of negative mixer Saturation, grading Luminance and negative Dehaze
+// (`migrations::mixer_saturation`, `migrations::grading_luminance`, `migrations::negative_dehaze`).
+// Schema 8 restores wide mixer Hue (`migrations::mixer_hue`).
+// Schema 9 orders negative Highlights and protects bright areas in added haze.
+// Schema 10 narrows Whites to the bright end of the scene.
+// Schema 11 adds the Text and Image effects.
+// Schema 12 limits Highlights at middle grey.
+// Schema 13 stores per-photo Camera Match white-balance gains.
 // Edits use the oldest schema that holds them (`migrations::older_readers`).
-pub const SIDECAR_SCHEMA_VERSION: u32 = 6;
-pub const DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT: u64 = 0x4155_5241_5700_0008;
+pub const SIDECAR_SCHEMA_VERSION: u32 = 13;
+/// Mixed into a developed thumbnail's saved fingerprint. Changing it renders
+/// every edited thumbnail again, so a rendering change that is slight at
+/// thumbnail size, or limited to some photos, keeps it and decides per photo
+/// instead (`thumbnail_cache::rendered_as_in_1_6`).
+const DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT: u64 = 0x4155_5241_5700_000c;
+/// The salt 1.6 saved developed thumbnails with.
+///
+/// migration: remove in v1.9.0, with `thumbnail_cache::rendered_as_in_1_6`.
+const DEVELOPED_THUMBNAIL_1_6_SALT: u64 = 0x4155_5241_5700_0008;
 pub const SIDECAR_SUFFIX: &str = ".calibraw";
+
+/// How a developed thumbnail's saved fingerprint relates to the photo's
+/// sidecar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DevelopedThumbnailStamp {
+    /// Saved by this version from the sidecar as it is.
+    Current,
+    /// Saved by 1.6 from the sidecar as it is. Keep it, saved again with
+    /// [`developed_thumbnail_fingerprint_line`], only while
+    /// `thumbnail_cache::rendered_as_in_1_6` holds for the photo.
+    ///
+    /// migration: remove in v1.9.0, with `DEVELOPED_THUMBNAIL_1_6_SALT`.
+    From1_6,
+    /// Made from other edits, or unreadable.
+    Stale,
+}
+
+/// The line a developed thumbnail's fingerprint file holds for a sidecar
+/// whose [`render_fingerprint`] is `render_fingerprint`.
+pub fn developed_thumbnail_fingerprint_line(render_fingerprint: u64) -> String {
+    format!(
+        "{:016x}\n",
+        render_fingerprint ^ DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT
+    )
+}
+
+/// Classifies the fingerprint file contents `saved` for a sidecar whose
+/// [`render_fingerprint`] is `render_fingerprint`.
+pub fn developed_thumbnail_stamp(saved: &str, render_fingerprint: u64) -> DevelopedThumbnailStamp {
+    match u64::from_str_radix(saved.trim(), 16).map(|saved| saved ^ render_fingerprint) {
+        Ok(DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT) => DevelopedThumbnailStamp::Current,
+        Ok(DEVELOPED_THUMBNAIL_1_6_SALT) => DevelopedThumbnailStamp::From1_6,
+        _ => DevelopedThumbnailStamp::Stale,
+    }
+}
 /// The AI-denoise result saved next to a RAW. It is large derived data, so it
 /// lives outside the sidecar and only while the saved edit uses AI denoise.
 pub const AI_DENOISE_SUFFIX: &str = ".calibraw-denoise";
@@ -615,7 +666,15 @@ fn decode_versioned_document(
                 .map_err(|error| SidecarError::Invalid(format!("invalid sidecar JSON: {error}")))?;
             Ok((document, Some(legacy)))
         }
-        migrations::older_readers::V5_SCHEMA_VERSION | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
+        migrations::older_readers::V5_SCHEMA_VERSION
+        | migrations::older_readers::V6_SCHEMA_VERSION
+        | migrations::older_readers::V7_SCHEMA_VERSION
+        | migrations::older_readers::V8_SCHEMA_VERSION
+        | migrations::older_readers::V9_SCHEMA_VERSION
+        | migrations::older_readers::V10_SCHEMA_VERSION
+        | migrations::older_readers::V11_SCHEMA_VERSION
+        | migrations::older_readers::V12_SCHEMA_VERSION
+        | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
         version if version > SIDECAR_SCHEMA_VERSION => Err(SidecarError::Unsupported(format!(
             "sidecar schema {version} is newer than supported schema {SIDECAR_SCHEMA_VERSION}"
         ))),

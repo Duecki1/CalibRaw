@@ -875,7 +875,7 @@ impl CalibRawApp {
                     // The user asked for the refresh, so a saved result or
                     // installed models start without a prompt; a download
                     // still asks first.
-                    self.enable_ai_denoise(frame, AiJobOrigin::Requested);
+                    self.enable_ai_denoise(AiJobOrigin::Requested);
                     self.ui.active_tab = AppTab::Library;
                     return;
                 }

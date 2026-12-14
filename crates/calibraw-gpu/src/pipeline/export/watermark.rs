@@ -8,76 +8,10 @@
 //! the photo's position, and the frame blends it into the border it reaches.
 
 use super::*;
-use calibraw_core::color_math::{linear_srgb_to_rec2020, srgb_decode};
+use crate::pipeline::lanczos::ImageResampler;
+use calibraw_core::color_math::linear_srgb_to_rec2020;
+use calibraw_core::pipeline::graphics::GraphicImage;
 use std::ops::RangeInclusive;
-
-/// A watermark image: sRGB-encoded RGBA8 with straight alpha, row-major.
-pub struct WatermarkImage {
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
-}
-
-impl WatermarkImage {
-    /// The longest edge kept; [`Self::decode`] reduces larger images.
-    const MAX_EDGE: u32 = 4096;
-
-    fn new(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self> {
-        anyhow::ensure!(width > 0 && height > 0, "the watermark image is empty");
-        anyhow::ensure!(
-            width.max(height) <= Self::MAX_EDGE,
-            "the watermark image is larger than {} pixels",
-            Self::MAX_EDGE
-        );
-        let expected = u64::from(width) * u64::from(height) * 4;
-        anyhow::ensure!(
-            u64::try_from(rgba.len()).unwrap_or(u64::MAX) == expected,
-            "watermark pixels do not match the image size"
-        );
-        Ok(Self {
-            width,
-            height,
-            rgba,
-        })
-    }
-
-    /// Decodes a PNG, JPEG or TIFF file, reduced to [`Self::MAX_EDGE`].
-    pub fn decode(bytes: &[u8]) -> Result<Self> {
-        let mut image = image::load_from_memory(bytes)
-            .context("the watermark is not a readable PNG, JPEG or TIFF image")?;
-        if image.width().max(image.height()) > Self::MAX_EDGE {
-            image = image.resize(
-                Self::MAX_EDGE,
-                Self::MAX_EDGE,
-                image::imageops::FilterType::Lanczos3,
-            );
-        }
-        let rgba = image.into_rgba8();
-        Self::new(rgba.width(), rgba.height(), rgba.into_raw())
-    }
-
-    pub fn width(&self) -> u32 {
-        self.width
-    }
-
-    pub fn height(&self) -> u32 {
-        self.height
-    }
-
-    pub fn rgba(&self) -> &[u8] {
-        &self.rgba
-    }
-}
-
-impl std::fmt::Debug for WatermarkImage {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("WatermarkImage")
-            .field("width", &self.width)
-            .field("height", &self.height)
-            .finish_non_exhaustive()
-    }
-}
 
 /// The side or corner of the output a watermark is placed against.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -336,17 +270,16 @@ impl Default for WatermarkOpacity {
 /// batch.
 #[derive(Clone, Debug)]
 pub struct ExportWatermark {
-    pub image: Arc<WatermarkImage>,
+    pub image: GraphicImage,
     pub placement: WatermarkPlacement,
     pub opacity: WatermarkOpacity,
 }
 
-/// Images are immutable once loaded, so the same `Arc` means the same image;
-/// comparing by identity avoids comparing millions of pixels whenever export
-/// settings are compared.
+/// Images are compared by the file they were made from
+/// (`GraphicImage`'s equality), never by their pixels.
 impl PartialEq for ExportWatermark {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.image, &other.image)
+        self.image == other.image
             && self.placement == other.placement
             && self.opacity == other.opacity
     }
@@ -357,21 +290,19 @@ impl PartialEq for ExportWatermark {
 /// it is blended into. Rows are resampled as they are blended, so no resampled
 /// copy of the image is held.
 pub(super) struct PreparedWatermark {
-    image: Arc<WatermarkImage>,
+    /// The image at its size in the file.
+    image: ImageResampler,
+    /// The image's own width and height.
+    source: [u32; 2],
     /// Values of one slide's part of a row; a normal export is one slide.
     slide_row_values: usize,
     /// The watermark's top-left pixel in the rows it is blended into; it may
     /// lie outside them.
     left: i64,
     top: i64,
-    /// Source columns and rows for each watermark column and row.
-    columns: Vec<Vec<SampleWeight>>,
-    rows: Vec<Vec<SampleWeight>>,
     /// [`WatermarkOpacity::fraction`]; 1 leaves the blend bit-identical to a
     /// watermark without an opacity.
     opacity: f32,
-    /// Linear value of each sRGB code value.
-    linear: [f32; 256],
 }
 
 impl PreparedWatermark {
@@ -391,12 +322,11 @@ impl PreparedWatermark {
             request.slide_width(),
         )?;
         let (file_width, file_height) = request.file_size();
+        let [placed_width, placed_height] = prepared.image.size();
         calibraw_core::diagnostics::record(format!(
-            "Export watermark: source={}x{} placed={}x{} at ({}, {}) in {file_width}x{file_height} opacity={}%",
-            prepared.image.width,
-            prepared.image.height,
-            prepared.columns.len(),
-            prepared.rows.len(),
+            "Export watermark: source={}x{} placed={placed_width}x{placed_height} at ({}, {}) in {file_width}x{file_height} opacity={}%",
+            prepared.source[0],
+            prepared.source[1],
             prepared.left + i64::from(origin.0),
             prepared.top + i64::from(origin.1),
             watermark.opacity.percent(),
@@ -422,27 +352,26 @@ impl PreparedWatermark {
         row_width: u32,
     ) -> Result<Self> {
         let image = &watermark.image;
-        let [left, top, width, height] = watermark.placement.rect(
-            [image.width, image.height],
-            [file_width as f32, file_height as f32],
-        );
+        let source = [image.width(), image.height()];
+        let [left, top, width, height] = watermark
+            .placement
+            .rect(source, [file_width as f32, file_height as f32]);
         let [left, top] = [left, top].map(|edge| edge.round() as i64);
         let [width, height] = [width, height].map(|edge| (edge.round() as u32).max(1));
         Ok(Self {
-            image: Arc::clone(image),
+            image: ImageResampler::new(image, width, height)
+                .context("prepare the watermark image")?,
+            source,
             slide_row_values: row_width.max(1) as usize * 3,
             left: left - i64::from(origin.0),
             top: top - i64::from(origin.1),
-            columns: build_lanczos_contributions(image.width, width)?,
-            rows: build_lanczos_contributions(image.height, height)?,
             opacity: watermark.opacity.fraction(),
-            linear: std::array::from_fn(|code| srgb_decode(code as f32 / 255.0)),
         })
     }
 
     /// Whether the watermark reaches row `y`.
     pub(super) fn covers_row(&self, y: u32) -> bool {
-        usize::try_from(i64::from(y) - self.top).is_ok_and(|row| row < self.rows.len())
+        usize::try_from(i64::from(y) - self.top).is_ok_and(|row| row < self.image.size()[1])
     }
 
     /// Blends the watermark over output row `y` on every slide, each clipped
@@ -473,67 +402,24 @@ impl PreparedWatermark {
     /// in premultiplied linear light. The opacity scales the resampled premultiplied pixel,
     /// colour and alpha alike.
     fn visit_slide_row(&self, y: u32, width: usize, mut pixel: impl FnMut(usize, [f32; 3], f32)) {
-        let Some(weights) = usize::try_from(i64::from(y) - self.top)
-            .ok()
-            .and_then(|local_y| self.rows.get(local_y))
-        else {
+        let Ok(local_y) = usize::try_from(i64::from(y) - self.top) else {
             return;
         };
-        let output_width = width as i64;
+        let columns = self.image.size()[0] as i64;
         // Watermark columns that land inside the output.
-        let first = (-self.left).clamp(0, self.columns.len() as i64) as usize;
-        let last = (output_width - self.left).clamp(0, self.columns.len() as i64) as usize;
-        let visible = &self.columns[first..last];
-        // Contributions are in ascending source order.
-        let (Some(source_first), Some(source_last)) = (
-            visible.first().and_then(|samples| samples.first()),
-            visible.last().and_then(|samples| samples.last()),
-        ) else {
-            return;
-        };
-        let source_first = source_first.index as usize;
-        let source_last = source_last.index as usize;
-
-        // Vertical pass over the source columns the visible part reads, in
-        // premultiplied linear sRGB.
-        let source_stride = self.image.width as usize * 4;
-        let mut vertical = vec![[0.0f32; 4]; source_last - source_first + 1];
-        for sample in weights {
-            let start = sample.index as usize * source_stride;
-            let source_row = &self.image.rgba[start..start + source_stride];
-            let pixels = source_row[source_first * 4..(source_last + 1) * 4].chunks_exact(4);
-            for (sum, pixel) in vertical.iter_mut().zip(pixels) {
-                let alpha = f32::from(pixel[3]) / 255.0 * sample.weight;
-                for channel in 0..3 {
-                    sum[channel] += self.linear[usize::from(pixel[channel])] * alpha;
+        let first = (-self.left).clamp(0, columns) as usize;
+        let last = (width as i64 - self.left).clamp(0, columns) as usize;
+        self.image
+            .visit_row(local_y, first..last, |column, color, coverage| {
+                // The opacity is applied after the resampler's clamps, so
+                // scaling a valid pixel keeps it valid.
+                let alpha = coverage * self.opacity;
+                if alpha <= 0.0 {
+                    return;
                 }
-                sum[3] += alpha;
-            }
-        }
-
-        for (column, samples) in (first..).zip(visible) {
-            let mut sums = [0.0f32; 4];
-            for sample in samples {
-                let value = vertical[sample.index as usize - source_first];
-                for channel in 0..4 {
-                    sums[channel] += value[channel] * sample.weight;
-                }
-            }
-            // Lanczos rings at hard edges; keep a valid premultiplied pixel.
-            // The opacity is applied after the clamps, so scaling a valid
-            // pixel keeps it valid.
-            let coverage = sums[3].clamp(0.0, 1.0);
-            let alpha = coverage * self.opacity;
-            if alpha <= 0.0 {
-                continue;
-            }
-            let color = linear_srgb_to_rec2020([
-                sums[0].clamp(0.0, coverage) * self.opacity,
-                sums[1].clamp(0.0, coverage) * self.opacity,
-                sums[2].clamp(0.0, coverage) * self.opacity,
-            ]);
-            pixel((self.left + column as i64) as usize, color, alpha);
-        }
+                let color = linear_srgb_to_rec2020(color.map(|channel| channel * self.opacity));
+                pixel((self.left + column as i64) as usize, color, alpha);
+            });
     }
 }
 

@@ -1,11 +1,11 @@
 use crate::appearance::{PreviewBackdrop, UiDesign};
 use crate::pipeline::RawThumbnail;
 use crate::pipeline::{
-    affected_stage, build_proxy, build_region_proxy_until, is_unsupported_raw_error,
-    load_raw_file_with_profile_selection, preview_mask_layer_capacity, spawn_tiled_export, Area,
-    BrushMode, CameraProfileMode, ExportEvent, ExportFormat, ExportMetadata, ExportPlan,
-    ExportSettings, ExportStep, ExportStepProgress, ExposureParams, GeometryTransform, GpuParams,
-    GpuProgramPrewarm, LensCorrection, LensfunCatalog, LensfunCorrections, LensfunLens, LoadedRaw,
+    affected_stage, build_proxy, build_region_proxy_until, load_raw_file_with_profile_selection,
+    preview_mask_layer_capacity, spawn_tiled_export, Area, BrushMode, CameraProfileMode,
+    ExportEvent, ExportFormat, ExportMetadata, ExportPlan, ExportSettings, ExportStep,
+    ExportStepProgress, ExposureParams, GeometryTransform, GpuParams, GpuProgramPrewarm,
+    LensCorrection, LensfunCatalog, LensfunCorrections, LensfunLens, LoadedRaw,
     ManualLensCorrection, MaskGeometry, MaskImage, MaskKind, MaskRgbImage, MaskStack,
     MobilePreviewRole, NativeRect, PerspectiveGuide, PipelineOptions, PreviewResourceShape,
     ProcessingQuality, ProcessingStage, ProxySpec, RawGpuPipeline, RawGpuProgramTemplate,
@@ -71,6 +71,7 @@ mod brush_adjust;
 mod carousel;
 mod compare;
 mod develop_state;
+mod effect_graphics;
 mod effect_handles;
 mod export_state;
 mod frame;
@@ -98,6 +99,9 @@ pub(crate) use compare::{
 };
 pub(crate) use decoded_raw_cache::{DecodeKey, DecodeRequest, DecodedRaw, DecodedRawCache};
 pub(crate) use develop_state::*;
+pub(crate) use effect_graphics::{
+    EffectGraphicRequest, EffectGraphicsState, GraphicPick, GraphicPickKind,
+};
 pub(crate) use effect_handles::{
     EffectComponentRef, EffectHandle, EffectHandleAction, EffectHandleEdit, EffectList,
     SelectedInstances,

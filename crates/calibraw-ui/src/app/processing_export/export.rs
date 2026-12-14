@@ -125,6 +125,7 @@ pub(in crate::app) fn spawn_export_item(
     cancellation: Arc<std::sync::atomic::AtomicBool>,
 ) -> mpsc::Receiver<ExportItemEvent> {
     let ExportItemRequest {
+        ai_denoise_quality,
         device,
         queue,
         source,
@@ -170,8 +171,7 @@ pub(in crate::app) fn spawn_export_item(
                     &raw,
                     ai_denoise_result.as_deref(),
                     calibraw_ai::AiDownloads::NONE,
-                    &device,
-                    &queue,
+                    ai_denoise_quality,
                     &cancellation,
                     |status| {
                         if let AiDenoiseStatus::Denoising { completed, total } = status {
@@ -577,6 +577,7 @@ impl CalibRawApp {
             .map(str::to_owned)
             .or_else(|| self.develop.current_label.clone());
         Ok(Some(ExportItemRequest {
+            ai_denoise_quality: self.ai.ai_denoise_quality,
             device: render_state.device.clone(),
             queue: render_state.queue.clone(),
             source: PreparedExportSource {

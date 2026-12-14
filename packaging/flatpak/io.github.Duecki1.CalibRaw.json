@@ -55,6 +55,12 @@
                     "sha256": "453b1311b4825cc1946f114b5a0bcf0d4ad62a52c667dd5cc8b2b70e28342020"
                 },
                 {
+                    "type": "file",
+                    "path": "../libraw/nikonhe-disabled.cpp",
+                    "dest": "src/decoders",
+                    "dest-filename": "nikonhe.cpp"
+                },
+                {
                     "type": "script",
                     "dest-filename": "autogen.sh",
                     "commands": [

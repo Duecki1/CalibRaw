@@ -138,6 +138,37 @@ impl Forecast {
     }
 }
 
+/// Whether sessions with each of `sessions`' options fit beside each other on
+/// the editor's GPU now: a discrete GPU with GPU AI usable and a provider on
+/// it with free memory for every measured peak plus its margin, as `place`
+/// asks of each alone. False where a peak or free memory is unknown, or the
+/// adapter shares the system's memory.
+pub(crate) fn fit_together_on_dedicated_gpu(sessions: &[SessionOptions]) -> bool {
+    let settings = acceleration_settings();
+    let Some(gpu) = editor_gpu() else {
+        return false;
+    };
+    if !settings.usable()
+        || !settings.gpu_build
+        || gpu.device_type() != wgpu::DeviceType::DiscreteGpu
+        || sessions.iter().any(|session| !session.allow_acceleration)
+    {
+        return false;
+    }
+    let Some(needed) = sessions
+        .iter()
+        .map(|session| session.gpu_memory_bytes.map(needed_memory))
+        .sum::<Option<u64>>()
+    else {
+        return false;
+    };
+    providers::offered_providers(Some(gpu)).iter().any(|offer| {
+        !offer.shared_memory
+            && offer.adapter.is_some()
+            && offer.free_memory.is_some_and(|free| free >= needed)
+    })
+}
+
 /// The GPU the editor renders with, once the app has set it.
 static EDITOR_GPU: OnceLock<GpuIdentity> = OnceLock::new();
 

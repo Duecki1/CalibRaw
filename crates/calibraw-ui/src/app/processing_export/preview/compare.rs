@@ -148,6 +148,23 @@ impl CalibRawApp {
         let Some(full_raw) = self.develop.loaded_raw.clone() else {
             return;
         };
+        // Both pictures must be ready before overwriting the crop. Its edit
+        // has to render again in this same frame.
+        if self.caps().is_mobile() && crop_due {
+            let Some(detail) = self.preview.detail.as_ref() else {
+                return;
+            };
+            let params = detail.placement().params(
+                &self.develop.target_exposure,
+                &self.preview_mask_stack(),
+                self.develop.geometry,
+                &detail.raw,
+                self.preview_profile_color(&detail.raw),
+            );
+            if !self.scene_programs_ready(&params) {
+                return;
+            }
+        }
         let original = self.preview.original_exposure;
         if full_raw.uses_highlight_model(&original) {
             full_raw.prime_highlight_model(&original);

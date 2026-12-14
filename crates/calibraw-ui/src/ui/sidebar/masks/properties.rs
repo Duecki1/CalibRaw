@@ -190,12 +190,13 @@ impl Sidebar {
     /// The cards of `components`. Draw them below every other card, so effects
     /// added from the Effects card ([`mask_effects::add_effect_controls`]) or
     /// the pinned Add effect button join them there. Returns whether a
-    /// setting changed.
+    /// setting changed; a card's request for a file goes to `graphics`.
     pub(in crate::ui::sidebar) fn show_effect_components(
         ui: &mut Ui,
         components: &mut Vec<crate::pipeline::EffectComponent>,
         list: crate::app::EffectList,
         instances: &mut crate::app::SelectedInstances,
+        graphics: &mut Option<crate::app::EffectGraphicRequest>,
     ) -> bool {
         let mut changed = false;
         let mut remove = None;
@@ -207,6 +208,7 @@ impl Sidebar {
         for ((index, component), style) in components.iter_mut().enumerate().zip(&mut styles) {
             ui.push_id((list, component.effect), |ui| {
                 let mut remove_component = false;
+                let mut pick = None;
                 changed |= Self::show_effect_component_settings(
                     ui,
                     component,
@@ -216,7 +218,11 @@ impl Sidebar {
                         room,
                     },
                     style.as_mut(),
+                    &mut pick,
                 );
+                if let Some(pick) = pick {
+                    *graphics = Some(crate::app::EffectGraphicRequest { list, pick });
+                }
                 if remove_component {
                     remove = Some(index);
                 }
@@ -236,6 +242,7 @@ impl Sidebar {
         list: crate::app::EffectList,
         instances: &mut crate::app::SelectedInstances,
         selection: &mut Option<MaskEffect>,
+        graphics: &mut Option<crate::app::EffectGraphicRequest>,
     ) -> bool {
         let Some(effect) = *selection else {
             return false;
@@ -251,6 +258,7 @@ impl Sidebar {
         let room = Self::effect_list_has_room(components);
         let mut style = mask_effects::StyleChoice::of(&components[index], components);
         crate::ui::sheet_reveal::count_sliders(ui);
+        let mut pick = None;
         let changed = ui
             .push_id((list, effect), |ui| {
                 Self::show_effect_component_settings(
@@ -262,9 +270,13 @@ impl Sidebar {
                         room,
                     },
                     style.as_mut(),
+                    &mut pick,
                 )
             })
             .inner;
+        if let Some(pick) = pick {
+            *graphics = Some(crate::app::EffectGraphicRequest { list, pick });
+        }
         crate::ui::sheet_reveal::end_count(ui, ui.min_rect().bottom());
         if remove {
             components.remove(index);
@@ -284,7 +296,8 @@ impl Sidebar {
 
     /// `instances` is the light or source the card shows, for effects with
     /// several, and `style` its Style control, for effects with kin. A
-    /// picked style replaces the effect, keeping the values it shares.
+    /// picked style replaces the effect, keeping the values it shares. A
+    /// Text or Image card's request for a file goes to `pick`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn show_effect_component_settings(
         ui: &mut Ui,
@@ -292,6 +305,7 @@ impl Sidebar {
         remove: &mut bool,
         instances: mask_effects::InstanceSelection<'_>,
         mut style: Option<&mut mask_effects::StyleChoice>,
+        pick: &mut Option<crate::app::GraphicPick>,
     ) -> bool {
         // Effects with instances, a range track or a conditional control
         // draw their own card; every other effect's card is drawn from its
@@ -359,6 +373,22 @@ impl Sidebar {
                 &mut component.settings.vignette,
                 &mut component.enabled,
                 remove,
+            ),
+            MaskEffect::Text => mask_effects::text::show(
+                ui,
+                &mut component.settings.text,
+                &mut component.enabled,
+                remove,
+                instances,
+                pick,
+            ),
+            MaskEffect::Image => mask_effects::image::show(
+                ui,
+                &mut component.settings.image,
+                &mut component.enabled,
+                remove,
+                instances,
+                pick,
             ),
             effect => mask_effects::generated_card(
                 ui,

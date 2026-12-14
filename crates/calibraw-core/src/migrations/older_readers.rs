@@ -43,7 +43,7 @@
 //!   with schema 5 too; presets never hold switch states.
 //! - Readers before the Glow with styles cannot decode it or the legacy
 //!   highlight Glow it replaced (`highlight_glow`). Edits with either are
-//!   written with the current schema too. A Glowing Area is written as the
+//!   written with schema 5 too. A Glowing Area is written as the
 //!   Glow those readers know, without Self-illuminating, which they read as on.
 
 use super::effect_sliders::GlobalSliders;
@@ -62,6 +62,22 @@ pub(crate) const V3_SCHEMA_VERSION: u32 = 3;
 pub(crate) const V4_SCHEMA_VERSION: u32 = 4;
 /// Last schema with the original Shadows and colour mixer Hue responses.
 pub(crate) const V5_SCHEMA_VERSION: u32 = 5;
+/// Last schema with the original responses of negative colour mixer
+/// Saturation, of the Color Grading wheels' Luminance and of negative
+/// Dehaze, read by v1.6.
+pub(crate) const V6_SCHEMA_VERSION: u32 = 6;
+/// Last schema with limited travel for new Color Mixer Hue edits.
+pub(crate) const V7_SCHEMA_VERSION: u32 = 7;
+/// Last schema with guide-based negative Highlights.
+pub(crate) const V8_SCHEMA_VERSION: u32 = 8;
+/// Last schema with broad Whites.
+pub(crate) const V9_SCHEMA_VERSION: u32 = 9;
+/// Last schema without the Text and Image effects.
+pub(crate) const V10_SCHEMA_VERSION: u32 = 10;
+/// Last schema with broad Highlights.
+pub(crate) const V11_SCHEMA_VERSION: u32 = 11;
+/// Last schema without fitted Camera Match white-balance gains.
+pub(crate) const V12_SCHEMA_VERSION: u32 = 12;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -124,11 +140,13 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// when readers of the 8-bit depth map can, and schema 5 for scene
 /// depth, for Relight's and Fog's scene controls, for cards switched off and
 /// for the effects no earlier reader knows: the Glow with styles, the legacy
-/// highlight Glow, Light Shafts, Lens Blur (`Defocus`) and Color Fringe. Versioned Shadows and Hue require schema 6.
+/// highlight Glow, Light Shafts, Lens Blur (`Defocus`) and Color Fringe. Versioned Shadows and Hue require schema 6,
+/// negative mixer Saturation, grading Luminance and negative Dehaze can
+/// require schema 7. Wide Color Mixer Hue needs schema 8 and ordered
+/// negative Highlights or protected added haze needs schema 9. Narrow Whites
+/// needs schema 10, and the Text and Image effects, which no earlier reader
+/// decodes, need schema 11. Protected Highlights requires schema 12.
 pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
-    if super::mixer_and_shadows::uses_versioned_controls(edits) {
-        return current;
-    }
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {
         masks
@@ -141,6 +159,39 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
                 .iter()
                 .any(|mask| effects.contains(&mask.effect))
     };
+    if edits
+        .camera_match
+        .look()
+        .is_some_and(|look| !look.balance().is_neutral())
+    {
+        return current;
+    }
+    if super::highlights_reach::uses_versioned_control(edits) {
+        return V12_SCHEMA_VERSION;
+    }
+    if uses_effect(&[MaskEffect::Text, MaskEffect::Image]) {
+        return V11_SCHEMA_VERSION;
+    }
+    if super::whites::uses_versioned_control(edits) {
+        return V10_SCHEMA_VERSION;
+    }
+    if super::negative_highlights::uses_versioned_control(edits)
+        || super::added_haze::uses_versioned_control(edits)
+    {
+        return V9_SCHEMA_VERSION;
+    }
+    if super::mixer_hue::uses_versioned_control(edits) {
+        return V8_SCHEMA_VERSION;
+    }
+    if super::mixer_saturation::uses_versioned_control(edits)
+        || super::grading_luminance::uses_versioned_control(edits)
+        || super::negative_dehaze::uses_versioned_control(edits)
+    {
+        return V7_SCHEMA_VERSION;
+    }
+    if super::mixer_and_shadows::uses_versioned_controls(edits) {
+        return V6_SCHEMA_VERSION;
+    }
     let cards_off = !edits.exposure.cards_off.is_empty()
         || masks.has_cards_off()
         || edits

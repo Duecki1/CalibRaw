@@ -202,6 +202,9 @@ impl CalibRawApp {
         )
         .with_look_lut(self.develop.target_look.as_ref())
         .with_render_tier(render_tier);
+        if stage == ProcessingStage::Output && !self.scene_programs_ready(&params) {
+            return;
+        }
         self.note_sharp_render_tier(&params, render_tier);
 
         let full_frame_tone_pipeline = full_frame_tone_pipeline(

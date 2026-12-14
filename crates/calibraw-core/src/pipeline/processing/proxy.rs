@@ -136,8 +136,8 @@ fn crop_rgb(source: &[f32], source_width: u32, [x, y, width, height]: [u32; 4]) 
 }
 
 /// The box-filtered mean of `region` of interleaved RGB rows `source_width`
-/// wide, `output` pixels in size: every source pixel belongs to exactly one
-/// output pixel. `None` once `cancel` is set, which is checked every row.
+/// wide, weighted by fractional pixel coverage. Returns `None` once
+/// `cancel` is set, which is checked every row.
 fn average_rgb_region(
     source: &[f32],
     source_width: u32,
@@ -157,6 +157,7 @@ fn average_rgb_region_of(
     cancel: &AtomicBool,
     sample: impl Fn(f32) -> f32 + Sync,
 ) -> Option<Vec<f32>> {
+    let filter = AreaFilter::new([region_width, region_height], [output_width, output_height]);
     let source_width = source_width as usize;
     let mut rgb = vec![0.0f32; output_width as usize * output_height as usize * 3];
     rgb.par_chunks_mut(output_width as usize * 3)
@@ -165,25 +166,12 @@ fn average_rgb_region_of(
             if cancel.load(Ordering::Relaxed) {
                 return;
             }
-            let (sy0, sy1) = proportional_partition(output_y as u32, region_height, output_height);
-            for output_x in 0..output_width {
-                let (sx0, sx1) = proportional_partition(output_x, region_width, output_width);
-                let mut sum = [0.0f64; 3];
-                let mut count = 0u32;
-                for sy in sy0..sy1 {
-                    for sx in sx0..sx1 {
-                        let index = ((y + sy) as usize * source_width + (x + sx) as usize) * 3;
-                        sum[0] += f64::from(sample(source[index]));
-                        sum[1] += f64::from(sample(source[index + 1]));
-                        sum[2] += f64::from(sample(source[index + 2]));
-                        count += 1;
-                    }
-                }
-                let destination = output_x as usize * 3;
-                let divisor = f64::from(count.max(1));
-                row[destination] = (sum[0] / divisor) as f32;
-                row[destination + 1] = (sum[1] / divisor) as f32;
-                row[destination + 2] = (sum[2] / divisor) as f32;
+            for (output_x, pixel) in row.chunks_exact_mut(3).enumerate() {
+                let mean: [f32; 3] = filter.average(output_x, output_y, |sx, sy| {
+                    let index = ((y as usize + sy) * source_width + x as usize + sx) * 3;
+                    std::array::from_fn(|channel| sample(source[index + channel]))
+                });
+                pixel.copy_from_slice(&mean);
             }
         });
     (!cancel.load(Ordering::Relaxed)).then_some(rgb)
