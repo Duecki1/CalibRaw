@@ -14,7 +14,11 @@ This codebase is yours. What it's for and how it's built are your call, and you 
 - An extraction must remove duplication, serve a real additional caller, or establish ownership. Say which.
 - Never use subagents. Do all implementation, exploration, translation and verification yourself.
 - iOS is low priority, so most features can skip it. If supporting iOS would take much more code, ask whether it should get an implementation.
-- Instead of guessing, do research and if you are not sure about something, tell the user
+- Never guess, least of all in maths and code: research formulas, constants, algorithms, file formats and API behavior in primary sources (papers, specifications, official docs, upstream source) before using them. Cite the source in a comment where the code depends on it. If something stays unverified, tell the user.
+- Always check for patents and copyright when implementing something, before writing the code:
+  - Patents: search for patents on the algorithm, codec or format. If one may be in force, or its status is unclear, stop and tell the user what you found; do not ship it on your own judgment.
+  - Copyright: code, shaders, models, LUTs, fonts, images and other data you copy, port or adapt need a license compatible with GPL-3.0-or-later. No license means no permission. Do not copy from proprietary software. Record what you use in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+  - Report the result of both checks, including what you could not determine.
 
 ## Rust
 
