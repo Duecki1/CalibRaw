@@ -1,4 +1,4 @@
-// The RAW stage of a pre-demosaiced raster (JPEG, PNG, HEIF, TIFF): copies the
+// The RAW stage of a pre-demosaiced raster (JPEG, PNG, TIFF): copies the
 // raster source into the scene texture with the profiled luminance denoise
 // that sensor sources get in their demosaic finish. The source is never
 // written, so colour denoise and Remove always start from the original pixels.

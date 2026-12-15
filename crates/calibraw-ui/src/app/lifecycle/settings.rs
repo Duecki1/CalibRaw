@@ -442,6 +442,14 @@ impl CalibRawApp {
         self.persist_performance_settings();
     }
 
+    pub(crate) fn set_edited_thumbnail_failure_dialog(&mut self, show: bool) {
+        if self.preferences.edited_thumbnail_failure_dialog == show {
+            return;
+        }
+        self.preferences.edited_thumbnail_failure_dialog = show;
+        self.persist_performance_settings();
+    }
+
     pub(crate) fn set_new_photo_preset(&mut self, preset: Option<PathBuf>) {
         if self.preferences.new_photo_preset == preset {
             return;
@@ -732,6 +740,7 @@ impl CalibRawApp {
                 .corrections
                 .vignetting,
             missing_lens_profile_prompt: self.preferences.missing_lens_profile_prompt,
+            edited_thumbnail_failure_dialog: self.preferences.edited_thumbnail_failure_dialog,
             new_photo_preset: self.preferences.new_photo_preset.clone(),
             camera_match_new_photos: self.preferences.camera_match_new_photos,
             adjustment_copy_settings: self.preferences.adjustment_copy_settings,

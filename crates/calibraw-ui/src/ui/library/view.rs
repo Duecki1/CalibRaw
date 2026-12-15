@@ -841,7 +841,7 @@ fn show_folder_without_photos(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe
             show_library_empty_state(
                 ui,
                 tr("No photos here yet"),
-                tr("Choose another folder in the sidebar or add RAW, JPEG, PNG or HEIC photos to this folder."),
+                tr("Choose another folder in the sidebar or add RAW, JPEG or PNG photos to this folder."),
                 None,
             );
             return false;

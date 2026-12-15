@@ -982,10 +982,9 @@ fn finite_positive_or_zero(value: f32) -> f32 {
     }
 }
 
-/// Unpacks the sensor data of the file opened in `ctx`. A Nikon HE/HE* file in
-/// a LibRaw built without that decoder (`CALIBRAW_LIBRAW_NIKON_HE=off`, which
-/// compiles packaging/libraw/nikonhe-disabled.cpp) fails as
-/// [`ExcludedFormat::NikonHighEfficiency`].
+/// Unpacks the sensor data of the file opened in `ctx`. A Nikon HE/HE* file
+/// fails as [`RefusedFormat::NikonHighEfficiency`]: every LibRaw build compiles
+/// packaging/libraw/nikonhe-disabled.cpp in place of that decoder.
 fn unpack(ctx: &LibRawContext, action: &str) -> Result<()> {
     const LIBRAW_UNSUPPORTED_FILE: i32 = -2;
     // LibRaw forgets the decoder when a failed unpack recycles the context, so
@@ -994,11 +993,9 @@ fn unpack(ctx: &LibRawContext, action: &str) -> Result<()> {
     // SAFETY: `ctx` is a live context with a file opened (type invariant).
     let result = unsafe { ffi::libraw_unpack(ctx.raw) };
     if result == LIBRAW_UNSUPPORTED_FILE && nikon_he {
-        return Err(super::excluded_format_error(
-            super::ExcludedFormat::NikonHighEfficiency,
-            format!(
-                "LibRaw failed to {action}: this build of CalibRaw leaves out the Nikon HE/HE* decoder"
-            ),
+        return Err(super::refused_format_error(
+            super::RefusedFormat::NikonHighEfficiency,
+            format!("LibRaw failed to {action}: CalibRaw does not support Nikon HE/HE* RAW files"),
         ));
     }
     check_libraw(result, action)
@@ -1042,7 +1039,7 @@ fn check_libraw(err: i32, action: &str) -> Result<()> {
     if err == LIBRAW_UNSUPPORTED_FILE {
         Err(anyhow::Error::new(super::UnsupportedRawFormat {
             detail,
-            excluded: None,
+            refused: None,
         }))
     } else {
         Err(anyhow!("{detail}"))

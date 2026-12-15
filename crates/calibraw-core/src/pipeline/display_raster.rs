@@ -1,5 +1,5 @@
 //! Geometry and colour helpers shared by the display-referred raster loaders (rendered
-//! TIFF, JPEG, PNG and HEIF): decoding encoded RGB into the scene-linear
+//! TIFF, JPEG and PNG): decoding encoded RGB into the scene-linear
 //! Rec.2020 working space, and encoding it back for library thumbnails.
 
 use super::output_color::{OutputColorSpace, OutputTransform};

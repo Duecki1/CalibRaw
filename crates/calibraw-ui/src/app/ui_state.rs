@@ -50,6 +50,8 @@ pub(crate) struct PreferencesState {
     pub(crate) automatic_lens_correction: AutomaticLensCorrection,
     /// Ask about manual correction when automatic correction finds no profile.
     pub(crate) missing_lens_profile_prompt: bool,
+    /// Show a dialog when the library cannot render a photo's saved edits.
+    pub(crate) edited_thumbnail_failure_dialog: bool,
     pub(crate) new_photo_preset: Option<PathBuf>,
     /// Match photos that open without a sidecar to their camera's look;
     /// `None` until the setup question is answered, which counts as off.

@@ -416,7 +416,7 @@ final class StorageManager {
             Uri uri, String displayName, ImportCallbacks target) throws Exception {
         if (!AndroidStorageContract.isSupportedImageName(displayName)) {
             throw new IllegalArgumentException(
-                    "Choose a supported photo (for example DNG, CR3, NEF, ARW, JPEG, PNG, or HEIC)");
+                    "Choose a supported photo (for example DNG, CR3, NEF, ARW, JPEG, or PNG)");
         }
         Long declaredSize = queryDocumentSize(uri);
         if (declaredSize != null && declaredSize > MAX_RAW_IMPORT_BYTES) {

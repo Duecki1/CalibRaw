@@ -161,7 +161,7 @@ impl CalibRawApp {
             .saturating_add(self.usage.app_started_at.elapsed())
     }
 
-    /// The format of the open photo when it is a rendered JPEG, PNG or HEIC
+    /// The format of the open photo when it is a rendered JPEG or PNG
     /// rather than a RAW. Android documents only carry their name in the label.
     pub(crate) fn current_rendered_format(&self) -> Option<crate::pipeline::RenderedImageFormat> {
         self.develop

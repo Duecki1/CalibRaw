@@ -1,10 +1,6 @@
-//! Rendered photos (JPEG, PNG, HEIC/HEIF) decoded into the same scene-linear
-//! Rec.2020 raster path that rendered TIFFs use. The pixels stay
-//! display-referred, so an unedited photo renders as it was captured.
-//!
-//! HEIC/HEIF is HEVC-coded, a patent-licensed codec, so its decoder is built
-//! only with the `heic` feature. Without it those files are still recognised
-//! and fail as [`ExcludedFormat::Heic`](super::raw_loader::ExcludedFormat).
+//! Rendered photos (JPEG, PNG) decoded into the same scene-linear Rec.2020
+//! raster path that rendered TIFFs use. The pixels stay display-referred, so
+//! an unedited photo renders as it was captured.
 
 use super::display_raster::{
     encoded_rgb_to_scene_linear_rec2020, ensure_finite, oriented_dimensions,
@@ -12,8 +8,6 @@ use super::display_raster::{
 };
 use super::exif_metadata::ExifSummary;
 use super::processing::AreaFilter;
-#[cfg(feature = "heic")]
-use super::raw_loader::MAX_RAW_PIXELS;
 use super::raw_loader::{
     validate_raw_dimensions, LoadedRaw, RawDisplayMetadata, RawThumbnail, MAX_RAW_EDGE,
 };
@@ -27,20 +21,12 @@ use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use rayon::slice::ParallelSliceMut;
 use std::fs::File;
 use std::io::BufReader;
-#[cfg(feature = "heic")]
-use std::io::Read;
 use std::path::Path;
 
 #[cfg(target_os = "android")]
 const MAX_DECODE_BYTES: u64 = 768 * 1024 * 1024;
 #[cfg(not(target_os = "android"))]
 const MAX_DECODE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-#[cfg(feature = "heic")]
-const MAX_HEIF_FILE_BYTES: u64 = 512 * 1024 * 1024;
-/// HEIF metadata (`ftyp` + `meta`) precedes the coded data in practice, so
-/// probing a prefix avoids reading whole files while indexing a library.
-#[cfg(feature = "heic")]
-const HEIF_PROBE_PREFIX_BYTES: u64 = 1024 * 1024;
 
 pub(super) fn load_rendered_image(path: &Path, format: RenderedImageFormat) -> Result<LoadedRaw> {
     let decoded = decode(path, format)?;
@@ -77,14 +63,9 @@ pub(super) fn load_rendered_display_metadata(
     path: &Path,
     format: RenderedImageFormat,
 ) -> Result<RawDisplayMetadata> {
-    let dimensions = match format {
-        RenderedImageFormat::Heif => heif_dimensions(path)?,
-        RenderedImageFormat::Jpeg | RenderedImageFormat::Png => {
-            let mut decoder = open_decoder(path, format)?;
-            let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-            oriented_dimensions(decoder.dimensions(), orientation)
-        }
-    };
+    let mut decoder = open_decoder(path, format)?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let dimensions = oriented_dimensions(decoder.dimensions(), orientation);
     validate_raw_dimensions(dimensions[0], dimensions[1])?;
     Ok(ExifSummary::read_or_default(path).display_metadata(dimensions))
 }
@@ -186,11 +167,8 @@ fn warn_unsupported_icc(path: &Path, error: anyhow::Error) {
 }
 
 fn decode(path: &Path, format: RenderedImageFormat) -> Result<DecodedImage> {
-    match format {
-        RenderedImageFormat::Jpeg | RenderedImageFormat::Png => decode_with_image(path, format),
-        RenderedImageFormat::Heif => decode_heif(path),
-    }
-    .with_context(|| format!("decode {} {}", format.label(), path.display()))
+    decode_with_image(path, format)
+        .with_context(|| format!("decode {} {}", format.label(), path.display()))
 }
 
 fn decode_with_image(path: &Path, format: RenderedImageFormat) -> Result<DecodedImage> {
@@ -263,7 +241,6 @@ fn open_decoder(path: &Path, format: RenderedImageFormat) -> Result<impl ImageDe
     let image_format = match format {
         RenderedImageFormat::Jpeg => ImageFormat::Jpeg,
         RenderedImageFormat::Png => ImageFormat::Png,
-        RenderedImageFormat::Heif => return Err(anyhow!("HEIF is not decoded by the image crate")),
     };
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let mut reader = image::ImageReader::with_format(BufReader::new(file), image_format);
@@ -273,117 +250,4 @@ fn open_decoder(path: &Path, format: RenderedImageFormat) -> Result<impl ImageDe
     limits.max_alloc = Some(MAX_DECODE_BYTES);
     reader.limits(limits);
     Ok(reader.into_decoder()?)
-}
-
-#[cfg(feature = "heic")]
-fn decode_heif(path: &Path) -> Result<DecodedImage> {
-    let bytes = read_heif(path, None)?;
-    heif_guarded(|| {
-        let info = heic_rs::probe(&bytes)?;
-        validate_raw_dimensions(info.width, info.height)?;
-        let color = heif_color(&bytes)?;
-        let options = heic_rs::DecodeOptions::default()
-            .with_layout(heic_rs::PixelLayout::Rgb16)
-            .with_max_pixels(Some(MAX_RAW_PIXELS))
-            .with_alpha(false);
-        let image = heic_rs::decode(&bytes, &options)?;
-        let samples = image
-            .data
-            .chunks_exact(2)
-            .map(|sample| u16::from_ne_bytes([sample[0], sample[1]]))
-            .collect();
-        let pixels = image::ImageBuffer::from_raw(image.width, image.height, samples)
-            .context("HEIF decoder returned a buffer that does not match its dimensions")?;
-        Ok(DecodedImage {
-            pixels: DynamicImage::ImageRgb16(pixels),
-            color,
-        })
-    })
-}
-
-/// heic-rs is young; a panic on a malformed or unusual file must surface as
-/// an ordinary decode error instead of taking down the worker thread.
-#[cfg(feature = "heic")]
-fn heif_guarded<T>(operation: impl FnOnce() -> Result<T>) -> Result<T> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .map_err(|_| anyhow!("the HEIF decoder rejected malformed or unsupported data"))?
-}
-
-/// Colour comes from the primary item, or from its first tile when a grid
-/// image only describes colour on the coded tiles.
-#[cfg(feature = "heic")]
-fn heif_color(bytes: &[u8]) -> Result<SourceColor> {
-    let context = heic_rs::context::Context::open(bytes)?;
-    let primary = context.meta.primary;
-    let mut items = vec![primary];
-    if let Some((_, tiles)) = context.grid(primary)? {
-        items.extend(tiles.first());
-    }
-    for item in items {
-        let props = context.props(item)?;
-        if let Some(profile) = context.icc(&props) {
-            return Ok(SourceColor {
-                icc: Some(profile.to_vec()),
-                ..SourceColor::SRGB
-            });
-        }
-        if let Some(nclx) = props.nclx {
-            return Ok(SourceColor {
-                icc: None,
-                primaries: Primaries::from_h273(nclx.primaries).unwrap_or(Primaries::Srgb),
-                transfer: Transfer::from_h273(nclx.transfer).unwrap_or(Transfer::Srgb),
-            });
-        }
-    }
-    Ok(SourceColor::SRGB)
-}
-
-#[cfg(feature = "heic")]
-fn heif_dimensions(path: &Path) -> Result<[u32; 2]> {
-    let prefix = read_heif(path, Some(HEIF_PROBE_PREFIX_BYTES))?;
-    let info = match heif_guarded(|| Ok(heic_rs::probe(&prefix)?)) {
-        Ok(info) => info,
-        Err(_) => {
-            let bytes = read_heif(path, None)?;
-            heif_guarded(|| Ok(heic_rs::probe(&bytes)?))?
-        }
-    };
-    Ok([info.width, info.height])
-}
-
-#[cfg(feature = "heic")]
-fn read_heif(path: &Path, limit: Option<u64>) -> Result<Vec<u8>> {
-    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
-    let length = file
-        .metadata()
-        .with_context(|| format!("inspect {}", path.display()))?
-        .len();
-    anyhow::ensure!(
-        length <= MAX_HEIF_FILE_BYTES,
-        "HEIF file is {length} bytes; the limit is {MAX_HEIF_FILE_BYTES}"
-    );
-    let take = limit.map_or(length, |limit| limit.min(length));
-    let mut bytes = Vec::with_capacity(usize::try_from(take).unwrap_or(0));
-    file.take(take)
-        .read_to_end(&mut bytes)
-        .with_context(|| format!("read {}", path.display()))?;
-    Ok(bytes)
-}
-
-#[cfg(not(feature = "heic"))]
-fn decode_heif(_path: &Path) -> Result<DecodedImage> {
-    Err(heic_left_out())
-}
-
-#[cfg(not(feature = "heic"))]
-fn heif_dimensions(_path: &Path) -> Result<[u32; 2]> {
-    Err(heic_left_out())
-}
-
-#[cfg(not(feature = "heic"))]
-fn heic_left_out() -> anyhow::Error {
-    super::raw_loader::excluded_format_error(
-        super::raw_loader::ExcludedFormat::Heic,
-        "this build of CalibRaw leaves out the HEIC/HEIF (HEVC) decoder".to_owned(),
-    )
 }

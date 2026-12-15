@@ -310,7 +310,7 @@ impl PreviewLayout {
     }
 }
 
-/// Marks the canvas while a rendered JPEG, PNG or HEIC is open, so it is never
+/// Marks the canvas while a rendered JPEG or PNG is open, so it is never
 /// mistaken for a RAW with its wider editing latitude.
 fn paint_rendered_source_pill(
     painter: &egui::Painter,

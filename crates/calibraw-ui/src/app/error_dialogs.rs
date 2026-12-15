@@ -179,7 +179,12 @@ impl CalibRawApp {
             return;
         };
         let remaining = self.ui.error_dialogs.dialogs.len() - 1;
+        // Edited-thumbnail failures recur on every scan of a folder whose
+        // photos cannot render, so they alone can be turned off here; Settings
+        // turns them on again.
+        let can_turn_off = dialog.kind == ErrorKind::EditedThumbnails;
         let mut close = false;
+        let mut never_again = false;
         moduwu_design::Dialog::new("error-dialog", dialog.kind.title()).show_with_footer(
             ctx,
             |ui| {
@@ -199,7 +204,11 @@ impl CalibRawApp {
             },
             |ui| {
                 close |= moduwu_design::secondary_button(ui, tr("Close")).clicked();
-                if !close
+                if can_turn_off {
+                    never_again |=
+                        moduwu_design::secondary_button(ui, tr("Never show again")).clicked();
+                }
+                if !(close || never_again)
                     && moduwu_design::dialog_keyboard_action(
                         ui,
                         moduwu_design::DialogKeyboard::CLOSE_ONLY,
@@ -210,7 +219,10 @@ impl CalibRawApp {
                 }
             },
         );
-        if close {
+        if never_again {
+            self.set_edited_thumbnail_failure_dialog(false);
+            self.ui.error_dialogs.dismiss_kind(dialog.kind);
+        } else if close {
             self.ui.error_dialogs.dismiss_current();
         }
     }

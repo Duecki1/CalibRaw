@@ -1,4 +1,4 @@
-//! RAW+JPEG pairing. Cameras that shoot RAW+JPEG (or RAW+HEIF) save a
+//! RAW+JPEG pairing. Cameras that shoot RAW+JPEG save a
 //! rendered copy next to every RAW. The library shows each pair once, as the
 //! RAW, unless the viewer chooses to see the rendered copies as separate photos.
 
@@ -7,10 +7,9 @@ use crate::pipeline::{is_camera_raw_path, RenderedImageFormat};
 
 /// Rendered formats cameras record beside a RAW. A PNG with a RAW's name is
 /// an export or screenshot the photographer made, so it is never stacked.
-const IN_CAMERA_FORMATS: [RenderedImageFormat; 2] =
-    [RenderedImageFormat::Jpeg, RenderedImageFormat::Heif];
+const IN_CAMERA_FORMATS: [RenderedImageFormat; 1] = [RenderedImageFormat::Jpeg];
 
-/// In-camera JPEG/HEIF copies that share a folder and base name with a RAW.
+/// In-camera JPEG copies that share a folder and base name with a RAW.
 #[derive(Debug, Default)]
 pub(super) struct RawCompanions {
     companions: HashSet<LibraryAssetId>,

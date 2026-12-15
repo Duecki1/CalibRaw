@@ -2140,19 +2140,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/heic-rs/heic-rs-0.1.1.crate",
-        "sha256": "adf9dde634bb6d5b718bacd01bef80192f2334306b2f785519a0136cca7b9618",
-        "dest": "cargo/vendor/heic-rs-0.1.1"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"adf9dde634bb6d5b718bacd01bef80192f2334306b2f785519a0136cca7b9618\", \"files\": {}}",
-        "dest": "cargo/vendor/heic-rs-0.1.1",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/hermit-abi/hermit-abi-0.5.2.crate",
         "sha256": "fc0fef456e4baa96da950455cd02c081ca953b141298e41db3fc7e36b1da849c",
         "dest": "cargo/vendor/hermit-abi-0.5.2"

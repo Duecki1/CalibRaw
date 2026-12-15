@@ -188,7 +188,7 @@ gives 188 instead of 128 in the library and developed thumbnail paths.
 The linear 16-bit PNG case alternates 0 and 32640, giving 137 after
 averaging and encoding. The 3→2 stripe gives 156 in both pixels.
 
-For JPEG, PNG and HEIF the loader tabulates the input curves and applies
+For JPEG and PNG the loader tabulates the input curves and applies
 the linear colour matrix to the averages. This avoids a full-size float
 copy. Thumbnails made before JPEG caching matched the sRGB output of
 the same-size linear Develop proxy byte for byte on the checkerboards,

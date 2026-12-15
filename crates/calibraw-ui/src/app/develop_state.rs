@@ -446,16 +446,17 @@ pub(crate) struct LoadFailure {
 pub(crate) enum UnsupportedFormat {
     /// No decoder in CalibRaw reads it.
     Unknown,
-    /// This build leaves the decoder out; a self-built CalibRaw can open it.
-    LeftOut(crate::pipeline::ExcludedFormat),
+    /// A Nikon HE or HE* RAW, which CalibRaw never decodes.
+    NikonHighEfficiency,
 }
 
 impl UnsupportedFormat {
     pub(crate) fn of(error: &anyhow::Error) -> Option<Self> {
-        if let Some(format) = crate::pipeline::excluded_format(error) {
-            Some(Self::LeftOut(format))
-        } else {
-            crate::pipeline::is_unsupported_raw_error(error).then_some(Self::Unknown)
+        match crate::pipeline::refused_format(error) {
+            Some(crate::pipeline::RefusedFormat::NikonHighEfficiency) => {
+                Some(Self::NikonHighEfficiency)
+            }
+            None => crate::pipeline::is_unsupported_raw_error(error).then_some(Self::Unknown),
         }
     }
 }

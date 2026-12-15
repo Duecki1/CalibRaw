@@ -633,7 +633,7 @@ checksum = "8ae3f5d315924270530207e2a68396c3cc547f6dca3fbdca317cfb1a51edb593"
 
 [[package]]
 name = "calibraw-ai"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -658,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "calibraw-cli"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "anyhow",
  "calibraw-core",
@@ -669,14 +669,13 @@ dependencies = [
 
 [[package]]
 name = "calibraw-core"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bindgen",
  "half",
  "harfrust",
- "heic-rs",
  "image",
  "kamadak-exif",
  "libc",
@@ -696,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "calibraw-ffi"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "android-activity",
  "calibraw-core",
@@ -707,7 +706,7 @@ dependencies = [
 
 [[package]]
 name = "calibraw-gpu"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "anyhow",
  "ash",
@@ -734,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "calibraw-ui"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -1841,15 +1840,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 dependencies = [
  "foldhash",
-]
-
-[[package]]
-name = "heic-rs"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adf9dde634bb6d5b718bacd01bef80192f2334306b2f785519a0136cca7b9618"
-dependencies = [
- "rayon",
 ]
 
 [[package]]
@@ -5330,7 +5320,7 @@ checksum = "3ae8337f8a065cfc972643663ea4279e04e7256de865aa66fe25cec5fb912d3f"
 
 [[package]]
 name = "xtask"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "csv",
  "image",

@@ -232,8 +232,8 @@ enum Setup {
     ExportWatermark,
     /// The Subject mask's model downloading, in the blocking progress dialog.
     AiProgress,
-    /// A Nikon HE* photo opened in a build that leaves its decoder out.
-    FormatLeftOut,
+    /// A Nikon HE* photo, which CalibRaw does not decode.
+    FormatNotSupported,
 }
 
 struct Case {
@@ -530,8 +530,12 @@ const CASES: [Case; 59] = [
         ..case("ai-progress", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
-        setup: Setup::FormatLeftOut,
-        ..case("format-left-out", AppTab::Develop, SidebarTab::Adjustments)
+        setup: Setup::FormatNotSupported,
+        ..case(
+            "format-not-supported",
+            AppTab::Develop,
+            SidebarTab::Adjustments,
+        )
     },
 ];
 
@@ -565,7 +569,7 @@ impl Case {
             | Setup::ExportWatermark
             | Setup::MasksEmpty
             | Setup::RetouchStrokes => true,
-            Setup::AiProgress | Setup::FormatLeftOut => true,
+            Setup::AiProgress | Setup::FormatNotSupported => true,
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
         }
     }
@@ -1204,15 +1208,13 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             context: ForegroundOperationContext::AiMask,
                         });
                     }
-                    Setup::FormatLeftOut => {
+                    Setup::FormatNotSupported => {
                         app.ui.unsupported_file_dialog = Some(UnsupportedFileDialog {
                             label: "DSC_0042.NEF".to_owned(),
-                            detail: "LibRaw failed to unpack RAW file: this build of CalibRaw \
-                                     leaves out the Nikon HE/HE* decoder"
+                            detail: "LibRaw failed to unpack RAW file: CalibRaw does not \
+                                     support Nikon HE/HE* RAW files"
                                 .to_owned(),
-                            format: UnsupportedFormat::LeftOut(
-                                crate::pipeline::ExcludedFormat::NikonHighEfficiency,
-                            ),
+                            format: UnsupportedFormat::NikonHighEfficiency,
                         });
                     }
                     Setup::CompareOn => app.set_compare(true),

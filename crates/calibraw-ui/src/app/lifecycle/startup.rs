@@ -132,8 +132,7 @@ impl CalibRawApp {
                 load_receiver: None,
                 loading_label: None,
                 loading_view: None,
-                image_status: tr("Open a RAW, TIFF, JPEG, PNG or HEIC photo to get started.")
-                    .to_owned(),
+                image_status: tr("Open a RAW, TIFF, JPEG or PNG photo to get started.").to_owned(),
                 current_label: None,
             },
             preview: PreviewState {
@@ -403,6 +402,7 @@ impl CalibRawApp {
                     },
                 },
                 missing_lens_profile_prompt: performance.missing_lens_profile_prompt,
+                edited_thumbnail_failure_dialog: performance.edited_thumbnail_failure_dialog,
                 new_photo_preset: performance.new_photo_preset.clone(),
                 camera_match_new_photos: performance.camera_match_new_photos,
                 export_name_template: performance.export_name_template.clone(),
@@ -455,7 +455,7 @@ impl CalibRawApp {
                 tab_before_settings: AppTab::default(),
                 sidebar_tab: SidebarTab::default(),
                 desktop_picker_receiver: None,
-                status: tr("Open a RAW, TIFF, JPEG, PNG or HEIC photo to get started.").to_owned(),
+                status: tr("Open a RAW, TIFF, JPEG or PNG photo to get started.").to_owned(),
                 adaptive_preview_backdrop: crate::ui::theme::CANVAS_BACKDROP,
                 notice: None,
                 error_dialogs: ErrorDialogQueue::default(),

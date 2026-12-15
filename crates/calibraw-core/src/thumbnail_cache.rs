@@ -414,7 +414,7 @@ pub fn load_desktop_raw_thumbnail(
 /// an update keeps the thumbnail instead of rendering it again.
 ///
 /// Differences that are slight at thumbnail size do not count: averaging in
-/// linear light, saturated colours that developed JPEG, HEIF and TIFF photos
+/// linear light, saturated colours that developed JPEG and TIFF photos
 /// now keep, and the gamut map's shared factor for very saturated colours.
 /// Edits saved before a response changed keep their old response anyway.
 /// What 1.6 decoded differently does count: a DNG's exposure, lens shading
@@ -435,7 +435,7 @@ pub fn rendered_as_in_1_6(name: &Path, file: &Path) -> Result<bool, String> {
             .map_err(|error| format!("could not inspect TIFF {}: {error:#}", file.display()));
     }
     Ok(match RenderedImageFormat::from_path(name) {
-        Some(RenderedImageFormat::Jpeg | RenderedImageFormat::Heif) => true,
+        Some(RenderedImageFormat::Jpeg) => true,
         Some(RenderedImageFormat::Png) => false,
         None => crate::pipeline::is_supported_raw_path(name),
     })

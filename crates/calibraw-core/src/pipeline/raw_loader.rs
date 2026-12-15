@@ -42,23 +42,20 @@ pub use raster_clipping::{LinearSampleFormat, RasterClipping};
 pub use sensor_samples::SensorSamples;
 pub use sensor_saturation::SensorSaturation;
 
-/// A format CalibRaw can decode, left out of this build because its codec is
-/// patent-licensed. Every official build leaves these out; a self-built
-/// CalibRaw can include them.
+/// A RAW format CalibRaw recognises but never decodes, so the user can be told
+/// why instead of being shown the generic "unsupported RAW" notice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExcludedFormat {
-    /// Nikon HE/HE* RAW (intoPIX TicoRAW), when LibRaw was built without
-    /// `CALIBRAW_LIBRAW_NIKON_HE=on`.
+pub enum RefusedFormat {
+    /// Nikon HE/HE* RAW (intoPIX TicoRAW). Its codec is patent-licensed, so
+    /// every LibRaw build compiles `packaging/libraw/nikonhe-disabled.cpp` in
+    /// place of LibRaw's decoder.
     NikonHighEfficiency,
-    /// HEVC-coded HEIC/HEIF, when calibraw-core was built without its `heic`
-    /// feature.
-    Heic,
 }
 
 #[derive(Debug)]
 struct UnsupportedRawFormat {
     detail: String,
-    excluded: Option<ExcludedFormat>,
+    refused: Option<RefusedFormat>,
 }
 
 impl fmt::Display for UnsupportedRawFormat {
@@ -69,12 +66,12 @@ impl fmt::Display for UnsupportedRawFormat {
 
 impl std::error::Error for UnsupportedRawFormat {}
 
-/// The error for a file whose format this build leaves out. It also counts as
-/// an unsupported format for [`is_unsupported_raw_error`].
-pub(super) fn excluded_format_error(format: ExcludedFormat, detail: String) -> anyhow::Error {
+/// The error for a file in a format CalibRaw refuses to decode. It also counts
+/// as an unsupported format for [`is_unsupported_raw_error`].
+pub(super) fn refused_format_error(format: RefusedFormat, detail: String) -> anyhow::Error {
     anyhow::Error::new(UnsupportedRawFormat {
         detail,
-        excluded: Some(format),
+        refused: Some(format),
     })
 }
 
@@ -86,12 +83,12 @@ pub fn is_unsupported_raw_error(error: &anyhow::Error) -> bool {
         .any(|cause| cause.downcast_ref::<UnsupportedRawFormat>().is_some())
 }
 
-/// The format this build leaves out, when that is why decoding failed.
-pub fn excluded_format(error: &anyhow::Error) -> Option<ExcludedFormat> {
+/// The format CalibRaw refuses to decode, when that is why decoding failed.
+pub fn refused_format(error: &anyhow::Error) -> Option<RefusedFormat> {
     error.chain().find_map(|cause| {
         cause
             .downcast_ref::<UnsupportedRawFormat>()
-            .and_then(|unsupported| unsupported.excluded)
+            .and_then(|unsupported| unsupported.refused)
     })
 }
 
@@ -132,7 +129,7 @@ pub struct CameraProfileCandidate {
     pub name: String,
 }
 
-/// Sensor RAW (and TIFF) extensions. Rendered JPEG/PNG/HEIF extensions live in
+/// Sensor RAW (and TIFF) extensions. Rendered JPEG/PNG extensions live in
 /// [`super::SUPPORTED_RENDERED_EXTENSIONS`]; use
 /// [`super::is_supported_image_path`] to ask whether CalibRaw opens a file.
 pub const SUPPORTED_RAW_EXTENSIONS: &[&str] = &[
@@ -464,7 +461,7 @@ pub enum PixelLayout {
 
 /// A decoded source photo ready for the develop pipeline. Despite the name it
 /// holds sensor data (`raw_pixels` + CFA metadata), a reduced sensor view
-/// binned to RGB (`binned_sensor`) or, for rendered TIFF/JPEG/PNG/HEIF photos,
+/// binned to RGB (`binned_sensor`) or, for rendered TIFF/JPEG/PNG photos,
 /// a scene-linear Rec.2020 raster; see [`LoadedRaw::pixel_layout`] and
 /// [`LoadedRaw::is_display_referred_raster`].
 #[derive(Clone, Debug)]
@@ -699,7 +696,7 @@ impl LoadedRaw {
         self.is_pre_demosaiced_raster() && self.profile_color.white_balance_model.is_some()
     }
 
-    /// A raster decoded from a rendered photo (JPEG, PNG, HEIF or rendered
+    /// A raster decoded from a rendered photo (JPEG, PNG or rendered
     /// TIFF) whose tones and colours were already developed.
     pub fn is_display_referred_raster(&self) -> bool {
         self.is_pre_demosaiced_raster() && !self.is_camera_linear_raster()
@@ -861,7 +858,7 @@ pub fn decodes_as_raster(path: &Path) -> Result<bool> {
     Ok(RasterSource::detect(path)?.is_some())
 }
 
-/// Decodes any supported photo: camera RAW, TIFF, JPEG, PNG or HEIF.
+/// Decodes any supported photo: camera RAW, TIFF, JPEG or PNG.
 #[cfg(not(libraw_available))]
 pub fn load_raw_file(path: &Path) -> Result<LoadedRaw> {
     if let Some(raster) = RasterSource::detect(path)? {
@@ -973,9 +970,9 @@ fn try_with_fallback<T>(
                 "{primary_name} {operation} failed; retrying through {fallback_name}: {primary_detail}"
             ));
             fallback().map_err(|fallback_error| {
-                // A format this build leaves out is the reason to report,
-                // not the fallback that never decoded it.
-                if excluded_format(&primary_error).is_some() {
+                // A format CalibRaw refuses is the reason to report, not the
+                // fallback that never decoded it.
+                if refused_format(&primary_error).is_some() {
                     primary_error.context(format!(
                         "{fallback_name} fallback also failed: {fallback_error:#}"
                     ))
@@ -1011,7 +1008,7 @@ fn try_libraw_then_rawler<T>(
     try_with_fallback(path, operation, ("LibRaw", libraw), ("Rawler", rawler))
 }
 
-/// Decodes any supported photo: camera RAW, TIFF, JPEG, PNG or HEIF.
+/// Decodes any supported photo: camera RAW, TIFF, JPEG or PNG.
 #[cfg(libraw_available)]
 pub fn load_raw_file(path: &Path) -> Result<LoadedRaw> {
     load_raw_file_with_profile_config(path, CameraProfileMode::Automatic, None)

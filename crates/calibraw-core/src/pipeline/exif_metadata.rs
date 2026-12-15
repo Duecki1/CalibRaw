@@ -1,5 +1,5 @@
 //! EXIF fields CalibRaw displays and carries into exports, read from any
-//! container kamadak-exif understands (TIFF-based RAWs, JPEG, PNG, HEIF).
+//! container kamadak-exif understands (TIFF-based RAWs, JPEG, PNG).
 
 use super::raw_loader::{CaptureMetadata, LoadedRaw, RawDisplayMetadata};
 use anyhow::{Context, Result};

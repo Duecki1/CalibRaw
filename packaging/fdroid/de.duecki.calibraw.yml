@@ -14,9 +14,9 @@ RepoType: git
 Repo: https://github.com/Duecki1/CalibRaw.git
 
 Builds:
-  - versionName: 1.6.0
-    versionCode: 1000715
-    commit: v1.6.0
+  - versionName: 1.6.1
+    versionCode: 1000716
+    commit: v1.6.1
     subdir: android
     sudo:
       - apt-get update
@@ -35,7 +35,7 @@ Builds:
       - cd ..
       - export PATH="$HOME/.cargo/bin:$$SDK$$/cmake/3.22.1/bin:$PATH"
       - export ANDROID_HOME=$$SDK$$ ANDROID_SDK_ROOT=$$SDK$$ ANDROID_NDK_HOME=$$NDK$$
-      - gradle :app:externalNativeBuildRelease -PcalibrawBuildRust=false -PcalibrawLibrawNikonHe=off
+      - gradle :app:externalNativeBuildRelease -PcalibrawBuildRust=false
         -PcalibrawVersionCode=$$VERCODE$$
       - export ORT_LIB_LOCATION="$PWD/android/native/onnxruntime/arm64-v8a/lib" ORT_PREFER_DYNAMIC_LINK=1
       - export CALIBRAW_LIBRAW_ROOT="$PWD/android/native/libraw/arm64-v8a" CALIBRAW_LENSFUN_ROOT="$PWD/android/native/lensfun/arm64-v8a"
@@ -51,7 +51,6 @@ Builds:
     timeout: 14400
     gradleprops:
       - calibrawBuildRust=false
-      - calibrawLibrawNikonHe=off
 
 MaintainerNotes: |-
   Update checks read fdroid_version_code and the workspace version from
@@ -66,7 +65,7 @@ MaintainerNotes: |-
   ONNX Runtime's prebuilt download, and telemetry is not built. It needs the
   SDK CMake 4.1.2 package and takes most of an hour, hence the timeout.
   LibRaw is built without its Nikon HE/HE* decoder (intoPIX TicoRAW, a
-  patent-licensed codec): calibrawLibrawNikonHe=off compiles
+  patent-licensed codec): the Gradle build compiles
   packaging/libraw/nikonhe-disabled.cpp in its place.
   Reproducible builds against GitHub binaries are not enabled. F-Droid signs
   the resulting APK.
@@ -76,5 +75,5 @@ MaintainerNotes: |-
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
 UpdateCheckData: Cargo.toml|(?m)^fdroid_version_code = (\d+)|.|(?m)^version = "([\d.]+)"
-CurrentVersion: 1.6.0
-CurrentVersionCode: 1000715
+CurrentVersion: 1.6.1
+CurrentVersionCode: 1000716

@@ -517,7 +517,8 @@ impl CalibRawApp {
     }
 
     /// Starts the library's next edited-thumbnail renders, and reports the
-    /// renders that failed once none is left.
+    /// renders that failed once none is left. With the dialog turned off the
+    /// failures are only logged; each tile's details still name its error.
     pub(crate) fn run_library_developed_renders(&mut self) {
         if self.library.developed_render_due() {
             let settings = self.saved_edits_settings();
@@ -525,7 +526,11 @@ impl CalibRawApp {
                 .start_developed_renders(&settings, &self.egui_ctx);
         }
         if let Some(message) = self.library.take_developed_render_failures() {
-            self.report_error(ErrorKind::EditedThumbnails, message);
+            if self.preferences.edited_thumbnail_failure_dialog {
+                self.report_error(ErrorKind::EditedThumbnails, message);
+            } else {
+                log::warn!("{}: {message}", ErrorKind::EditedThumbnails.title());
+            }
         }
     }
 }

@@ -143,8 +143,8 @@ pub const LINEAR_PROPHOTO_TO_REC2020: Matrix3 = [
     [0.005_541_5, -0.040_782_6, 1.035_241],
 ];
 
-/// Linear Display P3 (D65) primaries to linear Rec.2020, as tagged by phone
-/// HEIF images that carry `nclx` colour primaries 12 instead of an ICC profile.
+/// Linear Display P3 (D65) primaries to linear Rec.2020, as tagged by
+/// H.273 colour primaries 12 (a PNG `cICP` chunk) instead of an ICC profile.
 pub const LINEAR_DISPLAY_P3_TO_REC2020: Matrix3 = [
     [0.753_833, 0.198_597_3, 0.047_569_7],
     [0.045_743_8, 0.941_777_2, 0.012_478_9],

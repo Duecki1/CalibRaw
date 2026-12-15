@@ -99,7 +99,7 @@ pub(crate) struct PerformanceSettings {
     /// Show the photos of the selected folder's subfolders with its own.
     pub library_include_subfolders: bool,
     pub library_sort_order: crate::ui::library::LibrarySortOrder,
-    /// Show RAW+JPEG (or RAW+HEIC) pairs once, as the RAW.
+    /// Show RAW+JPEG pairs once, as the RAW.
     pub library_stack_raw_companions: bool,
     pub preview_quality: crate::app::PreviewQuality,
     /// Render the idle preview from the whole native photo; where the platform offers it.
@@ -261,6 +261,8 @@ pub(crate) struct PerformanceSettings {
     pub automatic_lens_vignetting: bool,
     /// Ask about manual correction when automatic correction finds no profile.
     pub missing_lens_profile_prompt: bool,
+    /// Show a dialog when the library cannot render a photo's saved edits.
+    pub edited_thumbnail_failure_dialog: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new_photo_preset: Option<PathBuf>,
     /// Match photos that open without a sidecar to their camera's look. On
@@ -819,6 +821,7 @@ impl PerformanceSettings {
             automatic_lens_geometry: true,
             automatic_lens_vignetting: false,
             missing_lens_profile_prompt: true,
+            edited_thumbnail_failure_dialog: true,
             new_photo_preset: None,
             camera_match_new_photos: None,
             adjustment_copy_settings: crate::sidecar::AdjustmentCopySettings::default(),

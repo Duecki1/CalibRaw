@@ -19,6 +19,9 @@ pub(in crate::ui::library) struct DevelopedRenders {
     finished: usize,
     /// `display name: error` of each render that failed since the last report.
     failures: Vec<String>,
+    /// Each photo and error reported this session. A failed render is tried
+    /// again on every scan; a failure already reported is not reported again.
+    reported: HashSet<(LibraryLocator, String)>,
     /// Tells the textures of rendered thumbnails apart.
     revision: u64,
 }
@@ -240,9 +243,15 @@ impl LibraryState {
     fn fail_developed_render(&mut self, index: usize, error: String) {
         self.developed.finished += 1;
         let entry = &mut self.entries[index];
-        self.developed
-            .failures
-            .push(format!("{}: {error}", entry.asset.display_name));
+        if self
+            .developed
+            .reported
+            .insert((entry.asset.locator.clone(), error.clone()))
+        {
+            self.developed
+                .failures
+                .push(format!("{}: {error}", entry.asset.display_name));
+        }
         entry.edits = ThumbnailEdits::Failed(error);
     }
 

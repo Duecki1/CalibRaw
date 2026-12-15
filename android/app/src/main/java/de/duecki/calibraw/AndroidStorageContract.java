@@ -43,7 +43,7 @@ final class AndroidStorageContract {
             "nrw", "obm", "orf", "pef", "ptx", "pxn", "qtk", "raf", "raw", "rdc",
             "rw2", "rwl", "rwz", "sr2", "srf", "srw", "sti", "tif", "tiff"));
     private static final Set<String> RENDERED_IMAGE_SUFFIXES = new HashSet<>(Arrays.asList(
-            "jpg", "jpeg", "jpe", "png", "heic", "heif", "hif"));
+            "jpg", "jpeg", "jpe", "png"));
 
     private AndroidStorageContract() {}
 
@@ -125,7 +125,7 @@ final class AndroidStorageContract {
         return name.isEmpty() ? "imported.raw" : name;
     }
 
-    /** Whether the library can hold and edit this file: a RAW, TIFF, JPEG, PNG or HEIC photo. */
+    /** Whether the library can hold and edit this file: a RAW, TIFF, JPEG or PNG photo. */
     static boolean isSupportedImageName(String displayName) {
         if (displayName == null) {
             return false;

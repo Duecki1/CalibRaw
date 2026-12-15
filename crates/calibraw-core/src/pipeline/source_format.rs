@@ -1,4 +1,4 @@
-//! Identifies display-referred photos (JPEG, PNG, HEIC/HEIF) so they can be
+//! Identifies display-referred photos (JPEG, PNG) so they can be
 //! routed to the raster pipeline instead of the sensor decoders.
 
 use anyhow::{Context, Result};
@@ -11,17 +11,11 @@ use std::path::Path;
 pub enum RenderedImageFormat {
     Jpeg,
     Png,
-    Heif,
 }
 
 /// Rendered-image extensions accepted next to [`super::SUPPORTED_RAW_EXTENSIONS`].
-/// `hif` is the extension Fujifilm and Canon cameras use for HEIF captures.
-pub const SUPPORTED_RENDERED_EXTENSIONS: &[&str] =
-    &["jpg", "jpeg", "jpe", "png", "heic", "heif", "hif"];
+pub const SUPPORTED_RENDERED_EXTENSIONS: &[&str] = &["jpg", "jpeg", "jpe", "png"];
 
-/// HEVC-coded HEIF brands. AVIF and other MIAF images share the container but
-/// not the codec, so they are not claimed here.
-const HEVC_HEIF_BRANDS: &[&[u8; 4]] = &[b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx"];
 const SNIFF_BYTES: usize = 64;
 
 impl RenderedImageFormat {
@@ -30,7 +24,6 @@ impl RenderedImageFormat {
         match self {
             Self::Jpeg => "JPEG",
             Self::Png => "PNG",
-            Self::Heif => "HEIC",
         }
     }
 
@@ -39,7 +32,6 @@ impl RenderedImageFormat {
         match extension.as_str() {
             "jpg" | "jpeg" | "jpe" => Some(Self::Jpeg),
             "png" => Some(Self::Png),
-            "heic" | "heif" | "hif" => Some(Self::Heif),
             _ => None,
         }
     }
@@ -56,10 +48,9 @@ impl RenderedImageFormat {
         if header.starts_with(&[0xFF, 0xD8, 0xFF]) {
             return Some(Self::Jpeg);
         }
-        if header.starts_with(b"\x89PNG\r\n\x1a\n") {
-            return Some(Self::Png);
-        }
-        is_hevc_heif(header).then_some(Self::Heif)
+        header
+            .starts_with(b"\x89PNG\r\n\x1a\n")
+            .then_some(Self::Png)
     }
 
     /// Decides whether `path` should be decoded as a rendered image.
@@ -104,20 +95,4 @@ fn read_header(path: &Path) -> Result<Vec<u8>> {
         .read_to_end(&mut header)
         .with_context(|| format!("read the header of {}", path.display()))?;
     Ok(header)
-}
-
-fn is_hevc_heif(header: &[u8]) -> bool {
-    if header.len() < 16 || &header[4..8] != b"ftyp" {
-        return false;
-    }
-    let box_size = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
-    let end = box_size.clamp(16, header.len());
-    // Major brand at 8..12, minor version at 12..16, compatible brands after.
-    std::iter::once(&header[8..12])
-        .chain(header[16..end].chunks_exact(4))
-        .any(|brand| {
-            HEVC_HEIF_BRANDS
-                .iter()
-                .any(|known| brand == known.as_slice())
-        })
 }

@@ -249,6 +249,11 @@ const LIBRARY: &[Setting] = &[
     Setting::view("thumbnail-workers", "Automatic thumbnail workers", "Thumbnail workers", Settings::show_thumbnail_workers)
         .when(|app| !app.caps().constrained_memory()),
     Setting::view("thumbnail-cache", "Thumbnail cache", "Clear thumbnail cache", Settings::show_thumbnail_cache),
+    Setting::switch("edited-thumbnail-errors", "Report edited thumbnails that fail",
+        "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.",
+        |app| app.preferences.edited_thumbnail_failure_dialog,
+        CalibRawApp::set_edited_thumbnail_failure_dialog)
+        .when(|app| app.caps().edited_thumbnails),
 ];
 
 const EDITING: &[Setting] = &[

@@ -110,7 +110,7 @@ impl CalibRawApp {
             } else if raw.is_camera_linear_raster() {
                 tr("AI denoise isn’t available for linear DNGs: the camera demosaiced this file before saving it, as phones do. Use Luminance and Color noise reduction instead.")
             } else {
-                tr("AI denoise works on sensor RAW data; rendered photos (JPEG, PNG, HEIC, TIFF) use the standard Detail controls.")
+                tr("AI denoise works on sensor RAW data; rendered photos (JPEG, PNG, TIFF) use the standard Detail controls.")
             };
             self.develop.exposure.ai_denoise_enabled = false;
             self.develop.target_exposure.ai_denoise_enabled = false;

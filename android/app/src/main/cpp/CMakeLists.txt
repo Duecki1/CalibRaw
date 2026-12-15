@@ -154,29 +154,25 @@ if(NOT TARGET raw_r)
     message(FATAL_ERROR "Pinned LibRaw-cmake did not define the expected 'raw_r' target")
 endif()
 set_property(TARGET raw_r PROPERTY POSITION_INDEPENDENT_CODE ON)
-# Nikon HE/HE* RAWs store intoPIX TicoRAW (JPEG XS), a patent-licensed codec.
-# OFF, the default and what every official build uses, compiles
-# packaging/libraw/nikonhe-disabled.cpp in place of LibRaw's decoder, so those
-# files open as unsupported. The fetched source tree is left untouched, so a
-# later ON configure gets the decoder back.
-option(CALIBRAW_LIBRAW_NIKON_HE "Build LibRaw's Nikon HE/HE* decoder" OFF)
-if(NOT CALIBRAW_LIBRAW_NIKON_HE)
-    get_filename_component(calibraw_nikon_he_stub
-        "${CMAKE_CURRENT_LIST_DIR}/../../../../../packaging/libraw/nikonhe-disabled.cpp"
-        ABSOLUTE)
-    get_target_property(calibraw_libraw_sources raw_r SOURCES)
-    set(calibraw_libraw_sources_before ${calibraw_libraw_sources})
-    list(FILTER calibraw_libraw_sources EXCLUDE REGEX "/src/decoders/nikonhe\\.cpp$")
-    if(calibraw_libraw_sources STREQUAL calibraw_libraw_sources_before)
-        message(FATAL_ERROR "LibRaw's src/decoders/nikonhe.cpp is not among raw_r's sources; check the stub still matches LibRaw")
-    endif()
-    list(APPEND calibraw_libraw_sources "${calibraw_nikon_he_stub}")
-    set_property(TARGET raw_r PROPERTY SOURCES ${calibraw_libraw_sources})
-    # The stub includes LibRaw's internal header by the path the replaced file
-    # uses, relative to src/decoders.
-    set_property(SOURCE "${calibraw_nikon_he_stub}" TARGET_DIRECTORY raw_r
-        APPEND PROPERTY INCLUDE_DIRECTORIES "${calibraw_libraw_source_SOURCE_DIR}/src/decoders")
+# Nikon HE/HE* RAWs store intoPIX TicoRAW (JPEG XS), a patent-licensed codec
+# CalibRaw never decodes. packaging/libraw/nikonhe-disabled.cpp is compiled in
+# place of LibRaw's decoder, so those files open as unsupported. The fetched
+# source tree is left untouched.
+get_filename_component(calibraw_nikon_he_stub
+    "${CMAKE_CURRENT_LIST_DIR}/../../../../../packaging/libraw/nikonhe-disabled.cpp"
+    ABSOLUTE)
+get_target_property(calibraw_libraw_sources raw_r SOURCES)
+set(calibraw_libraw_sources_before ${calibraw_libraw_sources})
+list(FILTER calibraw_libraw_sources EXCLUDE REGEX "/src/decoders/nikonhe\\.cpp$")
+if(calibraw_libraw_sources STREQUAL calibraw_libraw_sources_before)
+    message(FATAL_ERROR "LibRaw's src/decoders/nikonhe.cpp is not among raw_r's sources; check the stub still matches LibRaw")
 endif()
+list(APPEND calibraw_libraw_sources "${calibraw_nikon_he_stub}")
+set_property(TARGET raw_r PROPERTY SOURCES ${calibraw_libraw_sources})
+# The stub includes LibRaw's internal header by the path the replaced file
+# uses, relative to src/decoders.
+set_property(SOURCE "${calibraw_nikon_he_stub}" TARGET_DIRECTORY raw_r
+    APPEND PROPERTY INCLUDE_DIRECTORIES "${calibraw_libraw_source_SOURCE_DIR}/src/decoders")
 # RAW unpacking runs in this library, outside Rust's optimization settings.
 # Keep the third-party decoder optimized in development APKs too, matching the
 # Release-built Lensfun dependencies below. Debug symbols remain available.

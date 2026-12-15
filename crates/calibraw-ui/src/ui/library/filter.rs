@@ -174,8 +174,8 @@ fn sort_filter_menu(
         tr("Show only the RAW"),
     )
     .on_hover_text(tr(
-        "Cameras shooting RAW+JPEG or RAW+HEIC save both files. Show each pair once, \
-             as the RAW, and hide the JPEG or HEIC with the same name.",
+        "Cameras shooting RAW+JPEG save both files. Show each pair once, \
+             as the RAW, and hide the JPEG with the same name.",
     ));
 
     ui.separator();

@@ -3,7 +3,7 @@
 //! a DNG or a TIFF-based RAW. The format is sniffed from the first bytes, so
 //! only the header region of the file is read.
 //!
-//! Other containers (PNG, HEIF, CR3, RAF) are not searched. Extended XMP, the
+//! Other containers (PNG, CR3, RAF) are not searched. Extended XMP, the
 //! continuation of a JPEG packet over 64 KiB, holds no rating and is ignored.
 
 use std::fs::File;

@@ -32,7 +32,7 @@ impl CalibRawApp {
             .and_then(selected_picker_directory)
             .or_else(|| self.library.folder().map(std::path::Path::to_path_buf));
         let mut dialog = crate::platform::FileDialog::new()
-            .add_filter(tr("RAW, TIFF, JPEG, PNG and HEIC images"), &extensions);
+            .add_filter(tr("RAW, TIFF, JPEG and PNG images"), &extensions);
         if let Some(directory) = initial_directory {
             dialog = dialog.set_directory(directory);
         }
@@ -50,7 +50,7 @@ impl CalibRawApp {
             .flat_map(|extension| [extension.to_string(), extension.to_ascii_uppercase()])
             .collect::<Vec<_>>();
         let dialog = crate::platform::FileDialog::new()
-            .add_filter(tr("RAW, TIFF, JPEG, PNG and HEIC images"), &extensions);
+            .add_filter(tr("RAW, TIFF, JPEG and PNG images"), &extensions);
         self.ui.desktop_picker_receiver = Some(spawn_ui_worker(&self.egui_ctx, move || {
             let photos = dialog.pick_files_on_worker();
             crate::app::DesktopPickerEvent::LibraryImport { folder, photos }
