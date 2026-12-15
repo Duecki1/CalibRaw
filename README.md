@@ -182,7 +182,7 @@ Anything LibRaw or Rawler supports, as well as JPEG, PNG and TIFF, and HEIC in s
 
 CalibRaw uses **LibRaw (master at a9a14b1)** for broad camera compatibility, paired with **Rawler (0.8.0)** for DNG and JPEG-XL DNG streams. When LibRaw cannot open a camera RAW (for example a camera newer than its colour tables), CalibRaw retries it with Rawler. Together, they support RAW files from a wide range of camera models; check their maintained lists for specific compatibility.
 
-Nikon HE/HE\* RAWs open in the GitHub downloads and in self-built copies, but not in the Google Play, F-Droid or Flathub builds; see [Patent-licensed formats](#patent-licensed-formats).
+Nikon HE/HE\* RAWs open only in copies built with the decoder turned on, not in any official download; see [Patent-licensed formats](#patent-licensed-formats).
 
 Supported cameras: [LibRaw](https://www.libraw.org/supported-cameras) and [Rawler](https://github.com/dnglab/dnglab/blob/main/SUPPORTED_CAMERAS.md) (maintained by the dnglab project). Supported file extensions:
 
@@ -264,16 +264,16 @@ cargo install cargo-ndk --version 4.1.2 --locked
 
 ### Patent-licensed formats
 
-Two formats CalibRaw can decode use patent-licensed codecs, so some official builds leave them out and show a notice when you open such a file:
+Two formats CalibRaw can decode use patent-licensed codecs: Nikon HE/HE\* RAW (intoPIX TicoRAW) and HEIC/HEIF (HEVC). No official build (GitHub downloads, Google Play, F-Droid, Flathub) includes them; opening such a file shows a notice. Both are off by default in a self-built CalibRaw too.
 
-| Format | GitHub downloads | Google Play, F-Droid, Flathub |
-|---|---|---|
-| Nikon HE/HE\* RAW (intoPIX TicoRAW) | included | left out |
-| HEIC/HEIF (HEVC) | left out | left out |
+Turn Nikon HE/HE\* on when building LibRaw:
 
-A self-built CalibRaw includes Nikon HE/HE\* by default. To leave it out, build LibRaw with `CALIBRAW_LIBRAW_NIKON_HE=off scripts/build_libraw.sh PREFIX` on desktop, or pass `-PcalibrawLibrawNikonHe=off` to Gradle on Android.
+```sh
+CALIBRAW_LIBRAW_NIKON_HE=on scripts/build_libraw.sh PREFIX   # desktop
+./gradlew assembleDebug -PcalibrawLibrawNikonHe=on            # Android
+```
 
-HEIC/HEIF is off by default. Turn it on with the `heic` Cargo feature:
+Turn HEIC/HEIF on with the `heic` Cargo feature:
 
 ```sh
 cargo run -p calibraw-ui --bin calibraw --release --features heic

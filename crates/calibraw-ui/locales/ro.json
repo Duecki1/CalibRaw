@@ -2356,5 +2356,6 @@
   "How to build CalibRaw": "Cum compilezi CalibRaw",
   "Add metadata": "Adaugă metadate",
   "Each export shows its own photo's details.": "Fiecare export afișează detaliile propriei fotografii.",
-  "Choose image…": "Alege imaginea…"
+  "Choose image…": "Alege imaginea…",
+  "{name} rotation": "Rotația pentru {name}"
 }

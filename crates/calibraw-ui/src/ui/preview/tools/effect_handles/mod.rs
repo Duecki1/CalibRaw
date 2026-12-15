@@ -1,7 +1,7 @@
 //! On-canvas controls for effects with a place in the photo. Lights and
 //! centers are point handles (`point`); Tilt-Shift's focus band has its own
 //! handles for position, angle and widths (`band`); Text's blocks and Image's
-//! images are frames to move and size (`block`). Positions are set only here;
+//! images are frames to move, size and rotate (`block`). Positions are set only here;
 //! angles, widths and sizes edit the same settings as the card's sliders.
 //!
 //! The handles are widgets registered after the canvas response, so a press,
@@ -223,6 +223,31 @@ fn drag_to(ui: &Ui, response: &egui::Response, id: egui::Id, placement: Placemen
         .unwrap_or_default();
     let moved = pointer + offset;
     (moved.distance(placement.anchor) > 0.01).then_some(moved)
+}
+
+/// Shift-drag snaps a rotation knob's angle to multiples of this, in
+/// degrees.
+const ANGLE_SNAP: f32 = 15.0;
+
+/// `degrees` wrapped into the angle parameters' range (-180, 180], snapped
+/// to [`ANGLE_SNAP`] first when `snap`: Tilt-Shift's knob and the blocks'.
+fn knob_angle(degrees: f32, snap: bool) -> f32 {
+    let degrees = if snap {
+        (degrees / ANGLE_SNAP).round() * ANGLE_SNAP
+    } else {
+        degrees
+    };
+    wrap_degrees(degrees)
+}
+
+/// Wraps degrees into the angle parameters' range (-180, 180].
+fn wrap_degrees(angle: f32) -> f32 {
+    let wrapped = (angle + 180.0).rem_euclid(360.0) - 180.0;
+    if wrapped <= -180.0 {
+        wrapped + 360.0
+    } else {
+        wrapped
+    }
 }
 
 /// A whole number with a true minus sign, as the sliders show it.

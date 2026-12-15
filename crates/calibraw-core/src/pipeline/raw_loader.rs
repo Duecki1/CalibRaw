@@ -43,12 +43,12 @@ pub use sensor_samples::SensorSamples;
 pub use sensor_saturation::SensorSaturation;
 
 /// A format CalibRaw can decode, left out of this build because its codec is
-/// patent-licensed. Store builds leave these out; a self-built CalibRaw can
-/// include them.
+/// patent-licensed. Every official build leaves these out; a self-built
+/// CalibRaw can include them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExcludedFormat {
-    /// Nikon HE/HE* RAW (intoPIX TicoRAW), when LibRaw was built with
-    /// `CALIBRAW_LIBRAW_NIKON_HE=off`.
+    /// Nikon HE/HE* RAW (intoPIX TicoRAW), when LibRaw was built without
+    /// `CALIBRAW_LIBRAW_NIKON_HE=on`.
     NikonHighEfficiency,
     /// HEVC-coded HEIC/HEIF, when calibraw-core was built without its `heic`
     /// feature.

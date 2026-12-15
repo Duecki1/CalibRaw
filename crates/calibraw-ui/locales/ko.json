@@ -2350,5 +2350,6 @@
   "How to build CalibRaw": "CalibRaw 빌드 방법",
   "Add metadata": "메타데이터 추가",
   "Each export shows its own photo's details.": "내보낸 각 파일에는 해당 사진의 정보가 표시됩니다.",
-  "Choose image…": "이미지 선택…"
+  "Choose image…": "이미지 선택…",
+  "{name} rotation": "{name} 회전"
 }

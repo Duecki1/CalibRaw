@@ -18,8 +18,6 @@ use crate::pipeline::TiltShiftEffectSettings;
 
 /// Screen distance from the band center to its rotation knob.
 const KNOB_DISTANCE: f32 = 64.0;
-/// Shift-drag snaps the angle to multiples of this, in degrees.
-const ANGLE_SNAP: f32 = 15.0;
 /// Points sampled along each band line; lens correction may bend them.
 const LINE_SAMPLES: usize = 48;
 
@@ -73,11 +71,7 @@ impl Band {
         if delta.length_sq() < 1e-6 {
             return current;
         }
-        let mut angle = delta.y.atan2(delta.x).to_degrees();
-        if snap {
-            angle = (angle / ANGLE_SNAP).round() * ANGLE_SNAP;
-        }
-        wrap_degrees(angle)
+        knob_angle(delta.y.atan2(delta.x).to_degrees(), snap)
     }
 
     /// The line `across` percent of the shorter edge from the axis, on screen.
@@ -89,16 +83,6 @@ impl Band {
                 frames.screen_of(Frame::Source, self.point(along, across))
             })
             .collect()
-    }
-}
-
-/// Wraps degrees into the parameter range (-180, 180].
-fn wrap_degrees(angle: f32) -> f32 {
-    let wrapped = (angle + 180.0).rem_euclid(360.0) - 180.0;
-    if wrapped <= -180.0 {
-        wrapped + 360.0
-    } else {
-        wrapped
     }
 }
 

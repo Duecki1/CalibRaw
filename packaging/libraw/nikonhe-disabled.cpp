@@ -1,6 +1,6 @@
 /* -*- C++ -*-
- * Replaces LibRaw's src/decoders/nikonhe.cpp in CalibRaw builds made with
- * CALIBRAW_LIBRAW_NIKON_HE=off.
+ * Replaces LibRaw's src/decoders/nikonhe.cpp in CalibRaw builds made without
+ * CALIBRAW_LIBRAW_NIKON_HE=on, which includes every official build.
  *
  * Nikon HE/HE* RAWs store the sensor data as intoPIX TicoRAW (JPEG XS), a
  * patent-licensed codec. This file keeps every symbol LibRaw's headers declare

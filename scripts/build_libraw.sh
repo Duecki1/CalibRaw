@@ -4,10 +4,11 @@
 # master supports, such as the Sony A7 V and its ARW6 compression, so every
 # platform builds this commit from source. Extra arguments go to ./configure.
 #
-# CALIBRAW_LIBRAW_NIKON_HE=on|off (default on) keeps or leaves out LibRaw's
+# CALIBRAW_LIBRAW_NIKON_HE=on|off (default off) keeps or leaves out LibRaw's
 # Nikon HE/HE* decoder, which reads intoPIX TicoRAW (JPEG XS), a
 # patent-licensed codec. Off swaps in packaging/libraw/nikonhe-disabled.cpp,
-# so those files open as unsupported. Store builds set it off.
+# so those files open as unsupported. Every official build leaves it off; set
+# it on only for a self-built copy.
 #
 # Usage: [CALIBRAW_LIBRAW_NIKON_HE=on|off] scripts/build_libraw.sh PREFIX [CONFIGURE_ARG...]
 set -euo pipefail
@@ -28,7 +29,7 @@ if [ "$workspace_revision" != "$LIBRAW_SOURCE_REVISION" ]; then
   exit 1
 fi
 
-nikon_he="${CALIBRAW_LIBRAW_NIKON_HE:-on}"
+nikon_he="${CALIBRAW_LIBRAW_NIKON_HE:-off}"
 case "$nikon_he" in
   on|off) ;;
   *)

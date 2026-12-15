@@ -118,11 +118,12 @@ if (calibrawAbis.isEmpty() || !supportedAbis.containsAll(calibrawAbis)) {
     )
 }
 
-// `on` (default) or `off`: whether LibRaw keeps its Nikon HE/HE* decoder, which
-// reads intoPIX TicoRAW (JPEG XS), a patent-licensed codec. Google Play and
-// F-Droid builds pass `off`; those files then open as unsupported.
+// `off` (default) or `on`: whether LibRaw keeps its Nikon HE/HE* decoder, which
+// reads intoPIX TicoRAW (JPEG XS), a patent-licensed codec. Every official
+// build leaves it off, so those files open as unsupported; pass `on` only for
+// a self-built copy.
 def calibrawLibrawNikonHe = providers.gradleProperty("calibrawLibrawNikonHe")
-    .getOrElse("on")
+    .getOrElse("off")
     .trim()
 if (!(calibrawLibrawNikonHe in ["on", "off"])) {
     throw new GradleException(

@@ -2356,5 +2356,6 @@
   "How to build CalibRaw": "So baust du CalibRaw",
   "Add metadata": "Metadaten hinzufügen",
   "Each export shows its own photo's details.": "Jeder Export zeigt die Angaben seines eigenen Fotos.",
-  "Choose image…": "Bild wählen…"
+  "Choose image…": "Bild wählen…",
+  "{name} rotation": "Drehung von {name}"
 }

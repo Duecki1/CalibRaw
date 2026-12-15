@@ -156,9 +156,6 @@ jobs:
       # MSYS2's LibRaw package is a release that lacks newer cameras, so build
       # the pinned commit into the MSYS2 prefix, where packaging finds its DLL.
       - name: Build pinned LibRaw
-        env:
-          # GitHub releases keep LibRaw's Nikon HE/HE* decoder; store builds leave it out.
-          CALIBRAW_LIBRAW_NIKON_HE: "on"
         run: |
           bash scripts/build_libraw.sh ${{ matrix.msys_prefix }} \
             --build="$MINGW_CHOST" \

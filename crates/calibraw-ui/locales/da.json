@@ -2356,5 +2356,6 @@
   "How to build CalibRaw": "Sådan bygger du CalibRaw",
   "Add metadata": "Tilføj metadata",
   "Each export shows its own photo's details.": "Hver eksport viser sit eget fotos detaljer.",
-  "Choose image…": "Vælg billede…"
+  "Choose image…": "Vælg billede…",
+  "{name} rotation": "Rotation af {name}"
 }

@@ -2356,5 +2356,6 @@
   "How to build CalibRaw": "CalibRaw कैसे बिल्ड करें",
   "Add metadata": "मेटाडेटा जोड़ें",
   "Each export shows its own photo's details.": "हर एक्सपोर्ट अपनी ही फ़ोटो का विवरण दिखाता है।",
-  "Choose image…": "छवि चुनें…"
+  "Choose image…": "छवि चुनें…",
+  "{name} rotation": "{name} का घुमाव"
 }

@@ -97,7 +97,8 @@ pub(crate) enum EffectHandleEdit {
     Position([f32; 2]),
     /// Relight's light depth.
     Depth(f32),
-    /// Tilt-Shift's band angle.
+    /// Tilt-Shift's band angle, or a Text block's or an Image's rotation, in
+    /// degrees.
     Angle(f32),
     /// Tilt-Shift's sharp band width.
     FocusWidth(f32),
@@ -337,6 +338,11 @@ fn apply_edit(
                 block.size = text::SIZE.clamp(size);
             }
         }
+        (MaskEffect::Text, Angle(angle)) => {
+            if let Some(block) = settings.text.blocks.get_mut(instance) {
+                block.rotation = graphic::ROTATION.clamp(angle);
+            }
+        }
         (MaskEffect::Image, Position(position)) => {
             if let Some(item) = settings.image.items.get_mut(instance) {
                 place(
@@ -349,6 +355,11 @@ fn apply_edit(
         (MaskEffect::Image, Size(size)) => {
             if let Some(item) = settings.image.items.get_mut(instance) {
                 item.size = image::SIZE.clamp(size);
+            }
+        }
+        (MaskEffect::Image, Angle(angle)) => {
+            if let Some(item) = settings.image.items.get_mut(instance) {
+                item.rotation = graphic::ROTATION.clamp(angle);
             }
         }
         _ => {}

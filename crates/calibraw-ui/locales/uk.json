@@ -2356,5 +2356,6 @@
   "How to build CalibRaw": "Як зібрати CalibRaw",
   "Add metadata": "Додати метадані",
   "Each export shows its own photo's details.": "Кожен експорт показує дані своєї фотографії.",
-  "Choose image…": "Вибрати зображення…"
+  "Choose image…": "Вибрати зображення…",
+  "{name} rotation": "Поворот: {name}"
 }

@@ -20,14 +20,14 @@ export PKG_CONFIG_PATH="$HOME/.local/calibraw-libraw/lib/pkgconfig"
 export LD_LIBRARY_PATH="$HOME/.local/calibraw-libraw/lib"
 ```
 
-`CALIBRAW_LIBRAW_NIKON_HE=off` builds LibRaw without its Nikon HE/HE*
-decoder (intoPIX TicoRAW, a patent-licensed codec) by compiling
-`packaging/libraw/nikonhe-disabled.cpp` in its place; those files then fail
-to open with `ExcludedFormat::NikonHighEfficiency`. Android takes
-`-PcalibrawLibrawNikonHe=off`, and the Flatpak manifest always uses the stub.
-GitHub release workflows set it `on`; Google Play, F-Droid and Flathub builds
-leave it out. HEIC/HEIF decoding (HEVC) is the `heic` feature of
-`calibraw-ui`, off in every official build ([README](../README.md#patent-licensed-formats)).
+LibRaw's Nikon HE/HE* decoder (intoPIX TicoRAW, a patent-licensed codec) is
+left out by default: `scripts/build_libraw.sh` and the Android build compile
+`packaging/libraw/nikonhe-disabled.cpp` in its place, so those files fail to
+open with `ExcludedFormat::NikonHighEfficiency`. `CALIBRAW_LIBRAW_NIKON_HE=on`
+(desktop) or `-PcalibrawLibrawNikonHe=on` (Android) keeps the decoder; no
+official build sets it, and the Flatpak manifest always uses the stub.
+HEIC/HEIF decoding (HEVC) is the `heic` feature of `calibraw-ui`, likewise
+off in every official build ([README](../README.md#patent-licensed-formats)).
 Keep the stub's functions in step with LibRaw's `nikonhe.cpp` when moving the
 pin; the Android build stops if `nikonhe.cpp` disappears.
 

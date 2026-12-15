@@ -1,9 +1,11 @@
 //! Block handles: the frames of Text's blocks and Image's images. Drag a
-//! block to move it and its corner handle to size it; a focused block moves
-//! one percent per arrow key, finer with Shift. A dragged block snaps by its
+//! block to move it, its corner handle to size it and the knob above it to
+//! rotate it (Shift snaps to 15°; a double-click returns it upright); a
+//! focused block moves one percent per arrow key, finer with Shift, and a
+//! focused knob turns a degree with Right or Up. A dragged block snaps by its
 //! bounds to the output's nine anchor positions, as the export watermark
 //! does, and guides show the lines it met. Every block shows its frame;
-//! the one the card shows is drawn on top with its corner handle, and pressing
+//! the one the card shows is drawn on top with its corner handle and knob, and pressing
 //! another makes the card show it.
 
 use super::*;
@@ -17,6 +19,9 @@ use crate::ui::preview::snapping::{SnapLines, SNAP_REACH};
 const UNSELECTED_OPACITY: f32 = 0.5;
 /// The side, relative to its size, of an image not chosen yet.
 const EMPTY_IMAGE_EXTENT: [f32; 2] = [1.0, 1.0];
+/// Screen distance from the middle of a block's top edge to its rotation
+/// knob, along the block's upward direction.
+const KNOB_DISTANCE: f32 = 28.0;
 
 /// What a block handle edits and where the block lies.
 struct BlockSpec {
@@ -73,12 +78,18 @@ impl BlockSpec {
     }
 
     /// The block's corners on screen, clockwise from the top left, centered
-    /// on `position` and `size` large.
-    fn corners(&self, frames: Frames<'_>, position: [f32; 2], size: f32) -> [Pos2; 4] {
+    /// on `position`, `size` large and turned `rotation` degrees.
+    fn corners(
+        &self,
+        frames: Frames<'_>,
+        position: [f32; 2],
+        size: f32,
+        rotation: f32,
+    ) -> [Pos2; 4] {
         let center = frames.screen_of(Frame::Output, position);
         let short_edge = frames.output.width().min(frames.output.height());
         let half = egui::vec2(self.unit[0], self.unit[1]) * (size / 100.0 * short_edge * 0.5);
-        let rotation = egui::emath::Rot2::from_angle(self.rotation.to_radians());
+        let rotation = egui::emath::Rot2::from_angle(rotation.to_radians());
         [
             egui::vec2(-half.x, -half.y),
             egui::vec2(half.x, -half.y),
@@ -133,7 +144,7 @@ fn show_block(
     selected: bool,
 ) -> Vec<EffectHandleEdit> {
     let mut edits = Vec::new();
-    let corners = spec.corners(frames, spec.position, spec.size);
+    let corners = spec.corners(frames, spec.position, spec.size, spec.rotation);
     let center = frames.screen_of(Frame::Output, spec.position);
     let bounds = Rect::from_points(&corners).intersect(frames.viewport);
 
@@ -209,14 +220,56 @@ fn show_block(
         corner_active = is_active(&response);
     }
 
-    let drawn = spec.corners(frames, position, size);
+    // The knob above the selected block turns it about its center.
+    let mut rotation = spec.rotation;
+    let mut knob_active = false;
+    if selected {
+        let (_, knob) = knob_of(&corners, spec.rotation);
+        let knob_id = handle_id(ui, handle.target, instance, "block-rotation");
+        let response = grab(
+            ui,
+            knob_id,
+            knob,
+            &tr_fmt("{name} rotation", &[("name", &spec.name)]),
+            format!("{}°", format_signed(spec.rotation)),
+        );
+        if moduwu_design::double_tapped(&response) {
+            rotation = effect_params::graphic::ROTATION.default;
+        } else if let Some(moved) =
+            drag_to(ui, &response, knob_id, Placement::of(knob, frames.viewport))
+        {
+            // The knob rests straight above the center at 0°.
+            let delta = moved - center;
+            if delta.length_sq() > 1.0 {
+                let snap = ui.input(|input| input.modifiers.shift);
+                rotation = knob_angle(delta.y.atan2(delta.x).to_degrees() + 90.0, snap);
+            }
+        } else {
+            let steps = arrow_steps(ui, &response);
+            rotation = wrap_degrees(rotation + steps.x - steps.y);
+        }
+        rotation = effect_params::graphic::ROTATION.clamp(rotation);
+        if rotation != spec.rotation {
+            edits.push(EffectHandleEdit::Angle(rotation));
+        }
+        set_grab_cursor(ui, &response);
+        knob_active = is_active(&response);
+    }
+
+    let drawn = spec.corners(frames, position, size, rotation);
     if let Some(snapped) = snapped {
         snapped.paint_guides(
             &painter.with_clip_rect(frames.output.intersect(frames.viewport)),
             frames.output,
         );
     }
-    paint(painter, &drawn, selected, is_active(&body) || corner_active);
+    let knob = selected.then(|| knob_of(&drawn, rotation));
+    paint(
+        painter,
+        &drawn,
+        knob,
+        is_active(&body) || corner_active || knob_active,
+    );
     if corner_active {
         handles::paint_value_label(
             painter,
@@ -225,10 +278,24 @@ fn show_block(
             format!("{size:.1}"),
         );
     }
+    if let Some((_, knob)) = knob.filter(|_| knob_active) {
+        handles::paint_value_label(painter, knob, 18.0, format!("{}°", format_signed(rotation)));
+    }
     edits
 }
 
-fn paint(painter: &egui::Painter, corners: &[Pos2; 4], selected: bool, active: bool) {
+/// The middle of the top edge of the block with `corners`, turned
+/// `rotation` degrees, and its rotation knob above it.
+fn knob_of(corners: &[Pos2; 4], rotation: f32) -> (Pos2, Pos2) {
+    let top = corners[0].lerp(corners[1], 0.5);
+    let up = egui::emath::Rot2::from_angle(rotation.to_radians()) * egui::vec2(0.0, -1.0);
+    (top, top + up * KNOB_DISTANCE)
+}
+
+/// The block's frame; the selected one's, with its `knob` (the top edge's
+/// middle and the knob), carries the corner handle and the knob too.
+fn paint(painter: &egui::Painter, corners: &[Pos2; 4], knob: Option<(Pos2, Pos2)>, active: bool) {
+    let selected = knob.is_some();
     let mut painter = painter.clone();
     if !selected {
         painter.multiply_opacity(UNSELECTED_OPACITY);
@@ -248,5 +315,14 @@ fn paint(painter: &egui::Painter, corners: &[Pos2; 4], selected: bool, active: b
             Stroke::new(width, Color32::WHITE),
         );
         handles::paint_point(&painter, corners[2], handles::POINT_RADIUS, Color32::WHITE);
+    }
+    if let Some((top, knob)) = knob {
+        handles::paint_stem(&painter, top, knob, Color32::WHITE);
+        handles::paint_ring(
+            &painter,
+            knob,
+            handles::ROTATION_RADIUS,
+            Stroke::new(2.0, Color32::WHITE),
+        );
     }
 }

@@ -2356,5 +2356,6 @@
   "How to build CalibRaw": "如何建置 CalibRaw",
   "Add metadata": "加入元資料",
   "Each export shows its own photo's details.": "每次匯出都會顯示該張相片自己的資訊。",
-  "Choose image…": "選擇影像…"
+  "Choose image…": "選擇影像…",
+  "{name} rotation": "{name}旋轉"
 }

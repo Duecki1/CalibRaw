@@ -38,8 +38,6 @@ jobs:
             artifact_name: calibraw-linux-appimage-arm64
     env:
       CALIBRAW_REQUIRE_LENSFUN: "1"
-      # GitHub releases keep LibRaw's Nikon HE/HE* decoder; store builds leave it out.
-      CALIBRAW_LIBRAW_NIKON_HE: "on"
       LIBRAW_PREFIX: /tmp/calibraw-libraw
       LENSFUN_PREFIX: /tmp/calibraw-lensfun
       PKG_CONFIG_PATH: /tmp/calibraw-libraw/lib/pkgconfig:/tmp/calibraw-lensfun/lib/pkgconfig

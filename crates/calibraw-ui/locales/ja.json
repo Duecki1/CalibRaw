@@ -2356,5 +2356,6 @@
   "How to build CalibRaw": "CalibRawのビルド方法",
   "Add metadata": "メタデータを追加",
   "Each export shows its own photo's details.": "各書き出しには、それぞれの写真の情報が表示されます。",
-  "Choose image…": "画像を選択…"
+  "Choose image…": "画像を選択…",
+  "{name} rotation": "{name} の回転"
 }

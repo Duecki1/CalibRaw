@@ -155,11 +155,11 @@ if(NOT TARGET raw_r)
 endif()
 set_property(TARGET raw_r PROPERTY POSITION_INDEPENDENT_CODE ON)
 # Nikon HE/HE* RAWs store intoPIX TicoRAW (JPEG XS), a patent-licensed codec.
-# OFF, which Google Play and F-Droid builds pass, compiles
+# OFF, the default and what every official build uses, compiles
 # packaging/libraw/nikonhe-disabled.cpp in place of LibRaw's decoder, so those
 # files open as unsupported. The fetched source tree is left untouched, so a
 # later ON configure gets the decoder back.
-option(CALIBRAW_LIBRAW_NIKON_HE "Build LibRaw's Nikon HE/HE* decoder" ON)
+option(CALIBRAW_LIBRAW_NIKON_HE "Build LibRaw's Nikon HE/HE* decoder" OFF)
 if(NOT CALIBRAW_LIBRAW_NIKON_HE)
     get_filename_component(calibraw_nikon_he_stub
         "${CMAKE_CURRENT_LIST_DIR}/../../../../../packaging/libraw/nikonhe-disabled.cpp"
