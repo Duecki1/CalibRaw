@@ -82,7 +82,7 @@ jobs:
     name: macOS ${{ matrix.name }}
     needs: macos-icon
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.timeout_minutes }}
 
     strategy:
       fail-fast: false
@@ -95,26 +95,33 @@ jobs:
           #
           # Homebrew no longer builds bottles for Intel, so there it compiles
           # every formula it installs or upgrades; LLVM and glib's dependencies
-          # alone run past the job's timeout. The Intel job keeps the formulae
-          # the runner image preinstalls and takes libclang, which bindgen is
-          # the only user of, from Xcode instead of Homebrew's LLVM.
+          # alone take over an hour. The Intel job keeps the formulae the runner
+          # image preinstalls and takes libclang, which bindgen is the only user
+          # of, from Xcode instead of Homebrew's LLVM. It builds libomp itself:
+          # Homebrew would first compile the newest CMake, which takes half an
+          # hour, because HOMEBREW_NO_INSTALL_UPGRADE does not cover
+          # dependencies. Its Rust build alone takes over half an hour without a
+          # cache, hence the longer timeout.
           - name: Apple Silicon
             runner: macos-15
             target: aarch64-apple-darwin
             artifact_arch: arm64
             deployment_target: "15.0"
             homebrew_bottles: true
+            timeout_minutes: 60
           - name: Intel
             runner: macos-15-intel
             target: x86_64-apple-darwin
             artifact_arch: x86_64
             deployment_target: "15.0"
             homebrew_bottles: false
+            timeout_minutes: 90
 
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
       RUST_BACKTRACE: "1"
+      LIBOMP_PREFIX: /tmp/calibraw-libomp
       LIBRAW_PREFIX: /tmp/calibraw-libraw
       LENSFUN_PREFIX: /tmp/calibraw-lensfun
       PKG_CONFIG_PATH: /tmp/calibraw-libraw/lib/pkgconfig:/tmp/calibraw-lensfun/lib/pkgconfig
@@ -140,25 +147,34 @@ jobs:
         uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
         with:
           shared-key: macos-${{ matrix.target }}
+          # A build that times out still saves what it compiled, so the next
+          # one does not start from nothing and time out again.
+          cache-on-failure: true
 
       - name: Install native dependencies
         run: |
           set -euxo pipefail
 
           packages=(
-            autoconf automake libtool jpeg-turbo little-cms2 libomp
+            autoconf automake libtool jpeg-turbo little-cms2
             cmake glib pkg-config dylibbundler
           )
           if [[ "${{ matrix.homebrew_bottles }}" == true ]]; then
-            packages+=(llvm)
+            packages+=(llvm libomp)
           else
             export HOMEBREW_NO_INSTALL_UPGRADE=1
           fi
           brew install "${packages[@]}"
 
+      - name: Build pinned OpenMP runtime
+        if: ${{ !matrix.homebrew_bottles }}
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
+        run: bash scripts/build_libomp.sh "$LIBOMP_PREFIX"
+
       # Homebrew's LibRaw is a release that lacks newer cameras, so build the
       # pinned commit. Apple Clang has no built-in OpenMP, so LibRaw's OpenMP
-      # check is pointed at Homebrew's libomp to keep its threaded decoders.
+      # check is pointed at libomp to keep its threaded decoders.
       # The deployment target is not set for the Rust build, which targets an
       # older macOS by default.
       - name: Build pinned LibRaw
@@ -168,7 +184,10 @@ jobs:
           set -euxo pipefail
 
           jpeg_prefix="$(brew --prefix jpeg-turbo)"
-          libomp_prefix="$(brew --prefix libomp)"
+          libomp_prefix="$LIBOMP_PREFIX"
+          if [[ "${{ matrix.homebrew_bottles }}" == true ]]; then
+            libomp_prefix="$(brew --prefix libomp)"
+          fi
           LIBTOOLIZE=glibtoolize bash scripts/build_libraw.sh "$LIBRAW_PREFIX" \
             "CPPFLAGS=-I$jpeg_prefix/include -I$libomp_prefix/include" \
             "LDFLAGS=-L$jpeg_prefix/lib -L$libomp_prefix/lib -lomp" \
