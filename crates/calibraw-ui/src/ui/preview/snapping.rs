@@ -1,12 +1,14 @@
 //! Snapping a rectangle dragged over the photo to lines, such as a frame's
 //! edges and centre, and the guides that show which lines it met. The export
-//! watermark snaps to its frame's nine anchor positions; other canvas tools
-//! can build their own [`SnapLines`].
+//! watermark and the Text and Image effects' blocks snap to their frame's
+//! nine anchor positions ([`SnapLines::frame_anchors`]), so they line up with
+//! each other; other canvas tools can build their own [`SnapLines`].
 //!
 //! Lines and rectangles are in screen points, so the reach is the same at
 //! every zoom.
 
 use super::handles;
+use crate::pipeline::WatermarkPlacement;
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke};
 
 /// How near, in points, a dragged rectangle comes to a line before it snaps.
@@ -49,10 +51,20 @@ pub(super) struct SnapLines {
 }
 
 impl SnapLines {
+    /// [`Self::anchors`] inset by the margin of the watermark's default
+    /// place, [`WatermarkPlacement::DEFAULT_MARGIN`] percent of the frame's
+    /// shorter edge.
+    pub(super) fn frame_anchors(frame: Rect) -> Self {
+        Self::anchors(
+            frame,
+            frame.size().min_elem() * WatermarkPlacement::DEFAULT_MARGIN / 100.0,
+        )
+    }
+
     /// The nine anchor positions in `frame`: on each axis, the rectangle's
     /// start `inset` in from the frame's start, its centre on the frame's
     /// centre, and its end `inset` in from the frame's end.
-    pub(super) fn anchors(frame: Rect, inset: f32) -> Self {
+    fn anchors(frame: Rect, inset: f32) -> Self {
         let axis = |range: egui::Rangef| {
             vec![
                 SnapLine {

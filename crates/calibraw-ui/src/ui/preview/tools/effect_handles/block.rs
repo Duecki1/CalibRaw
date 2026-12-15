@@ -1,6 +1,8 @@
 //! Block handles: the frames of Text's blocks and Image's images. Drag a
 //! block to move it and its corner handle to size it; a focused block moves
-//! one percent per arrow key, finer with Shift. Every block shows its frame;
+//! one percent per arrow key, finer with Shift. A dragged block snaps by its
+//! bounds to the output's nine anchor positions, as the export watermark
+//! does, and guides show the lines it met. Every block shows its frame;
 //! the one the card shows is drawn on top with its corner handle, and pressing
 //! another makes the card show it.
 
@@ -9,6 +11,7 @@ use crate::app::EffectHandleEdit;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::effect_params::{self, FloatParamSpec};
 use crate::pipeline::graphics::GraphicContent;
+use crate::ui::preview::snapping::{SnapLines, SNAP_REACH};
 
 /// Opacity of the frames of the blocks the card does not show.
 const UNSELECTED_OPACITY: f32 = 0.5;
@@ -154,8 +157,13 @@ fn show_block(
     }
     let placement = Placement::of(center, frames.viewport);
     let mut position = spec.position;
+    let mut snapped = None;
     if let Some(moved) = drag_to(ui, &body, body_id, placement) {
-        position = frames.position_at(Frame::Output, moved);
+        // The block's bounds, rotation included, moved with its center.
+        let dragged = Rect::from_points(&corners).translate(moved - center);
+        let block = SnapLines::frame_anchors(frames.output).snap(dragged, SNAP_REACH);
+        position = frames.position_at(Frame::Output, moved + (block.rect.min - dragged.min));
+        snapped = Some(block);
     } else {
         let steps = arrow_steps(ui, &body);
         position = [position[0] + steps.x, position[1] + steps.y];
@@ -202,6 +210,12 @@ fn show_block(
     }
 
     let drawn = spec.corners(frames, position, size);
+    if let Some(snapped) = snapped {
+        snapped.paint_guides(
+            &painter.with_clip_rect(frames.output.intersect(frames.viewport)),
+            frames.output,
+        );
+    }
     paint(painter, &drawn, selected, is_active(&body) || corner_active);
     if corner_active {
         handles::paint_value_label(

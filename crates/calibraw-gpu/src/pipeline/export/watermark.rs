@@ -1,4 +1,4 @@
-//! A watermark image blended over the finished export.
+//! A watermark, an image or a line of text, blended over the finished export.
 //!
 //! The watermark is placed in the output file (after crop, rotation and
 //! resize), or on each slide of a carousel, and blended into the final linear
@@ -6,12 +6,15 @@
 //! sharpened and every format and bit depth receives the same pixels. A framed
 //! file places it against the whole file: the photo's rows blend it shifted by
 //! the photo's position, and the frame blends it into the border it reaches.
+//!
+//! An image is resampled to its size in the file; text is rasterized at that
+//! size, so it stays sharp at every resolution.
 
 use super::*;
 use crate::pipeline::lanczos::ImageResampler;
-use calibraw_core::color_math::linear_srgb_to_rec2020;
-use calibraw_core::pipeline::graphics::GraphicImage;
-use std::ops::RangeInclusive;
+use calibraw_core::color_math::{linear_srgb_to_rec2020, srgb_decode};
+use calibraw_core::pipeline::graphics::{text_layout, Coverage, FontId, GraphicImage, TextAlign};
+use std::ops::{Range, RangeInclusive};
 
 /// The side or corner of the output a watermark is placed against.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -79,12 +82,22 @@ impl WatermarkAnchor {
     }
 }
 
+/// What a watermark draws, as its placement measures it ([`WatermarkShape`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WatermarkShape {
+    /// An image of these pixels, sized by its longer side.
+    Image([u32; 2]),
+    /// Text this many em wide and tall, sized by its font, so the text keeps
+    /// its size whatever it says. Zero for text without glyphs.
+    Text([f32; 2]),
+}
+
 /// Where a watermark sits in the output frame: its size, the side, corner or
 /// centre it is measured from ([`WatermarkAnchor`]), and its offset from
-/// there. The size is the watermark's longer side and the offset a distance,
-/// both as a percentage of the output's shorter edge, so the watermark keeps
-/// its size and its distance from the edges it is measured from on portrait,
-/// landscape and square photos.
+/// there. The size, an image's longer side or text's font size, and the offset
+/// a distance are both a percentage of the output's shorter edge, so the
+/// watermark keeps its size and its distance from the edges it is measured
+/// from on portrait, landscape and square photos.
 ///
 /// On each axis the offset points inward from an edge the anchor touches, and
 /// right or down from a centre: an anchor with the same offset on both axes
@@ -99,7 +112,10 @@ pub struct WatermarkPlacement {
 
 impl WatermarkPlacement {
     pub const SIZE_RANGE: RangeInclusive<f32> = 2.0..=100.0;
+    /// An image's longer side.
     pub const DEFAULT_SIZE: f32 = 20.0;
+    /// Text's font size.
+    pub const DEFAULT_TEXT_SIZE: f32 = 4.0;
     /// The distance from the edges of the default placement, and of the
     /// positions a dragged watermark snaps to.
     pub const DEFAULT_MARGIN: f32 = 3.0;
@@ -147,18 +163,18 @@ impl WatermarkPlacement {
         self.size
     }
 
-    /// The same placement with the longer side `size`, kept within
+    /// The same placement with the size `size`, kept within
     /// [`Self::SIZE_RANGE`]; it stays the same distance from its anchor.
     pub fn with_size(self, size: f32) -> Self {
         Self::new(self.anchor, self.offset, size)
     }
 
-    /// The watermark's left and top edges, width and height for an image of
-    /// `image` pixels, in the units of `frame`, the output's width and
+    /// The watermark's left and top edges, width and height for content of
+    /// the `content` shape, in the units of `frame`, the output's width and
     /// height. It may extend past the frame.
-    pub fn rect(self, image: [u32; 2], frame: [f32; 2]) -> [f32; 4] {
+    pub fn rect(self, content: WatermarkShape, frame: [f32; 2]) -> [f32; 4] {
         let shorter_edge = frame[0].min(frame[1]);
-        let extent = self.extent(image, shorter_edge);
+        let extent = self.extent(content, shorter_edge);
         let alignment = self.anchor.alignment();
         let origin = |axis: usize| {
             let offset = shorter_edge * self.offset[axis] / 100.0;
@@ -167,11 +183,12 @@ impl WatermarkPlacement {
         [origin(0), origin(1), extent[0], extent[1]]
     }
 
-    /// The placement measured from the same anchor whose watermark of `image`
-    /// pixels has its left and top edges at `origin`, in the units of `frame`.
-    pub fn with_origin(self, image: [u32; 2], frame: [f32; 2], origin: [f32; 2]) -> Self {
+    /// The placement measured from the same anchor whose watermark of the
+    /// `content` shape has its left and top edges at `origin`, in the units
+    /// of `frame`.
+    pub fn with_origin(self, content: WatermarkShape, frame: [f32; 2], origin: [f32; 2]) -> Self {
         let shorter_edge = frame[0].min(frame[1]).max(f32::MIN_POSITIVE);
-        let extent = self.extent(image, shorter_edge);
+        let extent = self.extent(content, shorter_edge);
         let alignment = self.anchor.alignment();
         let offset = std::array::from_fn(|axis| {
             let from_anchor = origin[axis] - alignment[axis] * (frame[axis] - extent[axis]);
@@ -184,9 +201,9 @@ impl WatermarkPlacement {
     /// watermark: on each axis, the edge or the centre of the third of the
     /// frame its centre lies in. A watermark moved near an edge keeps its
     /// distance from that edge on photos of other shapes.
-    pub fn moved_to(self, image: [u32; 2], frame: [f32; 2], origin: [f32; 2]) -> Self {
+    pub fn moved_to(self, content: WatermarkShape, frame: [f32; 2], origin: [f32; 2]) -> Self {
         let shorter_edge = frame[0].min(frame[1]);
-        let extent = self.extent(image, shorter_edge);
+        let extent = self.extent(content, shorter_edge);
         let third = |axis: usize| {
             let center = (origin[axis] + extent[axis] * 0.5) / frame[axis].max(f32::MIN_POSITIVE);
             (center * 3.0).floor().clamp(0.0, 2.0) as usize
@@ -195,14 +212,24 @@ impl WatermarkPlacement {
             anchor: WatermarkAnchor::of_cell(third(0), third(1)),
             ..self
         }
-        .with_origin(image, frame, origin)
+        .with_origin(content, frame, origin)
     }
 
-    /// The width and height of a watermark of `image` pixels in a frame with
-    /// a `shorter_edge`.
-    fn extent(self, image: [u32; 2], shorter_edge: f32) -> [f32; 2] {
-        let longer_side = shorter_edge * self.size / 100.0;
-        let [width, height] = image.map(|edge| edge.max(1) as f32);
+    /// The width and height of a watermark of the `content` shape in a frame
+    /// with a `shorter_edge`.
+    fn extent(self, content: WatermarkShape, shorter_edge: f32) -> [f32; 2] {
+        let size = shorter_edge * self.size / 100.0;
+        let ([width, height], longer_side) = match content {
+            WatermarkShape::Image(pixels) => (pixels.map(|edge| edge.max(1) as f32), size),
+            WatermarkShape::Text(em) => {
+                let em = em.map(|edge| if edge.is_finite() { edge.max(0.0) } else { 0.0 });
+                let longer = em[0].max(em[1]);
+                if longer <= 0.0 {
+                    return [0.0; 2];
+                }
+                (em, size * longer)
+            }
+        };
         if width >= height {
             [longer_side, longer_side * height / width]
         } else {
@@ -266,34 +293,128 @@ impl Default for WatermarkOpacity {
     }
 }
 
-/// A watermark drawn over an export. The image is shared by every item of a
-/// batch.
-#[derive(Clone, Debug)]
+/// What a watermark draws. An image is shared by every item of a batch and
+/// compared by the file it was made from (`GraphicImage`'s equality), never
+/// by its pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WatermarkContent {
+    Image(GraphicImage),
+    /// Text drawn as it is given, its lines centred on each other; the app
+    /// fills in each photo's capture details before the export. `color` is
+    /// sRGB, as a colour picker gives it.
+    Text {
+        text: String,
+        font: FontId,
+        color: [f32; 3],
+    },
+}
+
+impl WatermarkContent {
+    /// How the lines of text line up, in the export and on the preview.
+    pub const TEXT_ALIGN: TextAlign = TextAlign::Center;
+
+    /// How the placement measures it.
+    pub fn shape(&self) -> WatermarkShape {
+        match self {
+            Self::Image(image) => WatermarkShape::Image([image.width(), image.height()]),
+            Self::Text { text, font, .. } => {
+                WatermarkShape::Text(text_layout(text, font, Self::TEXT_ALIGN).size_em())
+            }
+        }
+    }
+}
+
+/// A watermark drawn over an export.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ExportWatermark {
-    pub image: GraphicImage,
+    pub content: WatermarkContent,
     pub placement: WatermarkPlacement,
     pub opacity: WatermarkOpacity,
 }
 
-/// Images are compared by the file they were made from
-/// (`GraphicImage`'s equality), never by their pixels.
-impl PartialEq for ExportWatermark {
-    fn eq(&self, other: &Self) -> bool {
-        self.image == other.image
-            && self.placement == other.placement
-            && self.opacity == other.opacity
+/// A watermark's pixels at its size in the file.
+enum PlacedContent {
+    /// Resampled as rows are blended, so no resampled copy is held. Boxed:
+    /// its sRGB lookup table outweighs the text variant many times over.
+    Image(Box<ImageResampler>),
+    /// Rasterized once. One line of text is far wider than tall, so its
+    /// coverage is small beside the rows it is blended into.
+    Text {
+        coverage: Coverage,
+        /// Linear sRGB.
+        color: [f32; 3],
+    },
+}
+
+impl PlacedContent {
+    fn new(content: &WatermarkContent, width: f32, height: f32) -> Result<Self> {
+        Ok(match content {
+            WatermarkContent::Image(image) => {
+                let [width, height] = [width, height].map(|edge| (edge.round() as u32).max(1));
+                Self::Image(Box::new(
+                    ImageResampler::new(image, width, height)
+                        .context("prepare the watermark image")?,
+                ))
+            }
+            WatermarkContent::Text { text, font, color } => {
+                let layout = text_layout(text, font, WatermarkContent::TEXT_ALIGN);
+                // The font size that makes the block `width` wide; text
+                // without glyphs has no width and draws nothing.
+                let em = width / layout.size_em()[0].max(f32::MIN_POSITIVE);
+                Self::Text {
+                    coverage: layout.rasterize(em),
+                    color: color.map(srgb_decode),
+                }
+            }
+        })
+    }
+
+    /// Width and height in pixels.
+    fn size(&self) -> [usize; 2] {
+        match self {
+            Self::Image(image) => image.size(),
+            Self::Text { coverage, .. } => {
+                [coverage.width(), coverage.height()].map(|edge| edge as usize)
+            }
+        }
+    }
+
+    /// Hands `pixel` each of `columns` of row `y`: its column, its
+    /// premultiplied linear sRGB colour and its coverage, 0 to 1. Columns
+    /// and rows outside the content are left out.
+    fn visit_row(
+        &self,
+        y: usize,
+        columns: Range<usize>,
+        mut pixel: impl FnMut(usize, [f32; 3], f32),
+    ) {
+        match self {
+            Self::Image(image) => image.visit_row(y, columns, pixel),
+            Self::Text { coverage, color } => {
+                let width = coverage.width() as usize;
+                let Some(row) = coverage.values().get(y * width..(y + 1) * width) else {
+                    return;
+                };
+                let columns = columns.start.min(width)..columns.end.min(width);
+                for (column, &value) in row[columns.clone()].iter().enumerate() {
+                    if value > 0.0 {
+                        pixel(
+                            columns.start + column,
+                            color.map(|channel| channel * value),
+                            value,
+                        );
+                    }
+                }
+            }
+        }
     }
 }
 
-/// A watermark resolved for one file size: its pixel rectangle and the
-/// Lanczos weights that resample the image into it, in the pixels of the rows
-/// it is blended into. Rows are resampled as they are blended, so no resampled
-/// copy of the image is held.
+/// A watermark resolved for one file size: its pixel rectangle and its
+/// content at that size ([`PlacedContent`]), in the pixels of the rows it is
+/// blended into.
 pub(super) struct PreparedWatermark {
-    /// The image at its size in the file.
-    image: ImageResampler,
-    /// The image's own width and height.
-    source: [u32; 2],
+    content: PlacedContent,
     /// Values of one slide's part of a row; a normal export is one slide.
     slide_row_values: usize,
     /// The watermark's top-left pixel in the rows it is blended into; it may
@@ -322,11 +443,13 @@ impl PreparedWatermark {
             request.slide_width(),
         )?;
         let (file_width, file_height) = request.file_size();
-        let [placed_width, placed_height] = prepared.image.size();
+        let [placed_width, placed_height] = prepared.content.size();
+        let source = match &watermark.content {
+            WatermarkContent::Image(image) => format!("image {}x{}", image.width(), image.height()),
+            WatermarkContent::Text { .. } => "text".to_owned(),
+        };
         calibraw_core::diagnostics::record(format!(
-            "Export watermark: source={}x{} placed={placed_width}x{placed_height} at ({}, {}) in {file_width}x{file_height} opacity={}%",
-            prepared.source[0],
-            prepared.source[1],
+            "Export watermark: source={source} placed={placed_width}x{placed_height} at ({}, {}) in {file_width}x{file_height} opacity={}%",
             prepared.left + i64::from(origin.0),
             prepared.top + i64::from(origin.1),
             watermark.opacity.percent(),
@@ -351,17 +474,13 @@ impl PreparedWatermark {
         origin: (u32, u32),
         row_width: u32,
     ) -> Result<Self> {
-        let image = &watermark.image;
-        let source = [image.width(), image.height()];
-        let [left, top, width, height] = watermark
-            .placement
-            .rect(source, [file_width as f32, file_height as f32]);
+        let [left, top, width, height] = watermark.placement.rect(
+            watermark.content.shape(),
+            [file_width as f32, file_height as f32],
+        );
         let [left, top] = [left, top].map(|edge| edge.round() as i64);
-        let [width, height] = [width, height].map(|edge| (edge.round() as u32).max(1));
         Ok(Self {
-            image: ImageResampler::new(image, width, height)
-                .context("prepare the watermark image")?,
-            source,
+            content: PlacedContent::new(&watermark.content, width, height)?,
             slide_row_values: row_width.max(1) as usize * 3,
             left: left - i64::from(origin.0),
             top: top - i64::from(origin.1),
@@ -371,7 +490,7 @@ impl PreparedWatermark {
 
     /// Whether the watermark reaches row `y`.
     pub(super) fn covers_row(&self, y: u32) -> bool {
-        usize::try_from(i64::from(y) - self.top).is_ok_and(|row| row < self.image.size()[1])
+        usize::try_from(i64::from(y) - self.top).is_ok_and(|row| row < self.content.size()[1])
     }
 
     /// Blends the watermark over output row `y` on every slide, each clipped
@@ -398,18 +517,18 @@ impl PreparedWatermark {
         }
     }
 
-    /// [`Self::visit_row`] over row `y` of one slide, `width` pixels: the watermark resampled
-    /// in premultiplied linear light. The opacity scales the resampled premultiplied pixel,
-    /// colour and alpha alike.
+    /// [`Self::visit_row`] over row `y` of one slide, `width` pixels: the watermark in
+    /// premultiplied linear light. The opacity scales the premultiplied pixel, colour and
+    /// alpha alike.
     fn visit_slide_row(&self, y: u32, width: usize, mut pixel: impl FnMut(usize, [f32; 3], f32)) {
         let Ok(local_y) = usize::try_from(i64::from(y) - self.top) else {
             return;
         };
-        let columns = self.image.size()[0] as i64;
+        let columns = self.content.size()[0] as i64;
         // Watermark columns that land inside the output.
         let first = (-self.left).clamp(0, columns) as usize;
         let last = (width as i64 - self.left).clamp(0, columns) as usize;
-        self.image
+        self.content
             .visit_row(local_y, first..last, |column, color, coverage| {
                 // The opacity is applied after the resampler's clamps, so
                 // scaling a valid pixel keeps it valid.

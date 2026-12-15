@@ -5,6 +5,7 @@ pub(crate) mod color_grading;
 pub(crate) mod color_picker;
 pub(crate) mod depth_range_slider;
 pub(crate) mod feathered_range;
+pub(crate) mod graphic_thumbnail;
 pub(crate) mod hsl_mixer;
 pub(crate) mod loading_wave;
 pub(crate) mod luminance_range_slider;

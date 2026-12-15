@@ -131,7 +131,7 @@ pub(in crate::app) fn spawn_export_item(
         source,
         output,
         format,
-        settings,
+        mut settings,
     } = request;
     let PreparedExportSource {
         raw,
@@ -148,6 +148,7 @@ pub(in crate::app) fn spawn_export_item(
     // Rendered photos and monochrome sensors cannot be AI-denoised and show
     // without it in Develop.
     exposure.ai_denoise_enabled &= !raw.is_pre_demosaiced_raster() && !raw.is_monochrome_sensor();
+    crate::app::watermark::fill_capture_details(&mut settings.watermark, &raw);
     let metadata = ExportMetadata {
         review,
         ..ExportMetadata::from_raw(&raw, source_file_name)

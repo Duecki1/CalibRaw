@@ -68,7 +68,10 @@ use rows::*;
 pub use settings::*;
 use streaming::*;
 use watermark::PreparedWatermark;
-pub use watermark::{ExportWatermark, WatermarkAnchor, WatermarkOpacity, WatermarkPlacement};
+pub use watermark::{
+    ExportWatermark, WatermarkAnchor, WatermarkContent, WatermarkOpacity, WatermarkPlacement,
+    WatermarkShape,
+};
 pub use worker::*;
 
 const EXPORT_CPU_ROW_BATCH: usize = 32;

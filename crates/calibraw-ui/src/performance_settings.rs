@@ -18,8 +18,9 @@ use std::path::{Path, PathBuf};
 // `onnx_runtime_kind_chosen`), which unknown fields leave to be ignored.
 // Version 6 moved the Preview quality tiers of memory-constrained devices;
 // version 7 moved the Calibration card above Lens Corrections; version 8 saved
-// the watermark's offset from its anchor in place of its margin. See `sanitized`.
-const SETTINGS_VERSION: u32 = 8;
+// the watermark's offset from its anchor in place of its margin; version 9
+// added the text watermark, the default kind. See `sanitized`.
+const SETTINGS_VERSION: u32 = 9;
 /// The desktop decoded-RAW cache default before version 2 raised it, so that
 /// Develop can prefetch both neighbours of the open photo.
 ///
@@ -350,12 +351,15 @@ impl Default for SavedExportOutput {
     }
 }
 
-/// The export watermark's switch, placement and opacity. The image is kept
-/// beside the settings file (`app::watermark`).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+/// The export watermark's switch, kind, placement, opacity and text. The
+/// image is kept beside the settings file (`app::watermark`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct SavedWatermark {
     pub enabled: bool,
+    /// Text or an image. Files of version 8 and earlier knew only images;
+    /// `sanitized` keeps them so.
+    pub kind: crate::app::WatermarkKind,
     /// The side, corner or centre the offset is measured from.
     #[serde(with = "watermark_anchor_serde")]
     pub anchor: WatermarkAnchor,
@@ -367,6 +371,14 @@ pub(crate) struct SavedWatermark {
     /// In percent. Missing in files written before it existed, which
     /// therefore draw the watermark fully opaque as they did.
     pub opacity: f32,
+    /// The text watermark's font size, in percent of the output's shorter
+    /// edge; `size` is the image's.
+    pub text_size: f32,
+    /// The text watermark, with capture-detail tokens such as `{ISO}`.
+    pub text: String,
+    pub font: crate::pipeline::graphics::FontId,
+    /// sRGB.
+    pub text_color: [f32; 3],
     /// The distance from the edges the anchor touches, in percent of the
     /// output's shorter edge, which version 7 and earlier saved in place of
     /// `offset`; `sanitized` converts it.
@@ -379,12 +391,18 @@ pub(crate) struct SavedWatermark {
 impl Default for SavedWatermark {
     fn default() -> Self {
         let placement = WatermarkPlacement::default();
+        let text = crate::app::WatermarkText::default();
         Self {
             enabled: false,
+            kind: crate::app::WatermarkKind::default(),
             anchor: placement.anchor(),
             offset: placement.offset(),
             size: placement.size(),
             opacity: WatermarkOpacity::default().percent(),
+            text_size: WatermarkPlacement::DEFAULT_TEXT_SIZE,
+            text: text.text,
+            font: text.font,
+            text_color: text.color,
             margin: None,
         }
     }
@@ -894,6 +912,13 @@ impl PerformanceSettings {
                     WatermarkPlacement::with_margin(watermark.anchor, margin, watermark.size)
                         .offset();
             }
+        }
+        // Version 9: text watermarks, the new default. Earlier watermarks were
+        // images, so they stay images; one whose image was never chosen
+        // becomes text when the image is found missing (`load_saved_watermark`).
+        // migration: remove in v2.0.0. Listed in `calibraw_core`'s `migrations`.
+        if self.version < 9 {
+            self.export_watermark.kind = crate::app::WatermarkKind::Image;
         }
         self.version = SETTINGS_VERSION;
         // Setup offers the default until the user has chosen; earlier builds

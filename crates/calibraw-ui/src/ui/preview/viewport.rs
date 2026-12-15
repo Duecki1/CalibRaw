@@ -1071,7 +1071,7 @@ impl Preview {
             };
             // The watermark goes first: it lies over the carousel stencil and
             // takes the presses on it.
-            let watermark_tool = if gesture_free {
+            let mut watermark_tool = if gesture_free {
                 Self::watermark_tool_action(
                     ui,
                     app.export.watermark.view(),
@@ -1081,7 +1081,7 @@ impl Preview {
             } else {
                 tools::WatermarkToolOutput::default()
             };
-            if let Some(action) = watermark_tool.action {
+            if let Some(action) = watermark_tool.action.take() {
                 app.apply_watermark_action(action);
             }
             let carousel = app.carousel_view();

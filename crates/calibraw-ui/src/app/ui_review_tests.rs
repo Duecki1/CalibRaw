@@ -227,6 +227,9 @@ enum Setup {
     ExportProgress,
     /// The export frame on, in its Sides style, around the preview.
     ExportFrame,
+    /// A text watermark on, with the photo's capture details, over the
+    /// preview.
+    ExportWatermark,
     /// The Subject mask's model downloading, in the blocking progress dialog.
     AiProgress,
     /// A Nikon HE* photo opened in a build that leaves its decoder out.
@@ -253,7 +256,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 58] = [
+const CASES: [Case; 59] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -265,6 +268,10 @@ const CASES: [Case; 58] = [
     Case {
         setup: Setup::ExportFrame,
         ..case("export-frame", AppTab::Develop, SidebarTab::Export)
+    },
+    Case {
+        setup: Setup::ExportWatermark,
+        ..case("export-watermark", AppTab::Develop, SidebarTab::Export)
     },
     case("masks", AppTab::Develop, SidebarTab::Masks),
     Case {
@@ -554,7 +561,10 @@ impl Case {
             | Setup::EditHistory
             | Setup::SidePanelInfo => caps.is_desktop(),
             Setup::ExportProgress => caps.tasks_need_foreground,
-            Setup::ExportFrame | Setup::MasksEmpty | Setup::RetouchStrokes => true,
+            Setup::ExportFrame
+            | Setup::ExportWatermark
+            | Setup::MasksEmpty
+            | Setup::RetouchStrokes => true,
             Setup::AiProgress | Setup::FormatLeftOut => true,
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
         }
@@ -1126,6 +1136,18 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             },
                         ));
                         app.apply_frame_action(crate::app::FrameAction::SetEnabled(true));
+                    }
+                    Setup::ExportWatermark => {
+                        app.apply_watermark_action(crate::app::WatermarkAction::SetKind(
+                            crate::app::WatermarkKind::Text,
+                        ));
+                        app.apply_watermark_action(crate::app::WatermarkAction::EditText(
+                            crate::app::WatermarkText {
+                                text: "© CalibRaw · {Camera} · {ISO}".to_owned(),
+                                ..crate::app::WatermarkText::default()
+                            },
+                        ));
+                        app.apply_watermark_action(crate::app::WatermarkAction::SetEnabled(true));
                     }
                     Setup::ExportProgress => {
                         // The tips start from the clock; the capture shows a

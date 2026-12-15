@@ -6,7 +6,7 @@ use super::instances::{instance_row, InstanceSelection, TEXT_BLOCKS};
 use super::{effect_card, effect_color, float_param_angle, float_param_slider};
 use crate::app::{GraphicPick, GraphicPickKind};
 use crate::i18n::tr;
-use crate::pipeline::graphics::{fonts, TextAlign, MAX_TEXT_CHARS, MAX_TEXT_LINES};
+use crate::pipeline::graphics::{fonts, FontId, TextAlign, MAX_TEXT_CHARS, MAX_TEXT_LINES};
 use crate::pipeline::{effect_params::text, MaskEffect, TextBlock, TextEffectSettings};
 use eframe::egui::{self, Ui};
 
@@ -57,7 +57,7 @@ pub(crate) fn show(
 /// The block's controls, and whether Import font was chosen.
 fn block_controls(ui: &mut Ui, block: &mut TextBlock) -> (bool, bool) {
     let mut changed = text_field(ui, &mut block.text);
-    let (font_changed, import) = font_choice(ui, block);
+    let (font_changed, import) = font_choice(ui, "text-font", &mut block.font, true);
     changed |= font_changed;
     let mut align = block.align;
     let options: Vec<_> = TextAlign::ALL
@@ -79,8 +79,9 @@ fn block_controls(ui: &mut Ui, block: &mut TextBlock) -> (bool, bool) {
 }
 
 /// The block's text, at most [`MAX_TEXT_CHARS`] characters on
-/// [`MAX_TEXT_LINES`] lines, as an edit may hold.
-fn text_field(ui: &mut Ui, value: &mut String) -> bool {
+/// [`MAX_TEXT_LINES`] lines, as an edit may hold; the export watermark's text
+/// too.
+pub(in crate::ui::sidebar) fn text_field(ui: &mut Ui, value: &mut String) -> bool {
     let response = ui.add(
         egui::TextEdit::multiline(value)
             .char_limit(MAX_TEXT_CHARS)
@@ -97,34 +98,40 @@ fn text_field(ui: &mut Ui, value: &mut String) -> bool {
     response.changed()
 }
 
-/// The Font dropdown: the bundled and imported fonts, then Import font. A
-/// font this device lacks keeps its name until another is chosen.
-fn font_choice(ui: &mut Ui, block: &mut TextBlock) -> (bool, bool) {
+/// The Font dropdown: the bundled and imported fonts, then Import font when
+/// `importable`. A font this device lacks keeps its name until another is
+/// chosen. Returns whether the font changed and whether Import font was
+/// chosen. Text blocks and the export watermark's text use it.
+pub(in crate::ui::sidebar) fn font_choice(
+    ui: &mut Ui,
+    id_salt: &'static str,
+    value: &mut FontId,
+    importable: bool,
+) -> (bool, bool) {
     let choices = fonts::font_choices();
-    let current = choices
-        .iter()
-        .find(|font| font.id == block.font)
-        .map_or_else(
-            || crate::i18n::tr_fmt("{font} (missing)", &[("font", &block.font.as_str())]),
-            |font| font.name.clone(),
-        );
-    let mut font = block.font.clone();
+    let current = choices.iter().find(|font| font.id == *value).map_or_else(
+        || crate::i18n::tr_fmt("{font} (missing)", &[("font", &value.as_str())]),
+        |font| font.name.clone(),
+    );
+    let mut font = value.clone();
     let mut import = false;
-    moduwu_design::form_combo(ui, tr("Font"), "text-font", current, 160.0, |ui| {
+    moduwu_design::form_combo(ui, tr("Font"), id_salt, current, 160.0, |ui| {
         for choice in &choices {
             moduwu_design::combo_value(ui, &mut font, choice.id.clone(), &choice.name);
         }
-        ui.separator();
-        if ui
-            .add(moduwu_design::MenuItem::new(tr("Import font…")))
-            .clicked()
-        {
-            import = true;
-            ui.close();
+        if importable {
+            ui.separator();
+            if ui
+                .add(moduwu_design::MenuItem::new(tr("Import font…")))
+                .clicked()
+            {
+                import = true;
+                ui.close();
+            }
         }
     });
     ui.add_space(moduwu_design::SPACE_SM);
-    let changed = font != block.font;
-    block.font = font;
+    let changed = font != *value;
+    *value = font;
     (changed, import)
 }

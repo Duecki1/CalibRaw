@@ -2,7 +2,7 @@ use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::CfaKind;
 use crate::ui::capture_format::{
-    format_aperture, format_focal_length, format_iso, format_shutter_speed,
+    equipment_name, format_aperture, format_focal_length, format_iso, format_shutter_speed,
 };
 
 impl Sidebar {
@@ -243,24 +243,6 @@ fn format_flash(value: u16) -> String {
 
 fn format_focus_distance(value: f32) -> Option<String> {
     finite_positive(value).map(|value| format!("{value:.2} m"))
-}
-
-fn equipment_name(make: &str, model: &str) -> Option<String> {
-    let make = make.trim();
-    let model = model.trim();
-    match (make.is_empty(), model.is_empty()) {
-        (true, true) => None,
-        (false, true) => Some(make.to_owned()),
-        (true, false) => Some(model.to_owned()),
-        (false, false)
-            if model
-                .to_ascii_lowercase()
-                .starts_with(&make.to_ascii_lowercase()) =>
-        {
-            Some(model.to_owned())
-        }
-        (false, false) => Some(format!("{make} {model}")),
-    }
 }
 
 fn format_file_size(bytes: u64) -> String {

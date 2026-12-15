@@ -66,7 +66,7 @@ pub(crate) fn export_settings_controls(
     settings: &mut crate::pipeline::ExportSettings,
     file_size: ExportFileSize,
     carousel: Option<CarouselView>,
-    watermark: WatermarkView,
+    watermark: WatermarkView<'_>,
     frame: FrameView,
 ) -> ExportControlsChange {
     let previous = (*format, settings.clone());

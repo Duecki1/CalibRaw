@@ -21,8 +21,8 @@ pub use export::{
     ExportFormat, ExportFrame, ExportMetadata, ExportPlan, ExportResizeMode, ExportSettings,
     ExportStep, ExportStepProgress, ExportTarget, ExportWatermark, FrameColor, FramePlacement,
     FrameShape, FrameSides, OutputLayout, OutputRatio, ProgramEdits, ResizedRemoveSceneCrop,
-    TiledExportJob, WatermarkAnchor, WatermarkOpacity, WatermarkPlacement, MAX_EXPORT_EDGE,
-    MAX_EXPORT_PIXELS,
+    TiledExportJob, WatermarkAnchor, WatermarkContent, WatermarkOpacity, WatermarkPlacement,
+    WatermarkShape, MAX_EXPORT_EDGE, MAX_EXPORT_PIXELS,
 };
 pub(crate) use gpu::{
     gpu_working_set_is_limited, resample_geometry, scale_with_mobile_export_tile, ExportTileShape,

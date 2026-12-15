@@ -6,7 +6,7 @@ pub(super) fn show_library_export_settings_controls(
     ui: &mut Ui,
     format: &mut ExportFormat,
     settings: &mut ExportSettings,
-    watermark: crate::app::WatermarkView,
+    watermark: crate::app::WatermarkView<'_>,
     frame: crate::app::FrameView,
 ) -> crate::ui::sidebar::ExportControlsChange {
     // A batch exports photos of different sizes, so no one size shows.

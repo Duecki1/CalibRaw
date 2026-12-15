@@ -2347,5 +2347,8 @@
   "Format not included in this build": "이 빌드에 포함되지 않은 형식",
   "This build of CalibRaw leaves out the Nikon HE and HE* decoder because the format is patent-licensed. To open this file, build CalibRaw yourself with the decoder turned on.": "이 CalibRaw 빌드에는 Nikon HE 및 HE* 디코더가 포함되어 있지 않습니다. 이 형식은 특허 라이선스 대상이기 때문입니다. 이 파일을 열려면 디코더를 켠 상태로 CalibRaw를 직접 빌드하세요.",
   "This build of CalibRaw leaves out HEIC and HEIF decoding because their HEVC codec is patent-licensed. To open this file, build CalibRaw yourself with HEIC turned on.": "이 CalibRaw 빌드에는 HEIC 및 HEIF 디코딩이 포함되어 있지 않습니다. 해당 HEVC 코덱이 특허 라이선스 대상이기 때문입니다. 이 파일을 열려면 HEIC를 켠 상태로 CalibRaw를 직접 빌드하세요.",
-  "How to build CalibRaw": "CalibRaw 빌드 방법"
+  "How to build CalibRaw": "CalibRaw 빌드 방법",
+  "Add metadata": "메타데이터 추가",
+  "Each export shows its own photo's details.": "내보낸 각 파일에는 해당 사진의 정보가 표시됩니다.",
+  "Choose image…": "이미지 선택…"
 }
