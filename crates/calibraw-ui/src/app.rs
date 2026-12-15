@@ -79,6 +79,7 @@ mod full_screen;
 pub(crate) use full_screen::FullScreenView;
 mod geometry_edit;
 mod job_state;
+mod list_selection;
 mod mask_properties;
 mod mask_state;
 mod mask_strip;
@@ -109,6 +110,7 @@ pub(crate) use effect_handles::{
 pub(crate) use export_state::*;
 pub(crate) use frame::{FrameAction, FrameConfig, FrameState, FrameStyle, FrameView};
 pub(crate) use job_state::*;
+pub(crate) use list_selection::{ListSelection, SelectGesture};
 pub(crate) use mask_properties::{
     apply_mask_property_actions, MaskPropertiesControls, MaskPropertyAction, MaskPropertyChanges,
     PeopleChoices, PeopleEdit, PersonThumbnail, RefineRow,

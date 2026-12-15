@@ -514,6 +514,12 @@ canvases, mask cards, and colour controls in their existing components.
   section headers have their mock heights, and each group leaves its own
   space (half the panel padding after sliders, the full padding after a row
   of buttons) before its divider.
+- A list whose items can be selected together keeps them in
+  `app::ListSelection` and reads clicks with `SelectGesture`: a click selects
+  one item, Ctrl (Command) adds or removes one, Shift selects a run and the
+  Select all shortcut every item; on touch layouts a tap adds or removes. A
+  click on the photo uses `SelectGesture::of_canvas_click`, where Shift adds
+  as Ctrl does. The Retouch stroke history is the reference.
 - Use the shared form rows, text edits, `NumberField` and combo builders.
   `moduwu_design::Slider` owns value editing, reset, focus, keyboard and
   accessibility actions, and pointer/scroll handling on desktop and touch

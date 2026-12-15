@@ -202,7 +202,9 @@ impl CalibRawApp {
         }
         match self.ui.sidebar_tab {
             SidebarTab::Masks => self.active_mask_brush(),
-            SidebarTab::Inpainting if self.inpaint_processing() => None,
+            SidebarTab::Inpainting if self.inpaint_processing() || self.inpaint.picking_strokes => {
+                None
+            }
             SidebarTab::Inpainting if self.inpaint.tool.retouch().is_some() => {
                 Some(ActiveBrush::Retouch)
             }

@@ -203,6 +203,9 @@ enum Setup {
     MaskPicker,
     /// The photo has no masks: the Masks panel offers every kind.
     MasksEmpty,
+    /// Three Clone strokes, the last two selected, with Select on photo on:
+    /// the stroke history, the selection's settings and its highlight.
+    RetouchStrokes,
     /// A local curve takes the sheet when there is too little canvas.
     MaskCurve,
     /// Paint a stroke on the populated stack and verify thumbnail reuse.
@@ -250,7 +253,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 57] = [
+const CASES: [Case; 58] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -269,6 +272,14 @@ const CASES: [Case; 57] = [
         ..case("masks-empty", AppTab::Develop, SidebarTab::Masks)
     },
     case("inpainting", AppTab::Develop, SidebarTab::Inpainting),
+    Case {
+        setup: Setup::RetouchStrokes,
+        ..case(
+            "inpainting-strokes",
+            AppTab::Develop,
+            SidebarTab::Inpainting,
+        )
+    },
     case("info", AppTab::Develop, SidebarTab::Info),
     case("settings", AppTab::Settings, SidebarTab::Adjustments),
     Case {
@@ -543,7 +554,7 @@ impl Case {
             | Setup::EditHistory
             | Setup::SidePanelInfo => caps.is_desktop(),
             Setup::ExportProgress => caps.tasks_need_foreground,
-            Setup::ExportFrame | Setup::MasksEmpty => true,
+            Setup::ExportFrame | Setup::MasksEmpty | Setup::RetouchStrokes => true,
             Setup::AiProgress | Setup::FormatLeftOut => true,
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
         }
@@ -1041,6 +1052,55 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         app.masks.stack.clear();
                         app.mark_all_mask_layers_dirty();
                     }
+                    Setup::RetouchStrokes => {
+                        let (width, height) = app
+                            .develop
+                            .loaded_raw
+                            .as_deref()
+                            .map(|raw| (raw.width as f32, raw.height as f32))
+                            .expect("an open photo");
+                        let radius = width.min(height) * 0.04;
+                        // Brushed strokes without patches: the history lists
+                        // them and the photo highlights them; they fill nothing.
+                        let stroke = |from: [f32; 2], to: [f32; 2]| {
+                            let points = (0..=8)
+                                .map(|step| {
+                                    let t = step as f32 / 8.0;
+                                    crate::pipeline::RemoveBrushPoint {
+                                        x: (from[0] + (to[0] - from[0]) * t) * width,
+                                        y: (from[1] + (to[1] - from[1]) * t) * height,
+                                        radius,
+                                    }
+                                })
+                                .collect();
+                            crate::pipeline::RemoveStroke {
+                                area: crate::pipeline::RemoveArea::Brush(
+                                    crate::pipeline::RemoveBrushStroke {
+                                        points,
+                                        dilation_radius: 0,
+                                    },
+                                ),
+                                retouch: Some(RetouchStroke {
+                                    tool: crate::pipeline::RetouchTool::Clone,
+                                    alignment: RetouchAlignment::None,
+                                    source: [from[0] * width, (from[1] + 0.2) * height],
+                                    destination: [from[0] * width, from[1] * height],
+                                    hardness: 0.5,
+                                    opacity: 1.0,
+                                }),
+                                ..Default::default()
+                            }
+                        };
+                        app.inpaint.edits = Arc::new(RemoveEditState {
+                            strokes: vec![
+                                stroke([0.2, 0.3], [0.4, 0.35]),
+                                stroke([0.5, 0.55], [0.7, 0.5]),
+                                stroke([0.3, 0.7], [0.45, 0.6]),
+                            ],
+                        });
+                        app.inpaint.selected_strokes.select_all(&[1, 2]);
+                        app.inpaint.picking_strokes = true;
+                    }
                     Setup::MaskBrush | Setup::MaskStroke | Setup::MaskBrushRail => {
                         let (mask, component) = app
                             .masks
@@ -1410,6 +1470,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 if case.setup == Setup::LightRays {
                     app.masks.stack.masks[1].effect_components.pop();
+                }
+                if case.setup == Setup::RetouchStrokes {
+                    app.install_remove_edits(Arc::default());
+                    app.inpaint.picking_strokes = false;
                 }
                 if original_color_raw.is_some() {
                     app.develop.loaded_raw = original_color_raw;

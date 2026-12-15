@@ -403,8 +403,14 @@ pub(crate) struct InpaintState {
     pub(crate) job: Option<InpaintJob>,
     pub(crate) cancellation: Option<Arc<AtomicBool>>,
     pub(crate) processing_progress: Option<ForegroundProgress>,
+    /// The stroke history row the pointer is over; an index into
+    /// `edits.strokes`.
     pub(crate) hovered_stroke: Option<usize>,
-    pub(crate) selected_stroke: Option<usize>,
+    /// Indices into `edits.strokes`; any change of the strokes clears it.
+    pub(crate) selected_strokes: ListSelection<usize>,
+    /// Select is on: a click on the photo selects the stroke under it
+    /// instead of painting.
+    pub(crate) picking_strokes: bool,
     pub(crate) stroke_opacity_edit_pending: bool,
     /// Whether an export of the open edit is marked as AI-edited.
     pub(crate) ai_edit_mark: AiEditMarkCache,

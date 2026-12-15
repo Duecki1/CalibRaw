@@ -84,9 +84,15 @@ impl Develop {
         frame: &eframe::Frame,
     ) {
         // A slider keeps the focus after it is clicked but takes only arrow
-        // keys, so only typing in a text field stops the brush keys.
+        // keys, so only typing in a text field stops the brush and stroke
+        // keys.
         if app.app_shortcuts_allowed(context) {
             app.handle_brush_keys(context);
+            if app.ui.sidebar_tab == SidebarTab::Inpainting
+                && Self::handle_stroke_keys(context, app)
+            {
+                return;
+            }
         }
         if !app.navigation_shortcuts_allowed(context) {
             return;
@@ -174,6 +180,26 @@ impl Develop {
             Some(ShortcutAction::NextPhoto) => open_adjacent_photo(app, true, frame),
             _ => {}
         }
+    }
+
+    /// Select All selects the Retouch tool's strokes and Delete deletes the
+    /// selected ones. Returns whether a key was taken.
+    fn handle_stroke_keys(context: &egui::Context, app: &mut CalibRawApp) -> bool {
+        // Full screen shows neither the history nor the strokes.
+        if app.full_screen() || app.inpaint_processing() || app.inpaint_tool_strokes().is_empty() {
+            return false;
+        }
+        let mut actions = vec![ShortcutAction::SelectAll];
+        if !app.inpaint.selected_strokes.is_empty() {
+            actions.push(ShortcutAction::Delete);
+        }
+        let shortcuts = &app.preferences.shortcuts;
+        match context.input_mut(|input| shortcuts.take(input, &actions)) {
+            Some(ShortcutAction::SelectAll) => app.select_all_inpaint_strokes(),
+            Some(ShortcutAction::Delete) => app.delete_selected_inpaint_strokes(),
+            _ => return false,
+        }
+        true
     }
 
     /// Shows or hides the filmstrip: a neutral toggle at the bottom right of

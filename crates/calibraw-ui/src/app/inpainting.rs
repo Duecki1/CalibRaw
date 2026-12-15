@@ -12,7 +12,8 @@ impl InpaintState {
         self.clear_draft();
         self.latest_sources = None;
         self.hovered_stroke = None;
-        self.selected_stroke = None;
+        self.selected_strokes.clear();
+        self.picking_strokes = false;
         self.stroke_opacity_edit_pending = false;
     }
 
@@ -82,8 +83,9 @@ impl CalibRawApp {
         self.cancel_remove_processing();
         self.inpaint.edits = edits;
         self.inpaint.hovered_stroke = None;
-        self.inpaint.selected_stroke = None;
+        self.inpaint.selected_strokes.clear();
         self.inpaint.stroke_opacity_edit_pending = false;
+        self.stop_picking_without_strokes();
     }
 
     pub(crate) fn cancel_remove_processing(&mut self) {
@@ -110,42 +112,136 @@ impl CalibRawApp {
             .strokes
             .retain(|stroke| !tool.matches_stroke_tool(stroke.retouch.map(|retouch| retouch.tool)));
         self.inpaint.hovered_stroke = None;
-        self.inpaint.selected_stroke = None;
+        self.inpaint.selected_strokes.clear();
+        self.stop_picking_without_strokes();
         self.note_remove_edit_changed();
+        self.egui_ctx.request_repaint();
+    }
+
+    /// The strokes of the current tool, as indices into the edit's strokes
+    /// in the order they were made: the stroke history's rows and what Select
+    /// picks from on the photo.
+    pub(crate) fn inpaint_tool_strokes(&self) -> Vec<usize> {
+        let tool = self.inpaint.tool;
+        self.inpaint
+            .edits
+            .strokes
+            .iter()
+            .enumerate()
+            .filter(|(_, stroke)| {
+                tool.matches_stroke_tool(stroke.retouch.map(|retouch| retouch.tool))
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// The latest stroke of the current tool that covers the point `x`, `y`
+    /// in native pixels: the one on top there.
+    pub(crate) fn inpaint_stroke_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.inpaint_tool_strokes()
+            .into_iter()
+            .rev()
+            .find(|index| self.inpaint.edits.strokes[*index].covers(x, y))
+    }
+
+    /// Applies a click on the stroke at `index` (or, with `None`, on the
+    /// photo beside every stroke) to the selection.
+    pub(crate) fn click_inpaint_stroke(&mut self, index: Option<usize>, gesture: SelectGesture) {
+        self.finish_inpaint_stroke_opacity_edit();
+        match index {
+            Some(index) => {
+                let order = self.inpaint_tool_strokes();
+                self.inpaint.selected_strokes.click(index, gesture, &order);
+            }
+            // A plain click beside the strokes clears the selection; one
+            // that adds keeps it.
+            None if gesture == SelectGesture::Only => self.inpaint.selected_strokes.clear(),
+            None => {}
+        }
+        self.egui_ctx.request_repaint();
+    }
+
+    pub(crate) fn select_all_inpaint_strokes(&mut self) {
+        self.finish_inpaint_stroke_opacity_edit();
+        let order = self.inpaint_tool_strokes();
+        self.inpaint.selected_strokes.select_all(&order);
+        self.egui_ctx.request_repaint();
+    }
+
+    /// Turns Select on or off. On, a click on the photo selects strokes
+    /// instead of painting or placing a source.
+    pub(crate) fn set_picking_inpaint_strokes(&mut self, picking: bool) {
+        self.inpaint.picking_strokes = picking;
+        if picking {
+            self.inpaint.source_pick_active = false;
+            self.inpaint.active_points.clear();
+            self.inpaint.last_brush_uv = None;
+            self.inpaint.area_pointer = AreaPointer::default();
+        }
+        self.inpaint.hovered_stroke = None;
         self.egui_ctx.request_repaint();
     }
 
     pub(crate) fn delete_inpaint_stroke(&mut self, index: usize) {
+        self.delete_inpaint_strokes(&[index]);
+    }
+
+    pub(crate) fn delete_selected_inpaint_strokes(&mut self) {
+        let selected = self.inpaint.selected_strokes.items().collect::<Vec<_>>();
+        self.delete_inpaint_strokes(&selected);
+    }
+
+    /// Deletes the strokes at `indices` as one undo step.
+    fn delete_inpaint_strokes(&mut self, indices: &[usize]) {
         self.finish_inpaint_stroke_opacity_edit();
-        self.cancel_remove_processing();
-        if index >= self.inpaint.edits.strokes.len() {
+        let count = self.inpaint.edits.strokes.len();
+        if !indices.iter().any(|index| *index < count) {
             return;
         }
-        Arc::make_mut(&mut self.inpaint.edits).strokes.remove(index);
+        self.cancel_remove_processing();
+        let mut position = 0;
+        Arc::make_mut(&mut self.inpaint.edits).strokes.retain(|_| {
+            let keep = !indices.contains(&position);
+            position += 1;
+            keep
+        });
         self.inpaint.hovered_stroke = None;
-        self.inpaint.selected_stroke = None;
+        self.inpaint.selected_strokes.clear();
+        self.stop_picking_without_strokes();
         self.note_remove_edit_changed();
         self.egui_ctx.request_repaint();
     }
 
-    pub(crate) fn set_inpaint_stroke_opacity(&mut self, index: usize, opacity: f32) {
+    /// Ends Select once the current tool has no strokes left, since the
+    /// history that turns it off hides then.
+    fn stop_picking_without_strokes(&mut self) {
+        if self.inpaint.picking_strokes && self.inpaint_tool_strokes().is_empty() {
+            self.inpaint.picking_strokes = false;
+        }
+    }
+
+    /// Sets the opacity of every selected stroke; the change becomes an undo
+    /// step once `finish_inpaint_stroke_opacity_edit` runs.
+    pub(crate) fn set_selected_inpaint_strokes_opacity(&mut self, opacity: f32) {
         if self.inpaint_processing() || !opacity.is_finite() {
             return;
         }
         let opacity = opacity.clamp(0.0, 1.0);
-        let Some(current) = self.inpaint.edits.strokes.get(index) else {
-            return;
-        };
-        if (current.opacity - opacity).abs() <= f32::EPSILON {
+        let strokes = &self.inpaint.edits.strokes;
+        let changes = self.inpaint.selected_strokes.items().any(|index| {
+            strokes
+                .get(index)
+                .is_some_and(|stroke| (stroke.opacity - opacity).abs() > f32::EPSILON)
+        });
+        if !changes {
             return;
         }
-        let Some(stroke) = Arc::make_mut(&mut self.inpaint.edits)
-            .strokes
-            .get_mut(index)
-        else {
-            return;
-        };
-        stroke.opacity = opacity;
+        let strokes = &mut Arc::make_mut(&mut self.inpaint.edits).strokes;
+        for index in self.inpaint.selected_strokes.items() {
+            if let Some(stroke) = strokes.get_mut(index) {
+                stroke.opacity = opacity;
+            }
+        }
         self.inpaint.stroke_opacity_edit_pending = true;
         self.queue_preview_processing(ProcessingStage::Raw);
         self.egui_ctx.request_repaint();
@@ -499,7 +595,7 @@ impl CalibRawApp {
                     self.inpaint.latest_sources = found
                         .zip(strokes.last())
                         .and_then(|(found, stroke)| LatestStrokeSources::new(stroke, found));
-                    self.inpaint.selected_stroke = None;
+                    self.inpaint.selected_strokes.clear();
                     self.inpaint.hovered_stroke = None;
                     self.note_remove_edit_changed();
                     self.ui.notice = Some(notice);
@@ -567,7 +663,7 @@ mod tests {
             app.inpaint.source_point = Some([0.1, 0.2]);
             app.inpaint.aligned_offset = Some([0.2, 0.2]);
             app.inpaint.source_pick_active = true;
-            app.inpaint.selected_stroke = Some(0);
+            app.inpaint.selected_strokes.select_all(&[0]);
             app.ai.consent = Some(AiConsent {
                 feature: AiFeature::Remove,
                 model_download_needed: false,
@@ -612,8 +708,8 @@ mod tests {
                 assert_eq!(app.inpaint.aligned_offset, Some([0.2, 0.2]));
             }
             assert_eq!(
-                app.inpaint.selected_stroke,
-                (transition == "cancel").then_some(0)
+                app.inpaint.selected_strokes.contains(0),
+                transition == "cancel"
             );
         }
     }

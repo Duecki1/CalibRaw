@@ -217,7 +217,11 @@ impl CalibRawApp {
             self.finish_mask_geometry_interaction();
         }
         match owner {
-            AreaOwner::Remove => self.inpaint.area_tool = tool,
+            AreaOwner::Remove => {
+                self.inpaint.area_tool = tool;
+                // Choosing a tool to pick an area with ends Select.
+                self.inpaint.picking_strokes = false;
+            }
             AreaOwner::Refine => {
                 self.masks.refine_tool = tool;
                 let keeps = self.area_handle_part(owner).is_some_and(|index| {

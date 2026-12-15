@@ -1,7 +1,8 @@
 use super::masks::{PhotoSurface, LIST_INSET};
 use super::*;
 use crate::app::{
-    AreaOwner, RetouchSourceMode, ShortcutAction, FEATHER_PERCENT, OPACITY_PERCENT, SIZE_PERCENT,
+    AreaOwner, RetouchSourceMode, SelectGesture, ShortcutAction, FEATHER_PERCENT, OPACITY_PERCENT,
+    SIZE_PERCENT,
 };
 use crate::i18n::{tr, tr_fmt};
 use crate::ui::components::area_tool_picker::area_tool_picker;
@@ -295,6 +296,9 @@ impl Sidebar {
             .clicked()
         {
             app.inpaint.source_pick_active = !app.inpaint.source_pick_active;
+            if app.inpaint.source_pick_active {
+                app.set_picking_inpaint_strokes(false);
+            }
         }
     }
 
@@ -395,124 +399,91 @@ impl Sidebar {
             Self::show_inpaint_source_card(ui, app, frame);
         }
 
-        let history_title = tr_fmt(
-            "{tool} stroke history",
-            &[("tool", &app.inpaint.tool.label())],
-        );
-        app.inpaint.hovered_stroke = None;
-        let visible_strokes = app
-            .inpaint
-            .edits
-            .strokes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, stroke)| {
-                app.inpaint
-                    .tool
-                    .matches_stroke_tool(stroke.retouch.map(|retouch| retouch.tool))
-                    .then_some(index)
-            })
-            .collect::<Vec<_>>();
         if app.preview.gpu_pipeline.is_none() {
             ui.add_space(moduwu_design::SPACE_SM);
             ui.weak(tr("Open a photo to use Remove, Clone or Heal."));
         }
+        Self::show_stroke_history(ui, app);
+    }
+
+    /// The current tool's strokes, latest first. A click selects a stroke,
+    /// Ctrl (Command) adds or removes one and Shift selects a run; Select on
+    /// photo picks them on the photo instead. The selection's opacity and
+    /// deletion follow the list.
+    fn show_stroke_history(ui: &mut Ui, app: &mut CalibRawApp) {
+        let padding = crate::ui::layout::panel_padding(ui.ctx());
+        app.inpaint.hovered_stroke = None;
+        let strokes = app.inpaint_tool_strokes();
         // The history shows once the tool has strokes; an empty one would
         // only explain itself.
-        if visible_strokes.is_empty() {
+        if strokes.is_empty() {
             return;
         }
+        let history_title = tr_fmt(
+            "{tool} stroke history",
+            &[("tool", &app.inpaint.tool.label())],
+        );
+        let processing = app.inpaint_processing();
+        let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
         moduwu_design::titled_section(ui, &history_title, |ui| {
-            let mut delete_stroke = None;
-            {
-                for (history_index, index) in visible_strokes.iter().copied().enumerate().rev() {
-                    moduwu_design::toolbar_row(ui, |ui| {
-                        let selected = app.inpaint.selected_stroke == Some(index);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add_enabled_ui(!app.inpaint_processing(), |ui| moduwu_design::ghost_icon_button(ui, moduwu_design::Icon::Trash, moduwu_design::toolbar_icon_size(), tr("Delete this stroke"))).inner
-                            .clicked()
-                            {
-                                delete_stroke = Some(index);
-                            }
-                            let stroke_response = moduwu_design::navigation_row(
-                                ui,
-                                tr_fmt("◎  Stroke {number}", &[("number", &(history_index + 1))]),
-                                selected,
-                                egui::Sense::click(),
-                            )
-                            .on_hover_text(
-                                tr("Hover to see the painted area. Select a stroke to highlight it and adjust its opacity."),
-                            );
-                            if stroke_response.hovered() {
-                                app.inpaint.hovered_stroke = Some(index);
-                                ui.ctx().request_repaint();
-                            }
-                            if stroke_response.clicked() {
-                                app.inpaint.selected_stroke =
-                                    if selected { None } else { Some(index) };
-                                ui.ctx().request_repaint();
-                            }
-                        });
-                    });
-                }
-            }
-            let selected_settings = app
-                .inpaint
-                .selected_stroke
-                .and_then(|index| {
-                    visible_strokes
-                        .iter()
-                        .position(|visible| *visible == index)
-                        .and_then(|history_index| {
-                            app.inpaint
-                                .edits
-                                .strokes
-                                .get(index)
-                                .map(|stroke| (index, history_index, stroke))
-                        })
+            let picking = app.inpaint.picking_strokes;
+            if ui
+                .add_enabled_ui(!processing, |ui| {
+                    moduwu_design::toggle_button(ui, tr("Select on photo"), picking)
                 })
-                .map(|(index, history_index, stroke)| {
-                    (
-                        index,
-                        history_index,
-                        stroke.opacity,
-                        stroke
-                            .retouch
-                            .map(|retouch| 1.0 - retouch.hardness.clamp(0.0, 1.0)),
-                    )
-                });
-            if let Some((index, history_index, opacity, feather)) = selected_settings {
-                moduwu_design::section_separator(ui);
-                ui.strong(tr_fmt(
-                    "Selected stroke {number}",
-                    &[("number", &(history_index + 1))],
-                ));
-                if let Some(feather) = feather {
-                    ui.label(
-                        egui::RichText::new(tr_fmt(
-                            "Recorded feather: {percent}%",
-                            &[("percent", &format!("{:.0}", feather * 100.0))],
-                        ))
-                        .small()
-                        .color(ui.visuals().weak_text_color()),
-                    );
-                }
-                let mut opacity_percent = opacity * 100.0;
-                let changed = ui
-                    .add_enabled_ui(!app.inpaint_processing(), |ui| {
-                        AdjustmentSlider::new(tr("Opacity"), &mut opacity_percent, 0.0..=100.0)
-                            .id_salt("Opacity (%)")
-                            .suffix(" %")
-                            .decimals(0)
-                            .step(1.0)
-                            .reset_to(100.0)
-                            .show(ui)
-                    })
-                    .inner;
-                if changed {
-                    app.set_inpaint_stroke_opacity(index, opacity_percent / 100.0);
-                }
+                .inner
+                .on_hover_text(tr(
+                    "Click strokes on the photo to select them. Shift- or Ctrl-click (Command-click on macOS) adds or removes a stroke.",
+                ))
+                .clicked()
+            {
+                app.set_picking_inpaint_strokes(!picking);
             }
+            ui.add_space(moduwu_design::SPACE_SM);
+            let mut delete_stroke = None;
+            let mut clicked = None;
+            for (history_index, index) in strokes.iter().copied().enumerate().rev() {
+                moduwu_design::toolbar_row(ui, |ui| {
+                    let selected = app.inpaint.selected_strokes.contains(index);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled_ui(!processing, |ui| {
+                                moduwu_design::ghost_icon_button(
+                                    ui,
+                                    Icon::Trash,
+                                    moduwu_design::toolbar_icon_size(),
+                                    tr("Delete this stroke"),
+                                )
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            delete_stroke = Some(index);
+                        }
+                        let stroke_response = moduwu_design::navigation_row(
+                            ui,
+                            tr_fmt("◎  Stroke {number}", &[("number", &(history_index + 1))]),
+                            selected,
+                            egui::Sense::click(),
+                        )
+                        .on_hover_text(tr(
+                            "Hover to see the painted area. Shift-click selects a run of strokes, Ctrl-click (Command-click on macOS) adds or removes one.",
+                        ));
+                        if stroke_response.hovered() {
+                            app.inpaint.hovered_stroke = Some(index);
+                            ui.ctx().request_repaint();
+                        }
+                        if stroke_response.clicked() {
+                            let modifiers = ui.input(|input| input.modifiers);
+                            clicked = Some((index, SelectGesture::of_list_click(modifiers, touch)));
+                        }
+                    });
+                });
+            }
+            if let Some((index, gesture)) = clicked {
+                app.click_inpaint_stroke(Some(index), gesture);
+            }
+            Self::show_selected_strokes(ui, app, &strokes);
             if let Some(index) = delete_stroke {
                 app.delete_inpaint_stroke(index);
             }
@@ -521,5 +492,83 @@ impl Sidebar {
             }
             ui.add_space(padding * 0.5);
         });
+    }
+
+    /// The selected strokes' opacity, and for several a button that deletes
+    /// them. `strokes` are the history's, in the order they were made.
+    fn show_selected_strokes(ui: &mut Ui, app: &mut CalibRawApp, strokes: &[usize]) {
+        // Numbered as the history numbers them.
+        let selected = strokes
+            .iter()
+            .enumerate()
+            .filter(|(_, index)| app.inpaint.selected_strokes.contains(**index))
+            .map(|(history_index, index)| (history_index, *index))
+            .collect::<Vec<_>>();
+        let Some(&(history_index, first)) = selected.first() else {
+            return;
+        };
+        let Some(stroke) = app.inpaint.edits.strokes.get(first) else {
+            return;
+        };
+        let opacity = stroke.opacity;
+        let feather = stroke
+            .retouch
+            .map(|retouch| 1.0 - retouch.hardness.clamp(0.0, 1.0))
+            .filter(|_| selected.len() == 1);
+        let processing = app.inpaint_processing();
+        moduwu_design::section_separator(ui);
+        if selected.len() == 1 {
+            ui.strong(tr_fmt(
+                "Selected stroke {number}",
+                &[("number", &(history_index + 1))],
+            ));
+        } else {
+            moduwu_design::toolbar_row(ui, |ui| {
+                ui.strong(tr_fmt(
+                    "{count} strokes selected",
+                    &[("count", &selected.len())],
+                ));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let delete = ui
+                        .add_enabled_ui(!processing, |ui| {
+                            moduwu_design::ghost_icon_button(
+                                ui,
+                                Icon::Trash,
+                                moduwu_design::toolbar_icon_size(),
+                                tr("Delete the selected strokes"),
+                            )
+                        })
+                        .inner;
+                    if delete.clicked() {
+                        app.delete_selected_inpaint_strokes();
+                    }
+                });
+            });
+        }
+        if let Some(feather) = feather {
+            ui.label(
+                egui::RichText::new(tr_fmt(
+                    "Recorded feather: {percent}%",
+                    &[("percent", &format!("{:.0}", feather * 100.0))],
+                ))
+                .small()
+                .color(ui.visuals().weak_text_color()),
+            );
+        }
+        let mut opacity_percent = opacity * 100.0;
+        let changed = ui
+            .add_enabled_ui(!processing, |ui| {
+                AdjustmentSlider::new(tr("Opacity"), &mut opacity_percent, 0.0..=100.0)
+                    .id_salt("Selected strokes opacity")
+                    .suffix(" %")
+                    .decimals(0)
+                    .step(1.0)
+                    .reset_to(100.0)
+                    .show(ui)
+            })
+            .inner;
+        if changed {
+            app.set_selected_inpaint_strokes_opacity(opacity_percent / 100.0);
+        }
     }
 }

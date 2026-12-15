@@ -334,7 +334,11 @@ impl ShortcutAction {
             },
             ShortcutGroup::Zoom => Scope::Develop,
             ShortcutGroup::Brush => Scope::Brush,
-            ShortcutGroup::Library => Scope::Library,
+            ShortcutGroup::Library => match self {
+                // They also select and delete Retouch strokes in Develop.
+                Self::SelectAll | Self::Delete => Scope::Photos,
+                _ => Scope::Library,
+            },
             ShortcutGroup::Review => Scope::Photos,
         }
     }

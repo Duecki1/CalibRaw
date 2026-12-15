@@ -5,7 +5,7 @@ use super::brush::{
     STANDARD_BRUSH_MINIMUM_SPACING_FRACTION,
 };
 use crate::app::AreaOwner;
-use crate::app::RetouchSourceMode;
+use crate::app::{RetouchSourceMode, SelectGesture};
 use crate::i18n::tr;
 use calibraw_ai::models::remove::RetouchSource;
 
@@ -24,6 +24,10 @@ impl Preview {
             ..
         } = layout;
         if app.inpaint_processing() {
+            return;
+        }
+        if app.inpaint.picking_strokes {
+            Self::handle_stroke_picking(ui, app, layout, response);
             return;
         }
         // Remove picks an area first and fills it once committed.
@@ -194,6 +198,47 @@ impl Preview {
         }
     }
 
+    /// While Select is on, a click on the photo selects the stroke of the
+    /// current tool on top there; a plain click beside every stroke clears
+    /// the selection.
+    fn handle_stroke_picking(
+        ui: &Ui,
+        app: &mut CalibRawApp,
+        layout: PreviewLayout,
+        response: &egui::Response,
+    ) {
+        if !response.clicked() {
+            return;
+        }
+        let Some(pointer) = response.interact_pointer_pos().filter(|position| {
+            layout.visible_rect.contains(*position) && !photo_control_contains(ui.ctx(), *position)
+        }) else {
+            return;
+        };
+        let stroke = Self::inpaint_stroke_under(app, layout, pointer);
+        let touch = moduwu_design::Metrics::of(ui.ctx()).touch_layout;
+        let modifiers = ui.input(|input| input.modifiers);
+        app.click_inpaint_stroke(stroke, SelectGesture::of_canvas_click(modifiers, touch));
+    }
+
+    /// The stroke of the current tool on top under the screen point
+    /// `pointer`.
+    fn inpaint_stroke_under(
+        app: &CalibRawApp,
+        layout: PreviewLayout,
+        pointer: egui::Pos2,
+    ) -> Option<usize> {
+        let projection = layout.projection(
+            app.develop.geometry,
+            loaded_lens_geometry(app).map(AsRef::as_ref),
+        );
+        let uv = editable_source_uv(projection.to_source(pointer))?;
+        app.inpaint_stroke_at(
+            uv[0] * layout.source_width as f32,
+            uv[1] * layout.source_height as f32,
+        )
+    }
+
     pub(in crate::ui::preview) fn paint_inpaint_overlay(
         ui: &Ui,
         app: &mut CalibRawApp,
@@ -208,9 +253,19 @@ impl Preview {
         if app.ui.sidebar_tab != SidebarTab::Inpainting {
             return;
         }
+        let picking = app.inpaint.picking_strokes;
         let manual_source = app.inpaint.tool.retouch().is_some()
             && app.inpaint.source_mode == RetouchSourceMode::Manual;
-        if manual_source {
+        if picking {
+            layout.paint_status_chip(
+                ui,
+                if app.caps().is_desktop() {
+                    tr("Click a stroke to select it")
+                } else {
+                    tr("Tap a stroke to select it")
+                },
+            );
+        } else if manual_source {
             let status = if app.inpaint.source_pick_active {
                 Some(tr("Click or tap the image to place the source"))
             } else if app.inpaint.source_point.is_none() {
@@ -236,15 +291,34 @@ impl Preview {
         );
         let painter = ui.painter_at(visible_rect);
 
-        let highlighted = if app.inpaint.stroke_opacity_edit_pending {
-            None
-        } else {
-            app.inpaint
-                .hovered_stroke
-                .or(app.inpaint.selected_stroke)
-                .and_then(|index| app.inpaint.edits.strokes.get(index))
-        };
-        if let Some(stroke) = highlighted {
+        // While Select is on, the stroke under the pointer.
+        let under_pointer = ui
+            .ctx()
+            .pointer_hover_pos()
+            .filter(|pointer| picking && visible_rect.contains(*pointer))
+            .filter(|pointer| !photo_control_contains(ui.ctx(), *pointer))
+            .and_then(|pointer| Self::inpaint_stroke_under(app, layout, pointer));
+        if under_pointer.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        // The selection, then a stroke the pointer is over; none while an
+        // opacity change shows its result.
+        let mut highlighted = Vec::new();
+        if !app.inpaint.stroke_opacity_edit_pending {
+            highlighted.extend(app.inpaint.selected_strokes.items());
+            for index in [app.inpaint.hovered_stroke, under_pointer]
+                .into_iter()
+                .flatten()
+            {
+                if !highlighted.contains(&index) {
+                    highlighted.push(index);
+                }
+            }
+        }
+        for stroke in highlighted
+            .into_iter()
+            .filter_map(|index| app.inpaint.edits.strokes.get(index))
+        {
             paint_remove_stroke_area(
                 &painter,
                 projection,
@@ -266,6 +340,14 @@ impl Preview {
                     crate::ui::theme::inpaint_stroke_highlight(),
                 );
             }
+        }
+        // Select shows no brush, shape handles or how to paint.
+        if picking {
+            if app.inpaint.tool.retouch().is_none() {
+                Self::paint_remove_draft(ui, app, layout);
+                Self::paint_area_prompts(ui, app, AreaOwner::Remove, layout);
+            }
+            return;
         }
         if app.inpaint.tool.retouch().is_none() {
             Self::paint_remove_draft(ui, app, layout);

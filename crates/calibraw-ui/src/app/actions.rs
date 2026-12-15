@@ -151,7 +151,8 @@ impl CalibRawApp {
         self.inpaint.source_placement_press = false;
         self.inpaint.aligned_offset = None;
         self.inpaint.hovered_stroke = None;
-        self.inpaint.selected_stroke = None;
+        self.inpaint.selected_strokes.clear();
+        self.inpaint.picking_strokes = false;
         if tool == InpaintTool::Remove {
             self.offer_tip(crate::ui::tips::Tip::Remove);
         }

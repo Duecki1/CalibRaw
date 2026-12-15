@@ -293,6 +293,41 @@ impl RemoveStroke {
     pub fn composite_opacity(&self) -> f32 {
         self.opacity.clamp(0.0, 1.0)
     }
+
+    /// Whether the stroke covers the point `x`, `y` in native pixels: one of
+    /// its brush dabs reaches it, or one of its patches filled the pixel
+    /// there (any alpha above zero; a patch without alpha counts as its
+    /// whole bounds).
+    pub fn covers(&self, x: f32, y: f32) -> bool {
+        if !x.is_finite() || !y.is_finite() {
+            return false;
+        }
+        let dabbed = self.area.brush().is_some_and(|brush| {
+            brush.points.iter().any(|point| {
+                let (dx, dy) = (x - point.x, y - point.y);
+                dx * dx + dy * dy <= point.radius * point.radius
+            })
+        });
+        if dabbed {
+            return true;
+        }
+        if x < 0.0 || y < 0.0 {
+            return false;
+        }
+        // Saturating: a point past `u32::MAX` lies outside every patch.
+        let (x, y) = (x as u32, y as u32);
+        self.patches.iter().any(|patch| {
+            let bounds = patch.bounds;
+            if x < bounds.x || y < bounds.y || x >= bounds.right() || y >= bounds.bottom() {
+                return false;
+            }
+            if patch.alpha.is_empty() {
+                return true;
+            }
+            let index = (y - bounds.y) as usize * bounds.width as usize + (x - bounds.x) as usize;
+            patch.alpha.get(index).is_some_and(|alpha| *alpha > 0)
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
