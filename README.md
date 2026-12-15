@@ -1,4 +1,5 @@
 <div align="center">
+<img width="1920" height="1050" alt="image" src="https://github.com/user-attachments/assets/5db75716-05a4-4c1a-a55a-f6f25b64ab4c" />
 
 # CalibRaw
 
@@ -16,7 +17,8 @@
 
 </div>
 
-<img width="100%" alt="CalibRaw desktop editor with light and color controls" src="docs/images/demos/develop-edit.png" />
+<img width="1920" height="1050" alt="image" src="https://github.com/user-attachments/assets/37cadf19-a1a9-4d87-a767-213ccd1e9a89" />
+
 
 <table>
   <tr>
