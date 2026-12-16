@@ -646,6 +646,7 @@ impl eframe::App for CalibRawApp {
                 Sidebar::show_ai_update_on_photo(ui.ctx(), self, frame, canvas);
                 Sidebar::show_remove_draft_on_photo(ui.ctx(), self, frame, canvas);
                 self.show_preview(ui, frame, None, None);
+                surfaces.round_canvas_corners(ui, canvas, self.develop_ui.filmstrip_open);
             }
             AppTab::Settings => Settings::show(ui, self),
         });

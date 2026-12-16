@@ -152,6 +152,33 @@ impl CoverageKey {
     pub(crate) fn same_target(self, other: Self) -> bool {
         self.mask_index == other.mask_index && self.component_index == other.component_index
     }
+
+    /// Whether `other` shows the same coverage of the same photo, at the same
+    /// revision and in the same space: only its region may differ.
+    pub(crate) fn same_coverage(self, other: Self) -> bool {
+        Self {
+            region: other.region,
+            ..self
+        } == other
+    }
+
+    /// The same coverage over the whole photo, at most `edge` pixels long.
+    pub(crate) fn whole_photo(self, edge: u32) -> Self {
+        let [width, height] = self.full_size.map(|side| side.max(1));
+        let scale = (f64::from(edge) / f64::from(width.max(height))).min(1.0);
+        let scaled = |side: u32| (f64::from(side) * scale).round().max(1.0) as u32;
+        Self {
+            region: OverlayRasterKey {
+                source_x: 0,
+                source_y: 0,
+                source_width: width,
+                source_height: height,
+                texture_width: scaled(width),
+                texture_height: scaled(height),
+            },
+            ..self
+        }
+    }
 }
 
 /// The selected mask's coverage overlay texture and the draw that replaces
@@ -163,9 +190,14 @@ impl CoverageKey {
 /// quick ones are drawn in the frame (`set`). One draw is
 /// in flight at a time: a key that changes meanwhile (a pan, a zoom) is
 /// drawn once the current draw finishes, so a gesture never queues work.
+///
+/// The texture covers the part of the photo in view when it was asked for. A
+/// coarse texture of the `whole` photo stands in for the parts a zoom or pan
+/// uncovers before the next draw lands.
 #[derive(Default)]
 pub(crate) struct CoverageOverlay {
     texture: Option<CoverageTexture>,
+    whole: Option<CoverageTexture>,
     job: Option<CoverageJob>,
 }
 
@@ -178,7 +210,80 @@ struct CoverageTexture {
     tint: Option<egui::Color32>,
 }
 
+impl CoverageTexture {
+    /// Shows `image`, drawn for `key`, in `slot`, reusing its texture.
+    fn install(
+        slot: &mut Option<Self>,
+        ctx: &egui::Context,
+        key: CoverageKey,
+        image: egui::ColorImage,
+    ) {
+        let auto = Arc::new(image);
+        match slot {
+            Some(shown) => {
+                shown
+                    .texture
+                    .set(Arc::clone(&auto), egui::TextureOptions::LINEAR);
+                shown.auto = auto;
+                shown.key = key;
+                shown.tint = None;
+            }
+            None => {
+                let texture = ctx.load_texture(
+                    "selected-mask-coverage",
+                    Arc::clone(&auto),
+                    egui::TextureOptions::LINEAR,
+                );
+                *slot = Some(Self {
+                    texture,
+                    key,
+                    auto,
+                    tint: None,
+                });
+            }
+        }
+    }
+
+    /// The texture in the display `tint`, which only a group's coverage takes.
+    fn tinted(&mut self, tint: Option<egui::Color32>) -> egui::TextureId {
+        let tint = tint.filter(|_| self.key.component_index.is_none());
+        if self.tint != tint {
+            let image = match tint {
+                Some(color) => Arc::new(egui::ColorImage::new(
+                    self.auto.size,
+                    self.auto
+                        .pixels
+                        .iter()
+                        .map(|pixel| {
+                            egui::Color32::from_rgba_unmultiplied(
+                                color.r(),
+                                color.g(),
+                                color.b(),
+                                pixel.a(),
+                            )
+                        })
+                        .collect(),
+                )),
+                None => Arc::clone(&self.auto),
+            };
+            self.texture.set(image, egui::TextureOptions::LINEAR);
+            self.tint = tint;
+        }
+        self.texture.id()
+    }
+}
+
+/// Which of the overlay's textures a draw is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CoverageSlot {
+    /// The part of the photo in view, at its display resolution.
+    View,
+    /// The whole photo, coarse.
+    Whole,
+}
+
 struct CoverageJob {
+    slot: CoverageSlot,
     key: CoverageKey,
     receiver: mpsc::Receiver<egui::ColorImage>,
 }
@@ -200,31 +305,34 @@ impl CoverageOverlay {
             .texture
             .as_mut()
             .filter(|shown| shown.key.same_target(key))?;
-        let tint = tint.filter(|_| key.component_index.is_none());
-        if shown.tint != tint {
-            let image = match tint {
-                Some(color) => Arc::new(egui::ColorImage::new(
-                    shown.auto.size,
-                    shown
-                        .auto
-                        .pixels
-                        .iter()
-                        .map(|pixel| {
-                            egui::Color32::from_rgba_unmultiplied(
-                                color.r(),
-                                color.g(),
-                                color.b(),
-                                pixel.a(),
-                            )
-                        })
-                        .collect(),
-                )),
-                None => Arc::clone(&shown.auto),
-            };
-            shown.texture.set(image, egui::TextureOptions::LINEAR);
-            shown.tint = tint;
-        }
-        Some((shown.texture.id(), shown.key))
+        Some((shown.tinted(tint), shown.key))
+    }
+
+    /// The coarse coverage of the whole photo, if it is current for `key`.
+    pub(crate) fn whole(
+        &mut self,
+        key: CoverageKey,
+        tint: Option<egui::Color32>,
+    ) -> Option<egui::TextureId> {
+        self.whole
+            .as_mut()
+            .filter(|whole| whole.key.same_coverage(key))
+            .map(|whole| whole.tinted(tint))
+    }
+
+    /// Whether the coarse coverage is current for `key`.
+    pub(crate) fn has_whole(&self, key: CoverageKey) -> bool {
+        self.whole
+            .as_ref()
+            .is_some_and(|whole| whole.key.same_coverage(key))
+    }
+
+    /// The region the last coverage of this target covers.
+    pub(crate) fn shown_region(&self, key: CoverageKey) -> Option<OverlayRasterKey> {
+        self.texture
+            .as_ref()
+            .filter(|shown| shown.key.same_target(key))
+            .map(|shown| shown.key.region)
     }
 
     /// Installs a finished draw, if one has landed.
@@ -233,47 +341,37 @@ impl CoverageOverlay {
             return;
         };
         match job.receiver.try_recv() {
-            Ok(image) if job.key.same_target(wanted) => self.set(ctx, job.key, image),
+            Ok(image) if job.key.same_target(wanted) => {
+                let (slot, key) = (job.slot, job.key);
+                match slot {
+                    CoverageSlot::View => self.set(ctx, key, image),
+                    CoverageSlot::Whole => {
+                        self.job = None;
+                        CoverageTexture::install(&mut self.whole, ctx, key, image);
+                    }
+                }
+            }
             Ok(_) => self.job = None,
             Err(mpsc::TryRecvError::Empty) => {}
             Err(mpsc::TryRecvError::Disconnected) => self.job = None,
         }
     }
 
-    /// Whether the texture shows `key` or a draw of it is in flight.
+    /// Whether the texture of the view shows `key` or a draw of it is in
+    /// flight.
     pub(crate) fn has(&self, key: CoverageKey) -> bool {
         self.texture.as_ref().is_some_and(|shown| shown.key == key)
-            || self.job.as_ref().is_some_and(|job| job.key == key)
+            || self
+                .job
+                .as_ref()
+                .is_some_and(|job| job.slot == CoverageSlot::View && job.key == key)
     }
 
     /// Shows `image`, drawn for `key`, now. A draw in flight is older and is
     /// forgotten, so it cannot replace this one when it lands.
     pub(crate) fn set(&mut self, ctx: &egui::Context, key: CoverageKey, image: egui::ColorImage) {
         self.job = None;
-        let auto = Arc::new(image);
-        match &mut self.texture {
-            Some(shown) => {
-                shown
-                    .texture
-                    .set(Arc::clone(&auto), egui::TextureOptions::LINEAR);
-                shown.auto = auto;
-                shown.key = key;
-                shown.tint = None;
-            }
-            None => {
-                let texture = ctx.load_texture(
-                    "selected-mask-coverage",
-                    Arc::clone(&auto),
-                    egui::TextureOptions::LINEAR,
-                );
-                self.texture = Some(CoverageTexture {
-                    texture,
-                    key,
-                    auto,
-                    tint: None,
-                });
-            }
-        }
+        CoverageTexture::install(&mut self.texture, ctx, key, image);
     }
 
     /// Draws `key` with `draw` on a worker, unless a draw is in flight. A
@@ -282,6 +380,27 @@ impl CoverageOverlay {
     pub(crate) fn request(
         &mut self,
         ctx: &egui::Context,
+        key: CoverageKey,
+        draw: impl FnOnce() -> egui::ColorImage + Send + 'static,
+    ) {
+        self.start(ctx, CoverageSlot::View, key, draw);
+    }
+
+    /// As [`Self::request`], for the coarse coverage of the whole photo; `key`
+    /// is a [`CoverageKey::whole_photo`].
+    pub(crate) fn request_whole(
+        &mut self,
+        ctx: &egui::Context,
+        key: CoverageKey,
+        draw: impl FnOnce() -> egui::ColorImage + Send + 'static,
+    ) {
+        self.start(ctx, CoverageSlot::Whole, key, draw);
+    }
+
+    fn start(
+        &mut self,
+        ctx: &egui::Context,
+        slot: CoverageSlot,
         key: CoverageKey,
         draw: impl FnOnce() -> egui::ColorImage + Send + 'static,
     ) {
@@ -299,7 +418,11 @@ impl CoverageOverlay {
                 repaint.request_repaint();
             });
         if spawned.is_ok() {
-            self.job = Some(CoverageJob { key, receiver });
+            self.job = Some(CoverageJob {
+                slot,
+                key,
+                receiver,
+            });
         }
     }
 }

@@ -39,6 +39,8 @@ const KIND_ICON_EDGE: f32 = 15.0;
 const EYE_TARGET_WIDTH: f32 = 28.0;
 /// Space above and below the divider over the expanded list's last row.
 const FOOTER_GAP: f32 = 4.0;
+/// The divider with the space on both sides of it.
+const FOOTER_DIVIDER_HEIGHT: f32 = 2.0 * FOOTER_GAP + 1.0;
 /// Space between the side strip's edge and its contents.
 const STRIP_MARGIN: f32 = 4.0;
 /// The overlay colours in the order the swatches show them.
@@ -341,7 +343,10 @@ impl Sidebar {
             ui.max_rect().left() - f32::from(LIST_MARGIN)
         };
 
-        let footer_height = list_footer_height(ui.ctx());
+        // Without masks there is nothing to divide the last row from: it is
+        // the whole list, centred in it.
+        let divided = !app.masks.stack.masks.is_empty();
+        let footer_height = list_footer_height(ui.ctx(), divided);
         let body = ui.available_rect_before_wrap();
         let split = (body.bottom() - footer_height).max(body.top());
         let list_rect = Rect::from_min_max(body.min, egui::pos2(body.right(), split));
@@ -357,8 +362,14 @@ impl Sidebar {
         );
         let mut footer = ui.new_child(egui::UiBuilder::new().max_rect(footer_rect));
         footer.shrink_clip_rect(footer_rect);
-        let new_mask =
-            Self::show_mask_list_footer(&mut footer, app, docked, can_add_group, list_edge);
+        let new_mask = Self::show_mask_list_footer(
+            &mut footer,
+            app,
+            docked,
+            divided,
+            can_add_group,
+            list_edge,
+        );
         Self::create_listed_mask(ui, app, frame, new_mask);
         ui.advance_cursor_after_rect(body);
         cards + footer_height
@@ -387,24 +398,27 @@ impl Sidebar {
         });
     }
 
-    /// The expanded list's last row under a divider: New mask, the overlay
-    /// switch and colour while a mask is selected, then Dock or Float and
-    /// Collapse. Returns the kind picked for a new mask.
+    /// The expanded list's last row, under a divider where it is `divided`
+    /// from masks above: New mask, the overlay switch and colour while a mask
+    /// is selected, then Dock or Float and Collapse. Returns the kind picked
+    /// for a new mask.
     fn show_mask_list_footer(
         ui: &mut Ui,
         app: &mut CalibRawApp,
         docked: bool,
+        divided: bool,
         can_add_group: bool,
         list_edge: f32,
     ) -> Option<MaskKind> {
         let row = MaskListMetrics::of(ui.ctx()).mask_row;
-        let divider = ui.max_rect().top() + FOOTER_GAP;
-        ui.painter().hline(
-            ui.max_rect().x_range(),
-            divider,
-            Stroke::new(1.0, moduwu_design::divider_color(ui.visuals())),
-        );
-        ui.add_space(2.0 * FOOTER_GAP + 1.0);
+        if divided {
+            ui.painter().hline(
+                ui.max_rect().x_range(),
+                ui.max_rect().top() + FOOTER_GAP,
+                Stroke::new(1.0, moduwu_design::divider_color(ui.visuals())),
+            );
+            ui.add_space(FOOTER_DIVIDER_HEIGHT);
+        }
         let metrics = moduwu_design::Metrics::of(ui.ctx());
         let edge = egui::Vec2::splat(if metrics.touch_layout {
             touch_button_edge(metrics)
@@ -654,10 +668,11 @@ fn stacked_overlay_controls(metrics: moduwu_design::Metrics, width: f32) -> bool
     width < 6.0 * overlay_swatch_edge(metrics) + 100.0
 }
 
-/// Height of the expanded list's last row with the divider and the space
-/// around it.
-fn list_footer_height(ctx: &egui::Context) -> f32 {
-    2.0 * FOOTER_GAP + 1.0 + MaskListMetrics::of(ctx).mask_row
+/// Height of the expanded list's last row, with the divider and the space
+/// around it where it is `divided` from masks above.
+fn list_footer_height(ctx: &egui::Context, divided: bool) -> f32 {
+    let divider = if divided { FOOTER_DIVIDER_HEIGHT } else { 0.0 };
+    divider + MaskListMetrics::of(ctx).mask_row
 }
 
 /// What the mask list shows over the photo.

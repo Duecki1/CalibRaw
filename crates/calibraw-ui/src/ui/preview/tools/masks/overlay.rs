@@ -4,6 +4,10 @@ use super::*;
 use crate::app::CoverageKey;
 use crate::i18n::tr;
 
+/// The longest edge, in pixels, of the whole photo's coarse coverage. It
+/// shows only until the sharp coverage of a newly uncovered part lands.
+const WHOLE_COVERAGE_EDGE: u32 = 1024;
+
 impl Preview {
     pub(in crate::ui::preview) fn paint_mask_overlay(
         ui: &Ui,
@@ -306,7 +310,7 @@ impl Preview {
             source_width,
             source_height,
         );
-        let region = mask_overlay_raster_region(
+        let raster_region = |margin| {
             overlay_raster_region(
                 visible_uv,
                 source_width,
@@ -314,7 +318,11 @@ impl Preview {
                 visible_rect,
                 physical_pixels_per_point(ui.ctx()),
                 margin,
-            ),
+            )
+        };
+        let in_view = raster_region(0);
+        let region = mask_overlay_raster_region(
+            raster_region(margin),
             app.masks.interaction_dirty_layer,
             primary_down,
         );
@@ -329,37 +337,60 @@ impl Preview {
 
         let ctx = ui.ctx();
         app.masks.coverage.poll(ctx, key);
-        if !app.masks.coverage.has(key) {
-            // A shape being dragged or painted follows the pointer every
-            // frame; its region is small while the pointer is down
-            // (`mask_overlay_raster_region`). Any other draw covers the
-            // canvas at its physical resolution, which takes a phone tens to
-            // hundreds of milliseconds even for closed-form radial and linear
-            // coverage, and the region changes every frame while the photo
-            // moves (the tool sheet opening or closing), so it is drawn on a
-            // worker and the frame does not wait for it.
-            let live = app.masks.interaction_dirty_layer.is_some() && primary_down;
-            if live {
+        // A shape being dragged or painted follows the pointer every frame;
+        // its region is small while the pointer is down
+        // (`mask_overlay_raster_region`). Any other draw covers the canvas at
+        // its physical resolution, which takes a phone tens to hundreds of
+        // milliseconds even for closed-form radial and linear coverage, and
+        // the region changes every frame while the photo moves (the tool
+        // sheet opening or closing), so it is drawn on a worker and the frame
+        // does not wait for it.
+        let live = app.masks.interaction_dirty_layer.is_some() && primary_down;
+        if live {
+            if !app.masks.coverage.has(key) {
                 let image = draw_coverage(&app.masks.stack, key, lens_geometry.as_deref());
                 app.masks.coverage.set(ctx, key, image);
-            } else {
+            }
+        } else {
+            // A zoom or pan has uncovered parts of the photo the texture does
+            // not reach: the coarse coverage fills them, so it goes first.
+            // Otherwise it is drawn once the view's is there, ready for that,
+            // but not between the blinks of a selection, which it would delay.
+            let uncovered = app
+                .masks
+                .coverage
+                .shown_region(key)
+                .is_some_and(|shown| !shown.covers(in_view));
+            let has_view = app.masks.coverage.has(key);
+            let idle = has_view && !primary_down && app.masks.overlay_blink.is_none();
+            let whole = !app.masks.coverage.has_whole(key) && (uncovered || idle);
+            if whole || !has_view {
                 // The stack's mask images are shared (`MaskImage::pixels`), so
                 // the worker's copy is cheap.
                 let masks = app.masks.stack.clone();
-                app.masks.coverage.request(ctx, key, move || {
-                    draw_coverage(&masks, key, lens_geometry.as_deref())
-                });
+                if whole {
+                    let key = key.whole_photo(WHOLE_COVERAGE_EDGE);
+                    app.masks.coverage.request_whole(ctx, key, move || {
+                        draw_coverage(&masks, key, lens_geometry.as_deref())
+                    });
+                } else {
+                    app.masks.coverage.request(ctx, key, move || {
+                        draw_coverage(&masks, key, lens_geometry.as_deref())
+                    });
+                }
             }
         }
 
         // The texture on screen until the draw lands: the same coverage, of
         // an older revision or region, painted over the region it covers.
-        if let Some((texture, shown)) = app
-            .masks
-            .coverage
-            .texture(key, app.preferences.mask_overlay_tint.color())
-        {
-            let lens = if shown.corrected_space {
+        let tint = app.preferences.mask_overlay_tint.color();
+        let shown = app.masks.coverage.texture(key, tint);
+        let whole = shown
+            .is_none_or(|(_, shown)| !shown.region.covers(in_view))
+            .then(|| app.masks.coverage.whole(key, tint))
+            .flatten();
+        let paint = |texture, corrected_space: bool, texture_uv, source_uv| {
+            let lens = if corrected_space {
                 None
             } else {
                 loaded_lens_geometry(app).map(Arc::as_ref)
@@ -368,8 +399,31 @@ impl Preview {
                 ui,
                 texture,
                 layout.projection(app.develop.geometry, lens),
+                texture_uv,
+                source_uv,
+            );
+        };
+        // Two translucent overlays must not overlap: the coarse one goes
+        // around the view's, or replaces it where that is of an older
+        // revision.
+        let shown = shown.filter(|(_, shown)| whole.is_none() || shown.same_coverage(key));
+        let shown_uv = shown.map(|(_, shown)| {
+            overlay_source_uv(shown.region, shown.full_size[0], shown.full_size[1])
+        });
+        if let Some(whole) = whole {
+            for part in uv_around(shown_uv) {
+                // The coarse texture spans the photo, so its UV is the source's.
+                let texture_uv =
+                    Rect::from_min_max(Pos2::new(part[0], part[1]), Pos2::new(part[2], part[3]));
+                paint(whole, key.corrected_space, texture_uv, part);
+            }
+        }
+        if let Some(((texture, shown), source_uv)) = shown.zip(shown_uv) {
+            paint(
+                texture,
+                shown.corrected_space,
                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                overlay_source_uv(shown.region, shown.full_size[0], shown.full_size[1]),
+                source_uv,
             );
         }
     }
@@ -446,6 +500,20 @@ impl Preview {
         };
         layout.paint_status_chip(ui, text);
     }
+}
+
+/// The photo's source UV outside `hole`, as rectangles that do not overlap;
+/// all of it without a hole.
+fn uv_around(hole: Option<[f32; 4]>) -> impl Iterator<Item = [f32; 4]> {
+    let [left, top, right, bottom] = hole.unwrap_or([1.0; 4]);
+    [
+        [0.0, 0.0, 1.0, top],
+        [0.0, bottom, 1.0, 1.0],
+        [0.0, top, left, bottom],
+        [right, top, 1.0, bottom],
+    ]
+    .into_iter()
+    .filter(|[left, top, right, bottom]| right > left && bottom > top)
 }
 
 /// The coverage `key` asks for, drawn from `masks`.

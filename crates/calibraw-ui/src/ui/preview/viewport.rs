@@ -12,8 +12,10 @@ use crate::ui::library::{current_photo_asset, photo_actions_menu, LibraryAction}
 #[derive(Clone, Copy)]
 pub(crate) struct PreviewCanvas {
     available: egui::Vec2,
+    /// Space the fitted photo and the labels keep from the canvas edges. A
+    /// zoomed photo, with everything drawn over it, reaches the edges.
     inset: f32,
-    /// The area left for the image inside the inset.
+    /// The area the photo is fitted to, inside the inset.
     preview_size: egui::Vec2,
     backdrop: Color32,
 }
@@ -130,6 +132,10 @@ pub(crate) struct PreviewViewport {
     canvas_rect: Rect,
     /// The unobscured canvas; navigation also works in its margins.
     outer_rect: Rect,
+    /// `outer_rect` inside the canvas inset, where labels and chips go.
+    label_rect: Rect,
+    /// The area a photo is fitted to.
+    fit_size: egui::Vec2,
     image_rect: Rect,
     /// The image size at zoom 1.
     base_size: egui::Vec2,
@@ -171,7 +177,7 @@ impl PreviewViewport {
         self.touch_navigation
     }
 
-    /// The canvas inside its inset.
+    /// The whole canvas.
     pub(super) fn canvas_rect(&self) -> Rect {
         self.canvas_rect
     }
@@ -185,7 +191,7 @@ impl PreviewViewport {
     /// centre, fitted to the canvas as this photo is: Compare's reference.
     pub(super) fn image_rect_for(&self, size: [u32; 2]) -> Rect {
         let (aspect, photo_share) = framed_fit(self.frame, size[0] as f32, size[1] as f32);
-        let base_size = fitted_image_size(self.canvas_rect.size(), aspect) * photo_share;
+        let base_size = fitted_image_size(self.fit_size, aspect) * photo_share;
         zoomed_image_rect(self.outer_rect, base_size, self.zoom, self.center)
     }
 
@@ -205,7 +211,7 @@ impl PreviewViewport {
             image_rect: self.image_rect,
             visible_rect: self.outer_rect.intersect(self.image_rect),
             viewport_rect: self.outer_rect,
-            chip_rect: self.outer_rect,
+            chip_rect: self.label_rect,
             source_width: self.source_size.0,
             source_height: self.source_size.1,
         }
@@ -327,7 +333,8 @@ impl PreviewDetailImage {
 const CROP_HANDLE_CLEARANCE: f32 = 12.0;
 
 impl Preview {
-    /// Fill the preview area with the backdrop and measure the canvas.
+    /// Fill the preview area with the backdrop, clip `ui` to it and measure
+    /// the canvas.
     pub(crate) fn begin_canvas(
         ui: &mut Ui,
         backdrop: Color32,
@@ -348,8 +355,11 @@ impl Preview {
         } else {
             crate::ui::layout::DockedSurfaces::of(ui.ctx()).radius()
         };
-        ui.painter()
-            .rect_filled(ui.available_rect_before_wrap(), radius, backdrop);
+        let canvas = ui.available_rect_before_wrap();
+        // The panel's clip reaches into the gaps between docked surfaces,
+        // where a zoomed photo would show past its canvas and overlays.
+        ui.shrink_clip_rect(canvas);
+        ui.painter().rect_filled(canvas, radius, backdrop);
         PreviewCanvas {
             available,
             inset,
@@ -405,9 +415,12 @@ impl Preview {
             return None;
         }
         let mut actions = Vec::new();
-        let (workspace_rect, _) = ui.allocate_exact_size(canvas.available, Sense::hover());
-        let canvas_rect = workspace_rect.shrink(canvas.inset);
+        let (canvas_rect, _) = ui.allocate_exact_size(canvas.available, Sense::hover());
         let outer_rect = unobscured.unwrap_or(canvas_rect).intersect(canvas_rect);
+        // The inset sizes the fitted photo only. Were the viewport inset too,
+        // a zoomed photo would show a frame its mask overlays, tools and
+        // detail render stop at.
+        let inset_rect = canvas_rect.shrink(canvas.inset);
         let source_size = input.source_size.unwrap_or(input.pipeline_size);
         let crop_preview = input.sidebar_tab == SidebarTab::Crop && !input.original_visible;
         let final_geometry_preview =
@@ -434,9 +447,9 @@ impl Preview {
         // Crop's handles sit on the photo's edges: the fitted photo keeps
         // half a handle clear of the canvas, so none is cut off.
         let fit_rect = if crop_preview {
-            canvas_rect.shrink(CROP_HANDLE_CLEARANCE)
+            inset_rect.shrink(CROP_HANDLE_CLEARANCE)
         } else {
-            canvas_rect
+            inset_rect
         };
         let portrait = unobscured.is_some() && canvas_rect.height() > canvas_rect.width();
         let base_size = if portrait && input.sidebar_tab == SidebarTab::Crop {
@@ -508,6 +521,8 @@ impl Preview {
         let mut viewport = PreviewViewport {
             canvas_rect,
             outer_rect,
+            label_rect: outer_rect.intersect(inset_rect),
+            fit_size: inset_rect.size(),
             image_rect: zoomed_image_rect(outer_rect, base_size, zoom, center),
             base_size,
             zoom,
@@ -569,6 +584,7 @@ impl Preview {
         let mut other = viewport.clone();
         other.canvas_rect = other.canvas_rect.translate(offset);
         other.outer_rect = other.outer_rect.translate(offset);
+        other.label_rect = other.label_rect.translate(offset);
         other.image_rect = other.image_rect.translate(offset);
         other.response = response;
         // The view only navigates: the tools work in the edit's view.
@@ -990,8 +1006,8 @@ impl Preview {
         }
 
         // Labels stay out from under a see-through bar the photo reaches.
-        let labelled = super::exposed_canvas(ui.ctx()).map_or(viewport.outer_rect, |clear| {
-            viewport.outer_rect.intersect(clear)
+        let labelled = super::exposed_canvas(ui.ctx()).map_or(viewport.label_rect, |clear| {
+            viewport.label_rect.intersect(clear)
         });
         paint_preview_labels(
             &ui.painter_at(viewport.canvas_rect),

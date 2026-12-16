@@ -290,6 +290,16 @@ pub(crate) struct OverlayRasterKey {
     pub texture_height: u32,
 }
 
+impl OverlayRasterKey {
+    /// Whether this region of the source includes all of `other`'s.
+    pub(crate) fn covers(self, other: Self) -> bool {
+        self.source_x <= other.source_x
+            && self.source_y <= other.source_y
+            && self.source_x + self.source_width >= other.source_x + other.source_width
+            && self.source_y + self.source_height >= other.source_y + other.source_height
+    }
+}
+
 pub(crate) struct PreviewNavigation {
     pub pipeline: PreviewPipeline,
     pub(super) raw: Arc<LoadedRaw>,
