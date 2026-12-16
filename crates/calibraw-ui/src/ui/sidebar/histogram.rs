@@ -214,14 +214,19 @@ impl Sidebar {
 
     /// The part of the preview overlays from the panel may take (the tone
     /// curve, the mask quick controls): the exposed canvas below the
-    /// histogram overlay and above Compare, as last laid out.
+    /// histogram overlay, beside the mask list on whichever side it floats
+    /// and above Compare, as last laid out.
     pub(super) fn photo_overlay_region(ctx: &egui::Context) -> Option<egui::Rect> {
         let mut region = crate::ui::preview::exposed_canvas(ctx)?;
         if let Some(histogram) = Self::histogram_overlay_rect(ctx) {
             region.min.y = region.min.y.max(histogram.bottom());
         }
         if let Some(list) = crate::ui::preview::mask_list_rect(ctx) {
-            region.max.x = list.left().min(region.max.x).max(region.min.x);
+            if list.center().x < region.center().x {
+                region.min.x = list.right().max(region.min.x).min(region.max.x);
+            } else {
+                region.max.x = list.left().min(region.max.x).max(region.min.x);
+            }
         }
         // The AI update card takes the top of a narrow canvas, and the
         // right of a wide one.
@@ -243,17 +248,44 @@ impl Sidebar {
     }
 
     /// Where a canvas label at the top left of `rect` starts: below the
-    /// histogram overlay while it covers that corner.
+    /// histogram overlay while it covers that corner, and right of the mask
+    /// list while it covers the label's start.
     pub(crate) fn canvas_label_origin(ctx: &egui::Context, rect: egui::Rect) -> egui::Pos2 {
         let origin = rect.left_top() + egui::vec2(12.0, 12.0);
-        match Self::histogram_overlay_rect(ctx) {
+        let origin = match Self::histogram_overlay_rect(ctx) {
             Some(overlay)
                 if overlay.x_range().contains(origin.x) && overlay.bottom() > origin.y =>
             {
                 egui::pos2(origin.x, overlay.bottom() + 8.0)
             }
             _ => origin,
+        };
+        match crate::ui::preview::mask_list_rect(ctx) {
+            Some(list) if list.contains(origin) => egui::pos2(list.right() + 12.0, origin.y),
+            _ => origin,
         }
+    }
+
+    /// Where the histogram overlay shows over the top left of the preview
+    /// `canvas` this frame, while it is switched on and the canvas has room
+    /// for it.
+    pub(in crate::ui::sidebar) fn histogram_overlay_placement(
+        app: &CalibRawApp,
+        canvas: egui::Rect,
+    ) -> Option<egui::Rect> {
+        if !app.develop_ui.histogram_open
+            || !app.develop_ui.histogram_overlay
+            || !Self::tab_shows_histogram(app.ui.sidebar_tab)
+            || canvas.width() < 120.0
+            || canvas.height() < 120.0
+        {
+            return None;
+        }
+        let size = egui::vec2((canvas.width() - 16.0).clamp(100.0, 220.0), 64.0);
+        Some(egui::Rect::from_min_size(
+            canvas.left_top() + egui::vec2(8.0, 8.0),
+            size,
+        ))
     }
 
     /// The histogram plot alone, translucent over the top left of the
@@ -265,20 +297,14 @@ impl Sidebar {
     ) {
         let placed = egui::Id::new("develop-histogram-overlay-rect");
         ctx.data_mut(|data| data.remove::<egui::Rect>(placed));
-        if !app.develop_ui.histogram_open
-            || !app.develop_ui.histogram_overlay
-            || !Self::tab_shows_histogram(app.ui.sidebar_tab)
-            || canvas.width() < 120.0
-            || canvas.height() < 120.0
-        {
+        let Some(rect) = Self::histogram_overlay_placement(app, canvas) else {
             return;
-        }
+        };
         // On Portrait the whole plot opens its menu, as its corners are too
         // small to tap; elsewhere its controls are on the plot.
         let controls = !Self::cards_use_footer(ctx);
-        let size = egui::vec2((canvas.width() - 16.0).clamp(100.0, 220.0), 64.0);
-        let origin = canvas.left_top() + egui::vec2(8.0, 8.0);
-        ctx.data_mut(|data| data.insert_temp(placed, egui::Rect::from_min_size(origin, size)));
+        let (origin, size) = (rect.min, rect.size());
+        ctx.data_mut(|data| data.insert_temp(placed, rect));
         egui::Area::new(egui::Id::new("develop-histogram-overlay"))
             .order(egui::Order::Middle)
             .fixed_pos(origin)

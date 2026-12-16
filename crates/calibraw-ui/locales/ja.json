@@ -2137,6 +2137,7 @@
   "Collapse mask list": "マスク一覧を折りたたむ",
   "Dock mask list": "マスク一覧を固定",
   "Float mask list": "マスク一覧の固定を解除",
+  "Move mask list": "マスク一覧を移動",
   "Component": "コンポーネント",
   "Rename component": "コンポーネントの名前を変更",
   "Delete component": "コンポーネントを削除",

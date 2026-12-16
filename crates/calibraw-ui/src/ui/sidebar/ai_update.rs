@@ -1,11 +1,8 @@
-use super::masks::{PhotoSurface, LIST_INSET};
+use super::masks::{PhotoSurface, CONTROL_GAP, LIST_INSET};
 use super::*;
 use crate::i18n::tr;
 use eframe::egui::Rect;
 
-/// Space between the AI update card and a control above or beside it, in
-/// points.
-const CONTROL_GAP: f32 = 8.0;
 /// Space between the AI update card's edge and its contents, in points.
 const CARD_MARGIN: i8 = 10;
 

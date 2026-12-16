@@ -389,6 +389,7 @@ impl CalibRawApp {
                 portrait_transparency: performance.portrait_transparency,
                 mask_list_placement: performance.mask_list_placement,
                 mask_list_collapsed: performance.mask_list_collapsed,
+                mask_list_corner: performance.mask_list_corner,
                 mask_overlay_tint: performance.mask_overlay_tint,
                 close_other_cards: performance.close_other_cards,
                 always_show_thumbnail_details: performance.always_show_thumbnail_details,

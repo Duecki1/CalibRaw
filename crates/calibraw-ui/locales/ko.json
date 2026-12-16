@@ -2131,6 +2131,7 @@
   "Collapse mask list": "마스크 목록 접기",
   "Dock mask list": "마스크 목록 고정",
   "Float mask list": "마스크 목록 고정 해제",
+  "Move mask list": "마스크 목록 이동",
   "Component": "구성 요소",
   "Rename component": "구성 요소 이름 변경",
   "Delete component": "구성 요소 삭제",

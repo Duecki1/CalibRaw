@@ -724,7 +724,12 @@ impl<'a> MaskStripInput<'a> {
                 .mask_overlay_tint
                 .color()
                 .unwrap_or(crate::ui::theme::MASK_ADD),
-            strip_tiles: Sidebar::strip_tiles(ctx, orientation, Sidebar::mask_photo(app)),
+            strip_tiles: Sidebar::strip_tiles(
+                ctx,
+                orientation,
+                Sidebar::mask_photo(app),
+                super::list::pickers_open_left(app),
+            ),
             reveal_selected: false,
         }
     }

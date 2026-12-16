@@ -40,6 +40,7 @@ pub(crate) struct PreferencesState {
     pub(crate) portrait_transparency: bool,
     pub(crate) mask_list_placement: crate::performance_settings::MaskListPlacement,
     pub(crate) mask_list_collapsed: bool,
+    pub(crate) mask_list_corner: crate::performance_settings::MaskListCorner,
     pub(crate) mask_overlay_tint: crate::performance_settings::MaskOverlayTint,
     pub(crate) close_other_cards: bool,
     /// Library and filmstrip thumbnails show their details card or name

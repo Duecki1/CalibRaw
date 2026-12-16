@@ -25,7 +25,9 @@
 use super::*;
 use crate::appearance::{UiDensity, UiScale};
 use crate::i18n::LanguageChoice;
-use crate::performance_settings::{MaskListPlacement, MaskOverlayTint, PerformanceSettings};
+use crate::performance_settings::{
+    MaskListCorner, MaskListPlacement, MaskOverlayTint, PerformanceSettings,
+};
 use crate::pipeline::{
     CameraColorModel, CameraWhiteBalanceModel, CfaKind, CompactPixelMap, EffectComponent,
     EffectStyle, LightShaftsMode, MaskCombineMode, MaskEffect,
@@ -199,6 +201,9 @@ enum Setup {
     MasksDocked,
     /// The desktop mask list is collapsed into the side strip.
     MasksCollapsed,
+    /// The floating mask list dragged by its handle towards the canvas's
+    /// bottom left, where it settles.
+    MaskListMoved,
     /// The selected mask shows the 2D Light Rays controls.
     LightRays,
     Graphic(MaskEffect),
@@ -259,7 +264,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 61] = [
+const CASES: [Case; 62] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -392,6 +397,11 @@ const CASES: [Case; 61] = [
         document: Document::LandscapeEdited,
         setup: Setup::MasksCollapsed,
         ..case("masks-collapsed", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::MaskListMoved,
+        ..case("masks-moved", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
         document: Document::VerticalEdited,
@@ -584,6 +594,7 @@ impl Case {
             Setup::Adjustment(_) => caps.is_mobile(),
             Setup::MasksDocked
             | Setup::MasksCollapsed
+            | Setup::MaskListMoved
             | Setup::EditHistory
             | Setup::SidePanelInfo => caps.is_desktop(),
             Setup::ExportProgress => caps.tasks_need_foreground,
@@ -950,6 +961,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // Tablets start collapsed, as Android does.
                 app.preferences.mask_list_collapsed = case.setup == Setup::MasksCollapsed
                     || PerformanceSettings::default_for(caps).mask_list_collapsed;
+                app.preferences.mask_list_corner = MaskListCorner::default();
                 app.preferences.mask_overlay_tint = if case.setup == Setup::MasksDocked {
                     MaskOverlayTint::Yellow
                 } else {
@@ -1279,6 +1291,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     | Setup::PortraitMenu
                     | Setup::MasksDocked
                     | Setup::MasksCollapsed
+                    | Setup::MaskListMoved
                     | Setup::MaskPicker
                     | Setup::MaskCurve => {}
                 }
@@ -1291,6 +1304,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     Setup::MaskCurve | Setup::LightRays | Setup::Graphic(_) => SETTLE_FRAMES + 5,
                     Setup::MaskBrush | Setup::MaskStroke => SETTLE_FRAMES + 3,
                     Setup::MaskBrushRail => SETTLE_FRAMES + 7,
+                    // The drag, its release and the 0.15 s settle.
+                    Setup::MaskListMoved => SETTLE_FRAMES + 6,
                     // A view of its own lays the photo out smaller, which
                     // may rebuild the preview before the original renders.
                     Setup::Compare(_) => SETTLE_FRAMES + 6,
@@ -1378,9 +1393,15 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 .expect("visible mask list");
                             // New starts the desktop list's last row, before
                             // its overlay, placement and collapse buttons. In
-                            // the side strip it is the tile below Expand.
+                            // the side strip it is the tile below the handle
+                            // and Expand.
                             tap(if list.width() < 100.0 {
-                                egui::pos2(list.center().x, list.top() + 62.0)
+                                egui::pos2(
+                                    list.center().x,
+                                    list.top()
+                                        + crate::ui::develop_viewport::HANDLE_STRIP_HEIGHT
+                                        + 62.0,
+                                )
                             } else {
                                 egui::pos2(list.left() + 30.0, list.bottom() - 21.0)
                             })
@@ -1408,6 +1429,30 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         }
                         (Setup::MaskBrushRail, 8) => tap(drag_start.expect("Size press")),
                         (Setup::MaskBrushRail, 9) => vec![egui::Event::PointerGone],
+                        // A press on the list's handle, a drag towards the
+                        // canvas's bottom left in two moves (the first only
+                        // starts the drag), the release, and the pointer
+                        // leaves while the list settles.
+                        (Setup::MaskListMoved, 2) => {
+                            let list = crate::ui::preview::mask_list_rect(&context)
+                                .expect("visible mask list");
+                            let grip = list.center_top() + egui::vec2(0.0, 8.0);
+                            drag_start = Some(grip);
+                            vec![egui::Event::PointerMoved(grip), pointer_button(grip, true)]
+                        }
+                        (Setup::MaskListMoved, 3..=5) => {
+                            let exposed = crate::ui::preview::exposed_canvas(&context)
+                                .expect("visible canvas");
+                            let end = exposed.left_bottom() + egui::vec2(40.0, -40.0);
+                            match settle_frame {
+                                3 => vec![egui::Event::PointerMoved(
+                                    drag_start.expect("handle press").lerp(end, 0.5),
+                                )],
+                                4 => vec![egui::Event::PointerMoved(end)],
+                                _ => vec![pointer_button(end, false)],
+                            }
+                        }
+                        (Setup::MaskListMoved, 6) => vec![egui::Event::PointerGone],
                         (Setup::MaskBrush | Setup::MaskStroke, 2) => {
                             let exposed = crate::ui::preview::exposed_canvas(&context)
                                 .expect("visible canvas");
@@ -1494,6 +1539,23 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         assert_eq!(
                             app.masks.thumbnail_revision, app.masks.overlay_revision,
                             "{name}: refresh thumbnails after release"
+                        );
+                    }
+                    // The drag reached the handle and moved the list.
+                    if case.setup == Setup::MaskListMoved && settle_frame == settle_frames - 1 {
+                        assert_eq!(
+                            app.preferences.mask_list_corner,
+                            MaskListCorner::BottomLeft,
+                            "{name}: the drag moves the list to the bottom left"
+                        );
+                        let canvas =
+                            crate::ui::preview::exposed_canvas(&context).expect("visible canvas");
+                        let list = crate::ui::preview::mask_list_rect(&context)
+                            .expect("visible mask list");
+                        assert!(
+                            list.center().x < canvas.center().x
+                                && canvas.bottom() - list.bottom() <= 24.0,
+                            "{name}: the list settles at the canvas's bottom left"
                         );
                     }
                     // The script reached the rail: otherwise a moved rail

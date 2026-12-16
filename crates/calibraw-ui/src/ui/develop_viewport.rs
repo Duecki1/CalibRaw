@@ -9,8 +9,9 @@ use eframe::egui::{self, Color32, ColorImage, Rect, Sense, TextureHandle, Textur
 use moduwu_design::ScreenLayout;
 use serde::{Deserialize, Serialize};
 
-/// Height of the handle strip at the top of the sheet.
-const HANDLE_STRIP_HEIGHT: f32 = 16.0;
+/// Height of the handle strip at the top of the sheet, and of the floating
+/// mask list's.
+pub(crate) const HANDLE_STRIP_HEIGHT: f32 = 16.0;
 /// The photo height the tallest sheet leaves below the top bar, where the
 /// screen has room for it.
 const MIN_PHOTO_HEIGHT: f32 = 160.0;
@@ -25,8 +26,9 @@ const AUTO_MAX_SHARE: f32 = 0.34;
 /// How long the sheet takes to reach the height it rests at, in seconds.
 pub(crate) const SETTLE_ANIMATION: f32 = 0.15;
 /// How far ahead, in seconds, a released drag's speed carries the sheet when
-/// deciding whether it folds.
-const FLING_LOOKAHEAD: f32 = 0.15;
+/// deciding whether it folds, and the pointer that moved the floating mask
+/// list when deciding its corner.
+pub(crate) const FLING_LOOKAHEAD: f32 = 0.15;
 /// How near the open tab's automatic height, in points, a drag is released
 /// to return the sheet to automatic sizing.
 const AUTO_CATCH: f32 = 16.0;
@@ -472,15 +474,7 @@ fn show_sheet(
             let catching = context
                 .data(|data| data.get_temp::<f32>(height_id.with("drag")))
                 .is_some_and(|height| layout.heights.catches(height));
-            ui.painter().rect_filled(
-                Rect::from_center_size(handle.center(), egui::vec2(36.0, 4.0)),
-                2.0,
-                if catching {
-                    ui.visuals().strong_text_color()
-                } else {
-                    ui.visuals().weak_text_color()
-                },
-            );
+            paint_handle_pill(ui.painter(), handle, catching, ui.visuals());
             let mut content_top = handle.bottom();
             if let Some(bar) = bar {
                 let rect = Rect::from_min_size(
@@ -617,6 +611,25 @@ fn on_painted_surface(rect: Rect, fill: egui::Color32) -> egui::UiBuilder {
     egui::UiBuilder::new()
         .max_rect(rect)
         .ui_stack_info(egui::UiStackInfo::default().with_frame(egui::Frame::NONE.fill(fill)))
+}
+
+/// The pill centred in a handle `strip`, strong while the drag it starts is
+/// `active`.
+pub(crate) fn paint_handle_pill(
+    painter: &egui::Painter,
+    strip: Rect,
+    active: bool,
+    visuals: &egui::Visuals,
+) {
+    painter.rect_filled(
+        Rect::from_center_size(strip.center(), egui::vec2(36.0, 4.0)),
+        2.0,
+        if active {
+            visuals.strong_text_color()
+        } else {
+            visuals.weak_text_color()
+        },
+    );
 }
 
 /// Moves the sheet with a drag on its `handle`, and settles it where the drag

@@ -41,14 +41,15 @@ const GROUPS: [(&str, &[MaskKind]); 3] = [
 ];
 
 /// The sizes in a mask strip, which runs `orientation`: the sheet's mask
-/// selector across it, the side strip down the canvas's right edge. Its
+/// selector across it, the side strip down the edge of its corner. Its
 /// cards are `card_depth` points across the strip and at least `min_along`
 /// along it, around a mask's thumbnail `thumbnail` points across and a
 /// component's `component_thumbnail`. With them are New mask's tile and the
 /// buttons that add a component, after the open mask's components: in the
 /// selector a full-height Add with Subtract over Intersect at its right, each
 /// `combine_extent` points wide; in the side strip a column of rows
-/// `combine_extent` tall each.
+/// `combine_extent` tall each. The side strip's pickers open left of it
+/// where `pickers_left`, at a right corner.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct StripTiles {
     pub(super) orientation: MaskStripOrientation,
@@ -58,6 +59,7 @@ pub(super) struct StripTiles {
     pub(super) combine_extent: f32,
     pub(super) card_depth: f32,
     pub(super) min_along: f32,
+    pub(super) pickers_left: bool,
 }
 
 impl StripTiles {
@@ -79,10 +81,11 @@ impl StripTiles {
     }
 
     /// Where the kind pickers open: below or above a tile in the mask
-    /// selector, and left of `ui`'s visible area, over the canvas, in the side
-    /// strip.
+    /// selector and in a side strip at a left corner, and left of `ui`'s
+    /// visible area, over the canvas, in a side strip at a right corner.
     fn picker_edge(self, ui: &Ui) -> Option<f32> {
-        (self.orientation == MaskStripOrientation::Vertical).then(|| ui.clip_rect().left())
+        (self.orientation == MaskStripOrientation::Vertical && self.pickers_left)
+            .then(|| ui.clip_rect().left())
     }
 }
 
@@ -102,11 +105,11 @@ pub(super) fn new_mask(ui: &mut Ui, strip: Option<StripTiles>, enabled: bool) ->
 
 /// New mask as the mask list's last row, `height` points tall, opening the
 /// kind picker left of `list_edge`, the list's left edge, over the canvas
-/// rather than over the list.
+/// rather than over the list, or below or above the row without one.
 pub(super) fn new_mask_row(
     ui: &mut Ui,
     enabled: bool,
-    list_edge: f32,
+    list_edge: Option<f32>,
     height: f32,
 ) -> Option<MaskKind> {
     let title = tr("New mask");
@@ -115,7 +118,7 @@ pub(super) fn new_mask_row(
             super::list::action_row(ui, title, tr("New"), height)
         })
         .inner;
-    show_new_mask_picker(&response, title, Some(list_edge))
+    show_new_mask_picker(&response, title, list_edge)
 }
 
 /// New mask at the start of a mask strip: a rounded tile with a plus
@@ -151,7 +154,8 @@ fn new_tile(ui: &mut Ui, title: &str, strip: StripTiles) -> egui::Response {
 }
 
 /// The kind picker for New mask: below or above `response`, or left of
-/// `list_edge` when the button sits in a list beside the canvas.
+/// `list_edge` when the button sits in a list at the canvas's right or
+/// beside it.
 fn show_new_mask_picker(
     response: &egui::Response,
     title: &str,
@@ -163,7 +167,7 @@ fn show_new_mask_picker(
 }
 
 /// A kind picker below or above its button, or left of `list_edge` when the
-/// button sits in a list or strip at the canvas's right edge.
+/// button sits in a list or strip at the canvas's right edge or beside it.
 fn kind_picker<'a>(list_edge: Option<f32>) -> moduwu_design::Picker<'a> {
     match list_edge {
         Some(edge) => {

@@ -209,6 +209,17 @@ impl Develop {
         true
     }
 
+    /// Where the filmstrip toggle shows at the bottom right of the central
+    /// `panel`.
+    pub(crate) fn filmstrip_toggle_rect(panel: egui::Rect) -> egui::Rect {
+        let size = moduwu_design::toolbar_icon_size();
+        let margin = moduwu_design::SPACE_SM;
+        egui::Rect::from_min_size(
+            panel.right_bottom() - size - egui::vec2(margin, margin),
+            size,
+        )
+    }
+
     /// Shows or hides the filmstrip: a neutral toggle at the bottom right of
     /// the photo `canvas`, on the filmstrip's edge whether it is open or not.
     pub(crate) fn show_filmstrip_toggle(
@@ -217,8 +228,7 @@ impl Develop {
         canvas: egui::Rect,
     ) {
         let size = moduwu_design::toolbar_icon_size();
-        let margin = moduwu_design::SPACE_SM;
-        let origin = canvas.right_bottom() - size - egui::vec2(margin, margin);
+        let origin = Self::filmstrip_toggle_rect(canvas).min;
         let open = app.develop_ui.filmstrip_open;
         egui::Area::new(egui::Id::new("develop-filmstrip-toggle"))
             .order(egui::Order::Middle)

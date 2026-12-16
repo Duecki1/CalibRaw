@@ -462,6 +462,13 @@ canvases, mask cards, and colour controls in their existing components.
   than Feather and Grow, the shape guides hide; while a brush's Size,
   Feather, Opacity or Flow is dragged, the brush ring shows at the photo's
   centre.
+- The floating mask list and side strip of the docked arrangement sit in the
+  canvas corner the user moves them to (drag the handle at their top and
+  release towards a quadrant, or pick a corner from the handle's menu),
+  below the histogram overlay and above the filmstrip toggle. Kind pickers
+  open left of a right-hand list or strip and below or above a left-hand
+  one. A new control that owns a corner of the docked canvas joins the
+  list's reserved rects in `Sidebar::mask_list_on_canvas`.
 - Brush settings change from the keyboard and pointer too
   (`app/brush_adjust.rs`). While a brush is in use, `[` `]` step its size and
   Shift+`[` `]` its feather; they match by key position, so they work on

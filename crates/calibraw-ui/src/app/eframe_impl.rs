@@ -628,6 +628,8 @@ impl eframe::App for CalibRawApp {
         } else {
             egui::CentralPanel::default().frame(moduwu_design::window_frame(ui))
         };
+        // The central panel's outer rect, which the filmstrip toggle sits in.
+        let panel = ui.available_rect_before_wrap();
         let central = central_panel.show(ui, |ui| match self.ui.active_tab {
             AppTab::Library => Library::show(ui, self, frame),
             AppTab::Develop if full_screen_develop => crate::ui::full_screen::show(ui, self, frame),
@@ -636,12 +638,18 @@ impl eframe::App for CalibRawApp {
             }
             AppTab::Develop => {
                 let canvas = ui.available_rect_before_wrap();
-                let list = Sidebar::mask_list_on_canvas(self, ui.ctx(), canvas, mask_list_docked);
+                let list = Sidebar::mask_list_on_canvas(
+                    self,
+                    ui.ctx(),
+                    canvas,
+                    mask_list_docked,
+                    Develop::filmstrip_toggle_rect(panel),
+                );
                 crate::ui::preview::remember_mask_list(ui.ctx(), list.map(|(rect, _)| rect));
                 // Compare sits in the top bar here, not over the photo.
                 crate::ui::preview::remember_photo_control(ui.ctx(), None);
                 if let Some((rect, shown)) = list {
-                    Sidebar::show_mask_list_on_photo(ui.ctx(), self, frame, rect, shown);
+                    Sidebar::show_mask_list_on_photo(ui.ctx(), self, frame, rect, canvas, shown);
                 }
                 Sidebar::show_ai_update_on_photo(ui.ctx(), self, frame, canvas);
                 Sidebar::show_remove_draft_on_photo(ui.ctx(), self, frame, canvas);

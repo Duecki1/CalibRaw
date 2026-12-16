@@ -238,7 +238,7 @@ mod details;
 mod kind_picker;
 pub(in crate::ui::sidebar) use kind_picker::picker_columns;
 mod list;
-pub(in crate::ui::sidebar) use list::{PhotoSurface, LIST_INSET};
+pub(in crate::ui::sidebar) use list::{PhotoSurface, CONTROL_GAP, LIST_INSET};
 mod menus;
 mod properties;
 mod quick_controls;

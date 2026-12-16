@@ -53,6 +53,28 @@ pub(crate) enum MaskListPlacement {
     Docked,
 }
 
+/// The corner of the docked arrangement's canvas the floating mask list and
+/// the side strip sit in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MaskListCorner {
+    TopLeft,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl MaskListCorner {
+    pub(crate) fn is_left(self) -> bool {
+        matches!(self, Self::TopLeft | Self::BottomLeft)
+    }
+
+    pub(crate) fn is_top(self) -> bool {
+        matches!(self, Self::TopLeft | Self::TopRight)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MaskOverlayTint {
@@ -70,10 +92,15 @@ pub(crate) enum MaskOverlayTint {
 pub(crate) struct PerformanceSettings {
     pub develop_histogram_open: bool,
     pub mask_list_placement: MaskListPlacement,
-    /// The docked arrangement's mask list is collapsed into the strip along
-    /// the photo's right edge, wherever it is placed expanded. Android
-    /// starts collapsed; only its tablets dock the list.
+    /// The docked arrangement's mask list is collapsed into the side strip,
+    /// in the list's corner, wherever it is placed expanded. Android starts
+    /// collapsed; only its tablets dock the list.
     pub mask_list_collapsed: bool,
+    /// The canvas corner the floating mask list and side strip sit in.
+    /// Missing in files written before it existed: the top right, where they
+    /// always were.
+    #[serde(deserialize_with = "lenient")]
+    pub mask_list_corner: MaskListCorner,
     pub mask_overlay_tint: MaskOverlayTint,
     /// Draw the histogram over the preview.
     pub develop_histogram_overlay: bool,
@@ -741,6 +768,7 @@ impl PerformanceSettings {
             develop_histogram_open: caps.is_desktop(),
             mask_list_placement: MaskListPlacement::default(),
             mask_list_collapsed: caps.is_mobile(),
+            mask_list_corner: MaskListCorner::default(),
             mask_overlay_tint: MaskOverlayTint::default(),
             develop_histogram_overlay: caps.is_mobile(),
             tone_curve_overlay_vertical: true,

@@ -634,6 +634,16 @@ impl CalibRawApp {
         }
     }
 
+    pub(crate) fn set_mask_list_corner(
+        &mut self,
+        corner: crate::performance_settings::MaskListCorner,
+    ) {
+        if self.preferences.mask_list_corner != corner {
+            self.preferences.mask_list_corner = corner;
+            self.persist_performance_settings();
+        }
+    }
+
     pub(crate) fn set_mask_overlay_tint(
         &mut self,
         tint: crate::performance_settings::MaskOverlayTint,
@@ -670,6 +680,7 @@ impl CalibRawApp {
             develop_histogram_open: self.develop_ui.histogram_open,
             mask_list_placement: self.preferences.mask_list_placement,
             mask_list_collapsed: self.preferences.mask_list_collapsed,
+            mask_list_corner: self.preferences.mask_list_corner,
             mask_overlay_tint: self.preferences.mask_overlay_tint,
             develop_histogram_overlay: self.develop_ui.histogram_overlay,
             tone_curve_overlay_vertical: self.develop_ui.tone_curve_overlay.vertical,
