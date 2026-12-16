@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 mod actions;
 mod adjustments;
+mod badges;
 mod catalog;
 mod clipboard;
 mod companions;
@@ -51,6 +52,7 @@ pub(crate) use state::ReviewSave;
 
 use actions::*;
 use adjustments::*;
+use badges::*;
 use catalog::*;
 use clipboard::*;
 use companions::*;
@@ -75,8 +77,9 @@ pub(crate) use actions::{
     LibraryAction,
 };
 pub(crate) use adjustments::show_develop_adjustment_feedback;
+pub(crate) use badges::{paint_glyph_badge, BadgeSlots, Corner, BADGE_EDGE, MIN_BADGE_TILE_WIDTH};
 pub(crate) use companions::{
-    corner_inset_beside, paint_edit_badge, paint_format_badge, rendered_format_label, EditBadge,
+    paint_edit_badge, paint_format_badge, rendered_format_label, EditBadge,
 };
 pub(crate) use merge::{MergeKind, MergeOutcome};
 pub(crate) use thumbnails::{load_desktop_cached_thumbnail, load_reference_preview};

@@ -183,103 +183,80 @@ fn flag_label(flag: PhotoFlag) -> &'static str {
     }
 }
 
-// Review badge look, in points at full size.
-const BADGE_MARGIN: f32 = 8.0;
-const BADGE_HEIGHT: f32 = 22.0;
-const BADGE_RADIUS: f32 = 6.0;
-/// Also the library hover card's fill.
-pub(super) const BADGE_FILL: Color32 = Color32::from_black_alpha(150);
-/// Between the centres of neighbouring icons.
-const BADGE_ICON_STEP: f32 = 15.0;
-/// From a badge's edge to the centre of its first icon.
-const BADGE_ICON_INSET: f32 = 13.5;
-const BADGE_STAR_SIZE: f32 = 11.0;
-const BADGE_FLAG_SIZE: f32 = 12.0;
-
 /// The largest star and flag icon on rating and flag buttons, in points.
 pub(super) const REVIEW_ICON_SIZE: f32 = 15.0;
 
-pub(crate) fn paint_review_badge(ui: &Ui, rect: egui::Rect, review: PhotoReview) {
-    const BADGE_PADDING: f32 = 12.0;
-    const BADGE_GAP: f32 = 4.0;
-    const COMPACT_RATING_WIDTH: f32 = 43.0;
+/// Paints a thumbnail's flag badge in its bottom-right corner, or bottom-left
+/// when the right has no room, and its rating badge in the bottom-left:
+/// every star, or one star and the count ("★ 4") when they do not fit. The
+/// flag goes first; the rating is left out where only one of them fits.
+pub(crate) fn paint_review_badge(ui: &Ui, badges: &mut BadgeSlots, review: PhotoReview) {
+    /// Between the centres of neighbouring stars, in points.
+    const STAR_STEP: f32 = 15.0;
+    const STAR_GLYPH: f32 = 11.0;
 
-    let has_rating = review.rating > 0;
-    let has_flag = review.flag != PhotoFlag::Unflagged;
-    if !has_rating && !has_flag {
-        return;
-    }
-
-    let full_rating_width = f32::from(review.rating) * BADGE_ICON_STEP + BADGE_PADDING;
-    let flag_width = BADGE_ICON_STEP + BADGE_PADDING;
-    let required_width = |rating_width: f32| {
-        let rating = if has_rating { rating_width } else { 0.0 };
-        let flag = match (has_flag, has_rating) {
-            (true, true) => flag_width + BADGE_GAP,
-            (true, false) => flag_width,
-            (false, _) => 0.0,
+    let painter = ui.painter();
+    if review.flag != PhotoFlag::Unflagged {
+        let flag_corner = [Corner::BottomRight, Corner::BottomLeft]
+            .into_iter()
+            .find_map(|corner| Some((corner, badges.place(corner, BADGE_EDGE)?)));
+        let Some((corner, slot)) = flag_corner else {
+            return;
         };
-        rating + flag + BADGE_MARGIN * 2.0
-    };
-    let compact_rating = review.rating >= 3 && required_width(full_rating_width) > rect.width();
-    let rating_width = if compact_rating {
-        COMPACT_RATING_WIDTH
-    } else {
-        full_rating_width
-    };
-    let scale = (rect.width() / required_width(rating_width)).clamp(0.0, 1.0);
-    let margin = BADGE_MARGIN * scale;
-    let badge_y = rect.bottom() - margin - BADGE_HEIGHT * scale;
-    let painter = ui.painter_at(rect);
-
-    if has_rating {
-        let rating_badge = egui::Rect::from_min_size(
-            egui::pos2(rect.left() + margin, badge_y),
-            egui::vec2(rating_width * scale, BADGE_HEIGHT * scale),
-        );
-        painter.rect_filled(rating_badge, BADGE_RADIUS * scale, BADGE_FILL);
-        let painted_stars = if compact_rating { 1 } else { review.rating };
-        for index in 0..painted_stars {
-            paint_star(
-                &painter,
-                GlyphPlace::At(egui::pos2(
-                    rating_badge.left()
-                        + (BADGE_ICON_INSET + f32::from(index) * BADGE_ICON_STEP) * scale,
-                    rating_badge.center().y,
-                )),
-                BADGE_STAR_SIZE * scale,
-                STAR_COLOR,
-                true,
-            );
-        }
-        if compact_rating {
-            painter.text(
-                egui::pos2(rating_badge.left() + 29.5 * scale, rating_badge.center().y),
-                Align2::CENTER_CENTER,
-                review.rating.to_string(),
-                FontId::proportional(11.0 * scale),
-                Color32::WHITE,
-            );
-        }
-    }
-
-    if has_flag {
-        // On whole pixels, so the flag sits exactly in the middle of it.
-        let flag_badge = moduwu_design::pixel_box(
-            egui::Rect::from_min_size(
-                egui::pos2(rect.right() - margin - flag_width * scale, badge_y),
-                egui::vec2(flag_width * scale, BADGE_HEIGHT * scale),
-            ),
-            ui.pixels_per_point(),
-        );
-        painter.rect_filled(flag_badge, BADGE_RADIUS * scale, BADGE_FILL);
+        let badge = paint_badge_box(painter, slot);
         paint_flag(
-            &painter,
-            GlyphPlace::In(flag_badge),
-            BADGE_FLAG_SIZE * scale,
+            painter,
+            GlyphPlace::In(badge),
+            BADGE_GLYPH,
             flag_color(review.flag),
             true,
         );
+        if corner == Corner::BottomLeft {
+            return;
+        }
+    }
+    if review.rating == 0 {
+        return;
+    }
+
+    let full_width = BADGE_EDGE + f32::from(review.rating - 1) * STAR_STEP;
+    let (slot, stars, count) = if let Some(slot) = badges.place(Corner::BottomLeft, full_width) {
+        (slot, review.rating, None)
+    } else if review.rating >= 2 {
+        let count = painter.layout_no_wrap(
+            review.rating.to_string(),
+            FontId::proportional(STAR_GLYPH),
+            Color32::WHITE,
+        );
+        // The count starts just past the star's badge-edge square and keeps
+        // the star's side padding after it.
+        let width = BADGE_EDGE - 1.0 + count.size().x + (BADGE_EDGE - STAR_GLYPH) / 2.0;
+        let Some(slot) = badges.place(Corner::BottomLeft, width) else {
+            return;
+        };
+        (slot, 1, Some(count))
+    } else {
+        return;
+    };
+    let badge = paint_badge_box(painter, slot);
+    for index in 0..stars {
+        paint_star(
+            painter,
+            GlyphPlace::At(egui::pos2(
+                badge.left() + BADGE_EDGE / 2.0 + f32::from(index) * STAR_STEP,
+                badge.center().y,
+            )),
+            STAR_GLYPH,
+            STAR_COLOR,
+            true,
+        );
+    }
+    if let Some(count) = count {
+        let origin = egui::pos2(
+            badge.left() + BADGE_EDGE - 1.0,
+            badge.center().y - count.size().y / 2.0,
+        );
+        painter.galley(origin, count, Color32::WHITE);
     }
 }
 

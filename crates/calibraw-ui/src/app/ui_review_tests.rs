@@ -31,6 +31,7 @@ use crate::pipeline::{
     EffectStyle, LightShaftsMode, MaskCombineMode, MaskEffect,
 };
 use crate::platform::PlatformCaps;
+use crate::sidecar::{PhotoFlag, PhotoReview};
 use eframe::egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
 use std::process::Command;
 
@@ -593,6 +594,15 @@ const LIBRARY_PHOTOS: [(&str, [u32; 2], f32); 8] = [
 ];
 /// The library photo the filmstrip case has open.
 const OPEN_LIBRARY_PHOTO: usize = 4;
+/// Ratings, flags and edit states of library photos, so the captures show
+/// every badge on each shape: name, rating, flag and edited.
+const LIBRARY_REVIEWS: [(&str, u8, PhotoFlag, bool); 5] = [
+    ("DSC08056.JPG", 5, PhotoFlag::Picked, true),
+    ("DSC08058.JPG", 3, PhotoFlag::Rejected, false),
+    ("DSC08062.JPG", 1, PhotoFlag::Unflagged, true),
+    ("DSC08070.JPG", 4, PhotoFlag::Picked, true),
+    ("DSC08071.JPG", 2, PhotoFlag::Unflagged, false),
+];
 
 #[test]
 #[ignore = "GPU screenshot review; set CALIBRAW_UI_REVIEW_DIR (optional CALIBRAW_UI_REVIEW_FILTER)"]
@@ -1051,6 +1061,19 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             app.library.open_folder(library_folder.clone(), &context);
                         }
                         wait_for_library(&mut app, library_photos.len(), &mut run_frame);
+                        for (name, rating, flag, edited) in LIBRARY_REVIEWS {
+                            let asset = app
+                                .library
+                                .filmstrip_entry_indices()
+                                .into_iter()
+                                .filter_map(|index| app.library.filmstrip_item(index))
+                                .find(|item| item.asset.display_name == name)
+                                .expect("seeded review photo in the library")
+                                .asset;
+                            app.library
+                                .show_saved_review(&asset.id, PhotoReview { rating, flag });
+                            app.library.show_saved_edit_state(&asset.id, edited);
+                        }
                         // A tablet shows Folders beside the grid, as a desktop
                         // does; a phone's would cover it.
                         if caps.has_media_library()

@@ -1064,8 +1064,10 @@ fn show_thumbnail_grid(
                 let entry = &app.library.entries[index];
                 let asset_id = entry.asset.id.clone();
                 let selected = app.library.is_selected(&asset_id);
-                let tile = thumbnail_tile(ui, entry, item_rect, selecting.then_some(selected));
-                let response = tile.response;
+                let ThumbnailTile {
+                    response,
+                    mut badges,
+                } = thumbnail_tile(ui, entry, item_rect, selecting.then_some(selected));
                 // Browsing with a pointer, hovering shows the details and
                 // rating controls; the setting shows them on every tile, by
                 // touch too. Selecting, the review badge stays, so a tap
@@ -1077,14 +1079,14 @@ fn show_thumbnail_grid(
                         item_rect,
                         entry,
                         app.library.stacked_formats(&asset_id),
-                        tile.corner_badges_bottom,
+                        &mut badges,
                         always_details,
                     ) {
                         *library_action = Some(action);
                         continue;
                     }
                 } else {
-                    paint_review_badge(ui, item_rect, entry.review());
+                    paint_review_badge(ui, &mut badges, entry.review());
                 }
                 paint_thumbnail_selection(
                     ui,
