@@ -32,6 +32,7 @@ fn test_export_task() -> ExportTask {
         step: None,
         steps: None,
         cancelling: false,
+        publish_folder: None,
     }
 }
 

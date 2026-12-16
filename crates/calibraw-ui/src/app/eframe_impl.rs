@@ -132,6 +132,7 @@ impl CalibRawApp {
     fn handle_android_platform_events(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_android_picker(frame);
         self.poll_android_export_publish();
+        self.poll_export_folder_pick(frame);
         if self.platform.take_back_request() {
             if self.ui.error_dialogs.is_open() {
                 self.ui.error_dialogs.dismiss_current();
@@ -320,7 +321,7 @@ impl CalibRawApp {
         }
         if self.foreground_operation_active()
             || self.export.task.is_some()
-            || self.export.publish_pending
+            || self.export.publishing.is_some()
             || self.preview.fitted_rebuild.is_some()
             || self.preview.detail_rebuild.is_some()
             || self.preview.fitted_rendering()

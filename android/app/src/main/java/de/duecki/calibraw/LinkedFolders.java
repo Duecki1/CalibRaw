@@ -1,6 +1,7 @@
 package de.duecki.calibraw;
 
 import android.app.Activity;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -54,35 +55,15 @@ final class LinkedFolders {
         storage.getContentResolver().takePersistableUriPermission(treeUri, ACCESS);
         boolean linked = false;
         try {
-            Uri document = DocumentsContract.buildDocumentUriUsingTree(
-                    treeUri, DocumentsContract.getTreeDocumentId(treeUri));
-            String label = fallbackLabel(treeUri);
-            int flags = 0;
-            try (Cursor cursor = storage.getContentResolver().query(
-                    document,
-                    new String[]{
-                            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                            DocumentsContract.Document.COLUMN_FLAGS
-                    },
-                    null,
-                    null,
-                    null)) {
-                if (cursor != null && cursor.moveToFirst()) {
-                    String name = cursor.getString(0);
-                    if (name != null && !name.isEmpty()) {
-                        label = name;
-                    }
-                    flags = cursor.getInt(1);
-                }
-            }
+            TreeRoot root = queryTreeRoot(storage.getContentResolver(), treeUri);
             // Edits are saved beside the photos, so a folder that takes no new files cannot work.
-            if ((flags & DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE) == 0) {
+            if (!root.supportsCreate) {
                 throw new IllegalArgumentException(
                         "CalibRaw cannot save edits in this folder. Choose one it can write to.");
             }
-            labels().edit().putString(key, label).apply();
+            labels().edit().putString(key, root.label).apply();
             // The picker opens where a document is, so it is given the folder, not the tree.
-            pickerLocations.writeContentUri(PICKER_URI_KEY, document);
+            pickerLocations.writeContentUri(PICKER_URI_KEY, root.document);
             linked = true;
             return key;
         } finally {
@@ -92,6 +73,51 @@ final class LinkedFolders {
                 storage.getContentResolver().releasePersistableUriPermission(treeUri, ACCESS);
             }
         }
+    }
+
+    /** A picked tree's top folder. */
+    static final class TreeRoot {
+        /** The folder's document, where a picker can open. */
+        final Uri document;
+        /** Its name, or a name taken from its path when the provider gives none. */
+        final String label;
+        /** Whether new files can be created in it. */
+        final boolean supportsCreate;
+
+        TreeRoot(Uri document, String label, boolean supportsCreate) {
+            this.document = document;
+            this.label = label;
+            this.supportsCreate = supportsCreate;
+        }
+    }
+
+    /** Asks the provider about the top folder of {@code tree}. Reaches storage. */
+    static TreeRoot queryTreeRoot(ContentResolver resolver, Uri tree) {
+        Uri document = DocumentsContract.buildDocumentUriUsingTree(
+                tree, DocumentsContract.getTreeDocumentId(tree));
+        String label = fallbackLabel(tree);
+        int flags = 0;
+        try (Cursor cursor = resolver.query(
+                document,
+                new String[]{
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_FLAGS
+                },
+                null,
+                null,
+                null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.isEmpty()) {
+                    label = name;
+                }
+                flags = cursor.getInt(1);
+            }
+        }
+        return new TreeRoot(
+                document,
+                label,
+                (flags & DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE) != 0);
     }
 
     private boolean isGranted(String key) {

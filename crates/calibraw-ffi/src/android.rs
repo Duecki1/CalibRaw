@@ -111,6 +111,21 @@ pub struct PublishedExport {
 #[derive(Debug)]
 pub enum ExportPublishResult {
     Published(PublishedExport),
+    /// The export could not be saved where it was meant to go and was saved
+    /// to the CalibRaw folder instead; `reason` says why.
+    PublishedInstead {
+        published: PublishedExport,
+        reason: String,
+    },
+    Failed(String),
+}
+
+/// The answer to the export folder picker. The folder's grant is not
+/// persisted; it lasts until the device restarts.
+#[derive(Debug)]
+pub enum ExportFolderPick {
+    Picked { tree_uri: String, label: String },
+    Cancelled,
     Failed(String),
 }
 
@@ -151,6 +166,7 @@ static WATERMARK_IMAGE_RESULTS: OnceLock<Mutex<VecDeque<StagedFilesResult>>> = O
 static EFFECT_GRAPHIC_RESULTS: OnceLock<Mutex<VecDeque<StagedFilesResult>>> = OnceLock::new();
 static EXPORT_RESULTS: OnceLock<Mutex<VecDeque<ExportPublishResult>>> = OnceLock::new();
 static LINK_FOLDER_RESULTS: OnceLock<Mutex<VecDeque<LinkFolderResult>>> = OnceLock::new();
+static EXPORT_FOLDER_PICKS: OnceLock<Mutex<VecDeque<ExportFolderPick>>> = OnceLock::new();
 /// Set when sync changed the selected linked folder while the app was away.
 static LIBRARY_CHANGED: AtomicBool = AtomicBool::new(false);
 /// Only the newest progress matters, so this is a slot rather than a queue.
@@ -199,6 +215,10 @@ fn export_results() -> &'static Mutex<VecDeque<ExportPublishResult>> {
 
 fn link_folder_results() -> &'static Mutex<VecDeque<LinkFolderResult>> {
     LINK_FOLDER_RESULTS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn export_folder_picks() -> &'static Mutex<VecDeque<ExportFolderPick>> {
+    EXPORT_FOLDER_PICKS.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
 fn direct_exports() -> &'static Mutex<HashMap<PathBuf, DirectExportTarget>> {
@@ -312,6 +332,10 @@ pub fn take_link_folder_result() -> Option<LinkFolderResult> {
     take_queued(link_folder_results())
 }
 
+pub fn take_export_folder_pick() -> Option<ExportFolderPick> {
+    take_queued(export_folder_picks())
+}
+
 pub fn take_library_changed() -> bool {
     LIBRARY_CHANGED.swap(false, Ordering::AcqRel)
 }
@@ -364,6 +388,21 @@ pub fn open_link_folder_picker(app: &AndroidApp) -> Result<(), String> {
         env.call_method(
             activity,
             jni::jni_str!("openLinkFolderPicker"),
+            jni::jni_sig!(() -> void),
+            &[],
+        )?;
+        Ok(())
+    })
+    .map_err(|error| format!("could not open Android's folder picker: {error:#}"))
+}
+
+/// Asks for the folder of one export task; the answer arrives through
+/// [`take_export_folder_pick`].
+pub fn open_export_folder_picker(app: &AndroidApp) -> Result<(), String> {
+    with_activity(app, |env, activity| {
+        env.call_method(
+            activity,
+            jni::jni_str!("openExportFolderPicker"),
             jni::jni_sig!(() -> void),
             &[],
         )?;

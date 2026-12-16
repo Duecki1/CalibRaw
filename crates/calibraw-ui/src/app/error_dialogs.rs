@@ -15,6 +15,8 @@ const REPEAT_QUIET_PERIOD: Duration = Duration::from_secs(10);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ErrorKind {
     Export,
+    /// An export was saved, but not where it was meant to go.
+    ExportElsewhere,
     ExportUnavailable,
     BatchExport,
     Share,
@@ -65,6 +67,7 @@ impl ErrorKind {
     pub(in crate::app) fn title(self) -> &'static str {
         match self {
             Self::Export => tr("Export failed"),
+            Self::ExportElsewhere => tr("Saved to another folder"),
             Self::ExportUnavailable => tr("Export unavailable"),
             Self::BatchExport => tr("Batch export failed"),
             Self::Share => tr("Sharing failed"),

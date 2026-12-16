@@ -31,6 +31,10 @@ final class StorageManager {
     private static final int MAX_RAW_LIBRARY_FILES = 20_000;
     static final long STALE_TEMP_FILE_AGE_MS = 24L * 60L * 60L * 1000L;
     private static final String RAW_PICKER_URI_KEY = "raw-document-uri";
+    /** {@link #photoFolderAccess} codes; Rust maps them (`photo_folder_access`). */
+    static final int PHOTO_FOLDER_WRITABLE = 0;
+    static final int PHOTO_IN_APP_LIBRARY = 1;
+    static final int PHOTO_FOLDER_NOT_LINKED = 2;
 
     /** Receives the outcome of copying documents into the library. */
     interface ImportCallbacks {
@@ -124,11 +128,35 @@ final class StorageManager {
         if (!TreeLibraryStore.SCHEME.equals(uri.getScheme())) {
             return fileStore;
         }
-        TreeLibraryStore store = linkedFolders.store(uri.getAuthority());
+        return linkedStoreOf(uri);
+    }
+
+    /** The linked folder that holds {@code photo}. Reaches no provider. */
+    TreeLibraryStore linkedStoreOf(Uri photo) {
+        TreeLibraryStore store = linkedFolders.store(photo.getAuthority());
         if (store == null) {
             throw new IllegalStateException("This photo's folder is no longer linked");
         }
         return store;
+    }
+
+    /**
+     * Whether exports of a photo can be saved beside it: {@link #PHOTO_FOLDER_WRITABLE} in its
+     * linked folder, {@link #PHOTO_IN_APP_LIBRARY} not, as CalibRaw's library is hidden from
+     * galleries, and {@link #PHOTO_FOLDER_NOT_LINKED} not, as its folder is no longer linked.
+     * Reaches no provider.
+     */
+    int photoFolderAccess(String uriText, String displayName) {
+        Uri uri = Uri.parse(uriText);
+        if (!TreeLibraryStore.SCHEME.equals(uri.getScheme())) {
+            return PHOTO_IN_APP_LIBRARY;
+        }
+        TreeLibraryStore store = linkedFolders.store(uri.getAuthority());
+        if (store == null) {
+            return PHOTO_FOLDER_NOT_LINKED;
+        }
+        store.verify(uri, displayName);
+        return PHOTO_FOLDER_WRITABLE;
     }
 
     Intent createLinkFolderPickerIntent() {

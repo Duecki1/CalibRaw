@@ -335,7 +335,9 @@ impl CalibRawApp {
                 settings_unsaved: false,
                 task: None,
                 batch: None,
-                publish_pending: false,
+                publishing: None,
+                folder_request: None,
+                saved_elsewhere: None,
                 android_batch_load_pending: false,
                 share_mime_type: None,
                 edit_in: None,
@@ -411,6 +413,7 @@ impl CalibRawApp {
                     performance.export_folder.clone(),
                     performance.last_export_folder.clone(),
                 ),
+                export_location: performance.export_location,
                 edit_replay_detail: performance.edit_replay_detail,
                 edit_in: crate::edit_in::EditInSettings {
                     folder: performance.edit_in_folder.clone(),

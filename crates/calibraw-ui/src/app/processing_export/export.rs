@@ -37,6 +37,7 @@ impl ExportTask {
             step: None,
             steps: None,
             cancelling: false,
+            publish_folder: None,
         }
     }
 
@@ -283,7 +284,8 @@ impl CalibRawApp {
         self.develop.loaded_raw.is_some()
             && self.develop.preview_raw.is_some()
             && self.export.task.is_none()
-            && !self.export.publish_pending
+            && self.export.publishing.is_none()
+            && self.export.folder_request.is_none()
             && self.develop.load_receiver.is_none()
             && !self.camera_match_fit_awaited()
     }
@@ -383,24 +385,50 @@ impl CalibRawApp {
         if !self.can_export() {
             return;
         }
+        let Some(location) = self.task_location() else {
+            self.ask_export_folder(ExportFolderRequest::Single {
+                format,
+                share,
+                document_generation: self.persistence.document_generation,
+            });
+            return;
+        };
+        self.start_android_export_to(frame, format, share, location);
+    }
+
+    pub(super) fn start_android_export_to(
+        &mut self,
+        frame: &eframe::Frame,
+        format: ExportFormat,
+        share: bool,
+        location: TaskLocation,
+    ) {
+        if !self.can_export() {
+            return;
+        }
 
         let Some(stem) = self.templated_export_stem() else {
             return;
         };
+        let (folder, elsewhere) = self.resolve_publish_folder(&location, self.open_library_photo());
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis();
         let display_name = format!("{stem}.{}", format.extension());
         let cache_file_name = format!("{stem}-{timestamp}.{}", format.extension());
-        let destination =
-            match self.prepare_android_export_destination(display_name, cache_file_name, format) {
-                Ok(destination) => destination,
-                Err(error) => {
-                    self.report_error(ErrorKind::Export, error);
-                    return;
-                }
-            };
+        let destination = match self.prepare_android_export_destination(
+            display_name,
+            cache_file_name,
+            format,
+            &folder,
+        ) {
+            Ok(destination) => destination,
+            Err(error) => {
+                self.report_error(ErrorKind::Export, error);
+                return;
+            }
+        };
         let cleanup = destination.clone();
         if self
             .start_export_output(ExportItemOutput::Single(destination), frame, format)
@@ -410,6 +438,7 @@ impl CalibRawApp {
             return;
         }
         self.export.share_mime_type = share.then_some(format.mime_type());
+        self.export.saved_elsewhere = elsewhere;
     }
 
     /// Opens the share sheet when the finished single export or replay asked for it.
@@ -441,11 +470,16 @@ impl CalibRawApp {
         }
     }
 
+    /// Where an export to `folder` is written: a media-store file written in
+    /// place where the platform can, otherwise a file in the app's cache that
+    /// is copied once rendered. A folder of the Storage Access Framework may
+    /// hand out a pipe, which the export cannot seek, so it is always cached.
     pub(in crate::app) fn prepare_android_export_destination(
         &self,
         display_name: String,
         cache_file_name: String,
         format: ExportFormat,
+        folder: &crate::platform::PublishFolder,
     ) -> Result<ExportDestination, String> {
         let Some(data_dir) = self.platform.internal_data_dir() else {
             return Err(tr("Android did not provide an app data directory.").to_owned());
@@ -457,6 +491,16 @@ impl CalibRawApp {
                 &[("error", &error)],
             )
         })?;
+        let cache_path = export_dir.join(cache_file_name);
+        let cached = |display_name| ExportDestination::AndroidGallery {
+            path: cache_path,
+            display_name,
+            format,
+            folder: folder.clone(),
+        };
+        if *folder != crate::platform::PublishFolder::MediaStore {
+            return Ok(cached(display_name));
+        }
         match self
             .platform
             .prepare_direct_export(&display_name, format.mime_type())
@@ -466,18 +510,10 @@ impl CalibRawApp {
                 file: Arc::new(file),
                 staging_dir: export_dir,
             }),
-            Ok(None) => Ok(ExportDestination::AndroidGallery {
-                path: export_dir.join(cache_file_name),
-                display_name,
-                format,
-            }),
+            Ok(None) => Ok(cached(display_name)),
             Err(error) => {
                 log::warn!("direct Android export unavailable, falling back to cache: {error}");
-                Ok(ExportDestination::AndroidGallery {
-                    path: export_dir.join(cache_file_name),
-                    display_name,
-                    format,
-                })
+                Ok(cached(display_name))
             }
         }
     }
@@ -503,7 +539,7 @@ impl CalibRawApp {
     ) -> Result<Option<ExportItemRequest>, String> {
         if self.develop.loaded_raw.is_none()
             || self.develop.preview_raw.is_none()
-            || self.export.publish_pending
+            || self.export.publishing.is_some()
             || self.develop.load_receiver.is_some()
             || self.inpaint_processing()
             || self.camera_match_fit_awaited()
@@ -874,6 +910,9 @@ impl CalibRawApp {
                                                         "Exported to {location}",
                                                         &[("location", &published.location)],
                                                     ));
+                                                    self.report_saved_elsewhere(
+                                                        &published.location,
+                                                    );
                                                     self.share_finished_export(&published);
                                                     self.export.task = None;
                                                 }
@@ -898,30 +937,34 @@ impl CalibRawApp {
                                         path: cache_path,
                                         display_name,
                                         format,
+                                        folder,
                                     }) => {
                                         debug_assert_eq!(path, cache_path);
-                                        match self.platform.publish_image(
+                                        match self.platform.publish_image_to(
                                             &cache_path,
                                             &display_name,
                                             format.mime_type(),
+                                            &folder,
                                         ) {
                                             Ok(()) => {
-                                                self.export.publish_pending = true;
-                                                self.ui.notice = Some(tr_fmt(
+                                                let status = self.publish_folder_text(
+                                                    &folder,
                                                     "Saving to {location}…",
-                                                    &[(
-                                                        "location",
-                                                        &self.platform.export_location_label(),
-                                                    )],
-                                                ));
+                                                    "Saving beside the photo…",
+                                                );
+                                                let phase = self.publish_folder_text(
+                                                    &folder,
+                                                    "Publishing to {location}…",
+                                                    "Publishing beside the photo…",
+                                                );
+                                                self.ui.notice = Some(status.clone());
+                                                self.export.publishing = Some(PendingPublish {
+                                                    status,
+                                                    into_folder: folder
+                                                        != crate::platform::PublishFolder::MediaStore,
+                                                });
                                                 if let Some(task) = self.export.task.as_mut() {
-                                                    task.phase = tr_fmt(
-                                                        "Publishing to {location}…",
-                                                        &[(
-                                                            "location",
-                                                            &self.platform.export_location_label(),
-                                                        )],
-                                                    );
+                                                    task.phase = phase;
                                                     task.progress = task
                                                         .progress
                                                         .max(EXPORT_MAX_INCOMPLETE_FRACTION);
@@ -1025,11 +1068,8 @@ impl CalibRawApp {
             self.develop.lens_correction.catalog.status.clone()
         } else if let Some(task) = self.export.task.as_ref() {
             task.phase.clone()
-        } else if self.export.publish_pending {
-            tr_fmt(
-                "Saving to {location}…",
-                &[("location", &self.platform.export_location_label())],
-            )
+        } else if let Some(publish) = &self.export.publishing {
+            publish.status.clone()
         } else if self.preview.zoom > DETAIL_ZOOM_START {
             if let Some(stage) = self.preview.detail_pending_stage {
                 tr_fmt(

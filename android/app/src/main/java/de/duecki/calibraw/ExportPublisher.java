@@ -1,6 +1,7 @@
 package de.duecki.calibraw;
 
 import android.Manifest;
+import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.ClipData;
 import android.content.ContentValues;
@@ -12,6 +13,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.util.Log;
 
@@ -37,18 +39,89 @@ final class ExportPublisher {
                 ? Environment.DIRECTORY_MOVIES : Environment.DIRECTORY_PICTURES;
     }
 
+    /** Where the export folder picker opens: the folder picked last. */
+    private static final String FOLDER_PICKER_URI_KEY = "export-folder-tree-uri";
+
     interface Callbacks {
-        /** {@code uri} is the published content URI, or "" when Android did not report one. */
-        void onExportPublished(String location, String uri, String error);
+        /**
+         * {@code uri} is the published content URI, or "" when Android did not report one. A
+         * non-empty {@code fallbackReason} says why the export went to the CalibRaw folder instead
+         * of the folder it was meant for.
+         */
+        void onExportPublished(String location, String uri, String error, String fallbackReason);
+    }
+
+    /** Kept apart from {@link Callbacks}, which a method reference fills. */
+    interface FolderCallbacks {
+        /** An empty {@code treeUri} and error mean the picker was cancelled. */
+        void onExportFolderPicked(String treeUri, String label, String error);
+    }
+
+    /** Copies a finished export into a folder of the Storage Access Framework. */
+    private interface FolderCopy {
+        TreeLibraryStore.StoredExport copy(File cached) throws Exception;
     }
 
     private final CalibRawActivity activity;
+    private final StorageManager storage;
     private final Callbacks callbacks;
+    private final FolderCallbacks folderCallbacks;
+    private final PickerLocationStore pickerLocations;
     private final AtomicReference<PendingLegacyExport> pendingLegacyExport = new AtomicReference<>();
 
-    ExportPublisher(CalibRawActivity activity, Callbacks callbacks) {
+    ExportPublisher(
+            CalibRawActivity activity,
+            StorageManager storage,
+            Callbacks callbacks,
+            FolderCallbacks folderCallbacks) {
         this.activity = activity;
+        this.storage = storage;
         this.callbacks = callbacks;
+        this.folderCallbacks = folderCallbacks;
+        this.pickerLocations = new PickerLocationStore(activity);
+    }
+
+    /**
+     * Asks for the folder of one export, batch, carousel or replay. The grant is not persisted:
+     * it lasts until the device restarts, longer than the export, and a persisted one would list
+     * the folder among the linked folders.
+     */
+    Intent createFolderPickerIntent() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        Uri initialUri = pickerLocations.readContentUri(FOLDER_PICKER_URI_KEY);
+        if (initialUri != null) {
+            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri);
+        }
+        return intent;
+    }
+
+    void handleFolderPickerResult(int resultCode, Intent data) {
+        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+            folderCallbacks.onExportFolderPicked("", "", "");
+            return;
+        }
+        Uri treeUri = data.getData();
+        // Asking the provider about the folder can wait on a drive or a network.
+        new Thread(() -> {
+            try {
+                LinkedFolders.TreeRoot root = LinkedFolders.queryTreeRoot(
+                        activity.getContentResolver(), treeUri);
+                if (!root.supportsCreate) {
+                    throw new IllegalArgumentException(
+                            "CalibRaw cannot save exports in this folder. "
+                                    + "Choose one it can write to.");
+                }
+                // The picker opens where a document is, so it is given the folder, not the tree.
+                pickerLocations.writeContentUri(FOLDER_PICKER_URI_KEY, root.document);
+                folderCallbacks.onExportFolderPicked(treeUri.toString(), root.label, "");
+            } catch (Exception error) {
+                Log.w(LOG_TAG, "Could not use the picked export folder", error);
+                folderCallbacks.onExportFolderPicked("", "", reasonOf(error));
+            }
+        }, "CalibRaw export folder").start();
     }
 
     String createPendingExport(String requestedName, String mimeType) throws Exception {
@@ -134,7 +207,7 @@ final class ExportPublisher {
             if (replaced != null) {
                 deleteCachedExport(replaced.cachedPath);
                 callbacks.onExportPublished(
-                        "", "", "A newer export replaced the pending permission request");
+                        "", "", "A newer export replaced the pending permission request", "");
             }
             activity.requestPermissions(
                     new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
@@ -156,21 +229,120 @@ final class ExportPublisher {
             String requestedName,
             String mimeType) {
         File cachedFile = new File(cachedPath);
-        String normalizedMime = AndroidStorageContract.normalizeExportMimeType(mimeType);
-        String displayName = AndroidStorageContract.safeImageName(requestedName, normalizedMime);
         try {
-            Published published;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                published = publishImageScoped(cachedFile, displayName, normalizedMime);
-            } else {
-                published = publishImageLegacy(cachedFile, displayName, normalizedMime);
-            }
-            callbacks.onExportPublished(published.location, published.uri, "");
+            Published published = publishToMediaStore(cachedFile, requestedName, mimeType);
+            callbacks.onExportPublished(published.location, published.uri, "", "");
         } catch (Exception error) {
-            callbacks.onExportPublished("", "", error.toString());
+            callbacks.onExportPublished("", "", error.toString(), "");
         } finally {
             deleteCachedExport(cachedFile);
         }
+    }
+
+    /** Copies a finished export beside the photo it was made from, in the photo's linked folder. */
+    void publishImageBesidePhoto(
+            String cachedPath,
+            String displayName,
+            String mimeType,
+            String photoUri,
+            String photoName) {
+        startFolderPublish(cachedPath, displayName, mimeType, cached -> {
+            Uri photo = Uri.parse(photoUri);
+            TreeLibraryStore store = storage.linkedStoreOf(photo);
+            store.verify(photo, photoName);
+            return store.storeExport(
+                    cached, store.folderOf(photo, photoName), displayName, mimeType);
+        });
+    }
+
+    /** Copies a finished export into a folder picked for it. */
+    void publishImageToFolder(
+            String cachedPath,
+            String displayName,
+            String mimeType,
+            String treeUri,
+            String label) {
+        startFolderPublish(cachedPath, displayName, mimeType, cached -> {
+            // Used for this one copy and never linked, so it lists nothing in the library.
+            TreeLibraryStore store = new TreeLibraryStore(
+                    activity, AndroidStorageContract.sha256Hex(treeUri), Uri.parse(treeUri), label);
+            return store.storeExport(cached, "", displayName, mimeType);
+        });
+    }
+
+    private void startFolderPublish(
+            String cachedPath, String displayName, String mimeType, FolderCopy copy) {
+        new Thread(
+                () -> publishToFolderInBackground(cachedPath, displayName, mimeType, copy),
+                "CalibRaw image publish").start();
+    }
+
+    /**
+     * Copies the export into its folder. When that fails, the export is saved to the CalibRaw
+     * folder instead, so the render is not lost, and the failure is reported with it.
+     */
+    private void publishToFolderInBackground(
+            String cachedPath,
+            String requestedName,
+            String mimeType,
+            FolderCopy copy) {
+        File cachedFile = new File(cachedPath);
+        try {
+            TreeLibraryStore.StoredExport stored = copy.copy(cachedFile);
+            callbacks.onExportPublished(stored.location, stored.documentUri, "", "");
+        } catch (Exception folderError) {
+            Log.w(LOG_TAG, "Could not save the export in its folder", folderError);
+            try {
+                Published published = publishToMediaStoreInstead(
+                        cachedFile, requestedName, mimeType, folderError);
+                callbacks.onExportPublished(
+                        published.location, published.uri, "", reasonOf(folderError));
+            } catch (Exception fallbackError) {
+                if (fallbackError != folderError) {
+                    Log.w(LOG_TAG, "Could not save the export to the CalibRaw folder either",
+                            fallbackError);
+                }
+                callbacks.onExportPublished("", "", folderError.toString(), "");
+            }
+        } finally {
+            deleteCachedExport(cachedFile);
+        }
+    }
+
+    /**
+     * Publishes to MediaStore as {@link #publishImage} does. Android 8 and 9 need the storage
+     * permission for that, which this background thread cannot ask for, so without it
+     * {@code folderError} is thrown again.
+     */
+    private Published publishToMediaStoreInstead(
+            File cachedFile,
+            String requestedName,
+            String mimeType,
+            Exception folderError) throws Exception {
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P
+                && activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            throw folderError;
+        }
+        return publishToMediaStore(cachedFile, requestedName, mimeType);
+    }
+
+    /** Copies a finished export into the CalibRaw folder in MediaStore under a safe name. */
+    private Published publishToMediaStore(
+            File cachedFile,
+            String requestedName,
+            String mimeType) throws Exception {
+        String normalizedMime = AndroidStorageContract.normalizeExportMimeType(mimeType);
+        String displayName = AndroidStorageContract.safeImageName(requestedName, normalizedMime);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return publishImageScoped(cachedFile, displayName, normalizedMime);
+        }
+        return publishImageLegacy(cachedFile, displayName, normalizedMime);
+    }
+
+    private static String reasonOf(Exception error) {
+        String message = error.getMessage();
+        return message == null || message.isEmpty() ? error.toString() : message;
     }
 
     private Uri createPendingImage(String displayName, String mimeType) {
@@ -336,7 +508,8 @@ final class ExportPublisher {
             callbacks.onExportPublished(
                     "",
                     "",
-                    "Storage permission is required to export on Android 8 and 9");
+                    "Storage permission is required to export on Android 8 and 9",
+                    "");
         }
         return true;
     }

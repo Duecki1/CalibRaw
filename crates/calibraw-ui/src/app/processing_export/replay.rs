@@ -5,6 +5,7 @@
 use super::*;
 
 use crate::i18n::{tr, tr_fmt};
+use crate::platform::PublishFolder;
 use crate::services::replay::{render_edit_replay, ReplayError, ReplayRequest};
 
 impl CalibRawApp {
@@ -16,8 +17,31 @@ impl CalibRawApp {
     }
 
     /// Renders the edit replay MP4 at the detail set in Settings. On Android
-    /// it is saved to the gallery and then opened in the share sheet.
+    /// it is saved where the Export folder setting says and then opened in
+    /// the share sheet.
     pub(crate) fn create_edit_replay(&mut self, frame: &eframe::Frame) {
+        if !self.can_export() || self.inpaint_processing() {
+            return;
+        }
+        if !self.caps().has_media_library() {
+            self.start_edit_replay(frame, None);
+            return;
+        }
+        match self.task_location() {
+            Some(location) => self.start_edit_replay(frame, Some(location)),
+            None => self.ask_export_folder(ExportFolderRequest::Replay {
+                document_generation: self.persistence.document_generation,
+            }),
+        }
+    }
+
+    /// Renders the edit replay: into a file a save dialog chooses, or, with
+    /// `location`, into the app's cache, published there once rendered.
+    pub(super) fn start_edit_replay(
+        &mut self,
+        frame: &eframe::Frame,
+        location: Option<TaskLocation>,
+    ) {
         if !self.can_export() || self.inpaint_processing() {
             return;
         }
@@ -25,10 +49,9 @@ impl CalibRawApp {
             return;
         };
         let stem = format!("{stem}-edit-replay");
-        // Saved where a save dialog says, or rendered into the app's cache
-        // and then published to the shared media store.
-        let publishes = self.caps().has_media_library();
-        let destination = if !publishes {
+        let publish = location
+            .map(|location| self.resolve_publish_folder(&location, self.open_library_photo()));
+        let destination = if publish.is_none() {
             let initial_directory = self
                 .preferences
                 .export_folder
@@ -120,19 +143,20 @@ impl CalibRawApp {
                 repaint.request_repaint();
             }) {
             Ok(_) => {
-                self.export.task = Some(ExportTask::new(
+                let mut task = ExportTask::new(
                     ExportTaskKind::Replay,
                     cancellation,
                     Some(ExportTaskReceiver::Replay(receiver)),
                     None,
                     1,
-                ));
-                if let Some(task) = self.export.task.as_mut() {
-                    task.phase = tr("Preparing edit replay…").to_owned();
-                }
-                if publishes {
+                );
+                task.phase = tr("Preparing edit replay…").to_owned();
+                if let Some((folder, elsewhere)) = publish {
+                    task.publish_folder = Some(folder);
                     self.export.share_mime_type = Some("video/mp4");
+                    self.export.saved_elsewhere = elsewhere;
                 }
+                self.export.task = Some(task);
                 self.ui.notice = None;
                 self.egui_ctx.request_repaint();
             }
@@ -183,20 +207,38 @@ impl CalibRawApp {
                         .task
                         .as_ref()
                         .is_some_and(|task| task.cancelling);
+                    let publish_folder = self
+                        .export
+                        .task
+                        .as_mut()
+                        .and_then(|task| task.publish_folder.take());
                     match result {
                         Ok(path) => {
-                            if self.caps().has_folders() {
-                                self.ui.notice = Some(tr_fmt(
-                                    "Created edit replay {path}",
-                                    &[("path", &path.display())],
-                                ));
-                            } else {
+                            if let Some(folder) = publish_folder {
                                 let name = path.file_name().unwrap_or_default().to_string_lossy();
-                                match self.platform.publish_image(&path, &name, "video/mp4") {
+                                match self.platform.publish_image_to(
+                                    &path,
+                                    &name,
+                                    "video/mp4",
+                                    &folder,
+                                ) {
                                     Ok(()) => {
-                                        self.export.publish_pending = true;
-                                        self.ui.notice =
-                                            Some(tr("Saving edit replay to gallery…").to_owned());
+                                        // The media store keeps videos apart from
+                                        // the images its label names.
+                                        let status = if folder == PublishFolder::MediaStore {
+                                            tr("Saving edit replay to gallery…").to_owned()
+                                        } else {
+                                            self.publish_folder_text(
+                                                &folder,
+                                                "Saving edit replay to {location}…",
+                                                "Saving edit replay beside the photo…",
+                                            )
+                                        };
+                                        self.ui.notice = Some(status.clone());
+                                        self.export.publishing = Some(PendingPublish {
+                                            status,
+                                            into_folder: folder != PublishFolder::MediaStore,
+                                        });
                                     }
                                     Err(error) => {
                                         let _ = std::fs::remove_file(&path);
@@ -209,6 +251,11 @@ impl CalibRawApp {
                                         );
                                     }
                                 }
+                            } else {
+                                self.ui.notice = Some(tr_fmt(
+                                    "Created edit replay {path}",
+                                    &[("path", &path.display())],
+                                ));
                             }
                         }
                         Err(ReplayError::Cancelled) => {

@@ -466,6 +466,17 @@ impl CalibRawApp {
         self.persist_performance_settings();
     }
 
+    pub(crate) fn set_export_location(
+        &mut self,
+        location: crate::export_folders::PublishedExportLocation,
+    ) {
+        if self.preferences.export_location == location {
+            return;
+        }
+        self.preferences.export_location = location;
+        self.persist_performance_settings();
+    }
+
     /// Remembers the folder of `exported`, an image an export dialog's export
     /// saved, for the Last export folder choice.
     pub(in crate::app) fn remember_export_folder(&mut self, exported: &Path) {
@@ -740,6 +751,7 @@ impl CalibRawApp {
                 .export_folder
                 .last_export()
                 .map(Path::to_path_buf),
+            export_location: self.preferences.export_location,
             edit_replay_detail: self.preferences.edit_replay_detail,
             edit_in_folder: self.preferences.edit_in.folder.clone(),
             edit_in_format: self.preferences.edit_in.format,

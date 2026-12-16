@@ -323,6 +323,13 @@ const EXPORT: &[Setting] = &[
     )
     .in_setup(OnboardingStep::ExportNames),
     Setting::view(
+        "export-location",
+        "Export folder",
+        "Where exports are saved.",
+        Settings::show_export_location,
+    )
+    .when(|app| app.caps().has_media_library() && app.caps().linked_folders),
+    Setting::view(
         "export-folder",
         "Export folder",
         "The folder export dialogs open in.",

@@ -1,6 +1,6 @@
 use crate::app::FrameStyle;
 use crate::edit_in::{EditInFormat, ExternalEditor};
-use crate::export_folders::{EditInFolder, ExportFolder};
+use crate::export_folders::{EditInFolder, ExportFolder, PublishedExportLocation};
 use crate::pipeline::{
     CameraProfileMode, Carousel, ExportBitDepth, ExportFormat, ExportResizeMode, ExportSettings,
     FrameColor, OutputColorSpace, OutputRatio, WatermarkAnchor, WatermarkOpacity,
@@ -199,6 +199,11 @@ pub(crate) struct PerformanceSettings {
     /// which `ExportFolder::LastExport` opens; folder storage only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_export_folder: Option<PathBuf>,
+    /// Where exports are published; media library with linked folders only.
+    /// Missing in files written before it existed, which therefore keep
+    /// exporting to Pictures/CalibRaw as they did.
+    #[serde(deserialize_with = "lenient")]
+    pub export_location: PublishedExportLocation,
     /// Where Edit In saves its copy, the file it renders and the editors it
     /// offers; folder storage only (`crate::edit_in`).
     /// How finely Edit Replay breaks the edit into stages. Missing in files
@@ -813,6 +818,7 @@ impl PerformanceSettings {
             export_frame: SavedFrame::default(),
             export_folder: ExportFolder::default(),
             last_export_folder: None,
+            export_location: PublishedExportLocation::default(),
             edit_replay_detail: ReplayDetail::default(),
             edit_in_folder: EditInFolder::default(),
             edit_in_format: EditInFormat::default(),

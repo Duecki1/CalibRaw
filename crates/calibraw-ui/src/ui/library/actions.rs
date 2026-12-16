@@ -1,4 +1,5 @@
 use super::*;
+use crate::export_folders::PublishedExportLocation;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{FilmSource, FilmStock};
 use egui_phosphor::bold;
@@ -1056,8 +1057,11 @@ pub(crate) fn show_library_action_overlays(
     // panel's.
     let watermark = app.export.watermark.view();
     let frame_view = app.batch_frame_view();
-    // Folder exports ask where to save; media-library exports are published.
+    // Folder exports ask where to save; media-library exports are published
+    // where the Export folder setting says, which may also ask.
     let publishes = app.caps().has_media_library();
+    let published_location = app.published_export_location();
+    let media_store = app.platform.export_location_label();
     let presets = app.presets.all();
     let luts = app.luts.entries();
     if let Some(dialog) = app.library.export_dialog.as_mut() {
@@ -1068,17 +1072,31 @@ pub(crate) fn show_library_action_overlays(
             tr_fmt("Export {count} images", &[("count", &count)])
         };
         let help = if publishes {
-            tr("Exports are saved to Pictures/CalibRaw. File names are generated from each photo's name.")
+            match published_location {
+                PublishedExportLocation::CalibRawFolder => tr_fmt(
+                    "Exports are saved to {location}. File names are generated from each photo's name.",
+                    &[("location", &media_store)],
+                ),
+                PublishedExportLocation::PhotoFolder => tr_fmt(
+                    "Exports are saved next to each photo; photos in CalibRaw's library go to {location}. File names are generated from each photo's name.",
+                    &[("location", &media_store)],
+                ),
+                PublishedExportLocation::Ask => tr(
+                    "Choose the folder after pressing Export. File names are generated from each photo's name.",
+                )
+                .to_owned(),
+            }
         } else if count > 1 {
-            tr("A destination folder will be selected for the batch. File names are generated from each photo's name.")
+            tr("A destination folder will be selected for the batch. File names are generated from each photo's name.").to_owned()
         } else {
-            tr("Choose the output file after pressing Export.")
+            tr("Choose the output file after pressing Export.").to_owned()
         };
-        let label = match (count, publishes) {
-            (1, false) => tr("Export 1 image…").to_owned(),
-            (1, true) => tr("Export 1 image").to_owned(),
-            (_, false) => tr_fmt("Export {count} images…", &[("count", &count)]),
-            (_, true) => tr_fmt("Export {count} images", &[("count", &count)]),
+        let asks = !publishes || published_location == PublishedExportLocation::Ask;
+        let label = match (count, asks) {
+            (1, true) => tr("Export 1 image…").to_owned(),
+            (1, false) => tr("Export 1 image").to_owned(),
+            (_, true) => tr_fmt("Export {count} images…", &[("count", &count)]),
+            (_, false) => tr_fmt("Export {count} images", &[("count", &count)]),
         };
         moduwu_design::Dialog::new("library-export-dialog", title)
             .size(moduwu_design::DialogSize::Wide)

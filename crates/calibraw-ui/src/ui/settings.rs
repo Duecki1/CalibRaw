@@ -986,6 +986,51 @@ impl Settings {
         }
     }
 
+    /// Where exports go where they are published (Android).
+    fn show_export_location(ui: &mut Ui, app: &mut CalibRawApp) {
+        use crate::export_folders::PublishedExportLocation;
+        fn label(location: PublishedExportLocation) -> &'static str {
+            match location {
+                PublishedExportLocation::CalibRawFolder => tr("CalibRaw folder"),
+                PublishedExportLocation::PhotoFolder => tr("Photo's folder"),
+                PublishedExportLocation::Ask => tr("Ask every time"),
+            }
+        }
+        let current = app.preferences.export_location;
+        let help = match current {
+            PublishedExportLocation::CalibRawFolder => {
+                tr("Pictures/CalibRaw, and Movies/CalibRaw for edit replays.")
+            }
+            PublishedExportLocation::PhotoFolder => tr(
+                "Photos in linked folders are exported beside them; photos in CalibRaw's library go to Pictures/CalibRaw.",
+            ),
+            PublishedExportLocation::Ask => {
+                tr("You choose a folder for each export, batch or replay.")
+            }
+        };
+        let mut choice = current;
+        moduwu_design::form_combo_with_help(
+            ui,
+            tr("Export folder"),
+            "settings-export-location",
+            label(choice),
+            190.0,
+            help,
+            |ui| {
+                for option in [
+                    PublishedExportLocation::CalibRawFolder,
+                    PublishedExportLocation::PhotoFolder,
+                    PublishedExportLocation::Ask,
+                ] {
+                    moduwu_design::combo_value(ui, &mut choice, option, label(option));
+                }
+            },
+        );
+        if choice != current {
+            app.set_export_location(choice);
+        }
+    }
+
     fn show_edit_in_folder(ui: &mut Ui, app: &mut CalibRawApp) {
         use crate::export_folders::EditInFolder;
         let (current, chosen) = match &app.preferences.edit_in.folder {

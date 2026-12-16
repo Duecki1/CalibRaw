@@ -67,6 +67,9 @@ change that establishes a boundary, not in advance.
   Its path is only a publication token: the worker duplicates the file and
   is its sole writer/seeker, without reopening a proc path and rechecking
   storage permissions. Intermediates use a caller-chosen staging directory.
+  An Android export to a Storage Access Framework folder (beside the photo, or
+  a picked folder) is rendered as a `File` in the app's cache and copied in
+  once finished, because a provider may hand out a pipe that cannot seek.
 - An export keeps its intermediates (the linear raster a geometry export
   resamples, the raster a JPEG XL or carousel slide encoder compresses, a JPEG
   XL codestream awaiting its container) in memory while they fit an eighth of
@@ -599,6 +602,14 @@ production `ShaderManager` composes.
   be read and published from it like `.calibraw` sidecars
   (`calibraw_ffi::android::xmp`); `<photo>.xmp` is renamed and deleted with its
   photo, as `raw_companion_paths` does on desktop.
+- Android exports go where Settings › Export folder says
+  (`PublishedExportLocation`): MediaStore's `Pictures/CalibRaw`, beside the
+  photo through its `TreeLibraryStore` (`storeExport`), or a folder picked
+  for each export task. A task takes its `TaskLocation` when it starts; with
+  Ask it waits in `ExportState::folder_request` for the picker. The picked
+  folder's grant is never persisted, so it stays out of `LinkedFolders`, and
+  it is written through a throwaway `TreeLibraryStore`. A copy into a folder
+  that fails falls back to MediaStore, and the person is told.
 - Media-library previews: Java owns the cache directory (`ThumbnailCache`:
   trimming, size, clearing); `calibraw-ffi` names, reads and writes the files in
   it, so a cached preview needs no JNI call. The listing reports the size and

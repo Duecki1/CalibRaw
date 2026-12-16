@@ -45,10 +45,10 @@ pub(crate) use graphics::{PROCESSING_DRIVER_INSTALL_HINT, PROCESSING_GRAPHICS_AP
 pub(crate) use keyboard_layout::KeyboardLayout;
 pub(crate) use locale::preferred_languages;
 pub(crate) use service::{
-    CameraProfileFolderResult, EditInSupport, ExportPublishResult, ImportProgress,
-    ImportedLibraryDocument, LibraryDocument, LibraryFolder, LinkFolderResult, LinkedFolder,
-    ListedSidecar, PickerResult, Platform, PublishedExport, ReplayVideoEncoder, StagedFilesResult,
-    TaskNotification,
+    CameraProfileFolderResult, EditInSupport, ExportFolderPick, ExportPublishResult,
+    ImportProgress, ImportedLibraryDocument, LibraryDocument, LibraryFolder, LinkFolderResult,
+    LinkedFolder, ListedSidecar, PhotoFolderAccess, PickedFolder, PickerResult, Platform,
+    PublishFolder, PublishedExport, ReplayVideoEncoder, StagedFilesResult, TaskNotification,
 };
 
 #[cfg(target_os = "android")]

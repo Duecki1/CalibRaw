@@ -132,7 +132,63 @@ pub(crate) struct PublishedExport {
 #[derive(Debug)]
 pub(crate) enum ExportPublishResult {
     Published(PublishedExport),
+    /// The export could not be saved where it was meant to go and was saved
+    /// to the shared media store instead; `reason` says why.
+    PublishedInstead {
+        published: PublishedExport,
+        reason: String,
+    },
     Failed(String),
+}
+
+/// A folder picked for one export task. Its grant lasts until the device
+/// restarts, so it is never saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PickedFolder {
+    pub(crate) tree_uri: String,
+    /// The folder's name, for notices.
+    pub(crate) label: String,
+}
+
+/// Where a finished export that was rendered into the cache is copied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PublishFolder {
+    /// The platform's shared media store: Pictures/CalibRaw, and
+    /// Movies/CalibRaw for edit replays, on Android; Photos on iOS.
+    MediaStore,
+    /// The linked folder that holds this media-library photo.
+    BesidePhoto {
+        photo_uri: String,
+        photo_name: String,
+    },
+    Picked(PickedFolder),
+}
+
+/// The platform's answer to the export folder picker.
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "constructed only by the Android backend")
+)]
+#[derive(Debug)]
+pub(crate) enum ExportFolderPick {
+    Picked(PickedFolder),
+    Cancelled,
+    Failed(String),
+}
+
+/// Whether exports of a media-library photo can be saved beside it.
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "constructed only by the Android backend")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PhotoFolderAccess {
+    /// It is in a linked folder CalibRaw can write to.
+    Writable,
+    /// It is in CalibRaw's own library, which galleries do not show.
+    InAppLibrary,
+    /// Its folder is no longer linked.
+    NotLinked,
 }
 
 #[cfg_attr(
@@ -901,6 +957,35 @@ pub(crate) trait Platform: Send + Sync {
         _mime_type: &str,
     ) -> Result<(), String> {
         Err(unavailable("publishing exports"))
+    }
+    /// Copies a finished file into `folder`; the result arrives through
+    /// [`Platform::take_export_publish_result`].
+    fn publish_image_to(
+        &self,
+        path: &Path,
+        display_name: &str,
+        mime_type: &str,
+        folder: &PublishFolder,
+    ) -> Result<(), String> {
+        match folder {
+            PublishFolder::MediaStore => self.publish_image(path, display_name, mime_type),
+            PublishFolder::BesidePhoto { .. } | PublishFolder::Picked(_) => {
+                Err(unavailable("export folders"))
+            }
+        }
+    }
+    /// Asks for the folder of one export task; the answer arrives through
+    /// [`Platform::take_export_folder_pick`].
+    fn open_export_folder_picker(&self) -> Result<(), String> {
+        Err(unavailable("export folders"))
+    }
+    fn take_export_folder_pick(&self) -> Option<ExportFolderPick> {
+        None
+    }
+    /// Whether exports of the media-library photo at `uri` can be saved
+    /// beside it. Reaches no storage.
+    fn photo_folder_access(&self, _uri: &str, _display_name: &str) -> PhotoFolderAccess {
+        PhotoFolderAccess::InAppLibrary
     }
     fn share_export(&self, _uri: &str, _mime_type: &str) -> Result<(), String> {
         Err(unavailable("sharing exports"))

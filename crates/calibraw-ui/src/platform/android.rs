@@ -1,10 +1,11 @@
 //! The Android backend: the JNI bridge in `calibraw-ffi`.
 
 use super::service::{
-    CameraProfileFolderResult, ExportPublishResult, GpuLossRecovery, ImportProgress,
-    ImportedLibraryDocument, LibraryDocument, LibraryFolder, LinkFolderResult, LinkedFolder,
-    ListedSidecar, PickedDocument, PickerResult, Platform, PublishedExport, ReplayVideoEncoder,
-    StagedFilesResult, TaskNotification,
+    CameraProfileFolderResult, ExportFolderPick, ExportPublishResult, GpuLossRecovery,
+    ImportProgress, ImportedLibraryDocument, LibraryDocument, LibraryFolder, LinkFolderResult,
+    LinkedFolder, ListedSidecar, PhotoFolderAccess, PickedDocument, PickedFolder, PickerResult,
+    Platform, PublishFolder, PublishedExport, ReplayVideoEncoder, StagedFilesResult,
+    TaskNotification,
 };
 use super::PlatformCaps;
 use crate::pipeline::RawThumbnail;
@@ -257,6 +258,12 @@ impl Platform for AndroidPlatform {
         calibraw_ffi::take_export_publish_result().map(|result| match result {
             calibraw_ffi::ExportPublishResult::Published(export) => {
                 ExportPublishResult::Published(published_export(export))
+            }
+            calibraw_ffi::ExportPublishResult::PublishedInstead { published, reason } => {
+                ExportPublishResult::PublishedInstead {
+                    published: published_export(published),
+                    reason,
+                }
             }
             calibraw_ffi::ExportPublishResult::Failed(error) => ExportPublishResult::Failed(error),
         })
@@ -748,6 +755,68 @@ impl Platform for AndroidPlatform {
         mime_type: &str,
     ) -> Result<(), String> {
         calibraw_ffi::publish_image(&self.app, path, display_name, mime_type)
+    }
+
+    fn publish_image_to(
+        &self,
+        path: &Path,
+        display_name: &str,
+        mime_type: &str,
+        folder: &PublishFolder,
+    ) -> Result<(), String> {
+        match folder {
+            PublishFolder::MediaStore => self.publish_image(path, display_name, mime_type),
+            PublishFolder::BesidePhoto {
+                photo_uri,
+                photo_name,
+            } => calibraw_ffi::publish_image_beside_photo(
+                &self.app,
+                path,
+                display_name,
+                mime_type,
+                photo_uri,
+                photo_name,
+            ),
+            PublishFolder::Picked(folder) => calibraw_ffi::publish_image_to_folder(
+                &self.app,
+                path,
+                display_name,
+                mime_type,
+                &folder.tree_uri,
+                &folder.label,
+            ),
+        }
+    }
+
+    fn open_export_folder_picker(&self) -> Result<(), String> {
+        calibraw_ffi::open_export_folder_picker(&self.app)
+    }
+
+    fn take_export_folder_pick(&self) -> Option<ExportFolderPick> {
+        calibraw_ffi::take_export_folder_pick().map(|pick| match pick {
+            calibraw_ffi::ExportFolderPick::Picked { tree_uri, label } => {
+                ExportFolderPick::Picked(PickedFolder { tree_uri, label })
+            }
+            calibraw_ffi::ExportFolderPick::Cancelled => ExportFolderPick::Cancelled,
+            calibraw_ffi::ExportFolderPick::Failed(error) => ExportFolderPick::Failed(error),
+        })
+    }
+
+    fn photo_folder_access(&self, uri: &str, display_name: &str) -> PhotoFolderAccess {
+        // The codes of `StorageManager.photoFolderAccess`.
+        match calibraw_ffi::photo_folder_access(&self.app, uri, display_name) {
+            Ok(0) => PhotoFolderAccess::Writable,
+            Ok(1) => PhotoFolderAccess::InAppLibrary,
+            Ok(2) => PhotoFolderAccess::NotLinked,
+            Ok(code) => {
+                log::warn!("unknown photo folder access code {code}");
+                PhotoFolderAccess::NotLinked
+            }
+            Err(error) => {
+                log::warn!("{error}");
+                PhotoFolderAccess::NotLinked
+            }
+        }
     }
 
     fn share_export(&self, uri: &str, mime_type: &str) -> Result<(), String> {

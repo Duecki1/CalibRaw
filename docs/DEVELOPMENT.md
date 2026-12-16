@@ -1048,17 +1048,33 @@ is absent or invalid. Its artifact is named
 
 Imports use Android's document picker and are copied to
 `Android/media/de.duecki.calibraw/.library`; matching `.calibraw` sidecars remain next
-to each RAW. Legacy layouts are migrated only after a successful copy. Exports
-are published to `Pictures/CalibRaw` through MediaStore where available;
-MediaStore numbers a name that is already taken, and the reported location is
-read back from it.
+to each RAW. Legacy layouts are migrated only after a successful copy.
+
+Settings › Export folder says where exports, Share, carousels, library batches
+and edit replays go:
+
+- CalibRaw folder (the default): `Pictures/CalibRaw`, and `Movies/CalibRaw`
+  for edit replays, through MediaStore where available; MediaStore numbers a
+  name that is already taken, and the reported location is read back from it.
+- Photo's folder: beside the photo in its linked folder, named `name-1.jpg`
+  when the name is taken. Photos copied into `.library` go to
+  `Pictures/CalibRaw`, as `.library` is hidden from galleries and the folder
+  they came from is unknown.
+- Ask every time: the system folder picker opens for each export, batch,
+  carousel or replay, at the folder picked last. Its grant is not kept, so the
+  folder does not become a linked folder.
+
+An export that cannot be copied into its folder (the folder was unlinked, a
+card was removed) is saved to `Pictures/CalibRaw` instead, and a dialog or the
+batch summary says so. On Android 8 and 9 that needs the storage permission
+already granted; without it the export fails.
 
 A linked folder is worked on where it is: photos, `.calibraw` sidecars, XMP
 sidecars and AI results stay in the folder the person picked, so syncing it with another device
 behaves as on desktop. Linking takes no manifest permission. The system picker
 refuses the top level of storage, `Download` and `Android`. Unlinking only
 releases the grant. Photos other apps send always go to `.library`, and the
-library switches to it to show them; exports still go to `Pictures/CalibRaw`.
+library switches to it to show them.
 
 
 Long-running operations require the app to remain open. Android 13 and newer

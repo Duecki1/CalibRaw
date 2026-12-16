@@ -1242,6 +1242,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             step: None,
                             steps,
                             cancelling: false,
+                            publish_folder: None,
                         });
                     }
                     Setup::AiProgress => {

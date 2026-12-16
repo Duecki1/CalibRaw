@@ -1,10 +1,11 @@
-//! Where export dialogs open and where Edit In saves the copy it hands to
-//! another editor. Both are app settings of folder storage; a media library
-//! chooses its own destinations.
+//! Where exports go. With folder storage: where export dialogs open and where
+//! Edit In saves the copy it hands to another editor. With a media library
+//! (Android): where exports are published, as no dialog asks.
 //!
 //! The serialized names (`photo-folder`, `last-export`, `app-cache`,
-//! `{"folder": path}`) are stored in the settings file and must not change.
-//! The folder `last-export` opens is the settings file's `last_export_folder`.
+//! `{"folder": path}`, `calibraw-folder`, `ask`) are stored in the settings
+//! file and must not change. The folder `last-export` opens is the settings
+//! file's `last_export_folder`.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -83,4 +84,22 @@ pub(crate) enum EditInFolder {
     PhotoFolder,
     /// A folder the person chose.
     Folder(PathBuf),
+}
+
+/// Where exports go where the platform publishes them (Android). It is kept
+/// apart from [`ExportFolder`]: a dialog always asks, but a published export
+/// asks only for `Ask`, and a fixed folder would need a saved folder grant,
+/// which would list it among the linked folders.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum PublishedExportLocation {
+    /// Pictures/CalibRaw, and Movies/CalibRaw for edit replays.
+    #[default]
+    CalibRawFolder,
+    /// The folder of the photo. Only photos in linked folders have one
+    /// CalibRaw can write to; photos in CalibRaw's own library go to
+    /// `CalibRawFolder`.
+    PhotoFolder,
+    /// A folder picked for every export, batch, carousel or replay.
+    Ask,
 }

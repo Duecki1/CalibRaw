@@ -59,6 +59,7 @@ pub(crate) struct PreferencesState {
     pub(crate) camera_match_new_photos: Option<bool>,
     pub(crate) export_name_template: String,
     pub(crate) export_folder: crate::export_folders::ExportFolderSetting,
+    pub(crate) export_location: crate::export_folders::PublishedExportLocation,
     pub(crate) edit_replay_detail: crate::services::replay::ReplayDetail,
     pub(crate) edit_in: crate::edit_in::EditInSettings,
     pub(crate) discord_rich_presence: bool,

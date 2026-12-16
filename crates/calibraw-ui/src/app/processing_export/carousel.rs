@@ -7,13 +7,15 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::Carousel;
-use crate::platform::{ExportPublishResult, PublishedExport};
+use crate::platform::{ExportPublishResult, PublishFolder, PublishedExport};
 
-/// The media-store publishing of a finished carousel.
+/// The publishing of a finished carousel.
 pub(crate) struct SlidePublish {
     pending: VecDeque<ExportDestination>,
     published: Vec<PublishedExport>,
     total: usize,
+    /// Where the slides go; every slide goes to the same folder.
+    folder: PublishFolder,
 }
 
 impl CalibRawApp {
@@ -29,24 +31,70 @@ impl CalibRawApp {
         if !self.can_export() {
             return;
         }
+        if !self.caps().has_folders() {
+            let Some(location) = self.task_location() else {
+                self.ask_export_folder(ExportFolderRequest::Carousel {
+                    carousel,
+                    format,
+                    share,
+                    document_generation: self.persistence.document_generation,
+                });
+                return;
+            };
+            self.export_carousel_to(frame, carousel, format, share, location);
+            return;
+        }
         let Some(stem) = self.templated_export_stem() else {
             return;
         };
         let slide_count = usize::from(carousel.slides());
-        let slides = if self.caps().has_folders() {
-            let Some(slides) = self.choose_carousel_destinations(&stem, format, slide_count) else {
-                return;
-            };
-            slides
-        } else {
-            match self.prepare_android_carousel_destinations(&stem, format, slide_count) {
+        let Some(slides) = self.choose_carousel_destinations(&stem, format, slide_count) else {
+            return;
+        };
+        self.start_carousel(frame, carousel, format, slides, share);
+    }
+
+    /// Exports `carousel` of the open photo into the platform's shared media
+    /// store or the folder `location` names.
+    pub(super) fn export_carousel_to(
+        &mut self,
+        frame: &eframe::Frame,
+        carousel: Carousel,
+        format: ExportFormat,
+        share: bool,
+        location: TaskLocation,
+    ) {
+        if !self.can_export() {
+            return;
+        }
+        let Some(stem) = self.templated_export_stem() else {
+            return;
+        };
+        let (folder, elsewhere) = self.resolve_publish_folder(&location, self.open_library_photo());
+        let slide_count = usize::from(carousel.slides());
+        let slides =
+            match self.prepare_android_carousel_destinations(&stem, format, slide_count, &folder) {
                 Ok(slides) => slides,
                 Err(error) => {
                     self.report_error(ErrorKind::Export, error);
                     return;
                 }
-            }
-        };
+            };
+        if self.start_carousel(frame, carousel, format, slides, share) {
+            self.export.saved_elsewhere = elsewhere;
+        }
+    }
+
+    /// Starts rendering `carousel` into `slides`, to be shared once
+    /// published when `share` is set; returns whether it started.
+    fn start_carousel(
+        &mut self,
+        frame: &eframe::Frame,
+        carousel: Carousel,
+        format: ExportFormat,
+        slides: Vec<ExportDestination>,
+        share: bool,
+    ) -> bool {
         let output = ExportItemOutput::Carousel {
             carousel,
             slides: slides.clone(),
@@ -55,9 +103,10 @@ impl CalibRawApp {
             for slide in &slides {
                 self.cancel_android_export_destination(slide);
             }
-            return;
+            return false;
         }
         self.export.share_mime_type = share.then_some(format.mime_type());
+        true
     }
 
     /// New files `{stem}-1.{extension}` onwards in a chosen folder. The stem is chosen so that
@@ -95,6 +144,7 @@ impl CalibRawApp {
         stem: &str,
         format: ExportFormat,
         slide_count: usize,
+        folder: &PublishFolder,
     ) -> Result<Vec<ExportDestination>, String> {
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -107,6 +157,7 @@ impl CalibRawApp {
                 format!("{stem}-{slide}.{extension}"),
                 format!("{stem}-{slide}-{timestamp}.{extension}"),
                 format,
+                folder,
             );
             match prepared {
                 Ok(destination) => slides.push(destination),
@@ -128,10 +179,18 @@ impl CalibRawApp {
         slides: Vec<ExportDestination>,
     ) {
         if self.caps().has_media_library() {
+            let folder = slides
+                .iter()
+                .find_map(|slide| match slide {
+                    ExportDestination::AndroidGallery { folder, .. } => Some(folder.clone()),
+                    _ => None,
+                })
+                .unwrap_or(PublishFolder::MediaStore);
             self.export.slide_publish = Some(SlidePublish {
                 total: slides.len(),
                 pending: slides.into(),
                 published: Vec::new(),
+                folder,
             });
             self.publish_next_slides();
         } else {
@@ -164,20 +223,28 @@ impl CalibRawApp {
                     path,
                     display_name,
                     format,
+                    folder,
                 } => {
-                    match self
-                        .platform
-                        .publish_image(&path, &display_name, format.mime_type())
-                    {
+                    match self.platform.publish_image_to(
+                        &path,
+                        &display_name,
+                        format.mime_type(),
+                        &folder,
+                    ) {
                         Ok(()) => {
-                            self.export.publish_pending = true;
+                            let status = self.publish_folder_text(
+                                &folder,
+                                "Publishing to {location}…",
+                                "Publishing beside the photo…",
+                            );
                             if let Some(task) = self.export.task.as_mut() {
                                 task.progress = task.progress.max(EXPORT_MAX_INCOMPLETE_FRACTION);
-                                task.phase = tr_fmt(
-                                    "Publishing to {location}…",
-                                    &[("location", &self.platform.export_location_label())],
-                                );
+                                task.phase = status.clone();
                             }
+                            self.export.publishing = Some(PendingPublish {
+                                status,
+                                into_folder: folder != PublishFolder::MediaStore,
+                            });
                             return;
                         }
                         Err(error) => {
@@ -209,6 +276,11 @@ impl CalibRawApp {
                 self.note_slide_published(published);
                 self.publish_next_slides();
             }
+            ExportPublishResult::PublishedInstead { published, reason } => {
+                self.export.saved_elsewhere.get_or_insert(reason);
+                self.note_slide_published(published);
+                self.publish_next_slides();
+            }
             ExportPublishResult::Failed(error) => self.fail_slide_publish(error),
         }
         None
@@ -224,13 +296,28 @@ impl CalibRawApp {
         let Some(publish) = self.export.slide_publish.take() else {
             return;
         };
-        let location = self.platform.export_location_label();
+        let into_folder = publish.folder != PublishFolder::MediaStore;
+        // A folder's slides say where they went; the media store's location
+        // is the platform's.
+        let location = match publish.published.first() {
+            Some(first) if into_folder => first
+                .location
+                .rsplit_once('/')
+                .map_or(first.location.as_str(), |(folder, _)| folder)
+                .to_owned(),
+            _ => self.platform.export_location_label().to_owned(),
+        };
         self.ui.notice = Some(tr_fmt(
             "Exported {count} slides to {location}",
             &[("count", &publish.total), ("location", &location)],
         ));
-        self.share_finished_slides(&publish.published, location);
+        let media_store = self.platform.export_location_label();
+        self.report_saved_elsewhere(media_store);
+        self.share_finished_slides(&publish.published, &location);
         self.export.task = None;
+        if into_folder {
+            self.show_folder_export_in_library();
+        }
     }
 
     /// Opens the share sheet for every slide when the export asked for it.
@@ -278,6 +365,7 @@ impl CalibRawApp {
             }
         }
         self.export.share_mime_type = None;
+        self.export.saved_elsewhere = None;
         self.export.task = None;
         self.report_error(
             ErrorKind::Export,
