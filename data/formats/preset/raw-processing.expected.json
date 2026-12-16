@@ -53,6 +53,7 @@
       "highlight_method": "InpaintOpposed",
       "highlight_reconstruction": 1.0,
       "highlights": -40.0,
+      "hot_pixel_removal": true,
       "hsl_hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
       "hsl_luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
       "hsl_saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],

@@ -46,7 +46,8 @@ pub(crate) fn defaults_before_methods() -> EditState {
 /// The `edits` object a sidecar at the defaults holds, as the version that
 /// saved the serialized `edits` wrote it: [`defaults_before_methods`] without
 /// a method when `edits` has none (those versions always wrote Amount and
-/// Radius), the current defaults otherwise.
+/// Radius), the current defaults otherwise, and without hot pixel removal
+/// when `edits` has none (`hot_pixel_removal`).
 ///
 /// Read back from the sidecar's bytes, as a saved `edits` object is: a
 /// `Value` made from the edit directly holds each `f32` widened (0.0152 as
@@ -72,6 +73,8 @@ pub(crate) fn defaults_written_beside(edits: &Value) -> Result<Value, SidecarErr
             exposure.remove("sharpen_method");
         }
     }
+    // migration: remove in v2.0.0 (with `hot_pixel_removal`)
+    super::hot_pixel_removal::defaults_without_it(edits, &mut defaults);
     Ok(defaults)
 }
 

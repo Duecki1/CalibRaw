@@ -111,7 +111,8 @@ pub(super) enum RasterSources {
 }
 
 /// How a merge develops and combines its sources. [`Default`] is what a merge does
-/// unless the user turns something off: correct the lens, align, and reject motion.
+/// unless the user turns something off: repair hot pixels, correct the lens, align,
+/// and reject motion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MergeOptions {
     /// Repair each source's hot pixels ([`remove_hot_pixels`]) in its mosaic, as
@@ -139,7 +140,7 @@ pub struct MergeOptions {
 impl Default for MergeOptions {
     fn default() -> Self {
         Self {
-            remove_hot_pixels: false,
+            remove_hot_pixels: true,
             denoise: false,
             lens_correction: true,
             align: true,

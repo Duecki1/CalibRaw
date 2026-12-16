@@ -151,11 +151,11 @@ impl ExposureParams {
     }
 
     /// The settings as they render: those of every card switched off at
-    /// their defaults, without sharpening for Detail, and a film negative
-    /// developed as the scan it is. Chromatic aberration removal belongs to
-    /// the Lens Corrections card and is off unless `lens_card_on`, that
-    /// card's switch (`LensEditState::enabled`). The result has every card
-    /// on, so applying it again changes nothing.
+    /// their defaults, without sharpening or hot pixel removal for Detail,
+    /// and a film negative developed as the scan it is. Chromatic aberration
+    /// removal belongs to the Lens Corrections card and is off unless
+    /// `lens_card_on`, that card's switch (`LensEditState::enabled`). The
+    /// result has every card on, so applying it again changes nothing.
     pub fn applied(&self, lens_card_on: bool) -> Self {
         let mut applied = *self;
         applied.cards_off = CardSwitches::EMPTY;
@@ -164,9 +164,11 @@ impl ExposureParams {
                 Some(group) => {
                     applied.reset_group(group);
                     if group == AdjustmentGroup::Detail {
-                        // The default edit sharpens; an unsharpened photo is
-                        // what Detail adds nothing to.
+                        // The default edit sharpens and repairs hot pixels;
+                        // an unsharpened, unrepaired source is what Detail
+                        // adds nothing to.
                         applied.sharpen_amount = 0.0;
+                        applied.hot_pixel_removal = false;
                     }
                 }
                 None if card == CardSwitch::FilmNegative => applied.film = FilmSource::Positive,

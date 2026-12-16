@@ -164,9 +164,12 @@ change that establishes a boundary, not in advance.
   prepares it alike: the editor's open and its lens-correction task, batch
   export, edited thumbnails, the command-line export and render parity.
   `DecodedRaw` keeps the last corrected copy. Hot pixel removal is a Detail
-  setting of the edit; photosites the RAW itself declares defective
-  (LibRaw's zero samples, a DNG's OpcodeList1 bad pixels) are repaired as it
-  decodes (`pipeline/sensor_defects.rs`).
+  setting of the edit, on by default; an edited photo saved by v1.6.1 or
+  older keeps rendering without it (`migrations/hot_pixel_removal.rs` has
+  the exact rule), and a merge
+  repairs its sources' hot pixels by default. Photosites the RAW itself
+  declares defective (LibRaw's zero samples, a DNG's OpcodeList1 bad pixels)
+  are repaired as it decodes (`pipeline/sensor_defects.rs`).
 - A sensor without colour filters (Leica Monochrom, Ricoh GR IV Monochrome,
   Pentax K-3 Mark III Monochrome, Phase One Achromatic: a DNG's LinearRaw of
   one sample, LibRaw's `filters == 0 && colors == 1`) decodes to a mosaic of
@@ -274,7 +277,7 @@ not ready (`effect_programs_ready`).
 | Linked folder tree | one `calibraw-library-folders` thread at a time, beside the photo scan; started by a refresh, not by selecting a folder within the tree; a refresh during a walk walks again after it | none; bounded by the folder limits | its folders carry the linked folder walked and are shown only while it is; switching linked folders abandons the walk | logged; the photo scan reaches the same folder and shows the error dialog |
 | Linked folder AI results | one thread per finished AI job, polled through `AndroidState::companion_publishes` | none | copies to the photo the job finished for | error dialog; the result stays usable until the photo closes |
 | Library thumbnails | shared work queue for a worker pool | `AtomicU64` generation; workers exit when it changes | generation bump on folder change | each item's result, success or error, is sent with its generation; older generations are ignored |
-| Edited thumbnails (`ui/library/thumbnails/developed.rs`) | `calibraw-edited-thumbnail` threads, started once every thumbnail of the folder has loaded: one where memory is constrained, elsewhere up to `MAX_RENDERED_THUMBNAIL_WORKERS` within the worker setting. Each renders the saved edits of one photo whose thumbnail does not show them (`ThumbnailEdits::Rendering`) at the thumbnail's size, without lens correction, on the editor's device with the shared preview programs (`app/saved_edits.rs`), and keeps the result as its developed thumbnail. The progress bar under the library's title in its header counts them once the previews are done | `AtomicBool`, checked before decoding and before rendering; set by a rescan and when the library gives way to another tab | the result is shown only while its generation is current and the tile still waits for it; a sidecar that changed while it rendered sends the photo back to the queue | the tile shows the error on hover; failures are collected and shown in one error dialog once no photo is waiting |
+| Edited thumbnails (`ui/library/thumbnails/developed.rs`) | `calibraw-edited-thumbnail` threads, started once every thumbnail of the folder has loaded: one where memory is constrained, elsewhere up to `MAX_RENDERED_THUMBNAIL_WORKERS` within the worker setting. Each renders the saved edits of one photo whose thumbnail does not show them (`ThumbnailEdits::Rendering`) at the thumbnail's size, with hot pixels repaired but without lens correction, on the editor's device with the shared preview programs (`app/saved_edits.rs`), and keeps the result as its developed thumbnail. The progress bar under the library's title in its header counts them once the previews are done | `AtomicBool`, checked before decoding and before rendering; set by a rescan and when the library gives way to another tab | the result is shown only while its generation is current and the tile still waits for it; a sidecar that changed while it rendered sends the photo back to the queue | the tile shows the error on hover; failures are collected and shown in one error dialog once no photo is waiting |
 
 Job channels are unbounded `std::sync::mpsc` channels: each job sends a
 bounded number of progress events and one result, drained each frame by

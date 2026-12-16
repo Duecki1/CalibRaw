@@ -700,6 +700,7 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
 
     let (mut document, legacy_depth) = decode_versioned_document(bytes, header.schema_version)?;
     let legacy_profile_tone_curve = header.edits.profile_tone_curve();
+    let legacy_hot_pixel_removal = header.edits.hot_pixel_removal();
     // Mask indices still match the serialized masks here.
     let edits_migrated =
         migrations::migrate_edits(&mut document.edits, header.edits, header.schema_version);
@@ -752,9 +753,16 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
             migrations::edit_fingerprints::edited_without_fingerprints(&document.edits)?,
         ),
     };
-    // After the start is taken: a photo at its start keeps the default.
     let profile_tone_curve_migrated =
         legacy_profile_tone_curve.migrate(&mut document.edits.exposure, edited);
+    // After the start is taken: a photo at its start keeps the default.
+    // Without adjustments, judged on the edits as returned, which may hold
+    // the tone curve choice just migrated, callers open the photo like a
+    // first import, so it keeps the default too and stays without
+    // adjustments.
+    let keeps_hot_pixels = edited && edit_state_has_adjustments(&document.edits);
+    let hot_pixel_removal_migrated =
+        legacy_hot_pixel_removal.migrate(&mut document.edits.exposure, keeps_hot_pixels);
     Ok(LoadedSidecar {
         edits: document.edits,
         review: PhotoReview {
@@ -764,7 +772,10 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
         editing_time_ms: document.editing_time_ms,
         start,
         edited,
-        migrated: depth_migrated || edits_migrated || profile_tone_curve_migrated,
+        migrated: depth_migrated
+            || edits_migrated
+            || hot_pixel_removal_migrated
+            || profile_tone_curve_migrated,
     })
 }
 

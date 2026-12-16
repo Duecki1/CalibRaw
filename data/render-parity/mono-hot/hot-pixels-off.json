@@ -1,7 +1,7 @@
 {
   "edits": {
     "exposure": {
-      "hot_pixel_removal": true
+      "hot_pixel_removal": false
     }
   }
 }

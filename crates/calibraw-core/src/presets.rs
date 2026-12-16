@@ -533,6 +533,12 @@ pub fn portable_masks(masks: &MaskStack) -> MaskStack {
 /// The categories a new preset from `edits` should include by default: every
 /// edited adjustment group, a chosen camera profile, a LUT and any portable masks.
 /// Geometry, lens correction and RAW processing are photo-specific and left out.
+/// Hot pixel removal alone does not make Detail edited here: every edit saved
+/// by v1.6.1 and older that was edited reads with it off
+/// (`migrations/hot_pixel_removal.rs`), and suggesting Detail for those would
+/// make a preset turn removal off, and replace the noise reduction, on every
+/// photo it is applied to. A preset meant to keep hot pixels includes Detail
+/// by choice; the chip still shows Detail as edited.
 pub fn suggested_selection(edits: &EditState) -> EditSelection {
     let portable = portable_masks(&edits.masks);
     let has_manual = portable
@@ -548,7 +554,14 @@ pub fn suggested_selection(edits: &EditState) -> EditSelection {
     EditSelection {
         adjustment_groups: crate::pipeline::AdjustmentGroup::ALL
             .into_iter()
-            .filter(|group| adjustment_group_is_edited(edits, *group))
+            .filter(|group| match group {
+                AdjustmentGroup::Detail => ExposureParams {
+                    hot_pixel_removal: ExposureParams::default().hot_pixel_removal,
+                    ..edits.exposure
+                }
+                .group_is_edited(AdjustmentGroup::Detail),
+                _ => adjustment_group_is_edited(edits, *group),
+            })
             .collect(),
         camera_profile: edits.camera_profile.is_some(),
         lut: edits.look_lut.is_some(),

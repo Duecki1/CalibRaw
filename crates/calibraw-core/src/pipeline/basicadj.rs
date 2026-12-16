@@ -479,13 +479,14 @@ pub struct ExposureParams {
     #[serde(default = "default_ai_denoise_amount")]
     pub ai_denoise_amount: f32,
     /// Repairs the hot pixels found in the mosaic before it is developed
-    /// ([`remove_hot_pixels`]); a Detail card setting. It changes the source
-    /// the edit develops rather than how it is developed, so renderers apply
-    /// it to the decode (`SourceCorrections`). Left out of files while off,
-    /// which stay as they were.
+    /// ([`remove_hot_pixels`]); a Detail card setting, on by default. It
+    /// changes the source the edit develops rather than how it is developed,
+    /// so renderers apply it to the decode (`SourceCorrections`). Written in
+    /// every file; a file without it was saved by v1.6.1 or earlier
+    /// (`migrations::hot_pixel_removal`).
     ///
     /// [`remove_hot_pixels`]: super::remove_hot_pixels
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default = "default_hot_pixel_removal")]
     pub hot_pixel_removal: bool,
     pub demosaic_mode: DemosaicMode,
     pub dual_threshold: f32,
@@ -679,7 +680,7 @@ impl Default for ExposureParams {
             denoise_quality: DenoiseQuality::default(),
             ai_denoise_enabled: false,
             ai_denoise_amount: default_ai_denoise_amount(),
-            hot_pixel_removal: false,
+            hot_pixel_removal: default_hot_pixel_removal(),
             demosaic_mode: DemosaicMode::Reference,
             dual_threshold: 20.0,
             frequency_chroma: 1.0,
@@ -722,6 +723,10 @@ impl Default for ExposureParams {
 
 pub(super) const fn default_denoise_detail() -> f32 {
     50.0
+}
+
+const fn default_hot_pixel_removal() -> bool {
+    true
 }
 
 const fn default_ai_denoise_amount() -> f32 {

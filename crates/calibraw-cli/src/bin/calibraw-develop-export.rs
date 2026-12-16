@@ -84,7 +84,18 @@ fn run() -> Result<()> {
     }
     let saved = match &args.sidecar {
         Some(path) => Some(saved_edits(path, &mut raw)?),
-        None => None,
+        None => {
+            // The default edit develops the source it asks for, as the app
+            // opens a photo without edits.
+            let corrections = SourceCorrections {
+                hot_pixels: adaptive_exposure.removes_hot_pixels(),
+                lens: None,
+            };
+            if let Some(corrected) = corrections.apply(&raw).context("repair the hot pixels")? {
+                raw = corrected;
+            }
+            None
+        }
     };
 
     let HeadlessDevice {

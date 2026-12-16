@@ -42,7 +42,7 @@ pub(crate) fn load_reference_preview(
         let render = crate::app::EditedRenderJob {
             photo,
             maximum_edge,
-            source_corrections: true,
+            lens_correction: true,
             gpu,
             settings,
             platform,

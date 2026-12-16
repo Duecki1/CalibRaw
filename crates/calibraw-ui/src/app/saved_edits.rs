@@ -249,11 +249,11 @@ pub(crate) struct EditedRenderJob<'a> {
     pub(crate) photo: &'a EditedPhoto,
     /// The long edge the result is fitted into.
     pub(crate) maximum_edge: u32,
-    /// Whether the saved source corrections apply: the lens correction, which
-    /// resamples the whole photo, and the hot pixel removal, which repairs
-    /// single photosites. Library thumbnails, too small to show either, leave
-    /// them out.
-    pub(crate) source_corrections: bool,
+    /// Whether the saved lens correction applies, which resamples the whole
+    /// photo. Library thumbnails, too small to show it, leave it out. The
+    /// saved hot pixel removal always applies: it repairs single photosites,
+    /// which a thumbnail would show as coloured dots.
+    pub(crate) lens_correction: bool,
     pub(crate) gpu: &'a SavedEditsGpu,
     pub(crate) settings: &'a SavedEditsSettings,
     pub(crate) platform: &'a dyn Platform,
@@ -299,7 +299,7 @@ impl EditedRenderJob<'_> {
             camera_preview: camera_preview.as_deref(),
             label: &self.photo.label(),
             maximum_edge: self.maximum_edge,
-            source_corrections: self.source_corrections,
+            lens_correction: self.lens_correction,
         })?;
         let current = !complete
             || self
@@ -325,15 +325,16 @@ struct SavedEditsRender<'a> {
     label: &'a str,
     /// The long edge the result is fitted into.
     maximum_edge: u32,
-    /// Whether the saved source corrections apply.
-    source_corrections: bool,
+    /// Whether the saved lens correction applies.
+    lens_correction: bool,
 }
 
 /// The photo rendered with its edits as the editor's fitted preview shows
-/// them, fitted into `maximum_edge`, and without their source corrections
-/// unless `source_corrections`. A pending Camera match is fitted first, as opening the
-/// photo would fit it. Also returns whether the render is complete: false
-/// without the edit's LUT, which the library does not hold.
+/// them, fitted into `maximum_edge`, with the hot pixel removal the edit asks
+/// for, and without its lens correction unless `lens_correction`. A pending
+/// Camera match is fitted first, as opening the photo would fit it. Also
+/// returns whether the render is complete: false without the edit's LUT,
+/// which the library does not hold.
 fn render_saved_edits(render: SavedEditsRender<'_>) -> Result<(RawThumbnail, bool), String> {
     let SavedEditsRender {
         gpu,
@@ -343,7 +344,7 @@ fn render_saved_edits(render: SavedEditsRender<'_>) -> Result<(RawThumbnail, boo
         camera_preview,
         label,
         maximum_edge,
-        source_corrections,
+        lens_correction,
     } = render;
     let EditState {
         mut exposure,
@@ -361,8 +362,8 @@ fn render_saved_edits(render: SavedEditsRender<'_>) -> Result<(RawThumbnail, boo
     // photosites or resample the whole mosaic, which a reduced proxy no
     // longer holds, so they come first.
     let corrections = SourceCorrections {
-        hot_pixels: source_corrections && exposure.removes_hot_pixels(),
-        lens: source_corrections
+        hot_pixels: exposure.removes_hot_pixels(),
+        lens: lens_correction
             .then(|| lens.requested_correction(&full_raw))
             .flatten(),
     };
@@ -484,8 +485,10 @@ fn render_saved_edits(render: SavedEditsRender<'_>) -> Result<(RawThumbnail, boo
 
 /// `edits` rendered on `raw`, a reduced copy of a photo, as the editor's
 /// fitted preview would show them, fitted into `maximum_edge`. Without the
-/// source corrections, which a reduced copy no longer holds, and without
-/// fitting a pending Camera match, which needs the embedded preview.
+/// lens correction, which a reduced copy no longer holds, and without
+/// fitting a pending Camera match, which needs the embedded preview. The hot
+/// pixel repair leaves a binned copy as it is: it holds no single
+/// photosites (`remove_hot_pixels`).
 pub(crate) fn render_edit_preview(
     gpu: &SavedEditsGpu,
     settings: &SavedEditsSettings,
@@ -502,7 +505,7 @@ pub(crate) fn render_edit_preview(
         camera_preview: None,
         label,
         maximum_edge,
-        source_corrections: false,
+        lens_correction: false,
     })
     .map(|(thumbnail, _)| thumbnail)
 }
