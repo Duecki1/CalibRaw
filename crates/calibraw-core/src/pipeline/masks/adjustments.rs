@@ -66,7 +66,7 @@ pub struct LocalAdjustments {
         default,
         rename = "legacy_hsl_hue",
         with = "crate::migrations::mixer_hue",
-        skip_serializing_if = "crate::migrations::mixer_hue::is_wide"
+        skip_serializing_if = "crate::migrations::mixer_hue::is_local"
     )]
     pub mixer_hue_response: crate::pipeline::MixerHueResponse,
     pub hsl_saturation: [f32; 8],
@@ -121,7 +121,7 @@ impl Default for LocalAdjustments {
             tone_curve_green: crate::pipeline::PointCurve::linear(),
             tone_curve_blue: crate::pipeline::PointCurve::linear(),
             hsl_hue: [0.0; 8],
-            mixer_hue_response: crate::pipeline::MixerHueResponse::Wide,
+            mixer_hue_response: crate::pipeline::MixerHueResponse::Local,
             hsl_saturation: [0.0; 8],
             legacy_hsl_saturation: false,
             hsl_luminance: [0.0; 8],

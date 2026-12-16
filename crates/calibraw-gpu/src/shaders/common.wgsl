@@ -83,6 +83,9 @@ const LEGACY_GRADING_LUMINANCE: u32 = 512u;
 const LEGACY_DEHAZE: u32 = 1024u;
 // Ordered mixer Hue with 45% travel saved in schemas 6 and 7.
 const LIMITED_MIXER_HUE: u32 = 2048u;
+// Both together: mixer Hue saved in schemas 8 to 13, whose offsets keep every
+// hue in order.
+const WIDE_MIXER_HUE: u32 = 2176u;
 // Negative Highlights saved through schema 8 (tonemap.wgsl).
 const LEGACY_HIGHLIGHTS: u32 = 4096u;
 // Added haze saved in schemas 7 and 8, without protection near airlight.

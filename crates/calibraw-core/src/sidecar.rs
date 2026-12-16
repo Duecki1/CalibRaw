@@ -47,8 +47,9 @@ pub use size_limits::*;
 // Schema 11 adds the Text and Image effects.
 // Schema 12 limits Highlights at middle grey.
 // Schema 13 stores per-photo Camera Match white-balance gains.
+// Schema 14 keeps mixer Hue from pushing the colours ahead of a move (`migrations::mixer_hue`).
 // Edits use the oldest schema that holds them (`migrations::older_readers`).
-pub const SIDECAR_SCHEMA_VERSION: u32 = 13;
+pub const SIDECAR_SCHEMA_VERSION: u32 = 14;
 /// Mixed into a developed thumbnail's saved fingerprint. Changing it renders
 /// every edited thumbnail again, so a rendering change that is slight at
 /// thumbnail size, or limited to some photos, keeps it and decides per photo
@@ -611,6 +612,7 @@ pub fn encode_with_review_and_editing_time(
     validate_edit_state(&edits)?;
     let edit_fingerprint = EditFingerprint::of(&edits)?;
     let schema_version = migrations::older_readers::schema_version(&edits, SIDECAR_SCHEMA_VERSION);
+    migrations::mixer_hue::leave_out_wide(&mut edits, schema_version);
     let mask_assets = extract_mask_assets(&mut edits)?;
     let (remove_assets, remove_asset_refs) = extract_remove_assets(&mut edits)?;
     let document = SidecarDocument {
@@ -674,6 +676,7 @@ fn decode_versioned_document(
         | migrations::older_readers::V10_SCHEMA_VERSION
         | migrations::older_readers::V11_SCHEMA_VERSION
         | migrations::older_readers::V12_SCHEMA_VERSION
+        | migrations::older_readers::V13_SCHEMA_VERSION
         | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
         version if version > SIDECAR_SCHEMA_VERSION => Err(SidecarError::Unsupported(format!(
             "sidecar schema {version} is newer than supported schema {SIDECAR_SCHEMA_VERSION}"
