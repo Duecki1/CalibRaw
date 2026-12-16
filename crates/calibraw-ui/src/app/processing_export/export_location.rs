@@ -100,6 +100,12 @@ impl CalibRawApp {
             } if document_generation == open_document => {
                 self.start_edit_replay(frame, Some(location));
             }
+            ExportFolderRequest::Masks {
+                only,
+                document_generation,
+            } if document_generation == open_document => {
+                self.start_mask_export(only, Some(location));
+            }
             ExportFolderRequest::Batch {
                 targets,
                 settings,
@@ -116,7 +122,8 @@ impl CalibRawApp {
             }
             ExportFolderRequest::Single { .. }
             | ExportFolderRequest::Carousel { .. }
-            | ExportFolderRequest::Replay { .. } => {
+            | ExportFolderRequest::Replay { .. }
+            | ExportFolderRequest::Masks { .. } => {
                 self.ui.notice = Some(
                     tr("The photo changed while the folder was being picked, so nothing was exported.")
                         .to_owned(),

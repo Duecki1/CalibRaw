@@ -17,6 +17,10 @@ pub(crate) enum LibraryAction {
     /// Opens the dialog that chooses which settings Copy adjustments takes.
     ChooseAdjustmentsToCopy(LibraryAsset),
     PasteAdjustments(Vec<LibraryAsset>),
+    /// Saves the photo's edit as an edit file.
+    ExportEdit(LibraryAsset),
+    /// Applies an edit file to the photo.
+    ImportEdit(LibraryAsset),
     ApplyPreset(Vec<LibraryAsset>, PathBuf),
     SetFilm(Vec<LibraryAsset>, FilmSource),
     Copy(Vec<LibraryAsset>),
@@ -212,6 +216,27 @@ fn adjustment_actions_menu(
     {
         return Some(LibraryAction::PasteAdjustments(assets.to_vec()));
     }
+    if app.caps().edit_files {
+        let edit_files = enabled && single.is_some() && !app.develop_ui.edit_packages.busy();
+        if menu_row(
+            ui,
+            edit_files,
+            MenuItem::new(tr("Export edit…")).icon(bold::FILE_ARROW_UP),
+        )
+        .clicked()
+        {
+            return single.cloned().map(LibraryAction::ExportEdit);
+        }
+        if menu_row(
+            ui,
+            edit_files,
+            MenuItem::new(tr("Import edit…")).icon(bold::FILE_ARROW_DOWN),
+        )
+        .clicked()
+        {
+            return single.cloned().map(LibraryAction::ImportEdit);
+        }
+    }
     None
 }
 
@@ -356,6 +381,8 @@ pub(crate) fn apply_library_action(
         LibraryAction::CopyAdjustments(..)
             | LibraryAction::ChooseAdjustmentsToCopy(..)
             | LibraryAction::PasteAdjustments(..)
+            | LibraryAction::ExportEdit(..)
+            | LibraryAction::ImportEdit(..)
             | LibraryAction::ApplyPreset(..)
             | LibraryAction::ResetAdjustments(..)
             | LibraryAction::SetFilm(..)
@@ -392,6 +419,8 @@ pub(crate) fn apply_library_action(
         LibraryAction::CopyAdjustments(asset) => copy_adjustments(app, asset, false, frame),
         LibraryAction::ChooseAdjustmentsToCopy(asset) => copy_adjustments(app, asset, true, frame),
         LibraryAction::PasteAdjustments(assets) => inspect_adjustment_paste(app, assets, frame),
+        LibraryAction::ExportEdit(asset) => app.export_edit(asset, frame),
+        LibraryAction::ImportEdit(asset) => app.import_edit(asset),
         LibraryAction::ApplyPreset(assets, preset) => {
             apply_library_preset(app, assets, &preset, frame);
         }

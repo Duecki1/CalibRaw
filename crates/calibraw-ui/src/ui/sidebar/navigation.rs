@@ -196,6 +196,14 @@ impl Sidebar {
                 }
                 if item(
                     ui,
+                    !app.masks.stack.masks.is_empty() && app.can_export(),
+                    moduwu_design::Icon::Export.into(),
+                    tr("Export masks…"),
+                ) {
+                    app.export_masks(None);
+                }
+                if item(
+                    ui,
                     true,
                     moduwu_design::Icon::Reset.into(),
                     tr("Reset all masks and clear the subject mask cache"),
@@ -234,6 +242,14 @@ impl Sidebar {
                     )
                 {
                     app.create_edit_replay(frame);
+                }
+                if item(
+                    ui,
+                    !app.masks.stack.masks.is_empty() && app.can_export(),
+                    moduwu_design::Icon::Export.into(),
+                    tr("Export masks…"),
+                ) {
+                    app.export_masks(None);
                 }
                 crate::ui::library::show_current_photo_adjustment_actions(ui, app, frame);
             }

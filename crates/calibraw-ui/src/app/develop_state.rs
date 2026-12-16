@@ -775,6 +775,8 @@ pub(crate) struct DevelopUiState {
     pub(crate) effect_instances: crate::app::SelectedInstances,
     /// The Text or Image file being picked or read.
     pub(crate) effect_graphics: crate::app::EffectGraphicsState,
+    /// The edit file being exported or imported.
+    pub(crate) edit_packages: crate::app::EditPackageState,
     pub(crate) tone_curve_tab: ToneCurveTab,
     pub(crate) color_grade_tab: ColorGradeTab,
     pub(crate) hsl_mixer_color: HslMixerColor,

@@ -343,7 +343,9 @@ exports in sRGB. Supported formats are `png`, `tif` and `dng`. Append
 `-binned` to the input name to exercise preview reduction to a 144-pixel
 long edge. A `thumbnail-png-<stem>/default.json` case uses an empty
 object and compares the library loader's 144-pixel sRGB thumbnail
-directly, before JPEG caching. Export cases render on the
+directly, before JPEG caching. A `masks-<input>` case exports the masks of
+its edit as the mask export writes them, one 16-bit greyscale golden per mask
+(`<name>-mask-<NN>.png`). Export cases render on the
 machine's GPU, or wgpu's software adapter without one (lavapipe in CI). GPUs
 round differently, so the mean colour of every 8×8 square must stay within
 two 8-bit levels of the golden; single-pixel rounding averages out, a changed
@@ -352,8 +354,9 @@ JSON and bless.
 
 `crates/calibraw-core/tests/formats.rs` reads every sidecar, preset,
 Lightroom XMP preset and XMP rating (`data/formats/review/`: sidecars of other
-apps and images with an embedded packet) in `data/formats/` the way the app
-does, writes it again and compares the result with `<name>.expected.json`. A layout change or new import
+apps and images with an embedded packet) and edit file (`data/formats/edit/`:
+`.calibraw-edit` packages and a bare `.calibraw` sidecar) in `data/formats/`
+the way the app does, writes it again and compares the result with `<name>.expected.json`. A layout change or new import
 mapping gets a fixture here: an old-layout or real-world file.
 
 ```sh

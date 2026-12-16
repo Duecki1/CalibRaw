@@ -116,6 +116,7 @@ impl Sidebar {
         refine_rows: &[crate::app::RefineRow],
         on_photo: &[QuickControl],
         can_add_group: bool,
+        can_export: bool,
         requests: &mut MaskStripRequests,
     ) -> MaskPropertyChanges {
         let (mask_index, component_index) = selection;
@@ -182,7 +183,14 @@ impl Sidebar {
                 mask.enabled,
                 mask.invert,
                 |ui| {
-                    Self::mask_group_context_menu(ui, mask, can_add_group, mask_index, requests);
+                    Self::mask_group_context_menu(
+                        ui,
+                        mask,
+                        can_add_group,
+                        can_export,
+                        mask_index,
+                        requests,
+                    );
                 },
             );
             if clicks.invert {
@@ -296,6 +304,7 @@ impl Sidebar {
             })
             .collect::<Vec<_>>();
         let can_add_group = app.masks.stack.masks.len() < MAX_LOCAL_MASKS;
+        let can_export = app.can_export();
         let mut requests = MaskStripRequests::default();
         let point_color_preview = |develop_ui: &crate::app::DevelopUiState| {
             (
@@ -350,6 +359,7 @@ impl Sidebar {
                         &refine_rows,
                         &[],
                         can_add_group,
+                        can_export,
                         &mut requests,
                     );
                     geometry_changed |= changes.geometry;
@@ -412,6 +422,7 @@ impl Sidebar {
                                 &refine_rows,
                                 on_photo,
                                 can_add_group,
+                                can_export,
                                 &mut requests,
                             );
                             geometry_changed |= changes.geometry;

@@ -378,6 +378,7 @@ impl Sidebar {
         let selected = input.selected_mask == Some(index);
         let thumbnail = input.group_textures.get(index);
         let can_add_group = input.can_add_group();
+        let can_export = input.can_export;
         let response = if style == MaskListStyle::Rows {
             let paint_thumbnail = |painter: &egui::Painter, rect: egui::Rect, radius: f32| {
                 Self::paint_mask_cover_thumbnail(
@@ -391,7 +392,7 @@ impl Sidebar {
                 );
             };
             let menu = |ui: &mut Ui| {
-                Self::mask_group_context_menu(ui, mask, can_add_group, index, requests)
+                Self::mask_group_context_menu(ui, mask, can_add_group, can_export, index, requests)
             };
             let (selection, eye_clicked) = mask_row(
                 ui,
@@ -476,7 +477,7 @@ impl Sidebar {
         }
         // A secondary click opens the menu, and on touch screens a long press.
         moduwu_design::context_menu(&response, |ui| {
-            Self::mask_group_context_menu(ui, mask, can_add_group, index, requests);
+            Self::mask_group_context_menu(ui, mask, can_add_group, can_export, index, requests);
         });
         response
     }
@@ -705,6 +706,8 @@ struct MaskStripInput<'a> {
     /// The selection changed since the mask selector last showed it: scroll
     /// to the selected card.
     reveal_selected: bool,
+    /// Masks can be exported now ([`CalibRawApp::can_export`]).
+    can_export: bool,
 }
 
 /// The selected mask and component.
@@ -731,6 +734,7 @@ impl<'a> MaskStripInput<'a> {
                 super::list::pickers_open_left(app),
             ),
             reveal_selected: false,
+            can_export: app.can_export(),
         }
     }
 
@@ -888,6 +892,9 @@ impl MaskStripRequests {
         }
         if let Some((mask_index, invert)) = self.duplicate_mask {
             return Some(MaskStripCommand::DuplicateGroup { mask_index, invert });
+        }
+        if let Some(mask_index) = self.export_mask {
+            return Some(MaskStripCommand::ExportGroup { mask_index });
         }
         if let Some(mask_index) = self.paste_mask {
             return Sidebar::copied_mask_group(ctx).map(|mask| MaskStripCommand::PasteGroup {

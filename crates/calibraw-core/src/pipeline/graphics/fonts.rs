@@ -202,6 +202,22 @@ fn font_data(id: &FontId) -> Option<FontData> {
     })
 }
 
+/// The file of the imported font `id`, if this device has it; `None` for a
+/// bundled face, which every device has.
+pub fn imported_font_bytes(id: &FontId) -> Option<Arc<[u8]>> {
+    read_imported(|fonts| {
+        fonts
+            .iter()
+            .find(|font| font.info.id == *id)
+            .map(|font| Arc::clone(&font.bytes))
+    })
+}
+
+/// Whether `id` names an imported font rather than a bundled face.
+pub fn is_imported_font(id: &FontId) -> bool {
+    id.as_str().starts_with(IMPORTED_PREFIX)
+}
+
 /// The font `id` names, or [`DEFAULT_FONT`] where this device lacks it.
 pub(super) fn resolve_font(id: &FontId) -> FontData {
     font_data(id).unwrap_or(FontData {
@@ -246,12 +262,13 @@ pub fn load_imported_fonts(folder: &Path) -> Vec<(PathBuf, FontError)> {
 
 /// Copies the font `bytes` into `folder` and offers it, unless an identical
 /// font is already imported. Returns the imported font.
-pub fn import_font(folder: &Path, bytes: Vec<u8>) -> Result<FontInfo, FontError> {
+pub fn import_font(folder: &Path, bytes: impl Into<Arc<[u8]>>) -> Result<FontInfo, FontError> {
+    let bytes = bytes.into();
     let size = bytes.len() as u64;
     if size > MAX_FONT_FILE_BYTES {
         return Err(FontError::TooLarge(size));
     }
-    let font = parsed_font(Arc::from(bytes))?;
+    let font = parsed_font(bytes)?;
     if let Some(existing) = read_imported(|fonts| {
         fonts
             .iter()
@@ -300,14 +317,20 @@ fn parsed_font(bytes: Arc<[u8]>) -> Result<ImportedFont, FontError> {
         return Err(FontError::Unreadable);
     }
     let name = font_name(&font).ok_or(FontError::Unreadable)?;
-    let hash = bytes.iter().fold(crate::fnv::OFFSET_BASIS, |hash, byte| {
-        crate::fnv::step(hash, *byte)
-    });
     let info = FontInfo {
-        id: FontId::new(format!("{IMPORTED_PREFIX}{hash:016x}")),
+        id: imported_font_id(&bytes),
         name,
     };
     Ok(ImportedFont { info, bytes })
+}
+
+/// The id a font file gets when it is imported: named by its content, so
+/// the same file has the same id on every device.
+pub fn imported_font_id(bytes: &[u8]) -> FontId {
+    let hash = bytes.iter().fold(crate::fnv::OFFSET_BASIS, |hash, byte| {
+        crate::fnv::step(hash, *byte)
+    });
+    FontId::new(format!("{IMPORTED_PREFIX}{hash:016x}"))
 }
 
 /// The font's family and style, as it names them.

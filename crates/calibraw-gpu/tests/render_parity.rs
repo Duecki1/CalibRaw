@@ -7,6 +7,10 @@
 //! (see [`input`]). The golden is `<name>.png` beside it, a 16-bit PNG in the
 //! input's output colour space (sRGB unless the input names another).
 //!
+//! A `masks-<input>` case exports the masks of its edit instead, as the app's
+//! mask export writes them: `<name>-mask-<NN>.png` beside it is mask `NN`'s
+//! golden, 16-bit greyscale coverage, compared as the colour goldens are.
+//!
 //! Cases render on the machine's GPU, or wgpu's software adapter without one
 //! (Mesa's lavapipe in CI). GPUs round differently, so a render matches when
 //! the mean colour of every [`BLOCK_EDGE`]-pixel square stays within
@@ -26,10 +30,11 @@
 use calibraw_core::luts::ResolvedLook;
 use calibraw_core::sidecar::{self, EditState};
 use calibraw_gpu::pipeline::{
-    build_proxy, spawn_tiled_export, CameraColorModel, CameraWhiteBalanceModel, CfaKind,
-    CompactPixelMap, ExportBitDepth, ExportEvent, ExportFiles, ExportFormat, ExportMetadata,
-    ExportSettings, ExportTarget, LinearSampleFormat, LoadedRaw, OutputColorSpace, ProfileColor,
-    ProxySpec, RasterClipping, SourceCorrections, TileSpec, TiledExportJob, ToneCurve,
+    build_proxy, export_mask_pngs, spawn_tiled_export, CameraColorModel, CameraWhiteBalanceModel,
+    CfaKind, CompactPixelMap, ExportBitDepth, ExportEvent, ExportFiles, ExportFormat,
+    ExportMetadata, ExportSettings, ExportTarget, LinearSampleFormat, LoadedRaw, MaskPngJob,
+    OutputColorSpace, ProfileColor, ProxySpec, RasterClipping, SourceCorrections, TileSpec,
+    TiledExportJob, ToneCurve,
 };
 use calibraw_gpu::{request_headless_device, wgpu, HeadlessAdapter, HeadlessDeviceRequest};
 use image::{ImageBuffer, Rgb, RgbImage};
@@ -74,10 +79,12 @@ fn rendered_cases_match_their_goldens() {
             "{input_name}-{}",
             case.file_stem().unwrap().to_string_lossy()
         );
-        let rendered = output.join(format!("{name}.png"));
+        // Each render beside the golden it is compared with.
+        let mut renders = Vec::new();
         if let Some(stem) = input_name.strip_prefix("thumbnail-png-") {
             // Library thumbnails are already display encoded. Compare them
             // directly, without passing through a second view transform.
+            let rendered = output.join(format!("{name}.png"));
             let path = root.join("../formats/image").join(format!("{stem}.png"));
             let thumb = calibraw_core::pipeline::load_raw_thumbnail(&path, WIDTH / 2).unwrap();
             image::save_buffer(
@@ -88,7 +95,24 @@ fn rendered_cases_match_their_goldens() {
                 image::ColorType::Rgba8,
             )
             .unwrap();
+            renders.push((rendered, case.with_extension("png")));
+        } else if let Some(input_name) = input_name.strip_prefix("masks-") {
+            let stem = case.file_stem().unwrap().to_string_lossy();
+            let edits = edits(&case);
+            let files: Vec<_> = (1..=edits.masks.masks.len())
+                .map(|number| {
+                    let file = format!("-mask-{number:02}.png");
+                    (
+                        output.join(format!("{name}{file}")),
+                        case.with_file_name(format!("{stem}{file}")),
+                    )
+                })
+                .collect();
+            let targets: Vec<_> = files.iter().map(|(rendered, _)| rendered.clone()).collect();
+            export_masks(input(input_name), edits, &targets);
+            renders.extend(files);
         } else {
+            let rendered = output.join(format!("{name}.png"));
             render(
                 &gpu.device,
                 &gpu.queue,
@@ -97,32 +121,35 @@ fn rendered_cases_match_their_goldens() {
                 TileSpec::default(),
                 &rendered,
             );
+            renders.push((rendered, case.with_extension("png")));
         }
-        let golden = case.with_extension("png");
-        if bless {
-            fs::copy(&rendered, &golden).unwrap();
-            continue;
-        }
-        let actual = image::open(&rendered).unwrap().into_rgb16();
-        let Ok(expected) = image::open(&golden) else {
-            // Goldens are local-only (gitignored), so CI has none to compare.
-            if std::env::var_os("CI").is_some() {
+        for (rendered, golden) in renders {
+            let name = rendered.file_stem().unwrap().to_string_lossy();
+            if bless {
+                fs::copy(&rendered, &golden).unwrap();
                 continue;
             }
-            failures.push(format!("{name}: no golden at {}", golden.display()));
-            continue;
-        };
-        let expected = expected.into_rgb16();
-        let difference = largest_block_difference(&expected, &actual);
-        if difference > BLOCK_TOLERANCE {
-            let diff = output.join(format!("{name}.diff.png"));
-            difference_image(&expected, &actual).save(&diff).unwrap();
-            failures.push(format!(
-                "{name}: a square's mean moved by {:.1} 8-bit levels; see {} and {}",
-                difference * 255.0,
-                rendered.display(),
-                diff.display()
-            ));
+            let actual = image::open(&rendered).unwrap().into_rgb16();
+            let Ok(expected) = image::open(&golden) else {
+                // Goldens are local-only (gitignored), so CI has none to compare.
+                if std::env::var_os("CI").is_some() {
+                    continue;
+                }
+                failures.push(format!("{name}: no golden at {}", golden.display()));
+                continue;
+            };
+            let expected = expected.into_rgb16();
+            let difference = largest_block_difference(&expected, &actual);
+            if difference > BLOCK_TOLERANCE {
+                let diff = output.join(format!("{name}.diff.png"));
+                difference_image(&expected, &actual).save(&diff).unwrap();
+                failures.push(format!(
+                    "{name}: a square's mean moved by {:.1} 8-bit levels; see {} and {}",
+                    difference * 255.0,
+                    rendered.display(),
+                    diff.display()
+                ));
+            }
         }
     }
     assert!(
@@ -486,16 +513,10 @@ fn render(
 ) {
     // As the app renders an edit, with the cards that are switched off at rest.
     let edits = edits.into_applied();
-    let corrections = SourceCorrections {
-        hot_pixels: edits.exposure.removes_hot_pixels(),
-        lens: edits.lens.requested_correction(&input.raw),
-    };
-    let raw = corrections
-        .apply(&input.raw)
-        .unwrap_or_else(|error| panic!("{}: lens correction: {error:#}", path.display()))
-        .unwrap_or(input.raw);
     let color_space = input.color_space;
-    let raw = if input.binned {
+    let binned = input.binned;
+    let raw = corrected_source(input.raw, &edits, path);
+    let raw = if binned {
         build_proxy(
             &raw,
             ProxySpec {
@@ -541,6 +562,38 @@ fn render(
             Err(_) => panic!("{}: the export stopped without finishing", path.display()),
         }
     }
+}
+
+/// The source the app prepares from `raw` before it renders `edits`
+/// (`SourceCorrections`); `path` names the case in a panic.
+fn corrected_source(raw: LoadedRaw, edits: &EditState, path: &Path) -> LoadedRaw {
+    let corrections = SourceCorrections {
+        hot_pixels: edits.exposure.removes_hot_pixels(),
+        lens: edits.lens.requested_correction(&raw),
+    };
+    corrections
+        .apply(&raw)
+        .unwrap_or_else(|error| panic!("{}: lens correction: {error:#}", path.display()))
+        .unwrap_or(raw)
+}
+
+/// Writes every mask of `edits` as the app's mask export does, mask `i` to
+/// `targets[i]`, from the full-size source (a binned input is not binned).
+fn export_masks(input: Input, edits: EditState, paths: &[PathBuf]) {
+    let edits = edits.into_applied();
+    let raw = corrected_source(input.raw, &edits, &paths[0]);
+    let job = MaskPngJob {
+        raw: Arc::new(raw),
+        geometry: edits.geometry.sanitized(),
+        layers: (0..edits.masks.masks.len()).collect(),
+        masks: Arc::unwrap_or_clone(edits.masks),
+    };
+    let targets: Vec<_> = paths
+        .iter()
+        .map(|path| ExportTarget::File(path.clone()))
+        .collect();
+    export_mask_pngs(&job, &targets, &AtomicBool::new(false), &mut |_, _| {})
+        .unwrap_or_else(|error| panic!("{}: {error:#}", paths[0].display()));
 }
 
 /// The largest change of a square's mean in any channel, in output units;

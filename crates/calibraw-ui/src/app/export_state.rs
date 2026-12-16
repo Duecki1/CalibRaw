@@ -167,6 +167,11 @@ pub(crate) enum ExportFolderRequest {
     Replay {
         document_generation: u64,
     },
+    /// The open photo's masks, or only mask `only`.
+    Masks {
+        only: Option<usize>,
+        document_generation: u64,
+    },
     Batch {
         targets: Vec<AndroidLibraryExportTarget>,
         settings: ExportSettings,
@@ -287,6 +292,8 @@ pub(super) enum ExportTaskKind {
     Single,
     LibraryBatch,
     Replay,
+    /// The open photo's masks as images (`processing_export::mask_export`).
+    Masks,
 }
 
 /// The steps of one export, in order: the AI denoise its edit needs, then
@@ -354,6 +361,14 @@ pub(super) enum ExportTaskReceiver {
     Tiled(mpsc::Receiver<ExportItemEvent>),
     LibraryBatch(mpsc::Receiver<LibraryBatchExportEvent>),
     Replay(mpsc::Receiver<ReplayExportEvent>),
+    Masks(mpsc::Receiver<MaskExportEvent>),
+}
+
+pub(super) enum MaskExportEvent {
+    /// Output rows written, of all the files' rows together.
+    Progress { done: usize, total: usize },
+    /// The first file written, or why the export stopped.
+    Finished(Result<PathBuf, String>),
 }
 
 pub(super) enum ReplayExportEvent {
@@ -562,8 +577,10 @@ pub(crate) struct ExportState {
     pub(crate) frame: FrameState,
     /// Cuts the next export of the open photo into slides while it is on; see `app::carousel`.
     pub(crate) carousel: CarouselState,
-    /// The finished carousel being published, slide by slide.
+    /// The finished carousel or mask export being published, file by file.
     pub(crate) slide_publish: Option<processing_export::SlidePublish>,
+    /// Where the running mask export writes, one destination per mask.
+    pub(super) mask_destinations: Option<Vec<ExportDestination>>,
 }
 
 /// What the next export of the open photo writes, as the Export panel's Size

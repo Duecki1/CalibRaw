@@ -364,6 +364,56 @@ pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnEffectGr
         });
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnEditPackagePicked<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    staging_directory: JString<'local>,
+    error: JString<'local>,
+) {
+    unowned_env
+        .with_env(|_env| -> jni::errors::Result<()> {
+            queue_staged_files(edit_package_results(), &staging_directory, &error);
+            Ok(())
+        })
+        .resolve_with::<LogContextErrorAndDefault, _>(|| {
+            "CalibRawActivity.nativeOnEditPackagePicked".to_owned()
+        });
+}
+
+/// `DocumentSaver`'s answer: an error, a cancelled dialog (both empty) or
+/// where the file was saved.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnDocumentSaved<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    location: JString<'local>,
+    error: JString<'local>,
+) {
+    unowned_env
+        .with_env(|_env| -> jni::errors::Result<()> {
+            let location = location.to_string();
+            let error = error.to_string();
+            let result = if !error.is_empty() {
+                DocumentSaveResult::Failed(error)
+            } else if location.is_empty() {
+                DocumentSaveResult::Cancelled
+            } else {
+                DocumentSaveResult::Saved(location)
+            };
+            if let Ok(mut queue) = document_save_results().lock() {
+                queue.push_back(result);
+            }
+            request_repaint();
+            Ok(())
+        })
+        .resolve_with::<LogContextErrorAndDefault, _>(|| {
+            "CalibRawActivity.nativeOnDocumentSaved".to_owned()
+        });
+}
+
 /// Queues a staging importer's result: an error, a cancelled picker (an
 /// empty folder) or the folder the picked files were copied into.
 fn queue_staged_files(

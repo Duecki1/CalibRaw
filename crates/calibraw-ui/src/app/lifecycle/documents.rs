@@ -78,35 +78,52 @@ impl CalibRawApp {
         }
     }
 
+    /// Opens the media-library photo again once its saved edit was replaced,
+    /// for the reason `after` gives.
     pub(crate) fn reload_android_library_document_after_reset(
         &mut self,
         uri: &str,
         display_name: &str,
+        after: ReloadAfter,
     ) {
         if self.android.picker_pending {
-            self.report_error(ErrorKind::OpenPhoto, tr_fmt("Could not reload {display_name} after resetting adjustments because another Android document operation is still pending.", &[("display_name", &display_name)]));
+            let message = match after {
+                ReloadAfter::Reset => tr_fmt("Could not reload {display_name} after resetting adjustments because another Android document operation is still pending.", &[("display_name", &display_name)]),
+                ReloadAfter::EditImport => tr_fmt("Could not reload {display_name} with its imported edit because another Android document operation is still pending.", &[("display_name", &display_name)]),
+            };
+            self.report_error(ErrorKind::OpenPhoto, message);
             return;
         }
         self.export.android_batch_load_pending = false;
-        self.android.pending_android_library_reset_reload = true;
+        self.android.pending_android_library_reload = Some(after);
         match self.platform.open_library_document(uri, display_name) {
             Ok(()) => {
                 self.android.picker_pending = true;
                 self.ui.notice = None;
-                self.ui.status = tr_fmt(
-                    "Reloading {display_name} after reset…",
-                    &[("display_name", &display_name)],
-                );
+                self.ui.status = match after {
+                    ReloadAfter::Reset => tr_fmt(
+                        "Reloading {display_name} after reset…",
+                        &[("display_name", &display_name)],
+                    ),
+                    ReloadAfter::EditImport => tr_fmt(
+                        "Reloading {display_name} with its imported edit…",
+                        &[("display_name", &display_name)],
+                    ),
+                };
             }
             Err(error) => {
-                self.android.pending_android_library_reset_reload = false;
-                self.report_error(
-                    ErrorKind::OpenPhoto,
-                    tr_fmt(
+                self.android.pending_android_library_reload = None;
+                let message = match after {
+                    ReloadAfter::Reset => tr_fmt(
                         "Could not reload {display_name} after resetting adjustments: {error}",
                         &[("display_name", &display_name), ("error", &error)],
                     ),
-                );
+                    ReloadAfter::EditImport => tr_fmt(
+                        "Could not reload {display_name} with its imported edit: {error}",
+                        &[("display_name", &display_name), ("error", &error)],
+                    ),
+                };
+                self.report_error(ErrorKind::OpenPhoto, message);
             }
         }
     }

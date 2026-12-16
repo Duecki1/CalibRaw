@@ -8,7 +8,7 @@ background work follows. Update it in the change that alters a boundary.
 
 | Crate | Owns | May depend on | Must not depend on |
 |---|---|---|---|
-| `calibraw-core` | Image and edit models, colour mathematics, geometry, parameter validation, RAW/rendered loading, sidecars, presets, the LUT library and `.cube` parsing (`luts`), thumbnail cache | std, decoding and serde crates | any other CalibRaw crate, egui/eframe |
+| `calibraw-core` | Image and edit models, colour mathematics, geometry, parameter validation, RAW/rendered loading, sidecars, edit packages (`sidecar::package`, a sidecar with the LUT and imported fonts it uses), mask coverage at export size (`MaskOutput`), presets, the LUT library and `.cube` parsing (`luts`), thumbnail cache | std, decoding and serde crates | any other CalibRaw crate, egui/eframe |
 | `calibraw-gpu` | Headless devices (`device`), adapter memory queries (`memory/`), GPU resource planning, WGSL composition, processing passes, readback, tiled export and file encoding | `calibraw-core`, wgpu, naga_oil; in `memory/`, the platform APIs under wgpu (`windows` DXGI, `ash`, `objc2-metal`) | UI crates, egui/eframe |
 | `calibraw-ai` | AI configuration and device capabilities (`config`), ONNX Runtime loading, its WebGPU plugin and the automatic packages (`runtime/`), where sessions run (GPU if they fit in free memory, else CPU), CPU memory admission, CPU fallback, GPU failure handling and platform and provider quirks (`placement/`), the model table, downloads and installation (`registry/`), the session slot (`slot`), the job worker (`jobs`), each model's measured run times (`run_times`), how well each AI quality suits the device (`suitability`), model-specific pre/postprocessing (`models/`) | `calibraw-core`, `calibraw-gpu` (denoise/remove render paths) | UI crates, egui/eframe |
 | `calibraw-ffi` | C ABI and the Android JNI bridge: storage, pickers, export publishing, notifications, replay encoder | `calibraw-core` (sidecar types), jni, android-activity | processing crates, UI crates, egui/eframe |
@@ -83,6 +83,22 @@ change that establishes a boundary, not in advance.
   so slides continue each other pixel for pixel; a watermark is placed on every
   slide, each as its own frame. Its switch and placement belong to the open
   photo and are not saved in the sidecar.
+- A mask export (`export_mask_pngs`, `export/masks.rs`) writes each mask as a
+  16-bit greyscale PNG of linear coverage that lies pixel for pixel over a
+  full-size export without resize or frame. The coverage is computed on the
+  CPU in strips (`MaskOutput`): the mask is rasterized in source space as the
+  preview does, then sampled through the export's inverse geometry, so no GPU
+  work and no rendered photo is needed. Files go through the export's staged
+  targets, so a cancelled or failed export leaves none behind.
+- An edit file (`.calibraw-edit`, `sidecar::package::EditPackage`) is a ZIP
+  archive of a manifest, the photo's sidecar as saved, its LUT and its
+  imported fonts; a resource the exporting device lacks is listed as missing.
+  It is built and read in calibraw-core without UI types, so a transfer to
+  another device can send the same file. A read treats it as untrusted: the
+  file, every member and the manifest have size limits, member names must be
+  relative without `..`, a LUT must hash to its id, and a newer format
+  version is refused. A bare `.calibraw` sidecar is read as a package of the
+  sidecar alone.
 - A framed export (`ExportSettings::frame`, `export/frame.rs`) renders the
   photo exactly as without a frame and adds flat borders around its encoded
   rows on their way to the encoder (`FrameWriter`), so tiles, resize and
@@ -269,6 +285,8 @@ not ready (`effect_programs_ready`).
 | Text font / Image picture (`app/effect_graphics.rs`) | one request in `EffectGraphicsState`: its picker, then one receiver reading the file (an image is decoded; a font is copied into `fonts/` beside the settings and registered) | another request is refused while one is open | the file goes to the instance that asked while the document and edit revision still match | error dialog |
 | Export watermark image | one receiver in `WatermarkState`: the saved image read at start-up, or a newly chosen one decoded and kept as `watermark.png` beside the settings | none; the card cannot choose another image while a load runs, and a picker result that arrives meanwhile replaces it | none; the watermark is an app setting, not part of a document, and each export takes the image it holds when it starts | error dialog; a saved image that cannot be read turns an image watermark off |
 | Sidecar save | `VecDeque` of requests, one write in flight | none; writes are short | requests carry `generation` and `revision`; stale completions are ignored | failure keeps a recovery request and shows a dialog |
+| Mask export (`app/processing_export/mask_export.rs`) | one `ExportTask` of kind `Masks` on a `calibraw-mask-export` thread, from a snapshot of the open photo's source, geometry and applied masks; on Android the files are then published like carousel slides (`SlidePublish`) | the task's `AtomicBool`, checked between strips | none; the snapshot is exported whatever opens next | staged files are discarded; error notice |
+| Edit file export and import (`app/edit_package.rs`) | export: the open photo's edit is captured on the UI thread, a library photo's read by the media-library job; the package is built and written atomically on a worker, on Android to the cache and then copied to the picked document by `DocumentSaver`. Import: the file is read and its fonts installed on a worker, its LUT added to the library, then the edit is restored as a reset is (same photo) or pasted with every group (another photo) | none; one export, one import at a time | the target photo is checked again before the edit is applied | error dialog; missing resources are named in a notice |
 | Library adjustment actions | one media-library job waits for earlier sidecar and rating saves, then reads or updates the selected photos on a worker. The UI captures the open edit and applies a transfer to the open photo last | a modal holds conflicting input while the job runs | the open photo is checked again on completion | each failed photo is reported alongside the successful count |
 | Histogram and clipping display | first use starts a worker to build each tool's compute pipeline. The UI polls for it and the clipping composites share one program across sizes | none | the device resources belong to the editor, independent of the selected photo | a disconnected compiler is logged |
 | Developed-thumbnail refresh (`app/sidecar_persistence/developed_thumbnail.rs`) | after each save of the open photo, a `calibraw-developed-thumbnail-check` thread checks the cached developed thumbnail against the sidecar, which on Android reads it through the storage provider, so never on the UI thread; a stale or missing one queues a render from the preview once it is current, read back on a `calibraw-developed-thumbnail` thread | a newer save replaces the check slot, dropping the older result | a check is applied only while its document is open; the render starts only while the job's revision is the saved one | a failed check queues the render; a failed render is logged |

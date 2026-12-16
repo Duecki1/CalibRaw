@@ -29,6 +29,7 @@ impl ExportTask {
                 ExportTaskKind::LibraryBatch => tr("Preparing batch export…").to_owned(),
                 ExportTaskKind::Replay => tr("Preparing edit replay…").to_owned(),
                 ExportTaskKind::Single => tr("Preparing tiled export…").to_owned(),
+                ExportTaskKind::Masks => tr("Preparing masks…").to_owned(),
             },
             completed: 0,
             total,
@@ -98,6 +99,7 @@ impl ExportTask {
             ExportTaskKind::LibraryBatch => tr("Cancelling batch export…").to_owned(),
             ExportTaskKind::Replay => tr("Cancelling edit replay…").to_owned(),
             ExportTaskKind::Single => tr("Cancelling export…").to_owned(),
+            ExportTaskKind::Masks => tr("Cancelling mask export…").to_owned(),
         };
     }
 }
@@ -695,6 +697,9 @@ impl CalibRawApp {
             (ExportTaskKind::Replay, _) => {
                 return Err(tr("edit replay uses its dedicated export worker").to_owned());
             }
+            (ExportTaskKind::Masks, _) => {
+                return Err(tr("mask export uses its dedicated worker").to_owned());
+            }
         };
         let output = request.output.clone();
         let receiver = spawn_export_item(request, Arc::clone(&cancellation));
@@ -728,14 +733,10 @@ impl CalibRawApp {
     }
 
     pub(in crate::app) fn poll_export_worker(&mut self, _frame: &eframe::Frame) {
-        if self
-            .export
-            .task
-            .as_ref()
-            .is_some_and(|task| task.kind == ExportTaskKind::Replay)
-        {
-            self.poll_edit_replay_worker();
-            return;
+        match self.export.task.as_ref().map(|task| task.kind) {
+            Some(ExportTaskKind::Replay) => return self.poll_edit_replay_worker(),
+            Some(ExportTaskKind::Masks) => return self.poll_mask_export_worker(),
+            _ => {}
         }
 
         let (events, disconnected) = match self

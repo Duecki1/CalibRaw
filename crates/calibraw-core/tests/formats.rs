@@ -14,6 +14,11 @@
 //!   saving each of two reviews, `read_back` the review then read.
 //! - `export/*.json`: the XMP packet an export embeds for a `review` (or
 //!   none) and the AI-edit mark when `ai_edited`.
+//! - `edit/*.calibraw-edit`: edit files as the library's Import edit reads
+//!   them: the photo, the LUT and fonts they carry (by size) and those they
+//!   lack, and their sidecar read as a `sidecar` fixture is.
+//!   `edit/*.calibraw` is a bare sidecar, read as an edit file of the photo
+//!   its name names.
 //!
 //! A file CalibRaw rejects expects `{"error": message}`. To add a case, add
 //! the file and run this test with `CALIBRAW_PARITY_BLESS=1`, which writes
@@ -27,6 +32,7 @@ use base64::Engine as _;
 use calibraw_core::presets::xmp::read_xmp_preset_file;
 use calibraw_core::presets::Preset;
 use calibraw_core::sidecar;
+use calibraw_core::sidecar::package::EditPackage;
 use calibraw_core::sidecar::xmp_review::{
     set_xmp_review_settings, XmpReviewSettings, XmpReviewSync, XmpSidecarName,
 };
@@ -36,7 +42,7 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-const KINDS: [(&str, &str); 7] = [
+const KINDS: [(&str, &str); 9] = [
     ("sidecar", "json"),
     ("preset", "json"),
     ("xmp", "xmp"),
@@ -44,6 +50,8 @@ const KINDS: [(&str, &str); 7] = [
     ("review", "jpg"),
     ("review", "tif"),
     ("export", "json"),
+    ("edit", "calibraw-edit"),
+    ("edit", "calibraw"),
 ];
 const EXPECTED_SUFFIX: &str = ".expected.json";
 
@@ -105,6 +113,7 @@ fn read(kind: &str, path: &Path) -> Value {
         "xmp" => read_xmp(path),
         "review" => read_review(path),
         "export" => read_export(path),
+        "edit" => read_edit(path),
         _ => unreachable!("KINDS lists every kind"),
     };
     result.unwrap_or_else(|error| json!({ "error": error }))
@@ -112,6 +121,11 @@ fn read(kind: &str, path: &Path) -> Value {
 
 fn read_sidecar(path: &Path) -> Result<Value, String> {
     let loaded = sidecar::decode(&fs::read(path).unwrap()).map_err(|error| error.to_string())?;
+    saved_sidecar(loaded)
+}
+
+/// A read sidecar and the sidecar CalibRaw saves from it.
+fn saved_sidecar(loaded: sidecar::LoadedSidecar) -> Result<Value, String> {
     let start = sidecar::SidecarStart::Keep
         .fingerprint(loaded.start)
         .map_err(|error| error.to_string())?;
@@ -126,6 +140,27 @@ fn read_sidecar(path: &Path) -> Result<Value, String> {
         "migrated": loaded.migrated,
         "edited": loaded.edited,
         "saved": parse(&saved.bytes),
+    }))
+}
+
+fn read_edit(path: &Path) -> Result<Value, String> {
+    let package = EditPackage::read_path(path).map_err(|error| error.to_string())?;
+    let luts: Vec<_> = package
+        .luts()
+        .iter()
+        .map(|lut| json!({ "id": lut.id, "name": lut.name, "bytes": lut.bytes.len() }))
+        .collect();
+    let fonts: Vec<_> = package
+        .fonts()
+        .iter()
+        .map(|font| json!({ "id": font.id, "bytes": font.bytes.len() }))
+        .collect();
+    Ok(json!({
+        "photo": package.photo(),
+        "luts": luts,
+        "fonts": fonts,
+        "missing": package.missing(),
+        "sidecar": saved_sidecar(package.into_sidecar())?,
     }))
 }
 

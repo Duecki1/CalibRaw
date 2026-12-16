@@ -1,10 +1,10 @@
 //! The Android backend: the JNI bridge in `calibraw-ffi`.
 
 use super::service::{
-    CameraProfileFolderResult, ExportFolderPick, ExportPublishResult, GpuLossRecovery,
-    ImportProgress, ImportedLibraryDocument, LibraryDocument, LibraryFolder, LinkFolderResult,
-    LinkedFolder, ListedSidecar, PhotoFolderAccess, PickedDocument, PickedFolder, PickerResult,
-    Platform, PublishFolder, PublishedExport, ReplayVideoEncoder, StagedFilesResult,
+    CameraProfileFolderResult, DocumentSaveResult, ExportFolderPick, ExportPublishResult,
+    GpuLossRecovery, ImportProgress, ImportedLibraryDocument, LibraryDocument, LibraryFolder,
+    LinkFolderResult, LinkedFolder, ListedSidecar, PhotoFolderAccess, PickedDocument, PickedFolder,
+    PickerResult, Platform, PublishFolder, PublishedExport, ReplayVideoEncoder, StagedFilesResult,
     TaskNotification,
 };
 use super::PlatformCaps;
@@ -301,6 +301,33 @@ impl Platform for AndroidPlatform {
         calibraw_ffi::open_font_file(&self.app)
     }
 
+    fn take_edit_package_result(&self) -> Option<StagedFilesResult> {
+        calibraw_ffi::take_edit_package_result().map(staged_files_result)
+    }
+
+    fn open_edit_package(&self) -> Result<(), String> {
+        calibraw_ffi::open_edit_package(&self.app)
+    }
+
+    fn save_document(
+        &self,
+        path: &Path,
+        display_name: &str,
+        mime_type: &str,
+    ) -> Result<(), String> {
+        calibraw_ffi::save_document(&self.app, path, display_name, mime_type)
+    }
+
+    fn take_document_save_result(&self) -> Option<DocumentSaveResult> {
+        calibraw_ffi::take_document_save_result().map(|result| match result {
+            calibraw_ffi::DocumentSaveResult::Saved(location) => {
+                DocumentSaveResult::Saved(location)
+            }
+            calibraw_ffi::DocumentSaveResult::Cancelled => DocumentSaveResult::Cancelled,
+            calibraw_ffi::DocumentSaveResult::Failed(error) => DocumentSaveResult::Failed(error),
+        })
+    }
+
     fn remove_camera_profile_mirror(&self, path: &Path) -> Result<(), String> {
         calibraw_ffi::remove_camera_profile_mirror(&self.app, path)
     }
@@ -531,6 +558,24 @@ impl Platform for AndroidPlatform {
             display_name,
             editing_time_ms,
             camera_match,
+        )
+    }
+
+    fn restore_edits(
+        &self,
+        raw_uri: &str,
+        display_name: &str,
+        edits: EditState,
+        start: SidecarStart,
+        editing_time_ms: Option<u64>,
+    ) -> Result<(), String> {
+        calibraw_ffi::restore_android_edits(
+            &self.app,
+            raw_uri,
+            display_name,
+            edits,
+            start,
+            editing_time_ms,
         )
     }
 

@@ -56,6 +56,10 @@ pub(crate) enum ErrorKind {
     Settings,
     Tip,
     EditNotApplied,
+    /// An edit file could not be saved.
+    EditExport,
+    /// An edit file could not be read or applied.
+    EditImport,
     LibraryAdjustments,
     EditedThumbnails,
     PhotoReview,
@@ -107,6 +111,8 @@ impl ErrorKind {
             Self::Settings => tr("Settings error"),
             Self::Tip => tr("Tip unavailable"),
             Self::EditNotApplied => tr("Edit not applied"),
+            Self::EditExport => tr("Edit not exported"),
+            Self::EditImport => tr("Edit not imported"),
             Self::LibraryAdjustments => tr("Library adjustment failed"),
             Self::EditedThumbnails => tr("Edited thumbnails failed"),
             Self::PhotoReview => tr("Rating not saved"),

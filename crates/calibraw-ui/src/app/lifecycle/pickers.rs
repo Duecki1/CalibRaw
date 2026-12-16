@@ -222,6 +222,9 @@ impl CalibRawApp {
             crate::app::DesktopPickerEvent::EffectGraphic(path) => {
                 self.effect_graphic_picked(path);
             }
+            crate::app::DesktopPickerEvent::EditPackage(path) => {
+                self.edit_package_picked(path);
+            }
             _ => {}
         }
     }
@@ -387,6 +390,14 @@ impl CalibRawApp {
             self.effect_graphic_staged(result);
         }
 
+        while let Some(result) = self.platform.take_edit_package_result() {
+            self.edit_package_staged(result);
+        }
+
+        while let Some(result) = self.platform.take_document_save_result() {
+            self.edit_package_document_saved(result);
+        }
+
         while let Some(result) = self.platform.take_picker_result() {
             self.android.picker_pending = false;
             self.android.photo_import = None;
@@ -411,7 +422,7 @@ impl CalibRawApp {
         let requested_open_in_flight = self.android.picker_pending
             || self.export.android_batch_load_pending
             || self.android.pending_android_profile_reload.is_some()
-            || self.android.pending_android_library_reset_reload
+            || self.android.pending_android_library_reload.is_some()
             || self.ai.library_mask_refresh.is_some();
         if requested_open_in_flight {
             // Those workflows finish without user input; check again shortly.
@@ -452,7 +463,7 @@ impl CalibRawApp {
                 let profile_reload_owned_open =
                     self.android.pending_android_profile_reload.is_some();
                 let reset_reload_owned_open =
-                    std::mem::take(&mut self.android.pending_android_library_reset_reload);
+                    self.android.pending_android_library_reload.take().is_some();
                 let library_refresh_owned_open = !batch_owned_open
                     && !profile_reload_owned_open
                     && !reset_reload_owned_open
@@ -526,7 +537,7 @@ impl CalibRawApp {
                 errors,
             } => {
                 self.develop_ui.loading_thumbnail.clear();
-                self.android.pending_android_library_reset_reload = false;
+                self.android.pending_android_library_reload = None;
                 // Batch import completion updates the visible tab directly;
                 // no interactive operation should be cancelled here.
                 self.ui.active_tab = AppTab::Library;
@@ -570,8 +581,7 @@ impl CalibRawApp {
             crate::platform::PickerResult::Cancelled => {
                 self.develop_ui.loading_thumbnail.clear();
                 self.android.pending_android_profile_reload = None;
-                let was_reset_reload =
-                    std::mem::take(&mut self.android.pending_android_library_reset_reload);
+                let library_reload = self.android.pending_android_library_reload.take();
                 if self.export.android_batch_load_pending {
                     self.export.android_batch_load_pending = false;
                     self.complete_android_library_batch_export_item(Err(tr(
@@ -583,9 +593,12 @@ impl CalibRawApp {
                         tr("RAW open was canceled").to_owned(),
                         frame,
                     );
-                } else if was_reset_reload {
-                    self.report_error(ErrorKind::OpenPhoto, tr("The photo could not be reloaded after resetting adjustments. Reopen it from the Library before continuing in Develop.")
-                            .to_owned(),);
+                } else if let Some(after) = library_reload {
+                    let message = match after {
+                        ReloadAfter::Reset => tr("The photo could not be reloaded after resetting adjustments. Reopen it from the Library before continuing in Develop."),
+                        ReloadAfter::EditImport => tr("The photo could not be reloaded with its imported edit. Reopen it from the Library before continuing in Develop."),
+                    };
+                    self.report_error(ErrorKind::OpenPhoto, message.to_owned());
                 } else {
                     self.ui.notice = Some(tr("No photos selected.").to_owned());
                 }
@@ -597,8 +610,8 @@ impl CalibRawApp {
                 self.develop_ui.loading_thumbnail.clear();
                 let was_profile_reload =
                     self.android.pending_android_profile_reload.take().is_some();
-                let was_reset_reload =
-                    std::mem::take(&mut self.android.pending_android_library_reset_reload);
+                let library_reload = self.android.pending_android_library_reload.take();
+                let was_reset_reload = library_reload.is_some();
                 if self.export.android_batch_load_pending
                     && !was_profile_reload
                     && !was_reset_reload
@@ -618,11 +631,16 @@ impl CalibRawApp {
                                 "Could not reload RAW for camera profile: {error}",
                                 &[("error", &error)],
                             )
-                        } else if was_reset_reload {
-                            tr_fmt(
-                                "Could not reload the photo after resetting adjustments: {error}",
-                                &[("error", &error)],
-                            )
+                        } else if let Some(after) = library_reload {
+                            let message = match after {
+                                ReloadAfter::Reset => {
+                                    "Could not reload the photo after resetting adjustments: {error}"
+                                }
+                                ReloadAfter::EditImport => {
+                                    "Could not reload the photo with its imported edit: {error}"
+                                }
+                            };
+                            tr_fmt(message, &[("error", &error)])
                         } else {
                             tr_fmt(
                                 "Could not import the selected file: {error}",

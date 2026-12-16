@@ -73,6 +73,7 @@ mod brush_adjust;
 mod carousel;
 mod compare;
 mod develop_state;
+mod edit_package;
 mod effect_graphics;
 mod effect_handles;
 mod export_state;
@@ -103,6 +104,7 @@ pub(crate) use compare::{
 };
 pub(crate) use decoded_raw_cache::{DecodeKey, DecodeRequest, DecodedRaw, DecodedRawCache};
 pub(crate) use develop_state::*;
+pub(crate) use edit_package::{EditPackageState, ReloadAfter};
 pub(crate) use effect_graphics::{
     EffectGraphicRequest, EffectGraphicsState, GraphicPick, GraphicPickKind,
 };

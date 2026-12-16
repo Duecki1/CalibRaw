@@ -21,6 +21,7 @@ use std::sync::Arc;
 mod edit_fingerprint;
 mod files;
 mod mask_assets;
+pub mod package;
 mod remove_assets;
 mod size_limits;
 pub mod xmp_review;

@@ -217,6 +217,8 @@ struct MaskStripRequests {
     add_component: Option<(MaskKind, MaskCombineMode)>,
     duplicate_mask: Option<(usize, bool)>,
     paste_mask: Option<usize>,
+    /// Export this mask as an image.
+    export_mask: Option<usize>,
     duplicate_component: Option<(usize, usize, bool)>,
     paste_component: Option<(usize, usize)>,
     /// The selected component was tapped again in the mask selector: show

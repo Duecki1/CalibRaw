@@ -125,6 +125,19 @@ impl LutState {
         self.library.as_ref()?.entry(id)
     }
 
+    /// Adds the `.cube` file `bytes`, named as [`LutLibrary::import`] names
+    /// it; nothing changes when the library already holds it.
+    pub(crate) fn import_bytes(&mut self, bytes: &[u8], file_name: &str) -> Result<(), String> {
+        let library = self
+            .library
+            .as_mut()
+            .ok_or_else(|| tr("the LUT library is not available").to_owned())?;
+        library
+            .import(bytes, file_name)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
     /// Reads library LUTs on any thread.
     pub(crate) fn store(&self) -> Option<LutStore> {
         self.library.as_ref().map(|library| library.store().clone())

@@ -56,6 +56,8 @@ public final class CalibRawActivity extends NativeActivity {
     private static final int OPEN_EFFECT_IMAGE = 1007;
     private static final int OPEN_FONT_FILE = 1008;
     private static final int OPEN_EXPORT_FOLDER = 1009;
+    private static final int OPEN_EDIT_PACKAGE = 1010;
+    private static final int SAVE_DOCUMENT = 1011;
     // A launch with this extra set to true times GPU processing stages
     // (`cargo xtask android-bench`).
     private static final String EXTRA_GPU_STAGE_TIMING = "de.duecki.calibraw.GPU_STAGE_TIMING";
@@ -66,6 +68,8 @@ public final class CalibRawActivity extends NativeActivity {
     private StagedFileImporter watermarkImporter;
     private StagedFileImporter effectImageImporter;
     private StagedFileImporter fontImporter;
+    private StagedFileImporter editPackageImporter;
+    private DocumentSaver documentSaver;
     private ExportPublisher exportPublisher;
     private TaskNotificationController taskNotificationController;
     // Created on first use; UI thread only.
@@ -172,6 +176,9 @@ public final class CalibRawActivity extends NativeActivity {
                 CalibRawActivity::nativeOnEffectGraphicPicked);
         fontImporter = new StagedFileImporter(
                 this, StagedFileImporter.FONT, CalibRawActivity::nativeOnEffectGraphicPicked);
+        editPackageImporter = new StagedFileImporter(
+                this, StagedFileImporter.EDIT, CalibRawActivity::nativeOnEditPackagePicked);
+        documentSaver = new DocumentSaver(this, CalibRawActivity::nativeOnDocumentSaved);
         exportPublisher = new ExportPublisher(
                 this,
                 storageManager,
@@ -459,6 +466,8 @@ public final class CalibRawActivity extends NativeActivity {
     private static native void nativeOnWatermarkImagePicked(
             String stagingDirectory, String error);
     private static native void nativeOnEffectGraphicPicked(String stagingDirectory, String error);
+    private static native void nativeOnEditPackagePicked(String stagingDirectory, String error);
+    private static native void nativeOnDocumentSaved(String location, String error);
     private static native void nativeOnExportPublished(
             String location, String uri, String error, String fallbackReason);
     private static native void nativeOnExportFolderPicked(
@@ -504,6 +513,18 @@ public final class CalibRawActivity extends NativeActivity {
                 fontImporter.createFilePickerIntent(), OPEN_FONT_FILE));
     }
 
+    public void openEditPackage() {
+        runOnUiThread(() -> startActivityForResult(
+                editPackageImporter.createFilePickerIntent(), OPEN_EDIT_PACKAGE));
+    }
+
+    /** Saves the cached file at `cachedPath` where the person chooses. */
+    public void saveDocument(String cachedPath, String displayName, String mimeType) {
+        runOnUiThread(() -> startActivityForResult(
+                documentSaver.createSaveIntent(cachedPath, displayName, mimeType),
+                SAVE_DOCUMENT));
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -523,6 +544,10 @@ public final class CalibRawActivity extends NativeActivity {
             storageManager.handleLinkFolderResult(resultCode, data);
         } else if (requestCode == OPEN_EXPORT_FOLDER) {
             exportPublisher.handleFolderPickerResult(resultCode, data);
+        } else if (requestCode == OPEN_EDIT_PACKAGE) {
+            editPackageImporter.handleFilePickerResult(resultCode, data);
+        } else if (requestCode == SAVE_DOCUMENT) {
+            documentSaver.handleSaveResult(resultCode, data);
         }
     }
 

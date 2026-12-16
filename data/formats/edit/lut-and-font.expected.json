@@ -1,0 +1,304 @@
+{
+  "fonts": [
+    {
+      "bytes": 596428,
+      "id": "imported-ee7af1a5a194aa3f"
+    }
+  ],
+  "luts": [
+    {
+      "bytes": 243,
+      "id": "f29c82e26c7ebcbb",
+      "name": "Warm"
+    }
+  ],
+  "missing": {
+    "fonts": [],
+    "luts": []
+  },
+  "photo": {
+    "bytes": 24117248,
+    "name": "IMG_0001.CR3"
+  },
+  "sidecar": {
+    "edited": true,
+    "migrated": true,
+    "saved": {
+      "edit_fingerprint": "5d367486760bd923",
+      "edits": {
+        "ai_masks_need_update": false,
+        "exposure": {
+          "ai_denoise_amount": 1.0,
+          "ai_denoise_enabled": false,
+          "black_point": 0.0,
+          "blacks": 0.0,
+          "blacks_response": "rgb",
+          "ca_blue": 0.0,
+          "ca_red": 0.0,
+          "chroma_denoise": 0.0,
+          "chromatic_aberration": 0.0,
+          "clarity": 0.0,
+          "color_grading": {
+            "balance": 0.0,
+            "blending": 50.0,
+            "global": {
+              "hue": 0.0,
+              "luminance": 0.0,
+              "saturation": 0.0
+            },
+            "highlights": {
+              "hue": 0.0,
+              "luminance": 0.0,
+              "saturation": 0.0
+            },
+            "midtones": {
+              "hue": 0.0,
+              "luminance": 0.0,
+              "saturation": 0.0
+            },
+            "shadows": {
+              "hue": 0.0,
+              "luminance": 0.0,
+              "saturation": 0.0
+            }
+          },
+          "contrast": 0.0,
+          "dehaze": -50.0,
+          "demosaic_mode": "Reference",
+          "denoise_detail": 50.0,
+          "denoise_quality": "balanced",
+          "dual_threshold": 20.0,
+          "exposure": 0.0,
+          "frequency_chroma": 1.0,
+          "glow_amount": 0.0,
+          "glow_radius": 50.0,
+          "glow_threshold": 60.0,
+          "grain_amount": 0.0,
+          "halation_amount": 0.0,
+          "highlight_clip": 1.0,
+          "highlight_method": "InpaintOpposed",
+          "highlight_reconstruction": 1.0,
+          "highlights": -70.0,
+          "hot_pixel_removal": false,
+          "hsl_hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+          "hsl_luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+          "hsl_saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+          "hue": 0.0,
+          "legacy_highlights": false,
+          "luminance_denoise": 0.0,
+          "point_colors": [],
+          "profile_tone_curve": "applied",
+          "saturation": 0.0,
+          "shadows": 0.0,
+          "sharpen_amount": 0.0,
+          "sharpen_detail": 25.0,
+          "sharpen_masking": 0.0,
+          "sharpen_method": "deconvolution",
+          "sharpen_radius": 0.0,
+          "sigmoid": {
+            "color_processing": "PerChannel",
+            "contrast": 1.5,
+            "display_black_target": 0.0152,
+            "display_white_target": 100.0,
+            "hue_preservation": 100.0,
+            "skew": 0.0
+          },
+          "temperature": 0.0,
+          "texture": 0.0,
+          "tint": 0.0,
+          "tone_curve": {
+            "len": 2,
+            "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+          },
+          "tone_curve_blue": {
+            "len": 2,
+            "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+          },
+          "tone_curve_green": {
+            "len": 2,
+            "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+          },
+          "tone_curve_red": {
+            "len": 2,
+            "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+          },
+          "tone_curve_response": "rgb",
+          "vibrance": 0.0,
+          "vignette_amount": 0.0,
+          "vignette_feather": 50.0,
+          "vignette_highlights": 0.0,
+          "vignette_midpoint": 50.0,
+          "vignette_roundness": 0.0,
+          "white_balance": "as_shot",
+          "whites": 85.0
+        },
+        "geometry": {
+          "aspect_ratio": "original",
+          "crop": [0.0,0.0,1.0,1.0],
+          "flip_horizontal": false,
+          "flip_vertical": false,
+          "horizontal_transform": 0.0,
+          "quarter_turns": 0,
+          "rotation_degrees": 0.0,
+          "vertical_transform": 0.0
+        },
+        "lens": {
+          "enabled": false,
+          "maker": "",
+          "model": ""
+        },
+        "look_lut": {
+          "amount": 0.8,
+          "id": "f29c82e26c7ebcbb",
+          "name": "Warm"
+        },
+        "masks": {
+          "global_effects": [
+            {
+              "effect": "Text",
+              "enabled": true,
+              "settings": {
+                "text": {
+                  "additional": [
+                    {
+                      "align": "center",
+                      "color": [0.1,0.2,0.9],
+                      "font": "noto-serif",
+                      "opacity": 100.0,
+                      "position": [70.0,78.0],
+                      "rotation": -20.0,
+                      "size": 9.0,
+                      "text": "© Serif"
+                    }
+                  ],
+                  "align": "left",
+                  "color": [1.0,0.85,0.2],
+                  "font": "imported-ee7af1a5a194aa3f",
+                  "opacity": 90.0,
+                  "position": [34.0,30.0],
+                  "rotation": 0.0,
+                  "size": 14.0,
+                  "text": "CalibRaw\nText"
+                }
+              }
+            },
+            {
+              "effect": "Image",
+              "enabled": true,
+              "settings": {
+                "image": {
+                  "additional": [
+                    {
+                      "image": "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAYAAAAMJL+VAAACtElEQVR42hXUoUvnMQDG4fUrS9fXTSt2WRUsA6MgLFqH9UBYtA67YU24NrvFZP910xX/gN893/Cp79PeEO7ON7/0W0kXutSVrnWrez3oUU961ote9aZ3fehLJ33rR2eFcPcP8O/PbyVd6FJXutat7vWgRz3pWS961Zve9aEvnfStH51tA06AE+D0N+lCl7rStW51rwc96knPetGr3vSuD33ppG/92DzbBnwCPgGfgM/zhS51pWvd6l4PetSTnvWiV73pXR/60knftn5snm0DNmADNmADNmADNmADNmADNmADNmADNmADNmADNmADNmADNmAfwAIswAIswAIswAIswAIswAIswAIswAIswAIswAIswAIswAKsA5iACZiACZiACZiACZiACZiACZiACZiACZiACZiACZiACZiAeQADMAADMAADMAADMAADMAADMAADMAADMAADMAADMAADMAADMA6gAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgA/oBNEADNEADNEADNEADNEADNEADNEADNEADNEADNEADNEADNEA7gAqogAqogAqogAqogAqogAqogAqogAqogAqogAqogAqogAqoB1AABVAABVAABVAABVAABVAABVAABVAABVAABVAABVAABVAA5QAyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIB9AAiRAAiRXkVxFchXJVSRXkVxFchXJVSRXkVxFchXJVSRXkVxFchXJVSRXkVxFAiRAOoAIiIDo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrsIiAcQAMFdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cdbv4Digglejn/TjEAAAAASUVORK5CYII=",
+                      "opacity": 50.0,
+                      "position": [25.0,80.0],
+                      "rotation": 0.0,
+                      "size": 120.0
+                    }
+                  ],
+                  "image": "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAYAAAAMJL+VAAACtElEQVR42hXUoUvnMQDG4fUrS9fXTSt2WRUsA6MgLFqH9UBYtA67YU24NrvFZP910xX/gN893/Cp79PeEO7ON7/0W0kXutSVrnWrez3oUU961ote9aZ3fehLJ33rR2eFcPcP8O/PbyVd6FJXutat7vWgRz3pWS961Zve9aEvnfStH51tA06AE+D0N+lCl7rStW51rwc96knPetGr3vSuD33ppG/92DzbBnwCPgGfgM/zhS51pWvd6l4PetSTnvWiV73pXR/60knftn5snm0DNmADNmADNmADNmADNmADNmADNmADNmADNmADNmADNmADNmAfwAIswAIswAIswAIswAIswAIswAIswAIswAIswAIswAIswAKsA5iACZiACZiACZiACZiACZiACZiACZiACZiACZiACZiACZiAeQADMAADMAADMAADMAADMAADMAADMAADMAADMAADMAADMAADMA6gAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgA/oBNEADNEADNEADNEADNEADNEADNEADNEADNEADNEADNEADNEA7gAqogAqogAqogAqogAqogAqogAqogAqogAqogAqogAqogAqoB1AABVAABVAABVAABVAABVAABVAABVAABVAABVAABVAABVAA5QAyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIB9AAiRAAiRXkVxFchXJVSRXkVxFchXJVSRXkVxFchXJVSRXkVxFchXJVSRXkVxFAiRAOoAIiIDo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrsIiAcQAMFdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cdbv4Digglejn/TjEAAAAASUVORK5CYII=",
+                  "opacity": 85.0,
+                  "position": [72.0,32.0],
+                  "rotation": 15.0,
+                  "size": 40.0
+                }
+              }
+            }
+          ],
+          "masks": [
+            {
+              "adjustments": {
+                "blacks": 0.0,
+                "blacks_response": "rgb",
+                "clarity": 0.0,
+                "color_grading": {
+                  "balance": 0.0,
+                  "blending": 50.0,
+                  "global": {
+                    "hue": 0.0,
+                    "luminance": 0.0,
+                    "saturation": 0.0
+                  },
+                  "highlights": {
+                    "hue": 0.0,
+                    "luminance": 0.0,
+                    "saturation": 0.0
+                  },
+                  "midtones": {
+                    "hue": 0.0,
+                    "luminance": 0.0,
+                    "saturation": 0.0
+                  },
+                  "shadows": {
+                    "hue": 0.0,
+                    "luminance": 0.0,
+                    "saturation": 0.0
+                  }
+                },
+                "contrast": 0.0,
+                "contrast_response": "rgb",
+                "dehaze": -75.0,
+                "exposure": 0.0,
+                "highlights": -100.0,
+                "hsl_hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+                "hsl_luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+                "hsl_saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+                "hue": 0.0,
+                "legacy_highlights": false,
+                "point_colors": [],
+                "saturation": 0.0,
+                "shadows": 0.0,
+                "temperature": 0.0,
+                "texture": 0.0,
+                "tint": 0.0,
+                "tone_curve": {
+                  "len": 2,
+                  "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+                },
+                "tone_curve_blue": {
+                  "len": 2,
+                  "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+                },
+                "tone_curve_green": {
+                  "len": 2,
+                  "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+                },
+                "tone_curve_red": {
+                  "len": 2,
+                  "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+                },
+                "tone_curve_response": "rgb",
+                "whites": -70.0
+              },
+              "adjustments_enabled": true,
+              "components": [
+                {
+                  "combine": "Add",
+                  "enabled": true,
+                  "geometry": "Fullscreen",
+                  "invert": false,
+                  "kind": "Fullscreen",
+                  "name": "Fullscreen"
+                }
+              ],
+              "effect": "Adjustment",
+              "enabled": true,
+              "invert": false,
+              "name": "Light and Dehaze",
+              "opacity": 1.0
+            }
+          ],
+          "selected_component": null,
+          "selected_mask": null
+        }
+      },
+      "format": "CalibRaw edit sidecar",
+      "review": {
+        "flag": "unflagged",
+        "rating": 0
+      },
+      "schema_version": 11,
+      "start_fingerprint": "cbf29ce484222325"
+    }
+  }
+}

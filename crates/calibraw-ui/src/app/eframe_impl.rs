@@ -411,6 +411,7 @@ impl eframe::App for CalibRawApp {
         self.start_requested_camera_match(frame);
         self.poll_watermark();
         self.poll_effect_graphics();
+        self.poll_edit_packages(frame);
         self.poll_frame();
         self.poll_export_settings();
         if caps.is_mobile() {

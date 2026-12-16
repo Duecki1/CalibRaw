@@ -20,6 +20,8 @@ pub(crate) enum DesktopPickerEvent {
     WatermarkImage(Option<PathBuf>),
     /// A Text font or Image picture for the open effect-graphic request.
     EffectGraphic(Option<PathBuf>),
+    /// An edit file to import onto the photo that asked.
+    EditPackage(Option<PathBuf>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -221,7 +223,8 @@ pub(crate) struct AndroidState {
         crate::sidecar::PhotoCompanion,
         std::sync::mpsc::Receiver<Result<(), String>>,
     )>,
-    pub(crate) pending_android_library_reset_reload: bool,
+    /// Why the media-library photo is being opened again, while it is.
+    pub(crate) pending_android_library_reload: Option<crate::app::ReloadAfter>,
     pub(crate) camera_profile_folder_importing_label: Option<String>,
     pub(crate) pending_android_profile_reload: Option<ProfileReload>,
     /// A multi-photo import the library shows progress for, until the

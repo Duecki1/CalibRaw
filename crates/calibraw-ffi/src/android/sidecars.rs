@@ -246,6 +246,42 @@ pub fn reset_android_adjustments(
     Ok(())
 }
 
+/// Replaces a library photo's saved edit with `edits`, such as an imported
+/// edit file's, keeping its review. The editing time is
+/// `editing_time_override_ms` when given, else the sidecar's.
+pub fn restore_android_edits(
+    app: &AndroidApp,
+    raw_uri: &str,
+    display_name: &str,
+    edits: calibraw_core::sidecar::EditState,
+    start: calibraw_core::sidecar::SidecarStart,
+    editing_time_override_ms: Option<u64>,
+) -> Result<(), String> {
+    let metadata = load_android_sidecar_metadata(app, raw_uri, display_name)
+        .map_err(|error| error.to_string())?;
+    let review = resolve_android_review(
+        app,
+        raw_uri,
+        display_name,
+        metadata.as_ref().map(|metadata| metadata.review),
+        None,
+    );
+    let editing_time_ms = editing_time_override_ms
+        .unwrap_or_else(|| metadata.map_or(0, |metadata| metadata.editing_time_ms));
+    save_android_with_review_and_editing_time(
+        app,
+        raw_uri,
+        display_name,
+        edits,
+        review,
+        editing_time_ms,
+        start,
+    )
+    .map_err(|error| error.to_string())?;
+    clear_developed_thumbnail_cache(app, raw_uri);
+    Ok(())
+}
+
 pub(super) fn clear_developed_thumbnail_cache(app: &AndroidApp, raw_uri: &str) {
     if let Ok(cache_path) = developed_thumbnail_cache_path(app, raw_uri) {
         let fingerprint_path = fingerprint_path(&cache_path);

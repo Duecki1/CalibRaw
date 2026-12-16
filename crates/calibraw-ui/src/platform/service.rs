@@ -243,6 +243,19 @@ pub(crate) enum StagedFilesResult {
     Failed(String),
 }
 
+/// The answer to [`Platform::save_document`].
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "constructed only by the Android backend")
+)]
+#[derive(Debug)]
+pub(crate) enum DocumentSaveResult {
+    /// Saved where this names, for messages.
+    Saved(String),
+    Cancelled,
+    Failed(String),
+}
+
 /// A photo copied into the media library.
 #[derive(Clone, Debug)]
 pub(crate) struct ImportedLibraryDocument {
@@ -473,6 +486,14 @@ pub(crate) trait Platform: Send + Sync {
     fn take_effect_graphic_result(&self) -> Option<StagedFilesResult> {
         None
     }
+    /// The edit file [`Self::open_edit_package`] asked for.
+    fn take_edit_package_result(&self) -> Option<StagedFilesResult> {
+        None
+    }
+    /// The answer to [`Self::save_document`].
+    fn take_document_save_result(&self) -> Option<DocumentSaveResult> {
+        None
+    }
 
     // --- Files copied into app storage ---
 
@@ -498,6 +519,25 @@ pub(crate) trait Platform: Send + Sync {
     /// [`Self::take_effect_graphic_result`]. Folder storage uses `FileDialog`.
     fn open_font_file(&self) -> Result<(), String> {
         Err(unavailable("the font picker"))
+    }
+
+    /// Asks for an edit file to import; the result arrives through
+    /// [`Self::take_edit_package_result`]. Folder storage uses `FileDialog`.
+    fn open_edit_package(&self) -> Result<(), String> {
+        Err(unavailable("the edit file picker"))
+    }
+
+    /// Asks where to save the file at `path`, in the app's cache, as
+    /// `display_name`, and moves it there; the answer arrives through
+    /// [`Self::take_document_save_result`]. Folder storage uses a save
+    /// dialog.
+    fn save_document(
+        &self,
+        _path: &Path,
+        _display_name: &str,
+        _mime_type: &str,
+    ) -> Result<(), String> {
+        Err(unavailable("the save dialog"))
     }
 
     fn open_camera_profile_folder(&self) -> Result<(), String> {
@@ -737,6 +777,19 @@ pub(crate) trait Platform: Send + Sync {
         _display_name: &str,
         _editing_time_ms: Option<u64>,
         _camera_match: bool,
+    ) -> Result<(), String> {
+        Err(unavailable("media-library sidecars"))
+    }
+    /// Replaces a media-library photo's saved edit with `edits`, keeping its
+    /// review; the editing time is `editing_time_ms` when given, else the
+    /// sidecar's. Its developed thumbnail is made again.
+    fn restore_edits(
+        &self,
+        _raw_uri: &str,
+        _display_name: &str,
+        _edits: EditState,
+        _start: SidecarStart,
+        _editing_time_ms: Option<u64>,
     ) -> Result<(), String> {
         Err(unavailable("media-library sidecars"))
     }

@@ -267,7 +267,8 @@ impl CalibRawApp {
         }
     }
 
-    fn fonts_folder(&self) -> Option<PathBuf> {
+    /// The folder imported fonts are kept in, beside the settings file.
+    pub(in crate::app) fn fonts_folder(&self) -> Option<PathBuf> {
         self.preferences
             .performance_settings_path
             .as_deref()
@@ -275,7 +276,10 @@ impl CalibRawApp {
     }
 }
 
-/// The file a platform picker staged in `folder`.
+/// The file a platform picker staged in `folder`. Android's
+/// `StagedFileImporter.stageFiles` names each staged file
+/// `<index>-<picked name>`, the name with `/`, `\` and NUL replaced by `-`
+/// and cut to its last 120 characters; [`staged_file_name`] undoes the prefix.
 pub(super) fn staged_file(folder: &Path) -> Result<PathBuf, String> {
     std::fs::read_dir(folder)
         .map_err(|error| {
@@ -287,6 +291,23 @@ pub(super) fn staged_file(folder: &Path) -> Result<PathBuf, String> {
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .find(|path| path.is_file())
         .ok_or_else(|| tr("the picked file could not be read").to_owned())
+}
+
+/// The name the file [`staged_file`] returned was picked as: its file name
+/// without the `<index>-` prefix staging adds.
+pub(super) fn staged_file_name(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match name.split_once('-') {
+        Some((index, picked))
+            if !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            picked.to_owned()
+        }
+        _ => name,
+    }
 }
 
 /// Copies the font at `path` into `folder`, so it stays available after the

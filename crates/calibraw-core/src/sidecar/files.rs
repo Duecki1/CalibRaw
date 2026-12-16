@@ -221,6 +221,22 @@ pub fn reset_desktop_adjustments(
     Ok(true)
 }
 
+/// Replaces the saved edit of the RAW at `raw_path` with `edits`, such as an
+/// imported edit package's, keeping the photo's review. The editing time is
+/// `editing_time_override_ms` when given, else the sidecar's; `start` as
+/// [`SidecarStart`] says. The developed thumbnail is made again.
+pub fn restore_desktop_edits(
+    raw_path: &Path,
+    edits: EditState,
+    start: SidecarStart,
+    editing_time_override_ms: Option<u64>,
+) -> Result<SavedSidecar, SidecarError> {
+    let saved = save_desktop_impl(raw_path, edits, editing_time_override_ms, start)?;
+    invalidate_developed_thumbnail_cache(raw_path)
+        .map_err(|error| SidecarError::Io(std::io::Error::other(error)))?;
+    Ok(saved)
+}
+
 /// Read review, timer and start metadata without decoding embedded masks or
 /// development state.
 pub fn decode_sidecar_metadata(bytes: &[u8]) -> Result<SidecarMetadata, SidecarError> {

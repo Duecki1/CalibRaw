@@ -8,6 +8,7 @@ mod carousel;
 mod export;
 mod export_location;
 mod lens;
+mod mask_export;
 mod preview;
 mod program_warmup;
 pub(in crate::app) use preview::DetailRender;

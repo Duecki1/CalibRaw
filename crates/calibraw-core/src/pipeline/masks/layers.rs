@@ -400,7 +400,10 @@ impl MaskRegion<'_> {
         raster_buffers::recycle(coverage);
     }
 
-    fn rasterize_layer_coverage(
+    /// Coverage of `layer` over the region in `extent` pixels, 0–1, as
+    /// [`Self::rasterize_layer_f16`] gives it. Callers return the buffer with
+    /// `raster_buffers::recycle`.
+    pub(super) fn rasterize_layer_coverage(
         &self,
         layer: usize,
         extent: [u32; 2],
