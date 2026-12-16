@@ -36,6 +36,7 @@ Uninstallable=yes
 CreateUninstallRegKey=yes
 UninstallDisplayName=CalibRaw
 UninstallDisplayIcon={app}\calibraw.exe
+ChangesAssociations=yes
 #if ArtifactArch == "x86_64"
 ArchitecturesAllowed=x64compatible and not arm64
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -59,3 +60,5 @@ Name: "{autodesktop}\CalibRaw"; Filename: "{app}\calibraw.exe"; WorkingDir: "{ap
 
 [Run]
 Filename: "{app}\calibraw.exe"; Description: "{cm:LaunchProgram,CalibRaw}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+
+#include "file-associations.iss"

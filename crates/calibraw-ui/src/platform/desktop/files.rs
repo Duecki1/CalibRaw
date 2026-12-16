@@ -166,7 +166,7 @@ fn open_parent_folder(path: &Path) -> Result<(), String> {
 
 /// The `file://` URI of an absolute path, percent-encoding its raw bytes.
 #[cfg(target_os = "linux")]
-fn file_uri(path: &Path) -> String {
+pub(super) fn file_uri(path: &Path) -> String {
     use std::os::unix::ffi::OsStrExt;
 
     let mut uri = String::from("file://");
@@ -178,6 +178,50 @@ fn file_uri(path: &Path) -> String {
         }
     }
     uri
+}
+
+/// The local path a `file:` URI names, the inverse of [`file_uri`]:
+/// `file:///path` or `file://localhost/path`, its percent-encoded octets
+/// decoded to the path's raw bytes (RFC 8089, sections 2 and 3; scheme and
+/// host compare case-insensitively, RFC 3986, sections 3.1 and 3.2.2).
+/// `None` for another scheme or host, a query or fragment (a path names no
+/// file with one), a malformed escape, and an encoded NUL, which no path
+/// holds.
+#[cfg(target_os = "linux")]
+pub(super) fn path_from_file_uri(uri: &str) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+
+    fn hex_digit(byte: u8) -> Option<u8> {
+        char::from(byte)
+            .to_digit(16)
+            .and_then(|digit| u8::try_from(digit).ok())
+    }
+
+    let (scheme, rest) = uri.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("file") || rest.contains(['?', '#']) {
+        return None;
+    }
+    let path_start = rest.find('/')?;
+    let host = &rest[..path_start];
+    if !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) {
+        return None;
+    }
+    let mut encoded = rest[path_start..].bytes();
+    let mut bytes = Vec::with_capacity(rest.len() - path_start);
+    while let Some(byte) = encoded.next() {
+        let byte = if byte == b'%' {
+            let high = hex_digit(encoded.next()?)?;
+            let low = hex_digit(encoded.next()?)?;
+            high << 4 | low
+        } else {
+            byte
+        };
+        if byte == 0 {
+            return None;
+        }
+        bytes.push(byte);
+    }
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(&bytes)))
 }
 
 pub(in crate::platform) fn show_fatal_message(title: &str, description: &str) {

@@ -56,6 +56,16 @@ Edit RAW files with sliders, curves, color grading and masks. AI tools can selec
 | **Windows** (x86_64 / ARM64) | Installer or portable `.zip` from the [latest release](https://github.com/Duecki1/CalibRaw/releases/latest) |
 | **macOS** (Apple Silicon / Intel) | `.zip` from the [latest release](https://github.com/Duecki1/CalibRaw/releases/latest) |
 
+Once installed, CalibRaw appears in "Open with" for RAW, TIFF, JPEG and PNG
+files, and opens a photo chosen there in the window already running:
+
+- **Linux:** Flatpak and `.deb` register it. An AppImage does once an
+  integration tool such as AppImageLauncher or Gear Lever installs its desktop
+  entry.
+- **Windows:** the installer registers it. The portable `.zip` registers
+  nothing; choose "Choose another app" and browse to `calibraw.exe`.
+- **macOS:** Finder's Open With lists the app.
+
 AI models are downloaded once, on first use and only after you agree; they are verified by SHA-256 and then run offline.
 
 ### Graphics requirements

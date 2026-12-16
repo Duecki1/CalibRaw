@@ -14,13 +14,10 @@ use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem, NSW
 use objc2_foundation::{ns_string, NSString};
 use std::cell::OnceCell;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
 
 const APP_NAME: &str = "CalibRaw";
 
 static SETTINGS_REQUESTED: AtomicBool = AtomicBool::new(false);
-type Wake = Box<dyn Fn() + Send + Sync>;
-static WAKE_UI: Mutex<Option<Wake>> = Mutex::new(None);
 
 thread_local! {
     /// A menu item holds its target weakly, so the target lives as long as
@@ -42,11 +39,7 @@ define_class!(
         #[unsafe(method(openSettings:))]
         fn open_settings(&self, _sender: Option<&AnyObject>) {
             SETTINGS_REQUESTED.store(true, Ordering::Release);
-            if let Ok(wake) = WAKE_UI.lock() {
-                if let Some(wake) = wake.as_ref() {
-                    wake();
-                }
-            }
+            super::ui_wake::wake();
         }
     }
 );
@@ -207,11 +200,4 @@ fn menu_item(
 /// Whether Settings… was chosen since the last call.
 pub(super) fn take_settings_request() -> bool {
     SETTINGS_REQUESTED.swap(false, Ordering::AcqRel)
-}
-
-/// Sets what a menu command calls to wake the UI, or `None` to wake nothing.
-pub(super) fn set_wake_ui(wake: Option<Wake>) {
-    if let Ok(mut slot) = WAKE_UI.lock() {
-        *slot = wake;
-    }
 }

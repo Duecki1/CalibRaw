@@ -46,7 +46,7 @@ Source rules (in code; comments and strings are ignored):
   `placement::quirks` (platform bugs) instead.
 - `crates/calibraw-ui/src/` outside `platform/` must not use `target_os`,
   `calibraw_ffi`, `rfd`, `zbus`, `wayland_*`, `windows_sys`, `x11rb`,
-  `xkbcommon_dl`, `objc2*`, `env_logger` or `android_logger`: UI code reads
+  `xkbcommon_dl`, `objc2*`, `winit`, `env_logger` or `android_logger`: UI code reads
   `PlatformCaps` and calls `Platform`.
   `cargo xtask cfg-ratchet` does not count `platform/` either.
 
@@ -581,8 +581,18 @@ production `ShaderManager` composes.
     `take_input_events`), the keyboard layout in use
     (`keyboard_layout/`: the compositor's or X server's keymap through
     libxkbcommon, `MapVirtualKeyExW` on Windows, `UCKeyTranslate` on macOS),
-    which `keyboard_layout` hands to the shortcut labels once a frame, and, on
-    Windows, the NVIDIA driver profile that keeps G-SYNC off for the window.
+    which `keyboard_layout` hands to the shortcut labels once a frame, on
+    Windows the NVIDIA driver profile that keeps G-SYNC off for the window,
+    and "Open with": `open_requests` holds the newest request (command-line
+    paths, the files a later launch handed over, the files macOS sends to
+    the app delegate through the `vendor/winit` patch), classified as
+    `OpenRequest`, which the app takes through `take_open_request` once it
+    may open a photo; `single_instance` lets a launch with files hand them
+    to the running window (`org.freedesktop.Application` on the D-Bus session
+    bus on Linux, a per-session named pipe on Windows) before it starts a
+    diagnostics session or a window; on Linux `wayland_activation` raises the
+    window with the launcher's `xdg_activation_v1` token. `ui_wake` wakes the
+    UI for the menu bar and the open requests.
   - Stateless desktop services are free functions: `FileDialog` (`rfd`),
     `trash`, `show_fatal_message`, camera-profile search folders.
   - `platform::fake::FakePlatform` (tests) takes any `PlatformCaps` and

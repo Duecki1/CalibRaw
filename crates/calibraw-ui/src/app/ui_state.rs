@@ -197,6 +197,10 @@ pub(crate) struct UiState {
     pub(crate) installed_editors_receiver:
         Option<mpsc::Receiver<Vec<crate::edit_in::ExternalEditor>>>,
     pub(crate) desktop_picker_receiver: Option<mpsc::Receiver<DesktopPickerEvent>>,
+    /// The window was asked to come forward for an open request last frame;
+    /// it is asked once more, as a minimized window takes focus only once
+    /// it has been restored.
+    pub(in crate::app) focus_after_open_request: bool,
     /// The platform was last asked for the soft keyboard's number layout.
     pub(in crate::app) numeric_keyboard: bool,
     /// The confirmation of the last rating or flag key, while it shows.

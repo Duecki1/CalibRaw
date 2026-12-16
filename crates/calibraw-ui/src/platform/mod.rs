@@ -47,8 +47,9 @@ pub(crate) use locale::preferred_languages;
 pub(crate) use service::{
     CameraProfileFolderResult, EditInSupport, ExportFolderPick, ExportPublishResult,
     ImportProgress, ImportedLibraryDocument, LibraryDocument, LibraryFolder, LinkFolderResult,
-    LinkedFolder, ListedSidecar, PhotoFolderAccess, PickedFolder, PickerResult, Platform,
-    PublishFolder, PublishedExport, ReplayVideoEncoder, StagedFilesResult, TaskNotification,
+    LinkedFolder, ListedSidecar, OpenRequest, PhotoFolderAccess, PickedFolder, PickerResult,
+    Platform, PublishFolder, PublishedExport, ReplayVideoEncoder, StagedFilesResult,
+    TaskNotification,
 };
 
 #[cfg(target_os = "android")]

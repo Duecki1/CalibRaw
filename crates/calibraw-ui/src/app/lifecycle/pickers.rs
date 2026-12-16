@@ -169,9 +169,7 @@ impl CalibRawApp {
         match result {
             crate::app::DesktopPickerEvent::RawFile(Some(path)) => self.open_path(path, frame),
             crate::app::DesktopPickerEvent::LibraryFolder(Some(folder)) => {
-                self.library.open_folder(folder, &self.egui_ctx);
-                self.persist_performance_settings();
-                self.activate_tab(AppTab::Library);
+                self.open_library_folder(folder);
             }
             crate::app::DesktopPickerEvent::LibraryImport {
                 folder,
@@ -225,6 +223,64 @@ impl CalibRawApp {
                 self.effect_graphic_picked(path);
             }
             _ => {}
+        }
+    }
+
+    /// Opens the library folder `folder` in Library, as Open Folder does.
+    fn open_library_folder(&mut self, folder: PathBuf) {
+        self.library.open_folder(folder, &self.egui_ctx);
+        self.persist_performance_settings();
+        self.activate_tab(AppTab::Library);
+    }
+
+    /// Opens what the system asked to open (the command line, "Open with",
+    /// a later launch's files) once CalibRaw may open a photo: not while a
+    /// batch job owns Develop's document, a modal operation runs, setup is
+    /// open or a file dialog is. The newest request wins.
+    pub(in crate::app) fn poll_open_requests(&mut self, frame: &eframe::Frame) {
+        if std::mem::take(&mut self.ui.focus_after_open_request) {
+            self.egui_ctx
+                .send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        if !self.platform.has_open_request() {
+            return;
+        }
+        let busy = self.document_load_is_background()
+            || self.foreground_operation_active()
+            || self.adjusting_photos()
+            || self.ui.setup.is_some()
+            || self.ui.desktop_picker_receiver.is_some();
+        if busy {
+            // Those finish on their own or by the person's choice; check again shortly.
+            self.egui_ctx
+                .request_repaint_after(std::time::Duration::from_millis(250));
+            return;
+        }
+        let Some(request) = self.platform.take_open_request() else {
+            return;
+        };
+        // Where the window cannot tell (Wayland), restoring is ignored anyway.
+        if self
+            .egui_ctx
+            .input(|input| input.viewport().minimized == Some(true))
+        {
+            self.egui_ctx
+                .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        }
+        self.egui_ctx
+            .send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.ui.focus_after_open_request = true;
+        self.egui_ctx.request_repaint();
+        match request {
+            crate::platform::OpenRequest::Activate => {}
+            crate::platform::OpenRequest::Photo(path) => self.open_path(path, frame),
+            crate::platform::OpenRequest::Folder(folder) => self.open_library_folder(folder),
+            crate::platform::OpenRequest::PhotoNeedsFolder(path) => {
+                // Edits cannot be saved beside a single-file grant; as Open
+                // does under Flatpak, ask for its folder.
+                log::info!("{path:?} needs its folder granted before it opens");
+                self.open_library_folder_dialog();
+            }
         }
     }
 

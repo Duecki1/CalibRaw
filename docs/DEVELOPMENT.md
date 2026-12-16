@@ -8,6 +8,11 @@ dependencies. Crate ownership, dependency rules and threading contracts are in
 cargo run -p calibraw-ui --bin calibraw --release
 ```
 
+A launch with files hands them to the CalibRaw window already running on
+Linux and Windows (the installed one too) and ends. Pass `--new-window` to run
+a development build with files in a window of its own:
+`cargo run -p calibraw-ui --bin calibraw --release -- --new-window PHOTO`.
+
 Release builds on every platform use the LibRaw master commit pinned as
 `libraw_revision` in `Cargo.toml`, because LibRaw releases up to 0.22.2 lack
 cameras such as the Sony A7 V. A distribution LibRaw still builds and runs,
@@ -53,8 +58,9 @@ update `Cargo.toml`, `scripts/build_lensfun.sh`,
 ## Checks
 
 The local `vendor/winit` dependency contains the Android Destroy/recreation
-backport only; see its `CALIBRAW_PATCHES.md` before updating winit. Keep the
-upstream license and remove the patch when a compatible release includes it.
+backport and the macOS `application:openURLs:` forwarding; see its
+`CALIBRAW_PATCHES.md` before updating winit. Keep the upstream license and
+remove each patch when a compatible release includes it.
 
 Ordinary CI runs these on every push and pull request; run them before
 finishing a change:
@@ -70,6 +76,7 @@ cargo xtask cfg-ratchet
 cargo xtask jni-contract
 cargo xtask ui-lint
 cargo xtask migrations
+cargo xtask file-types
 cargo deny check
 ```
 
@@ -99,6 +106,13 @@ cargo deny check
   under `crates/` and fails once the workspace version reaches one, or when a
   file in `crates/calibraw-core/src/migrations/` has no marker. Bumping the
   version for a release therefore requires deleting the migrations it retires.
+- `cargo xtask file-types` checks the file types the packages register for
+  "Open with" against the extensions CalibRaw opens
+  (`SUPPORTED_RAW_EXTENSIONS` and `SUPPORTED_RENDERED_EXTENSIONS`): the
+  `MimeType=` and `Exec=` lines of `packaging/linux/*.desktop` and the
+  generated `packaging/windows/file-associations.iss`. An extension added to
+  either list fails until its entry in `xtask/src/file_types.rs` says which
+  type it registers as; `--update` then rewrites the packaging files.
 - `layout_contract_tests` in `calibraw-gpu` compare Rust uniform/storage
   structs, buffer bindings and shared constants with the WGSL modules the
   production `ShaderManager` composes. They need no GPU.

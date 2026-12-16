@@ -109,6 +109,25 @@ pub(crate) enum PickerResult {
     Failed(String),
 }
 
+/// What the system asked CalibRaw to open: the command line, "Open with",
+/// or a launch handed to the running window.
+#[cfg_attr(
+    any(target_os = "android", target_os = "ios"),
+    allow(dead_code, reason = "constructed only by the desktop backend")
+)]
+#[derive(Debug)]
+pub(crate) enum OpenRequest {
+    /// Only bring the window forward.
+    Activate,
+    /// A photo to open in Develop, as File > Open does.
+    Photo(PathBuf),
+    /// A folder to open in Library, as Open Folder does.
+    Folder(PathBuf),
+    /// A photo reachable only through a single-file grant (Flatpak's
+    /// document portal), beside which edits cannot be saved.
+    PhotoNeedsFolder(PathBuf),
+}
+
 /// How far a running multi-photo import has copied into the library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ImportProgress {
@@ -422,6 +441,16 @@ pub(crate) trait Platform: Send + Sync {
     }
     fn has_external_open_result(&self) -> bool {
         false
+    }
+    /// Whether the system asked to open something (desktop "Open with",
+    /// the command line, or a launch handed to the running window).
+    fn has_open_request(&self) -> bool {
+        false
+    }
+    /// The newest such request; a request not yet taken is replaced by the
+    /// next one.
+    fn take_open_request(&self) -> Option<OpenRequest> {
+        None
     }
     /// The newest progress of a running multi-photo import.
     fn take_import_progress(&self) -> Option<ImportProgress> {

@@ -1,6 +1,10 @@
 use std::cell::{Cell, RefCell};
+use std::ffi::{CStr, OsStr};
 use std::mem;
+use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
 use std::rc::Weak;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use objc2::rc::Retained;
@@ -8,7 +12,9 @@ use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSRunningApplication,
 };
-use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSObjectProtocol};
+use objc2_foundation::{
+    MainThreadMarker, NSArray, NSNotification, NSObject, NSObjectProtocol, NSURL,
+};
 
 use super::event_handler::EventHandler;
 use super::event_loop::{notify_windows_of_exit, stop_app_immediately, ActiveEventLoop, PanicInfo};
@@ -70,8 +76,43 @@ declare_class!(
         fn app_will_terminate(&self, notification: &NSNotification) {
             self.will_terminate(notification)
         }
+
+        // CalibRaw patch: see `set_open_files_handler`.
+        #[method(application:openURLs:)]
+        fn app_open_urls(&self, _application: &NSApplication, urls: &NSArray<NSURL>) {
+            open_urls(urls)
+        }
     }
 );
+
+/// CalibRaw patch: the receiver of `application:openURLs:`.
+static OPEN_FILES_HANDLER: OnceLock<fn(Vec<PathBuf>)> = OnceLock::new();
+
+pub(crate) fn set_open_files_handler(handler: fn(Vec<PathBuf>)) {
+    let _ = OPEN_FILES_HANDLER.set(handler);
+}
+
+/// Passes the local files among `urls` to the handler, if one is set.
+fn open_urls(urls: &NSArray<NSURL>) {
+    let Some(handler) = OPEN_FILES_HANDLER.get() else {
+        return;
+    };
+    let paths = urls
+        .iter()
+        // SAFETY: plain property reads of a valid `NSURL`.
+        .filter(|url| unsafe { url.isFileURL() })
+        .map(|url| {
+            // SAFETY: `fileSystemRepresentation` returns a NUL-terminated C
+            // string that is freed with the current autorelease pool (Apple's
+            // `NSURL` documentation); the bytes are copied at once.
+            let bytes = unsafe { CStr::from_ptr(url.fileSystemRepresentation().as_ptr()) };
+            PathBuf::from(OsStr::from_bytes(bytes.to_bytes()))
+        })
+        .collect::<Vec<_>>();
+    if !paths.is_empty() {
+        handler(paths);
+    }
+}
 
 impl ApplicationDelegate {
     pub(super) fn new(

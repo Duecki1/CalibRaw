@@ -10,6 +10,20 @@ pub(in crate::platform) fn is_flatpak() -> bool {
     }
 }
 
+/// Whether `path` lies in Flatpak's document portal: a single-file grant,
+/// such as a file another app passed with `--file-forwarding`. The sandbox
+/// sees the portal at `/run/flatpak/doc` (flatpak's `flatpak-run.c` builds a
+/// forwarded file's path as `DOCUMENT_PORTAL_SANDBOX_PATH/<doc id>/<name>`)
+/// and at `$XDG_RUNTIME_DIR/doc`, the other mount of the same view.
+pub(super) fn is_document_portal_path(path: &std::path::Path) -> bool {
+    if !is_flatpak() {
+        return false;
+    }
+    path.starts_with("/run/flatpak/doc")
+        || std::env::var_os("XDG_RUNTIME_DIR")
+            .is_some_and(|runtime| path.starts_with(std::path::Path::new(&runtime).join("doc")))
+}
+
 #[cfg(target_os = "linux")]
 pub(in crate::platform) fn trash_file(path: &std::path::Path) -> anyhow::Result<()> {
     use anyhow::Context;
