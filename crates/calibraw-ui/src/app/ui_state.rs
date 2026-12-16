@@ -75,6 +75,8 @@ pub(crate) struct PreferencesState {
     pub(crate) develop_sheet_size: crate::ui::develop_viewport::SheetSize,
     pub(crate) compare_layout: crate::app::CompareLayout,
     pub(crate) compare_orientation: crate::app::CompareOrientation,
+    pub(crate) crop_overlay: crate::app::CropOverlay,
+    pub(crate) crop_overlay_flip: crate::app::CropOverlayFlip,
     pub(crate) language: crate::i18n::LanguageChoice,
     pub(crate) onboarding_completed: bool,
     pub(crate) subject_mask_quality_chosen: bool,

@@ -3,6 +3,7 @@ pub(crate) use brush::BrushDragInput;
 mod carousel;
 pub(super) use carousel::carousel_slide_rects;
 mod crop;
+mod crop_overlay;
 mod effect_handles;
 mod focus_depth;
 mod inpaint;

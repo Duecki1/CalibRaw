@@ -127,6 +127,14 @@ pub(crate) struct PerformanceSettings {
     /// Missing in files written before it existed: automatic.
     #[serde(deserialize_with = "lenient")]
     pub compare_orientation: crate::app::CompareOrientation,
+    /// The guide over the crop. Missing in files written before it existed,
+    /// which therefore show the rule of thirds as they did.
+    #[serde(deserialize_with = "lenient")]
+    pub crop_overlay: crate::app::CropOverlay,
+    /// Which way an asymmetric crop guide faces. Missing in files written
+    /// before it existed: unmirrored.
+    #[serde(deserialize_with = "lenient")]
+    pub crop_overlay_flip: crate::app::CropOverlayFlip,
     /// Opening a sidebar card closes the other open ones, except Mask Properties.
     /// Missing in files written before it existed, which therefore turn it on.
     pub close_other_cards: bool,
@@ -758,6 +766,8 @@ impl PerformanceSettings {
             develop_sheet_size: crate::ui::develop_viewport::SheetSize::Auto,
             compare_layout: crate::app::CompareLayout::default(),
             compare_orientation: crate::app::CompareOrientation::default(),
+            crop_overlay: crate::app::CropOverlay::default(),
+            crop_overlay_flip: crate::app::CropOverlayFlip::default(),
             close_other_cards: true,
             develop_card_order: crate::app::DevelopCardOrder::default(),
             keyboard_shortcuts: crate::app::Shortcuts::default(),

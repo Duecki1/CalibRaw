@@ -2357,5 +2357,14 @@
   "Choose image…": "छवि चुनें…",
   "{name} rotation": "{name} का घुमाव",
   "Report edited thumbnails that fail": "विफल संपादित थंबनेल की सूचना दें",
-  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "जब किसी फ़ोटो के सहेजे गए संपादन लाइब्रेरी थंबनेल में रेंडर नहीं हो पाते, तब एक डायलॉग दिखाता है। थंबनेल के विवरण में त्रुटि हर स्थिति में दिखती है।"
+  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "जब किसी फ़ोटो के सहेजे गए संपादन लाइब्रेरी थंबनेल में रेंडर नहीं हो पाते, तब एक डायलॉग दिखाता है। थंबनेल के विवरण में त्रुटि हर स्थिति में दिखती है।",
+  "Thirds": "तिहाई",
+  "Grid": "ग्रिड",
+  "Diagonals": "विकर्ण",
+  "Triangles": "त्रिभुज",
+  "Golden ratio": "स्वर्ण अनुपात",
+  "Golden spiral": "स्वर्ण सर्पिल",
+  "Turn overlay": "ओवरले घुमाएँ",
+  "Show the next crop overlay": "अगला क्रॉप ओवरले दिखाएँ",
+  "Turn the crop overlay": "क्रॉप ओवरले घुमाएँ"
 }

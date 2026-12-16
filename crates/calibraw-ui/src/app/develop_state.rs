@@ -188,6 +188,102 @@ pub(crate) enum CropTool {
     Guides,
 }
 
+/// The composition guide drawn in the crop while the Crop tab is open.
+/// An app preference, saved by name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CropOverlay {
+    /// Only the crop border.
+    None,
+    /// The rule of thirds.
+    #[default]
+    Thirds,
+    /// A square grid for checking lines.
+    Grid,
+    /// 45° lines from every corner (the diagonal method).
+    Diagonals,
+    /// One diagonal and the perpendiculars to it from the other corners.
+    Triangles,
+    /// Lines at the golden sections of each side (the phi grid).
+    GoldenRatio,
+    /// The whirling-squares golden spiral with its square divisions.
+    GoldenSpiral,
+}
+
+impl CropOverlay {
+    /// The menu order, which the next-overlay shortcut also cycles through.
+    pub(crate) const ALL: [Self; 7] = [
+        Self::None,
+        Self::Thirds,
+        Self::Grid,
+        Self::Diagonals,
+        Self::Triangles,
+        Self::GoldenRatio,
+        Self::GoldenSpiral,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::None => tr("None"),
+            Self::Thirds => tr("Thirds"),
+            Self::Grid => tr("Grid"),
+            Self::Diagonals => tr("Diagonals"),
+            Self::Triangles => tr("Triangles"),
+            Self::GoldenRatio => tr("Golden ratio"),
+            Self::GoldenSpiral => tr("Golden spiral"),
+        }
+    }
+
+    /// Whether the overlay is asymmetric, so `CropOverlayFlip` turns it.
+    pub(crate) fn turns(self) -> bool {
+        matches!(self, Self::Triangles | Self::GoldenSpiral)
+    }
+
+    /// The next entry of `ALL`, wrapping around.
+    pub(crate) fn next(self) -> Self {
+        let index = Self::ALL
+            .iter()
+            .position(|overlay| *overlay == self)
+            .unwrap_or_default();
+        Self::ALL[(index + 1) % Self::ALL.len()]
+    }
+}
+
+/// Which way an asymmetric crop overlay faces: its mirror images about the
+/// crop's vertical and horizontal centre lines. Saved by name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CropOverlayFlip {
+    #[default]
+    None,
+    Horizontal,
+    Both,
+    Vertical,
+}
+
+impl CropOverlayFlip {
+    /// The next orientation in declaration order, wrapping around. Each step
+    /// mirrors about one axis, so a spiral's eye moves to the next quadrant.
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::None => Self::Horizontal,
+            Self::Horizontal => Self::Both,
+            Self::Both => Self::Vertical,
+            Self::Vertical => Self::None,
+        }
+    }
+
+    /// Whether the overlay is mirrored (horizontally, vertically).
+    pub(crate) fn mirrors(self) -> (bool, bool) {
+        match self {
+            Self::None => (false, false),
+            Self::Horizontal => (true, false),
+            Self::Both => (true, true),
+            Self::Vertical => (false, true),
+        }
+    }
+}
+
 /// What a drag over the photo samples.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AreaPicker {

@@ -1,4 +1,5 @@
 use super::super::*;
+use super::crop_overlay;
 use crate::app::{CropTool, GuideDrag};
 use crate::pipeline::PerspectiveGuide;
 
@@ -461,28 +462,55 @@ impl Preview {
                 painter.line_segment([a, b], border_stroke);
             }
         }
-        for fraction in [1.0 / 3.0, 2.0 / 3.0] {
-            let x = egui::lerp(crop_rect.left()..=crop_rect.right(), fraction);
-            let y = egui::lerp(crop_rect.top()..=crop_rect.bottom(), fraction);
-            for (a, b) in [
-                (
-                    Pos2::new(x, crop_rect.top()),
-                    Pos2::new(x, crop_rect.bottom()),
-                ),
-                (
-                    Pos2::new(crop_rect.left(), y),
-                    Pos2::new(crop_rect.right(), y),
-                ),
-            ] {
-                if let Some([a, b]) = clip_crop_workspace_segment_to_source_image(
+        let lines = crop_overlay::overlay_lines(
+            app.preferences.crop_overlay,
+            app.preferences.crop_overlay_flip,
+            crop_rect,
+        );
+        let guide = Stroke::new(1.0, Color32::from_white_alpha(115));
+        let clip_to_image = |a: Pos2, b: Pos2| {
+            clip_crop_workspace_segment_to_source_image(
+                image_rect,
+                app.develop.geometry,
+                source_width,
+                source_height,
+                a,
+                b,
+            )
+        };
+        for [a, b] in lines.segments {
+            if let Some(ends) = clip_to_image(a, b) {
+                painter.line_segment(ends, guide);
+            }
+        }
+        if !lines.curves.is_empty() {
+            // The transformed source and the crop are both convex, so the
+            // whole crop is inside the image when its corners are.
+            let crop_inside_image = [
+                crop_rect.left_top(),
+                crop_rect.right_top(),
+                crop_rect.right_bottom(),
+                crop_rect.left_bottom(),
+            ]
+            .into_iter()
+            .all(|corner| {
+                source_uv_inside_image(crop_workspace_screen_to_source(
                     image_rect,
                     app.develop.geometry,
                     source_width,
                     source_height,
-                    a,
-                    b,
-                ) {
-                    painter.line_segment([a, b], Stroke::new(1.0, Color32::from_white_alpha(115)));
+                    corner,
+                ))
+            });
+            for curve in lines.curves {
+                if crop_inside_image {
+                    painter.line(curve, guide);
+                } else {
+                    for pair in curve.windows(2) {
+                        if let Some(ends) = clip_to_image(pair[0], pair[1]) {
+                            painter.line_segment(ends, guide);
+                        }
+                    }
                 }
             }
         }

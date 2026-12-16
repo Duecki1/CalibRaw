@@ -2357,5 +2357,14 @@
   "Choose image…": "Elegir imagen…",
   "{name} rotation": "Rotación de {name}",
   "Report edited thumbnails that fail": "Informar de miniaturas editadas con errores",
-  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Muestra un diálogo cuando las ediciones guardadas de una foto no se pueden renderizar en su miniatura de la biblioteca. Los detalles de la miniatura indican el error en cualquier caso."
+  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Muestra un diálogo cuando las ediciones guardadas de una foto no se pueden renderizar en su miniatura de la biblioteca. Los detalles de la miniatura indican el error en cualquier caso.",
+  "Thirds": "Tercios",
+  "Grid": "Cuadrícula",
+  "Diagonals": "Diagonales",
+  "Triangles": "Triángulos",
+  "Golden ratio": "Proporción áurea",
+  "Golden spiral": "Espiral áurea",
+  "Turn overlay": "Girar superposición",
+  "Show the next crop overlay": "Mostrar la siguiente superposición de recorte",
+  "Turn the crop overlay": "Girar la superposición de recorte"
 }

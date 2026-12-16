@@ -2357,5 +2357,14 @@
   "Choose image…": "Выбрать изображение…",
   "{name} rotation": "Поворот: {name}",
   "Report edited thumbnails that fail": "Сообщать о сбоях миниатюр с коррекциями",
-  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Показывает диалог, если сохранённые коррекции фотографии не удаётся отрисовать в её миниатюре в библиотеке. Сведения на миниатюре в любом случае называют ошибку."
+  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Показывает диалог, если сохранённые коррекции фотографии не удаётся отрисовать в её миниатюре в библиотеке. Сведения на миниатюре в любом случае называют ошибку.",
+  "Thirds": "Трети",
+  "Grid": "Сетка",
+  "Diagonals": "Диагонали",
+  "Triangles": "Треугольники",
+  "Golden ratio": "Золотое сечение",
+  "Golden spiral": "Золотая спираль",
+  "Turn overlay": "Повернуть наложение",
+  "Show the next crop overlay": "Показать следующее наложение кадрирования",
+  "Turn the crop overlay": "Повернуть наложение кадрирования"
 }

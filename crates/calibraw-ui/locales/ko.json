@@ -2351,5 +2351,14 @@
   "Choose image…": "이미지 선택…",
   "{name} rotation": "{name} 회전",
   "Report edited thumbnails that fail": "편집된 썸네일 실패 알림",
-  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "사진의 저장된 편집 내용을 라이브러리 썸네일로 렌더링할 수 없을 때 대화 상자를 표시합니다. 어느 경우든 썸네일 세부 정보에 오류가 표시됩니다."
+  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "사진의 저장된 편집 내용을 라이브러리 썸네일로 렌더링할 수 없을 때 대화 상자를 표시합니다. 어느 경우든 썸네일 세부 정보에 오류가 표시됩니다.",
+  "Thirds": "3분할",
+  "Grid": "격자",
+  "Diagonals": "대각선",
+  "Triangles": "삼각형",
+  "Golden ratio": "황금비",
+  "Golden spiral": "황금 나선",
+  "Turn overlay": "오버레이 회전",
+  "Show the next crop overlay": "다음 자르기 오버레이 표시",
+  "Turn the crop overlay": "자르기 오버레이 회전"
 }

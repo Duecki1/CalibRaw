@@ -425,6 +425,8 @@ impl CalibRawApp {
                 develop_sheet_size: performance.develop_sheet_size,
                 compare_layout: performance.compare_layout,
                 compare_orientation: performance.compare_orientation,
+                crop_overlay: performance.crop_overlay,
+                crop_overlay_flip: performance.crop_overlay_flip,
                 language: performance.language,
                 onboarding_completed: performance.onboarding_completed,
                 subject_mask_quality_chosen: performance.subject_mask_quality_chosen,

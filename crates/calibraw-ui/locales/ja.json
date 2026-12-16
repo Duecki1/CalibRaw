@@ -2357,5 +2357,14 @@
   "Choose image…": "画像を選択…",
   "{name} rotation": "{name} の回転",
   "Report edited thumbnails that fail": "編集済みサムネイルの失敗を通知",
-  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "写真の保存済みの編集内容をライブラリのサムネイルにレンダリングできないときにダイアログを表示します。エラーはどちらの場合もサムネイルの詳細に表示されます。"
+  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "写真の保存済みの編集内容をライブラリのサムネイルにレンダリングできないときにダイアログを表示します。エラーはどちらの場合もサムネイルの詳細に表示されます。",
+  "Thirds": "三分割",
+  "Grid": "グリッド",
+  "Diagonals": "対角線",
+  "Triangles": "三角形",
+  "Golden ratio": "黄金比",
+  "Golden spiral": "黄金螺旋",
+  "Turn overlay": "オーバーレイを回転",
+  "Show the next crop overlay": "次のトリミングオーバーレイを表示",
+  "Turn the crop overlay": "トリミングオーバーレイを回転"
 }

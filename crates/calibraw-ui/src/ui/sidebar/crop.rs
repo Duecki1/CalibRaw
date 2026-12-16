@@ -1,7 +1,9 @@
 use super::*;
-use crate::app::{AutoGeometry, CropTool};
+use crate::app::{AutoGeometry, CropOverlay, CropTool, ShortcutAction};
 use crate::i18n::tr;
 use crate::pipeline::{CropAspectRatio, GeometryTransform, PerspectiveCorrection};
+use egui_phosphor::bold;
+use moduwu_design::MenuItem;
 
 impl Sidebar {
     pub(super) fn reset_crop(app: &mut CalibRawApp) {
@@ -12,9 +14,10 @@ impl Sidebar {
         app.note_geometry_changed();
     }
 
-    /// The crop panel: the aspect ratio, Straighten, Rotate and flip and
-    /// Transform, each under its heading and divided as in the design mock.
-    /// The portrait sheet shows the six common ratios in one row.
+    /// The crop panel: the aspect ratio, Straighten, Rotate and flip, the
+    /// Overlay over the crop and Transform, each under its heading and
+    /// divided as in the design mock. The portrait sheet shows the six
+    /// common ratios in one row.
     pub(super) fn show_crop(ui: &mut Ui, app: &mut CalibRawApp, layout: ScreenLayout) {
         use moduwu_design::{ButtonKind, Icon};
         let source_dimensions = app.source_dimensions().unwrap_or((1, 1));
@@ -141,6 +144,47 @@ impl Sidebar {
                 app.develop.geometry.flip_vertical = !app.develop.geometry.flip_vertical;
             }
         });
+        ui.add_space(padding);
+        moduwu_design::section_divider(ui);
+
+        moduwu_design::section_heading(ui, tr("Overlay"));
+        let mut overlay = app.preferences.crop_overlay;
+        let turn_tooltip = match app
+            .preferences
+            .shortcuts
+            .label(ShortcutAction::TurnCropOverlay)
+        {
+            Some(keys) => format!("{} ({keys})", tr("Turn overlay")),
+            None => tr("Turn overlay").to_owned(),
+        };
+        let turn = ui
+            .horizontal(|ui| {
+                let combo_width =
+                    (ui.available_width() - size.x - ui.spacing().item_spacing.x).max(1.0);
+                moduwu_design::combo_box("crop-overlay", overlay.label(), combo_width)
+                    .title(tr("Overlay"))
+                    .show_ui(ui, |ui| {
+                        for option in CropOverlay::ALL {
+                            moduwu_design::combo_item(
+                                ui,
+                                &mut overlay,
+                                option,
+                                MenuItem::new(option.label()).icon(overlay_icon(option)),
+                            );
+                        }
+                    });
+                ui.add_enabled_ui(overlay.turns(), |ui| {
+                    moduwu_design::icon_button(ui, bold::ARROWS_CLOCKWISE, size, &turn_tooltip)
+                })
+                .inner
+            })
+            .inner;
+        if overlay != app.preferences.crop_overlay {
+            app.set_crop_overlay(overlay);
+        }
+        if turn.clicked() {
+            app.turn_crop_overlay();
+        }
         ui.add_space(padding);
         moduwu_design::section_divider(ui);
 
@@ -611,4 +655,17 @@ fn is_portrait(ratio: CropAspectRatio) -> Option<bool> {
         .terms()
         .filter(|(width, height)| width != height)
         .map(|(width, height)| height > width)
+}
+
+/// The menu glyph of a crop overlay.
+fn overlay_icon(overlay: CropOverlay) -> &'static str {
+    match overlay {
+        CropOverlay::None => bold::PROHIBIT,
+        CropOverlay::Thirds => bold::GRID_NINE,
+        CropOverlay::Grid => bold::HASH,
+        CropOverlay::Diagonals => bold::X_SQUARE,
+        CropOverlay::Triangles => bold::TRIANGLE,
+        CropOverlay::GoldenRatio => bold::SQUARE_HALF,
+        CropOverlay::GoldenSpiral => bold::SPIRAL,
+    }
 }

@@ -71,10 +71,12 @@ impl Develop {
     /// the layout keys (Y, Shift+Y, Alt+Y) show Side by side, Split view and
     /// Side by side top and bottom, or switch Compare off again. In Retouch,
     /// the next-source key (`/`) makes the latest Clone or Heal stroke again
-    /// from the next source found for it. The Full screen key (F) turns Full
-    /// screen on or off, and Escape ends it. While a brush is in use, the
-    /// brush keys (`[`, `]` and Shift with them) and the digits change its
-    /// size, feather and opacity in place of the rating keys.
+    /// from the next source found for it. In Crop, the overlay keys (O and
+    /// Shift+O) show the next overlay over the crop and turn it. The Full
+    /// screen key (F) turns Full screen on or off, and Escape ends it. While
+    /// a brush is in use, the brush keys (`[`, `]` and Shift with them) and
+    /// the digits change its size, feather and opacity in place of the rating
+    /// keys.
     pub(crate) fn handle_shortcuts(
         context: &egui::Context,
         app: &mut CalibRawApp,
@@ -124,6 +126,8 @@ impl Develop {
                     ShortcutAction::CompareSplit,
                     ShortcutAction::CompareTopBottom,
                     ShortcutAction::NextRetouchSource,
+                    ShortcutAction::NextCropOverlay,
+                    ShortcutAction::TurnCropOverlay,
                     ShortcutAction::ShowHistory,
                     ShortcutAction::ShowInfo,
                     ShortcutAction::FullScreen,
@@ -172,6 +176,12 @@ impl Develop {
                 if app.ui.sidebar_tab == SidebarTab::Inpainting =>
             {
                 app.switch_to_next_retouch_source(frame);
+            }
+            Some(ShortcutAction::NextCropOverlay) if app.ui.sidebar_tab == SidebarTab::Crop => {
+                app.show_next_crop_overlay();
+            }
+            Some(ShortcutAction::TurnCropOverlay) if app.ui.sidebar_tab == SidebarTab::Crop => {
+                app.turn_crop_overlay();
             }
             Some(ShortcutAction::PreviousPhoto) => open_adjacent_photo(app, false, frame),
             Some(ShortcutAction::NextPhoto) => open_adjacent_photo(app, true, frame),

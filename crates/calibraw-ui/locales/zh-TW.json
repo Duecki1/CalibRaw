@@ -2357,5 +2357,14 @@
   "Choose image…": "選擇影像…",
   "{name} rotation": "{name}旋轉",
   "Report edited thumbnails that fail": "報告失敗的已編輯縮略圖",
-  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "當照片已儲存的編輯無法渲染到其圖庫縮略圖時顯示對話框。無論如何，縮略圖詳情都會註明錯誤。"
+  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "當照片已儲存的編輯無法渲染到其圖庫縮略圖時顯示對話框。無論如何，縮略圖詳情都會註明錯誤。",
+  "Thirds": "三分法",
+  "Grid": "格線",
+  "Diagonals": "對角線",
+  "Triangles": "三角形",
+  "Golden ratio": "黃金比例",
+  "Golden spiral": "黃金螺旋",
+  "Turn overlay": "旋轉覆疊",
+  "Show the next crop overlay": "顯示下一個裁剪覆疊",
+  "Turn the crop overlay": "旋轉裁剪覆疊"
 }

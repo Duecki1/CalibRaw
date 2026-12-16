@@ -2350,5 +2350,14 @@
   "Choose image…": "select an image…",
   "{name} rotation": "{name} rotation",
   "Report edited thumbnails that fail": "Report edited thumbnails that fail",
-  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Presents a dialog when the preserved edits of a photograph cannot be rendered into its library thumbnail. The thumbnail's details name the error in any case, as is only proper."
+  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Presents a dialog when the preserved edits of a photograph cannot be rendered into its library thumbnail. The thumbnail's details name the error in any case, as is only proper.",
+  "Thirds": "Thirds",
+  "Grid": "Grid",
+  "Diagonals": "Diagonals",
+  "Triangles": "Triangles",
+  "Golden ratio": "Golden ratio",
+  "Golden spiral": "Golden spiral",
+  "Turn overlay": "Turn the overlay about",
+  "Show the next crop overlay": "Display the next cropping overlay",
+  "Turn the crop overlay": "Turn the cropping overlay about"
 }

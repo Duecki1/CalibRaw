@@ -193,6 +193,8 @@ enum Setup {
     CompareOn,
     /// Compare on in a layout that shows the original beside the edit.
     Compare(crate::app::CompareLayout),
+    /// The crop shows this overlay, faced this way.
+    CropOverlay(crate::app::CropOverlay, crate::app::CropOverlayFlip),
     /// The mask column is docked beside the adjustment panel.
     MasksDocked,
     /// The desktop mask list is collapsed into the side strip.
@@ -257,7 +259,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 59] = [
+const CASES: [Case; 61] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -413,6 +415,21 @@ const CASES: [Case; 59] = [
         ..case("crop-vertical", AppTab::Develop, SidebarTab::Crop)
     },
     Case {
+        setup: Setup::CropOverlay(
+            crate::app::CropOverlay::GoldenSpiral,
+            crate::app::CropOverlayFlip::Both,
+        ),
+        ..case("crop-golden-spiral", AppTab::Develop, SidebarTab::Crop)
+    },
+    Case {
+        document: Document::VerticalEdited,
+        setup: Setup::CropOverlay(
+            crate::app::CropOverlay::Triangles,
+            crate::app::CropOverlayFlip::Horizontal,
+        ),
+        ..case("crop-vertical-triangles", AppTab::Develop, SidebarTab::Crop)
+    },
+    Case {
         document: Document::LandscapeEdited,
         setup: Setup::PortraitMenu,
         ..case("portrait-menu", AppTab::Develop, SidebarTab::Adjustments)
@@ -558,7 +575,11 @@ impl Case {
             // Only an upright touch layout has the rail; a sideways phone or
             // tablet keeps the brush settings in its side sheet.
             Setup::MaskBrushRail => caps.is_mobile() && size[0] < size[1],
-            Setup::MaskPicker | Setup::MaskStroke | Setup::LightRays | Setup::Compare(_) => true,
+            Setup::MaskPicker
+            | Setup::MaskStroke
+            | Setup::LightRays
+            | Setup::Compare(_)
+            | Setup::CropOverlay(..) => true,
             Setup::Adjustment(AdjustmentSection::ColorMixer) | Setup::Graphic(_) => true,
             Setup::Adjustment(_) => caps.is_mobile(),
             Setup::MasksDocked
@@ -1244,6 +1265,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     Setup::Compare(layout) => {
                         app.preferences.compare_layout = layout;
                         app.set_compare(true);
+                    }
+                    Setup::CropOverlay(overlay, flip) => {
+                        app.preferences.crop_overlay = overlay;
+                        app.preferences.crop_overlay_flip = flip;
                     }
                     Setup::None
                     | Setup::Graphic(_)

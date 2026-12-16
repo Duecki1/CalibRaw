@@ -2357,5 +2357,14 @@
   "Choose image…": "Choisir une image…",
   "{name} rotation": "Rotation de {name}",
   "Report edited thumbnails that fail": "Signaler les vignettes retouchées en échec",
-  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Affiche une boîte de dialogue lorsque les retouches enregistrées d’une photo ne peuvent pas être rendues dans sa vignette de la bibliothèque. Les détails de la vignette indiquent l’erreur dans tous les cas."
+  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Affiche une boîte de dialogue lorsque les retouches enregistrées d’une photo ne peuvent pas être rendues dans sa vignette de la bibliothèque. Les détails de la vignette indiquent l’erreur dans tous les cas.",
+  "Thirds": "Tiers",
+  "Grid": "Grille",
+  "Diagonals": "Diagonales",
+  "Triangles": "Triangles",
+  "Golden ratio": "Nombre d’or",
+  "Golden spiral": "Spirale d’or",
+  "Turn overlay": "Tourner la superposition",
+  "Show the next crop overlay": "Afficher la superposition de recadrage suivante",
+  "Turn the crop overlay": "Tourner la superposition de recadrage"
 }

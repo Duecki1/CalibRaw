@@ -644,6 +644,27 @@ impl CalibRawApp {
         }
     }
 
+    pub(crate) fn set_crop_overlay(&mut self, overlay: crate::app::CropOverlay) {
+        if self.preferences.crop_overlay != overlay {
+            self.preferences.crop_overlay = overlay;
+            self.persist_performance_settings();
+        }
+    }
+
+    /// Shows the crop overlay after the current one in the menu order.
+    pub(crate) fn show_next_crop_overlay(&mut self) {
+        self.set_crop_overlay(self.preferences.crop_overlay.next());
+    }
+
+    /// Turns an asymmetric crop overlay to its next orientation. Does nothing
+    /// for a symmetric one, so its saved orientation does not change unseen.
+    pub(crate) fn turn_crop_overlay(&mut self) {
+        if self.preferences.crop_overlay.turns() {
+            self.preferences.crop_overlay_flip = self.preferences.crop_overlay_flip.next();
+            self.persist_performance_settings();
+        }
+    }
+
     pub(crate) fn persist_performance_settings(&self) -> bool {
         let settings = crate::performance_settings::PerformanceSettings {
             develop_histogram_open: self.develop_ui.histogram_open,
@@ -696,6 +717,8 @@ impl CalibRawApp {
             develop_sheet_size: self.preferences.develop_sheet_size,
             compare_layout: self.preferences.compare_layout,
             compare_orientation: self.preferences.compare_orientation,
+            crop_overlay: self.preferences.crop_overlay,
+            crop_overlay_flip: self.preferences.crop_overlay_flip,
             language: self.preferences.language,
             onboarding_completed: self.preferences.onboarding_completed,
             subject_mask_quality_chosen: self.preferences.subject_mask_quality_chosen,

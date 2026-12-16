@@ -2357,5 +2357,14 @@
   "Choose image…": "Alege imaginea…",
   "{name} rotation": "Rotația pentru {name}",
   "Report edited thumbnails that fail": "Raportează miniaturile editate care eșuează",
-  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Afișează un dialog atunci când editările salvate ale unei fotografii nu pot fi randate în miniatura ei din bibliotecă. Detaliile miniaturii arată eroarea în orice caz."
+  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Afișează un dialog atunci când editările salvate ale unei fotografii nu pot fi randate în miniatura ei din bibliotecă. Detaliile miniaturii arată eroarea în orice caz.",
+  "Thirds": "Treimi",
+  "Grid": "Grilă",
+  "Diagonals": "Diagonale",
+  "Triangles": "Triunghiuri",
+  "Golden ratio": "Secțiunea de aur",
+  "Golden spiral": "Spirala de aur",
+  "Turn overlay": "Rotește suprapunerea",
+  "Show the next crop overlay": "Arată următoarea suprapunere de decupare",
+  "Turn the crop overlay": "Rotește suprapunerea de decupare"
 }

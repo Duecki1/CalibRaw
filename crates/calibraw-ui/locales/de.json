@@ -2357,5 +2357,14 @@
   "Choose image…": "Bild wählen…",
   "{name} rotation": "Drehung von {name}",
   "Report edited thumbnails that fail": "Fehlgeschlagene bearbeitete Vorschaubilder melden",
-  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Zeigt einen Dialog, wenn die gespeicherten Bearbeitungen eines Fotos nicht in sein Vorschaubild in der Bibliothek gerendert werden können. Die Details des Vorschaubilds nennen den Fehler in jedem Fall."
+  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Zeigt einen Dialog, wenn die gespeicherten Bearbeitungen eines Fotos nicht in sein Vorschaubild in der Bibliothek gerendert werden können. Die Details des Vorschaubilds nennen den Fehler in jedem Fall.",
+  "Thirds": "Drittel",
+  "Grid": "Raster",
+  "Diagonals": "Diagonalen",
+  "Triangles": "Dreiecke",
+  "Golden ratio": "Goldener Schnitt",
+  "Golden spiral": "Goldene Spirale",
+  "Turn overlay": "Überlagerung drehen",
+  "Show the next crop overlay": "Nächste Zuschneide-Überlagerung zeigen",
+  "Turn the crop overlay": "Zuschneide-Überlagerung drehen"
 }

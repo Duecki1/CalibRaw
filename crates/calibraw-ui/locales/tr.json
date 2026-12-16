@@ -2357,5 +2357,14 @@
   "Choose image…": "Görüntü seç…",
   "{name} rotation": "{name} döndürme",
   "Report edited thumbnails that fail": "Oluşturulamayan düzenlenmiş küçük resimleri bildir",
-  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Bir fotoğrafın kaydedilmiş düzenlemeleri kitaplıktaki küçük resmine işlenemediğinde bir iletişim kutusu gösterir. Küçük resim ayrıntıları hatayı her durumda belirtir."
+  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Bir fotoğrafın kaydedilmiş düzenlemeleri kitaplıktaki küçük resmine işlenemediğinde bir iletişim kutusu gösterir. Küçük resim ayrıntıları hatayı her durumda belirtir.",
+  "Thirds": "Üçte bir",
+  "Grid": "Izgara",
+  "Diagonals": "Köşegenler",
+  "Triangles": "Üçgenler",
+  "Golden ratio": "Altın oran",
+  "Golden spiral": "Altın sarmal",
+  "Turn overlay": "Kaplamayı döndür",
+  "Show the next crop overlay": "Sonraki kırpma kaplamasını göster",
+  "Turn the crop overlay": "Kırpma kaplamasını döndür"
 }

@@ -2357,5 +2357,14 @@
   "Choose image…": "Vælg billede…",
   "{name} rotation": "Rotation af {name}",
   "Report edited thumbnails that fail": "Rapportér miniaturer med redigeringer, der mislykkes",
-  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Viser en dialog, når et fotos gemte redigeringer ikke kan gengives i dets miniature i biblioteket. Miniaturens detaljer viser fejlen under alle omstændigheder."
+  "Shows a dialog when the saved edits of a photo cannot be rendered into its library thumbnail. The thumbnail's details name the error either way.": "Viser en dialog, når et fotos gemte redigeringer ikke kan gengives i dets miniature i biblioteket. Miniaturens detaljer viser fejlen under alle omstændigheder.",
+  "Thirds": "Tredjedele",
+  "Grid": "Gitter",
+  "Diagonals": "Diagonaler",
+  "Triangles": "Trekanter",
+  "Golden ratio": "Det gyldne snit",
+  "Golden spiral": "Gylden spiral",
+  "Turn overlay": "Vend overlejring",
+  "Show the next crop overlay": "Vis næste beskæringsoverlejring",
+  "Turn the crop overlay": "Vend beskæringsoverlejringen"
 }
