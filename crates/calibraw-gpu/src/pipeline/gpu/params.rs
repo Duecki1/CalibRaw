@@ -526,8 +526,7 @@ impl MaskData {
 /// handle or the view is dragged, so a drag stays quick; Final when the
 /// preview is idle, and for every export. Draft builds the light bake and the
 /// air light more coarsely (`scene::lights`), gathers Lens Blur one level
-/// coarser (`defocus`) and the Glow's shapes in blocks of 2×2 taps
-/// (`styled_glow`).
+/// coarser (`defocus`) and the Glow's shapes one mip coarser (`styled_glow`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RenderTier {
     #[default]
