@@ -134,11 +134,14 @@ targets are host-only and do not build for Android.
 a worktree. `cargo xtask baseline-run LABEL [--filter FILTER]` creates a new
 `<UTC date>-<revision>-LABEL` folder (it refuses to reuse one), records the
 CalibRaw and Moduwu revisions, the `Cargo.lock` hash, command and environment in
-`run-manifest.json`, and captures the GPU UI review into it: every theme, a
-compact-density and a German variant, three desktop window sizes and three
-phone sizes that run with Android's capabilities, and states including a
-vertical photo, a monochrome sensor's photo, populated masks and a populated
-library and filmstrip
+`run-manifest.json`, and captures the GPU UI review into it. The default theme
+is captured in every state at three desktop window sizes, two phone sizes and
+two tablet sizes; phones and tablets run with Android's capabilities. The other
+themes are captured only where they differ from it: the designs, which change
+colours and no layout, in a few states that show every colour; compact density
+in the smallest docked window; German at the largest interface sizes; Japanese
+in the Library and Settings. States include a vertical photo, a monochrome
+sensor's photo, populated masks and a populated library and filmstrip
 (`app/ui_review_tests.rs` lists them). `--filter` takes comma-separated
 substrings of `theme/size/state.png`. The review builds with debug
 assertions, so egui's checks fail it, such as one id used by two widgets in

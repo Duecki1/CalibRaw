@@ -8,16 +8,16 @@
 //! (a software Vulkan adapter also works); no window/display server is needed.
 //! CALIBRAW_UI_REVIEW_FILTER optionally selects comma-separated substrings of
 //! `theme/size/state.png`, e.g. `obsidian-blue/desktop-1280x800/presets-populated`.
-//! The `-compact` theme is Plain Grey Dark at compact density, captured in the
-//! desktop sizes only; `-de` shows German and `-ja` shows the Library and
-//! Settings in Japanese. Two sizes, `desktop-1280x800-largest` and
-//! `phone-360x800-largest`, run at the platform's largest interface size
-//! (150 % and 120 %) in Plain Grey Dark and German only. Desktop sizes
-//! run with desktop capabilities (`portrait-480x800` is a narrow desktop
-//! window); `phone-*` and `tablet-*` sizes run with Android's, at the
-//! density the app starts with (the tablets show the desktop shell with touch
-//! controls). With no filter, every combination of [`THEMES`], [`SIZES`] and
-//! [`CASES`] that applies is captured. Reuse a directory to replace the same
+//! Plain Grey Dark, the default design, is captured at every size in every
+//! state. The other themes are captured only where they differ from it
+//! ([`Coverage`]): designs change colours and no layout, `-compact` is the
+//! compact density, `-de` shows German and `-ja` shows the Library and
+//! Settings in Japanese. The `-largest` sizes run at the platform's largest
+//! interface size (150 % and 120 %). Desktop sizes run with desktop
+//! capabilities (`portrait-480x800` is a narrow desktop window); `phone-*`
+//! and `tablet-*` sizes run with Android's, at the density the app starts
+//! with (the tablets show the desktop shell with touch controls). The filter
+//! selects from these captures. Reuse a directory to replace the same
 //! captures, or separate baseline/after directories for manual comparison.
 //! A child test process isolates config/cache without mutating this process's
 //! environment. The parent bounds the entire capture, including GPU startup.
@@ -42,13 +42,50 @@ const LIBRARY_TIMEOUT: Duration = Duration::from_secs(60);
 const SETTLE_FRAMES: usize = 4;
 
 /// A design, the density it is captured at (`None`: the density the
-/// platform starts with), its language and its folder name.
+/// platform starts with), its language, its folder name and what is captured
+/// in it.
 struct Theme {
     design: UiDesign,
     density: Option<UiDensity>,
     language: LanguageChoice,
     name: &'static str,
+    coverage: Coverage,
 }
+
+/// The sizes and states a theme is captured in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Coverage {
+    /// Every state at every size that runs at 100 %.
+    Full,
+    /// The states of [`COLOR_CASES`], on one desktop and one phone.
+    Colors,
+    /// Every state in the smallest docked desktop window, where compact
+    /// density has the least room.
+    CompactWindow,
+    /// Every state at the largest interface sizes, where the longest
+    /// translation has the least room.
+    LargestInterface,
+    /// The Library and Settings, on one desktop and one phone.
+    LibraryAndSettings,
+}
+
+/// The desktop and the phone that stand for the others in a theme with
+/// partial coverage.
+const REPRESENTATIVE_SIZES: [&str; 2] = ["desktop-1280x800", "phone-360x800"];
+
+/// The states that between them show every surface, control and accent a
+/// design colours.
+const COLOR_CASES: [&str; 9] = [
+    "presets-populated",
+    "adjustments",
+    "color-mixer",
+    "crop",
+    "export",
+    "masks-populated",
+    "ai-progress",
+    "settings",
+    "library-populated",
+];
 
 const fn theme(design: UiDesign, name: &'static str) -> Theme {
     Theme {
@@ -56,15 +93,20 @@ const fn theme(design: UiDesign, name: &'static str) -> Theme {
         density: None,
         language: LanguageChoice::English,
         name,
+        coverage: Coverage::Colors,
     }
 }
 
 const THEMES: [Theme; 9] = [
     theme(UiDesign::ObsidianBlue, "obsidian-blue"),
     theme(UiDesign::ObsidianRed, "obsidian-red"),
-    theme(UiDesign::PlainGreyDark, "plain-grey-dark"),
+    Theme {
+        coverage: Coverage::Full,
+        ..theme(UiDesign::PlainGreyDark, "plain-grey-dark")
+    },
     Theme {
         density: Some(UiDensity::Compact),
+        coverage: Coverage::CompactWindow,
         ..theme(UiDesign::PlainGreyDark, "plain-grey-dark-compact")
     },
     theme(UiDesign::Porcelain, "porcelain"),
@@ -72,10 +114,12 @@ const THEMES: [Theme; 9] = [
     theme(UiDesign::PlainGreyLight, "plain-grey-light"),
     Theme {
         language: LanguageChoice::German,
+        coverage: Coverage::LargestInterface,
         ..theme(UiDesign::ObsidianBlue, "obsidian-blue-de")
     },
     Theme {
         language: LanguageChoice::Japanese,
+        coverage: Coverage::LibraryAndSettings,
         ..theme(UiDesign::ObsidianBlue, "obsidian-blue-ja")
     },
 ];
@@ -83,7 +127,7 @@ const THEMES: [Theme; 9] = [
 /// A window size in pixels at the system's scale, the platform it stands
 /// for, and whether it runs at the platform's largest interface size
 /// instead of 100 %.
-const SIZES: [(&str, [u32; 2], PlatformCaps, bool); 10] = [
+const SIZES: [(&str, [u32; 2], PlatformCaps, bool); 9] = [
     (
         "desktop-1280x800",
         [1280, 800],
@@ -92,7 +136,6 @@ const SIZES: [(&str, [u32; 2], PlatformCaps, bool); 10] = [
     ),
     ("compact-900x680", [900, 680], PlatformCaps::DESKTOP, false),
     ("portrait-480x800", [480, 800], PlatformCaps::DESKTOP, false),
-    ("phone-412x915", [412, 915], PlatformCaps::ANDROID, false),
     ("phone-360x800", [360, 800], PlatformCaps::ANDROID, false),
     (
         "phone-sideways-915x412",
@@ -121,18 +164,17 @@ const SIZES: [(&str, [u32; 2], PlatformCaps, bool); 10] = [
     ),
 ];
 
-/// Whether `theme` is captured at a size with `caps`: a phone has no density
-/// setting in the reworked layouts, so touch sizes are captured at the
-/// default only.
-/// The largest interface size is checked in the default theme and in German,
-/// the longest translation.
-fn captured(theme: &Theme, caps: PlatformCaps, largest: bool) -> bool {
-    let density = caps.is_desktop() || theme.density.is_none();
-    let scale = !largest
-        || (theme.density.is_none()
-            && (theme.design == UiDesign::PlainGreyDark
-                || theme.language == LanguageChoice::German));
-    density && scale
+/// Whether `theme` covers `case` at the size named `size_name`, which runs at
+/// the largest interface size if `largest`.
+fn covered(theme: &Theme, size_name: &str, largest: bool, case: &Case) -> bool {
+    let representative = REPRESENTATIVE_SIZES.contains(&size_name);
+    match theme.coverage {
+        Coverage::Full => !largest,
+        Coverage::Colors => representative && COLOR_CASES.contains(&case.name),
+        Coverage::CompactWindow => size_name == "compact-900x680",
+        Coverage::LargestInterface => largest,
+        Coverage::LibraryAndSettings => representative && case.tab != AppTab::Develop,
+    }
 }
 
 /// The interface size a size runs at.
@@ -540,12 +582,9 @@ const CASES: [Case; 59] = [
 ];
 
 impl Case {
-    /// Whether the case is captured for `theme` on a device with `caps` and
-    /// a window of `size` pixels.
-    fn applies(&self, theme: &Theme, caps: PlatformCaps, size: [u32; 2]) -> bool {
-        if theme.language == LanguageChoice::Japanese && self.tab == AppTab::Develop {
-            return false;
-        }
+    /// Whether a device with `caps` and a window of `size` pixels has the
+    /// case.
+    fn applies(&self, caps: PlatformCaps, size: [u32; 2]) -> bool {
         match self.setup {
             Setup::PopulatedLibrary => self.tab == AppTab::Library || caps.has_folders(),
             Setup::LibrarySelecting => caps.has_media_library(),
@@ -673,13 +712,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
     let mut filenames = Vec::new();
     for theme in &THEMES {
         for (size, dimensions, caps, largest) in SIZES {
-            if !captured(theme, caps, largest) {
-                continue;
-            }
-            for case in CASES
-                .iter()
-                .filter(|case| case.applies(theme, caps, dimensions))
-            {
+            for case in CASES.iter().filter(|case| {
+                covered(theme, size, largest, case) && case.applies(caps, dimensions)
+            }) {
                 let name = format!("{}/{size}/{}.png", theme.name, case.name);
                 if selected(&name) {
                     filenames.push(name);
@@ -852,9 +887,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
             let mut open: Option<(Document, egui::TextureId)> = None;
             let mut frame = eframe::Frame::_new_kittest();
             let mut frame_number = 0;
-            for case in CASES.iter().filter(|case| case.applies(theme, caps, size)) {
+            for case in &CASES {
                 let name = format!("{prefix}{}.png", case.name);
-                if !selected(&name) {
+                if !filenames.contains(&name) {
                     continue;
                 }
                 if open.is_none_or(|(document, _)| document != case.document) {

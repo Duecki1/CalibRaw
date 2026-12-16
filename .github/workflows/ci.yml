@@ -107,7 +107,5 @@ jobs:
       - name: Check no migration of older files is due for removal
         run: cargo xtask migrations
 
-      - name: Build release artifacts
-        env:
-          CALIBRAW_DISCORD_APPLICATION_ID: ${{ secrets.CALIBRAW_DISCORD_APPLICATION_ID }}
-        run: cargo build --workspace --release --locked
+      # No release build here: build-linux-appimage.yml builds the same crates
+      # in release mode on every branch push and pull request.
