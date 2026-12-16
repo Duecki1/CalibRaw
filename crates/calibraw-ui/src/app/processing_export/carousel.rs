@@ -135,6 +135,7 @@ impl CalibRawApp {
             });
             self.publish_next_slides();
         } else {
+            self.remember_export_folder(first_slide);
             let folder = first_slide.parent().unwrap_or(first_slide);
             self.ui.notice = Some(tr_fmt(
                 "Exported {count} slides to {location}",

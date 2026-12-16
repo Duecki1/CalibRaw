@@ -190,11 +190,15 @@ pub(crate) struct PerformanceSettings {
     /// without a frame as they did.
     #[serde(deserialize_with = "lenient")]
     pub export_frame: SavedFrame,
-    /// Where export dialogs open; folder storage only. Missing in files
-    /// written before it existed, which therefore open in the photo's folder
-    /// as they did.
+    /// Where export dialogs open, possibly the folder of the last image
+    /// export; folder storage only. Missing in files written before it
+    /// existed, which therefore open in the photo's folder as they did.
     #[serde(deserialize_with = "lenient")]
     pub export_folder: ExportFolder,
+    /// The folder the last image export from an export dialog was saved in,
+    /// which `ExportFolder::LastExport` opens; folder storage only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_export_folder: Option<PathBuf>,
     /// Where Edit In saves its copy, the file it renders and the editors it
     /// offers; folder storage only (`crate::edit_in`).
     /// How finely Edit Replay breaks the edit into stages. Missing in files
@@ -808,6 +812,7 @@ impl PerformanceSettings {
             export_carousel: SavedCarousel::default(),
             export_frame: SavedFrame::default(),
             export_folder: ExportFolder::default(),
+            last_export_folder: None,
             edit_replay_detail: ReplayDetail::default(),
             edit_in_folder: EditInFolder::default(),
             edit_in_format: EditInFormat::default(),

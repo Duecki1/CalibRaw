@@ -121,7 +121,7 @@ pub(super) fn library_export_jobs(
     paths: &[PathBuf],
     format: ExportFormat,
     name_template: &str,
-    export_folder: &crate::export_folders::ExportFolder,
+    export_folder: &crate::export_folders::ExportFolderSetting,
 ) -> Option<Vec<(PathBuf, LibraryExportDestination)>> {
     if paths.is_empty() {
         return None;

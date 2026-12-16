@@ -850,6 +850,7 @@ impl CalibRawApp {
                                     match self.export.edit_in.take() {
                                         Some(target) => self.open_in_editor(&target, &path),
                                         None => {
+                                            self.remember_export_folder(&path);
                                             self.ui.notice = Some(tr_fmt(
                                                 "Exported {path}",
                                                 &[("path", &path.display())],

@@ -2,8 +2,9 @@
 //! another editor. Both are app settings of folder storage; a media library
 //! chooses its own destinations.
 //!
-//! The serialized names (`photo-folder`, `app-cache`, `{"folder": path}`) are
-//! stored in the settings file and must not change.
+//! The serialized names (`photo-folder`, `last-export`, `app-cache`,
+//! `{"folder": path}`) are stored in the settings file and must not change.
+//! The folder `last-export` opens is the settings file's `last_export_folder`.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -15,22 +16,59 @@ pub(crate) enum ExportFolder {
     /// The folder of the photo being exported.
     #[default]
     PhotoFolder,
+    /// The folder the last image export was saved in; the photo's folder
+    /// until there is one, or when it is gone.
+    LastExport,
     /// A folder the person chose.
     Folder(PathBuf),
 }
 
-impl ExportFolder {
-    /// The folder a save dialog for the photo at `photo` opens in. A chosen
-    /// folder that is no longer there (an unplugged drive, a renamed folder)
-    /// falls back to the photo's folder, so the dialog never opens somewhere
-    /// the platform picks instead.
-    pub(crate) fn start_directory<'a>(&'a self, photo: Option<&'a Path>) -> Option<&'a Path> {
-        match self {
-            Self::Folder(folder) if folder.is_dir() => Some(folder),
-            Self::Folder(_) | Self::PhotoFolder => photo
-                .and_then(Path::parent)
-                .filter(|parent| !parent.as_os_str().is_empty()),
+/// The Export folder setting with the folder the last image export was saved
+/// in, which its `LastExport` choice opens; folder storage only.
+#[derive(Clone, Debug)]
+pub(crate) struct ExportFolderSetting {
+    pub(crate) choice: ExportFolder,
+    /// Kept whatever `choice` is, so choosing `LastExport` applies at once.
+    last_export: Option<PathBuf>,
+}
+
+impl ExportFolderSetting {
+    pub(crate) fn new(choice: ExportFolder, last_export: Option<PathBuf>) -> Self {
+        Self {
+            choice,
+            last_export,
         }
+    }
+
+    pub(crate) fn last_export(&self) -> Option<&Path> {
+        self.last_export.as_deref()
+    }
+
+    /// The folder a save dialog for the photo at `photo` opens in. A chosen or
+    /// remembered folder that is no longer there (an unplugged drive, a
+    /// renamed folder) falls back to the photo's folder, so the dialog never
+    /// opens somewhere the platform picks instead.
+    pub(crate) fn start_directory<'a>(&'a self, photo: Option<&'a Path>) -> Option<&'a Path> {
+        let preferred = match &self.choice {
+            ExportFolder::PhotoFolder => None,
+            ExportFolder::LastExport => self.last_export.as_deref(),
+            ExportFolder::Folder(folder) => Some(folder.as_path()),
+        };
+        preferred.filter(|folder| folder.is_dir()).or_else(|| {
+            photo
+                .and_then(Path::parent)
+                .filter(|parent| !parent.as_os_str().is_empty())
+        })
+    }
+
+    /// Notes that an image export was saved in `folder`; returns whether the
+    /// remembered folder changed (and so needs saving).
+    pub(crate) fn remember(&mut self, folder: &Path) -> bool {
+        if self.last_export.as_deref() == Some(folder) {
+            return false;
+        }
+        self.last_export = Some(folder.to_path_buf());
+        true
     }
 }
 

@@ -1045,6 +1045,7 @@ impl CalibRawApp {
                     }
                 }
                 LibraryBatchExportEvent::ItemFinished { path, error } => {
+                    let mut exported = None;
                     if let Some(batch) = self.export.batch.as_mut() {
                         batch.completed += 1;
                         batch.current = None;
@@ -1053,6 +1054,8 @@ impl CalibRawApp {
                         }
                         if batch.edit_in.is_some() {
                             batch.edit_in_file = path;
+                        } else {
+                            exported = path;
                         }
                     }
                     if let Some(task) = self.export.task.as_mut() {
@@ -1062,6 +1065,9 @@ impl CalibRawApp {
                         task.phase = tr("Preparing next image…").to_owned();
                     }
                     self.update_library_batch_export_progress();
+                    if let Some(exported) = exported {
+                        self.remember_export_folder(&exported);
+                    }
                 }
                 LibraryBatchExportEvent::Finished { cancelled, error } => {
                     if let Some(batch) = self.export.batch.as_mut() {

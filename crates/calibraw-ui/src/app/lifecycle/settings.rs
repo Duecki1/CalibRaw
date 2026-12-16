@@ -459,11 +459,25 @@ impl CalibRawApp {
     }
 
     pub(crate) fn set_export_folder(&mut self, folder: crate::export_folders::ExportFolder) {
-        if self.preferences.export_folder == folder {
+        if self.preferences.export_folder.choice == folder {
             return;
         }
-        self.preferences.export_folder = folder;
+        self.preferences.export_folder.choice = folder;
         self.persist_performance_settings();
+    }
+
+    /// Remembers the folder of `exported`, an image an export dialog's export
+    /// saved, for the Last export folder choice.
+    pub(in crate::app) fn remember_export_folder(&mut self, exported: &Path) {
+        let Some(folder) = exported
+            .parent()
+            .filter(|folder| !folder.as_os_str().is_empty())
+        else {
+            return;
+        };
+        if self.preferences.export_folder.remember(folder) {
+            self.persist_performance_settings();
+        }
     }
 
     pub(crate) fn set_edit_replay_detail(&mut self, detail: crate::services::replay::ReplayDetail) {
@@ -476,8 +490,13 @@ impl CalibRawApp {
 
     /// Asks for the folder export dialogs open in; it applies once chosen.
     pub(crate) fn choose_export_folder(&mut self) {
-        let current = match &self.preferences.export_folder {
+        let current = match &self.preferences.export_folder.choice {
             crate::export_folders::ExportFolder::Folder(folder) => Some(folder.clone()),
+            crate::export_folders::ExportFolder::LastExport => self
+                .preferences
+                .export_folder
+                .last_export()
+                .map(Path::to_path_buf),
             crate::export_folders::ExportFolder::PhotoFolder => None,
         };
         self.choose_settings_folder(current, crate::app::DesktopPickerEvent::ExportFolder);
@@ -715,7 +734,12 @@ impl CalibRawApp {
             export_watermark: self.export.watermark.saved(),
             export_carousel: self.export.carousel.saved(),
             export_frame: self.export.frame.saved(),
-            export_folder: self.preferences.export_folder.clone(),
+            export_folder: self.preferences.export_folder.choice.clone(),
+            last_export_folder: self
+                .preferences
+                .export_folder
+                .last_export()
+                .map(Path::to_path_buf),
             edit_replay_detail: self.preferences.edit_replay_detail,
             edit_in_folder: self.preferences.edit_in.folder.clone(),
             edit_in_format: self.preferences.edit_in.format,
