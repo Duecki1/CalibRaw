@@ -503,7 +503,8 @@ Costly work has two tiers (`RenderTier`): previews render Draft while a control,
 handle or the view is dragged, and render the Output stage again in Final once it is
 released (`refine_draft_render`); exports always render Final. Draft builds the light
 bake and the air light more coarsely, and gathers the effects whose registry row says
-`draft: true` (Lens Blur) more coarsely; it coarsens detail, never the look, and Final
+`draft: true` (Lens Blur, and the Glow, whose slot narrows it to the Shape style,
+`MaskData::has_draft_tier`) more coarsely; it coarsens detail, never the look, and Final
 does not depend on it. A partial Output render counts the tier as read by the parts
 with an effect that has a Draft tier or reads the scene bake: such a part keeps a
 Final result through a Draft render it does not otherwise need, and renders again

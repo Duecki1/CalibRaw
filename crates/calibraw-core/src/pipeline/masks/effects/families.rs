@@ -73,6 +73,7 @@ impl StyleMode {
                 Self::Glow(GlowStyle::ALL[3]),
                 Self::Glow(GlowStyle::ALL[4]),
                 Self::Glow(GlowStyle::ALL[5]),
+                Self::Glow(GlowStyle::ALL[6]),
             ],
             MaskEffect::LightShafts => &[
                 Self::LightShafts(LightShaftsMode::ALL[0]),

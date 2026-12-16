@@ -2389,5 +2389,21 @@
   "Exports are saved next to each photo; photos in CalibRaw's library go to {location}. File names are generated from each photo's name.": "निर्यात हर फ़ोटो के बगल में सहेजे जाते हैं; CalibRaw की लाइब्रेरी की फ़ोटो {location} में जाती हैं। फ़ाइलों के नाम हर फ़ोटो के नाम से बनाए जाते हैं।",
   "Choose the folder after pressing Export. File names are generated from each photo's name.": "निर्यात दबाने के बाद फ़ोल्डर चुनें। फ़ाइलों के नाम हर फ़ोटो के नाम से बनाए जाते हैं।",
   "Could not open the folder picker: {error}": "फ़ोल्डर चुनने वाला नहीं खुल सका: {error}",
-  "Could not use the folder: {error}": "फ़ोल्डर का उपयोग नहीं हो सका: {error}"
+  "Could not use the folder: {error}": "फ़ोल्डर का उपयोग नहीं हो सका: {error}",
+  "Shape": "आकृति",
+  "Heart": "दिल",
+  "Sparkle": "झिलमिल",
+  "Polygon": "बहुभुज",
+  "Ring": "छल्ला",
+  "Circle": "वृत्त",
+  "Star shape": "तारा",
+  "Tips": "सिरे",
+  "Corners": "कोने",
+  "The shape each light glows in: a heart, a star, a four-pointed sparkle, a polygon, a ring or a circle. Tips sets a star's points and Corners a polygon's corners. Rotation turns the shape as it stands in the finished photo.": "वह आकृति जिसमें हर रोशनी चमकती है: दिल, तारा, चार सिरों वाली झिलमिल, बहुभुज, छल्ला या वृत्त। सिरे तारे के सिरे तय करता है और कोने बहुभुज के कोने। घुमाव आकृति को वैसे घुमाता है जैसी वह तैयार फ़ोटो में दिखती है।",
+  "Bokeh shape": "बोकेह आकृति",
+  "Bubble": "बुलबुला",
+  "Blades": "ब्लेड",
+  "Cat's eye": "बिल्ली की आँख",
+  "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "फ़ोकस से बाहर की रोशनियों की आकृति: वृत्त आधुनिक लेंस जैसा, बुलबुला चमकीले किनारे के साथ, ब्लेड बंद किए गए अपर्चर जैसा, छल्ला मिरर लेंस जैसा, बिल्ली की आँख कोनों की ओर संकरी होती हुई, जैसा कई तेज़ लेंसों में होता है।",
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "कोर: इसे घटाएँ ताकि सबसे तेज़ चमक सफ़ेद होकर जलने के बजाय अपना रंग बनाए रखे। नरमी: आकृति किनारे से कितनी भीतर तक फीकी होती है।"
 }

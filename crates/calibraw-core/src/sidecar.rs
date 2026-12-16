@@ -47,8 +47,9 @@ pub use size_limits::*;
 // Schema 11 adds the Text and Image effects.
 // Schema 12 limits Highlights at middle grey.
 // Schema 13 stores per-photo Camera Match white-balance gains.
+// Schema 14 adds the Glow's Shape style.
 // Edits use the oldest schema that holds them (`migrations::older_readers`).
-pub const SIDECAR_SCHEMA_VERSION: u32 = 13;
+pub const SIDECAR_SCHEMA_VERSION: u32 = 14;
 /// Mixed into a developed thumbnail's saved fingerprint. Changing it renders
 /// every edited thumbnail again, so a rendering change that is slight at
 /// thumbnail size, or limited to some photos, keeps it and decides per photo
@@ -674,6 +675,7 @@ fn decode_versioned_document(
         | migrations::older_readers::V10_SCHEMA_VERSION
         | migrations::older_readers::V11_SCHEMA_VERSION
         | migrations::older_readers::V12_SCHEMA_VERSION
+        | migrations::older_readers::V13_SCHEMA_VERSION
         | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
         version if version > SIDECAR_SCHEMA_VERSION => Err(SidecarError::Unsupported(format!(
             "sidecar schema {version} is newer than supported schema {SIDECAR_SCHEMA_VERSION}"

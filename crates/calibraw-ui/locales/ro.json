@@ -2389,5 +2389,21 @@
   "Exports are saved next to each photo; photos in CalibRaw's library go to {location}. File names are generated from each photo's name.": "Exporturile sunt salvate lângă fiecare fotografie; fotografiile din biblioteca CalibRaw ajung în {location}. Numele fișierelor sunt generate din numele fiecărei fotografii.",
   "Choose the folder after pressing Export. File names are generated from each photo's name.": "Alege dosarul după ce apeși Exportă. Numele fișierelor sunt generate din numele fiecărei fotografii.",
   "Could not open the folder picker: {error}": "Selectorul de dosare nu a putut fi deschis: {error}",
-  "Could not use the folder: {error}": "Dosarul nu poate fi folosit: {error}"
+  "Could not use the folder: {error}": "Dosarul nu poate fi folosit: {error}",
+  "Shape": "Formă",
+  "Heart": "Inimă",
+  "Sparkle": "Sclipire",
+  "Polygon": "Poligon",
+  "Ring": "Inel",
+  "Circle": "Cerc",
+  "Star shape": "Stea",
+  "Tips": "Vârfuri",
+  "Corners": "Colțuri",
+  "The shape each light glows in: a heart, a star, a four-pointed sparkle, a polygon, a ring or a circle. Tips sets a star's points and Corners a polygon's corners. Rotation turns the shape as it stands in the finished photo.": "Forma în care strălucește fiecare lumină: o inimă, o stea, o sclipire cu patru vârfuri, un poligon, un inel sau un cerc. Vârfuri stabilește vârfurile stelei, iar Colțuri colțurile poligonului. Rotație rotește forma așa cum apare în fotografia finală.",
+  "Bokeh shape": "Forma bokeh",
+  "Bubble": "Bulă",
+  "Blades": "Lamele",
+  "Cat's eye": "Ochi de pisică",
+  "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "Forma luminilor nefocalizate: Cerc ca la un obiectiv modern, Bulă cu marginea luminoasă, Lamele ca o diafragmă închisă, Inel ca la un obiectiv cu oglindă, Ochi de pisică îngustându-se spre colțuri, ca la multe obiective luminoase.",
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Miez: reduceți-l ca strălucirea cea mai puternică să își păstreze culoarea în loc să ardă în alb. Finețe: cât de departe de margine spre interior se estompează forma."
 }

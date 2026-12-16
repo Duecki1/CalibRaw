@@ -30,7 +30,7 @@ use crate::performance_settings::{
 };
 use crate::pipeline::{
     CameraColorModel, CameraWhiteBalanceModel, CfaKind, CompactPixelMap, EffectComponent,
-    EffectStyle, LightShaftsMode, MaskCombineMode, MaskEffect,
+    EffectStyle, GlowShape, GlowStyle, LightShaftsMode, MaskCombineMode, MaskEffect,
 };
 use crate::platform::PlatformCaps;
 use crate::sidecar::{PhotoFlag, PhotoReview};
@@ -207,6 +207,9 @@ enum Setup {
     /// The selected mask shows the 2D Light Rays controls.
     LightRays,
     Graphic(MaskEffect),
+    /// A Glow on the photo drawing star shapes, its card open with the
+    /// Shape style's controls.
+    GlowShape,
     /// New mask is open from the populated mask selector or desktop list.
     MaskPicker,
     /// The photo has no masks: the Masks panel offers every kind.
@@ -264,7 +267,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 62] = [
+const CASES: [Case; 63] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -379,6 +382,10 @@ const CASES: [Case; 62] = [
         document: Document::ImageOverlays,
         setup: Setup::Graphic(MaskEffect::Image),
         ..case("image-overlay", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::GlowShape,
+        ..case("glow-shape", AppTab::Develop, SidebarTab::Adjustments)
     },
     Case {
         setup: Setup::PresetCreate,
@@ -590,7 +597,9 @@ impl Case {
             | Setup::LightRays
             | Setup::Compare(_)
             | Setup::CropOverlay(..) => true,
-            Setup::Adjustment(AdjustmentSection::ColorMixer) | Setup::Graphic(_) => true,
+            Setup::Adjustment(AdjustmentSection::ColorMixer)
+            | Setup::Graphic(_)
+            | Setup::GlowShape => true,
             Setup::Adjustment(_) => caps.is_mobile(),
             Setup::MasksDocked
             | Setup::MasksCollapsed
@@ -976,15 +985,18 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     (case.setup == Setup::LightRays).then_some(MaskEffect::LightShafts);
                 // With Close other cards off every effect card starts open, so
                 // the docked panel scrolled to its end shows Light Rays.
-                app.preferences.close_other_cards =
-                    !matches!(case.setup, Setup::LightRays | Setup::Graphic(_));
+                app.preferences.close_other_cards = !matches!(
+                    case.setup,
+                    Setup::LightRays | Setup::Graphic(_) | Setup::GlowShape
+                );
                 app.develop_ui.effect_component = match case.setup {
                     Setup::Graphic(effect) => Some(effect),
+                    Setup::GlowShape => Some(MaskEffect::StyledGlow),
                     _ => None,
                 };
                 app.develop_ui.adjustment_section = match case.setup {
                     Setup::Adjustment(section) => section,
-                    Setup::Graphic(_) => AdjustmentSection::Effects,
+                    Setup::Graphic(_) | Setup::GlowShape => AdjustmentSection::Effects,
                     _ => AdjustmentSection::Light,
                 };
                 let mut original_color_raw = None;
@@ -1038,6 +1050,12 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     }
                     Setup::SidePanelInfo => {
                         app.develop_ui.side_panel_tab = crate::app::SidePanelTab::Info;
+                    }
+                    Setup::GlowShape => {
+                        let mut glow = EffectComponent::new(MaskEffect::StyledGlow);
+                        glow.set_style(EffectStyle::glow(GlowStyle::Shape));
+                        glow.settings.styled_glow.shape = GlowShape::Star;
+                        app.masks.stack.global_effects.push(glow);
                     }
                     Setup::PresetCreate => {
                         app.open_new_preset_editor("Landscape".to_owned());
@@ -1302,7 +1320,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let settle_frames = match case.setup {
                     Setup::MaskPicker if !docked => SETTLE_FRAMES + 5,
                     Setup::PortraitMenu | Setup::MaskPicker => SETTLE_FRAMES + 2,
-                    Setup::MaskCurve | Setup::LightRays | Setup::Graphic(_) => SETTLE_FRAMES + 5,
+                    Setup::MaskCurve | Setup::LightRays | Setup::Graphic(_) | Setup::GlowShape => {
+                        SETTLE_FRAMES + 5
+                    }
                     Setup::MaskBrush | Setup::MaskStroke => SETTLE_FRAMES + 3,
                     Setup::MaskBrushRail => SETTLE_FRAMES + 7,
                     // The drag, its release and the 0.15 s settle.
@@ -1473,7 +1493,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             let end = drag_start.expect("brush press") + egui::vec2(24.0, 12.0);
                             vec![pointer_button(end, false), egui::Event::PointerGone]
                         }
-                        (Setup::LightRays | Setup::Graphic(_), 2) if docked => {
+                        (Setup::LightRays | Setup::Graphic(_) | Setup::GlowShape, 2) if docked => {
                             vec![
                                 egui::Event::PointerMoved(egui::pos2(screen.x - 140.0, 280.0)),
                                 egui::Event::MouseWheel {

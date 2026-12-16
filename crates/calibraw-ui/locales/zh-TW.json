@@ -2389,5 +2389,21 @@
   "Exports are saved next to each photo; photos in CalibRaw's library go to {location}. File names are generated from each photo's name.": "匯出內容會儲存到每張照片旁邊；CalibRaw 圖庫中的照片會儲存到 {location}。檔名根據每張照片的名稱生成。",
   "Choose the folder after pressing Export. File names are generated from each photo's name.": "按下「匯出」後選擇資料夾。檔名根據每張照片的名稱生成。",
   "Could not open the folder picker: {error}": "無法開啟資料夾選擇器：{error}",
-  "Could not use the folder: {error}": "無法使用該資料夾：{error}"
+  "Could not use the folder: {error}": "無法使用該資料夾：{error}",
+  "Shape": "形狀",
+  "Heart": "心形",
+  "Sparkle": "閃光",
+  "Polygon": "多邊形",
+  "Ring": "圓環",
+  "Circle": "圓形",
+  "Star shape": "星形",
+  "Tips": "尖角數",
+  "Corners": "角數",
+  "The shape each light glows in: a heart, a star, a four-pointed sparkle, a polygon, a ring or a circle. Tips sets a star's points and Corners a polygon's corners. Rotation turns the shape as it stands in the finished photo.": "每個光源發光的形狀：心形、星形、四角閃光、多邊形、圓環或圓形。尖角數決定星形的尖角，角數決定多邊形的角。旋轉依成品照片中的方向轉動形狀。",
+  "Bokeh shape": "散景形狀",
+  "Bubble": "泡泡",
+  "Blades": "光圈葉片",
+  "Cat's eye": "貓眼",
+  "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "失焦光點的形狀：圓形如現代鏡頭，泡泡帶明亮邊緣，光圈葉片如縮小的光圈，圓環如反射鏡頭，貓眼往角落變窄，如許多大光圈鏡頭。",
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "核心：調低後，最亮的光暈會保留顏色，而不會燒成白色。柔和度：形狀從邊緣向內漸隱的範圍。"
 }

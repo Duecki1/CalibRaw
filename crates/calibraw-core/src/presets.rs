@@ -39,9 +39,10 @@ pub const PRESET_SUFFIX: &str = ".calibraw-preset";
 /// Schema 10 narrows Whites to the bright end of the scene.
 /// Schema 11 adds the Text and Image effects.
 /// Schema 12 limits Highlights at middle grey.
+/// Schema 13 adds the Glow's Shape style.
 /// Presets use the oldest schema that holds them
 /// (`migrations::older_readers`).
-pub const PRESET_SCHEMA_VERSION: u32 = 12;
+pub const PRESET_SCHEMA_VERSION: u32 = 13;
 pub const DEFAULT_PRESET_GROUP: &str = "User Presets";
 pub const MAX_PRESET_NAME_CHARS: usize = 64;
 /// Largest preset read or written, including any embedded overlay images.
@@ -368,6 +369,7 @@ impl Preset {
             | migrations::older_readers::V9_SCHEMA_VERSION
             | migrations::older_readers::V10_SCHEMA_VERSION
         | migrations::older_readers::V11_SCHEMA_VERSION
+            | migrations::older_readers::V12_SCHEMA_VERSION
             | PRESET_SCHEMA_VERSION => {
                 serde_json::from_slice::<PresetDocument>(bytes).map_err(|error| {
                     PresetError::Invalid(format!("invalid preset JSON: {error}"))

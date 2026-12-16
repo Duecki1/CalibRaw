@@ -2383,5 +2383,21 @@
   "Exports are saved next to each photo; photos in CalibRaw's library go to {location}. File names are generated from each photo's name.": "내보낸 파일은 각 사진 옆에 저장됩니다. CalibRaw 보관함의 사진은 {location}에 저장됩니다. 각 사진의 이름으로 파일 이름을 만듭니다.",
   "Choose the folder after pressing Export. File names are generated from each photo's name.": "내보내기를 누른 뒤 폴더를 선택합니다. 각 사진의 이름으로 파일 이름을 만듭니다.",
   "Could not open the folder picker: {error}": "폴더 선택기를 열 수 없습니다: {error}",
-  "Could not use the folder: {error}": "이 폴더를 사용할 수 없습니다: {error}"
+  "Could not use the folder: {error}": "이 폴더를 사용할 수 없습니다: {error}",
+  "Shape": "모양",
+  "Heart": "하트",
+  "Sparkle": "반짝임",
+  "Polygon": "다각형",
+  "Ring": "링",
+  "Circle": "원",
+  "Star shape": "별 모양",
+  "Tips": "끝 개수",
+  "Corners": "꼭짓점 수",
+  "The shape each light glows in: a heart, a star, a four-pointed sparkle, a polygon, a ring or a circle. Tips sets a star's points and Corners a polygon's corners. Rotation turns the shape as it stands in the finished photo.": "각 광원이 빛나는 모양: 하트, 별 모양, 네 갈래 반짝임, 다각형, 링 또는 원. 끝 개수는 별의 끝 수를, 꼭짓점 수는 다각형의 꼭짓점 수를 정합니다. 회전은 완성된 사진에서 보이는 그대로 모양을 돌립니다.",
+  "Bokeh shape": "보케 모양",
+  "Bubble": "버블",
+  "Blades": "조리개 날",
+  "Cat's eye": "캣츠아이",
+  "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "초점이 맞지 않은 빛의 모양: 원은 현대 렌즈처럼, 버블은 밝은 테두리로, 조리개 날은 조인 조리개처럼, 링은 미러 렌즈처럼, 캣츠아이는 많은 밝은 렌즈처럼 모서리로 갈수록 좁아집니다.",
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "코어: 낮추면 가장 밝은 글로우가 하얗게 날아가지 않고 색을 유지합니다. 부드러움: 모양이 가장자리에서 안쪽으로 얼마나 멀리 흐려지는지입니다."
 }

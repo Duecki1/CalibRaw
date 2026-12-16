@@ -3,8 +3,8 @@
 use super::defocus::{defocus_reaches_map, is_defocus};
 use super::graphics_atlas::SlotGraphic;
 use super::styled_glow::{
-    is_styled_glow, styled_glow_near_top, styled_glow_splits_spread, styled_glow_streaks,
-    styled_glow_streaks_of, StyledGlowStreaks,
+    is_shape, is_styled_glow, styled_glow_near_top, styled_glow_shapes_of,
+    styled_glow_splits_spread, styled_glow_streaks, styled_glow_streaks_of, StyledGlowStreaks,
 };
 use super::*;
 use crate::pipeline::effect_lanes::{
@@ -472,6 +472,16 @@ impl MaskData {
         Some(effect.scene_needs())
     }
 
+    /// Whether the slot's active effect renders more coarsely in the Draft
+    /// tier: its registry row's [`MaskEffect::has_draft_tier`], except for a
+    /// Glow whose style draws no shapes, which renders the same in both, so a
+    /// drag of it needs no Final render after it.
+    pub(super) fn has_draft_tier(&self) -> bool {
+        self.active_effect().is_some_and(|effect| {
+            effect.has_draft_tier() && (effect != MaskEffect::StyledGlow || is_shape(self))
+        })
+    }
+
     /// Whether the slot is active and its effect runs in `pass`.
     pub(super) fn runs_in(&self, pass: EffectPass) -> bool {
         self.active_effect()
@@ -515,8 +525,9 @@ impl MaskData {
 /// How carefully the costly effects render: Draft while a control, a light's
 /// handle or the view is dragged, so a drag stays quick; Final when the
 /// preview is idle, and for every export. Draft builds the light bake and the
-/// air light more coarsely (`scene::lights`) and gathers Lens Blur one level
-/// coarser (`defocus`).
+/// air light more coarsely (`scene::lights`), gathers Lens Blur one level
+/// coarser (`defocus`) and the Glow's shapes in blocks of 2×2 taps
+/// (`styled_glow`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RenderTier {
     #[default]
@@ -550,6 +561,69 @@ pub struct GpuParams {
     /// blur is too narrow at the processing resolution
     /// (`processing_capture_deconvolution`).
     capture_iterations: u32,
+    /// The frame Glow shapes' rotations are turned into
+    /// (`with_vignette_geometry`); the identity until it is called.
+    glow_shape_frame: GlowShapeFrame,
+}
+
+/// How the output's geometry turns, and whether it mirrors, the source frame
+/// at its centre, which a Glow shape's rotation is turned by so the shape
+/// stands as set in the output. Shapes are mirror-symmetric about their up
+/// axis, so a mirrored frame only reverses the rotation.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct GlowShapeFrame {
+    /// The turn nearest the source-to-output map's Jacobian, its mirror
+    /// along x taken out first when it has one, in radians, clockwise on
+    /// screen (y down in both frames).
+    angle: f32,
+    mirrored: bool,
+}
+
+impl GlowShapeFrame {
+    /// The frame of `mapping` from a source of `source` pixels: its
+    /// Jacobian in pixels at the source's centre.
+    fn of(mapping: &GeometryMapping, [source_width, source_height]: [f32; 2]) -> Self {
+        let m = mapping.output_uv_from_source_uv().rows();
+        let w = 0.5 * (m[2][0] + m[2][1]) + m[2][2];
+        let output_uv = [0, 1].map(|row| (0.5 * (m[row][0] + m[row][1]) + m[row][2]) / w);
+        let [output_width, output_height] = mapping.output_size();
+        let output = [output_width, output_height];
+        let source = [source_width.max(1.0), source_height.max(1.0)];
+        let jacobian: [[f32; 2]; 2] = [0, 1].map(|row| {
+            [0, 1].map(|column| {
+                (m[row][column] - output_uv[row] * m[2][column]) / w * output[row] / source[column]
+            })
+        });
+        let [[a, b], [c, d]] = jacobian;
+        if w <= 0.0 || jacobian.iter().flatten().any(|value| !value.is_finite()) {
+            return Self::default();
+        }
+        let mirrored = a * d - b * c < 0.0;
+        // With the mirror x → −x taken out: the Jacobian times diag(−1, 1).
+        let [a, c] = if mirrored { [-a, -c] } else { [a, c] };
+        Self {
+            angle: (c - b).atan2(a + d),
+            mirrored,
+        }
+    }
+
+    /// The `DIRECTION` lane that turns a shape by `rotation` in the output.
+    fn lane(self, rotation: f32) -> f32 {
+        if self.mirrored {
+            self.angle - rotation
+        } else {
+            rotation - self.angle
+        }
+    }
+
+    /// The rotation in the output a lane in this frame holds.
+    fn rotation(self, lane: f32) -> f32 {
+        if self.mirrored {
+            self.angle - lane
+        } else {
+            lane + self.angle
+        }
+    }
 }
 
 impl GpuParams {
@@ -849,6 +923,7 @@ impl GpuParams {
             camera,
             highlight_model,
             capture_iterations: capture.map_or(0, CaptureDeconvolution::passes),
+            glow_shape_frame: GlowShapeFrame::default(),
             scene_tone: pack_scene_tone_params(&context),
             effects: pack_effect_params(&context, &mask_data),
             mask_data,
@@ -968,20 +1043,15 @@ impl GpuParams {
     }
 
     /// Whether the render depends on its tier (`with_render_tier`): it
-    /// builds a light bake, or an active effect has a Draft tier
-    /// ([`MaskEffect::has_draft_tier`]). A Draft render of these parameters
+    /// builds a light bake, or an active slot's effect has a Draft tier
+    /// (`MaskData::has_draft_tier`). A Draft render of these parameters
     /// needs a Final one once the drag ends.
     pub fn uses_render_tier(&self) -> bool {
-        self.needs_light_bake()
-            || self
-                .mask_slots()
-                .iter()
-                .filter_map(MaskData::active_effect)
-                .any(MaskEffect::has_draft_tier)
+        self.needs_light_bake() || self.mask_slots().iter().any(MaskData::has_draft_tier)
     }
 
     /// Places Vignette effects in the output frame of `geometry`: the shaders map each source
-    /// position to its output position.
+    /// position to its output position. Also turns Glow shapes upright in that frame.
     pub fn with_vignette_geometry(mut self, geometry: GeometryTransform) -> Self {
         let mapping =
             GeometryMapping::new(geometry, self.camera.full_width, self.camera.full_height);
@@ -989,7 +1059,34 @@ impl GpuParams {
         self.effects.vignette_frame = [output_width, output_height, 0.0, 0.0];
         let projection = mapping.output_uv_from_source_uv().rows();
         self.effects.vignette_projection = projection.map(|[x, y, w]| [x, y, w, 0.0]);
+        self.orient_glow_shapes(&mapping);
         self
+    }
+
+    /// Turns each Glow shape's `DIRECTION` lane, its rotation in the output
+    /// as packed, into the source frame for `mapping`, so the shape keeps it
+    /// after the photo is turned, flipped or straightened. The output's
+    /// rotation stays the user's however often the geometry changes, as the
+    /// lane is first turned back from the frame applied before.
+    fn orient_glow_shapes(&mut self, mapping: &GeometryMapping) {
+        let frame = GlowShapeFrame::of(
+            mapping,
+            [
+                self.camera.full_width as f32,
+                self.camera.full_height as f32,
+            ],
+        );
+        let previous = std::mem::replace(&mut self.glow_shape_frame, frame);
+        if previous == frame {
+            return;
+        }
+        let count = self.mask_slots().len();
+        for mask in &mut self.mask_data[..count] {
+            if is_styled_glow(mask) && is_shape(mask) {
+                let rotation = previous.rotation(mask.lane(styled_glow::DIRECTION));
+                mask.set_lane(styled_glow::DIRECTION, frame.lane(rotation));
+            }
+        }
     }
 
     pub fn with_global_tone_histogram_bounds(
@@ -1214,7 +1311,7 @@ impl GpuParams {
     }
 
     /// Whether a Glow reads the full-image map, which an export then builds
-    /// in a prepass: its streaks and Split always, its spread when it reaches past the
+    /// in a prepass: its streaks, shapes and Split always, its spread when it reaches past the
     /// near pyramid at this pipeline's resolution. The near pyramid's reach is
     /// a share of the image that shrinks as the resolution grows. Dispersion
     /// widens red's profile by DISPERSION · log2(630 / 532) octaves
@@ -1227,6 +1324,7 @@ impl GpuParams {
             .filter(|mask| is_styled_glow(mask))
             .any(|mask| {
                 styled_glow_streaks(mask).any()
+                    || is_shape(mask)
                     || mask.lane(styled_glow::SPLIT) > 0.0
                     || mask.lane(styled_glow::REACH) + 0.25 * mask.lane(styled_glow::DISPERSION)
                         > near_top
@@ -1237,6 +1335,11 @@ impl GpuParams {
     /// passes build its split spread.
     pub(super) fn styled_glow_splits_spread(&self) -> bool {
         styled_glow_splits_spread(self.mask_slots())
+    }
+
+    /// Whether a Glow slot draws shapes, which the map's passes build.
+    pub(super) fn styled_glow_shapes(&self) -> bool {
+        styled_glow_shapes_of(self.mask_slots())
     }
 
     /// The streak passes the Glow slots need: as many lines as the Star with

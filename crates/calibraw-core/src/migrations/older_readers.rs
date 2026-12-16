@@ -45,9 +45,11 @@
 //!   highlight Glow it replaced (`highlight_glow`). Edits with either are
 //!   written with schema 5 too. A Glowing Area is written as the
 //!   Glow those readers know, without Self-illuminating, which they read as on.
+//! - Readers of schema 13 (v1.6.1) cannot decode the Glow's Shape style.
+//!   Edits with it are written with the current schema.
 
 use super::effect_sliders::GlobalSliders;
-use crate::pipeline::{CropAspectRatio, ExposureParams, MaskEffect, MaskRgbImage};
+use crate::pipeline::{CropAspectRatio, ExposureParams, GlowStyle, MaskEffect, MaskRgbImage};
 use crate::sidecar::EditState;
 use serde::{Serialize, Serializer};
 
@@ -78,6 +80,8 @@ pub(crate) const V10_SCHEMA_VERSION: u32 = 10;
 pub(crate) const V11_SCHEMA_VERSION: u32 = 11;
 /// Last schema without fitted Camera Match white-balance gains.
 pub(crate) const V12_SCHEMA_VERSION: u32 = 12;
+/// Last schema without the Glow's Shape style, read by v1.6.1.
+pub(crate) const V13_SCHEMA_VERSION: u32 = 13;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -145,7 +149,9 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// require schema 7. Wide Color Mixer Hue needs schema 8 and ordered
 /// negative Highlights or protected added haze needs schema 9. Narrow Whites
 /// needs schema 10, and the Text and Image effects, which no earlier reader
-/// decodes, need schema 11. Protected Highlights requires schema 12.
+/// decodes, need schema 11. Protected Highlights requires schema 12 and
+/// fitted Camera Match gains schema 13. The Glow's Shape style, which no
+/// earlier reader decodes, needs `current`.
 pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {
@@ -159,12 +165,22 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
                 .iter()
                 .any(|mask| effects.contains(&mask.effect))
     };
+    let shaped_glow = masks
+        .global_effects
+        .iter()
+        .chain(masks.masks.iter().flat_map(|mask| &mask.effect_components))
+        .map(|component| &component.settings)
+        .chain(masks.masks.iter().map(|mask| &mask.effect_settings))
+        .any(|settings| settings.styled_glow.style == GlowStyle::Shape);
+    if shaped_glow {
+        return current;
+    }
     if edits
         .camera_match
         .look()
         .is_some_and(|look| !look.balance().is_neutral())
     {
-        return current;
+        return V13_SCHEMA_VERSION;
     }
     if super::highlights_reach::uses_versioned_control(edits) {
         return V12_SCHEMA_VERSION;

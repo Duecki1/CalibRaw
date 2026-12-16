@@ -62,7 +62,7 @@ pub use relight::{RelightEffectSettings, RelightLight};
 pub use settings::{EffectControl, EffectControls, EffectDetails, EffectSettings};
 pub use sharpen::SharpenEffectSettings;
 pub use smoke::SmokeEffectSettings;
-pub use styled_glow::{GlowSplitMode, GlowStyle, StarPoints, StyledGlowEffectSettings};
+pub use styled_glow::{GlowShape, GlowSplitMode, GlowStyle, StarPoints, StyledGlowEffectSettings};
 pub use text::{TextBlock, TextEffectSettings};
 pub use tilt_shift::TiltShiftEffectSettings;
 pub use vignette::VignetteEffectSettings;
@@ -218,7 +218,9 @@ macro_rules! mask_effects {
             /// Whether the effect renders more coarsely in the Draft tier,
             /// which previews use while a control is dragged, and in full
             /// in the Final tier afterwards and in exports. Effects that read
-            /// the light bake follow its tier as well.
+            /// the light bake follow its tier as well. A slot's settings
+            /// may narrow it, as they narrow `scene_needs`: of the Glow's
+            /// styles only Shape has a Draft tier.
             pub const fn has_draft_tier(self) -> bool {
                 match self {
                     Self::Adjustment => false,
@@ -534,6 +536,7 @@ mask_effects! {
         settings: styled_glow: StyledGlowEffectSettings,
         passes: [CreativeLight],
         reach: Glow(GLOW_SUPPORT),
+        draft: true,
     }
     LegacyHighlightGlow {
         label: "Glow (legacy)",

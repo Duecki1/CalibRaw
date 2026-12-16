@@ -2389,5 +2389,21 @@
   "Exports are saved next to each photo; photos in CalibRaw's library go to {location}. File names are generated from each photo's name.": "Las exportaciones se guardan junto a cada foto; las fotos de la biblioteca de CalibRaw van a {location}. Los nombres de archivo se generan a partir del nombre de cada foto.",
   "Choose the folder after pressing Export. File names are generated from each photo's name.": "Elige la carpeta después de pulsar Exportar. Los nombres de archivo se generan a partir del nombre de cada foto.",
   "Could not open the folder picker: {error}": "No se pudo abrir el selector de carpetas: {error}",
-  "Could not use the folder: {error}": "No se puede usar la carpeta: {error}"
+  "Could not use the folder: {error}": "No se puede usar la carpeta: {error}",
+  "Shape": "Forma",
+  "Heart": "Corazón",
+  "Sparkle": "Destello",
+  "Polygon": "Polígono",
+  "Ring": "Anillo",
+  "Circle": "Círculo",
+  "Star shape": "Estrella",
+  "Tips": "Puntas",
+  "Corners": "Esquinas",
+  "The shape each light glows in: a heart, a star, a four-pointed sparkle, a polygon, a ring or a circle. Tips sets a star's points and Corners a polygon's corners. Rotation turns the shape as it stands in the finished photo.": "La forma en que brilla cada luz: un corazón, una estrella, un destello de cuatro puntas, un polígono, un anillo o un círculo. Puntas fija las puntas de la estrella y Esquinas las esquinas del polígono. Rotación gira la forma tal como queda en la foto final.",
+  "Bokeh shape": "Forma del bokeh",
+  "Bubble": "Burbuja",
+  "Blades": "Láminas",
+  "Cat's eye": "Ojo de gato",
+  "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "La forma de las luces desenfocadas: Círculo como un objetivo moderno, Burbuja con un borde brillante, Láminas como un diafragma cerrado, Anillo como un objetivo catadióptrico, Ojo de gato estrechándose hacia las esquinas, como en muchos objetivos luminosos.",
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Núcleo: bájalo para que el resplandor más intenso conserve su color en lugar de quemarse a blanco. Suavidad: cuánto se desvanece la forma desde el borde hacia dentro."
 }
