@@ -398,7 +398,6 @@
   "Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image.": "Alege sursa copierii. Poți, de asemenea, să faci Ctrl-clic (Command-clic pe macOS) sau clic dreapta pe imagine.",
   "Choose whether Discord may show that you are browsing or editing in CalibRaw.": "Alege dacă Discord poate afișa faptul că navighezi sau editezi în CalibRaw.",
   "Choose which color in the photo is affected": "Alege culoarea din fotografie asupra căreia se aplică efectul",
-  "Choose which edit categories are included when copying and pasting adjustments.": "Alege categoriile de editare incluse la copierea și lipirea ajustărilor.",
   "Chooses a different fog pattern that stays fixed between preview and export.": "Alege un model diferit de ceață, păstrat identic în previzualizare și la export.",
   "Chooses a different grain pattern that stays fixed between preview and export.": "Alege un model diferit de granulație, păstrat identic în previzualizare și la export.",
   "Chooses a different smoke pattern that stays fixed between preview and export.": "Alege un model diferit de fum, păstrat identic în previzualizare și la export.",
@@ -461,7 +460,6 @@
   "Copies the RAW with its sidecar": "Copiază fișierul RAW împreună cu sidecarul său",
   "Copy": "Copiază",
   "Copy & paste adjustments": "Copiază și lipește ajustările",
-  "Copy & paste setup": "Configurează copierea și lipirea",
   "Copy a component first": "Mai întâi copiază o componentă",
   "Copy a mask first": "Mai întâi copiază o mască",
   "Copy edits": "Copiază ajustările",
@@ -2405,5 +2403,7 @@
   "Blades": "Lamele",
   "Cat's eye": "Ochi de pisică",
   "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "Forma luminilor nefocalizate: Cerc ca la un obiectiv modern, Bulă cu marginea luminoasă, Lamele ca o diafragmă închisă, Inel ca la un obiectiv cu oglindă, Ochi de pisică îngustându-se spre colțuri, ca la multe obiective luminoase.",
-  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Miez: reduceți-l ca strălucirea cea mai puternică să își păstreze culoarea în loc să ardă în alb. Finețe: cât de departe de margine spre interior se estompează forma."
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Miez: reduceți-l ca strălucirea cea mai puternică să își păstreze culoarea în loc să ardă în alb. Finețe: cât de departe de margine spre interior se estompează forma.",
+  "Privacy": "Confidențialitate",
+  "More about this permission": "Mai multe despre această permisiune"
 }

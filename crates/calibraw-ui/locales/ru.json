@@ -311,7 +311,6 @@
   "Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image.": "Выберите область для копирования. Также можно щёлкнуть изображение, удерживая Ctrl (Command в macOS), или нажать правую кнопку мыши.",
   "Choose whether Discord may show that you are browsing or editing in CalibRaw.": "Разрешить Discord показывать, что вы просматриваете фотографии или редактируете их в CalibRaw.",
   "Choose which color in the photo is affected": "Выберите цвет фотографии, на который будет влиять коррекция",
-  "Choose which edit categories are included when copying and pasting adjustments.": "Выберите категории коррекций, включаемые при копировании и вставке настроек.",
   "Chooses a different fog pattern that stays fixed between preview and export.": "Выбирает другой рисунок тумана, неизменный при предварительном просмотре и экспорте.",
   "Chooses a different grain pattern that stays fixed between preview and export.": "Выбирает другой рисунок зерна, неизменный при предварительном просмотре и экспорте.",
   "Chooses a different smoke pattern that stays fixed between preview and export.": "Выбирает другое расположение дыма, неизменное при предварительном просмотре и экспорте.",
@@ -376,7 +375,6 @@
   "Copies the RAW with its sidecar": "Копирует RAW вместе с сопутствующим файлом коррекций",
   "Copy": "Копировать",
   "Copy & paste adjustments": "Копирование и вставка коррекций",
-  "Copy & paste setup": "Настройка копирования и вставки",
   "Copy component": "Копировать компонент",
   "Copy Folder": "Копировать папку",
   "Copy mask": "Копировать маску",
@@ -2405,5 +2403,7 @@
   "Blades": "Лепестки",
   "Cat's eye": "Кошачий глаз",
   "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "Форма света вне фокуса: «Круг» — как у современного объектива, «Пузырь» — с ярким краем, «Лепестки» — как у прикрытой диафрагмы, «Кольцо» — как у зеркального объектива, «Кошачий глаз» сужается к углам, как у многих светосильных объективов.",
-  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Ядро: уменьшите, чтобы самое яркое свечение сохраняло цвет, а не выгорало в белый. Мягкость: насколько далеко от края внутрь затухает форма."
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Ядро: уменьшите, чтобы самое яркое свечение сохраняло цвет, а не выгорало в белый. Мягкость: насколько далеко от края внутрь затухает форма.",
+  "Privacy": "Конфиденциальность",
+  "More about this permission": "Подробнее об этом разрешении"
 }

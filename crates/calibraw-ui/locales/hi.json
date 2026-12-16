@@ -309,7 +309,6 @@
   "Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image.": "कॉपी करने का स्रोत चुनें। आप छवि पर Ctrl-क्लिक (macOS पर Command-क्लिक) या राइट-क्लिक भी कर सकते हैं।",
   "Choose whether Discord may show that you are browsing or editing in CalibRaw.": "चुनें कि Discord यह दिखा सकता है या नहीं कि आप CalibRaw में ब्राउज़ या संपादन कर रहे हैं।",
   "Choose which color in the photo is affected": "चुनें कि फ़ोटो का कौन-सा रंग प्रभावित होगा",
-  "Choose which edit categories are included when copying and pasting adjustments.": "समायोजन कॉपी और पेस्ट करते समय शामिल की जाने वाली संपादन श्रेणियाँ चुनें।",
   "Chooses a different fog pattern that stays fixed between preview and export.": "कोहरे का अलग पैटर्न चुनता है, जो प्रीव्यू और निर्यात में समान रहता है।",
   "Chooses a different grain pattern that stays fixed between preview and export.": "ग्रेन का अलग पैटर्न चुनता है, जो प्रीव्यू और निर्यात में समान रहता है।",
   "Chooses a different smoke pattern that stays fixed between preview and export.": "धुएँ का अलग पैटर्न चुनता है, जो प्रीव्यू और निर्यात में समान रहता है।",
@@ -374,7 +373,6 @@
   "Copies the RAW with its sidecar": "RAW को उसकी साइडकार के साथ कॉपी करता है",
   "Copy": "कॉपी करें",
   "Copy & paste adjustments": "समायोजन कॉपी और पेस्ट करें",
-  "Copy & paste setup": "कॉपी और पेस्ट सेटअप",
   "Copy component": "घटक कॉपी करें",
   "Copy Folder": "फ़ोल्डर कॉपी करें",
   "Copy mask": "मास्क कॉपी करें",
@@ -2405,5 +2403,7 @@
   "Blades": "ब्लेड",
   "Cat's eye": "बिल्ली की आँख",
   "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "फ़ोकस से बाहर की रोशनियों की आकृति: वृत्त आधुनिक लेंस जैसा, बुलबुला चमकीले किनारे के साथ, ब्लेड बंद किए गए अपर्चर जैसा, छल्ला मिरर लेंस जैसा, बिल्ली की आँख कोनों की ओर संकरी होती हुई, जैसा कई तेज़ लेंसों में होता है।",
-  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "कोर: इसे घटाएँ ताकि सबसे तेज़ चमक सफ़ेद होकर जलने के बजाय अपना रंग बनाए रखे। नरमी: आकृति किनारे से कितनी भीतर तक फीकी होती है।"
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "कोर: इसे घटाएँ ताकि सबसे तेज़ चमक सफ़ेद होकर जलने के बजाय अपना रंग बनाए रखे। नरमी: आकृति किनारे से कितनी भीतर तक फीकी होती है।",
+  "Privacy": "गोपनीयता",
+  "More about this permission": "इस अनुमति के बारे में और जानें"
 }

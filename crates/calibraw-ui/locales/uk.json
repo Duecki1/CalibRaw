@@ -311,7 +311,6 @@
   "Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image.": "Виберіть ділянку для копіювання. Також можна клацнути зображення, утримуючи Ctrl (Command у macOS), або клацнути його правою кнопкою миші.",
   "Choose whether Discord may show that you are browsing or editing in CalibRaw.": "Виберіть, чи може Discord показувати, що ви переглядаєте фотографії або працюєте в CalibRaw.",
   "Choose which color in the photo is affected": "Виберіть колір на фотографії, на який впливатиме корекція",
-  "Choose which edit categories are included when copying and pasting adjustments.": "Виберіть, які категорії змін включати під час копіювання та вставлення корекцій.",
   "Chooses a different fog pattern that stays fixed between preview and export.": "Вибирає інший візерунок туману, який не змінюється між попереднім переглядом та експортом.",
   "Chooses a different grain pattern that stays fixed between preview and export.": "Вибирає інший візерунок зерна, який не змінюється між попереднім переглядом та експортом.",
   "Chooses a different smoke pattern that stays fixed between preview and export.": "Вибирає інший візерунок диму, який не змінюється між попереднім переглядом та експортом.",
@@ -376,7 +375,6 @@
   "Copies the RAW with its sidecar": "Копіює RAW-файл разом із супровідним файлом змін",
   "Copy": "Копіювати",
   "Copy & paste adjustments": "Копіювати й вставляти корекції",
-  "Copy & paste setup": "Налаштування копіювання й вставлення",
   "Copy component": "Копіювати компонент",
   "Copy Folder": "Копіювати папку",
   "Copy mask": "Копіювати маску",
@@ -2405,5 +2403,7 @@
   "Blades": "Пелюстки",
   "Cat's eye": "Котяче око",
   "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "Форма світла поза фокусом: «Коло» — як у сучасного об’єктива, «Бульбашка» — з яскравим краєм, «Пелюстки» — як у прикритої діафрагми, «Кільце» — як у дзеркального об’єктива, «Котяче око» звужується до кутів, як у багатьох світлосильних об’єктивів.",
-  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Ядро: зменште, щоб найяскравіше сяйво зберігало колір, а не вигоряло в білий. М’якість: наскільки далеко від краю всередину згасає форма."
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Ядро: зменште, щоб найяскравіше сяйво зберігало колір, а не вигоряло в білий. М’якість: наскільки далеко від краю всередину згасає форма.",
+  "Privacy": "Приватність",
+  "More about this permission": "Докладніше про цей дозвіл"
 }

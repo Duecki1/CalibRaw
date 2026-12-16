@@ -25,7 +25,6 @@ struct GithubRelease {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VersionCheckConsentRequest {
-    Startup,
     EnableAutomatic,
     Manual,
     Settings,
@@ -107,6 +106,45 @@ pub(crate) const UPDATE_STORE_NAME: &str = if cfg!(feature = "flathub") {
     "F-Droid"
 };
 
+/// What a GitHub update check sends and where to read more, for the consent
+/// dialog and setup. `action` completes "CalibRaw can {action} if you allow
+/// it."; `current_permission`, when given, closes the details.
+pub(crate) fn show_version_check_privacy(
+    ui: &mut egui::Ui,
+    action: &str,
+    current_permission: Option<&str>,
+) {
+    ui.label(tr_fmt(
+        "CalibRaw can {action} if you allow it.",
+        &[("action", &action)],
+    ));
+    ui.label(tr(
+        "GitHub sees your IP address and app version; no photos or file paths are sent.",
+    ));
+    ui.horizontal_wrapped(|ui| {
+        ui.hyperlink_to(tr("GitHub privacy policy"), GITHUB_PRIVACY_URL);
+    });
+    moduwu_design::disclosure(
+        ui,
+        "github-update-consent-details",
+        tr("More about this permission"),
+        false,
+        |ui| {
+            ui.label(tr_fmt(
+                "CalibRaw requests release metadata with User-Agent CalibRaw/{version}; it never downloads or installs updates automatically.",
+                &[("version", &env!("CARGO_PKG_VERSION"))],
+            ));
+            ui.label(tr("You can change this permission in Settings → Updates. GitHub handles connection data under its privacy policy."));
+            if let Some(permission) = current_permission {
+                ui.small(tr_fmt(
+                    "Current permission: {permission}",
+                    &[("permission", &permission)],
+                ));
+            }
+        },
+    );
+}
+
 const fn github_version_check_permitted(permission: Option<bool>) -> bool {
     GITHUB_UPDATE_CHECKS_AVAILABLE && matches!(permission, Some(true))
 }
@@ -174,7 +212,7 @@ impl CalibRawApp {
         // Reject unapproved checks before spawning a worker as well as at the HTTP
         // boundary, so new callers cannot bypass an unanswered or denied request.
         let permission = self.preferences.github_update_check_allowed;
-        if !github_version_check_permitted(permission) || self.ui.onboarding_step.is_some() {
+        if !github_version_check_permitted(permission) || self.ui.setup.is_some() {
             return;
         }
         if self.ui.version_check.receiver.is_some() {
@@ -215,10 +253,6 @@ impl CalibRawApp {
 
         if requested_manually && self.preferences.github_update_check_allowed.is_none() {
             self.ui.version_check.consent_dialog = Some(VersionCheckConsentRequest::Manual);
-        } else if self.preferences.auto_check_updates
-            && self.preferences.github_update_check_allowed.is_none()
-        {
-            self.ui.version_check.consent_dialog = Some(VersionCheckConsentRequest::Startup);
         }
     }
 
@@ -330,9 +364,9 @@ impl CalibRawApp {
     }
 
     pub(in crate::app) fn poll_version_check(&mut self) {
-        // Wait until onboarding has finished and the UI can present consent before
+        // Wait until setup, which asks for the GitHub consent, has finished before
         // processing the startup check. Constructors must not start network work.
-        if self.ui.version_check.startup_check_pending && self.ui.onboarding_step.is_none() {
+        if self.ui.version_check.startup_check_pending && self.ui.setup.is_none() {
             self.ui.version_check.startup_check_pending = false;
             if self.preferences.auto_check_updates {
                 self.check_for_updates(false);
@@ -397,7 +431,7 @@ impl CalibRawApp {
     }
 
     pub(in crate::app) fn show_version_check_consent_dialog(&mut self, ctx: &egui::Context) {
-        if self.ui.onboarding_step.is_some() {
+        if self.ui.setup.is_some() {
             return;
         }
         let Some(request) = self.ui.version_check.consent_dialog else {
@@ -413,73 +447,59 @@ impl CalibRawApp {
 
         // Very narrow screens get the short label for the primary action.
         let narrow = ctx.content_rect().width() < 272.0;
+        let check = match request {
+            VersionCheckConsentRequest::EnableAutomatic => {
+                tr("check GitHub for updates at startup")
+            }
+            VersionCheckConsentRequest::Manual => tr("check GitHub for updates now"),
+            VersionCheckConsentRequest::Settings => tr("check GitHub for updates"),
+        };
+        let current_permission = (request == VersionCheckConsentRequest::Settings)
+            .then(|| self.version_check_permission_text());
         let mut action = None;
-        moduwu_design::Dialog::new("calibraw-github-version-check-consent", tr("GitHub update checks"))
-            .size(moduwu_design::DialogSize::Wide)
-            .show_with_footer(
-                ctx,
-                |ui| {
-                    let action = match request {
-                        VersionCheckConsentRequest::Manual => tr("check GitHub for updates now"),
-                        VersionCheckConsentRequest::Settings => tr("check GitHub for updates"),
-                        _ => tr("check GitHub for updates at startup"),
-                    };
-                    ui.label(tr_fmt("CalibRaw can {action} if you allow it.", &[("action", &action)]));
-                    ui.label(tr("GitHub sees your IP address and app version; no photos or file paths are sent."));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.hyperlink_to(tr("GitHub privacy policy"), GITHUB_PRIVACY_URL);
-                    });
-                    moduwu_design::disclosure(
-                        ui,
-                        "github-update-consent-details",
-                        "More about this permission",
-                        false,
-                        |ui| {
-                            ui.label(tr_fmt(
-                                "CalibRaw requests release metadata with User-Agent CalibRaw/{version}; it never downloads or installs updates automatically.",
-                                &[("version", &env!("CARGO_PKG_VERSION"))],
-                            ));
-                            ui.label(tr("You can change this permission in Settings → Updates. GitHub handles connection data under its privacy policy."));
-                            if request == VersionCheckConsentRequest::Settings {
-                                ui.small(tr_fmt(
-                                    "Current permission: {permission}",
-                                    &[("permission", &self.version_check_permission_text())],
-                                ));
-                            }
-                        });
-                },
-                |ui| {
-                    let (allow, dismiss) = match request {
-                        VersionCheckConsentRequest::Startup => {
-                            (if narrow { tr("Allow") } else { tr("Allow automatic checks") }, tr("Not now"))
-                        }
-                        VersionCheckConsentRequest::EnableAutomatic => {
-                            (if narrow { tr("Allow") } else { tr("Allow automatic checks") }, tr("Cancel"))
-                        }
-                        VersionCheckConsentRequest::Manual => (tr("Allow & check"), tr("Cancel")),
-                        VersionCheckConsentRequest::Settings => {
-                            (if narrow { tr("Allow") } else { tr("Allow & remember") }, tr("Cancel"))
-                        }
-                    };
-                    if moduwu_design::primary_action_button(ui, allow).clicked() {
-                        action = Some(ConsentAction::Allow);
-                    }
-                    if moduwu_design::secondary_button(ui, tr("Don't allow")).clicked() {
-                        action = Some(ConsentAction::Deny);
-                    }
-                    if moduwu_design::secondary_button(ui, dismiss).clicked() {
-                        action = Some(ConsentAction::Dismiss);
-                    }
-                },
-            );
+        moduwu_design::Dialog::new(
+            "calibraw-github-version-check-consent",
+            tr("GitHub update checks"),
+        )
+        .size(moduwu_design::DialogSize::Wide)
+        .show_with_footer(
+            ctx,
+            |ui| show_version_check_privacy(ui, check, current_permission),
+            |ui| {
+                let (allow, dismiss) = match request {
+                    VersionCheckConsentRequest::EnableAutomatic => (
+                        if narrow {
+                            tr("Allow")
+                        } else {
+                            tr("Allow automatic checks")
+                        },
+                        tr("Cancel"),
+                    ),
+                    VersionCheckConsentRequest::Manual => (tr("Allow & check"), tr("Cancel")),
+                    VersionCheckConsentRequest::Settings => (
+                        if narrow {
+                            tr("Allow")
+                        } else {
+                            tr("Allow & remember")
+                        },
+                        tr("Cancel"),
+                    ),
+                };
+                if moduwu_design::primary_action_button(ui, allow).clicked() {
+                    action = Some(ConsentAction::Allow);
+                }
+                if moduwu_design::secondary_button(ui, tr("Don't allow")).clicked() {
+                    action = Some(ConsentAction::Deny);
+                }
+                if moduwu_design::secondary_button(ui, dismiss).clicked() {
+                    action = Some(ConsentAction::Dismiss);
+                }
+            },
+        );
 
         match action {
             Some(ConsentAction::Dismiss) => {
                 self.ui.version_check.consent_dialog = None;
-                if request == VersionCheckConsentRequest::Startup {
-                    self.preferences.auto_check_updates = false;
-                    self.persist_version_check_preferences();
-                }
             }
             Some(ConsentAction::Deny) => {
                 self.preferences.github_update_check_allowed = Some(false);
@@ -492,11 +512,7 @@ impl CalibRawApp {
             }
             Some(ConsentAction::Allow) => {
                 self.preferences.github_update_check_allowed = Some(true);
-                if matches!(
-                    request,
-                    VersionCheckConsentRequest::Startup
-                        | VersionCheckConsentRequest::EnableAutomatic
-                ) {
+                if request == VersionCheckConsentRequest::EnableAutomatic {
                     self.preferences.auto_check_updates = true;
                 }
                 self.ui.version_check.consent_dialog = None;
@@ -510,7 +526,7 @@ impl CalibRawApp {
     }
 
     pub(in crate::app) fn show_version_update_dialog(&mut self, ctx: &egui::Context) {
-        if self.ui.onboarding_step.is_some() || self.ui.version_check.consent_dialog.is_some() {
+        if self.ui.setup.is_some() || self.ui.version_check.consent_dialog.is_some() {
             return;
         }
         let Some(release) = self.ui.version_check.dialog.clone() else {

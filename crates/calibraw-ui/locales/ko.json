@@ -398,7 +398,6 @@
   "Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image.": "복사할 원본 위치를 선택하세요. 이미지에서 Ctrl-클릭(macOS에서는 Command-클릭)하거나 오른쪽 클릭해도 됩니다.",
   "Choose whether Discord may show that you are browsing or editing in CalibRaw.": "Discord에 CalibRaw에서 라이브러리를 탐색하거나 편집 중이라는 상태를 표시할지 선택합니다.",
   "Choose which color in the photo is affected": "사진에서 영향을 받을 색상을 선택합니다.",
-  "Choose which edit categories are included when copying and pasting adjustments.": "조정을 복사하고 붙여넣을 때 포함할 편집 항목을 선택합니다.",
   "Chooses a different fog pattern that stays fixed between preview and export.": "미리 보기와 내보내기에서 동일하게 유지되는 다른 안개 패턴을 선택합니다.",
   "Chooses a different grain pattern that stays fixed between preview and export.": "미리 보기와 내보내기에서 동일하게 유지되는 다른 그레인 패턴을 선택합니다.",
   "Chooses a different smoke pattern that stays fixed between preview and export.": "미리 보기와 내보내기에서 동일하게 유지되는 다른 연기 패턴을 선택합니다.",
@@ -461,7 +460,6 @@
   "Copies the RAW with its sidecar": "사이드카와 함께 RAW를 복사합니다.",
   "Copy": "복사",
   "Copy & paste adjustments": "조정 복사 및 붙여넣기",
-  "Copy & paste setup": "복사 및 붙여넣기 설정",
   "Copy a component first": "먼저 구성 요소를 복사하세요.",
   "Copy a mask first": "먼저 마스크를 복사하세요.",
   "Copy edits": "조정 복사",
@@ -2399,5 +2397,7 @@
   "Blades": "조리개 날",
   "Cat's eye": "캣츠아이",
   "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "초점이 맞지 않은 빛의 모양: 원은 현대 렌즈처럼, 버블은 밝은 테두리로, 조리개 날은 조인 조리개처럼, 링은 미러 렌즈처럼, 캣츠아이는 많은 밝은 렌즈처럼 모서리로 갈수록 좁아집니다.",
-  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "코어: 낮추면 가장 밝은 글로우가 하얗게 날아가지 않고 색을 유지합니다. 부드러움: 모양이 가장자리에서 안쪽으로 얼마나 멀리 흐려지는지입니다."
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "코어: 낮추면 가장 밝은 글로우가 하얗게 날아가지 않고 색을 유지합니다. 부드러움: 모양이 가장자리에서 안쪽으로 얼마나 멀리 흐려지는지입니다.",
+  "Privacy": "개인 정보",
+  "More about this permission": "이 권한에 대해 자세히"
 }

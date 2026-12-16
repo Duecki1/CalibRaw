@@ -1,4 +1,4 @@
-//! Application-level UI state: tabs, preferences, onboarding and platform chrome.
+//! Application-level UI state: tabs, preferences, setup and platform chrome.
 
 use super::*;
 
@@ -98,21 +98,6 @@ pub(crate) struct PreferencesState {
     pub(crate) last_camera_profile: Option<PathBuf>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum OnboardingStep {
-    Appearance,
-    Preview,
-    AiQuality,
-    CopyPaste,
-    /// Whether new photos are matched to their camera's look.
-    CameraMatch,
-    ExportNames,
-    /// Desktop only: Android imports profiles from Settings.
-    CameraProfiles,
-    /// Desktop only, where Discord can be reached.
-    Discord,
-}
-
 /// A Settings dialog for a list too long for its card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsDialog {
@@ -184,8 +169,9 @@ pub(crate) struct UiState {
     /// The message of the open restart prompt, shown after an ONNX Runtime
     /// choice changed while another runtime is already loaded.
     pub(crate) runtime_restart_prompt: Option<String>,
-    pub(crate) onboarding_step: Option<OnboardingStep>,
-    /// Setup's AI quality step has set the qualities not chosen yet to the
+    /// First-run setup, or the catch-up of questions added since, while open.
+    pub(crate) setup: Option<SetupFlow>,
+    /// Setup's AI quality section has set the qualities not chosen yet to the
     /// recommended ones in this run (`preselect_recommended_ai_qualities`).
     pub(in crate::app) ai_qualities_preselected: bool,
     /// The feature tip offered and not yet answered.

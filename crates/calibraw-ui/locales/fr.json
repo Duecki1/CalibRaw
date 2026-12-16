@@ -398,7 +398,6 @@
   "Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image.": "Choisissez la zone à copier. Vous pouvez aussi faire un clic avec Ctrl (Commande sur macOS) ou un clic droit sur l’image.",
   "Choose whether Discord may show that you are browsing or editing in CalibRaw.": "Choisissez si Discord peut indiquer que vous parcourez ou retouchez des photos dans CalibRaw.",
   "Choose which color in the photo is affected": "Choisissez la couleur de la photo à modifier",
-  "Choose which edit categories are included when copying and pasting adjustments.": "Choisissez les catégories de retouches incluses lors de la copie et du collage des réglages.",
   "Chooses a different fog pattern that stays fixed between preview and export.": "Choisit un autre motif de brouillard, identique dans l’aperçu et à l’export.",
   "Chooses a different grain pattern that stays fixed between preview and export.": "Choisit un autre motif de grain, identique dans l’aperçu et à l’export.",
   "Chooses a different smoke pattern that stays fixed between preview and export.": "Choisit un autre motif de fumée, identique dans l’aperçu et à l’export.",
@@ -461,7 +460,6 @@
   "Copies the RAW with its sidecar": "Copie le RAW avec son fichier annexe",
   "Copy": "Copier",
   "Copy & paste adjustments": "Copier et coller les réglages",
-  "Copy & paste setup": "Configuration de la copie et du collage",
   "Copy a component first": "Copiez d’abord un composant",
   "Copy a mask first": "Copiez d’abord un masque",
   "Copy edits": "Copier les réglages",
@@ -2405,5 +2403,7 @@
   "Blades": "Lamelles",
   "Cat's eye": "Œil de chat",
   "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "La forme des lumières hors mise au point : Cercle comme un objectif moderne, Bulle avec un bord lumineux, Lamelles comme un diaphragme fermé, Anneau comme un objectif catadioptrique, Œil de chat qui se resserre vers les coins comme sur de nombreux objectifs lumineux.",
-  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Cœur : baissez-le pour que la lueur la plus vive garde sa couleur au lieu de brûler en blanc. Douceur : jusqu’où la forme s’estompe depuis son bord vers l’intérieur."
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Cœur : baissez-le pour que la lueur la plus vive garde sa couleur au lieu de brûler en blanc. Douceur : jusqu’où la forme s’estompe depuis son bord vers l’intérieur.",
+  "Privacy": "Confidentialité",
+  "More about this permission": "En savoir plus sur cette autorisation"
 }

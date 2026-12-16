@@ -311,7 +311,6 @@
   "Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image.": "Kopyalanacak kaynağı seçin. Görüntüye Ctrl tuşuyla tıklayabilir (macOS'te Command) veya sağ tıklayabilirsiniz.",
   "Choose whether Discord may show that you are browsing or editing in CalibRaw.": "Discord'un CalibRaw'da gezindiğinizi veya düzenleme yaptığınızı gösterip gösteremeyeceğini seçin.",
   "Choose which color in the photo is affected": "Fotoğrafta hangi rengin etkileneceğini seçin",
-  "Choose which edit categories are included when copying and pasting adjustments.": "Düzenlemeleri kopyalarken ve yapıştırırken hangi düzenleme kategorilerinin dahil edileceğini seçin.",
   "Chooses a different fog pattern that stays fixed between preview and export.": "Önizleme ve dışa aktarma boyunca sabit kalan farklı bir sis deseni seçer.",
   "Chooses a different grain pattern that stays fixed between preview and export.": "Önizleme ve dışa aktarma boyunca sabit kalan farklı bir gren deseni seçer.",
   "Chooses a different smoke pattern that stays fixed between preview and export.": "Önizleme ve dışa aktarma boyunca sabit kalan farklı bir duman deseni seçer.",
@@ -376,7 +375,6 @@
   "Copies the RAW with its sidecar": "RAW dosyasını yan dosyasıyla birlikte kopyalar",
   "Copy": "Kopyala",
   "Copy & paste adjustments": "Düzenlemeleri kopyala ve yapıştır",
-  "Copy & paste setup": "Kopyalama ve yapıştırma ayarları",
   "Copy component": "Bileşeni kopyala",
   "Copy Folder": "Klasörü Kopyala",
   "Copy mask": "Maskeyi kopyala",
@@ -2405,5 +2403,7 @@
   "Blades": "Kanatlar",
   "Cat's eye": "Kedi gözü",
   "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "Odak dışı ışıkların şekli: Daire modern bir objektif gibi, Kabarcık parlak bir kenarla, Kanatlar kısılmış bir diyafram gibi, Halka aynalı bir objektif gibi, Kedi gözü birçok parlak objektifte olduğu gibi köşelere doğru daralır.",
-  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Çekirdek: en parlak parıltının beyaza yanmak yerine rengini korması için düşürün. Yumuşaklık: şeklin kenardan içeri doğru ne kadar solduğu."
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Çekirdek: en parlak parıltının beyaza yanmak yerine rengini korması için düşürün. Yumuşaklık: şeklin kenardan içeri doğru ne kadar solduğu.",
+  "Privacy": "Gizlilik",
+  "More about this permission": "Bu izin hakkında daha fazla bilgi"
 }

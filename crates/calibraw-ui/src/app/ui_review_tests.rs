@@ -287,6 +287,8 @@ enum Setup {
     AiProgress,
     /// A Nikon HE* photo, which CalibRaw does not decode.
     FormatNotSupported,
+    /// First-run setup open on this step, as a new user meets it at start-up.
+    FirstRun(SetupStep),
 }
 
 struct Case {
@@ -309,7 +311,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 63] = [
+const CASES: [Case; 67] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -529,6 +531,26 @@ const CASES: [Case; 63] = [
         ..case("monochrome-info", AppTab::Develop, SidebarTab::Info)
     },
     Case {
+        setup: Setup::FirstRun(SetupStep::Welcome),
+        ..case("setup-welcome", AppTab::Library, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::FirstRun(SetupStep::Performance),
+        ..case(
+            "setup-performance",
+            AppTab::Library,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::FirstRun(SetupStep::Editing),
+        ..case("setup-editing", AppTab::Library, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::FirstRun(SetupStep::Privacy),
+        ..case("setup-privacy", AppTab::Library, SidebarTab::Adjustments)
+    },
+    Case {
         setup: Setup::PopulatedLibrary,
         ..case(
             "library-populated",
@@ -653,7 +675,7 @@ impl Case {
             | Setup::ExportWatermark
             | Setup::MasksEmpty
             | Setup::RetouchStrokes => true,
-            Setup::AiProgress | Setup::FormatNotSupported => true,
+            Setup::AiProgress | Setup::FormatNotSupported | Setup::FirstRun(_) => true,
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
         }
     }
@@ -1330,6 +1352,15 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             format: UnsupportedFormat::NikonHighEfficiency,
                         });
                     }
+                    Setup::FirstRun(step) => {
+                        app.preferences.onboarding_completed = false;
+                        app.ui.setup = SetupFlow::open(&app);
+                        let flow = app.ui.setup.as_mut().expect("first-run setup opens");
+                        while flow.step() != step {
+                            assert!(flow.has_next(), "{name}: setup has the {step:?} step");
+                            flow.next();
+                        }
+                    }
                     Setup::CompareOn => app.set_compare(true),
                     Setup::Compare(layout) => {
                         app.preferences.compare_layout = layout;
@@ -1681,6 +1712,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 app.foreground_operation = None;
                 drop(ai_progress_sender);
+                if matches!(case.setup, Setup::FirstRun(_)) {
+                    app.preferences.onboarding_completed = true;
+                    app.ui.setup = None;
+                }
                 if case.setup == Setup::EditHistory {
                     app.develop.exposure = original_exposure;
                     app.reset_edit_history();

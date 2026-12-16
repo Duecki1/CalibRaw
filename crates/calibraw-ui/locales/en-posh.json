@@ -309,7 +309,6 @@
   "Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image.": "Pray choose the source from which to copy. One may also Ctrl-click (Command-click on macOS) or right-click the image.",
   "Choose whether Discord may show that you are browsing or editing in CalibRaw.": "Select whether Discord may display that you are browsing or editing in CalibRaw.",
   "Choose which color in the photo is affected": "Select which colour in the photograph is affected",
-  "Choose which edit categories are included when copying and pasting adjustments.": "Select which edit categories are included when duplicating and pasting adjustments.",
   "Chooses a different fog pattern that stays fixed between preview and export.": "Selects a different fog pattern that stays fixed between preview and export.",
   "Chooses a different grain pattern that stays fixed between preview and export.": "Selects a different grain pattern that stays fixed between preview and export.",
   "Chooses a different smoke pattern that stays fixed between preview and export.": "Selects a different smoke pattern that stays fixed between preview and export.",
@@ -374,7 +373,6 @@
   "Copies the RAW with its sidecar": "Duplicates the RAW with its sidecar",
   "Copy": "Duplicate",
   "Copy & paste adjustments": "Duplicate & paste adjustments",
-  "Copy & paste setup": "Duplicate & paste setup",
   "Copy component": "Duplicate component",
   "Copy Folder": "Duplicate Directory",
   "Copy mask": "Duplicate mask",
@@ -2398,5 +2396,7 @@
   "Blades": "Blades",
   "Cat's eye": "Cat's eye",
   "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing towards the corners as many fast lenses do.",
-  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Core: lower it so the brightest glow keeps its colour instead of burning to white. Softness: how far in from the edge the shape fades."
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Core: lower it so the brightest glow keeps its colour instead of burning to white. Softness: how far in from the edge the shape fades.",
+  "Privacy": "Privacy",
+  "More about this permission": "Further details on this permission"
 }

@@ -44,8 +44,8 @@ impl CalibRawApp {
 
     /// Sets each AI quality setup has not asked for yet to the quality
     /// recommended for this device (`calibraw_ai::suitability`), when setup
-    /// shows its AI quality step. Once per run, so a choice made in the step
-    /// stays; a quality chosen before keeps its value.
+    /// shows its AI quality section. Once per run, so a choice made in the
+    /// section stays; a quality chosen before keeps its value.
     pub(crate) fn preselect_recommended_ai_qualities(&mut self) {
         use calibraw_ai::models::object::ObjectMaskQuality;
         use calibraw_ai::models::people::PeopleMaskQuality;

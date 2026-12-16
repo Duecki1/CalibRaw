@@ -645,6 +645,10 @@ canvases, mask cards, and colour controls in their existing components.
   Keep explanatory paragraphs and hint lines out of panels and tool rows.
   Settings and first-run setup may keep descriptions. Keep progress, empty
   states and dialog text that explains a choice.
+- First-run setup (`app/setup.rs`, `ui/onboarding.rs`) has at most four
+  steps: Welcome, Preview & performance, Editing and Privacy. A new question
+  becomes a `SetupSection` in one of them and adds neither a step nor a
+  dialog at start-up. A step with nothing to ask on a platform is left out.
 - Reserve the accent for selection, the primary action and slider fill. Each
   screen has at most one primary button. Use flat sections in panels and
   reserve cards for selectable items and dialogs.

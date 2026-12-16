@@ -75,7 +75,7 @@ impl CalibRawApp {
 
     /// Whether a dialog other than a feature tip is open; a tip waits for it.
     pub(in crate::app) fn dialog_open(&self, ctx: &egui::Context) -> bool {
-        self.ui.onboarding_step.is_some()
+        self.ui.setup.is_some()
             || self.ui.unsupported_file_dialog.is_some()
             || self.ui.missing_lens_profile_prompt.is_some()
             || self.ui.runtime_restart_prompt.is_some()

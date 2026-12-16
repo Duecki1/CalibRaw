@@ -309,7 +309,6 @@
   "Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image.": "Wybierz obszar do skopiowania. Możesz też kliknąć obraz z wciśniętym Ctrl (Command w macOS) albo kliknąć prawym przyciskiem myszy.",
   "Choose whether Discord may show that you are browsing or editing in CalibRaw.": "Wybierz, czy Discord może pokazywać, że przeglądasz zdjęcia lub edytujesz je w CalibRaw.",
   "Choose which color in the photo is affected": "Wybierz kolor na zdjęciu, którego dotyczy efekt",
-  "Choose which edit categories are included when copying and pasting adjustments.": "Wybierz kategorie edycji uwzględniane podczas kopiowania i wklejania korekt.",
   "Chooses a different fog pattern that stays fixed between preview and export.": "Wybiera inny wzór mgły, który pozostaje taki sam w podglądzie i eksporcie.",
   "Chooses a different grain pattern that stays fixed between preview and export.": "Wybiera inny wzór ziarna, który pozostaje taki sam w podglądzie i eksporcie.",
   "Chooses a different smoke pattern that stays fixed between preview and export.": "Wybiera inny wzór dymu, który pozostaje taki sam w podglądzie i eksporcie.",
@@ -374,7 +373,6 @@
   "Copies the RAW with its sidecar": "Kopiuje plik RAW wraz z plikiem sidecar",
   "Copy": "Kopiuj",
   "Copy & paste adjustments": "Kopiuj i wklej korekty",
-  "Copy & paste setup": "Konfiguracja kopiowania i wklejania",
   "Copy component": "Kopiuj składnik",
   "Copy Folder": "Kopiuj folder",
   "Copy mask": "Kopiuj maskę",
@@ -2403,5 +2401,7 @@
   "Blades": "Listki",
   "Cat's eye": "Kocie oko",
   "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "Kształt nieostrych świateł: Koło jak w nowoczesnym obiektywie, Bańka z jasnym brzegiem, Listki jak przymknięta przysłona, Pierścień jak w obiektywie lustrzanym, Kocie oko zwężające się ku narożnikom, jak w wielu jasnych obiektywach.",
-  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Rdzeń: zmniejsz, aby najjaśniejsza poświata zachowała kolor zamiast przepalić się do bieli. Miękkość: jak daleko od krawędzi do środka kształt zanika."
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Rdzeń: zmniejsz, aby najjaśniejsza poświata zachowała kolor zamiast przepalić się do bieli. Miękkość: jak daleko od krawędzi do środka kształt zanika.",
+  "Privacy": "Prywatność",
+  "More about this permission": "Więcej o tym uprawnieniu"
 }

@@ -398,7 +398,6 @@
   "Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image.": "Elige desde dónde copiar. También puedes hacer Ctrl+clic (Comando+clic en macOS) o clic derecho en la imagen.",
   "Choose whether Discord may show that you are browsing or editing in CalibRaw.": "Elige si Discord puede mostrar que estás explorando o editando en CalibRaw.",
   "Choose which color in the photo is affected": "Elige qué color de la foto se ve afectado",
-  "Choose which edit categories are included when copying and pasting adjustments.": "Elige qué categorías de edición se incluyen al copiar y pegar ajustes.",
   "Chooses a different fog pattern that stays fixed between preview and export.": "Elige otro patrón de niebla que se mantiene fijo entre la vista previa y la exportación.",
   "Chooses a different grain pattern that stays fixed between preview and export.": "Elige otro patrón de grano que se mantiene fijo entre la vista previa y la exportación.",
   "Chooses a different smoke pattern that stays fixed between preview and export.": "Elige otro patrón de humo que se mantiene fijo entre la vista previa y la exportación.",
@@ -461,7 +460,6 @@
   "Copies the RAW with its sidecar": "Copia el RAW con su archivo sidecar",
   "Copy": "Copiar",
   "Copy & paste adjustments": "Copiar y pegar ajustes",
-  "Copy & paste setup": "Configuración de copiar y pegar",
   "Copy a component first": "Primero copia un componente",
   "Copy a mask first": "Primero copia una máscara",
   "Copy edits": "Copiar ajustes",
@@ -2405,5 +2403,7 @@
   "Blades": "Láminas",
   "Cat's eye": "Ojo de gato",
   "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "La forma de las luces desenfocadas: Círculo como un objetivo moderno, Burbuja con un borde brillante, Láminas como un diafragma cerrado, Anillo como un objetivo catadióptrico, Ojo de gato estrechándose hacia las esquinas, como en muchos objetivos luminosos.",
-  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Núcleo: bájalo para que el resplandor más intenso conserve su color en lugar de quemarse a blanco. Suavidad: cuánto se desvanece la forma desde el borde hacia dentro."
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Núcleo: bájalo para que el resplandor más intenso conserve su color en lugar de quemarse a blanco. Suavidad: cuánto se desvanece la forma desde el borde hacia dentro.",
+  "Privacy": "Privacidad",
+  "More about this permission": "Más sobre este permiso"
 }

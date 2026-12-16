@@ -309,7 +309,6 @@
   "Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image.": "コピー元を選択します。画像をCtrlキーを押しながらクリック（macOSではCommandキー）するか、右クリックすることもできます。",
   "Choose whether Discord may show that you are browsing or editing in CalibRaw.": "CalibRawで閲覧中または編集中であることをDiscordに表示するか選択します。",
   "Choose which color in the photo is affected": "写真内のどの色を対象にするか選択",
-  "Choose which edit categories are included when copying and pasting adjustments.": "調整のコピーと貼り付けに含める編集カテゴリーを選択します。",
   "Chooses a different fog pattern that stays fixed between preview and export.": "プレビューと書き出しで変わらない、別の霧パターンを選択します。",
   "Chooses a different grain pattern that stays fixed between preview and export.": "プレビューと書き出しで変わらない、別の粒子パターンを選択します。",
   "Chooses a different smoke pattern that stays fixed between preview and export.": "プレビューと書き出しで変わらない、別の煙パターンを選択します。",
@@ -374,7 +373,6 @@
   "Copies the RAW with its sidecar": "サイドカーファイルと一緒にRAWをコピー",
   "Copy": "コピー",
   "Copy & paste adjustments": "調整をコピー／貼り付け",
-  "Copy & paste setup": "コピー／貼り付けの設定",
   "Copy component": "コンポーネントをコピー",
   "Copy Folder": "フォルダーをコピー",
   "Copy mask": "マスクをコピー",
@@ -2405,5 +2403,7 @@
   "Blades": "絞り羽根",
   "Cat's eye": "キャッツアイ",
   "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "ピントの外れた光の形: 円は現代のレンズのように、バブルは明るい縁取りで、絞り羽根は絞り込んだ絞りのように、リングはミラーレンズのように、キャッツアイは多くの大口径レンズのように隅に向かって細くなります。",
-  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "コア: 下げると、最も明るいグローが白飛びせずに色を保ちます。柔らかさ: 形が縁から内側へどこまでフェードするかです。"
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "コア: 下げると、最も明るいグローが白飛びせずに色を保ちます。柔らかさ: 形が縁から内側へどこまでフェードするかです。",
+  "Privacy": "プライバシー",
+  "More about this permission": "この許可について詳しく"
 }

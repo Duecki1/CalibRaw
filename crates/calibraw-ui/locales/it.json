@@ -398,7 +398,6 @@
   "Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image.": "Scegli da dove copiare. Puoi anche fare Ctrl+clic (Comando+clic su macOS) o clic destro sull'immagine.",
   "Choose whether Discord may show that you are browsing or editing in CalibRaw.": "Scegli se Discord può mostrare che stai consultando la Libreria o modificando una foto in CalibRaw.",
   "Choose which color in the photo is affected": "Scegli quale colore della foto viene interessato",
-  "Choose which edit categories are included when copying and pasting adjustments.": "Scegli quali categorie di modifiche includere quando copi e incolli le regolazioni.",
   "Chooses a different fog pattern that stays fixed between preview and export.": "Sceglie un motivo di nebbia diverso, mantenendolo invariato tra anteprima ed esportazione.",
   "Chooses a different grain pattern that stays fixed between preview and export.": "Sceglie un motivo di grana diverso, mantenendolo invariato tra anteprima ed esportazione.",
   "Chooses a different smoke pattern that stays fixed between preview and export.": "Sceglie un motivo di fumo diverso, mantenendolo invariato tra anteprima ed esportazione.",
@@ -461,7 +460,6 @@
   "Copies the RAW with its sidecar": "Copia il file RAW insieme al relativo sidecar",
   "Copy": "Copia",
   "Copy & paste adjustments": "Copia e incolla regolazioni",
-  "Copy & paste setup": "Configurazione di copia e incolla",
   "Copy a component first": "Prima copia un componente",
   "Copy a mask first": "Prima copia una maschera",
   "Copy edits": "Copia regolazioni",
@@ -2405,5 +2403,7 @@
   "Blades": "Lamelle",
   "Cat's eye": "Occhio di gatto",
   "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "La forma delle luci sfocate: Cerchio come un obiettivo moderno, Bolla con un bordo luminoso, Lamelle come un diaframma chiuso, Anello come un obiettivo catadiottrico, Occhio di gatto che si restringe verso gli angoli come in molti obiettivi luminosi.",
-  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Nucleo: abbassalo perché il bagliore più intenso mantenga il suo colore invece di bruciarsi in bianco. Morbidezza: quanto la forma sfuma dal bordo verso l'interno."
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Nucleo: abbassalo perché il bagliore più intenso mantenga il suo colore invece di bruciarsi in bianco. Morbidezza: quanto la forma sfuma dal bordo verso l'interno.",
+  "Privacy": "Privacy",
+  "More about this permission": "Altro su questa autorizzazione"
 }

@@ -473,7 +473,7 @@ impl CalibRawApp {
                 missing_lens_profile_prompt: None,
                 runtime_restart_prompt: None,
                 // Set below; the pending steps depend on the AI runtime state.
-                onboarding_step: None,
+                setup: None,
                 ai_qualities_preselected: false,
                 tip: None,
                 progress_tips: Default::default(),
@@ -521,7 +521,7 @@ impl CalibRawApp {
         let mut app = app;
         app.load_saved_watermark();
         app.load_imported_fonts();
-        app.ui.onboarding_step = OnboardingStep::pending(&app).first().copied();
+        app.ui.setup = SetupFlow::open(&app);
         if caps.has_folders() {
             if let Some(folder) = last_library_folder.filter(|folder| folder.is_dir()) {
                 app.library

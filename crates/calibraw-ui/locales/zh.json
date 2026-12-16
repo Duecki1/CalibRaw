@@ -309,7 +309,6 @@
   "Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image.": "选择要从中复制的位置。也可以按住 Ctrl（macOS 上按住 Command）单击，或右键单击图像。",
   "Choose whether Discord may show that you are browsing or editing in CalibRaw.": "选择是否允许 Discord 显示你正在浏览或编辑 CalibRaw。",
   "Choose which color in the photo is affected": "选择照片中受影响的颜色",
-  "Choose which edit categories are included when copying and pasting adjustments.": "选择复制和粘贴调整时包含的编辑类别。",
   "Chooses a different fog pattern that stays fixed between preview and export.": "随机选择一种雾图案，并使其在预览和导出之间保持不变。",
   "Chooses a different grain pattern that stays fixed between preview and export.": "随机选择一种颗粒图案，并使其在预览和导出之间保持不变。",
   "Chooses a different smoke pattern that stays fixed between preview and export.": "随机选择一种烟雾图案，并使其在预览和导出之间保持不变。",
@@ -374,7 +373,6 @@
   "Copies the RAW with its sidecar": "复制 RAW 及其边车文件",
   "Copy": "复制",
   "Copy & paste adjustments": "复制和粘贴调整项",
-  "Copy & paste setup": "复制和粘贴设置",
   "Copy component": "复制组件",
   "Copy Folder": "复制文件夹",
   "Copy mask": "复制蒙版",
@@ -2405,5 +2403,7 @@
   "Blades": "光圈叶片",
   "Cat's eye": "猫眼",
   "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "焦外光点的形状：圆形如现代镜头，泡泡带明亮边缘，光圈叶片如收小的光圈，圆环如折返镜头，猫眼向角落变窄，如许多大光圈镜头。",
-  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "核心：调低后，最亮的光晕会保留颜色，而不会烧成白色。柔和度：形状从边缘向内渐隐的范围。"
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "核心：调低后，最亮的光晕会保留颜色，而不会烧成白色。柔和度：形状从边缘向内渐隐的范围。",
+  "Privacy": "隐私",
+  "More about this permission": "关于此权限的更多信息"
 }

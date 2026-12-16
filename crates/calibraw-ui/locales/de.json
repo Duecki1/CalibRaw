@@ -309,7 +309,6 @@
   "Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image.": "Wähle, woher kopiert werden soll. Du kannst auch Strg-Klick (unter macOS Befehl-Klick) oder Rechtsklick auf das Bild verwenden.",
   "Choose whether Discord may show that you are browsing or editing in CalibRaw.": "Lege fest, ob Discord anzeigen darf, dass du gerade die Bibliothek durchsuchst oder Fotos in CalibRaw bearbeitest.",
   "Choose which color in the photo is affected": "Wähle, welche Farbe im Foto betroffen ist",
-  "Choose which edit categories are included when copying and pasting adjustments.": "Wähle, welche Bearbeitungskategorien beim Kopieren und Einfügen von Anpassungen enthalten sind.",
   "Chooses a different fog pattern that stays fixed between preview and export.": "Ein anderes Nebelmuster wählen, das zwischen Vorschau und Export gleich bleibt.",
   "Chooses a different grain pattern that stays fixed between preview and export.": "Ein anderes Körnungsmuster wählen, das zwischen Vorschau und Export gleich bleibt.",
   "Chooses a different smoke pattern that stays fixed between preview and export.": "Ein anderes Rauchmuster wählen, das zwischen Vorschau und Export gleich bleibt.",
@@ -374,7 +373,6 @@
   "Copies the RAW with its sidecar": "Kopiert das RAW mit seiner Sidecar-Datei",
   "Copy": "Kopieren",
   "Copy & paste adjustments": "Anpassungen kopieren und einfügen",
-  "Copy & paste setup": "Einrichtung für Kopieren und Einfügen",
   "Copy component": "Komponente kopieren",
   "Copy Folder": "Ordner kopieren",
   "Copy mask": "Maske kopieren",
@@ -2405,5 +2403,7 @@
   "Blades": "Lamellen",
   "Cat's eye": "Katzenauge",
   "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "Die Form unscharfer Lichter: Kreis wie ein modernes Objektiv, Seifenblase mit hellem Rand, Lamellen wie eine abgeblendete Blende, Ring wie ein Spiegelobjektiv, Katzenauge, zu den Ecken hin schmaler, wie bei vielen lichtstarken Objektiven.",
-  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Kern: verringern, damit das hellste Leuchten seine Farbe behält, statt weiß auszubrennen. Weichheit: wie weit die Form vom Rand nach innen verblasst."
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Kern: verringern, damit das hellste Leuchten seine Farbe behält, statt weiß auszubrennen. Weichheit: wie weit die Form vom Rand nach innen verblasst.",
+  "Privacy": "Datenschutz",
+  "More about this permission": "Mehr zu dieser Berechtigung"
 }

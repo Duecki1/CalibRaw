@@ -398,7 +398,6 @@
   "Choose where to copy from. You can also Ctrl-click (Command-click on macOS) or right-click the image.": "Vælg, hvor der skal kopieres fra. Du kan også Ctrl-klikke (Command-klikke på macOS) eller højreklikke på billedet.",
   "Choose whether Discord may show that you are browsing or editing in CalibRaw.": "Vælg, om Discord må vise, at du gennemser eller redigerer i CalibRaw.",
   "Choose which color in the photo is affected": "Vælg, hvilken farve i fotoet der påvirkes",
-  "Choose which edit categories are included when copying and pasting adjustments.": "Vælg, hvilke redigeringskategorier der medtages, når justeringer kopieres og indsættes.",
   "Chooses a different fog pattern that stays fixed between preview and export.": "Vælger et andet tågemønster, som er det samme i forhåndsvisningen og eksporten.",
   "Chooses a different grain pattern that stays fixed between preview and export.": "Vælger et andet kornmønster, som er det samme i forhåndsvisningen og eksporten.",
   "Chooses a different smoke pattern that stays fixed between preview and export.": "Vælger et andet røgmønster, som er det samme i forhåndsvisningen og eksporten.",
@@ -461,7 +460,6 @@
   "Copies the RAW with its sidecar": "Kopierer RAW-filen sammen med dens sidevogn",
   "Copy": "Kopiér",
   "Copy & paste adjustments": "Kopiér og indsæt justeringer",
-  "Copy & paste setup": "Opsætning af kopiering og indsættelse",
   "Copy a component first": "Kopiér først en komponent",
   "Copy a mask first": "Kopiér først en maske",
   "Copy edits": "Kopiér justeringer",
@@ -2405,5 +2403,7 @@
   "Blades": "Lameller",
   "Cat's eye": "Katteøje",
   "The shape of out-of-focus lights: Circle as a modern lens, Bubble with a bright rim, Blades as a stopped-down aperture, Ring as a mirror lens, Cat's eye narrowing toward the corners as many fast lenses do.": "Formen på lys uden for fokus: Cirkel som et moderne objektiv, Boble med en lys kant, Lameller som en nedblændet blænde, Ring som et spejlobjektiv, Katteøje, der bliver smallere mod hjørnerne, som mange lysstærke objektiver gør.",
-  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Kerne: sænk den, så den klareste glød beholder sin farve i stedet for at brænde ud til hvidt. Blødhed: hvor langt ind fra kanten formen toner ud."
+  "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.": "Kerne: sænk den, så den klareste glød beholder sin farve i stedet for at brænde ud til hvidt. Blødhed: hvor langt ind fra kanten formen toner ud.",
+  "Privacy": "Privatliv",
+  "More about this permission": "Mere om denne tilladelse"
 }
