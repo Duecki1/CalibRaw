@@ -640,9 +640,12 @@ impl Case {
             | Setup::Graphic(_)
             | Setup::GlowShape => true,
             Setup::Adjustment(_) => caps.is_mobile(),
+            // Only a landscape window docks Develop and floats the list; a
+            // portrait one draws the tools over the photo
+            // (`DevelopArrangement::of`).
+            Setup::MaskListMoved => caps.is_desktop() && size[0] >= size[1],
             Setup::MasksDocked
             | Setup::MasksCollapsed
-            | Setup::MaskListMoved
             | Setup::EditHistory
             | Setup::SidePanelInfo => caps.is_desktop(),
             Setup::ExportProgress => caps.tasks_need_foreground,
