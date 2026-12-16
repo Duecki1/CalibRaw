@@ -308,23 +308,43 @@ impl DockedSurfaces {
     /// The photo canvas in `backdrop`. While the filmstrip shows it shares
     /// the canvas surface, so the canvas keeps square lower corners.
     pub(crate) fn canvas_frame(self, backdrop: egui::Color32, filmstrip: bool) -> egui::Frame {
-        let radius = self.radius;
-        let lower = if filmstrip { 0 } else { radius };
         egui::Frame::new()
             .fill(backdrop)
             .inner_margin(egui::Margin::ZERO)
-            .corner_radius(egui::CornerRadius {
-                nw: radius,
-                ne: radius,
-                sw: lower,
-                se: lower,
-            })
+            .corner_radius(self.canvas_corners(filmstrip))
             .outer_margin(egui::Margin {
                 left: self.gap,
                 right: self.gap,
                 top: 0,
                 bottom: if filmstrip { 0 } else { self.gap },
             })
+    }
+
+    fn canvas_corners(self, filmstrip: bool) -> egui::CornerRadius {
+        let lower = if filmstrip { 0 } else { self.radius };
+        egui::CornerRadius {
+            nw: self.radius,
+            ne: self.radius,
+            sw: lower,
+            se: lower,
+        }
+    }
+
+    /// Covers what a zoomed photo paints outside the rounded corners of
+    /// [`Self::canvas_frame`] at `canvas`, in the window's fill behind it.
+    /// Painted after the photo: egui clips to rectangles only.
+    pub(crate) fn round_canvas_corners(self, ui: &egui::Ui, canvas: egui::Rect, filmstrip: bool) {
+        if self.radius == 0 {
+            return;
+        }
+        // Outside the rounded outline and clipped to the canvas, the stroke
+        // leaves only the corners. A radius is wide enough to fill them.
+        ui.painter_at(canvas).rect_stroke(
+            canvas,
+            self.canvas_corners(filmstrip),
+            egui::Stroke::new(f32::from(self.radius), ui.visuals().window_fill),
+            egui::StrokeKind::Outside,
+        );
     }
 
     /// The filmstrip: the lower end of the canvas surface, in `backdrop`.

@@ -33,7 +33,6 @@ android.iml
 
 # Local config
 .cargo/*
-!.cargo/config.toml
 
 # Local Android signing credentials
 *.keystore
