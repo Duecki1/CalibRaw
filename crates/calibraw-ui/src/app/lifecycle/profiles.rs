@@ -185,7 +185,7 @@ impl CalibRawApp {
             self.egui_ctx.request_repaint();
             return;
         }
-        if self.develop.load_receiver.is_some() {
+        if self.develop.running_load.is_some() {
             self.ui.notice = Some(
                 tr("Wait for the current RAW load to finish before changing camera profile.")
                     .to_owned(),

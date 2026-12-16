@@ -427,6 +427,12 @@ impl eframe::App for CalibRawApp {
         let viewport_size = ui.max_rect().size();
         let layout = ScreenLayout::from_size(viewport_size);
 
+        // The panels below are laid out for this tab. A switch made while they
+        // are (the top bar's Library/Develop control, the grid's open,
+        // Portrait's back button) discards the pass, so no frame shows one
+        // tab's panels around the other's content, which would also lay the
+        // Library grid out at the wrong size and clamp its scroll position.
+        let laid_out_tab = self.ui.active_tab;
         // Full screen shows the photo alone, in either arrangement.
         let full_screen_develop = self.ui.active_tab == AppTab::Develop && self.full_screen();
         let overlay_develop = self.ui.active_tab == AppTab::Develop
@@ -632,6 +638,8 @@ impl eframe::App for CalibRawApp {
         // The central panel's outer rect, which the filmstrip toggle sits in.
         let panel = ui.available_rect_before_wrap();
         let central = central_panel.show(ui, |ui| match self.ui.active_tab {
+            // Drawn again for the new tab in the next pass.
+            tab if tab != laid_out_tab => {}
             AppTab::Library => Library::show(ui, self, frame),
             AppTab::Develop if full_screen_develop => crate::ui::full_screen::show(ui, self, frame),
             AppTab::Develop if overlay_develop => {
@@ -659,6 +667,12 @@ impl eframe::App for CalibRawApp {
             }
             AppTab::Settings => Settings::show(ui, self),
         });
+        if self.ui.active_tab != laid_out_tab {
+            // egui lays the frame out again at once (`max_passes` is 2); a
+            // second pass gets no input, so it cannot switch again.
+            ui.ctx().request_discard("tab switched during layout");
+            ui.ctx().request_repaint();
+        }
         if docked_develop {
             Develop::show_filmstrip_toggle(ui.ctx(), self, central.response.rect);
         }

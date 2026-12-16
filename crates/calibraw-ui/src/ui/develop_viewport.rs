@@ -300,6 +300,30 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     let size = app.preferences.develop_sheet_size;
     let rest = sheet_open(app).then_some(size);
     let dragged = context.data(|data| data.get_temp::<f32>(height_id.with("drag")));
+    // Entering Develop, from any view, places the sheet and the photo at
+    // once instead of animating from where the last visit left them: for
+    // the pass that draws the sheet again and the next, as the automatic
+    // height is measured a pass late (`sheet_reveal::measured`). Discarded
+    // passes count, so the pass before entering is a gap.
+    let pass_nr = context.cumulative_pass_nr();
+    let (shown_id, snap_id) = (height_id.with("shown"), height_id.with("snap-until"));
+    let entered = context
+        .data(|data| data.get_temp::<u64>(shown_id))
+        .is_none_or(|shown| pass_nr > shown + 1);
+    context.data_mut(|data| {
+        data.insert_temp(shown_id, pass_nr);
+        if entered {
+            data.insert_temp(snap_id, pass_nr + 1);
+        }
+    });
+    let settle = if context
+        .data(|data| data.get_temp::<u64>(snap_id))
+        .is_some_and(|until| pass_nr <= until)
+    {
+        0.0
+    } else {
+        SETTLE_ANIMATION
+    };
     let (height, photo_reserve) = match dragged {
         Some(height) => (
             context.animate_value_with_time(height_id, height, 0.0),
@@ -313,13 +337,9 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
             context.animate_value_with_time(
                 height_id,
                 rest.map_or(heights.collapsed, |size| heights.open(size)),
-                SETTLE_ANIMATION,
+                settle,
             ),
-            context.animate_value_with_time(
-                photo_id,
-                heights.photo_rest(rest, placement),
-                SETTLE_ANIMATION,
-            ),
+            context.animate_value_with_time(photo_id, heights.photo_rest(rest, placement), settle),
         ),
     };
     let sheet = Rect::from_min_max(

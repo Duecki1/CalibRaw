@@ -286,7 +286,7 @@ impl CalibRawApp {
             && self.export.task.is_none()
             && self.export.publishing.is_none()
             && self.export.folder_request.is_none()
-            && self.develop.load_receiver.is_none()
+            && self.develop.running_load.is_none()
             && !self.camera_match_fit_awaited()
     }
 
@@ -540,7 +540,7 @@ impl CalibRawApp {
         if self.develop.loaded_raw.is_none()
             || self.develop.preview_raw.is_none()
             || self.export.publishing.is_some()
-            || self.develop.load_receiver.is_some()
+            || self.develop.running_load.is_some()
             || self.inpaint_processing()
             || self.camera_match_fit_awaited()
         {

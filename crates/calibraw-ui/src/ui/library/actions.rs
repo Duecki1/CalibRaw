@@ -362,7 +362,7 @@ pub(crate) fn apply_library_action(
     );
     if adjustment && app.caps().has_media_library() {
         // The worker needs to know which selected photo belongs to the editor.
-        if app.android.picker_pending || app.develop.load_receiver.is_some() {
+        if app.android.picker_pending || app.develop.running_load.is_some() {
             app.library.status = tr("Wait for the current photo to finish opening.").to_owned();
             return;
         }

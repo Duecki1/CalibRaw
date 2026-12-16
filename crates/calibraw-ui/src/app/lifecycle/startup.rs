@@ -129,7 +129,8 @@ impl CalibRawApp {
                 lens_correction_dirty: false,
                 hot_pixels_removed: false,
                 hot_pixels_failed: None,
-                load_receiver: None,
+                running_load: None,
+                load_slot: Default::default(),
                 loading_label: None,
                 loading_view: None,
                 image_status: tr("Open a RAW, TIFF, JPEG or PNG photo to get started.").to_owned(),
@@ -508,6 +509,7 @@ impl CalibRawApp {
             foreground_operation: None,
             android: AndroidState {
                 picker_pending: false,
+                library_open: None,
                 companion_publishes: Vec::new(),
                 pending_android_library_reset_reload: false,
                 camera_profile_folder_importing_label: None,

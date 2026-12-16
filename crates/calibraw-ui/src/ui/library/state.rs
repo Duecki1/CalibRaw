@@ -1,10 +1,12 @@
 use super::*;
 use crate::i18n::tr;
 
+mod grid_anchor;
 mod reviews;
 mod scan;
 mod selection;
 
+pub(super) use grid_anchor::{GridAnchor, GridPass};
 pub(crate) use reviews::ReviewSave;
 pub(super) use reviews::ReviewWriter;
 pub(super) use selection::LibrarySelection;
@@ -188,6 +190,7 @@ impl LibraryState {
             stack_raw_companions,
             raw_companions: RawCompanions::default(),
             selection: LibrarySelection::default(),
+            grid_anchor: GridAnchor::default(),
             reviews: ReviewWriter::default(),
             image_clipboard: None,
             adjustment_clipboard: None,

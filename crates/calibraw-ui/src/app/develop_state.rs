@@ -561,6 +561,64 @@ pub(crate) enum LoadEvent {
     Finished(Result<LoadedPreview, LoadFailure>),
 }
 
+/// The document load in flight. Dropping it cancels the worker, which stops
+/// at its next check (`run_document_load`); its result, if it still sends
+/// one, is dropped with the receiver.
+pub(crate) struct RunningLoad {
+    receiver: mpsc::Receiver<LoadEvent>,
+    cancelled: Arc<AtomicBool>,
+    /// The document being opened.
+    target: crate::sidecar::SidecarTarget,
+    /// Opened for a batch export or a library AI-mask refresh, which wait
+    /// for it, so a user's open does not replace it.
+    background: bool,
+}
+
+impl RunningLoad {
+    /// The load and the flag its worker checks.
+    pub(super) fn new(
+        receiver: mpsc::Receiver<LoadEvent>,
+        target: crate::sidecar::SidecarTarget,
+        background: bool,
+    ) -> (Self, Arc<AtomicBool>) {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let load = Self {
+            receiver,
+            cancelled: Arc::clone(&cancelled),
+            target,
+            background,
+        };
+        (load, cancelled)
+    }
+
+    pub(super) fn try_recv(&self) -> Result<LoadEvent, mpsc::TryRecvError> {
+        self.receiver.try_recv()
+    }
+
+    pub(crate) fn target(&self) -> &crate::sidecar::SidecarTarget {
+        &self.target
+    }
+
+    /// The folder photo being opened; `None` for a media-library photo.
+    pub(crate) fn desktop_path(&self) -> Option<&Path> {
+        match &self.target {
+            crate::sidecar::SidecarTarget::Desktop { raw_path } => Some(raw_path),
+            crate::sidecar::SidecarTarget::Android { .. } => None,
+        }
+    }
+
+    pub(super) fn background(&self) -> bool {
+        self.background
+    }
+}
+
+impl Drop for RunningLoad {
+    fn drop(&mut self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// Whether hot pixel removal applies to `raw`: a raster has no photosites to
 /// repair.
 pub(super) fn hot_pixel_removal_applies(raw: &LoadedRaw) -> bool {
@@ -646,7 +704,12 @@ pub(crate) struct DevelopState {
     /// the photo's own: a previewed profile.
     pub(crate) target_profile_color: Option<Arc<crate::pipeline::ProfileColor>>,
     pub(crate) profile_preview: crate::app::lifecycle::CameraProfilePreview,
-    pub(crate) load_receiver: Option<mpsc::Receiver<LoadEvent>>,
+    pub(crate) running_load: Option<RunningLoad>,
+    /// Held by the document-load worker from before its first step until
+    /// after it sends its result, so at most one worker runs: a replacing
+    /// load waits for the replaced one to reach its next check, and two
+    /// decoded photos or preview graphs never coexist.
+    pub(crate) load_slot: Arc<std::sync::Mutex<()>>,
     pub(crate) loading_label: Option<String>,
     /// The view the loading document opens at; `None` fits it.
     pub(crate) loading_view: Option<crate::app::KeptView>,

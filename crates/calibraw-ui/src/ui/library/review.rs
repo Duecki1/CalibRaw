@@ -664,7 +664,7 @@ pub(crate) fn show_current_photo_review_row(ui: &mut Ui, app: &mut CalibRawApp) 
 }
 
 /// The library identity of the photo open in Develop.
-pub(crate) fn current_document_id(app: &CalibRawApp) -> Option<LibraryAssetId> {
+fn current_document_id(app: &CalibRawApp) -> Option<LibraryAssetId> {
     match app.persistence.sidecar_target.as_ref() {
         Some(crate::sidecar::SidecarTarget::Android { raw_uri, .. }) => {
             Some(LibraryAssetId::Android(raw_uri.clone()))
@@ -674,6 +674,16 @@ pub(crate) fn current_document_id(app: &CalibRawApp) -> Option<LibraryAssetId> {
             .current_path
             .clone()
             .map(LibraryAssetId::Desktop),
+    }
+}
+
+/// The photo Develop shows: the open one or, while another opens, that one.
+/// The grid and the filmstrip mark and reveal it as soon as it is picked, so
+/// nothing moves when it finishes opening.
+pub(crate) fn shown_document_id(app: &CalibRawApp) -> Option<LibraryAssetId> {
+    match &app.develop.running_load {
+        Some(load) => Some(LibraryAssetId::from(load.target())),
+        None => current_document_id(app),
     }
 }
 

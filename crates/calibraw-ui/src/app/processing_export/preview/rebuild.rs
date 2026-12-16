@@ -66,7 +66,7 @@ impl CalibRawApp {
     }
 
     pub(crate) fn preview_is_preparing(&self) -> bool {
-        self.develop.load_receiver.is_some()
+        self.develop.running_load.is_some()
             || self.ai_denoise_running()
             || self.preview.fitted_rebuild.is_some()
             || self.preview.quality_dirty
@@ -75,7 +75,7 @@ impl CalibRawApp {
     pub(crate) fn preview_quality_changed(&mut self) {
         let preview_source = self.develop.loaded_raw.clone();
         self.persist_performance_settings();
-        if preview_source.is_some() || self.develop.load_receiver.is_some() {
+        if preview_source.is_some() || self.develop.running_load.is_some() {
             self.preview.quality_dirty = true;
             self.preview.shrink_oversized = true;
             self.note_preview_motion();
@@ -160,7 +160,7 @@ impl CalibRawApp {
             self.note_preview_motion();
         }
 
-        if self.develop.load_receiver.is_some() {
+        if self.develop.running_load.is_some() {
             self.preview.quality_dirty = true;
         }
 
@@ -568,7 +568,7 @@ impl CalibRawApp {
             return;
         }
         if !self.preview.quality_dirty
-            || self.develop.load_receiver.is_some()
+            || self.develop.running_load.is_some()
             || self.lens_correction_busy()
         {
             return;

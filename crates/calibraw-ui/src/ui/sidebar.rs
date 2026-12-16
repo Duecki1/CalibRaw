@@ -106,6 +106,7 @@ mod inpainting;
 mod look_lut;
 mod masks;
 mod navigation;
+mod photo_rows;
 mod portrait_fill;
 mod single_open_cards;
 mod watermark;

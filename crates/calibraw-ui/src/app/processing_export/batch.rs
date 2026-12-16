@@ -824,7 +824,7 @@ impl CalibRawApp {
         });
         if self.ui.active_tab == AppTab::Develop
             || self.android.picker_pending
-            || self.develop.load_receiver.is_some()
+            || self.develop.running_load.is_some()
             || export_worker_active
             || self.export.publishing.is_some()
         {

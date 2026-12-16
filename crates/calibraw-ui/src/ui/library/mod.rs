@@ -44,9 +44,9 @@ mod thumbnails;
 mod view;
 use hover::thumbnail_hover_overlay;
 pub(crate) use review::{
-    current_document_id, current_photo_asset, paint_review_badge, show_current_photo_review,
-    show_current_photo_review_row, show_review_feedback, take_review_key, ReviewChange,
-    ReviewFeedback,
+    current_photo_asset, paint_review_badge, show_current_photo_review,
+    show_current_photo_review_row, show_review_feedback, shown_document_id, take_review_key,
+    ReviewChange, ReviewFeedback,
 };
 pub(crate) use state::ReviewSave;
 
@@ -1044,6 +1044,7 @@ pub(crate) struct LibraryState {
     stack_raw_companions: bool,
     raw_companions: RawCompanions,
     selection: state::LibrarySelection,
+    grid_anchor: state::GridAnchor,
     reviews: state::ReviewWriter,
     image_clipboard: Option<ImageClipboard>,
     pub(crate) adjustment_clipboard: Option<AdjustmentClipboard>,

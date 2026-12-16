@@ -660,7 +660,7 @@ impl CalibRawApp {
                     // AI mask refresh owns this transition; activating interactively
                     // would cancel the refresh's document-bound operation.
                     self.ui.active_tab = AppTab::Library;
-                    if self.develop.load_receiver.is_some() {
+                    if self.develop.running_load.is_some() {
                         return;
                     }
 

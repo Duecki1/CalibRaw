@@ -223,6 +223,9 @@ pub(crate) struct UiState {
 /// library reloads and imports. Idle where storage is folders.
 pub(crate) struct AndroidState {
     pub(crate) picker_pending: bool,
+    /// The library photo the pending picker request opens, and the photo
+    /// tapped since, which opens instead once the platform answers.
+    pub(crate) library_open: Option<LibraryOpen>,
     /// AI results being copied into the linked folder of their photo.
     pub(crate) companion_publishes: Vec<(
         crate::sidecar::PhotoCompanion,
@@ -234,6 +237,16 @@ pub(crate) struct AndroidState {
     /// A multi-photo import the library shows progress for, until the
     /// imported photos appear.
     pub(crate) photo_import: Option<PhotoImportStatus>,
+}
+
+/// A media-library photo by URI and display name.
+pub(crate) type LibraryDocument = (String, String);
+
+/// An interactive open of a media-library photo, while the platform opens it.
+pub(crate) struct LibraryOpen {
+    pub(crate) requested: LibraryDocument,
+    /// The latest photo tapped meanwhile.
+    pub(crate) next: Option<LibraryDocument>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

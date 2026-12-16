@@ -136,7 +136,7 @@ impl Library {
         let bottom_bar = caps.has_media_library() && narrow && phone;
         show_grid_header(ui, app, narrow, bottom_bar);
         app.library
-            .follow_document(super::review::current_document_id(app));
+            .follow_document(super::review::shown_document_id(app));
         let visible = app.library.visible_entry_indices();
         app.library.retain_visible_selection(&visible);
         if app.library.photo_filter.active() {
@@ -983,7 +983,33 @@ fn show_thumbnail_grid(
         scroll_source.drag = egui::scroll_area::DragScroll::Never;
     }
     let mut protected_thumbnail_indices = HashSet::new();
-    egui::ScrollArea::vertical()
+    // A grid that reappears is put back on the photo it showed, laid out at
+    // the width it had then; inside the area the width is known again.
+    let pass_nr = ui.ctx().cumulative_pass_nr();
+    let scanning = app.library.is_scanning();
+    app.library.grid_anchor.begin_pass(pass_nr);
+    let mut restore_offset = None;
+    if let Some(width) = app.library.grid_anchor.restoring_width() {
+        let (placements, _) = grid_layout(app, &visible, width, available_height, ui.ctx());
+        restore_offset = app.library.grid_anchor.restore_offset(
+            &placements,
+            &visible,
+            &app.library.entries,
+            scanning,
+        );
+    }
+    // Any use of the grid leaves it where the user has it. Read before the
+    // area shows: a ScrollArea that scrolls clears the wheel delta it used
+    // (egui 0.36.2 containers/scroll_area.rs, "Clear scroll delta so no
+    // parent scroll will use it").
+    let grid_used = ui.rect_contains_pointer(grid_rect)
+        && ui.input(|input| input.smooth_scroll_delta.y != 0.0 || input.pointer.any_pressed());
+    let mut grid_key_used = false;
+    let mut scroll_area = egui::ScrollArea::vertical();
+    if let Some(offset) = restore_offset {
+        scroll_area = scroll_area.vertical_scroll_offset(offset);
+    }
+    scroll_area
         .max_height(available_height)
         .wheel_scroll_multiplier(egui::vec2(
             1.0,
@@ -994,33 +1020,12 @@ fn show_thumbnail_grid(
         .show_viewport_faded(ui, |ui, viewport| {
             // The viewport's width already excludes the solid scrollbar gutter.
             let available = ui.available_width().max(1.0);
-            let target_thumbnail_height = responsive_thumbnail_target_height(
-                available,
-                available_height,
-                // The display's own density: a larger interface size
-                // already enlarges the thumbnails it lays out.
-                ui.ctx()
-                    .native_pixels_per_point()
-                    .unwrap_or_else(|| ui.ctx().pixels_per_point()),
-                caps.is_mobile(),
-            ) * view.thumbnail_size.scale();
-            let layout = |entries: &[LibraryEntry], visible: &[usize]| {
-                if view.square_thumbnails {
-                    square_thumbnail_layout(visible.len(), available, target_thumbnail_height, gap)
-                } else {
-                    justified_thumbnail_layout(
-                        entries,
-                        visible,
-                        available,
-                        target_thumbnail_height,
-                        gap,
-                    )
-                }
-            };
-            let (mut placements, mut grid_height) = layout(&app.library.entries, &visible);
+            let (mut placements, mut grid_height) =
+                grid_layout(app, &visible, available, available_height, ui.ctx());
 
             if app.navigation_shortcuts_allowed(ui.ctx()) {
                 if let Some(key) = take_grid_key(ui.ctx(), &app.preferences.shortcuts) {
+                    grid_key_used = true;
                     apply_grid_key(
                         app,
                         key,
@@ -1032,7 +1037,8 @@ fn show_thumbnail_grid(
                     );
                     // A rating or flag can re-sort the photos.
                     visible = app.library.visible_entry_indices();
-                    (placements, grid_height) = layout(&app.library.entries, &visible);
+                    (placements, grid_height) =
+                        grid_layout(app, &visible, available, available_height, ui.ctx());
                 }
             }
 
@@ -1043,7 +1049,31 @@ fn show_thumbnail_grid(
             let (content_rect, _) =
                 ui.allocate_exact_size(egui::vec2(available, grid_height.max(1.0)), Sense::hover());
             ui.add_space(bottom_clearance);
+            let correction = app.library.grid_anchor.note(
+                state::GridPass {
+                    placements: &placements,
+                    visible: &visible,
+                    viewport,
+                    width: available,
+                    pass_nr,
+                },
+                &app.library.entries,
+                scanning,
+            );
+            if let Some(offset) = correction {
+                // Where the restored offset was laid out for another width.
+                let top = content_rect.min + egui::vec2(0.0, offset);
+                ui.scroll_to_rect_animation(
+                    egui::Rect::from_min_size(top, egui::Vec2::ZERO),
+                    Some(egui::Align::Min),
+                    egui::style::ScrollAnimation::none(),
+                );
+            }
             if let Some(rect) = reveal {
+                // The reveal's animation must not be undone by the restore.
+                if !viewport.contains_rect(rect) {
+                    app.library.grid_anchor.end_restore();
+                }
                 ui.scroll_to_rect(rect.translate(content_rect.min.to_vec2()), None);
             }
             let preload_viewport = viewport.expand(600.0);
@@ -1136,11 +1166,47 @@ fn show_thumbnail_grid(
                 scroll_near_edges(ui, pointer);
             }
         });
+    if grid_used || grid_key_used {
+        app.library.grid_anchor.end_restore();
+    }
     if drag_selecting && !ui.input(|input| input.pointer.any_down()) {
         app.library.end_drag_selection();
     }
     app.library.evict_old_textures(&protected_thumbnail_indices);
     parent.advance_cursor_after_rect(column);
+}
+
+/// The grid of the `visible` entries laid out `width` points wide: each
+/// tile's rect relative to the content's top-left, and the content height.
+fn grid_layout(
+    app: &CalibRawApp,
+    visible: &[usize],
+    width: f32,
+    available_height: f32,
+    ctx: &egui::Context,
+) -> (Vec<egui::Rect>, f32) {
+    let view = app.library.view();
+    let gap = moduwu_design::SPACE_SM;
+    let target_thumbnail_height = responsive_thumbnail_target_height(
+        width,
+        available_height,
+        // The display's own density: a larger interface size already
+        // enlarges the thumbnails it lays out.
+        ctx.native_pixels_per_point()
+            .unwrap_or_else(|| ctx.pixels_per_point()),
+        app.caps().is_mobile(),
+    ) * view.thumbnail_size.scale();
+    if view.square_thumbnails {
+        square_thumbnail_layout(visible.len(), width, target_thumbnail_height, gap)
+    } else {
+        justified_thumbnail_layout(
+            &app.library.entries,
+            visible,
+            width,
+            target_thumbnail_height,
+            gap,
+        )
+    }
 }
 
 /// Right-click on a thumbnail. While selecting, the menu applies to the

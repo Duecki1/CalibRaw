@@ -387,9 +387,11 @@ impl CalibRawApp {
         result: crate::platform::PickerResult,
         frame: &eframe::Frame,
     ) {
+        // A photo tapped while the platform opened the previous tap opens now,
+        // in place of that one.
+        let next = self.android.library_open.take().and_then(|open| open.next);
         match result {
             crate::platform::PickerResult::Picked(document) => {
-                self.library.refresh(&self.egui_ctx);
                 let batch_owned_open = self.export.android_batch_load_pending;
                 let profile_reload_owned_open =
                     self.android.pending_android_profile_reload.is_some();
@@ -403,6 +405,37 @@ impl CalibRawApp {
                     profile_reload_owned_open && self.ui.active_tab == AppTab::Library;
                 let keep_library_for_reset =
                     reset_reload_owned_open && self.ui.active_tab == AppTab::Library;
+                let interactive_open = !batch_owned_open
+                    && !profile_reload_owned_open
+                    && !reset_reload_owned_open
+                    && !library_refresh_owned_open;
+                let library_id =
+                    crate::ui::library::LibraryAssetId::Android(document.library_uri.clone());
+                let source = DocumentSource {
+                    path: document.path,
+                    label: document.display_name.clone(),
+                    sidecar_target: crate::sidecar::SidecarTarget::Android {
+                        raw_uri: document.library_uri,
+                        display_name: document.display_name,
+                    },
+                    delete_after_decode: document.delete_after_decode,
+                    raw_fd_guard: document.raw_fd_guard,
+                };
+                if let Some((uri, display_name)) = next.filter(|_| interactive_open) {
+                    // The handed-over photo is discarded unopened: its copy
+                    // is deleted and its descriptor closed.
+                    if let Some(copy) = source.disposable_copy() {
+                        remove_temporary_raw(copy);
+                    }
+                    drop(source);
+                    self.open_android_library_document(&uri, &display_name);
+                    return;
+                }
+                // A photo the library lists is not scanned for again; an
+                // import is new to it.
+                if self.library.filmstrip_index(&library_id).is_none() {
+                    self.library.refresh(&self.egui_ctx);
+                }
                 // Picker completion is owned by the background reload/batch
                 // workflow, so avoid interactive tab-exit cancellation hooks.
                 self.ui.active_tab = if batch_owned_open
@@ -414,23 +447,12 @@ impl CalibRawApp {
                 } else {
                     AppTab::Develop
                 };
-                let sidecar_target = crate::sidecar::SidecarTarget::Android {
-                    raw_uri: document.library_uri,
-                    display_name: document.display_name.clone(),
-                };
-                let source = DocumentSource {
-                    path: document.path,
-                    label: document.display_name,
-                    sidecar_target,
-                    delete_after_decode: document.delete_after_decode,
-                    raw_fd_guard: document.raw_fd_guard,
-                };
                 match self.android.pending_android_profile_reload.take() {
                     Some(reload) => self.reopen_with_camera_profile(source, reload, frame),
                     None => self.open_document(source, frame),
                 }
 
-                if self.develop.load_receiver.is_none() {
+                if self.develop.running_load.is_none() {
                     let error = self.ui.notice.clone().unwrap_or_else(|| {
                         tr("The photo decode worker could not be started.").to_owned()
                     });
@@ -511,6 +533,9 @@ impl CalibRawApp {
                 } else {
                     self.ui.notice = Some(tr("No photos selected.").to_owned());
                 }
+                if let Some((uri, display_name)) = next {
+                    self.open_android_library_document(&uri, &display_name);
+                }
             }
             crate::platform::PickerResult::Failed(error) => {
                 self.develop_ui.loading_thumbnail.clear();
@@ -549,6 +574,9 @@ impl CalibRawApp {
                             )
                         },
                     );
+                }
+                if let Some((uri, display_name)) = next {
+                    self.open_android_library_document(&uri, &display_name);
                 }
             }
         }

@@ -4,8 +4,8 @@ use crate::app::{
 use crate::i18n::tr;
 use crate::ui::library::photo_actions_menu;
 use crate::ui::library::{
-    apply_library_action, current_document_id, current_photo_asset, paint_edit_badge,
-    paint_glyph_badge, paint_review_badge, take_review_key, BadgeSlots, Corner, EditBadge,
+    apply_library_action, current_photo_asset, paint_edit_badge, paint_glyph_badge,
+    paint_review_badge, shown_document_id, take_review_key, BadgeSlots, Corner, EditBadge,
     FilmstripItem, LibraryLocator, BADGE_EDGE, MIN_BADGE_TILE_WIDTH,
 };
 use eframe::egui::{self, Align2, Color32, FontId, Sense, Stroke, StrokeKind, Ui};
@@ -51,10 +51,16 @@ fn filmstrip_card_height(ctx: &egui::Context) -> f32 {
     filmstrip_height(ctx) - f32::from(FILMSTRIP_TOP_MARGIN + FILMSTRIP_BOTTOM_MARGIN)
 }
 
-/// Opens the folder photo before or after the open one, as the library
-/// shows them; media-library photos have no neighbours here.
+/// Opens the folder photo before or after the open one, or the one opening,
+/// as the library shows them; media-library photos have no neighbours here.
 fn open_adjacent_photo(app: &mut CalibRawApp, forward: bool, frame: &eframe::Frame) {
-    let Some(current_path) = app.develop.current_path.as_deref() else {
+    let current_path = app.develop.current_path.as_deref().or_else(|| {
+        app.develop
+            .running_load
+            .as_ref()
+            .and_then(crate::app::RunningLoad::desktop_path)
+    });
+    let Some(current_path) = current_path else {
         return;
     };
     if let Some(path) = app.library.adjacent_library_path(current_path, forward) {
@@ -292,7 +298,7 @@ fn show_filmstrip_contents(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::F
     }
 
     let card_height = filmstrip_card_height(ui.ctx());
-    let active_id = current_document_id(app);
+    let active_id = shown_document_id(app);
     let reference = app
         .compare
         .reference()
