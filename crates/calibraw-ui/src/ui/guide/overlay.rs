@@ -2,7 +2,7 @@
 //! for the spots a page points at, each outlined in the accent like a
 //! selection dragged across a desktop, a small card with an arrow for each
 //! ([`callout`]), and a bar of buttons to page through the tutorial
-//! ([`bar`]), which keys and swipes do too (`paging`). This module moves
+//! ([`bar`]), which keys, swipes and clicks do too (`paging`). This module moves
 //! them on each frame and paints them.
 //!
 //! It is an `egui::Modal` painted by hand rather than a Moduwu `Dialog`: it
@@ -184,8 +184,8 @@ fn draw(
     scrim::paint(ui, screen, &holes, opacity);
     paint_spots(ui, &holes, opacity);
     // Under the bar, whose buttons keep their taps.
-    let swiped = paging::swipe(ui, view.paging, screen, &mut motion.swipe);
-    let event = bar::show(ui, view, &mut motion.bar, bar.rect, opacity).or(swiped);
+    let turned = paging::swipe_or_click(ui, view.paging, screen, &mut motion.swipe);
+    let event = bar::show(ui, view, &mut motion.bar, bar.rect, opacity).or(turned);
     // Over the bar, which glides past a card without covering its text.
     callout::paint(ui, &motion.callouts, opacity);
 

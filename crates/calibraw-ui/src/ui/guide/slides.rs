@@ -271,7 +271,7 @@ fn draw(
     }
 
     // Under the controls, whose buttons keep their taps.
-    let swiped = paging::swipe(ui, view.paging, screen, &mut motion.swipe);
+    let turned = paging::swipe_or_click(ui, view.paging, screen, &mut motion.swipe);
     let mut controls = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(places.controls)
@@ -291,7 +291,7 @@ fn draw(
     if moving {
         ctx.request_repaint();
     }
-    pressed.or(swiped)
+    pressed.or(turned)
 }
 
 /// Paints what the slides are on, the whole `screen` or a card over the

@@ -1,5 +1,5 @@
 //! Paging through a tutorial or slides: the dots, the buttons, the
-//! swipe hint, the keys and the swipe, which both share.
+//! swipe hint, the keys, the swipe and the click, which both share.
 
 use super::motion::{self, Clock, Spring};
 use crate::i18n::{tr, tr_fmt};
@@ -31,6 +31,9 @@ pub(crate) struct Paging {
     /// Whether the first page offers to show no more tutorials in place of
     /// Back: not for one the user asked for.
     pub(crate) can_disable: bool,
+    /// Whether a click anywhere beside the buttons is Next: for a mouse. On a
+    /// touchscreen a tap is too easily a slip.
+    pub(crate) click_turns: bool,
 }
 
 impl Paging {
@@ -107,20 +110,29 @@ pub(super) fn keys(ctx: &egui::Context, paging: Paging) -> Option<GuideEvent> {
 }
 
 /// A swipe anywhere on `screen`: to the left for Next, which is Done on the
-/// last page, to the right for Back. `from` keeps where it began.
+/// last page, to the right for Back; or, where [`Paging::click_turns`], a
+/// click for Next. `from` keeps where the swipe began.
 ///
 /// The page turns once the finger lifts, so moving it back calls the turn
 /// off. Nothing follows the finger and nothing bounces at the first and last
 /// page, on purpose: US 7,469,381 claims content that does, dragged past its
 /// edge.
-pub(super) fn swipe(
+pub(super) fn swipe_or_click(
     ui: &egui::Ui,
     paging: Paging,
     screen: Rect,
     from: &mut Option<Pos2>,
 ) -> Option<GuideEvent> {
-    // Not `Sense::drag()`, which the Tab key would stop at.
-    let response = ui.interact(screen, ui.id().with("guide-swipe"), egui::Sense::DRAG);
+    // Not `Sense::drag()` or `click()`, which the Tab key would stop at.
+    let sense = if paging.click_turns {
+        egui::Sense::DRAG | egui::Sense::CLICK
+    } else {
+        egui::Sense::DRAG
+    };
+    let response = ui.interact(screen, ui.id().with("guide-swipe"), sense);
+    if response.clicked() && paging.takes_input {
+        return Some(GuideEvent::Next);
+    }
     let (pressed_at, pinching) =
         ui.input(|input| (input.pointer.press_origin(), input.multi_touch().is_some()));
     if response.drag_started() {

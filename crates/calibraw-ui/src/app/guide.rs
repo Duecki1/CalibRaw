@@ -384,6 +384,7 @@ impl CalibRawApp {
     /// Draws the tutorial, paused while something is `in_front` of it.
     fn show_tour(&mut self, ctx: &egui::Context, in_front: bool) {
         let safe = self.guide_safe_area(ctx);
+        let click_turns = self.caps().is_desktop();
         let Some(active) = self.ui.guide.shown_mut() else {
             return;
         };
@@ -396,6 +397,7 @@ impl CalibRawApp {
                 count: position + 1 + active.after(ctx).count(),
                 takes_input: !active.closing && !in_front,
                 can_disable: true,
+                click_turns,
             },
             closing: active.closing,
             safe,
@@ -444,6 +446,7 @@ impl CalibRawApp {
     /// Draws the slides, paused while something is `in_front` of them.
     fn show_slides(&mut self, ctx: &egui::Context, in_front: bool) {
         let safe = self.guide_safe_area(ctx);
+        let click_turns = self.caps().is_desktop();
         let Stage::Slides(active) = &mut self.ui.guide.stage else {
             return;
         };
@@ -455,6 +458,7 @@ impl CalibRawApp {
                 count,
                 takes_input: !active.closing && !in_front,
                 can_disable: !active.asked,
+                click_turns,
             },
             closing: active.closing,
             safe,
