@@ -151,6 +151,16 @@ struct Tile {
     enabled: bool,
 }
 
+impl Tile {
+    /// The tile's feature popup.
+    fn explainer(&self) -> super::super::Explainer {
+        let experimental = self.pick.effect().is_some_and(MaskEffect::is_experimental);
+        super::super::Explainer::new(self.label, self.icon)
+            .body(self.help)
+            .note(experimental.then(|| tr("Experimental")))
+    }
+}
+
 /// Every effect family as a tile under its category's heading, to add one of
 /// its effects to `components`: the first style whose effect `components`
 /// lacks; the film negative and Camera match tiles lead Film & Finish unless
@@ -233,7 +243,7 @@ fn effect_picker(
         for row in tiles.chunks(columns) {
             ui.horizontal(|ui| {
                 for tile in row {
-                    let mut response =
+                    let response =
                         effect_tile(ui, tile, tile_width).on_disabled_hover_text(if tile.added {
                             tr_fmt("{label} is already added", &[("label", &tile.label)])
                         } else {
@@ -242,9 +252,7 @@ fn effect_picker(
                                 &[("max", &MAX_EFFECT_COMPONENTS)],
                             )
                         });
-                    if let Some(help) = tile.help {
-                        response = response.on_hover_text(help);
-                    }
+                    let response = super::super::explain(ui, response, || tile.explainer());
                     if response.clicked() {
                         picked = Some(tile.pick);
                     }

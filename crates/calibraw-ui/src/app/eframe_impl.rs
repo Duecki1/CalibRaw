@@ -142,6 +142,9 @@ impl CalibRawApp {
                 || self.android_foreground_task_active()
             {
                 ui.ctx().request_repaint();
+            } else if self.ui.guide.tour_open() {
+                // After the dialogs, which the tutorial waits behind.
+                self.close_tour();
             } else if self.ui.active_tab == AppTab::Library && self.folders_page_open() {
                 self.set_library_folder_sidebar_open(false);
             } else if self.ui.active_tab == AppTab::Library && self.library.is_selecting() {
@@ -350,7 +353,6 @@ impl CalibRawApp {
         self.show_foreground_operation_dialog(ctx);
         self.show_background_task_dialog(ctx);
         self.show_remove_progress_dialog(ctx);
-        self.show_tip_dialog(ctx);
         if self.adjusting_photos() {
             let tip = self.progress_tip(ctx);
             // Edits are read and written in one step that cannot be stopped.
@@ -366,6 +368,8 @@ impl CalibRawApp {
         }
         // Every progress view of the frame has been drawn.
         self.end_progress_tips();
+        // Over the views and behind any dialog above.
+        self.show_guide(ctx);
     }
 
     /// Records edit history and saves sidecars and developed thumbnails.
@@ -421,6 +425,8 @@ impl eframe::App for CalibRawApp {
         self.poll_workers(frame);
         self.handle_keyboard_shortcuts(ui.ctx(), frame);
         self.settle_brush_adjust(ui.ctx());
+        // Before any view draws, which reads what it turns on.
+        self.begin_guide_frame(ui.ctx());
 
         if self.android_foreground_task_active() && !self.adjusting_photos() {
             show_android_foreground_task_blocker(ui.ctx());

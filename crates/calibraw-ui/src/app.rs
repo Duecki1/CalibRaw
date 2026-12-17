@@ -286,9 +286,11 @@ impl CalibRawApp {
     }
 
     /// Whether the app consumes system back presses: outside the library, or
-    /// while the library is selecting or has an open folder sidebar to dismiss.
+    /// while a tutorial shows or the library is selecting or has an open
+    /// folder sidebar to dismiss.
     pub(crate) fn handles_back_navigation(&self) -> bool {
         self.ui.active_tab != AppTab::Library
+            || self.ui.guide.tour_open()
             || self.library.is_selecting()
             || self.folders_page_open()
             || self.library.transient_dialog_open()
@@ -431,8 +433,8 @@ mod processing_export;
 pub(crate) use geometry::AutoGeometry;
 use geometry::AutoGeometryResult;
 pub(crate) use processing_export::OriginalPictures;
-mod tips;
-pub(crate) use tips::{ShownTip, TipPreferences};
+mod guide;
+pub(crate) use guide::{GuidePreferences, GuideState};
 mod unsupported_gpu;
 pub(crate) use unsupported_gpu::create_app;
 mod saved_edits;

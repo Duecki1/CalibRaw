@@ -111,9 +111,10 @@ impl Sidebar {
         }
     }
 
-    /// The current panel's actions: its reset or clear, its import, and in
-    /// Edit and Masks whether the histogram shows. The panel's ⋯ menu holds
-    /// them, and in Portrait the top bar's. An action closes the menu.
+    /// The current panel's actions: its reset or clear, its import, in Edit
+    /// and Masks whether the histogram shows, and its tutorial. The panel's
+    /// ⋯ menu holds them, and in Portrait the top bar's. An action closes the
+    /// menu.
     pub(crate) fn show_panel_actions(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         use egui_phosphor::bold as icons;
         // The icons show where the menu is a sheet.
@@ -269,6 +270,12 @@ impl Sidebar {
                 app.persist_performance_settings();
             }
         }
+        if app.tutorial_available() {
+            ui.separator();
+            if item(ui, true, icons::QUESTION.into(), tr("Show tutorial")) {
+                app.show_tutorial();
+            }
+        }
     }
 
     fn show_sidebar_content(
@@ -376,6 +383,7 @@ impl Sidebar {
         let compact = moduwu_design::Metrics::of(ui.ctx()).density.is_compact();
         let show_labels = !compact && app.preferences.show_develop_navigation_labels;
         ui.add_space(4.0);
+        let top = ui.cursor().top();
         for tab in SidebarTab::EDITING_TOOLS {
             let label = show_labels.then(|| tab.short_label());
             let response = moduwu_design::rail_item(
@@ -394,6 +402,7 @@ impl Sidebar {
                 app.dispatch_action(AppAction::SelectSidebarTab(tab));
             }
         }
+        anchors::mark_block(ui, Anchor::ToolNavigation, top);
     }
 
     fn show_adjustments(
@@ -525,6 +534,7 @@ impl Sidebar {
                 }
             }
         } else {
+            let top = ui.cursor().top();
             let mut added = None;
             let order = app.preferences.develop_card_order.clone();
             // The profile row heads the panel while it leads the order.
@@ -604,6 +614,7 @@ impl Sidebar {
                     DevelopCard::ColorMixer | DevelopCard::Calibration => {}
                 }
             }
+            anchors::mark_block(ui, Anchor::Adjustments, top);
             // The effect cards follow every adjustment card, whatever their order.
             let added = Self::take_photo_pick(ui, app, layout, added);
             Self::show_global_effects(ui, app, layout, added);
@@ -690,14 +701,17 @@ impl Sidebar {
             Some(_) => mask_effects::PhotoTiles::HIDDEN,
         };
         let height = crate::ui::layout::add_row_height(ui.ctx());
-        let picked = crate::ui::layout::pinned_panel_row(ui, "develop-add-effect", height, |ui| {
+        let row = crate::ui::layout::pinned_panel_row(ui, "develop-add-effect", height, |ui| {
             let components = match mask_index {
                 None => &app.masks.stack.global_effects,
                 Some(index) => &app.masks.stack.masks[index].effect_components,
             };
             mask_effects::add_effect_button(ui, components, photo_tiles)
-        })
-        .inner;
+        });
+        if mask_index.is_none() {
+            anchors::mark(ui, Anchor::AddEffect, row.response.rect);
+        }
+        let picked = row.inner;
         let effect = picked.and_then(mask_effects::EffectPick::effect);
         match (mask_index, effect) {
             (None, Some(effect)) => {

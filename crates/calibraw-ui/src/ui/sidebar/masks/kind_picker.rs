@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::i18n::tr;
+use crate::ui::guide::{explain, Explainer};
 use egui_phosphor::bold;
 use moduwu_design::{GlyphPlace, Icon};
 use moduwu_design::{IconTile, TileSize};
@@ -663,7 +664,7 @@ fn kind_tile_groups(ui: &mut Ui, featured: bool) -> Option<MaskKind> {
 }
 
 /// A kind's tile, `size` large and `width` points wide, with the flask badge
-/// and tooltip of an experimental kind.
+/// of an experimental kind and the feature popup of a kind that has one.
 fn kind_tile(kind: MaskKind, size: TileSize, width: f32) -> impl egui::Widget {
     move |ui: &mut Ui| {
         let mut tile = IconTile::new(mask_kind_icon(kind), tr(mask_kind_tile_label(kind)))
@@ -674,10 +675,54 @@ fn kind_tile(kind: MaskKind, size: TileSize, width: f32) -> impl egui::Widget {
             tile = tile.badge(bold::FLASK);
         }
         let response = ui.add(tile);
-        if kind.is_experimental() {
-            response.on_hover_text(tr("Experimental"))
-        } else {
-            response
+        match mask_kind_explainer(kind) {
+            Some(explainer) => explain(ui, response, || explainer),
+            None if kind.is_experimental() => response.on_hover_text(tr("Experimental")),
+            None => response,
         }
     }
+}
+
+/// The feature popup of the kinds whose use the photo does not show: what
+/// to do on the photo, with a clip of it.
+fn mask_kind_explainer(kind: MaskKind) -> Option<Explainer> {
+    let (title, body, clip): (_, _, &'static [u8]) = match kind {
+        MaskKind::Object => (
+            tr("Object mask"),
+            tr("Paint roughly over the object you want to select. \
+                 CalibRaw finds its outline; paint again to include more of it."),
+            include_bytes!("../../../../assets/guide/object-mask.webp"),
+        ),
+        MaskKind::DepthRange => (
+            tr("Depth range"),
+            tr("Drag the solid handles to set Near and Far, the ends of the depth range. \
+                 Drag the hollow handles to feather each end."),
+            include_bytes!("../../../../assets/guide/depth-range.webp"),
+        ),
+        MaskKind::Path => (
+            tr("Freeform mask"),
+            tr("Click to add points around the subject; the outline closes itself. \
+                 Drag while adding a point to curve its edge, then drag its handles to reshape it."),
+            include_bytes!("../../../../assets/guide/path-mask.webp"),
+        ),
+        MaskKind::ColorRange => (
+            tr("Color range mask"),
+            tr("Click or drag on the photo to sample a color. \
+                 Then use Tolerance to widen or narrow the selection, and Grow to expand or shrink it."),
+            include_bytes!("../../../../assets/guide/color-range-mask.webp"),
+        ),
+        MaskKind::LuminanceRange => (
+            tr("Luminance range mask"),
+            tr("Drag the solid handles to set the luminance range, the darkest and brightest tones selected. \
+                 Drag the hollow handles to feather each end."),
+            include_bytes!("../../../../assets/guide/luminance-range-mask.webp"),
+        ),
+        _ => return None,
+    };
+    Some(
+        Explainer::new(title, mask_kind_icon(kind))
+            .body(Some(body))
+            .note(kind.is_experimental().then(|| tr("Experimental")))
+            .clip(clip),
+    )
 }

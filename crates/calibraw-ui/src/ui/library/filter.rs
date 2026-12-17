@@ -1,6 +1,7 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::sidecar::{PhotoFlag, PhotoReview};
+use crate::ui::guide::{anchors, Anchor};
 use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 
@@ -273,6 +274,7 @@ pub(super) fn view_popup(ui: &mut Ui, view: &mut LibraryView) {
         tr("Size"),
         None,
     );
+    anchors::mark(ui, Anchor::LibraryFind, response.rect);
     moduwu_design::dropdown_menu(&response, |ui| {
         moduwu_design::menu_title_with_close(ui, tr("Size"));
         view_menu_items(ui, view);
@@ -393,6 +395,7 @@ pub(super) fn sort_filter_popup(
             String::new()
         }
     ));
+    anchors::mark(ui, Anchor::LibraryFind, response.rect);
     moduwu_design::dropdown_menu(&response, |ui| {
         sort_filter_menu(ui, sort, filter, stack_raw_companions, compact_view);
     });

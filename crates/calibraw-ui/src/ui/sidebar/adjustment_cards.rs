@@ -170,6 +170,63 @@ pub(super) fn card_title_text(title: &'static str) -> &'static str {
     }
 }
 
+/// The feature popup of the card keyed `title`, which shows as `name`: an
+/// effect's, or what the card changes, with the glyph of its section in
+/// the Portrait sheet. Other cards have none.
+fn card_explainer(title: &'static str, name: &'static str) -> Option<Explainer> {
+    use moduwu_design::{Glyph, Icon};
+
+    if let Some(&effect) = MaskEffect::ALL
+        .iter()
+        .find(|effect| effect.label() == title)
+    {
+        return Some(mask_effects::effect_explainer(effect, name));
+    }
+    let (glyph, body): (Glyph<'static>, _) = match title {
+        "Light" => (
+            Icon::Sun.into(),
+            tr("Sets the exposure and contrast, and how bright the highlights, shadows, whites and blacks are."),
+        ),
+        "Tone Curve" => (
+            Icon::Curve.into(),
+            tr("Reshapes the tones, or one color channel, with a curve."),
+        ),
+        "LUT" => (Icon::Cube.into(), tr("Gives the photo the look of a LUT you import.")),
+        "Color" => (
+            Icon::Droplet.into(),
+            tr("Sets the white balance and how strong the colors are."),
+        ),
+        "Color Grading" => (
+            egui_phosphor::bold::CIRCLES_THREE.into(),
+            tr("Tints the shadows, midtones and highlights, or all tones, with a color."),
+        ),
+        "Detail" => (Icon::Aperture.into(), tr("Sharpens fine detail and reduces noise.")),
+        "Effects" => (
+            Icon::Sparkle.into(),
+            tr("Sets texture, clarity and dehaze, and adds effects."),
+        ),
+        // Named B&W Mix while the photo is black and white.
+        "Color Mixer" if name == tr("B&W Mix") => (
+            egui_phosphor::bold::SWATCHES.into(),
+            tr("Brightens or darkens the gray each color turns into."),
+        ),
+        "Color Mixer" => (
+            egui_phosphor::bold::SWATCHES.into(),
+            tr("Changes the hue, saturation and luminance of each color."),
+        ),
+        "Calibration" => (
+            egui_phosphor::bold::FADERS.into(),
+            tr("Shifts the hue and saturation of the red, green and blue primaries, and every color with them."),
+        ),
+        "Lens Corrections" => (
+            Icon::Lens.into(),
+            tr("Corrects the lens's distortion, color fringing and darkened corners."),
+        ),
+        _ => return None,
+    };
+    Some(Explainer::new(name, glyph).body(Some(body)))
+}
+
 /// A card's switch, showing `on`. Its title names it for assistive
 /// technology; on a header the title shows beside it. A click on the returned
 /// response asks to flip it.
@@ -248,12 +305,8 @@ impl Sidebar {
             action = card_actions.action;
             card_actions.button_rects().to_vec()
         });
-        if let Some(help) = MaskEffect::ALL
-            .iter()
-            .find(|effect| effect.label() == title)
-            .and_then(|effect| mask_effects::effect_description(*effect))
-        {
-            row.title.on_hover_text(help);
+        if let Some(explainer) = card_explainer(title, name) {
+            explain(ui, row.title, || explainer);
         }
         (action, row.background_clicked)
     }

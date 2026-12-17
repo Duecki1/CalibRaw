@@ -651,8 +651,9 @@ canvases, mask cards, and colour controls in their existing components.
   zoom, the tool's resets, save status, Settings) go in the ⋯ menu, not in
   the sheet or a bar.
 - Keep serialized preference names stable when changing UI labels or helpers.
-  Use the same tool name in the rail, panel title, menus and tips. Apply the
-  names in section 8 of the UI rework plan as they are approved.
+  Use the same tool name in the rail, panel title, menus, tips, tutorials and
+  popups. Apply the names in section 8 of the UI rework plan as they are
+  approved.
 - Give Modern and Portrait icon tools one- or two-word labels. The drawing-tool
   rail on the photo is the exception: like the phone editors it follows, it
   stays one slim column and names its buttons in tooltips and accessibility
@@ -683,35 +684,60 @@ and the screenshot baselines (`cargo xtask baseline-run` and `baseline-compare`)
 for rendered UI regressions. Review desktop and Android layouts in all six
 themes when a change affects appearance.
 
-### Feature tips
+### Tutorials and feature popups
 
-A tip is a dialog with a short looping clip and one or two sentences, shown the
-first time a feature is used (`ui/tips.rs` holds the tips and the dialog,
-`app/tips.rs` decides when one is offered). A tip that points at something on
-screen rather than a motion, such as AI Remove's "Marked as AI-edited" banner,
-uses a still WebP screenshot of the real app instead (same limits). Every other
-tip ships with a clip of the
-real app, recorded with `demorec`, the demo recorder (a separate repository; the
-maintainer's checkout is `/data/Documents/GitProjects/demo-recorder`). Asking for
-a tip is asking for its recording too, so record the clip as part of the change.
-A recording takes over the mouse and screen for about a minute: say so before
-each launch.
+A tutorial belongs to a screen (`ui/guide/tour.rs`): the first time the screen
+opens, it dims the app and brightens the few things the screen is about, each
+with a title and a sentence or two on a small card, a few to a page and one
+to a page on phones and narrow windows. A feature popup
+(`ui/guide/popup.rs`) explains one control in a card beside its panel while
+the pointer rests on it; touch layouts and users who turned popups off get
+its text as the control's tooltip. `app/guide.rs` decides when either shows
+and keeps the user's answers. The tutorial overlay is the one exception to
+"every dialog is a `moduwu_design::Dialog`": it is an egui `Modal` of its own
+(`ui/guide/overlay.rs`, with its scrim, cards and bar in `ui/guide/overlay/`)
+because it must leave holes in its scrim. A dialog that opens over it stacks
+above it, and the tutorial waits underneath. Its springs
+(`ui/guide/motion.rs`) and its bar are presentation that would belong in
+Moduwu and move there once Moduwu takes them.
 
-1. Add a `Tip` variant and fill in the `match` arms the compiler points to. The
-   key is saved in settings and never changes. The text says how to use the
-   feature, not what it is.
-2. Offer it from the handler of the feature, not from a view:
-   `self.offer_tip(Tip::…)`, or a line in `mask_tip` for a mask kind.
-3. Record the clip by following the "CalibRaw tip clips" section of the
-   recorder's `AGENTS.md`: a scenario `examples/calibraw/tip-<name>.toml` started
-   from `seed-tips`, on a staged copy of an approved Demo photo. A tip about a
-   whole tab or panel keeps the full window; a tip about one tool is cropped to
-   where it is used and trimmed to that use, with waits cut out. Rebuild the
-   release binary first if the UI changed.
-4. Encode it to `crates/calibraw-ui/assets/tips/<name>.webp` (animated WebP, at
-   most 640 px wide, 1 MB and 12 s; the tests in `ui/tips.rs` enforce this), and
-   check the encoded clip frame by frame.
-5. Add the variant to `Tip::ALL` and its key to `keys_are_unique_and_stable`.
+Every gesture or behaviour the copy names must be the one the view it points
+at handles, on every layout it shows on: give a wording per layout through
+`Device` (touch, overlay, sheet, narrow) where taps, clicks or the place of a
+control differ, and add the translations in the same change.
+
+- Anchor: add an `Anchor` variant named for what it is, not where a layout
+  puts it, and mark it where the view draws it with one line:
+  `guide::anchors::mark(ui, Anchor::…, rect)` (clipped to `ui.clip_rect()`;
+  it scrolls the panel when a page wants it), `mark_block` for a block whose
+  top you know, or `mark_rect` for a rect the caller already clipped. Marking
+  costs nothing while no tutorial runs.
+- Page or tour: pages are lists of `Spot`s in `Tour::full_pages`, at most
+  `MAX_SPOTS` each. A spot whose anchor a layout does not draw is left out,
+  and a page with none is skipped. A new tour adds a `Tour` variant, a key
+  (saved in settings; never change one), an arm in `screen_tour`, and, if
+  it must not start before a part shows, an arm in `Tour::needs`.
+- Popup: hand the control's response to `guide::explain(ui, response, ||
+  Explainer::new(title, glyph).body(…))` after its own tooltip. `note` adds a
+  weak word beside the title (Experimental), `detail` a second paragraph, and
+  `clip` its clip. A popup without a clip shows a placeholder with the
+  control's glyph; one with neither a body nor a clip is not shown, and the
+  control gets the note, if any, as its tooltip.
+- Clip: an animated WebP of the real app, at most 640 px wide, 1 MB and 12 s,
+  in `crates/calibraw-ui/assets/guide/<name>.webp`, included with
+  `include_bytes!` by the popup that shows it. Record it with `demorec`, the
+  demo recorder (a separate repository; the maintainer's checkout is
+  `/data/Documents/GitProjects/demo-recorder`), following the "CalibRaw tip
+  clips" section of its `AGENTS.md`, on a staged copy of an approved Demo
+  photo, cropped to where the control is used and trimmed to that use. A
+  recording takes over the mouse and screen for about a minute: say so before
+  each launch. A real clip replaces a placeholder the same way. Nothing checks
+  the limits: check the encoded clip's size and length, and look at it frame by
+  frame.
+
+The `tour-` and `popup-` review cases capture a tutorial page and a popup;
+run them (`cargo xtask baseline-run <label> --filter tour-,popup-`) after
+changing a tutorial, an anchor or a popup.
 
 ## Diagnostics and release helpers
 
@@ -1014,7 +1040,8 @@ must have been opened once, with onboarding finished and update checks
 declined. Its last steps run every AI job (Sky, Depth, Object, Remove,
 Subject; each waits for the `AI job … finished` diagnostics line), so the
 profiling app must also have downloaded every model, which it keeps in its
-private storage, and dismissed the Mask tip; run each job by hand once. The
+private storage, and have Show tutorials turned off in Settings, since a
+tutorial covers the screen the taps expect; run each job by hand once. The
 Subject job runs last because the system may kill the app during it, which
 ends the run. The bench refuses a display whose current size differs from
 the scenario's.

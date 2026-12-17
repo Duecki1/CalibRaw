@@ -78,6 +78,7 @@ impl Sidebar {
     fn show_mobile_primary_tabs(ui: &mut Ui, app: &mut CalibRawApp) {
         let show_labels = app.preferences.show_develop_navigation_labels;
         let rect = ui.max_rect().shrink2(egui::vec2(0.0, BAR_PADDING));
+        anchors::mark(ui, Anchor::ToolNavigation, rect);
         let width = rect.width() / SidebarTab::EDITING_TOOLS.len() as f32;
         for (index, tab) in SidebarTab::EDITING_TOOLS.into_iter().enumerate() {
             let item = Rect::from_min_size(
@@ -124,12 +125,18 @@ impl Sidebar {
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
             added = Self::show_context_add_tab(&mut add_ui, app);
+            if app.ui.sidebar_tab == SidebarTab::Adjustments {
+                anchors::mark(ui, Anchor::AddEffect, add);
+            }
             let stroke = egui::Stroke::new(1.0, moduwu_design::divider_color(ui.visuals()));
             let divider = egui::Rangef::new(add.top(), add.bottom()).shrink(add.height() * 0.25);
             ui.painter().vline(add.left(), divider, stroke);
             tabs_right = add.left() - 1.0;
         }
         let tabs = Rect::from_min_max(rect.min, egui::pos2(tabs_right, rect.bottom()));
+        if app.ui.sidebar_tab == SidebarTab::Adjustments {
+            anchors::mark(ui, Anchor::Adjustments, tabs);
+        }
         let mut tabs_ui = ui.new_child(egui::UiBuilder::new().max_rect(tabs));
         Self::show_context_tab_row(&mut tabs_ui, app, added);
     }
@@ -498,6 +505,7 @@ impl Sidebar {
         ui.spacing_mut().item_spacing.y = 0.0;
         let show_labels = app.preferences.show_develop_navigation_labels;
         ui.add_space(BAR_PADDING);
+        let top = ui.cursor().top();
         for tab in SidebarTab::EDITING_TOOLS {
             if moduwu_design::rail_item(
                 ui,
@@ -511,5 +519,6 @@ impl Sidebar {
                 app.dispatch_action(AppAction::SelectSidebarTab(tab));
             }
         }
+        anchors::mark_block(ui, Anchor::ToolNavigation, top);
     }
 }

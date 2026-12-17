@@ -277,9 +277,6 @@ impl CalibRawApp {
         self.prepare_content_mask(frame, kind);
         self.mark_mask_geometry_dirty(mask_index);
         self.masks.thumbnail_component_mask = None;
-        if let Some(tip) = super::tips::mask_tip(kind) {
-            self.offer_tip(tip);
-        }
     }
 
     /// Ends the wait for a new component to be drawn ([`AwaitingDraw`]) once

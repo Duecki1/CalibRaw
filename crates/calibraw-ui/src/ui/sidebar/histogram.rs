@@ -339,6 +339,7 @@ impl Sidebar {
     ) -> egui::Rect {
         let selected = Self::histogram_channel(ui.ctx());
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        super::anchors::mark(ui, super::Anchor::Histogram, rect);
         app.preview.histogram.visible_this_frame |= ui.is_rect_visible(rect);
         let painter = ui.painter_at(rect);
         let background = ui.visuals().extreme_bg_color;

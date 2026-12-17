@@ -78,7 +78,7 @@ const REPRESENTATIVE_SIZES: [&str; 2] = ["desktop-1280x800", "phone-360x800"];
 
 /// The states that between them show every surface, control and accent a
 /// design colours.
-const COLOR_CASES: [&str; 9] = [
+const COLOR_CASES: [&str; 10] = [
     "presets-populated",
     "adjustments",
     "color-mixer",
@@ -88,6 +88,7 @@ const COLOR_CASES: [&str; 9] = [
     "ai-progress",
     "settings",
     "library-populated",
+    "tour-edit",
 ];
 
 const fn theme(design: UiDesign, name: &'static str) -> Theme {
@@ -296,12 +297,29 @@ enum Setup {
     FirstRun(SetupStep),
 }
 
+/// The tutorial or feature popup a case shows over what it prepares.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Guide {
+    None,
+    /// The screen's tutorial, started as Show tutorial starts it, on this
+    /// page (from 1), which Next is tapped to reach.
+    Tour(usize),
+    /// Feature popups on, and the pointer resting on the control whose
+    /// accessible name is `control`, in the picker the button named `opener`
+    /// opens if one is given. Popups need a pointer: desktops only.
+    Popup {
+        opener: Option<&'static str>,
+        control: &'static str,
+    },
+}
+
 struct Case {
     name: &'static str,
     tab: AppTab,
     sidebar: SidebarTab,
     document: Document,
     setup: Setup,
+    guide: Guide,
 }
 
 const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
@@ -311,12 +329,13 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
         sidebar,
         document: Document::Landscape,
         setup: Setup::None,
+        guide: Guide::None,
     }
 }
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 70] = [
+const CASES: [Case; 82] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -640,6 +659,71 @@ const CASES: [Case; 70] = [
         setup: Setup::SidePanelInfo,
         ..case("side-panel-info", AppTab::Develop, SidebarTab::Adjustments)
     },
+    // The tutorial and popup cases come after the other panel cases: a
+    // tutorial scrolls what it points at into view, and a case after it
+    // would be captured so. The dialog cases below stay last, as their
+    // dialogs stay open.
+    Case {
+        setup: Setup::PopulatedLibrary,
+        guide: Guide::Tour(1),
+        ..case("tour-library", AppTab::Library, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::PopulatedLibrary,
+        guide: Guide::Tour(2),
+        ..case("tour-library-2", AppTab::Library, SidebarTab::Adjustments)
+    },
+    Case {
+        guide: Guide::Tour(1),
+        ..case("tour-edit", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        guide: Guide::Tour(3),
+        ..case("tour-edit-3", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        guide: Guide::Tour(1),
+        ..case("tour-presets", AppTab::Develop, SidebarTab::Presets)
+    },
+    Case {
+        guide: Guide::Tour(1),
+        ..case("tour-crop", AppTab::Develop, SidebarTab::Crop)
+    },
+    // Before tour-masks, which clears the document's masks for the cases
+    // after it.
+    Case {
+        guide: Guide::Tour(1),
+        ..case("tour-mask-edit", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        setup: Setup::MasksEmpty,
+        guide: Guide::Tour(1),
+        ..case("tour-masks", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        guide: Guide::Tour(1),
+        ..case("tour-retouch", AppTab::Develop, SidebarTab::Inpainting)
+    },
+    Case {
+        guide: Guide::Tour(1),
+        ..case("tour-export", AppTab::Develop, SidebarTab::Export)
+    },
+    Case {
+        guide: Guide::Popup {
+            opener: Some("Add effect"),
+            control: "Glow",
+        },
+        ..case("popup-effect", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::MasksEmpty,
+        guide: Guide::Popup {
+            opener: None,
+            // In the first rows, which Portrait's sheet shows too.
+            control: "Object",
+        },
+        ..case("popup-mask-kind", AppTab::Develop, SidebarTab::Masks)
+    },
     Case {
         setup: Setup::ExportProgress,
         ..case("export-progress", AppTab::Develop, SidebarTab::Export)
@@ -662,44 +746,53 @@ impl Case {
     /// Whether a device with `caps` and a window of `size` pixels has the
     /// case.
     fn applies(&self, caps: PlatformCaps, size: [u32; 2]) -> bool {
-        match self.setup {
-            Setup::PopulatedLibrary => self.tab == AppTab::Library || caps.has_folders(),
-            Setup::LibrarySelecting => caps.has_media_library(),
-            Setup::SettingsPage(SettingsPage::Keyboard) => caps.is_desktop(),
-            Setup::SettingsPage(_) | Setup::SettingsSearch => true,
-            Setup::PortraitMenu | Setup::CompareOn | Setup::MaskCurve | Setup::MaskBrush => {
-                caps.is_mobile()
+        // The effect picker opens from the docked panel's Add effect.
+        let guide = match self.guide {
+            Guide::None | Guide::Tour(_) => true,
+            Guide::Popup { opener: None, .. } => caps.is_desktop(),
+            Guide::Popup {
+                opener: Some(_), ..
+            } => caps.is_desktop() && size[0] >= size[1],
+        };
+        guide
+            && match self.setup {
+                Setup::PopulatedLibrary => self.tab == AppTab::Library || caps.has_folders(),
+                Setup::LibrarySelecting => caps.has_media_library(),
+                Setup::SettingsPage(SettingsPage::Keyboard) => caps.is_desktop(),
+                Setup::SettingsPage(_) | Setup::SettingsSearch => true,
+                Setup::PortraitMenu | Setup::CompareOn | Setup::MaskCurve | Setup::MaskBrush => {
+                    caps.is_mobile()
+                }
+                // Only an upright touch layout has the rail; a sideways phone or
+                // tablet keeps the brush settings in its side sheet.
+                Setup::MaskBrushRail => caps.is_mobile() && size[0] < size[1],
+                Setup::MaskPicker
+                | Setup::PanelMenu
+                | Setup::MaskMenu
+                | Setup::MaskStroke
+                | Setup::LightRays
+                | Setup::Compare(_)
+                | Setup::CropOverlay(..) => true,
+                Setup::Adjustment(AdjustmentSection::ColorMixer)
+                | Setup::Graphic(_)
+                | Setup::GlowShape => true,
+                Setup::Adjustment(_) => caps.is_mobile(),
+                // Only a landscape window docks Develop and floats the list; a
+                // portrait one draws the tools over the photo
+                // (`DevelopArrangement::of`).
+                Setup::MaskListMoved => caps.is_desktop() && size[0] >= size[1],
+                Setup::MasksDocked
+                | Setup::MasksCollapsed
+                | Setup::EditHistory
+                | Setup::SidePanelInfo => caps.is_desktop(),
+                Setup::ExportProgress => caps.tasks_need_foreground,
+                Setup::ExportFrame
+                | Setup::ExportWatermark
+                | Setup::MasksEmpty
+                | Setup::RetouchStrokes => true,
+                Setup::AiProgress | Setup::FormatNotSupported | Setup::FirstRun(_) => true,
+                Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
             }
-            // Only an upright touch layout has the rail; a sideways phone or
-            // tablet keeps the brush settings in its side sheet.
-            Setup::MaskBrushRail => caps.is_mobile() && size[0] < size[1],
-            Setup::MaskPicker
-            | Setup::PanelMenu
-            | Setup::MaskMenu
-            | Setup::MaskStroke
-            | Setup::LightRays
-            | Setup::Compare(_)
-            | Setup::CropOverlay(..) => true,
-            Setup::Adjustment(AdjustmentSection::ColorMixer)
-            | Setup::Graphic(_)
-            | Setup::GlowShape => true,
-            Setup::Adjustment(_) => caps.is_mobile(),
-            // Only a landscape window docks Develop and floats the list; a
-            // portrait one draws the tools over the photo
-            // (`DevelopArrangement::of`).
-            Setup::MaskListMoved => caps.is_desktop() && size[0] >= size[1],
-            Setup::MasksDocked
-            | Setup::MasksCollapsed
-            | Setup::EditHistory
-            | Setup::SidePanelInfo => caps.is_desktop(),
-            Setup::ExportProgress => caps.tasks_need_foreground,
-            Setup::ExportFrame
-            | Setup::ExportWatermark
-            | Setup::MasksEmpty
-            | Setup::RetouchStrokes => true,
-            Setup::AiProgress | Setup::FormatNotSupported | Setup::FirstRun(_) => true,
-            Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
-        }
     }
 }
 
@@ -951,13 +1044,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 scene_depth_quality_chosen: true,
                 object_mask_quality_chosen: true,
                 camera_match_new_photos: Some(false),
-                tips_enabled: false,
                 auto_check_updates: false,
                 github_update_check_allowed: Some(false),
                 camera_profile_auto_detect: false,
                 thumbnail_workers: 1,
                 thumbnail_workers_automatic: false,
                 develop_filmstrip_open: false,
+                tutorials_enabled: false,
+                feature_popups_enabled: false,
                 ..PerformanceSettings::default_for(caps)
             };
             crate::performance_settings::save(Some(&settings_path), settings.clone()).unwrap();
@@ -1407,6 +1501,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     | Setup::MaskPicker
                     | Setup::MaskCurve => {}
                 }
+                if matches!(case.guide, Guide::Popup { .. }) {
+                    app.set_feature_popups_enabled(true);
+                }
                 // A sheet opened by the tap styles its buttons from their
                 // state the frame before, its sizing pass: it settles in two
                 // more frames.
@@ -1425,6 +1522,16 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     // may rebuild the preview before the original renders.
                     Setup::Compare(_) => SETTLE_FRAMES + 6,
                     _ => SETTLE_FRAMES,
+                } + match case.guide {
+                    Guide::None => 0,
+                    // The tutorial opens in frame 2 and Next is tapped every
+                    // other frame from frame 4; the springs settle in about
+                    // 0.6 s, at most 0.05 s a frame.
+                    Guide::Tour(page) => 2 * page + TOUR_SETTLE_FRAMES,
+                    // The pointer rests from frame 6, once Portrait's sheet
+                    // or the picker has settled; the popup opens 0.45 s later
+                    // and fades in.
+                    Guide::Popup { .. } => POPUP_POINTER_FRAME + 8,
                 };
                 // Preset thumbnails render on a worker: wait until the panel
                 // has asked for them and they have arrived, so the capture
@@ -1466,13 +1573,20 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // The menu cases find what they tap by its accessible name in
                 // the frame before.
                 let menu_case = matches!(case.setup, Setup::PanelMenu | Setup::MaskMenu);
-                // The panel's header holds its ⋯, so the panel shows; an
-                // earlier case may have hidden it, and later ones find it as
-                // it was.
+                // So do the tutorial and popup cases.
+                let reads_labels = menu_case || case.guide != Guide::None;
+                // The panel's header holds its ⋯, and a tutorial is about the
+                // panel, so the panel shows; an earlier case may have hidden
+                // it, and later ones find it as it was.
                 let sidebar_was_open =
-                    menu_case.then(|| std::mem::replace(&mut app.develop_ui.sidebar_open, true));
-                if menu_case {
+                    reads_labels.then(|| std::mem::replace(&mut app.develop_ui.sidebar_open, true));
+                if reads_labels {
                     context.enable_accesskit();
+                }
+                // Asked for only now that the panel shows: a tutorial asked
+                // for while its screen is not ready is dropped.
+                if matches!(case.guide, Guide::Tour(_)) {
+                    app.show_tutorial();
                 }
                 let mut accessible: Option<egui::accesskit::TreeUpdate> = None;
                 let mut drag_start = None;
@@ -1649,7 +1763,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         ),
                         (Setup::PanelMenu | Setup::MaskMenu, 4) => vec![egui::Event::PointerGone],
                         (Setup::MaskPicker, 3) if docked => vec![egui::Event::PointerGone],
-                        _ => Vec::new(),
+                        _ => guide_events(case.guide, settle_frame, accessible.as_ref(), screen)
+                            .unwrap_or_else(|label| panic!("{name}: a control labelled {label}")),
                     };
                     let mut output = context.run_ui(
                         egui::RawInput {
@@ -1660,7 +1775,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         },
                         |ui| eframe::App::ui(&mut app, ui, &mut frame),
                     );
-                    if menu_case {
+                    if reads_labels {
                         accessible = output.platform_output.accesskit_update.take();
                     }
                     // The menu shows its export row, which can be chosen.
@@ -1679,6 +1794,32 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                     .any(|(_, node)| node.label() == Some(export)
                                         && !node.is_disabled())),
                             "{name}: the menu offers {export}"
+                        );
+                    }
+                    // The tutorial reached its page.
+                    if let (Guide::Tour(page), true) =
+                        (case.guide, settle_frame == settle_frames - 1)
+                    {
+                        // A label's text is its node's value.
+                        let shown = |label: &str| {
+                            accessible.as_ref().is_some_and(|update| {
+                                update.nodes.iter().any(|(_, node)| {
+                                    node.label() == Some(label) || node.value() == Some(label)
+                                })
+                            })
+                        };
+                        assert!(
+                            if page == 1 {
+                                shown(tr("Close tutorial"))
+                            } else {
+                                (page..=MAX_TOUR_PAGES).any(|count| {
+                                    shown(&crate::i18n::tr_fmt(
+                                        "Page {page} of {count}",
+                                        &[("page", &page), ("count", &count)],
+                                    ))
+                                })
+                            },
+                            "{name}: the tutorial shows page {page}"
                         );
                     }
                     if case.setup == Setup::MaskStroke && settle_frame == settle_frames - 1 {
@@ -1760,9 +1901,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     }
                 }
                 let mut output = final_output.unwrap();
-                // The next case starts without the menu or the original.
-                if menu_case {
+                // The next case starts without the menu, the tutorial, the
+                // popup or the original.
+                if reads_labels {
                     context.disable_accesskit();
+                }
+                if case.guide != Guide::None {
+                    app.ui.guide = Default::default();
+                    app.set_feature_popups_enabled(false);
                 }
                 if let Some(open) = sidebar_was_open {
                     app.develop_ui.sidebar_open = open;
@@ -1828,8 +1974,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 for id in output.textures_delta.free.drain() {
                     renderer.free_texture(&id);
                 }
-                if case.setup == Setup::MaskStroke {
-                    // Ends the stroke, which the next case starts without.
+                if case.setup == Setup::MaskStroke || matches!(case.guide, Guide::Popup { .. }) {
+                    // Ends the stroke, which the next case starts without,
+                    // and takes the pointer off the popup's control.
                     let mut released = context.run_ui(
                         egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
@@ -1861,6 +2008,50 @@ fn capture_review(root: &Path, output_dir: &Path) {
         }
     }
     assert_eq!(count, filenames.len());
+}
+
+/// The most pages a tutorial has, on a phone, where each thing it points at
+/// takes a page.
+const MAX_TOUR_PAGES: usize = 8;
+/// Frames a tutorial's motion takes to settle after it opens or turns a
+/// page.
+const TOUR_SETTLE_FRAMES: usize = 16;
+/// The frame a popup case moves the pointer onto its control, once the
+/// picker it opens or Portrait's sheet has settled.
+const POPUP_POINTER_FRAME: usize = 6;
+
+/// The events of `guide` in settle frame `frame`: Next tapped every other
+/// frame from frame 4, once the tutorial shows, until its page shows, then
+/// the pointer leaves; or the picker opened in frame 2 and the pointer moved
+/// onto the popup's control once it shows. Controls are found by their
+/// accessible name in `update`, from the frame before; the error is the name
+/// missing.
+fn guide_events(
+    guide: Guide,
+    frame: usize,
+    update: Option<&egui::accesskit::TreeUpdate>,
+    screen: egui::Vec2,
+) -> Result<Vec<egui::Event>, &'static str> {
+    let find = |label: &'static str| {
+        let label = tr(label);
+        labelled_widget(update, label, screen, false).ok_or(label)
+    };
+    Ok(match guide {
+        Guide::None => Vec::new(),
+        Guide::Tour(page) if frame >= 4 && frame.is_multiple_of(2) && frame / 2 <= page => {
+            tap(find("Next")?)
+        }
+        Guide::Tour(page) if page > 1 && frame == 2 * page + 1 => vec![egui::Event::PointerGone],
+        Guide::Tour(_) => Vec::new(),
+        Guide::Popup {
+            opener: Some(opener),
+            ..
+        } if frame == 2 => tap(find(opener)?),
+        Guide::Popup { control, .. } if frame == POPUP_POINTER_FRAME => {
+            vec![egui::Event::PointerMoved(find(control)?)]
+        }
+        Guide::Popup { .. } => Vec::new(),
+    })
 }
 
 /// The events of a tap at `position`.

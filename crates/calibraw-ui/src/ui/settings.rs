@@ -624,15 +624,15 @@ impl Settings {
         }
     }
 
-    fn show_reset_tips(ui: &mut Ui, app: &mut CalibRawApp) {
+    fn show_reset_tutorials(ui: &mut Ui, app: &mut CalibRawApp) {
         if moduwu_design::secondary_button_enabled(
             ui,
-            !app.preferences.tips.seen.is_empty(),
-            tr("Show seen tips again"),
+            !app.preferences.guide.seen.is_empty(),
+            tr("Show tutorials again"),
         )
         .clicked()
         {
-            app.reset_seen_tips();
+            app.reset_seen_tutorials();
         }
     }
 
