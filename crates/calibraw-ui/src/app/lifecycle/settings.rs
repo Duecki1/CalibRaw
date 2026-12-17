@@ -200,9 +200,11 @@ impl CalibRawApp {
     }
 
     pub(crate) fn preview_backdrop_color(&self) -> egui::Color32 {
-        self.preferences
+        let backdrop = self
+            .preferences
             .preview_backdrop
-            .color(self.ui.adaptive_preview_backdrop)
+            .color(self.ui.adaptive_preview_backdrop);
+        crate::ui::photo_flight::canvas_color(&self.egui_ctx, backdrop)
     }
 
     pub(crate) fn set_raw_cache_limit(&mut self, limit: usize) {

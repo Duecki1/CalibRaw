@@ -869,7 +869,7 @@ impl Sidebar {
     /// library to choose one from. A photo opening keeps the card, and
     /// Portrait's LUT section, in place.
     fn look_lut_card_shown(app: &CalibRawApp) -> bool {
-        (app.develop.loaded_raw.is_some() || app.develop.running_load.is_some())
+        (app.develop.loaded_raw.is_some() || app.photo_is_opening())
             && (app.luts.is_available() || app.develop.look_lut.is_some())
     }
 

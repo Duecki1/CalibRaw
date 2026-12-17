@@ -66,7 +66,7 @@ impl CalibRawApp {
     }
 
     pub(crate) fn preview_is_preparing(&self) -> bool {
-        self.develop.running_load.is_some()
+        self.photo_is_opening()
             || self.ai_denoise_running()
             || self.preview.fitted_rebuild.is_some()
             || self.preview.quality_dirty

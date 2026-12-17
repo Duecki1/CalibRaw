@@ -277,6 +277,12 @@ impl PreviewViewport {
         self.canvas_rect
     }
 
+    /// Brings the photo in over the painted canvas when it has just opened
+    /// ([`crate::ui::photo_flight`]).
+    pub(crate) fn reveal(&self, ui: &Ui, backdrop: Color32) {
+        crate::ui::photo_flight::reveal(ui, self.image_rect, backdrop, !self.crop_preview);
+    }
+
     /// The part of the photo in view.
     pub(super) fn photo_rect(&self) -> Rect {
         self.outer_rect.intersect(self.image_rect)

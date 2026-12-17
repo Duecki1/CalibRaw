@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::tr;
+use crate::ui::photo_flight::{self, Thumbnail};
 
 /// Show the embedded thumbnail, with its size, while the preview develops.
 /// `fitted` gives its size on the canvas laid out at a rect, the size the
@@ -27,30 +28,38 @@ pub(super) fn show_loading_thumbnail(
         1.0,
         [0.5, 0.5],
     );
-    ui.painter_at(canvas_rect).image(
-        texture.id(),
-        image_rect,
-        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+    let thumbnail = Thumbnail {
+        texture: texture.clone(),
+        size: [width, height],
+    };
+    let message = photo_flight::show_thumbnail(ui, thumbnail, image_rect);
+    let exposed = super::exposed_canvas(ui.ctx()).unwrap_or(canvas_rect);
+    paint_loading_message(ui, image_rect.intersect(exposed), message);
+    true
+}
+
+/// Says that the photo is loading along the lower edge of its `visible` part,
+/// clear of its middle.
+fn paint_loading_message(ui: &Ui, visible: Rect, opacity: f32) {
+    let size = egui::vec2(132.0, 32.0);
+    let margin = moduwu_design::SPACE_SM;
+    if opacity <= 0.0 || (visible.size() - size).min_elem() < margin * 2.0 {
+        return;
+    }
+    let badge = Rect::from_center_size(
+        visible.center_bottom() - egui::vec2(0.0, margin + size.y * 0.5),
+        size,
+    );
+    let mut painter = ui.painter().clone();
+    painter.multiply_opacity(opacity);
+    painter.rect_filled(badge, size.y * 0.5, Color32::from_black_alpha(190));
+    painter.text(
+        badge.center(),
+        egui::Align2::CENTER_CENTER,
+        tr("Loading RAW…"),
+        egui::FontId::proportional(13.0),
         Color32::WHITE,
     );
-
-    if canvas_rect.width() >= 104.0 && canvas_rect.height() >= 48.0 {
-        let badge_width = 132.0_f32.min(canvas_rect.width() - 16.0);
-        let badge_rect = Rect::from_center_size(
-            unobscured.unwrap_or(canvas_rect).center(),
-            egui::vec2(badge_width, 32.0),
-        );
-        ui.painter()
-            .rect_filled(badge_rect, 16.0, Color32::from_black_alpha(190));
-        ui.painter().text(
-            badge_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            tr("Loading RAW…"),
-            egui::FontId::proportional(13.0),
-            Color32::WHITE,
-        );
-    }
-    true
 }
 
 pub(super) fn paint_textured_geometry_quad(

@@ -196,7 +196,10 @@ impl CalibRawApp {
     /// After every view and dialog: starts the screen's tutorial when it
     /// may, shows the tutorial or the feature popup and applies the answers.
     pub(in crate::app) fn show_guide(&mut self, ctx: &egui::Context) {
-        let in_front = self.dialog_open(ctx) || self.adjusting_photos() || other_modal_open(ctx);
+        let in_front = self.dialog_open(ctx)
+            || self.adjusting_photos()
+            || other_modal_open(ctx)
+            || crate::ui::photo_flight::arriving(ctx);
         self.follow_screen(ctx);
         self.open_slides(ctx);
         if !self.ui.guide.tour_open() {

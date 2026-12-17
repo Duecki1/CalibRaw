@@ -4,6 +4,7 @@
 use crate::app::{canvas_gesture, CalibRawApp, SidebarTab};
 use crate::i18n::tr;
 use crate::ui::guide::motion::{Clock, Spring};
+use crate::ui::photo_flight;
 use crate::ui::preview::PhotoArea;
 use crate::ui::sidebar::{ContextBar, Sidebar};
 use crate::ui::top_bar::TopBar;
@@ -419,6 +420,11 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     crate::ui::preview::remember_mask_list(&context, None);
     Sidebar::show_ai_update_on_photo(&context, app, frame, exposed);
     Sidebar::show_remove_draft_on_photo(&context, app, frame, exposed);
+
+    // With a photo from the Library the sheet and the bars rise together from
+    // below the area. Only they move: the photo's place is the one at rest.
+    let below = egui::vec2(0.0, (1.0 - photo_flight::entrance(&context)) * reach);
+    let (sheet, bars) = (sheet.translate(below), bars.translate(below));
 
     let top_background = if transparency(app) {
         TopBackground::Shade
@@ -870,6 +876,7 @@ fn show_compare(context: &egui::Context, app: &mut CalibRawApp, rect: Rect) {
         .constrain(false)
         .show(context, |ui| {
             canvas_gesture::fade_surface(ui);
+            photo_flight::fade_in(ui);
             let response = compare_button(ui, rect, app.compare.is_on(), label);
             crate::ui::guide::anchors::mark(ui, crate::ui::guide::Anchor::Compare, response.rect);
             if response.clicked() {
@@ -945,6 +952,7 @@ fn show_top_controls(
         .constrain(false)
         .show(context, |ui| {
             canvas_gesture::fade_surface(ui);
+            photo_flight::fade_in(ui);
             ui.set_min_size(top.size());
             ui.set_max_size(top.size());
             let fill = match background {
@@ -1014,6 +1022,7 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         .constrain(false)
         .show(&context, |ui| {
             canvas_gesture::fade_surface(ui);
+            photo_flight::fade_in(ui);
             ui.set_min_size(rail.size());
             ui.set_max_size(rail.size());
             ui.set_clip_rect(rail);
@@ -1036,6 +1045,7 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
             .constrain(false)
             .show(&context, |ui| {
                 canvas_gesture::fade_surface(ui);
+                photo_flight::fade_in(ui);
                 ui.set_min_size(tools.size());
                 ui.set_max_size(tools.size());
                 ui.set_clip_rect(tools);

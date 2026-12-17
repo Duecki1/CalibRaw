@@ -7,7 +7,7 @@ use eframe::egui::{self, Ui};
 
 /// A photo is opening and none is shown yet.
 pub(super) fn photo_loading(app: &CalibRawApp) -> bool {
-    app.develop.running_load.is_some() && app.develop.loaded_raw.is_none()
+    app.photo_is_opening() && app.develop.loaded_raw.is_none()
 }
 
 /// Shows the rows `add` draws for the open photo and remembers the height

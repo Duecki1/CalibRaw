@@ -8,6 +8,14 @@ impl CalibRawApp {
         self.ai.library_mask_refresh.is_some() || self.export.batch.is_some()
     }
 
+    /// A photo is opening: it loads, or the platform is still handing its
+    /// file over for a tap in the library.
+    pub(crate) fn photo_is_opening(&self) -> bool {
+        self.develop.running_load.is_some() || self.android.library_open.is_some()
+    }
+
+    /// Opens the media-library photo a tap asks for. Develop shows it opening
+    /// from the tap on, before the platform has handed its file over.
     pub fn open_android_library_document(&mut self, uri: &str, display_name: &str) {
         if self.android_foreground_task_active() {
             self.report_error(ErrorKind::OpenPhoto, tr_fmt("{display_name} cannot be opened while an export or another foreground operation is running. Wait for it to finish or cancel it first.", &[("display_name", &display_name)]));
@@ -21,6 +29,8 @@ impl CalibRawApp {
             // other workflows own the picker, and the tap is dropped.
             if let Some(open) = self.android.library_open.as_mut() {
                 open.next = (open.requested != requested).then_some(requested);
+                self.prepare_android_develop_loading_thumbnail(uri);
+                self.activate_tab(AppTab::Develop);
             }
             return;
         }
@@ -55,26 +65,51 @@ impl CalibRawApp {
             return;
         }
 
-        self.prepare_android_develop_loading_thumbnail(uri);
+        if self
+            .develop
+            .running_load
+            .as_ref()
+            .is_some_and(RunningLoad::background)
+        {
+            // A batch export or a library AI-mask refresh waits for its load.
+            self.ui.notice = Some(tr("Wait for the current photo to finish opening.").to_owned());
+            return;
+        }
+        if self.request_android_library_document(requested) {
+            self.activate_tab(AppTab::Develop);
+        }
+    }
 
+    /// Asks the platform for the file of a media-library photo and closes the
+    /// open photo, as the load that follows does. Keeps the tab; returns
+    /// whether the platform took the request.
+    fn request_android_library_document(&mut self, requested: LibraryDocument) -> bool {
+        let (uri, display_name) = &requested;
         self.export.android_batch_load_pending = false;
-        match self.platform.open_library_document(uri, display_name) {
-            Ok(()) => {
-                self.android.picker_pending = true;
-                self.android.library_open = Some(LibraryOpen {
-                    requested,
-                    next: None,
-                });
-                self.ui.notice = None;
-                self.ui.status = tr_fmt(
-                    "Opening {display_name}…",
-                    &[("display_name", &display_name)],
-                );
-            }
-            Err(error) => {
-                self.develop_ui.loading_thumbnail.clear();
-                self.report_error(ErrorKind::OpenPhoto, error);
-            }
+        if let Err(error) = self.platform.open_library_document(uri, display_name) {
+            self.report_error(ErrorKind::OpenPhoto, error);
+            return false;
+        }
+        self.abandon_document_load();
+        self.close_document(display_name);
+        self.prepare_android_develop_loading_thumbnail(uri);
+        self.ui.notice = None;
+        self.refresh_status();
+        self.android.picker_pending = true;
+        self.android.library_open = Some(LibraryOpen {
+            requested,
+            next: None,
+        });
+        true
+    }
+
+    /// The library photo Develop shows opening does not open, as the platform
+    /// could not hand it over or another was tapped meanwhile: opens that
+    /// `next` one, or goes back to the library.
+    pub(super) fn abandon_library_open(&mut self, next: Option<LibraryDocument>) {
+        let opens_next = next.is_some_and(|next| self.request_android_library_document(next));
+        if !opens_next && self.ui.active_tab == AppTab::Develop {
+            self.activate_tab(AppTab::Library);
         }
     }
 
@@ -244,35 +279,23 @@ impl CalibRawApp {
             self.refresh_status();
             return;
         };
-        // The document reads its review from the sidecar and saves it back.
-        self.settle_library_review_saves();
         self.prepare_loading_thumbnail_for(&source.sidecar_target);
         self.library.prepare_for_develop();
 
-        self.cancel_neighbour_prefetch();
         calibraw_core::diagnostics::record(format!(
             "RAW open requested: label=\"{}\" preview_quality={}",
             source.label,
             self.preview.quality.label()
         ));
-        self.cancel_document_bound_foreground_operation();
-        self.abandon_ai_denoise_worker();
-        self.preview.fitted_rebuild = None;
-        self.preview.drop_detail_rebuild();
         let editing_time_override_ms = (profile_reload.is_some()
             && self.persistence.sidecar_target.as_ref() == Some(&source.sidecar_target))
         .then(|| self.raw_editing_time_ms());
-        let document_generation = self.begin_sidecar_open();
-        crate::app::preview_visibility::PreviewVisibility::clear(&self.egui_ctx);
-        // The previous graph goes now, keeping its programs
-        // (`program_template`), so the new graph is never allocated beside it.
-        drop(self.take_preview_pipeline_and_release_textures());
+        let initial_exposure = self.close_document(&source.label);
+        let document_generation = self.persistence.document_generation;
         let programs = PreviewProgramSources {
             retained_template: self.preview.program_template.clone(),
             shared_programs: self.export.gpu_prewarm.clone(),
         };
-        let initial_exposure = self.new_image_exposure();
-        self.reset_document_state(&source.label, initial_exposure);
 
         let label = source.label.clone();
         let source_cleanup_on_spawn_failure = source.disposable_copy().map(Path::to_path_buf);
@@ -365,8 +388,8 @@ impl CalibRawApp {
             // The library prepared the thumbnail before asking the platform
             // to open the photo; keep it if this is that photo.
             crate::sidecar::SidecarTarget::Android { raw_uri, .. } => {
-                let loading_thumbnail_matches = self.ui.active_tab == AppTab::Develop
-                    && self.develop_ui.loading_thumbnail.source_uri.as_deref()
+                let loading_thumbnail_matches =
+                    self.develop_ui.loading_thumbnail.source_uri.as_deref()
                         == Some(raw_uri.as_str());
                 if !loading_thumbnail_matches {
                     self.develop_ui.loading_thumbnail.clear();
@@ -381,6 +404,28 @@ impl CalibRawApp {
             folder: self.preferences.camera_profile_folder.clone(),
             last_used: self.preferences.last_camera_profile.clone(),
         }
+    }
+
+    /// Saves and closes the open photo to make way for the one called `label`,
+    /// and returns the adjustments the new one starts with. The media library
+    /// closes it as the platform is asked for the file, and the load that
+    /// follows finds none open.
+    fn close_document(&mut self, label: &str) -> ExposureParams {
+        // The document reads its review from the sidecar and saves it back.
+        self.settle_library_review_saves();
+        self.cancel_neighbour_prefetch();
+        self.cancel_document_bound_foreground_operation();
+        self.abandon_ai_denoise_worker();
+        self.preview.fitted_rebuild = None;
+        self.preview.drop_detail_rebuild();
+        self.begin_sidecar_open();
+        crate::app::preview_visibility::PreviewVisibility::clear(&self.egui_ctx);
+        // The previous graph goes now, keeping its programs
+        // (`program_template`), so the new graph is never allocated beside it.
+        drop(self.take_preview_pipeline_and_release_textures());
+        let initial_exposure = self.new_image_exposure();
+        self.reset_document_state(label, initial_exposure);
+        initial_exposure
     }
 
     /// Clears everything tied to the previous document before a new one loads.

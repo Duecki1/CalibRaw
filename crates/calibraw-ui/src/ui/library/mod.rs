@@ -78,6 +78,7 @@ pub(crate) use actions::{
 };
 pub(crate) use adjustments::{apply_imported_edit, show_develop_adjustment_feedback};
 pub(crate) use badges::{paint_glyph_badge, BadgeSlots, Corner, BADGE_EDGE, MIN_BADGE_TILE_WIDTH};
+pub(crate) use catalog::thumbnail_cover_uv;
 pub(crate) use companions::{
     paint_edit_badge, paint_format_badge, rendered_format_label, EditBadge,
 };

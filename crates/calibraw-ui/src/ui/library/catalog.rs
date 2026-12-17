@@ -3,6 +3,7 @@ use crate::i18n::{tr, tr_fmt};
 use crate::ui::capture_format::{
     format_aperture, format_focal_length, format_iso, format_shutter_speed,
 };
+use crate::ui::photo_flight::{PhotoTile, Thumbnail};
 
 /// Rows with enough images shrink to fit the viewport. Sparse rows retain the
 /// selected thumbnail height rather than enlarging their images to fill space.
@@ -331,7 +332,7 @@ fn grid_row_target(
         .map(|(position, _)| position)
 }
 
-pub(super) fn thumbnail_cover_uv(
+pub(crate) fn thumbnail_cover_uv(
     source_size: Option<[u32; 2]>,
     target_size: egui::Vec2,
 ) -> egui::Rect {
@@ -443,6 +444,26 @@ pub(super) fn thumbnail_tile(
     }
 
     ThumbnailTile { response, badges }
+}
+
+/// The tile of `entry` at `rect` in a grid that shows tiles in `clip`, as a
+/// photo opened from it leaves it; `None` while it shows no thumbnail.
+pub(super) fn photo_tile(
+    ctx: &egui::Context,
+    entry: &LibraryEntry,
+    rect: egui::Rect,
+    clip: egui::Rect,
+) -> Option<PhotoTile> {
+    let texture = entry.texture.clone()?;
+    let size = entry
+        .thumbnail_size
+        .unwrap_or_else(|| texture.size().map(|extent| extent as u32));
+    Some(PhotoTile {
+        rect,
+        clip,
+        radius: thumbnail_radius(ctx),
+        thumbnail: Thumbnail { texture, size },
+    })
 }
 
 /// Outlines a selected thumbnail and tints it, and rings the active one.

@@ -2,6 +2,7 @@ use super::*;
 use crate::app::AppTab;
 use crate::i18n::{tr, tr_fmt};
 use crate::ui::guide::{anchors, Anchor};
+use crate::ui::photo_flight::{self, PhotoTile};
 use moduwu_design::{ButtonKind, Icon, Metrics, ScrollFade};
 
 pub(crate) struct Library;
@@ -123,6 +124,7 @@ impl Library {
         }
 
         let mut open_asset: Option<LibraryAsset> = None;
+        let mut opened_tile = None;
         let mut library_action = None;
 
         let in_linked_folder = app.library.linked_folder_label().is_some();
@@ -222,6 +224,7 @@ impl Library {
                 visible,
                 clearance,
                 &mut open_asset,
+                &mut opened_tile,
                 &mut library_action,
             );
         }
@@ -253,6 +256,10 @@ impl Library {
                     app.library.clear_selection();
                     app.open_android_library_document(uri, &asset.display_name);
                 }
+            }
+            // Unless something kept the photo from opening.
+            if app.ui.active_tab == AppTab::Develop {
+                photo_flight::launch(ui.ctx(), opened_tile);
             }
         }
     }
@@ -945,6 +952,8 @@ fn show_thumbnail_grid(
     // floating Add photos action.
     bottom_clearance: f32,
     open_asset: &mut Option<LibraryAsset>,
+    // The opened photo's tile, where it shows with its thumbnail.
+    opened_tile: &mut Option<PhotoTile>,
     // Set from thumbnail context menus, which exist on desktop only.
     library_action: &mut Option<LibraryAction>,
 ) {
@@ -1161,6 +1170,15 @@ fn show_thumbnail_grid(
                     } else {
                         *open_asset = Some(app.library.entries[index].asset.clone());
                     }
+                }
+                // Opened by this tap or by the keyboard, before the tiles.
+                if open_asset.as_ref().is_some_and(|open| open.id == asset_id) {
+                    *opened_tile = photo_tile(
+                        ui.ctx(),
+                        &app.library.entries[index],
+                        item_rect,
+                        ui.clip_rect(),
+                    );
                 }
                 // egui opens menus on its own, longer hold; a long press
                 // that selected has done its job.

@@ -207,6 +207,7 @@ impl CalibRawApp {
         Preview::paint_preview_image(ui, &viewport, texture_id, detail.as_ref());
         let Some(compare) = compare else {
             Preview::show_preview_tools(ui, self, frame, &viewport);
+            viewport.reveal(ui, self.preview_backdrop_color());
             return;
         };
 
@@ -268,6 +269,7 @@ impl CalibRawApp {
             }
             (None, _) => Preview::paint_view_label(ui, &viewport, &other_label),
         }
+        viewport.reveal(ui, backdrop);
     }
 
     /// The displayed photo's width over its height, after its crop and

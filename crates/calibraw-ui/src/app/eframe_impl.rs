@@ -1,6 +1,7 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::ui::layout::PanelSide;
+use crate::ui::photo_flight;
 
 fn set_develop_sidebar_panel_width(ctx: &egui::Context, panel_id: egui::Id, width: f32) {
     ctx.data_mut(|data| {
@@ -451,6 +452,7 @@ impl eframe::App for CalibRawApp {
             && crate::ui::layout::DevelopArrangement::current(caps, ui.ctx())
                 == crate::ui::layout::DevelopArrangement::Overlay;
         super::canvas_gesture::begin_frame(ui.ctx(), overlay_develop);
+        photo_flight::begin_frame(ui.ctx(), self.ui.active_tab == AppTab::Develop);
         self.settle_awaiting_draw(ui.ctx(), overlay_develop);
         self.refresh_status();
         let surfaces = crate::ui::layout::DockedSurfaces::of(ui.ctx());
@@ -488,8 +490,12 @@ impl eframe::App for CalibRawApp {
         }
 
         // Docked Develop: the tool rail, adjustment panel and optional mask column.
+        // They and the filmstrip fade in around a photo from the Library, at
+        // their place from the start: the top bar is the Library's too.
+        let opacity = ui.opacity();
         let mut mask_list_docked = false;
         if docked_develop {
+            photo_flight::fade_in(ui);
             egui::Panel::right(crate::ui::layout::DEVELOP_TOOL_RAIL_ID)
                 .resizable(false)
                 .show_separator_line(!surfaces.inset())
@@ -589,6 +595,7 @@ impl eframe::App for CalibRawApp {
                     })
                 });
         }
+        ui.set_opacity(opacity);
 
         let folder_column = self.ui.active_tab == AppTab::Library
             && self.library.folder_sidebar_open()

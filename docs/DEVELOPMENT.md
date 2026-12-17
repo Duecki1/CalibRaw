@@ -563,6 +563,15 @@ canvases, mask cards, and colour controls in their existing components.
   (`ui::theme::apply_motion`), as the UI review does. An animation with a length
   of its own passes it through `ui::guide::motion::seconds`, and one that
   repaints by itself asks `motion::enabled`. Spinners and progress stay.
+- A photo opened from the Library flies from its tile to its place in Develop
+  (`ui::photo_flight`), and its thumbnail stays there until the render has faded
+  in. The Library launches the flight with the tile; the canvas passes the
+  photo's place every frame, so the photo lands where it stays. Develop's
+  surfaces come in with `photo_flight::entrance`: Portrait's sheet and bars
+  slide, the others take `photo_flight::fade_in`. The load starts with the tap
+  and never waits for the flight. On Android Develop shows from the tap on,
+  while the platform still hands the file over
+  (`CalibRawApp::photo_is_opening`).
 - Every dialog is a modal `moduwu_design::Dialog`: actions go in the footer of
   `show_with_footer` (primary action first), and it becomes a bottom sheet on
   narrow and touch portrait screens. Use `dialog_confirmation_actions` for

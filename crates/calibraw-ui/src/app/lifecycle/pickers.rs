@@ -456,7 +456,9 @@ impl CalibRawApp {
     ) {
         // A photo tapped while the platform opened the previous tap opens now,
         // in place of that one.
-        let next = self.android.library_open.take().and_then(|open| open.next);
+        let library_open = self.android.library_open.take();
+        let opened_from_library = library_open.is_some();
+        let next = library_open.and_then(|open| open.next);
         match result {
             crate::platform::PickerResult::Picked(document) => {
                 let batch_owned_open = self.export.android_batch_load_pending;
@@ -488,14 +490,14 @@ impl CalibRawApp {
                     delete_after_decode: document.delete_after_decode,
                     raw_fd_guard: document.raw_fd_guard,
                 };
-                if let Some((uri, display_name)) = next.filter(|_| interactive_open) {
+                if let Some(next) = next.filter(|_| interactive_open) {
                     // The handed-over photo is discarded unopened: its copy
                     // is deleted and its descriptor closed.
                     if let Some(copy) = source.disposable_copy() {
                         remove_temporary_raw(copy);
                     }
                     drop(source);
-                    self.open_android_library_document(&uri, &display_name);
+                    self.abandon_library_open(Some(next));
                     return;
                 }
                 // A photo the library lists is not scanned for again; an
@@ -511,6 +513,9 @@ impl CalibRawApp {
                     || keep_library_for_reset
                 {
                     AppTab::Library
+                } else if opened_from_library {
+                    // The tap showed Develop, which may have been left since.
+                    self.ui.active_tab
                 } else {
                     AppTab::Develop
                 };
@@ -602,8 +607,8 @@ impl CalibRawApp {
                 } else {
                     self.ui.notice = Some(tr("No photos selected.").to_owned());
                 }
-                if let Some((uri, display_name)) = next {
-                    self.open_android_library_document(&uri, &display_name);
+                if opened_from_library {
+                    self.abandon_library_open(next);
                 }
             }
             crate::platform::PickerResult::Failed(error) => {
@@ -649,8 +654,8 @@ impl CalibRawApp {
                         },
                     );
                 }
-                if let Some((uri, display_name)) = next {
-                    self.open_android_library_document(&uri, &display_name);
+                if opened_from_library {
+                    self.abandon_library_open(next);
                 }
             }
         }
