@@ -18,8 +18,16 @@ fn original_hue(values: &[f32; 8]) -> MixerHueResponse {
     if active_hue(values) {
         MixerHueResponse::Original
     } else {
-        MixerHueResponse::Wide
+        MixerHueResponse::default()
     }
+}
+
+/// Whether readers of schema 6 know `response` by name.
+fn before_wide(response: MixerHueResponse) -> bool {
+    matches!(
+        response,
+        MixerHueResponse::Original | MixerHueResponse::Limited
+    )
 }
 
 /// Older readers can still open files that do not use either control.
@@ -28,13 +36,13 @@ pub(crate) fn uses_versioned_controls(edits: &EditState) -> bool {
     photo.shadows != 0.0
         || active_hue(&photo.hsl_hue)
         || photo.legacy_shadows
-        || photo.mixer_hue_response != MixerHueResponse::Wide
+        || before_wide(photo.mixer_hue_response)
         || edits.masks.masks.iter().any(|mask| {
             let a = &mask.adjustments;
             a.shadows != 0.0
                 || active_hue(&a.hsl_hue)
                 || a.legacy_shadows
-                || a.mixer_hue_response != MixerHueResponse::Wide
+                || before_wide(a.mixer_hue_response)
         })
 }
 

@@ -26,6 +26,7 @@ use super::{
     MASK_EFFECT_ID_SHIFT, MASK_SCENE_BAKE_LIGHT_BITS, MAX_RENDER_MASK_SLOTS, MEDIUM_CELLS,
     ORDERED_DEHAZE, SCENE_EMISSION_GRID_LONG, SCENE_EMISSION_SURFACE_GRID_LONG,
     SCENE_SHADOW_LIGHTS, TONE_HISTOGRAM_BIN_COUNT, TONE_STATS_SIZE_BYTES, TREATMENT_MONOCHROME,
+    WIDE_MIXER_HUE,
 };
 use super::{DETAIL_PYRAMID_LEVELS, DETAIL_PYRAMID_TEXTURE_LEVELS};
 use crate::pipeline::{effect_lanes::options, MaskEffect, ReachGroup, OPTION_COUNT};
@@ -526,6 +527,7 @@ fn shared_constants_and_effect_ids_match_rust() {
     assert_eq!(constant("LEGACY_WHITES"), LEGACY_WHITES);
     assert_eq!(constant("LEGACY_MIXER_HUE"), LEGACY_MIXER_HUE);
     assert_eq!(constant("LIMITED_MIXER_HUE"), LIMITED_MIXER_HUE);
+    assert_eq!(constant("WIDE_MIXER_HUE"), WIDE_MIXER_HUE);
     for (band, expected) in [
         "RED", "ORANGE", "YELLOW", "GREEN", "AQUA", "BLUE", "PURPLE", "MAGENTA",
     ]

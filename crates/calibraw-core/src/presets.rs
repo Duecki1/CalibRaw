@@ -39,10 +39,12 @@ pub const PRESET_SUFFIX: &str = ".calibraw-preset";
 /// Schema 10 narrows Whites to the bright end of the scene.
 /// Schema 11 adds the Text and Image effects.
 /// Schema 12 limits Highlights at middle grey.
-/// Schema 13 adds the Glow's Shape style.
+/// Schema 14 adds the Glow's Shape style and keeps mixer Hue from pushing the
+/// colours ahead of a move. It takes the sidecars' number, which the migrations
+/// of both share; schema 13 changed sidecars alone.
 /// Presets use the oldest schema that holds them
 /// (`migrations::older_readers`).
-pub const PRESET_SCHEMA_VERSION: u32 = 13;
+pub const PRESET_SCHEMA_VERSION: u32 = 14;
 pub const DEFAULT_PRESET_GROUP: &str = "User Presets";
 pub const MAX_PRESET_NAME_CHARS: usize = 64;
 /// Largest preset read or written, including any embedded overlay images.
@@ -326,16 +328,17 @@ impl Preset {
         if self.selection.is_empty() {
             return invalid("a preset must include at least one setting");
         }
+        let schema_version =
+            migrations::older_readers::schema_version(&self.edits, PRESET_SCHEMA_VERSION);
+        let mut edits = self.edits.clone();
+        migrations::mixer_hue::leave_out_wide(&mut edits, schema_version);
         let document = PresetDocument {
             format: PRESET_FORMAT.to_owned(),
-            schema_version: migrations::older_readers::schema_version(
-                &self.edits,
-                PRESET_SCHEMA_VERSION,
-            ),
+            schema_version,
             name: self.name.clone(),
             group: self.group.clone(),
             selection: self.selection,
-            edits: self.edits.clone(),
+            edits,
         };
         let bytes = serde_json::to_vec_pretty(&document)
             .map_err(|error| PresetError::Invalid(format!("could not encode preset: {error}")))?;
@@ -368,8 +371,9 @@ impl Preset {
             | migrations::older_readers::V8_SCHEMA_VERSION
             | migrations::older_readers::V9_SCHEMA_VERSION
             | migrations::older_readers::V10_SCHEMA_VERSION
-        | migrations::older_readers::V11_SCHEMA_VERSION
+            | migrations::older_readers::V11_SCHEMA_VERSION
             | migrations::older_readers::V12_SCHEMA_VERSION
+            | migrations::older_readers::V13_SCHEMA_VERSION
             | PRESET_SCHEMA_VERSION => {
                 serde_json::from_slice::<PresetDocument>(bytes).map_err(|error| {
                     PresetError::Invalid(format!("invalid preset JSON: {error}"))

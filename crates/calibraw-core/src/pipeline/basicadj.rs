@@ -413,9 +413,14 @@ pub enum MixerHueResponse {
     /// Ordered anchors with 45% travel from v1.6.0.
     /// migration: remove in v2.0.0
     Limited,
-    /// Ordered anchors that carry neighbouring hues along on large moves.
-    #[default]
+    /// Ordered anchors from v1.6.1 that push and pull every neighbouring hue
+    /// along on large moves.
+    /// migration: remove in v2.0.0
     Wide,
+    /// Anchors that move past the colours ahead of them and pull along only
+    /// the next one behind.
+    #[default]
+    Local,
 }
 
 pub const HSL_HUE_LIMIT: f32 = 200.0;
@@ -564,7 +569,7 @@ pub struct ExposureParams {
         default,
         rename = "legacy_hsl_hue",
         with = "crate::migrations::mixer_hue",
-        skip_serializing_if = "crate::migrations::mixer_hue::is_wide"
+        skip_serializing_if = "crate::migrations::mixer_hue::is_local"
     )]
     pub mixer_hue_response: MixerHueResponse,
     pub hsl_saturation: [f32; 8],
@@ -706,7 +711,7 @@ impl Default for ExposureParams {
             sharpen_masking: 0.0,
             sharpen_method: SharpenMethod::Deconvolution,
             hsl_hue: [0.0; 8],
-            mixer_hue_response: MixerHueResponse::Wide,
+            mixer_hue_response: MixerHueResponse::Local,
             hsl_saturation: [0.0; 8],
             legacy_hsl_saturation: false,
             hsl_luminance: [0.0; 8],

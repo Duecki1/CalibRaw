@@ -48,7 +48,8 @@ pub use size_limits::*;
 // Schema 11 adds the Text and Image effects.
 // Schema 12 limits Highlights at middle grey.
 // Schema 13 stores per-photo Camera Match white-balance gains.
-// Schema 14 adds the Glow's Shape style.
+// Schema 14 adds the Glow's Shape style and keeps mixer Hue from pushing the colours ahead of a
+// move (`migrations::mixer_hue`).
 // Edits use the oldest schema that holds them (`migrations::older_readers`).
 pub const SIDECAR_SCHEMA_VERSION: u32 = 14;
 /// Mixed into a developed thumbnail's saved fingerprint. Changing it renders
@@ -613,6 +614,7 @@ pub fn encode_with_review_and_editing_time(
     validate_edit_state(&edits)?;
     let edit_fingerprint = EditFingerprint::of(&edits)?;
     let schema_version = migrations::older_readers::schema_version(&edits, SIDECAR_SCHEMA_VERSION);
+    migrations::mixer_hue::leave_out_wide(&mut edits, schema_version);
     let mask_assets = extract_mask_assets(&mut edits)?;
     let (remove_assets, remove_asset_refs) = extract_remove_assets(&mut edits)?;
     let document = SidecarDocument {

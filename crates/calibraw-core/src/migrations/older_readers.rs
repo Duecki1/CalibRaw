@@ -49,7 +49,9 @@
 //!   Edits with it are written with the current schema.
 
 use super::effect_sliders::GlobalSliders;
-use crate::pipeline::{CropAspectRatio, ExposureParams, GlowStyle, MaskEffect, MaskRgbImage};
+use crate::pipeline::{
+    CropAspectRatio, ExposureParams, GlowStyle, MaskEffect, MaskRgbImage, MixerHueResponse,
+};
 use crate::sidecar::EditState;
 use serde::{Serialize, Serializer};
 
@@ -80,7 +82,8 @@ pub(crate) const V10_SCHEMA_VERSION: u32 = 10;
 pub(crate) const V11_SCHEMA_VERSION: u32 = 11;
 /// Last schema without fitted Camera Match white-balance gains.
 pub(crate) const V12_SCHEMA_VERSION: u32 = 12;
-/// Last schema without the Glow's Shape style, read by v1.6.1.
+/// Last schema without the Glow's Shape style and whose Color Mixer Hue pushes
+/// the colours ahead of a move, read by v1.6.1.
 pub(crate) const V13_SCHEMA_VERSION: u32 = 13;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
@@ -150,8 +153,8 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// negative Highlights or protected added haze needs schema 9. Narrow Whites
 /// needs schema 10, and the Text and Image effects, which no earlier reader
 /// decodes, need schema 11. Protected Highlights requires schema 12 and
-/// fitted Camera Match gains schema 13. The Glow's Shape style, which no
-/// earlier reader decodes, needs `current`.
+/// fitted Camera Match gains schema 13. Local Color Mixer Hue and the Glow's
+/// Shape style, which no earlier reader decodes, need schema 14.
 pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {
@@ -172,7 +175,7 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
         .map(|component| &component.settings)
         .chain(masks.masks.iter().map(|mask| &mask.effect_settings))
         .any(|settings| settings.styled_glow.style == GlowStyle::Shape);
-    if shaped_glow {
+    if shaped_glow || super::mixer_hue::uses(edits, MixerHueResponse::Local) {
         return current;
     }
     if edits
@@ -196,7 +199,7 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
     {
         return V9_SCHEMA_VERSION;
     }
-    if super::mixer_hue::uses_versioned_control(edits) {
+    if super::mixer_hue::uses(edits, MixerHueResponse::Wide) {
         return V8_SCHEMA_VERSION;
     }
     if super::mixer_saturation::uses_versioned_control(edits)

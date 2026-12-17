@@ -38,7 +38,8 @@
 //!   tonemap.wgsl and view_transform.wgsl, selected by the flags set in
 //!   mixer_and_shadows for schemas through 5.
 //! - The limited ordered mixer Hue response in GPU parameter packing for
-//!   active bands saved in schemas 6 and 7 (`mixer_hue`).
+//!   active bands saved in schemas 6 and 7, and the wide one saved in schemas
+//!   8 to 13, with its interpolation in view_transform.wgsl (`mixer_hue`).
 //! - The legacy response of negative mixer Saturation (global and masked) in
 //!   view_transform.wgsl, selected by the flags set in mixer_saturation for
 //!   schemas through 6.

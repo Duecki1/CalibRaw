@@ -98,7 +98,7 @@ const MIXER_ANCHORS = array<f32, 8>(
 );
 
 fn mixer_anchor_offset(index: u32, values: array<vec4<f32>, 2>, limited: bool) -> f32 {
-    // The CPU has already resolved the wide offsets around the full circle.
+    // The CPU has already resolved the other offsets around the full circle.
     if !limited { return values[index / 4u][index % 4u]; }
     // migration: remove in v2.0.0, with LIMITED_MIXER_HUE.
     let amount = clamp(values[index / 4u][index % 4u] / 200.0, -1.0, 1.0);
@@ -108,7 +108,10 @@ fn mixer_anchor_offset(index: u32, values: array<vec4<f32>, 2>, limited: bool) -
     return 0.45 * amount * select(backward, forward, amount >= 0.0);
 }
 
-fn ordered_mixer_hue_shift(hue: f32, values: array<vec4<f32>, 2>, limited: bool) -> f32 {
+// The rotation of `hue`, in turns, between the moved anchors around it.
+// `response` holds the mixer Hue bits of the flags.
+fn anchored_mixer_hue_shift(hue: f32, values: array<vec4<f32>, 2>, response: u32) -> f32 {
+    let limited = response == Common::LIMITED_MIXER_HUE;
     var left = 7u;
     for (var i = 0u; i < 8u; i++) {
         if hue >= MIXER_ANCHORS[i] { left = i; }
@@ -119,15 +122,20 @@ fn ordered_mixer_hue_shift(hue: f32, values: array<vec4<f32>, 2>, limited: bool)
     if a == b { return a; }
     let width = fract(MIXER_ANCHORS[right] - MIXER_ANCHORS[left] + 1.0);
     let t = clamp(fract(hue - MIXER_ANCHORS[left] + 1.0) / width, 0.0, 1.0);
-    if !limited && b > a {
-        // On expanding intervals, ramp the offset slope up and down over
-        // the outer tenths. Its integral is 0.9 times the peak. With
-        // b - a <= 0.9 * width the total hue slope stays between 1 and 2.
+    if response == 0u || (!limited && b > a) {
+        // Ramp the offset slope up and down over the outer tenths, so it is 0
+        // at each anchor and the rotation joins smoothly across bands. Its
+        // integral is 0.9 times the peak. mixer_hue.rs keeps b - a within
+        // 2 * width, and two sliders moved towards each other reach
+        // -3.6 * width, so the hue slope stays between -3 and 3.3. Below 0
+        // the hues between the anchors run backwards: one anchor has passed
+        // the other. Wide edits have b - a <= 0.9 * width, a slope up to 2.
         let u = min(t, 1.0 - t);
         let ramp = min(u, 0.1);
         let eased = (u - ramp + 5.0 * ramp * ramp) / 0.9;
         return mix(a, b, select(eased, 1.0 - eased, t > 0.5));
     }
+    // migration: remove in v2.0.0, with WIDE_MIXER_HUE.
     // Monotone rational quadratic between the moved anchors, with slope 1
     // on both ends so the rate of rotation joins smoothly across bands.
     let slope = (width + b - a) / width;
@@ -439,16 +447,17 @@ fn apply_color_mixer_values(
     luminance_1: vec4<f32>,
     flags: u32,
 ) -> vec3<f32> {
-    let legacy_hue = (flags & Common::LEGACY_MIXER_HUE) != 0u;
-    let limited = (flags & Common::LIMITED_MIXER_HUE) != 0u;
+    let hue_response = flags & Common::WIDE_MIXER_HUE;
+    let legacy_hue = hue_response == Common::LEGACY_MIXER_HUE;
     let legacy_saturation = (flags & Common::LEGACY_MIXER_SATURATION) != 0u;
     let strengths = vec3<f32>(
         max(max_abs_vec4(hue_0), max_abs_vec4(hue_1)),
         max(max_abs_vec4(saturation_0), max_abs_vec4(saturation_1)),
         max(max_abs_vec4(luminance_0), max_abs_vec4(luminance_1)),
     );
-    // Older edits pack slider units. Wide edits pack much smaller turns.
-    let hue_idle = select(strengths.x == 0.0, strengths.x < 1e-6, legacy_hue || limited);
+    // Edits up to v1.6.0 pack slider units, later ones much smaller turns.
+    let slider_units = legacy_hue || hue_response == Common::LIMITED_MIXER_HUE;
+    let hue_idle = select(strengths.x == 0.0, strengths.x < 1e-6, slider_units);
     if hue_idle && max(strengths.y, strengths.z) < 1e-6 {
         return rgb;
     }
@@ -481,7 +490,7 @@ fn apply_color_mixer_values(
             // Rotate the actual input hue, including earlier mixer edits in
             // this pass. Neighbourhood selection still governs S and L.
             let hue = fract(atan2(sample.lab.z, sample.lab.y) / (2.0 * 3.14159265359) + 1.0);
-            hue_shift = ordered_mixer_hue_shift(hue, array<vec4<f32>, 2>(hue_0, hue_1), limited);
+            hue_shift = anchored_mixer_hue_shift(hue, array<vec4<f32>, 2>(hue_0, hue_1), hue_response);
         }
         hue_shift *= sample.confidence;
     }
