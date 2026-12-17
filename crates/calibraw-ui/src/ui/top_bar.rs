@@ -5,6 +5,7 @@ use crate::ui::capture_format::{
 };
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
 use crate::ui::guide::{anchors, Anchor};
+use crate::ui::photo_contents;
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{self, Color32, Ui};
 use moduwu_design::ScrollFade;
@@ -18,6 +19,9 @@ const TABS_WIDTH: f32 = 190.0;
 const TABS_COMPACT_WIDTH: f32 = 160.0;
 /// Width of the zoom slider in the zoom menu.
 const DEVELOP_ZOOM_SLIDER_WIDTH: f32 = 180.0;
+/// How long the zoom button takes to brighten once the photo can be zoomed,
+/// in seconds.
+const ZOOM_FADE: f32 = 0.2;
 /// Below this toolbar width the Develop rating shows its compact editor, so
 /// the photo's name and capture summary keep their room.
 const TOOLBAR_COMPACT_DEVELOP_REVIEW_WIDTH: f32 = 1440.0;
@@ -211,6 +215,7 @@ impl TopBar {
                 match app.ui.active_tab {
                     AppTab::Develop => {
                         ui.add_space(Self::group_gap(ui));
+                        photo_contents::fade_in(ui);
                         Self::show_photo_title(ui, app);
                     }
                     AppTab::Library => {
@@ -626,7 +631,15 @@ impl TopBar {
         let native_zoom = app.preview.native_zoom;
         let current_zoom = app.preview.zoom;
         let mut requested = None;
+        let opacity = ui.opacity();
+        let brightness = ui.ctx().animate_bool_with_time(
+            egui::Id::new("develop-zoom-enabled"),
+            enabled,
+            photo_contents::seconds(ui.ctx(), ZOOM_FADE),
+        );
         ui.add_enabled_ui(enabled, |ui| {
+            let disabled = ui.visuals().disabled_alpha();
+            ui.set_opacity(opacity * egui::lerp(disabled..=1.0, brightness));
             let readout = develop_zoom_readout(current_zoom, native_zoom);
             let response = moduwu_design::labelled_icon_button(
                 ui,
@@ -701,11 +714,16 @@ impl TopBar {
         Self::show_settings_button(ui, app);
         Self::show_export_button(ui, app, true);
         // A media-library photo opens without a path, so ask for the document.
-        if app.develop.loaded_raw.is_some() {
+        // While one opens, the zoom and the rating keep their places, so the
+        // controls left of them stay where they are.
+        if app.develop.loaded_raw.is_some() || photo_contents::loading(app) {
             Self::show_develop_zoom_menu(ui, app);
         }
         if toolbar_width >= TOOLBAR_COMPACT_DEVELOP_REVIEW_WIDTH {
+            let opacity = ui.opacity();
+            photo_contents::fade_in(ui);
             crate::ui::library::show_current_photo_review(ui, app, false);
+            ui.set_opacity(opacity);
         }
         Self::show_compare_toggle(ui, app, toolbar_width >= TOOLBAR_COMPACT_COMPARE_WIDTH);
         Self::show_history_controls(ui, app, app.caps().is_desktop());

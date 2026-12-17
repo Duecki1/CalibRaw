@@ -1,8 +1,12 @@
 use super::{Sidebar, SidebarTab};
 use crate::app::CalibRawApp;
 use crate::i18n::tr;
-use crate::ui::theme;
+use crate::ui::{photo_contents, theme};
 use eframe::egui::{self, Ui};
+
+/// How long the curves take to rise out of the plot's baseline and to fall
+/// back to it, in seconds.
+const CURVES_RISE: f32 = 0.2;
 
 impl Sidebar {
     /// Whether `tab` shows the histogram: Edit and Masks.
@@ -341,7 +345,7 @@ impl Sidebar {
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         super::anchors::mark(ui, super::Anchor::Histogram, rect);
         app.preview.histogram.visible_this_frame |= ui.is_rect_visible(rect);
-        let painter = ui.painter_at(rect);
+        let mut painter = ui.painter_at(rect);
         let background = ui.visuals().extreme_bg_color;
         let background = if overlay {
             background.gamma_multiply(0.45)
@@ -362,9 +366,20 @@ impl Sidebar {
         for fraction in [0.25, 0.5, 0.75] {
             painter.vline(egui::lerp(plot.x_range(), fraction), plot.y_range(), grid);
         }
-        let Some(histogram) = app.current_preview_histogram() else {
+        // In docked Develop the curves rise as a photo's histogram arrives and
+        // the last ones fall as it goes.
+        let current = app.current_preview_histogram();
+        let rise = ui.ctx().animate_bool_with_time_and_easing(
+            egui::Id::new("develop-histogram-rise"),
+            current.is_some(),
+            photo_contents::seconds(ui.ctx(), CURVES_RISE),
+            egui::emath::easing::cubic_out,
+        );
+        let Some(histogram) = current.or(app.last_preview_histogram().filter(|_| rise > 0.0))
+        else {
             return rect;
         };
+        painter.multiply_opacity(rise);
         // Scaled to the channels drawn, so a selected one fills the plot.
         let peak = histogram
             .channels
@@ -394,7 +409,7 @@ impl Sidebar {
                     let height = if count == 0 {
                         0.0
                     } else {
-                        ((count as f32 / peak).sqrt() * plot.height()).max(1.5)
+                        ((count as f32 / peak).sqrt() * plot.height()).max(1.5) * rise
                     };
                     egui::pos2(
                         egui::lerp(plot.x_range(), bin as f32 / 255.0),

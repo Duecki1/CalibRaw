@@ -1,7 +1,7 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::ui::layout::PanelSide;
-use crate::ui::photo_flight;
+use crate::ui::{photo_contents, photo_flight};
 
 fn set_develop_sidebar_panel_width(ctx: &egui::Context, panel_id: egui::Id, width: f32) {
     ctx.data_mut(|data| {
@@ -458,6 +458,7 @@ impl eframe::App for CalibRawApp {
         let surfaces = crate::ui::layout::DockedSurfaces::of(ui.ctx());
         let docked_develop =
             self.ui.active_tab == AppTab::Develop && !overlay_develop && !full_screen_develop;
+        photo_contents::begin_frame(ui.ctx(), docked_develop, photo_contents::loading(self));
         if !overlay_develop && !full_screen_develop && surfaces.inset() {
             // The window colour around the inset surfaces and behind the
             // top bar and tool rail.

@@ -13,6 +13,7 @@ pub(crate) mod library;
 pub(crate) mod manual_lens_dialog;
 pub(crate) mod onboarding;
 pub(crate) mod performance_stats;
+pub(crate) mod photo_contents;
 pub(crate) mod photo_flight;
 pub(crate) mod presets;
 pub(crate) mod preview;

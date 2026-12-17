@@ -26,7 +26,8 @@ impl HistogramKey {
 #[derive(Default)]
 pub(crate) struct HistogramState {
     pub(crate) visible_this_frame: bool,
-    pub(crate) data: Option<PreviewHistogram>,
+    /// The last one read, which belongs to the photo while `displayed` does.
+    data: Option<PreviewHistogram>,
     pub(crate) error: bool,
     gpu: super::worker::PreviewToolGpu<PreviewHistogramGpu>,
     requested: Option<HistogramKey>,
@@ -63,6 +64,11 @@ impl CalibRawApp {
                     && displayed.original == self.preview.original_requested
             })
             .and(self.preview.histogram.data.as_ref())
+    }
+
+    /// The histogram last shown, also once its photo is gone.
+    pub(crate) fn last_preview_histogram(&self) -> Option<&PreviewHistogram> {
+        self.preview.histogram.data.as_ref()
     }
 
     pub(super) fn update_preview_histogram(&mut self, frame: &eframe::Frame) {
@@ -104,7 +110,6 @@ impl CalibRawApp {
             if rendering {
                 return;
             }
-            state.data = None;
             state.displayed = None;
             state.requested = None;
             state.error = false;

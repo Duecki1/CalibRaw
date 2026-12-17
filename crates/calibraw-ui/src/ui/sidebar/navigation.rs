@@ -5,6 +5,7 @@ use crate::app::{AreaPicker, CameraProfileChoice, FILM_NEGATIVE_CARD_TITLE};
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{CardSwitch, ProfileToneCurve};
 use crate::ui::components::preview_list::{preview_combo, PreviewListItem};
+use crate::ui::photo_contents;
 use moduwu_design::ScrollFade;
 
 mod mobile;
@@ -341,6 +342,15 @@ impl Sidebar {
                                 if histogram_in_scroll {
                                     Self::show_histogram(ui, app);
                                 }
+                                if matches!(
+                                    app.ui.sidebar_tab,
+                                    SidebarTab::Adjustments
+                                        | SidebarTab::Crop
+                                        | SidebarTab::Masks
+                                        | SidebarTab::Inpainting
+                                ) {
+                                    photo_contents::dim_controls(ui);
+                                }
                                 match app.ui.sidebar_tab {
                                     SidebarTab::Adjustments => {
                                         Self::show_adjustments(ui, app, layout, frame)
@@ -543,8 +553,12 @@ impl Sidebar {
                 Self::show_camera_profile_selector(ui, app, frame);
             }
             // Ahead of the cards the user orders: they change what those edit.
-            Self::show_camera_match_card(ui, app, layout);
-            Self::show_film_negative_card(ui, app, layout);
+            // Only some photos have them.
+            let loading = photo_contents::loading(app);
+            super::photo_rows::photo_rows(ui, "leading-cards", loading, |ui| {
+                Self::show_camera_match_card(ui, app, layout);
+                Self::show_film_negative_card(ui, app, layout);
+            });
             for card in order.cards() {
                 match card {
                     DevelopCard::CameraProfile => {
@@ -844,7 +858,7 @@ impl Sidebar {
         foldable: bool,
     ) -> bool {
         let mut picking = app.develop_ui.area_picker == Some(AreaPicker::WhiteBalance);
-        let loading = super::photo_rows::photo_loading(app);
+        let loading = photo_contents::loading(app);
         let changes = Self::show_color(
             ui,
             &mut app.develop.exposure,
@@ -878,9 +892,11 @@ impl Sidebar {
             return;
         }
         // Disabled until the opening photo can render a choice.
-        let loading = super::photo_rows::photo_loading(app);
+        let loading = photo_contents::loading(app);
+        let opacity = ui.opacity();
         let response = ui
             .add_enabled_ui(!loading, |ui| {
+                photo_contents::keep_opacity(ui, opacity);
                 Self::show_look_lut(
                     ui,
                     &look_lut::LookLutView {
@@ -920,7 +936,7 @@ impl Sidebar {
     /// the open menu previews it. A profile with a tone curve adds a switch
     /// that renders with it or with the sigmoid.
     fn show_camera_profile_selector(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
-        let loading = super::photo_rows::photo_loading(app);
+        let loading = photo_contents::loading(app);
         super::photo_rows::photo_rows(ui, "camera-profile", loading, |ui| {
             Self::show_camera_profile_rows(ui, app, frame);
         });

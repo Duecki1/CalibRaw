@@ -536,6 +536,7 @@ impl Sidebar {
         let list_rect = Rect::from_min_max(body.min, egui::pos2(body.right(), split));
         let mut list = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
         list.shrink_clip_rect(list_rect);
+        crate::ui::photo_contents::fade_in(&mut list);
         let cards = Self::show_mask_strip(&mut list, app, frame, MaskListStyle::Rows);
         // The last row follows the masks, and stays at the bottom once they
         // fill the list.

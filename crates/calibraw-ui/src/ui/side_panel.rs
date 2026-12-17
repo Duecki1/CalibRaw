@@ -6,6 +6,7 @@ use crate::app::{
 use crate::i18n::tr;
 use crate::ui::components::preview_list::pointer_previews;
 use crate::ui::layout::{panel_header_height, panel_padding};
+use crate::ui::photo_contents;
 use crate::ui::sidebar::Sidebar;
 use eframe::egui::{self, Ui};
 use moduwu_design::ScrollFade;
@@ -29,9 +30,14 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp) {
                     .inner_margin(egui::Margin::symmetric(padding, 2))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width().max(1.0));
-                        match tab {
-                            SidePanelTab::History => show_history(ui, app),
-                            SidePanelTab::Info => Sidebar::show_info(ui, app),
+                        // Empty while a photo opens: the hints below are for
+                        // when none does.
+                        if !photo_contents::loading(app) {
+                            photo_contents::fade_in(ui);
+                            match tab {
+                                SidePanelTab::History => show_history(ui, app),
+                                SidePanelTab::Info => Sidebar::show_info(ui, app),
+                            }
                         }
                         ui.add_space(moduwu_design::SPACE_SM);
                     });

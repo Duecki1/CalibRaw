@@ -3,7 +3,7 @@ use super::*;
 use crate::app::Shortcuts;
 use crate::i18n::{tr, tr_fmt};
 use crate::sidecar::{PhotoFlag, PhotoReview};
-use crate::ui::theme;
+use crate::ui::{photo_contents, theme};
 use moduwu_design::GlyphPlace;
 
 const STAR_COLOR: Color32 = Color32::from_rgb(234, 195, 112);
@@ -624,20 +624,26 @@ pub(super) fn menu_review_row(
 }
 
 /// The open photo's rating and flag editor; `false` when no photo is open.
+/// While one opens, its place is kept empty.
 pub(crate) fn show_current_photo_review(ui: &mut Ui, app: &mut CalibRawApp, compact: bool) -> bool {
+    let full = !compact && app.caps().has_folders() && ui.available_width() >= EDITOR_WIDTH;
+    let width = if full {
+        EDITOR_WIDTH
+    } else {
+        COMPACT_REVIEW_EDITOR_WIDTH
+    };
+    let size = egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).control_height);
+    if photo_contents::loading(app) {
+        ui.allocate_space(size);
+        return false;
+    }
     if current_document_id(app).is_none() {
         return false;
     }
     const ID: &str = "develop-photo-review";
     let review = app.develop.review;
-    let change = if !compact && app.caps().has_folders() && ui.available_width() >= EDITOR_WIDTH {
-        let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(
-                EDITOR_WIDTH,
-                moduwu_design::Metrics::of(ui.ctx()).control_height,
-            ),
-            Sense::hover(),
-        );
+    let change = if full {
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         review_editor(ui, rect, ID, review)
     } else {
         compact_review_editor(ui, ID, review)
