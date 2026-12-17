@@ -700,7 +700,10 @@ because it must leave holes in its scrim. A dialog that opens over it stacks
 above it, and the tutorial waits underneath. Its buttons, the arrow keys and
 a swipe across the screen turn the page (`ui/guide/overlay/input.rs`); the
 swipe turns it as the finger lifts, and for patent reasons given there its
-cards neither follow the finger nor bounce at the ends. Its springs
+cards neither follow the finger nor bounce at the ends. On narrow windows the
+buttons sit in a card under the page dots, with a Swipe hint on touch. The bar
+takes its place together with the text cards (`callout::Page`), so neither
+covers the other at any window shape with room for both. Its springs
 (`ui/guide/motion.rs`) and its bar are presentation that would belong in
 Moduwu and move there once Moduwu takes them.
 

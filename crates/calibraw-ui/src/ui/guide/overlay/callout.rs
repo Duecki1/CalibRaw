@@ -3,7 +3,7 @@
 //! keeps its side of the spot while it still fits there, and glides when it
 //! has to move.
 
-use super::{covered, overlap, Target, TourView};
+use super::{overlap, Target, TourView};
 use crate::ui::guide;
 use crate::ui::guide::motion::{self, Clock, Spring, SpringPos};
 use crate::ui::guide::tour::{Spot, MAX_SPOTS};
@@ -52,8 +52,7 @@ struct Callouts {
 struct Card {
     /// Where the card goes.
     target: Rect,
-    /// The side of its spot it is on; `None` over the spot, where no side has
-    /// room.
+    /// The side of its spot it is on; `None` where no side has room.
     side: Option<Side>,
     /// The spot it points at.
     spot: Rect,
@@ -110,27 +109,121 @@ impl Text {
     }
 }
 
-/// Where the cards are going, for the bar to keep clear of.
-pub(super) fn rects(motion: &CalloutMotion) -> Vec<Rect> {
-    motion
-        .shown
-        .iter()
-        .flat_map(|shown| shown.cards.iter().flatten())
-        .filter(|card| card.alpha.value() > 0.0)
-        .map(|card| card.target)
-        .collect()
+/// Something a card keeps clear of, and how much covering a square point of
+/// it counts.
+#[derive(Clone, Copy)]
+struct Obstacle {
+    rect: Rect,
+    weight: f32,
 }
 
-/// Lays out the cards of the page shown, clear of the spots in `targets`
-/// and the `bar`, and fades between pages: the shown page's cards fade out,
-/// then the new page's are laid out and fade in while their arrows grow.
-/// Returns whether they still move.
+impl Obstacle {
+    /// What a page points at: better covered than any text or button.
+    const fn spot(rect: Rect) -> Self {
+        Self { rect, weight: 1.0 }
+    }
+
+    /// The bar or another card, which nothing may cover while there is room.
+    const fn solid(rect: Rect) -> Self {
+        Self {
+            rect,
+            weight: 100.0,
+        }
+    }
+}
+
+/// How much `rect` covers of `obstacles`, by their weight.
+fn cover(rect: Rect, obstacles: &[Obstacle]) -> f32 {
+    obstacles
+        .iter()
+        .map(|other| overlap(rect, other.rect) * other.weight)
+        .sum()
+}
+
+/// Where each card goes, and on which side of its spot.
+type Placed = [Option<(Rect, Option<Side>)>; MAX_SPOTS];
+
+/// The cards the page in `view` shows, laid out but not yet placed: the bar
+/// tries its places against them before they move.
+pub(super) struct Page {
+    texts: [Option<Text>; MAX_SPOTS],
+    /// The side each card was on, and where one waiting for its spot is.
+    sides: [Option<Side>; MAX_SPOTS],
+    waiting: [Option<Rect>; MAX_SPOTS],
+    targets: [Target; MAX_SPOTS],
+    safe: Rect,
+}
+
+impl Page {
+    pub(super) fn of(
+        ui: &egui::Ui,
+        motion: &CalloutMotion,
+        view: &TourView<'_>,
+        targets: &[Target; MAX_SPOTS],
+        safe: Rect,
+    ) -> Self {
+        let cards = motion
+            .shown
+            .as_ref()
+            .filter(|shown| shown.page == view.page)
+            .map(|shown| &shown.cards);
+        let card = |index: usize| cards.and_then(|cards| cards[index].as_ref());
+        Self {
+            texts: std::array::from_fn(|index| {
+                let shows = targets[index].rect().is_some();
+                let spot = view.spots.get(index).filter(|_| shows)?;
+                Some(Text::of(ui, spot, safe))
+            }),
+            sides: std::array::from_fn(|index| card(index).and_then(|card| card.side)),
+            waiting: std::array::from_fn(|index| {
+                card(index)
+                    .filter(|_| matches!(targets[index], Target::Pending))
+                    .map(|card| card.target)
+            }),
+            targets: *targets,
+            safe,
+        }
+    }
+
+    /// Where each card goes with the bar at `bar`, and on which side of its
+    /// spot; and what the bar and the cards then cover of each other and of
+    /// the spots, by weight. Cards keep clear of every spot, the bar, each
+    /// other and the cards waiting for their spots.
+    fn place(&self, bar: Rect) -> (Placed, f32) {
+        let spots = self.targets.iter().filter_map(|target| target.rect());
+        let mut obstacles: Vec<Obstacle> = spots.map(Obstacle::spot).collect();
+        obstacles.extend(self.waiting.iter().flatten().copied().map(Obstacle::solid));
+        let mut covered = cover(bar, &obstacles);
+        obstacles.push(Obstacle::solid(bar));
+        let mut placed: Placed = [None; MAX_SPOTS];
+        for (index, place_of) in placed.iter_mut().enumerate() {
+            let (Some(text), Some(target)) = (&self.texts[index], self.targets[index].rect())
+            else {
+                continue;
+            };
+            let size = text.card_size();
+            let (rect, side) = place(target, size, &obstacles, self.safe, self.sides[index]);
+            covered += cover(rect, &obstacles);
+            obstacles.push(Obstacle::solid(rect));
+            *place_of = Some((rect, side));
+        }
+        (placed, covered)
+    }
+
+    /// How much the bar at `bar` and the cards placed around it cover of each
+    /// other and of the spots, by weight.
+    pub(super) fn cover_with_bar(&self, bar: Rect) -> f32 {
+        self.place(bar).1
+    }
+}
+
+/// Places the cards of `page`, the page in `view`, around the `bar`, and fades
+/// between pages: the shown page's cards fade out, then the new page's fade in
+/// while their arrows grow. Returns whether they still move.
 pub(super) fn step(
-    ui: &egui::Ui,
     motion: &mut CalloutMotion,
     view: &TourView<'_>,
-    targets: &[Target; MAX_SPOTS],
-    safe: Rect,
+    page: Page,
     bar: Rect,
     clock: Clock,
 ) -> bool {
@@ -155,26 +248,12 @@ pub(super) fn step(
     // A card whose spot shows only once the page has faded in fades in on
     // its own.
     let late = motion.fade.value() > 0.0;
-    // Cards keep clear of every spot, the bar, each other and the cards
-    // waiting for their spots.
-    let mut avoid: Vec<Rect> = targets.iter().filter_map(|target| target.rect()).collect();
-    avoid.push(bar);
-    avoid.extend(
-        shown
-            .cards
-            .iter()
-            .zip(targets)
-            .filter(|(_, target)| matches!(target, Target::Pending))
-            .filter_map(|(card, _)| card.as_ref().map(|card| card.target)),
-    );
+    let (placed, _) = page.place(bar);
     let mut moving = false;
-    for (index, slot) in shown.cards.iter_mut().enumerate() {
-        match (view.spots.get(index), targets[index]) {
-            (Some(spot), Target::Shown(target)) => {
-                let text = Text::of(ui, spot, safe);
-                let previous = slot.as_ref().and_then(|card| card.side);
-                let (rect, side) = place(target, text.card_size(), &avoid, safe, previous);
-                avoid.push(rect);
+    let cards = shown.cards.iter_mut().zip(page.targets);
+    for ((slot, target), (placed, text)) in cards.zip(placed.into_iter().zip(page.texts)) {
+        match (target, placed.zip(text)) {
+            (Target::Shown(target), Some(((rect, side), text))) => {
                 let card = slot.get_or_insert_with(|| Card {
                     target: rect,
                     side,
@@ -197,7 +276,7 @@ pub(super) fn step(
             }
             // Its spot waits for its thing to scroll into view, and the card
             // waits where it was.
-            (Some(_), Target::Pending) => {}
+            (Target::Pending, _) => {}
             // A spot that went keeps its card where it was while it fades.
             _ => {
                 if let Some(card) = slot {
@@ -212,94 +291,104 @@ pub(super) fn step(
 }
 
 /// Where the card of `size` for the spot at `target` goes, and on which side
-/// of it: beside it where a side has room. Of the places beside it, the one
-/// covering least of `avoid`; then one centred on the spot rather than slid
-/// along it; then the one nearest the middle of the window, where panels and
-/// bars are not. It keeps the side it was on, `previous`, while that covers
-/// about as little. Where no side has room, it goes over the spot.
+/// of it: beside it where a side has room, or else over it or anywhere clear.
+/// Of these places, the one covering least of `obstacles`, the spot itself
+/// among them; then one centred on the spot rather than slid away from it;
+/// then the one nearest the middle of the window, where panels and bars are
+/// not. It keeps the side it was on, `previous`, while that covers about as
+/// little.
 fn place(
     target: Rect,
     size: Vec2,
-    avoid: &[Rect],
+    obstacles: &[Obstacle],
     safe: Rect,
     previous: Option<Side>,
 ) -> (Rect, Option<Side>) {
-    let places: Vec<Place> = Side::ALL
+    let rated = |side: Option<Side>, rect: Rect, slid: f32| Place {
+        side,
+        rect,
+        cover: cover(rect, obstacles),
+        slid,
+        from_middle: rect.center().distance(safe.center()),
+    };
+    let mut places: Vec<Place> = Side::ALL
         .into_iter()
         .filter(|side| side.room(target, safe) >= side.needs(size))
         .flat_map(|side| {
-            side.candidates(target, size, avoid, safe)
+            side.candidates(target, size, obstacles, safe)
                 .into_iter()
-                .map(move |(rect, slid)| (side, rect, slid))
-        })
-        .map(|(side, rect, slid)| Place {
-            side,
-            rect,
-            cover: covered(rect, avoid),
-            slid,
-            from_middle: rect.center().distance(safe.center()),
+                .map(move |(rect, slid)| rated(Some(side), rect, slid))
         })
         .collect();
+    let least = |places: &[Place]| {
+        places
+            .iter()
+            .map(|place| place.cover)
+            .fold(f32::INFINITY, f32::min)
+    };
+    if least(&places) > 0.0 {
+        let anywhere = anywhere(target, size, obstacles, safe);
+        places.extend(
+            anywhere
+                .into_iter()
+                .map(|(rect, slid)| rated(None, rect, slid)),
+        );
+    }
     let order = |a: &&Place, b: &&Place| {
         a.cover
             .total_cmp(&b.cover)
             .then(a.slid.total_cmp(&b.slid))
             .then(a.from_middle.total_cmp(&b.from_middle))
     };
-    let least = places
-        .iter()
-        .map(|place| place.cover)
-        .fold(f32::INFINITY, f32::min);
+    let least = least(&places);
     let kept = previous.and_then(|previous| {
         places
             .iter()
-            .filter(|place| place.side == previous && place.cover <= least + KEEP_SIDE_SLACK)
+            .filter(|place| place.side == Some(previous) && place.cover <= least + KEEP_SIDE_SLACK)
             .min_by(order)
     });
-    match kept.or_else(|| places.iter().min_by(order)) {
-        Some(place) => (place.rect, Some(place.side)),
-        None => (over(target, size, avoid, safe), None),
-    }
+    kept.or_else(|| places.iter().min_by(order)).map_or_else(
+        || {
+            let centred = Rect::from_center_size(target.center(), size);
+            (keep_inside(centred, safe), None)
+        },
+        |place| (place.rect, place.side),
+    )
 }
 
-/// A place for a card beside its spot.
+/// A place for a card.
 struct Place {
-    side: Side,
+    /// The side of the spot it is on; `None` where it is not beside it.
+    side: Option<Side>,
     rect: Rect,
-    /// How much of what the card keeps clear of it covers, in square points.
+    /// What it covers of what the card keeps clear of ([`cover`]).
     cover: f32,
-    /// How far it slid along the spot from the middle of its side.
+    /// How far it slid from the middle of its side, or from the middle of the
+    /// spot.
     slid: f32,
     /// How far it is from the middle of the window.
     from_middle: f32,
 }
 
-/// The card of `size` over the spot at `target`, where no side has room:
-/// centred on it, or slid clear of what that covers of `avoid` but the spot
-/// itself, whichever covers least, and of those the nearest the spot.
-fn over(target: Rect, size: Vec2, avoid: &[Rect], safe: Rect) -> Rect {
-    let others: Vec<Rect> = avoid
-        .iter()
-        .copied()
-        .filter(|other| *other != target)
-        .collect();
+/// The places for a card of `size` that is not beside the spot at `target`:
+/// centred on it, at the edges of `safe`, and just clear of each of
+/// `obstacles`, in every combination across and down; each with how far it is
+/// from the middle of the spot.
+fn anywhere(target: Rect, size: Vec2, obstacles: &[Obstacle], safe: Rect) -> Vec<(Rect, f32)> {
     let centred = keep_inside(Rect::from_center_size(target.center(), size), safe);
-    let slid = others
+    let mut across = vec![centred.left(), safe.left(), safe.right() - size.x];
+    let mut down = vec![centred.top(), safe.top(), safe.bottom() - size.y];
+    for other in obstacles {
+        let [above, below, left, right] = clear_of(centred, other.rect);
+        across.extend([left.left(), right.left()]);
+        down.extend([above.top(), below.top()]);
+    }
+    across
         .iter()
-        .filter(|other| overlap(centred, **other) > 0.0)
-        .flat_map(|other| clear_of(centred, *other))
-        .map(|rect| keep_inside(rect, safe));
-    std::iter::once(centred)
-        .chain(slid)
-        .map(|rect| {
-            (
-                rect,
-                covered(rect, &others),
-                rect.center().distance(target.center()),
-            )
-        })
-        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)))
-        .map_or(centred, |(rect, ..)| rect)
+        .flat_map(|&x| down.iter().map(move |&y| egui::pos2(x, y)))
+        .map(|min| keep_inside(Rect::from_min_size(min, size), safe))
+        .map(|rect| (rect, rect.center().distance(centred.center())))
+        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -330,9 +419,15 @@ impl Side {
     }
 
     /// The card of `size` on this side of `target`: centred on it, and slid
-    /// along it clear of each of `avoid` the centred one covers, as long as
+    /// along it clear of each of `obstacles` the centred one covers, as long as
     /// it still faces the spot; each with how far it slid.
-    fn candidates(self, target: Rect, size: Vec2, avoid: &[Rect], safe: Rect) -> Vec<(Rect, f32)> {
+    fn candidates(
+        self,
+        target: Rect,
+        size: Vec2,
+        obstacles: &[Obstacle],
+        safe: Rect,
+    ) -> Vec<(Rect, f32)> {
         let center = target.center();
         let min = match self {
             Self::Right => egui::pos2(target.right() + GAP, center.y - size.y * 0.5),
@@ -347,8 +442,9 @@ impl Side {
             Self::Right | Self::Left => 0..2,
             Self::Below | Self::Above => 2..4,
         };
-        let slid = avoid
+        let slid = obstacles
             .iter()
+            .map(|other| &other.rect)
             .filter(|other| overlap(centred, **other) > 0.0)
             .flat_map(|other| clear_of(centred, *other)[along.clone()].to_vec())
             .map(|rect| keep_inside(rect, safe))
@@ -421,10 +517,8 @@ pub(super) fn paint(ui: &egui::Ui, motion: &CalloutMotion, opacity: f32) {
         let mut painter = ui.painter().clone();
         painter.multiply_opacity(alpha);
         let rect = card.rect();
-        if card.side.is_some() {
-            if let Some((from, to)) = arrow_between(rect, card.spot) {
-                paint_arrow(&painter, from, to, card.growth.value(), arrow);
-            }
+        if let Some((from, to)) = arrow_between(rect, card.spot) {
+            paint_arrow(&painter, from, to, card.growth.value(), arrow);
         }
         guide::paint_card(&painter, visuals, rect, radius);
         let text = rect.shrink(PADDING);

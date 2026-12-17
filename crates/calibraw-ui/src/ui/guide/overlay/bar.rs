@@ -3,10 +3,12 @@
 //! an edge of the window, clear of the spots and callouts, and moves only
 //! when what a page points at would be under it.
 
-use super::{covered, TourEvent, TourView, EDGE_MARGIN};
+use super::{TourEvent, TourView, EDGE_MARGIN};
 use crate::i18n::{tr, tr_fmt};
 use crate::ui::guide::motion::{self, Clock, Spring};
 use eframe::egui::{self, Rect, Vec2};
+use moduwu_design::ButtonKind;
+use std::time::Duration;
 
 /// Narrower windows stack the bar in rows.
 const STACKED_WIDTH: f32 = 520.0;
@@ -17,6 +19,20 @@ const DOT_RADIUS: f32 = 3.0;
 /// The current page's dot is drawn out this wide.
 const CURRENT_DOT: f32 = 16.0;
 const DOT_GAP: f32 = 6.0;
+/// The stacked bar's padding, and the space between its rows.
+const STACKED_PADDING: f32 = 8.0;
+const STACKED_ROW_GAP: f32 = 2.0;
+/// The swipe hint's hand, its distance from the bar's content edge and from
+/// its word.
+const HINT_GLYPH: f32 = 20.0;
+const HINT_INSET: f32 = 8.0;
+const HINT_GAP: f32 = 6.0;
+/// How far the hand sweeps, in points, how long that takes and how often it
+/// does, in seconds, and how long a frame of it lasts.
+const HINT_SWEEP: f32 = 7.0;
+const HINT_SWEEP_SECONDS: f64 = 0.7;
+const HINT_PERIOD: f64 = 2.4;
+const HINT_FRAME: f64 = 1.0 / 60.0;
 
 /// The places the bar may take, as fractions of the room it has across
 /// (0 left, 1 right) and down (0 bottom, 1 top), the bottom middle first.
@@ -42,6 +58,9 @@ pub(super) struct BarMotion {
     size: Option<Vec2>,
     /// Where the current page's dot is, as a page position that glides.
     dot: Spring,
+    /// When the bar was first drawn, by the input clock: the swipe hint's
+    /// sweeps are timed from then.
+    opened: Option<f64>,
 }
 
 /// The bar's place this frame, the place it moves to and whether it or its
@@ -57,22 +76,28 @@ fn stacked(safe: Rect) -> bool {
     safe.width() + 2.0 * EDGE_MARGIN < STACKED_WIDTH
 }
 
-/// Moves the bar on by a frame in `safe`. It stays where it is unless that
-/// covers some of `obstacles` (the spots, and the callouts as last placed),
-/// and then takes the place covering clearly least of them.
+/// Moves the bar on by a frame in `safe`. `covers` says how much the bar at a
+/// place, and the cards around it, would cover of each other and the spots. It
+/// stays where it is unless that is something, and then takes the place where
+/// it is clearly least.
 pub(super) fn step(
     ui: &egui::Ui,
     motion: &mut BarMotion,
     view: &TourView<'_>,
     safe: Rect,
-    obstacles: &[Rect],
+    covers: impl Fn(Rect) -> f32,
     clock: Clock,
 ) -> BarPlace {
     // Before it was first drawn the bar's size is a guess; that frame shows
     // the scrim only beginning to fade in.
     let mut size = motion.size.unwrap_or_else(|| {
-        let row = moduwu_design::labelled_icon_button_height(ui.ctx()) + 2.0 * PADDING;
-        egui::vec2(360.0_f32.min(safe.width()), row)
+        let row = moduwu_design::labelled_icon_button_height(ui.ctx());
+        let height = if stacked(safe) {
+            2.0 * (row + STACKED_PADDING) + STACKED_ROW_GAP
+        } else {
+            row + 2.0 * PADDING
+        };
+        egui::vec2(360.0_f32.min(safe.width()), height)
     });
     if stacked(safe) {
         size.x = safe.width();
@@ -83,10 +108,10 @@ pub(super) fn step(
         Rect::from_min_size(egui::pos2(x, y), size)
     };
     let mut place = motion.place.unwrap_or(PLACES[0]);
-    let mut least = covered(at(place), obstacles);
+    let mut least = covers(at(place));
     if least > 0.0 {
         for other in PLACES {
-            let cover = covered(at(other), obstacles);
+            let cover = covers(at(other));
             // Clearly less, so the bar does not wander for a sliver.
             if cover + 1.0 < least {
                 (place, least) = (other, cover);
@@ -109,8 +134,10 @@ pub(super) fn step(
     }
 }
 
-/// A button of the bar: its label, what it asks for and how wide it is.
+/// A button of the bar: its look, its label, what it asks for and how wide it
+/// is.
 struct Choice {
+    kind: ButtonKind,
     label: &'static str,
     event: TourEvent,
     width: f32,
@@ -120,7 +147,8 @@ struct Choice {
 /// or Done, each as wide as the wider of its two labels on every page, so the
 /// bar keeps its size as they change.
 fn choices(ui: &egui::Ui, view: &TourView<'_>) -> [Choice; 2] {
-    let choice = |labels: [&'static str; 2], second: bool, event: TourEvent| Choice {
+    let choice = |kind, labels: [&'static str; 2], second: bool, event| Choice {
+        kind,
         label: labels[usize::from(second)],
         event,
         width: labels
@@ -130,6 +158,7 @@ fn choices(ui: &egui::Ui, view: &TourView<'_>) -> [Choice; 2] {
     };
     [
         choice(
+            ButtonKind::Secondary,
             [tr("Back"), tr("Don't show tutorials")],
             view.first(),
             if view.first() {
@@ -138,7 +167,12 @@ fn choices(ui: &egui::Ui, view: &TourView<'_>) -> [Choice; 2] {
                 TourEvent::Back
             },
         ),
-        choice([tr("Next"), tr("Done")], view.last(), TourEvent::Next),
+        choice(
+            ButtonKind::Primary,
+            [tr("Next"), tr("Done")],
+            view.last(),
+            TourEvent::Next,
+        ),
     ]
 }
 
@@ -153,12 +187,18 @@ pub(super) fn show(
 ) -> Option<TourEvent> {
     let visuals = ui.visuals().clone();
     let stacked = stacked(view.safe.shrink(EDGE_MARGIN));
-    let radius = if stacked {
-        moduwu_design::Metrics::of(ui.ctx()).card_radius
+    let (radius, padding) = if stacked {
+        (
+            moduwu_design::Metrics::of(ui.ctx()).card_radius,
+            STACKED_PADDING,
+        )
     } else {
-        moduwu_design::labelled_icon_button_height(ui.ctx()) * 0.5 + PADDING
+        let height = moduwu_design::labelled_icon_button_height(ui.ctx());
+        (height * 0.5 + PADDING, PADDING)
     };
     let dot = motion.dot.value();
+    let now = ui.input(|input| input.time);
+    let shown_for = now - *motion.opened.get_or_insert(now);
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(rect)
@@ -170,11 +210,11 @@ pub(super) fn show(
         .stroke(visuals.window_stroke)
         .shadow(visuals.popup_shadow)
         .corner_radius(radius)
-        .inner_margin(PADDING);
+        .inner_margin(padding);
     let shown = frame.show(&mut child, |ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(GAP);
         if stacked {
-            show_stacked(ui, view, rect.width() - 2.0 * PADDING, dot)
+            show_stacked(ui, view, rect.width() - 2.0 * padding, dot, shown_for)
         } else {
             show_row(ui, view, dot)
         }
@@ -187,57 +227,149 @@ pub(super) fn show(
 fn show_row(ui: &mut egui::Ui, view: &TourView<'_>, dot: f32) -> Option<TourEvent> {
     let [secondary, primary] = choices(ui, view);
     ui.horizontal(|ui| {
-        page_dots(ui, view, dot);
-        let secondary = button(ui, false, &secondary, secondary.width);
-        let primary = button(ui, true, &primary, primary.width);
+        if view.count > 1 {
+            let height = moduwu_design::labelled_icon_button_height(ui.ctx());
+            let size = egui::vec2(dots_width(view) + 2.0 * DOT_GAP, height);
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            page_dots(ui, rect, view, dot);
+        }
+        let secondary = button(ui, &secondary, secondary.width);
+        let primary = button(ui, &primary, primary.width);
         secondary.or(primary).or(close_button(ui))
     })
     .inner
 }
 
-/// The bar's content in rows `width` wide, for narrow windows. Its buttons
-/// share a row, halves where both fit, else the primary takes what the other
-/// leaves; where they do not fit in one, each has its own.
-fn show_stacked(ui: &mut egui::Ui, view: &TourView<'_>, width: f32, dot: f32) -> Option<TourEvent> {
+/// The bar's content in rows `width` wide, for narrow windows: a header over
+/// the buttons, or with a single page, which has no dots, close beside them
+/// where that fits. The buttons share a row, halves where both fit, else the
+/// primary takes what the other leaves; where they do not fit in one, each has
+/// its own.
+fn show_stacked(
+    ui: &mut egui::Ui,
+    view: &TourView<'_>,
+    width: f32,
+    dot: f32,
+    shown_for: f64,
+) -> Option<TourEvent> {
     let [secondary, primary] = choices(ui, view);
     ui.set_width(width);
-    let closed = ui
-        .horizontal(|ui| {
-            page_dots(ui, view, dot);
-            ui.with_layout(
-                egui::Layout::right_to_left(egui::Align::Center),
-                close_button,
-            )
-            .inner
-        })
-        .inner;
+    ui.spacing_mut().item_spacing.y = STACKED_ROW_GAP;
+    let beside_close = width - GAP - moduwu_design::labelled_icon_button_height(ui.ctx());
+    let natural = secondary.width + GAP + primary.width;
+    if view.count < 2 && natural <= beside_close {
+        return ui
+            .horizontal(|ui| {
+                let pressed = large_button(ui, &secondary, secondary.width);
+                let rest = beside_close - GAP - secondary.width;
+                let pressed = pressed.or(large_button(ui, &primary, rest));
+                pressed.or(close_button(ui))
+            })
+            .inner;
+    }
+    let closed = stacked_header(ui, view, width, dot, shown_for);
     let half = (width - GAP) * 0.5;
     let secondary_width = if secondary.width.max(primary.width) <= half {
         half
     } else {
         secondary.width
     };
-    let pressed = if secondary_width + GAP + primary.width <= width {
+    let pressed = if natural <= width {
         ui.horizontal(|ui| {
-            let pressed = button(ui, false, &secondary, secondary_width);
-            pressed.or(button(ui, true, &primary, width - GAP - secondary_width))
+            let pressed = large_button(ui, &secondary, secondary_width);
+            pressed.or(large_button(ui, &primary, width - GAP - secondary_width))
         })
         .inner
     } else {
-        let pressed = button(ui, false, &secondary, width);
-        pressed.or(button(ui, true, &primary, width))
+        let pressed = large_button(ui, &secondary, width);
+        pressed.or(large_button(ui, &primary, width))
     };
     closed.or(pressed)
 }
 
-/// Shows the button of `choice`, and returns what it asks for once pressed.
-fn button(ui: &mut egui::Ui, primary: bool, choice: &Choice, width: f32) -> Option<TourEvent> {
-    let kind = if primary {
-        moduwu_design::ButtonKind::Primary
+/// The stacked bar's first row: the swipe hint, the page dots in the middle
+/// and close.
+fn stacked_header(
+    ui: &mut egui::Ui,
+    view: &TourView<'_>,
+    width: f32,
+    dot: f32,
+    shown_for: f64,
+) -> Option<TourEvent> {
+    let height = moduwu_design::labelled_icon_button_height(ui.ctx());
+    let (header, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let close = header.with_min_x(header.right() - height);
+    let mut hint = header.with_max_x(close.left() - GAP);
+    if view.count > 1 {
+        let dots = Rect::from_center_size(header.center(), egui::vec2(dots_width(view), height));
+        page_dots(ui, dots, view, dot);
+        hint.max.x = dots.left() - GAP;
+    }
+    // A mouse turns the page with a swipe too, but has no use for being told.
+    if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
+        swipe_hint(ui, hint, view, shown_for);
+    }
+    close_button(&mut ui.new_child(egui::UiBuilder::new().max_rect(close)))
+}
+
+/// A hand with "Swipe" beside it, or alone where `rect` has no room for the
+/// word, at the left of `rect`. On the first page the hand sweeps left now and
+/// then.
+fn swipe_hint(ui: &egui::Ui, rect: Rect, view: &TourView<'_>, shown_for: f64) {
+    let color = ui.visuals().weak_text_color();
+    let hand = egui::pos2(rect.left() + HINT_INSET + HINT_GLYPH * 0.5, rect.center().y);
+    let sweep = if view.first() && view.takes_input() {
+        hint_sweep(ui.ctx(), shown_for)
     } else {
-        moduwu_design::ButtonKind::Secondary
+        0.0
     };
-    moduwu_design::labelled_icon_button(ui, kind, None, choice.label, Some(width))
+    moduwu_design::GlyphPlace::At(hand - egui::vec2(sweep * HINT_SWEEP, 0.0)).paint(
+        ui.painter(),
+        egui_phosphor::bold::HAND_SWIPE_LEFT,
+        egui::FontId::proportional(HINT_GLYPH),
+        color,
+    );
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let text = ui
+        .painter()
+        .layout_no_wrap(tr("Swipe").to_owned(), font, color);
+    let left = hand.x + HINT_GLYPH * 0.5 + HINT_GAP;
+    if left + text.size().x <= rect.right() {
+        let top = rect.center().y - text.size().y * 0.5;
+        ui.painter().galley(egui::pos2(left, top), text, color);
+    }
+    ui.interact(rect, ui.id().with("guide-swipe-hint"), egui::Sense::hover())
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, tr("Swipe")));
+}
+
+/// How far the hint's hand has swept, from 0 to 1 and back, `shown_for`
+/// seconds after the bar opened. Each period starts with a rest; where
+/// animations are off it only rests.
+fn hint_sweep(ctx: &egui::Context, shown_for: f64) -> f32 {
+    if ctx.global_style().animation_time <= 0.0 {
+        return 0.0;
+    }
+    let sweeping = shown_for % HINT_PERIOD - (HINT_PERIOD - HINT_SWEEP_SECONDS);
+    let (sweep, next_frame) = if sweeping >= 0.0 {
+        let way = (sweeping / HINT_SWEEP_SECONDS) as f32;
+        ((way * std::f32::consts::PI).sin(), HINT_FRAME)
+    } else {
+        (0.0, -sweeping)
+    };
+    ctx.request_repaint_after(Duration::from_secs_f64(next_frame));
+    sweep
+}
+
+/// Shows the button of `choice`, and returns what it asks for once pressed.
+fn button(ui: &mut egui::Ui, choice: &Choice, width: f32) -> Option<TourEvent> {
+    moduwu_design::labelled_icon_button(ui, choice.kind, None, choice.label, Some(width))
+        .clicked()
+        .then_some(choice.event)
+}
+
+/// A [`button`] with a taller surface, for the stacked bar.
+fn large_button(ui: &mut egui::Ui, choice: &Choice, width: f32) -> Option<TourEvent> {
+    moduwu_design::large_labelled_icon_button(ui, choice.kind, None, choice.label, Some(width))
         .clicked()
         .then_some(choice.event)
 }
@@ -249,20 +381,16 @@ fn close_button(ui: &mut egui::Ui) -> Option<TourEvent> {
         .then_some(TourEvent::Close)
 }
 
-/// A dot for each page that shows. The current page's is drawn out wide in
-/// the accent; `dot`, the current page's position as it glides, moves the
-/// wide one from page to page.
-fn page_dots(ui: &mut egui::Ui, view: &TourView<'_>, dot: f32) {
-    if view.count < 2 {
-        return;
-    }
-    let height = moduwu_design::labelled_icon_button_height(ui.ctx());
-    let dots = view.count as f32;
-    let width = (dots - 1.0) * (2.0 * DOT_RADIUS + DOT_GAP) + CURRENT_DOT;
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(width + 2.0 * DOT_GAP, height),
-        egui::Sense::hover(),
-    );
+/// How wide the page dots are.
+fn dots_width(view: &TourView<'_>) -> f32 {
+    (view.count as f32 - 1.0) * (2.0 * DOT_RADIUS + DOT_GAP) + CURRENT_DOT
+}
+
+/// A dot for each page that shows, in the middle of `rect`. The current
+/// page's is drawn out wide in the accent; `dot`, the current page's position
+/// as it glides, moves the wide one from page to page.
+fn page_dots(ui: &egui::Ui, rect: Rect, view: &TourView<'_>, dot: f32) {
+    let response = ui.interact(rect, ui.id().with("guide-dots"), egui::Sense::hover());
     let label = tr_fmt(
         "Page {page} of {count}",
         &[("page", &(view.position + 1)), ("count", &view.count)],
@@ -273,7 +401,7 @@ fn page_dots(ui: &mut egui::Ui, view: &TourView<'_>, dot: f32) {
         visuals.weak_text_color(),
         moduwu_design::selection_outline(visuals),
     );
-    let mut left = rect.left() + DOT_GAP;
+    let mut left = rect.center().x - dots_width(view) * 0.5;
     for index in 0..view.count {
         // How much of the current page's dot this one is.
         let current = (1.0 - (index as f32 - dot).abs()).clamp(0.0, 1.0);

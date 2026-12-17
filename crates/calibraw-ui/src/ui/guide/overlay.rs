@@ -197,21 +197,13 @@ fn draw(
     for (slot, target) in motion.slots.iter_mut().zip(targets) {
         moving |= step_slot(slot, target, clock);
     }
-    // The bar keeps clear of the spots and of the cards as last placed; the
-    // cards then keep clear of the bar where it goes.
-    let mut obstacles: Vec<Rect> = targets.iter().filter_map(|target| target.rect()).collect();
-    obstacles.extend(callout::rects(&motion.callouts));
-    let bar = bar::step(ui, &mut motion.bar, view, safe, &obstacles, clock);
+    // The bar takes its place with the page's cards as they would go around
+    // it, so the two are never placed over each other while there is room.
+    let page = callout::Page::of(ui, &motion.callouts, view, &targets, safe);
+    let covers = |bar: Rect| page.cover_with_bar(bar);
+    let bar = bar::step(ui, &mut motion.bar, view, safe, covers, clock);
     moving |= bar.moving;
-    moving |= callout::step(
-        ui,
-        &mut motion.callouts,
-        view,
-        &targets,
-        safe,
-        bar.target,
-        clock,
-    );
+    moving |= callout::step(&mut motion.callouts, view, page, bar.target, clock);
 
     // Closing fades everything with the scrim alone, the spots staying open.
     let opacity = motion.scrim.value();
@@ -223,10 +215,11 @@ fn draw(
         .collect();
     scrim::paint(ui, screen, &holes, opacity);
     paint_spots(ui, &holes, opacity);
-    callout::paint(ui, &motion.callouts, opacity);
     // Under the bar, whose buttons keep their taps.
     let swiped = input::swipe(ui, view, screen, &mut motion.swipe);
     let event = bar::show(ui, view, &mut motion.bar, bar.rect, opacity).or(swiped);
+    // Over the bar, which glides past a card without covering its text.
+    callout::paint(ui, &motion.callouts, opacity);
 
     if view.closing && opacity < 0.01 {
         return Some(TourEvent::Finished);
@@ -304,11 +297,6 @@ fn overlap(a: Rect, b: Rect) -> f32 {
     } else {
         0.0
     }
-}
-
-/// How much of `others` `rect` covers, in square points.
-fn covered(rect: Rect, others: &[Rect]) -> f32 {
-    others.iter().map(|other| overlap(rect, *other)).sum()
 }
 
 /// Moves `slot` towards `target`: a new spot is dragged open from its

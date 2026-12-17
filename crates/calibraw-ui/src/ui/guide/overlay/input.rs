@@ -27,9 +27,8 @@ pub(super) fn keys(ctx: &egui::Context, view: &TourView<'_>) -> Option<TourEvent
     })
 }
 
-/// A swipe anywhere on `screen`: to the left for Next, to the right for Back.
-/// `from` keeps where it began. The last page has nothing after it, so only
-/// Done closes the tutorial and a swipe too many does not.
+/// A swipe anywhere on `screen`: to the left for Next, which is Done on the
+/// last page, to the right for Back. `from` keeps where it began.
 ///
 /// The page turns once the finger lifts, so moving it back calls the turn
 /// off. Nothing follows the finger and nothing bounces at the first and last
@@ -63,7 +62,7 @@ pub(super) fn swipe(
     if travel.x.abs() < SWIPE_DISTANCE || travel.x.abs() <= travel.y.abs() {
         None
     } else if travel.x < 0.0 {
-        (!view.last()).then_some(TourEvent::Next)
+        Some(TourEvent::Next)
     } else {
         (!view.first()).then_some(TourEvent::Back)
     }
