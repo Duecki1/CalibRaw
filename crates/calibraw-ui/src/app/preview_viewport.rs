@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::ui::preview::{
-    BrushDragInput, CompareAxis, CompareView, Preview, PreviewDetailImage, PreviewPlaceholder,
-    PreviewViewportInput,
+    BrushDragInput, CompareAxis, CompareView, PhotoArea, Preview, PreviewDetailImage,
+    PreviewPlaceholder, PreviewViewportInput,
 };
 
 pub(crate) enum PreviewViewportAction {
@@ -47,14 +47,14 @@ impl CalibRawApp {
         ui: &mut egui::Ui,
         frame: &eframe::Frame,
         unobscured: Option<egui::Rect>,
-        photo: Option<egui::Rect>,
+        photo: Option<PhotoArea>,
     ) {
         let exposed = unobscured.unwrap_or_else(|| ui.available_rect_before_wrap());
         crate::ui::preview::remember_exposed_canvas(ui.ctx(), exposed);
         if !self.full_screen() {
             crate::ui::sidebar::Sidebar::show_histogram_overlay(ui.ctx(), self, exposed);
         }
-        let photo = photo.or(unobscured);
+        let photo = photo.or(unobscured.map(PhotoArea::clear));
         let compare = self
             .compare_canvas()
             .filter(|_| self.preview_base_pipeline().is_some());
@@ -92,7 +92,7 @@ impl CalibRawApp {
         self.show_preview_canvas(
             &mut edit_ui,
             frame,
-            unobscured.map(|_| edit_view),
+            unobscured.map(|_| PhotoArea::clear(edit_view)),
             Some(compare),
             Some(CompareView {
                 ui: &mut other_ui,
@@ -108,10 +108,11 @@ impl CalibRawApp {
         &mut self,
         ui: &mut egui::Ui,
         frame: &eframe::Frame,
-        unobscured: Option<egui::Rect>,
+        area: Option<PhotoArea>,
         compare: Option<CompareCanvas>,
         other: Option<CompareView<'_>>,
     ) {
+        let unobscured = area.map(|area| area.fit);
         let canvas = Preview::begin_canvas(ui, self.preview_backdrop_color(), unobscured);
         if self.preview_base_pipeline().is_none() && self.preview_is_preparing() {
             self.refresh_develop_loading_thumbnail(ui.ctx());
@@ -149,7 +150,7 @@ impl CalibRawApp {
         };
 
         let input = PreviewViewportInput::of(self, (pipeline_width, pipeline_height));
-        let Some((mut viewport, actions)) = Preview::begin_viewport(ui, canvas, &input, unobscured)
+        let Some((mut viewport, actions)) = Preview::begin_viewport(ui, canvas, &input, area)
         else {
             return;
         };

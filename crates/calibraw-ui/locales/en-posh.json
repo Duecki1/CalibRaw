@@ -2324,6 +2324,8 @@
   "{format} · camera RAW": "{format} · camera RAW",
   "Transparency": "Translucence",
   "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Permits the photograph to show through the top bar and the upper part of the tool panel whilst you edit. Kindly switch it off for solid bars.",
+  "Reduce animation": "Restrain the animation",
+  "Panels, menus and other controls change at once instead of moving or fading. Progress indicators stay.": "Panels, menus and sundry controls change forthwith rather than gliding or fading about. Progress indicators remain.",
   "Object mask quality": "Object mask quality",
   "Applies to newly generated object masks, also in Subject refinement.\nLow: fastest\nMedium: closer edges on fine detail · 870 MB download, takes longer\nHigh: Medium with refined edges · 1.1 GB download, for computers with a dedicated GPU": "Applies to newly generated object masks, also in Subject refinement.\nLow: the swiftest\nMedium: closer edges on fine detail · 870 MB download, takes rather longer\nHigh: Medium with refined edges · 1.1 GB download, for computers blessed with a dedicated GPU",
   "SAM 2.1 Hiera Tiny uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "SAM 2.1 Hiera Tiny employs an encoder and decoder with local edge-aware tidying. Licence: Apache-2.0.",

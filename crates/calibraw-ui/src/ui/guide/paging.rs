@@ -350,7 +350,7 @@ fn swipe_hint(ui: &egui::Ui, rect: Rect, paging: Paging, shown_for: f64) {
 /// seconds after the controls opened. Each period starts with a rest; where
 /// animations are off it only rests.
 fn hint_sweep(ctx: &egui::Context, shown_for: f64) -> f32 {
-    if ctx.global_style().animation_time <= 0.0 {
+    if !super::motion::enabled(ctx) {
         return 0.0;
     }
     let sweeping = shown_for % HINT_PERIOD - (HINT_PERIOD - HINT_SWEEP_SECONDS);

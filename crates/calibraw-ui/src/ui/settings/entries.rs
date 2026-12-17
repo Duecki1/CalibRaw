@@ -220,6 +220,10 @@ const APPEARANCE: &[Setting] = &[
         "Makes text, controls and panels larger or smaller. The photo keeps its full sharpness.",
         Settings::show_ui_scale).in_setup(SetupSection::Appearance),
     Setting::form("design", "Design", "", Settings::show_design).in_setup(SetupSection::Appearance),
+    Setting::switch("reduce-animation", "Reduce animation",
+        "Panels, menus and other controls change at once instead of moving or fading. Progress indicators stay.",
+        |app| app.preferences.reduce_animation, CalibRawApp::set_reduce_animation)
+        .in_setup(SetupSection::Appearance),
     Setting::form("preview-background", "Preview background",
         "Changes only the canvas around the photo. Toolbars, sidebars, and panels keep the selected design.",
         Settings::show_backdrop).in_setup(SetupSection::Appearance),

@@ -2331,6 +2331,8 @@
   "{format} · camera RAW": "{format} · 相機 RAW",
   "Transparency": "透明效果",
   "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "編輯時，讓相片透過頂部列和工具面板上方顯示出來。關閉後將使用不透明的列。",
+  "Reduce animation": "減少動畫",
+  "Panels, menus and other controls change at once instead of moving or fading. Progress indicators stay.": "面板、選單和其他控制項會立即切換，不再移動或淡入淡出。進度指示器保留。",
   "Object mask quality": "對象遮色片品質",
   "Applies to newly generated object masks, also in Subject refinement.\nLow: fastest\nMedium: closer edges on fine detail · 870 MB download, takes longer\nHigh: Medium with refined edges · 1.1 GB download, for computers with a dedicated GPU": "套用於新產生的對象遮色片，也包括主體細化。\n低：最快\n中：細部邊緣更貼合 · 下載 870 MB，耗時較長\n高：在「中」的基礎上細化邊緣 · 下載 1.1 GB，適用於配備獨立 GPU 的電腦",
   "SAM 2.1 Hiera Tiny uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "SAM 2.1 Hiera Tiny 使用編碼器和解碼器，並進行顧及邊緣的本機清理。授權條款：Apache-2.0。",

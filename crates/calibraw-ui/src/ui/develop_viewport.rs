@@ -3,6 +3,8 @@
 
 use crate::app::{canvas_gesture, CalibRawApp, SidebarTab};
 use crate::i18n::tr;
+use crate::ui::guide::motion::{Clock, Spring};
+use crate::ui::preview::PhotoArea;
 use crate::ui::sidebar::{ContextBar, Sidebar};
 use crate::ui::top_bar::TopBar;
 use eframe::egui::{self, Color32, ColorImage, Rect, Sense, TextureHandle, TextureOptions, Ui};
@@ -23,8 +25,16 @@ const AUTO_ROWS: f32 = 3.0;
 const SLIDER_ROW_HEIGHT: f32 = 48.0;
 /// The largest share of the screen height Edit's automatic height takes.
 const AUTO_MAX_SHARE: f32 = 0.34;
-/// How long the sheet takes to reach the height it rests at, in seconds.
+/// How long the floating mask list takes to reach its corner, in seconds.
 pub(crate) const SETTLE_ANIMATION: f32 = 0.15;
+/// Stiffness of the springs that take the sheet and the photo to where they
+/// rest, in about a quarter of a second.
+pub(crate) const SETTLE_STIFFNESS: f32 = 26.0;
+/// Stiffness with which the photo follows a dragged sheet: a few frames
+/// behind at most, without a jump where the drag takes hold.
+const FOLLOW_STIFFNESS: f32 = 90.0;
+/// How near, in points, the sheet comes to where it rests to be there.
+const SETTLED: f32 = 0.2;
 /// How far ahead, in seconds, a released drag's speed carries the sheet when
 /// deciding whether it folds, and the pointer that moved the floating mask
 /// list when deciding its corner.
@@ -76,6 +86,12 @@ struct SheetTop {
 }
 
 impl SheetTop {
+    /// The handle alone.
+    const NONE: Self = Self {
+        selector: 0.0,
+        added: 0.0,
+    };
+
     fn of(ctx: &egui::Context, app: &CalibRawApp, bar: Option<ContextBar>) -> Self {
         let selector = bar.map_or(0.0, |bar| bar.height(ctx, app));
         Self {
@@ -97,30 +113,15 @@ struct SheetHeights {
     collapsed: f32,
     /// The lowest an open sheet rests at: one slider row above `collapsed`.
     min_open: f32,
-    /// The open tab's automatic height; never below `photo_auto`.
+    /// The open tab's automatic height; its top is never below Edit's.
     auto: f32,
-    /// Edit's automatic height, at the same height on screen in every tool:
-    /// the photo is placed above it while the sheet sizes itself. Masks adds
-    /// its selector, which the photo stays clear of.
-    photo_auto: f32,
     /// The highest the sheet rises, leaving [`MIN_PHOTO_HEIGHT`] of photo.
     max: f32,
     /// The Develop area's height and the bars' at its bottom, which place a
-    /// [`SheetSize::Custom`] height.
+    /// [`SheetSize::Custom`] height. A height and the bars' together are the
+    /// sheet's reach: where its top is, above the bottom of the area.
     screen_height: f32,
     bars: f32,
-}
-
-/// Where the photo is placed while the sheet moves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PhotoPlacement {
-    /// Above Edit's automatic height ([`SheetHeights::photo_auto`]) while the
-    /// sheet sizes itself, so switching between tabs without a selector of
-    /// their own does not move the photo; a taller tab's sheet covers the
-    /// photo's lower edge instead. Above a custom height.
-    AboveEditHeight,
-    /// Above the sheet wherever it is: Crop fits the whole photo above it.
-    AboveSheet,
 }
 
 impl SheetHeights {
@@ -148,19 +149,18 @@ impl SheetHeights {
         let max = (room - MIN_PHOTO_HEIGHT).max(collapsed);
         let edit = (HANDLE_STRIP_HEIGHT + header + AUTO_ROWS * SLIDER_ROW_HEIGHT)
             .min(screen_height * AUTO_MAX_SHARE);
-        let photo_auto = (edit + missing_tabs + top.added)
+        let edit_auto = (edit + missing_tabs + top.added)
             .round()
             .clamp(collapsed, max);
-        let auto = revealed.map_or(photo_auto, |controls| {
+        let auto = revealed.map_or(edit_auto, |controls| {
             (HANDLE_STRIP_HEIGHT + top.selector + controls)
                 .round()
-                .clamp(photo_auto, max)
+                .clamp(edit_auto, max)
         });
         Self {
             collapsed,
             min_open: (collapsed + SLIDER_ROW_HEIGHT).min(max),
             auto,
-            photo_auto,
             max,
             screen_height,
             bars,
@@ -180,34 +180,27 @@ impl SheetHeights {
         }
     }
 
-    /// The sheet height, at rest at `size` (`None` while folded), that the
-    /// photo is placed above.
-    fn photo_rest(self, size: Option<SheetSize>, placement: PhotoPlacement) -> f32 {
-        match (size, placement) {
-            (None, _) => self.collapsed,
-            (Some(SheetSize::Auto), PhotoPlacement::AboveEditHeight) => self.photo_auto,
-            (Some(size), _) => self.open(size),
-        }
+    /// The reach of a sheet at rest at `size`, `None` while folded.
+    fn reach(self, size: Option<SheetSize>) -> f32 {
+        self.bars + size.map_or(self.collapsed, |size| self.open(size))
     }
 
-    /// The sheet height the photo is placed above while the sheet, last left
-    /// at `size`, is dragged to `height`. While the sheet sizes itself the
-    /// photo moves between the heights in step with the sheet, so it stays
-    /// where it rests when the drag starts or ends at the automatic height;
-    /// otherwise it follows the sheet.
-    fn photo_dragged(self, height: f32, placement: PhotoPlacement, size: SheetSize) -> f32 {
-        if placement == PhotoPlacement::AboveSheet || matches!(size, SheetSize::Custom(_)) {
-            return height;
-        }
-        let (from, to) = if height <= self.auto {
-            (self.collapsed..=self.auto, self.collapsed..=self.photo_auto)
+    /// The reach the photo, placed above a sheet of these heights, is above
+    /// while the open tab's `sheet`, last left at `size`, is dragged to
+    /// `height`. The photo moves between the two's folded, open and tallest
+    /// heights in step, so it stays where it rests when the drag starts or
+    /// ends at one of them.
+    fn follow(self, sheet: Self, height: f32, size: SheetSize) -> f32 {
+        let stops = |heights: Self| [heights.collapsed, heights.open(size), heights.max];
+        let (from, to) = (stops(sheet), stops(self));
+        let above = usize::from(height > from[1]);
+        let (from, to) = (from[above]..=from[above + 1], to[above]..=to[above + 1]);
+        let height = if from.end() - from.start() < 1.0 {
+            *to.end()
         } else {
-            (self.auto..=self.max, self.photo_auto..=self.max)
+            egui::remap_clamp(height, from, to)
         };
-        if from.end() - from.start() < 1.0 {
-            return *to.end();
-        }
-        egui::remap_clamp(height, from, to)
+        self.bars + height
     }
 
     /// Whether a drag released at `height` returns the sheet to automatic
@@ -231,6 +224,86 @@ impl SheetHeights {
     }
 }
 
+/// The sheet and the photo on their way to where they rest. Both are reaches,
+/// measured from the bottom of the Develop area rather than from the bars,
+/// which change height with the tool: the sheet's top moves on from where it
+/// is when a tool brings or drops its tabs.
+#[derive(Clone, Copy)]
+struct SheetMotion {
+    sheet: Spring,
+    photo: Spring,
+    tab: SidebarTab,
+    /// The pass and frame this is of.
+    pass: u64,
+    frame: u64,
+    /// The last pass that places both at once.
+    snap_until: u64,
+}
+
+impl SheetMotion {
+    /// The motion of this pass, towards the `sheet` and `photo` reaches of
+    /// the open `tab`. A `dragged` sheet is where the finger has it.
+    fn advance(
+        ctx: &egui::Context,
+        id: egui::Id,
+        tab: SidebarTab,
+        [sheet, photo]: [f32; 2],
+        dragged: bool,
+    ) -> Self {
+        let (pass, frame) = (ctx.cumulative_pass_nr(), ctx.cumulative_frame_nr());
+        let last = ctx.data(|data| data.get_temp::<Self>(id));
+        // Entering Develop, from any view, places the sheet and the photo at
+        // once instead of animating from where the last visit left them: for
+        // the pass that draws the sheet again and the next, as the automatic
+        // height is measured a pass late (`sheet_reveal::measured`). Discarded
+        // passes count, so the pass before entering is a gap.
+        let mut motion = last.filter(|last| pass <= last.pass + 1).unwrap_or(Self {
+            sheet: Spring::at(sheet),
+            photo: Spring::at(photo),
+            tab,
+            pass,
+            frame,
+            snap_until: pass + 1,
+        });
+        let switched = std::mem::replace(&mut motion.tab, tab) != tab;
+        // A pass egui runs again does not move the sheet twice.
+        let moves = std::mem::replace(&mut motion.frame, frame) != frame;
+        motion.pass = pass;
+        if pass <= motion.snap_until {
+            motion.sheet = Spring::at(sheet);
+            motion.photo = Spring::at(photo);
+        } else if dragged {
+            motion.sheet = Spring::at(sheet);
+            if moves {
+                let clock = Clock::of(ctx);
+                settle_spring(&mut motion.photo, photo, FOLLOW_STIFFNESS, clock);
+            }
+        } else if switched {
+            // The automatic height is still the last tab's: both wait a pass
+            // for the open one's instead of setting out the wrong way.
+            ctx.request_repaint();
+        } else if moves {
+            let clock = Clock::of(ctx);
+            settle_spring(&mut motion.sheet, sheet, SETTLE_STIFFNESS, clock);
+            settle_spring(&mut motion.photo, photo, SETTLE_STIFFNESS, clock);
+        }
+        if motion.sheet.value() != sheet || motion.photo.value() != photo {
+            ctx.request_repaint();
+        }
+        ctx.data_mut(|data| data.insert_temp(id, motion));
+        motion
+    }
+}
+
+/// Steps `spring` towards `target`, and rests it there once it is as good as
+/// there ([`SETTLED`]).
+fn settle_spring(spring: &mut Spring, target: f32, stiffness: f32, clock: Clock) {
+    spring.step(target, stiffness, clock);
+    if (spring.value() - target).abs() < SETTLED {
+        *spring = Spring::at(target);
+    }
+}
+
 /// What lies behind the top controls' buttons.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TopBackground {
@@ -249,10 +322,13 @@ enum TopBackground {
 /// The sheet folds to its handle and selector, or rests open at the tab's
 /// automatic height, which shows what the tab asks for
 /// ([`crate::ui::sheet_reveal`]), or wherever a drag left it ([`SheetSize`]).
-/// The photo shows above the sheet, with Compare at its lower left, and stays
-/// where it is when a tab's automatic height differs ([`PhotoPlacement`]). It reaches under the
-/// see-through top bar where nothing on it needs touching
-/// and under the sheet's see-through top ([`photo_under_surfaces`]).
+/// The photo shows above the sheet, with Compare at its lower left. It is
+/// placed above the sheet Edit has at this size, whichever tool is open, so
+/// it stays where it is when the tool changes: a taller tool's sheet covers
+/// its lower edge instead. Only Crop fits the whole photo above its own
+/// sheet. The photo reaches under the see-through top bar and the sheet's
+/// see-through top ([`transparency`]); a tool that works on it can pan its
+/// ends clear of them ([`PhotoArea::reach`]).
 pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     // A phone held sideways puts the tools in a rail beside the photo.
     if app.caps().is_mobile() && ui.available_width() >= ui.available_height() {
@@ -272,78 +348,64 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         egui::vec2(canvas.width(), portrait_top_bar_height(&context)),
     );
     let bars_height = Sidebar::portrait_bars_height(app);
-    let bars = Rect::from_min_max(
-        egui::pos2(canvas.left(), canvas.bottom() - bars_height),
-        canvas.max,
-    );
+    let edit_bars = Sidebar::portrait_edit_bars_height(app);
     let bar = ContextBar::of(app);
-    let sheet_top = SheetTop::of(&context, app, bar);
-    let heights = SheetHeights::new(
-        bars.top() - top.bottom(),
-        canvas.height(),
+    let sheet_heights = |bars, sheet_top, revealed| {
+        SheetHeights::new(
+            canvas.bottom() - bars - top.bottom(),
+            canvas.height(),
+            bars,
+            sheet_top,
+            moduwu_design::section_header_height(moduwu_design::Metrics::of(&context)),
+            edit_bars - bars,
+            revealed,
+        )
+    };
+    let heights = sheet_heights(
         bars_height,
-        sheet_top,
-        moduwu_design::section_header_height(moduwu_design::Metrics::of(&context)),
-        Sidebar::portrait_missing_tabs_height(app),
+        SheetTop::of(&context, app, bar),
         crate::ui::sheet_reveal::measured(&context),
     );
+    let crop = app.ui.sidebar_tab == SidebarTab::Crop;
+    let photo_heights = if crop {
+        heights
+    } else {
+        sheet_heights(edit_bars, SheetTop::NONE, None)
+    };
 
-    // The sheet and the photo animate to their heights together: a tab with
-    // an automatic height of its own moves the sheet, not the photo.
     let height_id = egui::Id::new("portrait-tool-sheet-height");
-    let photo_id = height_id.with("photo");
-    let placement = if app.ui.sidebar_tab == SidebarTab::Crop {
-        PhotoPlacement::AboveSheet
-    } else {
-        PhotoPlacement::AboveEditHeight
-    };
     let size = app.preferences.develop_sheet_size;
-    let rest = sheet_open(app).then_some(size);
     let dragged = context.data(|data| data.get_temp::<f32>(height_id.with("drag")));
-    // Entering Develop, from any view, places the sheet and the photo at
-    // once instead of animating from where the last visit left them: for
-    // the pass that draws the sheet again and the next, as the automatic
-    // height is measured a pass late (`sheet_reveal::measured`). Discarded
-    // passes count, so the pass before entering is a gap.
-    let pass_nr = context.cumulative_pass_nr();
-    let (shown_id, snap_id) = (height_id.with("shown"), height_id.with("snap-until"));
-    let entered = context
-        .data(|data| data.get_temp::<u64>(shown_id))
-        .is_none_or(|shown| pass_nr > shown + 1);
-    context.data_mut(|data| {
-        data.insert_temp(shown_id, pass_nr);
-        if entered {
-            data.insert_temp(snap_id, pass_nr + 1);
-        }
-    });
-    let settle = if context
-        .data(|data| data.get_temp::<u64>(snap_id))
-        .is_some_and(|until| pass_nr <= until)
-    {
-        0.0
-    } else {
-        SETTLE_ANIMATION
+    let reaches = match dragged {
+        Some(height) => [
+            bars_height + height,
+            photo_heights.follow(heights, height, size),
+        ],
+        // A sheet folded for a new mask leaves the photo where it is.
+        None => [
+            heights.reach(sheet_open(app).then_some(size)),
+            photo_heights.reach(app.develop_ui.sidebar_open.then_some(size)),
+        ],
     };
-    let (height, photo_reserve) = match dragged {
-        Some(height) => (
-            context.animate_value_with_time(height_id, height, 0.0),
-            context.animate_value_with_time(
-                photo_id,
-                heights.photo_dragged(height, placement, size),
-                0.0,
-            ),
-        ),
-        None => (
-            context.animate_value_with_time(
-                height_id,
-                rest.map_or(heights.collapsed, |size| heights.open(size)),
-                settle,
-            ),
-            context.animate_value_with_time(photo_id, heights.photo_rest(rest, placement), settle),
-        ),
-    };
+    let motion = SheetMotion::advance(
+        &context,
+        height_id.with("motion"),
+        app.ui.sidebar_tab,
+        reaches,
+        dragged.is_some(),
+    );
+    let (reach, photo_reach) = (motion.sheet.value(), motion.photo.value());
+    // The sheet keeps its handle above the bars: under a folded one the tabs
+    // slide out from behind the tools as it rises to make room for them.
+    let bars_shown = bars_height
+        .min(reach - HANDLE_STRIP_HEIGHT)
+        .max(Sidebar::portrait_tool_bar_height(app));
+    let bars = Rect::from_min_max(
+        egui::pos2(canvas.left(), canvas.bottom() - bars_shown),
+        canvas.max,
+    );
     let sheet = Rect::from_min_max(
-        egui::pos2(canvas.left(), bars.top() - height),
+        egui::pos2(canvas.left(), (canvas.bottom() - reach).min(bars.top())),
         bars.right_top(),
     );
     let exposed = Rect::from_min_max(
@@ -388,14 +450,15 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
             Sidebar::show_portrait_bars(ui, app);
         });
 
-    let under_surfaces = transparency(app) && photo_under_surfaces(&context, app);
+    // Crop's handles take the whole photo clear of the bars.
+    let under_surfaces = transparency(app) && !crop;
     let photo_top = if under_surfaces {
         canvas.top()
     } else {
         top.bottom()
     };
-    let mut photo_bottom = bars.top() - photo_reserve;
-    if let (PhotoPlacement::AboveSheet, Some(compare)) = (placement, compare) {
+    let mut photo_bottom = canvas.bottom() - photo_reach;
+    if let (true, Some(compare)) = (crop, compare) {
         // Crop's corner handles stay clear of Compare, which takes taps.
         photo_bottom = photo_bottom.min(compare.top());
     }
@@ -405,29 +468,44 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     );
     if under_surfaces {
         // A photo taller than its room keeps its top edge there and takes
-        // the room's width, its lower end reaching under the sheet's
-        // see-through top; one that fits keeps its place.
+        // the room's width, its lower end reaching under the see-through top
+        // of Edit's sheet; one that fits keeps its place.
         let overflow = photo.width() / app.preview_photo_aspect() - photo.height();
-        photo.max.y += overflow.clamp(0.0, see_through_depth(height));
+        photo.max.y += overflow.clamp(0.0, see_through_depth(photo_reach - edit_bars));
     }
-    app.show_preview(ui, frame, Some(exposed), Some(photo));
+    let area = if crop {
+        PhotoArea::clear(photo)
+    } else {
+        PhotoArea {
+            fit: photo,
+            reach: if photo_is_touched(&context, app) {
+                exposed
+            } else {
+                photo
+            },
+            // What the tallest sheet leaves.
+            kept: Rect::from_min_size(
+                egui::pos2(canvas.left(), top.bottom()),
+                egui::vec2(canvas.width(), MIN_PHOTO_HEIGHT),
+            ),
+        }
+    };
+    app.show_preview(ui, frame, Some(exposed), Some(area));
     if let Some(compare) = compare {
         show_compare(&context, app, compare);
     }
 }
 
-/// Whether the photo is placed under the Portrait top bar and the sheet's
-/// see-through top as well. Only while nothing on it is touched: a photo that
-/// fits that taller area cannot be panned, so whatever lies under them would
-/// be out of reach. Compare keeps the placement, so the original shows where
-/// the edit did; its labels stay below the bar.
-fn photo_under_surfaces(context: &egui::Context, app: &CalibRawApp) -> bool {
-    matches!(
+/// Whether the open tool works on the photo itself, so that all of it has to
+/// be in reach: what the bar and the sheet cover can then be panned clear of
+/// them. Elsewhere a photo that fits its area stays where it is.
+fn photo_is_touched(context: &egui::Context, app: &CalibRawApp) -> bool {
+    !matches!(
         app.ui.sidebar_tab,
         SidebarTab::Adjustments | SidebarTab::Presets | SidebarTab::Info
-    ) && app.develop_ui.area_picker.is_none()
-        && !app.develop_ui.point_color.picker_active
-        && app
+    ) || app.develop_ui.area_picker.is_some()
+        || app.develop_ui.point_color.picker_active
+        || !app
             .effect_handles(ScreenLayout::Vertical, |effect| {
                 crate::ui::sidebar::effect_card_open(context, effect)
             })
@@ -557,8 +635,8 @@ fn sheet_fill(ui: &Ui, sheet: Rect, photo: Option<Rect>, see_through: bool) -> e
 }
 
 /// Whether Portrait's surfaces let the photo show through: the top bar's
-/// shade and the sheet's top, which the photo is placed under where it can
-/// be ([`photo_under_surfaces`]). The Transparency setting; without it the
+/// shade and the sheet's top, which the photo is placed under in every tool
+/// but Crop. The Transparency setting; without it the
 /// bars are solid and the photo stays clear of them.
 pub(crate) fn transparency(app: &CalibRawApp) -> bool {
     app.preferences.portrait_transparency

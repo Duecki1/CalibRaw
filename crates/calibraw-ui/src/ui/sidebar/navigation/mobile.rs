@@ -24,20 +24,15 @@ impl Sidebar {
         }
     }
 
-    /// The height of the context tabs the open tool's bars lack beside
-    /// Edit's.
-    pub(crate) fn portrait_missing_tabs_height(app: &CalibRawApp) -> f32 {
-        if Self::shows_context_tabs(app) {
-            0.0
-        } else {
-            moduwu_design::RAIL_CHIP_ROW_HEIGHT
-        }
+    /// Height of Portrait's bottom bars in Edit, whichever tool is open.
+    pub(crate) fn portrait_edit_bars_height(app: &CalibRawApp) -> f32 {
+        Self::portrait_tool_bar_height(app) + moduwu_design::RAIL_CHIP_ROW_HEIGHT
     }
 
     /// Height of the tool bar: a labelled tool, unless the saved preference
     /// hides labels, and its padding. The context tabs above it are a row of
     /// sideways chips ([`moduwu_design::RAIL_CHIP_ROW_HEIGHT`]).
-    fn portrait_tool_bar_height(app: &CalibRawApp) -> f32 {
+    pub(crate) fn portrait_tool_bar_height(app: &CalibRawApp) -> f32 {
         moduwu_design::rail_item_height(app.preferences.show_develop_navigation_labels, true)
             + 2.0 * BAR_PADDING
     }
@@ -50,20 +45,26 @@ impl Sidebar {
     }
 
     /// Portrait's bottom bars across `ui`: in Edit and Masks their tabs,
-    /// then the tools.
+    /// then the tools. Where `ui` is shorter than both, as while the tabs
+    /// slide out, the tools cover the tabs' lower end.
     pub(crate) fn show_portrait_bars(ui: &mut Ui, app: &mut CalibRawApp) {
         let rect = ui.max_rect();
         ui.painter().rect_filled(rect, 0.0, ui.visuals().panel_fill);
         let bar = Self::portrait_tool_bar_height(app);
         let tools = Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - bar), rect.max);
         if Self::shows_context_tabs(app) {
-            let tabs = Rect::from_min_max(rect.min, tools.right_top());
+            let tabs = Rect::from_min_size(
+                rect.min,
+                egui::vec2(rect.width(), moduwu_design::RAIL_CHIP_ROW_HEIGHT),
+            );
             let mut tabs_ui = ui.new_child(egui::UiBuilder::new().max_rect(tabs));
             Self::show_mobile_context_tabs(&mut tabs_ui, app);
             // After the tabs: their scroll row fills its frame with the bar's
             // colour, which would cover the divider everywhere but above Add.
             Self::paint_bar_divider(ui, tabs);
         }
+        ui.painter()
+            .rect_filled(tools, 0.0, ui.visuals().panel_fill);
         Self::paint_bar_divider(ui, tools);
         let mut tools_ui = ui.new_child(egui::UiBuilder::new().max_rect(tools));
         Self::show_mobile_primary_tabs(&mut tools_ui, app);

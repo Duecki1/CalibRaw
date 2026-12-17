@@ -63,6 +63,7 @@ pub(super) fn zoomed_image_rect(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn transform_preview_about_screen_points(
     outer_rect: Rect,
+    reach: Rect,
     current_image_rect: Rect,
     base_size: egui::Vec2,
     zoom: &mut f32,
@@ -95,23 +96,34 @@ pub(super) fn transform_preview_about_screen_points(
         (outer_rect.center().x - new_min.x) / new_size.x.max(1.0),
         (outer_rect.center().y - new_min.y) / new_size.y.max(1.0),
     ];
-    clamp_preview_center(center, outer_rect.size(), new_size);
+    clamp_preview_center(center, outer_rect, reach, new_size);
 
     (*zoom - previous_zoom).abs() > f32::EPSILON
         || (center[0] - previous_center[0]).abs() > f32::EPSILON
         || (center[1] - previous_center[1]).abs() > f32::EPSILON
 }
 
-pub(super) fn clamp_preview_center(center: &mut [f32; 2], viewport: egui::Vec2, image: egui::Vec2) {
+/// Limits `center`, the point of an `image` this large shown at the centre of
+/// `viewport`: the image covers the viewport on an axis it is larger on and is
+/// centred on one it fits. Where `reach` ends inside the viewport, such as at
+/// a bar over it, the image's edge can also move in as far as there.
+pub(super) fn clamp_preview_center(
+    center: &mut [f32; 2],
+    viewport: Rect,
+    reach: Rect,
+    image: egui::Vec2,
+) {
+    let middle = viewport.center();
     for (axis, center_axis) in center.iter_mut().enumerate() {
-        let viewport_axis = if axis == 0 { viewport.x } else { viewport.y };
-        let image_axis = if axis == 0 { image.x } else { image.y };
-        if image_axis <= viewport_axis + 0.5 {
-            *center_axis = 0.5;
+        let image_axis = image[axis];
+        let half_visible = if image_axis <= viewport.size()[axis] + 0.5 {
+            0.5
         } else {
-            let half_visible = (viewport_axis / (2.0 * image_axis)).clamp(0.0, 0.5);
-            *center_axis = center_axis.clamp(half_visible, 1.0 - half_visible);
-        }
+            (viewport.size()[axis] / (2.0 * image_axis)).clamp(0.0, 0.5)
+        };
+        let before = (middle[axis] - reach.min[axis]) / image_axis.max(1.0);
+        let after = (reach.max[axis] - middle[axis]) / image_axis.max(1.0);
+        *center_axis = center_axis.clamp(half_visible.min(before), 1.0 - half_visible.min(after));
     }
 }
 

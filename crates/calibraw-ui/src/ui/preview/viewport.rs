@@ -6,6 +6,8 @@
 use super::*;
 use crate::app::{KeptView, PreviewUvRect, PreviewViewportAction, ShortcutAction, Shortcuts};
 use crate::i18n::tr;
+use crate::ui::develop_viewport::SETTLE_STIFFNESS;
+use crate::ui::guide::motion::{Clock, Spring};
 use crate::ui::library::{current_photo_asset, photo_actions_menu, LibraryAction};
 
 /// The preview area after the backdrop is painted.
@@ -40,6 +42,80 @@ fn physical_pixel_size(size: egui::Vec2, pixels_per_point: f32) -> [u32; 2] {
         (size.x * pixels_per_point).round().max(1.0) as u32,
         (size.y * pixels_per_point).round().max(1.0) as u32,
     ]
+}
+
+/// Where an overlay layout places the photo. It is fitted to and centred in
+/// `fit`, which tools over its ends do not move.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PhotoArea {
+    pub(crate) fit: Rect,
+    /// A pan can bring the photo's edges into this area, so a tool that works
+    /// on the photo reaches the ends the surfaces over `fit` cover.
+    pub(crate) reach: Rect,
+    /// The smallest `reach` of any tool: a photo panned in one tool stays
+    /// where it is in the next.
+    pub(crate) kept: Rect,
+}
+
+impl PhotoArea {
+    /// An area with nothing over it.
+    pub(crate) const fn clear(fit: Rect) -> Self {
+        Self {
+            fit,
+            reach: fit,
+            kept: fit,
+        }
+    }
+}
+
+/// The photo on its way between Crop's placement and the other tools'. The
+/// part of it the crop keeps moves and scales without a jump, though Crop
+/// shows the whole photo around it and the other tools only that part.
+#[derive(Clone, Copy)]
+struct CropGlide {
+    /// Where the kept part was on screen when the tool changed.
+    from: Rect,
+    /// The kept part within the image as shown now, from 0 to 1.
+    kept: Rect,
+    /// From 0 at `from` to 1 at rest.
+    progress: f32,
+}
+
+impl CropGlide {
+    /// Where the image shows that rests at `rest`.
+    fn place(self, rest: Rect) -> Rect {
+        let target = part_of(rest, self.kept);
+        let min = self.from.min.lerp(target.min, self.progress);
+        let max = self.from.max.lerp(target.max, self.progress);
+        // A crop keeps at least a sliver of the photo.
+        let size = (max - min) / self.kept.size().max(egui::Vec2::splat(1e-3));
+        Rect::from_min_size(min - self.kept.min.to_vec2() * size, size)
+    }
+}
+
+/// The part of `rect` that `part`, from 0 to 1 on both axes, covers.
+fn part_of(rect: Rect, part: Rect) -> Rect {
+    Rect::from_min_max(
+        normalized_to_screen(rect, part.min.into()),
+        normalized_to_screen(rect, part.max.into()),
+    )
+}
+
+/// The photo as the last pass showed it, which a [`CropGlide`] starts from.
+#[derive(Clone, Copy)]
+struct ShownPhoto {
+    crop: bool,
+    /// The kept part on screen.
+    kept: Rect,
+    /// The running or last glide.
+    from: Rect,
+    progress: Spring,
+    pass: u64,
+    frame: u64,
+}
+
+fn shown_photo_id() -> egui::Id {
+    egui::Id::new("calibraw-preview-shown-photo")
 }
 
 /// What the placeholder shows while no developed image exists.
@@ -148,6 +224,11 @@ pub(crate) struct PreviewViewport {
     outer_rect: Rect,
     /// `outer_rect` inside the canvas inset, where labels and chips go.
     label_rect: Rect,
+    /// How far a pan moves the photo ([`PhotoArea::reach`],
+    /// [`PhotoArea::kept`]).
+    reach: Rect,
+    kept: Rect,
+    glide: Option<CropGlide>,
     /// The area a photo is fitted to.
     fit_size: egui::Vec2,
     image_rect: Rect,
@@ -260,8 +341,93 @@ impl PreviewViewport {
     }
 
     fn update_image_rect(&mut self) {
-        self.image_rect =
-            zoomed_image_rect(self.outer_rect, self.base_size, self.zoom, self.center);
+        let rest = zoomed_image_rect(self.outer_rect, self.base_size, self.zoom, self.center);
+        self.image_rect = self.glide.map_or(rest, |glide| glide.place(rest));
+    }
+
+    /// The part of the image the crop keeps, from 0 to 1: all of it but in
+    /// Crop's workspace.
+    fn kept_part(&self) -> Rect {
+        let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        if self.crop_preview {
+            let (width, height) = self.source_size;
+            crop_preview_screen_rect(whole, self.geometry, width, height)
+        } else {
+            whole
+        }
+    }
+
+    /// Starts or continues the glide into or out of Crop in the overlay
+    /// layouts, once the viewport is laid out for the open tool.
+    fn glide_with_crop(&mut self, ctx: &egui::Context) {
+        let crop = self.sidebar_tab == SidebarTab::Crop;
+        let (pass, frame) = (ctx.cumulative_pass_nr(), ctx.cumulative_frame_nr());
+        // A gap means the photo was not on screen: it shows at rest.
+        let last = ctx
+            .data(|data| data.get_temp::<ShownPhoto>(shown_photo_id()))
+            .filter(|last| pass <= last.pass + 1);
+        let mut shown = last.unwrap_or(ShownPhoto {
+            crop,
+            kept: self.image_rect,
+            from: self.image_rect,
+            progress: Spring::at(1.0),
+            pass,
+            frame,
+        });
+        if shown.crop != crop {
+            shown.crop = crop;
+            shown.from = shown.kept;
+            shown.progress = Spring::at(0.0);
+        }
+        // A pass egui runs again does not move the photo twice.
+        if last.is_some_and(|last| last.frame != frame) {
+            shown.progress.step(1.0, SETTLE_STIFFNESS, Clock::of(ctx));
+        }
+        let progress = shown.progress.value();
+        self.glide = (progress < 1.0).then(|| CropGlide {
+            from: shown.from,
+            kept: self.kept_part(),
+            progress,
+        });
+        if self.glide.is_some() {
+            ctx.request_repaint();
+        }
+        self.update_image_rect();
+        shown.kept = part_of(self.image_rect, self.kept_part());
+        shown.pass = pass;
+        shown.frame = frame;
+        ctx.data_mut(|data| data.insert_temp(shown_photo_id(), shown));
+    }
+
+    /// Remembers where the photo shows after this pass's navigation.
+    fn remember_shown(&self, ctx: &egui::Context) {
+        let kept = part_of(self.image_rect, self.kept_part());
+        ctx.data_mut(|data| {
+            if let Some(mut shown) = data.get_temp::<ShownPhoto>(shown_photo_id()) {
+                shown.kept = kept;
+                data.insert_temp(shown_photo_id(), shown);
+            }
+        });
+    }
+
+    /// The area a pan or zoom can bring the photo's edges into now: the open
+    /// tool's, or while the photo is beyond it, where another tool panned it,
+    /// that tool's.
+    fn pan_reach(&self) -> Rect {
+        let mut center = self.center;
+        clamp_preview_center(
+            &mut center,
+            self.outer_rect,
+            self.reach,
+            self.base_size * self.zoom,
+        );
+        let within =
+            (center[0] - self.center[0]).abs() < 1e-4 && (center[1] - self.center[1]).abs() < 1e-4;
+        if within {
+            self.reach
+        } else {
+            self.kept
+        }
     }
 
     /// Move the image by `delta` screen points, as a drag does.
@@ -270,9 +436,10 @@ impl PreviewViewport {
             return;
         }
         let image_size = self.base_size * self.zoom;
+        let reach = self.pan_reach();
         self.center[0] -= delta.x / image_size.x.max(1.0);
         self.center[1] -= delta.y / image_size.y.max(1.0);
-        clamp_preview_center(&mut self.center, self.outer_rect.size(), image_size);
+        clamp_preview_center(&mut self.center, self.outer_rect, reach, image_size);
         self.moved = true;
     }
 
@@ -280,6 +447,7 @@ impl PreviewViewport {
     fn transform_about(&mut self, previous: Pos2, current: Pos2, zoom_delta: f32) -> bool {
         transform_preview_about_screen_points(
             self.outer_rect,
+            self.pan_reach(),
             self.image_rect,
             self.base_size,
             &mut self.zoom,
@@ -485,15 +653,22 @@ impl Preview {
         ui: &mut Ui,
         canvas: PreviewCanvas,
         input: &PreviewViewportInput,
-        unobscured: Option<Rect>,
+        area: Option<PhotoArea>,
     ) -> Option<(PreviewViewport, Vec<PreviewViewportAction>)> {
         if canvas.is_empty() || input.pipeline_size.1 == 0 {
             return None;
         }
         let mut actions = Vec::new();
         let (canvas_rect, _) = ui.allocate_exact_size(canvas.available, Sense::hover());
-        let outer_rect = unobscured.unwrap_or(canvas_rect).intersect(canvas_rect);
+        let unobscured = area.map(|area| area.fit);
+        let PhotoArea { fit, reach, kept } = area.unwrap_or(PhotoArea::clear(canvas_rect));
+        let outer_rect = fit.intersect(canvas_rect);
         let inset_rect = canvas_rect.shrink(canvas.inset);
+        // Labels stay out from under a see-through bar the photo reaches.
+        let label_rect = outer_rect.intersect(inset_rect);
+        let label_rect = super::exposed_canvas(ui.ctx())
+            .filter(|_| area.is_some())
+            .map_or(label_rect, |clear| label_rect.intersect(clear));
         let source_size = input.source_size.unwrap_or(input.pipeline_size);
         let crop_preview = input.sidebar_tab == SidebarTab::Crop && !input.original_visible;
         let final_geometry_preview =
@@ -530,7 +705,7 @@ impl Preview {
             None => (input.zoom, input.center),
         };
         let zoom = zoom.clamp(MIN_PREVIEW_ZOOM, MAX_PREVIEW_ZOOM);
-        clamp_preview_center(&mut center, outer_rect.size(), base_size * zoom);
+        clamp_preview_center(&mut center, outer_rect, kept, base_size * zoom);
 
         let area_picker_canvas =
             area_picker_owns_canvas(input.sidebar_tab, input.area_picker_active);
@@ -575,7 +750,10 @@ impl Preview {
         let mut viewport = PreviewViewport {
             canvas_rect,
             outer_rect,
-            label_rect: outer_rect.intersect(inset_rect),
+            label_rect,
+            reach,
+            kept,
+            glide: None,
             fit_size: inset_rect.size(),
             image_rect: zoomed_image_rect(outer_rect, base_size, zoom, center),
             base_size,
@@ -600,6 +778,9 @@ impl Preview {
             moved: false,
             response,
         };
+        if area.is_some() {
+            viewport.glide_with_crop(ui.ctx());
+        }
         if let Some(multi_touch) = multi_touch {
             let previous_touch_center = multi_touch.center_pos - multi_touch.translation_delta;
             viewport.moved |= viewport.transform_about(
@@ -640,6 +821,8 @@ impl Preview {
         other.outer_rect = other.outer_rect.translate(offset);
         other.label_rect = other.label_rect.translate(offset);
         other.image_rect = other.image_rect.translate(offset);
+        // The glide is in the edit's view.
+        other.glide = None;
         other.response = response;
         // The view only navigates: the tools work in the edit's view.
         other.sidebar_tab = SidebarTab::Adjustments;
@@ -971,6 +1154,7 @@ impl Preview {
         let painter = ui.painter_at(viewport.canvas_rect);
         let photo = viewport.image_rect.intersect(viewport.canvas_rect);
         super::remember_painted_photo(ui.ctx(), Some(photo));
+        viewport.remember_shown(ui.ctx());
         crate::ui::guide::anchors::mark_rect(
             ui.ctx(),
             crate::ui::guide::Anchor::Photo,
@@ -1062,13 +1246,9 @@ impl Preview {
             Self::paint_crop_overlay(ui, app, layout);
         }
 
-        // Labels stay out from under a see-through bar the photo reaches.
-        let labelled = super::exposed_canvas(ui.ctx()).map_or(viewport.label_rect, |clear| {
-            viewport.label_rect.intersect(clear)
-        });
         paint_preview_labels(
             &ui.painter_at(viewport.canvas_rect),
-            labelled,
+            viewport.label_rect,
             app.preview.original_visible(),
             app.current_rendered_format(),
         );

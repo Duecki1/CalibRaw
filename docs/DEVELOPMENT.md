@@ -559,6 +559,10 @@ canvases, mask cards, and colour controls in their existing components.
   feathered range (`components::feathered_range`) for ranges with soft edges
   such as depth, luminance and Point Color, and `pattern_seed` (Shuffle) for
   random pattern seeds.
+- The Reduce animation setting sets the style's `animation_time` to 0
+  (`ui::theme::apply_motion`), as the UI review does. An animation with a length
+  of its own passes it through `ui::guide::motion::seconds`, and one that
+  repaints by itself asks `motion::enabled`. Spinners and progress stay.
 - Every dialog is a modal `moduwu_design::Dialog`: actions go in the footer of
   `show_with_footer` (primary action first), and it becomes a bottom sheet on
   narrow and touch portrait screens. Use `dialog_confirmation_actions` for
@@ -614,7 +618,7 @@ canvases, mask cards, and colour controls in their existing components.
   mask's components) is the
   sheet's context bar (`ContextBar::MaskSelector`), which stays when the sheet
   folds. It adds its height, lower for wide photos than for vertical ones, to
-  Edit's automatic height and to the photo's reserve. A full-height Add button,
+  Edit's automatic height. A full-height Add button,
   with Subtract over Intersect at its right, follows the open mask's components and
   scrolls with them; nothing is pinned. The sheet has
   no fixed stops: a drag
@@ -630,16 +634,19 @@ canvases, mask cards, and colour controls in their existing components.
   white balance, the mixer, Crop's Straighten, the Retouch brush, Export's
   file). An added effect's or a mask component's card shows its first three
   sliders and the other controls above them (`sheet_reveal::count_sliders`;
-  the slider widgets report themselves). The sheet animates between them; the
-  photo stays placed above Edit's automatic height (with Masks' selector), and
-  a taller sheet covers its lower edge. Crop instead fits the
-  whole photo, its handles clear, above the sheet and Compare. The top bar is a shade over the photo, which is placed under it too,
+  the slider widgets report themselves). The sheet springs between them,
+  measured from the bottom of the screen, as the bars below it change height
+  with the tool (`SheetMotion`). The photo never moves with the tool: it stays
+  placed above the sheet Edit has at that size, and a taller sheet covers its
+  lower edge. Only Crop fits the whole photo, its handles clear, above its
+  sheet and Compare, and the photo glides in and out of that view. The top bar is a shade over the photo, which is placed under it too,
   and under the sheet's top half, which fades from 75 % to full opacity, and
   sooner where the photo under it ends. The sheet's controls are cut off at
   its top instead of fading there. A photo taller than its room keeps its top
   edge and reaches under that half. The photo goes under the bar and the sheet
-  (`photo_under_surfaces`) except while something on the photo is touched or
-  compared; labels, the histogram and controls stay below the bar. The
+  in every tool but Crop; a tool that works on the photo can pan its ends clear
+  of them (`PhotoArea::reach`), and it stays there when the tool changes.
+  Labels, the histogram and controls stay below the bar. The
   Transparency setting (phones and tablets) turns all of this off: solid bars,
   the photo clear of them, and the controls fading at both ends. A
   section's header (title, reset, switch) scrolls with its controls below the

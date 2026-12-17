@@ -392,6 +392,7 @@ impl CalibRawApp {
                 image_relative_brush_size: performance.image_relative_brush_size,
                 show_develop_navigation_labels: performance.show_develop_navigation_labels,
                 portrait_transparency: performance.portrait_transparency,
+                reduce_animation: performance.reduce_animation,
                 mask_list_placement: performance.mask_list_placement,
                 mask_list_collapsed: performance.mask_list_collapsed,
                 mask_list_corner: performance.mask_list_corner,

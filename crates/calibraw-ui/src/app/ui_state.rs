@@ -40,6 +40,9 @@ pub(crate) struct PreferencesState {
     /// Portrait's see-through top bar and sheet top
     /// ([`crate::ui::develop_viewport::transparency`]).
     pub(crate) portrait_transparency: bool,
+    /// Views and controls change at once instead of animating
+    /// ([`crate::ui::theme::apply_motion`]).
+    pub(crate) reduce_animation: bool,
     pub(crate) mask_list_placement: crate::performance_settings::MaskListPlacement,
     pub(crate) mask_list_collapsed: bool,
     pub(crate) mask_list_corner: crate::performance_settings::MaskListCorner,

@@ -34,6 +34,16 @@ impl CalibRawApp {
             self.caps(),
             self.ui.shell,
         );
+        crate::ui::theme::apply_motion(&self.egui_ctx, self.preferences.reduce_animation);
+    }
+
+    pub(crate) fn set_reduce_animation(&mut self, reduced: bool) {
+        if self.preferences.reduce_animation == reduced {
+            return;
+        }
+        self.preferences.reduce_animation = reduced;
+        self.apply_theme();
+        self.persist_performance_settings();
     }
 
     /// Follows a change of shell, as when a tablet enters split screen or a
@@ -732,6 +742,7 @@ impl CalibRawApp {
             image_relative_brush_size: self.preferences.image_relative_brush_size,
             show_develop_navigation_labels: self.preferences.show_develop_navigation_labels,
             portrait_transparency: self.preferences.portrait_transparency,
+            reduce_animation: self.preferences.reduce_animation,
             close_other_cards: self.preferences.close_other_cards,
             develop_card_order: self.preferences.develop_card_order.clone(),
             keyboard_shortcuts: self.preferences.shortcuts.clone(),

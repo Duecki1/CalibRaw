@@ -2331,6 +2331,8 @@
   "{format} · camera RAW": "{format} · RAW de cameră",
   "Transparency": "Transparență",
   "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Lasă fotografia să se vadă prin bara de sus și partea de sus a panoului de instrumente în timp ce editezi. Dezactiveaz-o pentru bare opace.",
+  "Reduce animation": "Redu animațiile",
+  "Panels, menus and other controls change at once instead of moving or fading. Progress indicators stay.": "Panourile, meniurile și alte controale se schimbă imediat, în loc să se miște sau să se estompeze. Indicatoarele de progres rămân.",
   "Object mask quality": "Calitatea măștilor de obiect",
   "Applies to newly generated object masks, also in Subject refinement.\nLow: fastest\nMedium: closer edges on fine detail · 870 MB download, takes longer\nHigh: Medium with refined edges · 1.1 GB download, for computers with a dedicated GPU": "Se aplică măștilor de obiect generate de acum, inclusiv în rafinarea subiectului.\nScăzut: cel mai rapid\nMediu: contururi mai precise la detaliile fine · descărcare de 870 MB, durează mai mult\nRidicat: Mediu cu contururi rafinate · descărcare de 1,1 GB, pentru computere cu GPU dedicat",
   "SAM 2.1 Hiera Tiny uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "SAM 2.1 Hiera Tiny folosește un encoder și un decoder cu o curățare locală care ține cont de contururi. Licență: Apache-2.0.",

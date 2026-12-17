@@ -548,7 +548,7 @@ fn filmstrip_name_hover_overlay(
     let hover_progress = ui.ctx().animate_bool_with_time_and_easing(
         response.id.with("overlay"),
         response.hovered() || always,
-        FILMSTRIP_HOVER_ANIMATION_SECONDS,
+        crate::ui::guide::motion::seconds(ui.ctx(), FILMSTRIP_HOVER_ANIMATION_SECONDS),
         egui::emath::easing::cubic_out,
     );
     if hover_progress <= 0.0 {

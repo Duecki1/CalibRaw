@@ -142,6 +142,9 @@ pub(crate) struct PerformanceSettings {
     /// sheet. Missing in files written before it existed, which therefore
     /// turn it on, as it was then.
     pub portrait_transparency: bool,
+    /// Change views and controls at once instead of animating them. Missing
+    /// in files written before it existed, which therefore keep animating.
+    pub reduce_animation: bool,
     /// How tall the Portrait tool sheet opens. Missing in files written
     /// before it existed, which therefore size it automatically as they did.
     #[serde(deserialize_with = "lenient")]
@@ -802,6 +805,7 @@ impl PerformanceSettings {
             image_relative_brush_size: false,
             show_develop_navigation_labels: true,
             portrait_transparency: true,
+            reduce_animation: false,
             develop_sheet_size: crate::ui::develop_viewport::SheetSize::Auto,
             compare_layout: crate::app::CompareLayout::default(),
             compare_orientation: crate::app::CompareOrientation::default(),

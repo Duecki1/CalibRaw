@@ -282,7 +282,7 @@ impl Sidebar {
         if let Some(settle) = ctx.data(|data| data.get_temp::<MaskListSettle>(settle_id)) {
             let now = ctx.input(|input| input.time);
             let t = ((now - settle.started) / f64::from(SETTLE_ANIMATION)).clamp(0.0, 1.0) as f32;
-            if t < 1.0 {
+            if t < 1.0 && crate::ui::guide::motion::enabled(ctx) {
                 let min = settle
                     .from
                     .lerp(resting.min, egui::emath::easing::cubic_out(t));

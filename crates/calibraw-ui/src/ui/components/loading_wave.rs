@@ -27,10 +27,14 @@ const WAVE_INTENSITY: f32 = 0.22;
 const WAVE_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 
 /// Paints the loading wave over `rect` and schedules the next wave frame.
+/// While animations are off the placeholder under it stays plain.
 ///
 /// The phase comes from absolute screen position, so neighbouring loading
 /// tiles show one continuous wave travelling across the grid.
 pub(crate) fn paint_loading_wave(ui: &Ui, rect: Rect, corner_radius: impl Into<CornerRadius>) {
+    if !crate::ui::guide::motion::enabled(ui.ctx()) {
+        return;
+    }
     let texture = wave_texture(ui.ctx());
     let period = WAVE_PERIOD_POINTS;
     // Wrapping keeps the f64 → f32 conversion precise in long sessions.

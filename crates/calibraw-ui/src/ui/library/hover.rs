@@ -71,7 +71,7 @@ pub(super) fn thumbnail_hover_overlay(
     let progress = ui.ctx().animate_bool_with_time_and_easing(
         ui.make_persistent_id(("thumbnail-hover", &asset.id)),
         hovered || always,
-        ANIMATION_SECONDS,
+        crate::ui::guide::motion::seconds(ui.ctx(), ANIMATION_SECONDS),
         egui::emath::easing::cubic_out,
     );
     if progress <= 0.0 {

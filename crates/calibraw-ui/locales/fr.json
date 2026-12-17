@@ -2331,6 +2331,8 @@
   "{format} · camera RAW": "{format} · RAW de l’appareil",
   "Transparency": "Transparence",
   "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Laisse transparaître la photo à travers la barre supérieure et le haut du panneau d’outils pendant la retouche. Désactivez-la pour des barres opaques.",
+  "Reduce animation": "Réduire les animations",
+  "Panels, menus and other controls change at once instead of moving or fading. Progress indicators stay.": "Les panneaux, les menus et les autres commandes changent aussitôt au lieu de glisser ou de s’estomper. Les indicateurs de progression restent.",
   "Object mask quality": "Qualité du masque d’objet",
   "Applies to newly generated object masks, also in Subject refinement.\nLow: fastest\nMedium: closer edges on fine detail · 870 MB download, takes longer\nHigh: Medium with refined edges · 1.1 GB download, for computers with a dedicated GPU": "S’applique aux nouveaux masques d’objet, y compris dans l’affinage du sujet.\nFaible : le plus rapide\nMoyen : contours plus fidèles sur les détails fins · téléchargement de 870 Mo, plus lent\nÉlevé : Moyen avec contours affinés · téléchargement de 1,1 Go, pour les ordinateurs avec GPU dédié",
   "SAM 2.1 Hiera Tiny uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "SAM 2.1 Hiera Tiny utilise un encodeur et un décodeur avec un nettoyage local qui respecte les contours. Licence : Apache-2.0.",

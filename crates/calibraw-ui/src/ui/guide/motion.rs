@@ -1,7 +1,7 @@
-//! The motion of the tutorial overlay and the feature popups: critically
-//! damped springs, stepped exactly, so a value keeps its velocity when its
-//! target changes mid-flight and never overshoots a target it starts still
-//! towards.
+//! The motion of the tutorial overlay, the feature popups and the Portrait
+//! tool sheet: critically damped springs, stepped exactly, so a value keeps
+//! its velocity when its target changes mid-flight and never overshoots a
+//! target it starts still towards.
 //!
 //! This is reusable presentation that would belong in Moduwu, which this
 //! repository only reads; it moves there once Moduwu takes it.
@@ -18,6 +18,24 @@ const MAX_STEP: f32 = 0.05;
 /// How far a value may be from its target, and how fast it may still move
 /// (in units per second, divided by its stiffness), to count as settled.
 const SETTLE_DISTANCE: f32 = 0.002;
+
+/// Whether the interface animates: the style's animation time is 0 while the
+/// Reduce animation setting is on ([`crate::ui::theme::apply_motion`]) and in
+/// the UI review harness.
+pub(crate) fn enabled(ctx: &egui::Context) -> bool {
+    ctx.global_style().animation_time > 0.0
+}
+
+/// How long an animation of `seconds` takes: 0 while animations are off
+/// ([`enabled`]). Every animation that does not take the style's own time
+/// passes its length through this.
+pub(crate) fn seconds(ctx: &egui::Context, seconds: f32) -> f32 {
+    if enabled(ctx) {
+        seconds
+    } else {
+        0.0
+    }
+}
 
 /// One frame's clock for the springs: the time step, already stretched by
 /// the motion scale, or `None` when animations are off and every value snaps

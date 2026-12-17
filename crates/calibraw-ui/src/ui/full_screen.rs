@@ -42,7 +42,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     let opacity = context.animate_bool_with_time(
         egui::Id::new("full-screen-controls"),
         left.is_some(),
-        CONTROLS_FADE,
+        crate::ui::guide::motion::seconds(&context, CONTROLS_FADE),
     );
 
     // Nothing else floats over the photo here.

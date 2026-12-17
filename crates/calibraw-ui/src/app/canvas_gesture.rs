@@ -93,7 +93,7 @@ pub(crate) fn begin_frame(ctx: &egui::Context, overlay: bool) {
     next.opacity = ctx.animate_bool_with_time(
         state_id().with("opacity"),
         !next.moved,
-        if next.moved { FADE_OUT } else { FADE_IN },
+        crate::ui::guide::motion::seconds(ctx, if next.moved { FADE_OUT } else { FADE_IN }),
     );
     ctx.data_mut(|data| data.insert_temp(state_id(), next));
 }

@@ -492,8 +492,8 @@ impl Sidebar {
 }
 
 /// How long the free photo area must stay as it is before the rail is
-/// chosen again, in seconds of input time: longer than the sheet takes to
-/// settle at a new height.
+/// chosen again, in seconds of input time. The area changes in every frame
+/// the sheet moves, so this only starts once the sheet rests.
 const SETTLE_SECONDS: f64 = crate::ui::develop_viewport::SETTLE_ANIMATION as f64 + 0.1;
 
 /// Whether the rail shows, kept between frames.

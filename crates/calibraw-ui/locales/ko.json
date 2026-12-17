@@ -2325,6 +2325,8 @@
   "{format} · camera RAW": "{format} · 카메라 RAW",
   "Transparency": "투명 효과",
   "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "편집하는 동안 상단 바와 도구 패널 위쪽으로 사진이 비쳐 보입니다. 끄면 불투명한 바가 됩니다.",
+  "Reduce animation": "애니메이션 줄이기",
+  "Panels, menus and other controls change at once instead of moving or fading. Progress indicators stay.": "패널, 메뉴 및 기타 컨트롤이 움직이거나 서서히 바뀌지 않고 즉시 바뀝니다. 진행 표시는 유지됩니다.",
   "Object mask quality": "객체 마스크 품질",
   "Applies to newly generated object masks, also in Subject refinement.\nLow: fastest\nMedium: closer edges on fine detail · 870 MB download, takes longer\nHigh: Medium with refined edges · 1.1 GB download, for computers with a dedicated GPU": "새로 생성하는 객체 마스크에 적용되며, 피사체 다듬기에도 적용됩니다.\n낮음: 가장 빠름\n중간: 세밀한 부분의 가장자리가 더 정확함 · 870MB 다운로드, 시간이 더 걸림\n높음: 중간에 가장자리 다듬기 추가 · 1.1GB 다운로드, 전용 GPU가 있는 컴퓨터용",
   "SAM 2.1 Hiera Tiny uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "SAM 2.1 Hiera Tiny는 인코더와 디코더를 사용하며 가장자리를 고려한 로컬 정리를 거칩니다. 라이선스: Apache-2.0.",

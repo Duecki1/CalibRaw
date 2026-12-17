@@ -2331,6 +2331,8 @@
   "{format} · camera RAW": "{format} · kamera RAW",
   "Transparency": "Saydamlık",
   "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.": "Düzenleme sırasında fotoğrafın üst çubuğun ve araç panelinin üst kısmının arkasından görünmesini sağlar. Opak çubuklar için kapatın.",
+  "Reduce animation": "Animasyonları azalt",
+  "Panels, menus and other controls change at once instead of moving or fading. Progress indicators stay.": "Paneller, menüler ve diğer denetimler hareket etmek veya solmak yerine hemen değişir. İlerleme göstergeleri kalır.",
   "Object mask quality": "Nesne maskesi kalitesi",
   "Applies to newly generated object masks, also in Subject refinement.\nLow: fastest\nMedium: closer edges on fine detail · 870 MB download, takes longer\nHigh: Medium with refined edges · 1.1 GB download, for computers with a dedicated GPU": "Yeni oluşturulan nesne maskelerine, konu iyileştirmede de uygulanır.\nDüşük: en hızlı\nOrta: ince ayrıntılarda daha isabetli kenarlar · 870 MB indirme, daha uzun sürer\nYüksek: kenarları iyileştirilmiş Orta · 1,1 GB indirme, ayrı GPU'lu bilgisayarlar için",
   "SAM 2.1 Hiera Tiny uses an encoder and decoder with local edge-aware cleanup. License: Apache-2.0.": "SAM 2.1 Hiera Tiny, kenarları gözeten yerel temizlemeyle bir kodlayıcı ve kod çözücü kullanır. Lisans: Apache-2.0.",

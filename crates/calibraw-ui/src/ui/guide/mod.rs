@@ -15,7 +15,7 @@
 pub(crate) mod anchors;
 mod clip;
 mod media;
-mod motion;
+pub(crate) mod motion;
 pub(crate) mod overlay;
 pub(crate) mod paging;
 pub(crate) mod popup;

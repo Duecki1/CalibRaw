@@ -1065,17 +1065,19 @@ fn capture_review(root: &Path, output_dir: &Path) {
             let shell =
                 crate::ui::layout::Shell::of(caps, egui::vec2(size[0] as f32, size[1] as f32), 1.0);
             crate::ui::theme::apply(&context, theme.design, density, caps, shell);
+            // Captures show every view at rest, as does the app's own theme.
+            crate::ui::theme::apply_motion(&context, true);
             context.set_pixels_per_point(1.0);
             let ui_scale = interface_size(caps, largest);
             crate::ui::theme::apply_scale(&context, ui_scale);
             // The window in points: the capture's pixels at the interface size.
             let screen = egui::vec2(size[0] as f32, size[1] as f32) / ui_scale.zoom_factor();
-            context.all_styles_mut(|style| style.animation_time = 0.0);
             let settings = PerformanceSettings {
                 ui_design: theme.design,
                 ui_density: density,
                 ui_scale,
                 language: theme.language,
+                reduce_animation: true,
                 onboarding_completed: true,
                 subject_mask_quality_chosen: true,
                 people_mask_quality_chosen: true,

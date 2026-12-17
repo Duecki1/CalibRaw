@@ -203,6 +203,20 @@ pub(crate) fn apply(
         .apply_with_metrics(ctx, density.metrics(caps, shell));
 }
 
+/// Turns the interface's animations off while `reduced`: egui, Moduwu and
+/// [`crate::ui::guide::motion`] all read the style's animation time. Follows
+/// [`apply`], which sets that time for a moving interface.
+pub(crate) fn apply_motion(ctx: &egui::Context, reduced: bool) {
+    ctx.all_styles_mut(|style| {
+        if reduced {
+            style.animation_time = 0.0;
+            style.scroll_animation = egui::style::ScrollAnimation::none();
+        } else {
+            style.scroll_animation = egui::style::ScrollAnimation::default();
+        }
+    });
+}
+
 /// Scales the interface by `scale` on top of the system's display scale.
 /// egui multiplies its native pixels per point by the zoom factor, so text
 /// and icons stay sharp; the change takes effect, and repaints, on the next
