@@ -4,6 +4,7 @@ use crate::ui::capture_format::{
     format_aperture, format_iso, format_shutter_speed, FIELD_SEPARATOR,
 };
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
+use crate::ui::guide::{anchors, Anchor};
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{self, Color32, Ui};
 use moduwu_design::ScrollFade;
@@ -202,7 +203,9 @@ impl TopBar {
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let mut tab = app.ui.active_tab;
-                if moduwu_design::segmented_control(ui, &mut tab, &tabs, tabs_width).changed() {
+                let tabs = moduwu_design::segmented_control(ui, &mut tab, &tabs, tabs_width);
+                anchors::mark(ui, Anchor::AppTabs, tabs.rect);
+                if tabs.changed() {
                     app.activate_tab(tab);
                 }
                 match app.ui.active_tab {
@@ -260,7 +263,7 @@ impl TopBar {
             buttons.reverse();
         }
         for (redo, tooltip) in buttons {
-            if Self::history_icon_button(
+            let button = Self::history_icon_button(
                 ui,
                 app.action_enabled(if redo {
                     AppAction::RedoEdit
@@ -270,9 +273,9 @@ impl TopBar {
                 redo,
                 Self::icon_edge(ui),
                 tooltip,
-            )
-            .clicked()
-            {
+            );
+            anchors::mark(ui, Anchor::History, button.rect);
+            if button.clicked() {
                 app.dispatch_action(if redo {
                     AppAction::RedoEdit
                 } else {
@@ -854,6 +857,7 @@ impl TopBar {
             });
             response.on_hover_text(tr("Export"))
         };
+        anchors::mark(ui, Anchor::ExportButton, response.rect);
         if response.clicked() {
             app.dispatch_action(AppAction::SelectSidebarTab(crate::app::SidebarTab::Export));
         }
@@ -908,6 +912,7 @@ impl TopBar {
                 (button, caret)
             })
             .inner;
+        anchors::mark(ui, Anchor::Compare, button.rect.union(caret.rect));
         if button.clicked() {
             app.toggle_compare();
         }

@@ -793,6 +793,7 @@ fn show_compare(context: &egui::Context, app: &mut CalibRawApp, rect: Rect) {
         .show(context, |ui| {
             canvas_gesture::fade_surface(ui);
             let response = compare_button(ui, rect, app.compare.is_on(), label);
+            crate::ui::guide::anchors::mark(ui, crate::ui::guide::Anchor::Compare, response.rect);
             if response.clicked() {
                 app.toggle_compare();
             }

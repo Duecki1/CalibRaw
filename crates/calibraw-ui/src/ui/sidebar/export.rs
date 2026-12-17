@@ -70,15 +70,19 @@ pub(crate) fn export_settings_controls(
     frame: FrameView,
 ) -> ExportControlsChange {
     let previous = (*format, settings.clone());
+    let file_top = ui.cursor().top();
     export_format_card(ui, format, settings);
+    anchors::mark_block(ui, Anchor::ExportFile, file_top);
     // The file's format and quality show whole at the Portrait sheet's half
     // stop.
     crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
     export_size_card(ui, settings, file_size);
     export_color_space_card(ui, *format, settings);
+    let extras_top = ui.cursor().top();
     let watermark = super::watermark::watermark_card(ui, watermark);
     let frame = super::frame::frame_card(ui, frame);
     let carousel = carousel.and_then(|view| super::carousel::carousel_card(ui, view));
+    anchors::mark_block(ui, Anchor::ExportExtras, extras_top);
     export_metadata_card(ui, settings);
     ExportControlsChange {
         settings_changed: previous.0 != *format || previous.1 != *settings,
@@ -537,6 +541,7 @@ impl Sidebar {
             })
             .inner
         };
+        anchors::mark(ui, Anchor::ExportAction, response.rect);
         if response.clicked() {
             match app.export.format {
                 ExportFormat::Jpeg => app.export_jpeg(frame),

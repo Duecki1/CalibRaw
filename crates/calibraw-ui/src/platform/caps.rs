@@ -34,6 +34,9 @@ pub(crate) struct PlatformCaps {
     /// An edit can be saved as an edit file anywhere the person chooses and
     /// imported from one (`app::edit_package`).
     pub(crate) edit_files: bool,
+    /// Touch slides explain what the effect picker offers (`ui::guide::slides`).
+    /// A desktop, whose popups do, would need a view of its own for them.
+    pub(crate) picker_slides: bool,
 }
 
 /// How the person works with the app.
@@ -104,6 +107,7 @@ impl PlatformCaps {
         edited_thumbnails: true,
         xmp_reviews: true,
         edit_files: true,
+        picker_slides: false,
     };
 
     pub(crate) const ANDROID: Self = Self {
@@ -119,6 +123,7 @@ impl PlatformCaps {
         edited_thumbnails: true,
         xmp_reviews: true,
         edit_files: true,
+        picker_slides: true,
     };
 
     #[cfg(target_os = "ios")]
@@ -135,6 +140,7 @@ impl PlatformCaps {
         edited_thumbnails: false,
         xmp_reviews: false,
         edit_files: false,
+        picker_slides: false,
     };
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

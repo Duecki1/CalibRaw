@@ -248,12 +248,14 @@ pub(crate) struct PerformanceSettings {
     /// quality, so existing users are asked about it once where their device
     /// offers the choice; the choice itself is never reset by it.
     pub object_mask_quality_chosen: bool,
-    /// Show a feature's tip the first time it is used.
-    pub tips_enabled: bool,
-    /// `Tip::key`s of the tips already shown, including keys of tips other
-    /// versions know.
+    /// Offer each screen's tutorial the first time it opens.
+    pub tutorials_enabled: bool,
+    /// `Tour::key`s of the tutorials already shown, including keys of
+    /// tutorials other versions know.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    pub seen_tips: BTreeSet<String>,
+    pub seen_tutorials: BTreeSet<String>,
+    /// Explain a control in a popup beside it while the pointer rests on it.
+    pub feature_popups_enabled: bool,
     pub auto_check_updates: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub github_update_check_allowed: Option<bool>,
@@ -840,8 +842,9 @@ impl PerformanceSettings {
             people_mask_quality_chosen: false,
             scene_depth_quality_chosen: false,
             object_mask_quality_chosen: false,
-            tips_enabled: true,
-            seen_tips: BTreeSet::new(),
+            tutorials_enabled: true,
+            seen_tutorials: BTreeSet::new(),
+            feature_popups_enabled: true,
             auto_check_updates: true,
             github_update_check_allowed: None,
             ignored_update_version: None,

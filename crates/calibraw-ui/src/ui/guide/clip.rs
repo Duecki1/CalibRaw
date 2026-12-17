@@ -1,4 +1,4 @@
-//! Plays a tip's bundled WebP clip, decoding one frame at a time.
+//! Plays a bundled WebP clip, decoding one frame at a time.
 
 use eframe::egui;
 use image_webp::{DecodingError, WebPDecoder};
@@ -9,9 +9,9 @@ use std::time::Duration;
 /// would otherwise repaint every frame.
 const MIN_FRAME_SECONDS: f64 = 0.02;
 
-/// A looping clip shown in a tip. Only the current frame is decoded and
+/// A looping clip shown in a feature popup or a slide. Only the current frame is decoded and
 /// uploaded, so memory stays at one frame however long the clip is.
-pub(crate) struct TipAnimation {
+pub(crate) struct Clip {
     decoder: WebPDecoder<Cursor<&'static [u8]>>,
     /// The current frame: RGBA when the clip has alpha, RGB otherwise.
     pixels: Vec<u8>,
@@ -21,7 +21,7 @@ pub(crate) struct TipAnimation {
     next_frame_at: Option<f64>,
 }
 
-impl TipAnimation {
+impl Clip {
     /// Decodes the first frame of `bytes` and uploads it as texture `name`.
     pub(crate) fn new(
         ctx: &egui::Context,

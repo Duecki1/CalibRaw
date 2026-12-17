@@ -230,9 +230,7 @@ fn effect_card_frame(
                     }
                     rects
                 });
-                if let Some(help) = effect_description(effect) {
-                    row.title.on_hover_text(help);
-                }
+                super::explain(ui, row.title, || effect_explainer(effect, name));
                 row.background_clicked
             };
             // Off greys out the body, and it ends with the same space as an
@@ -381,26 +379,21 @@ fn add_effect_buttons(
                                 Some(width),
                             )
                         })
-                        .inner
-                        .on_hover_text(if effect.is_experimental() {
-                            tr_fmt(
-                                "Add {effect} (experimental)",
-                                &[("effect", &tr(effect.label()))],
-                            )
-                        } else {
-                            tr_fmt("Add {effect}", &[("effect", &tr(effect.label()))])
-                        })
-                        .on_disabled_hover_text(if present {
-                            tr_fmt(
-                                "{effect} is already added",
-                                &[("effect", &tr(effect.label()))],
-                            )
-                        } else {
-                            tr_fmt(
-                                "At most {max} effects can be added",
-                                &[("max", &MAX_EFFECT_COMPONENTS)],
-                            )
-                        });
+                        .inner;
+                    let response = super::explain(ui, response, || {
+                        effect_explainer(effect, tr(effect.label()))
+                    })
+                    .on_disabled_hover_text(if present {
+                        tr_fmt(
+                            "{effect} is already added",
+                            &[("effect", &tr(effect.label()))],
+                        )
+                    } else {
+                        tr_fmt(
+                            "At most {max} effects can be added",
+                            &[("max", &MAX_EFFECT_COMPONENTS)],
+                        )
+                    });
                     if response.clicked() {
                         added = Some(effect);
                     }
@@ -414,6 +407,27 @@ fn add_effect_buttons(
 /// Tooltip for an effect card's title.
 pub(super) fn effect_description(effect: MaskEffect) -> Option<&'static str> {
     effect.description().map(tr)
+}
+
+/// The feature popup of `effect`'s tile, button or card, under `title`.
+pub(in crate::ui::sidebar) fn effect_explainer(
+    effect: MaskEffect,
+    title: &'static str,
+) -> super::Explainer {
+    super::Explainer::new(title, picker::effect_icon(effect))
+        .body(effect_description(effect))
+        .note(effect.is_experimental().then(|| tr("Experimental")))
+        .image(effect_image(effect))
+}
+
+/// A photo with `effect`, for its popup and slide, for those that have one.
+fn effect_image(effect: MaskEffect) -> Option<&'static [u8]> {
+    match effect {
+        MaskEffect::Blur => Some(include_bytes!("../../../../assets/guide/blur.webp")),
+        MaskEffect::Fog => Some(include_bytes!("../../../../assets/guide/fog.webp")),
+        MaskEffect::StyledGlow => Some(include_bytes!("../../../../assets/guide/glow.webp")),
+        _ => None,
+    }
 }
 
 fn effect_color(

@@ -64,7 +64,7 @@ impl CalibRawApp {
     }
 
     fn transient_ui_open(&self, ctx: &egui::Context) -> bool {
-        self.ui.tip.is_some() || self.dialog_open(ctx)
+        self.ui.guide.tour_open() || self.dialog_open(ctx)
     }
 
     /// Settings is waiting for the keys of a new shortcut, which no other
@@ -73,7 +73,8 @@ impl CalibRawApp {
         self.ui.active_tab == AppTab::Settings && self.ui.shortcut_recording.is_some()
     }
 
-    /// Whether a dialog other than a feature tip is open; a tip waits for it.
+    /// Whether a dialog other than a tutorial is open; a tutorial waits for
+    /// it.
     pub(in crate::app) fn dialog_open(&self, ctx: &egui::Context) -> bool {
         self.ui.setup.is_some()
             || self.ui.unsupported_file_dialog.is_some()
@@ -111,13 +112,8 @@ impl CalibRawApp {
             self.develop_ui.cancel_point_color_preview();
             self.develop_ui.cancel_area_picker();
         }
-        if tab == SidebarTab::Masks {
-            self.offer_tip(crate::ui::tips::Tip::MasksTab);
-        } else {
+        if tab != SidebarTab::Masks {
             self.cancel_mask_point_color_preview();
-        }
-        if tab == SidebarTab::Inpainting && self.inpaint.tool == InpaintTool::Remove {
-            self.offer_tip(crate::ui::tips::Tip::Remove);
         }
         self.sync_ai_runtime();
     }
@@ -153,8 +149,5 @@ impl CalibRawApp {
         self.inpaint.hovered_stroke = None;
         self.inpaint.selected_strokes.clear();
         self.inpaint.picking_strokes = false;
-        if tool == InpaintTool::Remove {
-            self.offer_tip(crate::ui::tips::Tip::Remove);
-        }
     }
 }

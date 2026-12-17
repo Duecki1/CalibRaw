@@ -34,6 +34,23 @@ fn inpaint_tool_help(tool: InpaintTool) -> &'static str {
     }
 }
 
+/// The feature popup of `tool`; Remove's says when its AI fills mark an
+/// export.
+fn inpaint_tool_explainer(tool: InpaintTool) -> Explainer {
+    let glyph = match tool {
+        InpaintTool::Remove => egui_phosphor::bold::ERASER,
+        InpaintTool::Clone => egui_phosphor::bold::STAMP,
+        InpaintTool::Heal => egui_phosphor::bold::BANDAIDS,
+    };
+    let explainer = Explainer::new(tool.label(), glyph).body(Some(inpaint_tool_help(tool)));
+    match tool {
+        InpaintTool::Remove => explainer
+            .clip(include_bytes!("../../../assets/guide/remove.webp"))
+            .detail(tr("Once its fills cover 2% of the exported photo in one area, or 3% together, exports are tagged as AI-edited in their metadata, as the EU AI Act requires, so Instagram and other platforms may show an AI label; dust spots and other small fixes stay untagged.")),
+        InpaintTool::Clone | InpaintTool::Heal => explainer,
+    }
+}
+
 fn retouch_source_mode_help(mode: RetouchSourceMode) -> &'static str {
     match mode {
         RetouchSourceMode::Auto => tr("Each stroke copies from the best matching area nearby."),
@@ -57,13 +74,14 @@ fn retouch_alignment_help(alignment: RetouchAlignment) -> &'static str {
 impl Sidebar {
     /// Remove, Clone and Heal as one segmented control across the row.
     pub(super) fn show_inpaint_tool_row(ui: &mut Ui, app: &mut CalibRawApp) {
-        let mut tool = app.inpaint.tool;
+        let selected = app.inpaint.tool;
+        let mut tool = selected;
         let options = InpaintTool::ALL.map(|tool| (tool, tool.label()));
         let width = ui.available_width().max(1.0);
-        if moduwu_design::segmented_control(ui, &mut tool, &options, width)
-            .on_hover_text(inpaint_tool_help(app.inpaint.tool))
-            .changed()
-        {
+        let row = moduwu_design::segmented_control(ui, &mut tool, &options, width);
+        anchors::mark(ui, Anchor::RetouchTools, row.rect);
+        // One response for the row: it explains the selected tool.
+        if explain(ui, row, || inpaint_tool_explainer(selected)).changed() {
             app.dispatch_action(AppAction::SelectInpaintTool(tool));
         }
     }
@@ -336,6 +354,7 @@ impl Sidebar {
         } else {
             (tr("Brush"), true)
         };
+        let brush_top = ui.cursor().top();
         moduwu_design::titled_section(ui, title, |ui| {
             ui.add_enabled_ui(!app.inpaint_processing(), |ui| {
                 let mut size_percent = app.inpaint.brush_size * 100.0;
@@ -392,6 +411,7 @@ impl Sidebar {
             }
             ui.add_space(padding * 0.5);
         });
+        anchors::mark_block(ui, Anchor::RetouchBrush, brush_top);
         // The brush shows whole at the Portrait sheet's automatic height.
         crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
 

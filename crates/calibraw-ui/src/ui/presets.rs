@@ -154,6 +154,7 @@ fn selection_summary(selection: EditSelection) -> String {
 pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     let list = PresetList::from_app(app);
     let mut action = None;
+    let top = ui.cursor().top();
 
     // The applied preset's amount; its row below shows which preset it is.
     if let Some((_, amount)) = app.applied_preset_amount() {
@@ -304,6 +305,7 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
             new_preset_group.unwrap_or_default(),
         ));
     }
+    crate::ui::guide::anchors::mark_block(ui, crate::ui::guide::Anchor::Presets, top);
     app.sync_preset_thumbnails();
     // A touch has no hover; a tap applies the preset directly.
     if let Some(path) = hovered.filter(|_| pointer_previews(ui)) {

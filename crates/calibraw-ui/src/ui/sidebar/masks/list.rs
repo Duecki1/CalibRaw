@@ -384,6 +384,7 @@ impl Sidebar {
                     HANDLE_STRIP_HEIGHT + height + 2.0 * margin,
                 );
             });
+        anchors::mark_rect(ctx, Anchor::MaskList, rect);
     }
 
     /// The handle in the `band` at the top of the list shown at `rect`: a
@@ -554,6 +555,11 @@ impl Sidebar {
             list_edge,
         );
         Self::create_listed_mask(ui, app, frame, new_mask);
+        anchors::mark_rect(
+            ui.ctx(),
+            Anchor::MaskList,
+            list.min_rect().union(footer_rect).intersect(ui.clip_rect()),
+        );
         ui.advance_cursor_after_rect(body);
         cards + footer_height
     }

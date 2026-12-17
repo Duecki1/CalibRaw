@@ -27,6 +27,7 @@ impl Sidebar {
         if app.develop_ui.crop_constraint_reference.is_none() {
             app.develop_ui.crop_constraint_reference = Some(app.develop.geometry.crop);
         }
+        let aspect_top = ui.cursor().top();
         Self::show_aspect_heading(ui, app);
         Self::edit_aspect_ratio(app, |ratio, crop_is_portrait| match layout {
             ScreenLayout::Horizontal => {
@@ -42,9 +43,11 @@ impl Sidebar {
                 Self::show_custom_aspect_terms(ui, ratio);
             }
         });
+        anchors::mark_block(ui, Anchor::CropAspect, aspect_top);
         ui.add_space(padding * 0.5);
         moduwu_design::section_divider(ui);
 
+        let straighten_top = ui.cursor().top();
         moduwu_design::section_heading(ui, tr("Straighten"));
         ui.horizontal(|ui| {
             if ui
@@ -100,6 +103,7 @@ impl Sidebar {
         .step(0.1)
         .suffix("°")
         .show(ui);
+        anchors::mark_block(ui, Anchor::CropStraighten, straighten_top);
         // The aspect ratio and Straighten show whole at the Portrait sheet's
         // automatic height.
         crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
@@ -188,6 +192,7 @@ impl Sidebar {
         ui.add_space(padding);
         moduwu_design::section_divider(ui);
 
+        let transform_top = ui.cursor().top();
         moduwu_design::section_heading(ui, tr("Transform"));
         ui.horizontal(|ui| {
             if ui
@@ -232,6 +237,8 @@ impl Sidebar {
                 });
             }
         });
+        // Auto and Guided, which the tutorial is about; the sliders follow.
+        anchors::mark_block(ui, Anchor::CropTransform, transform_top);
         ui.add_space(4.0);
         let range = -PerspectiveCorrection::MAX_DEGREES..=PerspectiveCorrection::MAX_DEGREES;
         let mut perspective = app.develop.geometry.displayed_perspective();

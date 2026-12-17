@@ -443,9 +443,10 @@ impl CalibRawApp {
                 people_mask_quality_chosen: performance.people_mask_quality_chosen,
                 scene_depth_quality_chosen: performance.scene_depth_quality_chosen,
                 object_mask_quality_chosen: performance.object_mask_quality_chosen,
-                tips: TipPreferences {
-                    enabled: performance.tips_enabled,
-                    seen: performance.seen_tips.clone(),
+                guide: GuidePreferences {
+                    tutorials_enabled: performance.tutorials_enabled,
+                    seen: performance.seen_tutorials.clone(),
+                    popups_enabled: performance.feature_popups_enabled,
                 },
                 auto_check_updates: performance.auto_check_updates,
                 github_update_check_allowed: performance.github_update_check_allowed,
@@ -478,7 +479,7 @@ impl CalibRawApp {
                 // Set below; the pending steps depend on the AI runtime state.
                 setup: None,
                 ai_qualities_preselected: false,
-                tip: None,
+                guide: Default::default(),
                 progress_tips: Default::default(),
                 version_check: Default::default(),
                 settings_page: caps.is_desktop().then_some(SettingsPage::General),

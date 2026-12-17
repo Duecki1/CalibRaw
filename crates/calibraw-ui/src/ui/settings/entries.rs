@@ -190,10 +190,14 @@ const GENERAL: &[Setting] = &[
         "System default follows the language set in your operating system. Text without a translation is shown in English.",
         language_control,
     ).in_setup(SetupSection::Appearance),
-    Setting::switch("tips", "Show feature tips",
-        "Shows a short animated tip the first time you use a feature, such as the Masks tab or the object mask.",
-        |app| app.preferences.tips.enabled, CalibRawApp::set_tips_enabled),
-    Setting::view("reset-tips", "Show seen tips again", "", Settings::show_reset_tips),
+    Setting::switch("tutorials", "Show tutorials",
+        "Points out the main parts of each screen the first time it opens.",
+        |app| app.preferences.guide.tutorials_enabled, CalibRawApp::set_tutorials_enabled),
+    Setting::view("reset-tutorials", "Show tutorials again", "", Settings::show_reset_tutorials),
+    Setting::switch("feature-popups", "Show feature popups",
+        "Explains a control in a popup beside it while the pointer rests on it.",
+        |app| app.preferences.guide.popups_enabled, CalibRawApp::set_feature_popups_enabled)
+        .when(|app| app.caps().is_desktop()),
     Setting::switch("discord", "Discord Rich Presence",
         "Shares only whether you are browsing the Library or editing, plus the elapsed edit time. Photo names and paths are never sent. Discord's desktop client must be running.",
         |app| app.preferences.discord_rich_presence, CalibRawApp::set_discord_rich_presence)

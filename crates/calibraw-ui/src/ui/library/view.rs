@@ -1,6 +1,7 @@
 use super::*;
 use crate::app::AppTab;
 use crate::i18n::{tr, tr_fmt};
+use crate::ui::guide::{anchors, Anchor};
 use moduwu_design::{ButtonKind, Icon, Metrics, ScrollFade};
 
 pub(crate) struct Library;
@@ -101,6 +102,7 @@ impl Library {
                 ui.advance_cursor_after_rect(rect);
             });
 
+        anchors::mark(ui, Anchor::LibraryFolders, ui.min_rect());
         if let Some(action) = requested_toolbar_action {
             sources::apply_local_toolbar_action(app, action, ui.ctx());
         }
@@ -507,10 +509,12 @@ fn library_toolbar_narrow(ctx: &egui::Context) -> bool {
 
 /// Opens the folder sidebar, shown while it is closed.
 fn show_folder_sidebar_toggle(ui: &mut Ui, app: &mut CalibRawApp, size: egui::Vec2) {
-    if !app.library.folder_sidebar_open()
-        && moduwu_design::ghost_icon_button(ui, Icon::Panel, size, tr("Open folder sidebar"))
-            .clicked()
-    {
+    if app.library.folder_sidebar_open() {
+        return;
+    }
+    let toggle = moduwu_design::ghost_icon_button(ui, Icon::Panel, size, tr("Open folder sidebar"));
+    anchors::mark(ui, Anchor::LibraryFolders, toggle.rect);
+    if toggle.clicked() {
         app.set_library_folder_sidebar_open(true);
     }
 }
@@ -705,6 +709,7 @@ fn show_filename_search(ui: &mut Ui, app: &mut CalibRawApp, width: f32) {
                 )),
         )
         .on_hover_text(help);
+    anchors::mark(ui, Anchor::LibraryFind, response.rect);
     if focus_search {
         response.request_focus();
     }
@@ -1079,6 +1084,8 @@ fn show_thumbnail_grid(
             let preload_viewport = viewport.expand(600.0);
             let pointer = ui.input(|input| input.pointer.interact_pos());
             let mut drag_target = None;
+            // The tiles in view, which a tutorial points at.
+            let mut shown_tiles = egui::Rect::NOTHING;
 
             for (position, relative_rect) in placements.iter().copied().enumerate() {
                 if !relative_rect.intersects(preload_viewport) {
@@ -1091,6 +1098,7 @@ fn show_thumbnail_grid(
                     continue;
                 }
                 let item_rect = relative_rect.translate(content_rect.min.to_vec2());
+                shown_tiles = shown_tiles.union(item_rect);
                 let entry = &app.library.entries[index];
                 let asset_id = entry.asset.id.clone();
                 let selected = app.library.is_selected(&asset_id);
@@ -1131,10 +1139,12 @@ fn show_thumbnail_grid(
                 if drag_selecting && pointer.is_some_and(|pointer| item_rect.contains(pointer)) {
                     drag_target = Some(asset_id.clone());
                 }
-                // Only where the tile shows: the sidebar can cover part of the grid.
-                let long_pressed = touch_hold
-                    .long_press_at
-                    .is_some_and(|origin| item_rect.intersect(ui.clip_rect()).contains(origin));
+                // Only where the tile shows: the sidebar, a dialog or the
+                // tutorial can cover part of the grid.
+                let long_pressed = touch_hold.long_press_at.is_some_and(|origin| {
+                    item_rect.intersect(ui.clip_rect()).contains(origin)
+                        && ui.ctx().layer_id_at(origin) == Some(ui.layer_id())
+                });
                 // Lifting a finger after a long press is no tap: the long
                 // press already selected.
                 let tapped = !touch_hold.suppress_tap;
@@ -1158,6 +1168,11 @@ fn show_thumbnail_grid(
                     show_thumbnail_context_menu(app, &response, index, library_action);
                 }
             }
+            anchors::mark_rect(
+                ui.ctx(),
+                Anchor::LibraryGrid,
+                shown_tiles.intersect(ui.clip_rect()),
+            );
 
             if drag_selecting {
                 if let Some(target) = drag_target {

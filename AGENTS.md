@@ -57,8 +57,8 @@ This codebase is yours. What it's for and how it's built are your call, and you 
 - Reserve the accent for selection, the primary action and slider fill. Use at most one primary button per screen.
 - Use flat sections in panels. Reserve cards for selectable items and dialogs.
 - Check each view in Modern, Compact and Portrait phone captures.
-- Use the same tool name in the rail, panel title, menus and tips. Follow the reviewed names in section 8 of the UI rework plan as they are approved.
-- A requested feature tip includes recording its clip of the real app with the demo recorder; follow [Feature tips](docs/DEVELOPMENT.md#feature-tips).
+- Use the same tool name in the rail, panel title, menus, tips, tutorials and popups. Follow the reviewed names in section 8 of the UI rework plan as they are approved.
+- Tutorial and popup copy names only gestures and behaviour the code handles, per layout. A clip for a popup is a recording of the real app with the demo recorder; follow [Tutorials and feature popups](docs/DEVELOPMENT.md#tutorials-and-feature-popups).
 
 ## Tests
 

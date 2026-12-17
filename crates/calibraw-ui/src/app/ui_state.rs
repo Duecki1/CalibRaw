@@ -87,7 +87,7 @@ pub(crate) struct PreferencesState {
     pub(crate) people_mask_quality_chosen: bool,
     pub(crate) scene_depth_quality_chosen: bool,
     pub(crate) object_mask_quality_chosen: bool,
-    pub(crate) tips: TipPreferences,
+    pub(crate) guide: GuidePreferences,
     pub(crate) auto_check_updates: bool,
     pub(crate) github_update_check_allowed: Option<bool>,
     pub(crate) ignored_update_version: Option<String>,
@@ -176,8 +176,8 @@ pub(crate) struct UiState {
     /// Setup's AI quality section has set the qualities not chosen yet to the
     /// recommended ones in this run (`preselect_recommended_ai_qualities`).
     pub(in crate::app) ai_qualities_preselected: bool,
-    /// The feature tip offered and not yet answered.
-    pub(in crate::app) tip: Option<ShownTip>,
+    /// The tutorial and the feature popup.
+    pub(in crate::app) guide: GuideState,
     /// Which tip the progress dialog of a long task shows.
     pub(in crate::app) progress_tips: super::progress_tips::ProgressTipTurns,
     pub(in crate::app) version_check: version_update::VersionCheckState,

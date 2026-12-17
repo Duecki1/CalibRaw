@@ -54,7 +54,6 @@ pub(crate) enum ErrorKind {
     Straighten,
     Perspective,
     Settings,
-    Tip,
     EditNotApplied,
     /// An edit file could not be saved.
     EditExport,
@@ -109,7 +108,6 @@ impl ErrorKind {
             Self::Straighten => tr("Straightening failed"),
             Self::Perspective => tr("Perspective correction failed"),
             Self::Settings => tr("Settings error"),
-            Self::Tip => tr("Tip unavailable"),
             Self::EditNotApplied => tr("Edit not applied"),
             Self::EditExport => tr("Edit not exported"),
             Self::EditImport => tr("Edit not imported"),

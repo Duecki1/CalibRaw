@@ -6,6 +6,7 @@ pub(crate) mod develop;
 pub(crate) mod develop_viewport;
 pub(crate) mod edit_selection;
 pub(crate) mod full_screen;
+pub(crate) mod guide;
 pub(crate) mod icons;
 pub(crate) mod layout;
 pub(crate) mod library;
@@ -21,7 +22,6 @@ pub(crate) mod sheet_reveal;
 pub(crate) mod side_panel;
 pub(crate) mod sidebar;
 pub(crate) mod theme;
-pub(crate) mod tips;
 pub(crate) mod top_bar;
 
 use crate::i18n::{tr, tr_fmt};

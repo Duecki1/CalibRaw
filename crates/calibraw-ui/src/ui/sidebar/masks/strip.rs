@@ -34,6 +34,7 @@ impl Sidebar {
         }
         let sheet = crate::ui::layout::DevelopArrangement::current(app.caps(), ui.ctx())
             == crate::ui::layout::DevelopArrangement::Overlay;
+        let top = ui.cursor().top();
 
         match layout {
             ScreenLayout::Vertical => {
@@ -54,17 +55,18 @@ impl Sidebar {
                 }
             }
         }
+        anchors::mark_block(ui, Anchor::MaskAdjustments, top);
     }
 
     /// The Masks panel of a photo without masks: every kind as a tile, the
     /// most used larger, each creating its mask as New mask's picker does.
     fn show_mask_start(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
-        let picked = ui
-            .scope(|ui| {
-                ui.add_space(moduwu_design::SPACE_XS);
-                kind_picker::mask_start_tiles(ui)
-            })
-            .inner;
+        let tiles = ui.scope(|ui| {
+            ui.add_space(moduwu_design::SPACE_XS);
+            kind_picker::mask_start_tiles(ui)
+        });
+        anchors::mark(ui, Anchor::MaskKinds, tiles.response.rect);
+        let picked = tiles.inner;
         let Some(kind) = picked else {
             return;
         };
@@ -91,6 +93,7 @@ impl Sidebar {
         let rect = ui
             .max_rect()
             .shrink2(egui::vec2(moduwu_design::SPACE_SM, 0.0));
+        anchors::mark(ui, Anchor::MaskList, rect);
         let mut strip = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         Self::show_mask_strip(
             &mut strip,
@@ -425,6 +428,9 @@ impl Sidebar {
                 input.tint,
             )
         };
+        if selected {
+            anchors::mark(ui, Anchor::MaskMenu, response.rect);
+        }
         let group_can_drag = input.masks.len() > 1;
         if group_can_drag && response.is_pointer_button_down_on() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);

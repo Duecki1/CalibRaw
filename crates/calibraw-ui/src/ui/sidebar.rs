@@ -18,6 +18,7 @@ use crate::ui::components::hsl_mixer::{color_mixer_body, ColorMixerSettings};
 use crate::ui::components::tone_curve_editor::{
     tone_curve_channel_editor, CurveOverlay, ToneCurveChannels,
 };
+use crate::ui::guide::{anchors, explain, Anchor, Explainer};
 use eframe::egui::{self, Ui};
 use moduwu_design::ScreenLayout;
 
