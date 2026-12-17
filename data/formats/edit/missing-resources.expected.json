@@ -20,7 +20,7 @@
     "edited": true,
     "migrated": true,
     "saved": {
-      "edit_fingerprint": "cd0dfdaa19c42375",
+      "edit_fingerprint": "4c614f4b12dcc749",
       "edits": {
         "ai_masks_need_update": false,
         "exposure": {
@@ -75,7 +75,6 @@
           "highlight_method": "InpaintOpposed",
           "highlight_reconstruction": 1.0,
           "highlights": -70.0,
-          "hot_pixel_removal": false,
           "hsl_hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
           "hsl_luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
           "hsl_saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
