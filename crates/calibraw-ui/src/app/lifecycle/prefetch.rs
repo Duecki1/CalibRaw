@@ -4,6 +4,7 @@
 //! module chooses the neighbours and runs it off the UI thread.
 
 use super::*;
+use crate::ui::library::LibraryAssetId;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Neighbour prefetch state for the open photo.
@@ -68,10 +69,13 @@ impl CalibRawApp {
             .and_then(|origin| self.library.filmstrip_index_for_path(&origin))
             .zip(self.library.filmstrip_index_for_path(&current))
             .is_some_and(|(origin, current)| current < origin);
-        let current = current.as_path();
+        let current = LibraryAssetId::Desktop(current);
         let neighbours = [!browsing_backwards, browsing_backwards]
             .into_iter()
-            .filter_map(|forward| self.library.adjacent_library_path(current, forward))
+            .filter_map(|forward| {
+                let neighbour = self.library.adjacent_library_asset(&current, forward)?;
+                Some(neighbour.desktop_path()?.to_owned())
+            })
             .take(self.develop.decoded_raws.limit().saturating_sub(1))
             .collect::<Vec<_>>();
         if neighbours.is_empty() {

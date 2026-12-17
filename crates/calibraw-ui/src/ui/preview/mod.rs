@@ -51,6 +51,16 @@ fn point_color_picker_owns_canvas(sidebar_tab: SidebarTab, picker_active: bool) 
     matches!(sidebar_tab, SidebarTab::Adjustments | SidebarTab::Masks) && picker_active
 }
 
+/// Whether the tab's tool takes a one-finger drag on the photo, which then
+/// does not pan it: the brushes and shapes of Masks and Retouch, and Crop's
+/// handles and frame.
+fn tool_takes_drag(sidebar_tab: SidebarTab) -> bool {
+    matches!(
+        sidebar_tab,
+        SidebarTab::Masks | SidebarTab::Inpainting | SidebarTab::Crop
+    )
+}
+
 fn show_centered_preview_message(
     ui: &mut Ui,
     available: egui::Vec2,

@@ -4,6 +4,7 @@
 //! previous one left.
 
 use super::*;
+use crate::ui::photo_swipe::PhotoSwipe;
 use crate::ui::preview::{
     BrushDragInput, CompareAxis, CompareView, PhotoArea, Preview, PreviewDetailImage,
     PreviewPlaceholder, PreviewViewportInput,
@@ -41,14 +42,15 @@ impl CalibRawApp {
     /// under a see-through bar or an overlay panel, while labels and the
     /// histogram stay inside `unobscured`. While Compare
     /// shows Side by side, the canvas holds two views and the edit's is the
-    /// preview.
+    /// preview. Returns the swipe a drag across the fitted photo, or the one
+    /// opening, ends with; the layout decides whether it turns the photo.
     pub(crate) fn show_preview(
         &mut self,
         ui: &mut egui::Ui,
         frame: &eframe::Frame,
         unobscured: Option<egui::Rect>,
         photo: Option<PhotoArea>,
-    ) {
+    ) -> Option<PhotoSwipe> {
         let exposed = unobscured.unwrap_or_else(|| ui.available_rect_before_wrap());
         crate::ui::preview::remember_exposed_canvas(ui.ctx(), exposed);
         if !self.full_screen() {
@@ -59,12 +61,10 @@ impl CalibRawApp {
             .compare_canvas()
             .filter(|_| self.preview_base_pipeline().is_some());
         let Some(compare) = compare else {
-            self.show_preview_canvas(ui, frame, photo, None, None);
-            return;
+            return self.show_preview_canvas(ui, frame, photo, None, None);
         };
         if compare.layout != CompareLayout::SideBySide {
-            self.show_preview_canvas(ui, frame, photo, Some(compare), None);
-            return;
+            return self.show_preview_canvas(ui, frame, photo, Some(compare), None);
         }
 
         let axis = CompareAxis::resolve(
@@ -99,11 +99,12 @@ impl CalibRawApp {
                 response,
                 offset: other_view.min - edit_view.min,
             }),
-        );
+        )
     }
 
     /// The preview in `ui`, with what Compare paints beside or over it and,
-    /// for Side by side, the `other` view.
+    /// for Side by side, the `other` view. Returns the swipe across either
+    /// view.
     fn show_preview_canvas(
         &mut self,
         ui: &mut egui::Ui,
@@ -111,7 +112,7 @@ impl CalibRawApp {
         area: Option<PhotoArea>,
         compare: Option<CompareCanvas>,
         other: Option<CompareView<'_>>,
-    ) {
+    ) -> Option<PhotoSwipe> {
         let unobscured = area.map(|area| area.fit);
         let canvas = Preview::begin_canvas(ui, self.preview_backdrop_color(), unobscured);
         if self.preview_base_pipeline().is_none() && self.preview_is_preparing() {
@@ -145,15 +146,16 @@ impl CalibRawApp {
                 self.set_preview_viewport_pixels(pixels, pixels);
             }
             crate::ui::preview::remember_painted_photo(ui.ctx(), None);
-            Preview::show_placeholder(ui, canvas, &PreviewPlaceholder::of(self), unobscured);
-            return;
+            return Preview::show_placeholder(
+                ui,
+                canvas,
+                &PreviewPlaceholder::of(self),
+                unobscured,
+            );
         };
 
         let input = PreviewViewportInput::of(self, (pipeline_width, pipeline_height));
-        let Some((mut viewport, actions)) = Preview::begin_viewport(ui, canvas, &input, area)
-        else {
-            return;
-        };
+        let (mut viewport, actions) = Preview::begin_viewport(ui, canvas, &input, area)?;
         self.apply_preview_viewport_actions(actions);
 
         // Touch screens show the original while a finger rests on the photo.
@@ -182,6 +184,8 @@ impl CalibRawApp {
             &self.preferences.shortcuts,
         );
         self.apply_preview_viewport_actions(actions);
+        let original_shown = self.preview.original_hold_owns_touch();
+        let mut swipe = Preview::photo_swipe(ui, &viewport, original_shown);
         let other = other.map(|other| {
             let (other_viewport, actions) = Preview::navigate_compare_view(
                 other.ui,
@@ -192,6 +196,11 @@ impl CalibRawApp {
                 &self.preferences.shortcuts,
             );
             self.apply_preview_viewport_actions(actions);
+            swipe = swipe.or(Preview::photo_swipe(
+                other.ui,
+                &other_viewport,
+                original_shown,
+            ));
             (other.ui, other_viewport)
         });
         // Before the photo menu and the tools, which a brush drag keeps its
@@ -208,7 +217,7 @@ impl CalibRawApp {
         let Some(compare) = compare else {
             Preview::show_preview_tools(ui, self, frame, &viewport);
             viewport.reveal(ui, self.preview_backdrop_color());
-            return;
+            return swipe;
         };
 
         let original_crop = detail
@@ -270,6 +279,7 @@ impl CalibRawApp {
             (None, _) => Preview::paint_view_label(ui, &viewport, &other_label),
         }
         viewport.reveal(ui, backdrop);
+        swipe
     }
 
     /// The displayed photo's width over its height, after its crop and

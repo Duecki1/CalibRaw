@@ -14,26 +14,6 @@ impl LibraryState {
         self.filmstrip_index(&LibraryAssetId::Desktop(path.to_owned()))
     }
 
-    /// The folder photo before or after `path` in the library grid's order.
-    pub(crate) fn adjacent_library_path(&self, path: &Path, forward: bool) -> Option<PathBuf> {
-        let current_index = self.filmstrip_index_for_path(path)?;
-        let visible_indices = self.visible_entry_indices();
-        let target_position = match visible_indices.binary_search(&current_index) {
-            Ok(position) if forward => position.checked_add(1),
-            Ok(position) => position.checked_sub(1),
-            Err(position) if forward => Some(position),
-            Err(position) => position.checked_sub(1),
-        }?;
-        let target_index = *visible_indices.get(target_position)?;
-        Some(
-            self.entries
-                .get(target_index)?
-                .asset
-                .desktop_path()?
-                .to_owned(),
-        )
-    }
-
     pub(crate) fn desktop_asset_bytes(&self, path: &Path) -> Option<u64> {
         let index = self.filmstrip_index_for_path(path)?;
         Some(self.entries.get(index)?.asset.metadata.bytes)

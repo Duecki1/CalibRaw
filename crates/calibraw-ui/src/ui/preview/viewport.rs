@@ -9,6 +9,7 @@ use crate::i18n::tr;
 use crate::ui::develop_viewport::SETTLE_STIFFNESS;
 use crate::ui::guide::motion::{Clock, Spring};
 use crate::ui::library::{current_photo_asset, photo_actions_menu, LibraryAction};
+use crate::ui::photo_swipe::{self, PhotoSwipe};
 
 /// The preview area after the backdrop is painted.
 #[derive(Clone, Copy)]
@@ -246,7 +247,6 @@ pub(crate) struct PreviewViewport {
     final_geometry_preview: bool,
     area_picker_canvas: bool,
     point_color_canvas: bool,
-    brush_canvas: bool,
     touch_navigation: bool,
     /// Space-drag navigation owns the primary button; see `space_pan`.
     space_pan: bool,
@@ -294,6 +294,18 @@ impl PreviewViewport {
         let (aspect, photo_share) = framed_fit(self.frame, size[0] as f32, size[1] as f32);
         let base_size = fitted_image_size(self.fit_size, aspect) * photo_share;
         zoomed_image_rect(self.outer_rect, base_size, self.zoom, self.center)
+    }
+
+    /// Whether a one-finger or primary-button drag pans the photo, which no
+    /// tool or second finger takes. A touch that may still become the hold
+    /// that shows the original holds the pan back as well
+    /// ([`Preview::navigate_viewport`]).
+    fn primary_drag_pans(&self) -> bool {
+        !self.touch_navigation
+            && !tool_takes_drag(self.sidebar_tab)
+            && !self.area_picker_canvas
+            && !self.point_color_canvas
+            && !self.carousel_grabbed
     }
 
     /// A navigation gesture owns the pointer, which no tool may start with.
@@ -465,6 +477,13 @@ impl PreviewViewport {
     }
 }
 
+/// The canvas's interaction where no tool takes it, which navigates. The
+/// placeholder of a photo that opens shares it, so a swipe begun there goes on
+/// once the photo shows.
+fn navigation_interaction_id(ui: &Ui) -> egui::Id {
+    ui.id().with("develop-preview-interaction")
+}
+
 /// The zoom at which one of `geometry_width` photo pixels, shown `base_size`
 /// at zoom 1, covers one physical screen pixel.
 fn native_zoom_for(geometry_width: u32, base_size: egui::Vec2, ctx: &egui::Context) -> f32 {
@@ -604,13 +623,25 @@ impl Preview {
         }
     }
 
+    /// Shows that the photo is opening, or that none is open. Returns the
+    /// swipe ([`photo_swipe`]) a drag across an opening photo ends with,
+    /// which no tool takes before the photo shows: there is no zoom yet to
+    /// leave the fit, and only a second finger or a tab whose tool takes a
+    /// drag on the photo keep it from being one.
     pub(crate) fn show_placeholder(
         ui: &mut Ui,
         canvas: PreviewCanvas,
         placeholder: &PreviewPlaceholder<'_>,
         unobscured: Option<Rect>,
-    ) {
+    ) -> Option<PhotoSwipe> {
         if placeholder.preparing {
+            let canvas_rect =
+                Rect::from_min_size(ui.available_rect_before_wrap().min, canvas.available);
+            let outer_rect = unobscured.unwrap_or(canvas_rect).intersect(canvas_rect);
+            let response = ui.interact(outer_rect, navigation_interaction_id(ui), Sense::drag());
+            let allowed = !tool_takes_drag(placeholder.sidebar_tab)
+                && ui.input(|input| input.multi_touch().is_none());
+            let swipe = photo_swipe::follow(ui, &response, allowed, outer_rect.width());
             let fitted = |canvas_rect: Rect, [width, height]: [u32; 2]| {
                 let crop_preview =
                     placeholder.sidebar_tab == SidebarTab::Crop && !placeholder.original_visible;
@@ -631,7 +662,7 @@ impl Preview {
                 unobscured,
                 fitted,
             ) {
-                return;
+                return swipe;
             }
             show_centered_preview_message(
                 ui,
@@ -641,6 +672,7 @@ impl Preview {
                 None,
                 true,
             );
+            swipe
         } else {
             show_centered_preview_message(
                 ui,
@@ -650,6 +682,7 @@ impl Preview {
                 Some(tr("Open a photo from the Library to start developing.")),
                 false,
             );
+            None
         }
     }
 
@@ -720,10 +753,6 @@ impl Preview {
         if !area_picker_canvas {
             actions.push(PreviewViewportAction::EndAreaPickerDrag);
         }
-        let brush_canvas = matches!(
-            input.sidebar_tab,
-            SidebarTab::Masks | SidebarTab::Inpainting
-        ) || area_picker_canvas;
         let response = Self::canvas_response(
             ui,
             outer_rect,
@@ -774,7 +803,6 @@ impl Preview {
             final_geometry_preview,
             area_picker_canvas,
             point_color_canvas,
-            brush_canvas,
             touch_navigation,
             space_pan,
             brush_drag: false,
@@ -834,7 +862,6 @@ impl Preview {
         other.sidebar_tab = SidebarTab::Adjustments;
         other.area_picker_canvas = false;
         other.point_color_canvas = false;
-        other.brush_canvas = false;
         other.brush_drag = false;
         other.carousel_grabbed = false;
         other.moved = false;
@@ -912,7 +939,7 @@ impl Preview {
             SidebarTab::Adjustments if point_color_canvas => {
                 ui.id().with("develop-preview-point-color-interaction")
             }
-            _ => ui.id().with("develop-preview-interaction"),
+            _ => navigation_interaction_id(ui),
         };
         let interaction_sense = if area_picker_canvas || point_color_canvas {
             Sense::drag()
@@ -1027,6 +1054,22 @@ impl Preview {
         actions
     }
 
+    /// The swipe ([`photo_swipe`]) a drag across the photo ends with, once
+    /// navigated: one that would pan the photo (no tool, second finger or
+    /// Space takes it) at fit throughout, during which the hold never showed
+    /// the original (`original_shown`).
+    pub(crate) fn photo_swipe(
+        ui: &Ui,
+        viewport: &PreviewViewport,
+        original_shown: bool,
+    ) -> Option<PhotoSwipe> {
+        let allowed = zoom_is_fit(viewport.zoom)
+            && viewport.primary_drag_pans()
+            && !viewport.space_pan
+            && !original_shown;
+        photo_swipe::follow(ui, &viewport.response, allowed, viewport.outer_rect.width())
+    }
+
     /// A mouse wheel zooms at the pointer and a touchpad's two-finger scroll
     /// pans; a pinch or the zoom modifier with either zooms at the pointer.
     fn scroll_at_pointer(ui: &Ui, viewport: &mut PreviewViewport) {
@@ -1081,12 +1124,8 @@ impl Preview {
 
     fn pan(ui: &Ui, viewport: &mut PreviewViewport, original_hold_tracking: bool) {
         let response = &viewport.response;
-        let pan_with_primary = !viewport.touch_navigation
+        let pan_with_primary = viewport.primary_drag_pans()
             && !original_hold_tracking
-            && !viewport.brush_canvas
-            && !viewport.point_color_canvas
-            && viewport.sidebar_tab != SidebarTab::Crop
-            && !viewport.carousel_grabbed
             && response.dragged_by(egui::PointerButton::Primary);
         let pan_with_middle =
             !viewport.touch_navigation && response.dragged_by(egui::PointerButton::Middle);

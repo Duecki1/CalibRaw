@@ -310,6 +310,25 @@ impl LibraryState {
             .collect()
     }
 
+    /// The photo before or after `asset` in the library grid's order, which
+    /// may hide `asset` itself.
+    pub(crate) fn adjacent_library_asset(
+        &self,
+        asset: &LibraryAssetId,
+        forward: bool,
+    ) -> Option<&LibraryAsset> {
+        let current_index = self.filmstrip_index(asset)?;
+        let visible_indices = self.visible_entry_indices();
+        let target_position = match visible_indices.binary_search(&current_index) {
+            Ok(position) if forward => position.checked_add(1),
+            Ok(position) => position.checked_sub(1),
+            Err(position) if forward => Some(position),
+            Err(position) => position.checked_sub(1),
+        }?;
+        let target_index = *visible_indices.get(target_position)?;
+        Some(&self.entries.get(target_index)?.asset)
+    }
+
     /// Entry indices in filmstrip order: every photo, with RAW+JPEG pairs
     /// stacked like the library grid.
     pub(crate) fn filmstrip_entry_indices(&self) -> Vec<usize> {

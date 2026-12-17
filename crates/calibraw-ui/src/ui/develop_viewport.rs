@@ -329,7 +329,9 @@ enum TopBackground {
 /// its lower edge instead. Only Crop fits the whole photo above its own
 /// sheet. The photo reaches under the see-through top bar and the sheet's
 /// see-through top ([`transparency`]); a tool that works on it can pan its
-/// ends clear of them ([`PhotoArea::reach`]).
+/// ends clear of them ([`PhotoArea::reach`]). A swipe across the fitted
+/// photo or the tool bar opens the previous or next photo
+/// ([`crate::ui::photo_swipe`]).
 pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     // A phone held sideways puts the tools in a rail beside the photo.
     if app.caps().is_mobile() && ui.available_width() >= ui.available_height() {
@@ -443,7 +445,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         },
         height_id,
     );
-    egui::Area::new(egui::Id::new("portrait-tool-bars"))
+    let bar_swipe = egui::Area::new(egui::Id::new("portrait-tool-bars"))
         .order(egui::Order::Middle)
         .fixed_pos(bars.min)
         .movable(false)
@@ -453,8 +455,9 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
             ui.set_min_size(bars.size());
             ui.set_max_size(bars.size());
             ui.set_clip_rect(bars);
-            Sidebar::show_portrait_bars(ui, app);
-        });
+            Sidebar::show_portrait_bars(ui, app)
+        })
+        .inner;
 
     // Crop's handles take the whole photo clear of the bars.
     let under_surfaces = transparency(app) && !crop;
@@ -496,9 +499,13 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
             ),
         }
     };
-    app.show_preview(ui, frame, Some(exposed), Some(area));
+    let photo_swipe = app.show_preview(ui, frame, Some(exposed), Some(area));
     if let Some(compare) = compare {
         show_compare(&context, app, compare);
+    }
+    // Once the photo's frame is drawn: opening the next one closes it.
+    if let Some(swipe) = photo_swipe.or(bar_swipe) {
+        crate::ui::develop::open_adjacent_photo(app, swipe.forward(), frame);
     }
 }
 

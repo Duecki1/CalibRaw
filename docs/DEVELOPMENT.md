@@ -670,7 +670,13 @@ canvases, mask cards, and colour controls in their existing components.
   which leaves out the floating histogram and Compare. The top bar holds Back,
   Undo, Redo, Export and ⋯; actions without a place of their own (Info, rating,
   zoom, the tool's resets, save status, Settings) go in the ⋯ menu, not in
-  the sheet or a bar.
+  the sheet or a bar. A one-finger swipe across the photo at fit, or across
+  the tool bar, opens the previous or next photo in the library's order, as
+  ← and → do (`ui/photo_swipe.rs`); also while a photo opens, so photos can
+  be swiped through quickly. On the photo it counts only where the drag would
+  pan it, so no tool's drag and no pinch becomes one; the context tabs scroll
+  instead. As with the tutorial's pages, the photo turns as the finger lifts,
+  and nothing follows the finger or bounces at either end (US 7,469,381).
 - Keep serialized preference names stable when changing UI labels or helpers.
   Use the same tool name in the rail, panel title, menus, tips, tutorials and
   popups. Apply the names in section 8 of the UI rework plan as they are
