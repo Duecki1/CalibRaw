@@ -708,15 +708,16 @@ covers the other at any window shape with room for both. Its springs
 (`ui/guide/motion.rs`) and its bar are presentation that would belong in
 Moduwu and move there once Moduwu takes them.
 
-The effect picker has slides (`ui/guide/slides.rs`), one for each tile: a clip
-over its name and description, with the tutorials' dots, buttons and swipe. They
-open over the picker the first time Add effect is pressed, and again from the
-info button at its top right. They fill a phone's screen, put the clip beside
+The effect picker has slides (`ui/guide/slides.rs`), one for each tile: a photo
+with the effect, if it has one, over its name and description, with the
+tutorials' dots, buttons and swipe. They open over the picker the first time
+Add effect is pressed, and again from the info button at its top right. They fill a phone's screen, put the photo beside
 the text on a sideways one and take a card on a tablet. Only platforms with
 `PlatformCaps::picker_slides` have them, for now Android; on a desktop the
-feature popups explain the same tiles. A slide is the effect's `Explainer`
-(`effect_explainer`), so a clip given to it shows in both; slides fit a 4:3 clip
-(640x480) best.
+feature popups explain the same tiles. Both show the effect's photo from
+`effect_image`, and an effect without one shows its text alone, never a
+placeholder. A photo is a still WebP, 960x640, without metadata, in
+`crates/calibraw-ui/assets/guide/<effect>.webp`.
 
 Every gesture or behaviour the copy names must be the one the view it points
 at handles, on every layout it shows on: give a wording per layout through
@@ -737,9 +738,10 @@ control differ, and add the translations in the same change.
 - Popup: hand the control's response to `guide::explain(ui, response, ||
   Explainer::new(title, glyph).body(…))` after its own tooltip. `note` adds a
   weak word beside the title (Experimental), `detail` a second paragraph, and
-  `clip` its clip. A popup without a clip shows a placeholder with the
-  control's glyph; one with neither a body nor a clip is not shown, and the
-  control gets the note, if any, as its tooltip.
+  `clip` its clip, and `image` a still or, given none, the text alone. A popup
+  with neither call shows a placeholder with the control's glyph; one with
+  neither a body nor a clip is not shown, and the control gets the note, if
+  any, as its tooltip.
 - Clip: an animated WebP of the real app, at most 640 px wide, 1 MB and 12 s,
   in `crates/calibraw-ui/assets/guide/<name>.webp`, included with
   `include_bytes!` by the popup that shows it. Record it with `demorec`, the

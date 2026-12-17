@@ -1,8 +1,8 @@
-//! What a feature popup or a slide shows besides its text: a clip, or
-//! a placeholder until there is one.
+//! What a feature popup or a slide shows besides its text: a clip, a
+//! placeholder until there is one, or nothing.
 
 use super::clip::Clip;
-use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect};
 use std::time::Duration;
 
 const PLACEHOLDER_GLYPH: f32 = 28.0;
@@ -14,48 +14,67 @@ const SHIMMER_FRAME: f32 = 1.0 / 30.0;
 /// What a popup or slide shows besides its text.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Media {
+    /// Nothing: the text is all there is.
+    Nothing,
     /// A placeholder until the feature has a clip: its glyph on a faint
     /// panel with a soft shimmer.
     Placeholder,
-    /// An animated or still WebP, at most 640 px wide.
+    /// An animated or still WebP, at most 640 px wide, or 960 px if still.
     Clip(&'static [u8]),
 }
 
-/// Media as it plays: the decoded clip, or the placeholder where there is none
-/// or it fails to decode.
+/// Media as it plays. A clip that fails to decode gives way to the
+/// placeholder.
 pub(super) struct Player {
     /// What it plays, for the log.
     title: &'static str,
-    clip: Option<Clip>,
+    playing: Playing,
+}
+
+enum Playing {
+    Nothing,
+    Placeholder,
+    Clip(Box<Clip>),
 }
 
 impl Player {
     pub(super) fn new(ctx: &egui::Context, title: &'static str, media: Media) -> Self {
-        let clip = match media {
-            Media::Placeholder => None,
-            Media::Clip(bytes) => Clip::new(ctx, title, bytes)
-                .inspect_err(|error| {
+        let playing = match media {
+            Media::Nothing => Playing::Nothing,
+            Media::Placeholder => Playing::Placeholder,
+            Media::Clip(bytes) => match Clip::new(ctx, title, bytes) {
+                Ok(clip) => Playing::Clip(Box::new(clip)),
+                Err(error) => {
                     log::warn!("the clip of “{title}” could not be decoded: {error}");
-                })
-                .ok(),
+                    Playing::Placeholder
+                }
+            },
         };
-        Self { title, clip }
+        Self { title, playing }
     }
 
     /// Shows the clip's frame due now.
     pub(super) fn advance(&mut self, ctx: &egui::Context) {
-        let Some(clip) = self.clip.as_mut() else {
+        let Playing::Clip(clip) = &mut self.playing else {
             return;
         };
         if let Err(error) = clip.advance(ctx) {
             log::warn!("the clip of “{}” could not be played: {error}", self.title);
-            self.clip = None;
+            self.playing = Playing::Placeholder;
         }
     }
 
-    /// The clip's size in pixels; `None` for the placeholder.
-    pub(super) fn size(&self) -> Option<Vec2> {
-        self.clip.as_ref().map(Clip::size)
+    /// Its height over its width, `placeholder` for the placeholder; `None`
+    /// where there is nothing to show.
+    pub(super) fn aspect(&self, placeholder: f32) -> Option<f32> {
+        match &self.playing {
+            Playing::Nothing => None,
+            Playing::Placeholder => Some(placeholder),
+            Playing::Clip(clip) => {
+                let size = clip.size();
+                Some(size.y / size.x.max(1.0))
+            }
+        }
     }
 
     /// Fills `rect` with the clip's frame, or with the placeholder, which
@@ -68,8 +87,10 @@ impl Player {
         radius: f32,
         glyph: moduwu_design::Glyph<'static>,
     ) {
-        match &self.clip {
-            Some(clip) => {
+        match &self.playing {
+            Playing::Nothing => {}
+            Playing::Placeholder => paint_placeholder(ctx, painter, rect, radius, glyph),
+            Playing::Clip(clip) => {
                 painter.add(
                     egui::epaint::RectShape::filled(rect, radius, Color32::WHITE).with_texture(
                         clip.texture().id(),
@@ -77,7 +98,6 @@ impl Player {
                     ),
                 );
             }
-            None => paint_placeholder(ctx, painter, rect, radius, glyph),
         }
     }
 }

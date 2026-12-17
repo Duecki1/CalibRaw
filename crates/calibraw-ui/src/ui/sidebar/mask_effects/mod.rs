@@ -417,6 +417,17 @@ pub(in crate::ui::sidebar) fn effect_explainer(
     super::Explainer::new(title, picker::effect_icon(effect))
         .body(effect_description(effect))
         .note(effect.is_experimental().then(|| tr("Experimental")))
+        .image(effect_image(effect))
+}
+
+/// A photo with `effect`, for its popup and slide, for those that have one.
+fn effect_image(effect: MaskEffect) -> Option<&'static [u8]> {
+    match effect {
+        MaskEffect::Blur => Some(include_bytes!("../../../../assets/guide/blur.webp")),
+        MaskEffect::Fog => Some(include_bytes!("../../../../assets/guide/fog.webp")),
+        MaskEffect::StyledGlow => Some(include_bytes!("../../../../assets/guide/glow.webp")),
+        _ => None,
+    }
 }
 
 fn effect_color(

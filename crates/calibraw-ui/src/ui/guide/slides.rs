@@ -1,5 +1,5 @@
-//! Slides: what a picker offers, one thing a slide, each with a clip over its
-//! name and a sentence, and the tutorials' dots, buttons and swipe under them
+//! Slides: what a picker offers, one thing a slide, each with a clip or an
+//! image, if it has one, over its name and a sentence, and the tutorials' dots, buttons and swipe under them
 //! (`paging`). They fill a phone's screen, with the clip beside the text on a
 //! sideways one, and take a card over the dimmed app on a tablet.
 //!
@@ -28,9 +28,8 @@ const MARGIN: f32 = 16.0;
 /// rather than the whole screen.
 const CARD_ROOM: Vec2 = Vec2::new(600.0, 600.0);
 const CARD: Vec2 = Vec2::new(460.0, 640.0);
-/// The height of a clip over its width. Clips are cut to it; one that is not
-/// is fitted inside.
-const MEDIA_ASPECT: f32 = 3.0 / 4.0;
+/// A placeholder's height over its width, until a clip replaces it.
+const PLACEHOLDER_ASPECT: f32 = 3.0 / 4.0;
 /// Less room than this in height shows the text alone.
 const MIN_MEDIA: f32 = 72.0;
 /// The space between the clip, the text and the controls.
@@ -231,7 +230,7 @@ fn draw(
         .iter()
         .map(|slide| SlideText::of(ui, slide, places.text.width()))
         .collect();
-    let (media, text_top) = places.fit(texts.iter().map(SlideText::height).fold(0.0, f32::max));
+    let text_height = texts.iter().map(SlideText::height).fold(0.0, f32::max);
 
     let mut painter = ui.painter().with_clip_rect(surface);
     painter.multiply_opacity(opacity);
@@ -250,16 +249,13 @@ fn draw(
             .players
             .entry(index)
             .or_insert_with(|| Player::new(&ctx, slide.title, slide.media));
+        let (media, text_at) = places.fit(player.aspect(PLACEHOLDER_ASPECT), text_height);
         if let Some(media) = media {
             player.advance(&ctx);
-            let fitted = player.size().map_or(media, |size| fit(size, media));
             let radius = moduwu_design::Metrics::of(&ctx).control_radius();
-            player.paint(&ctx, &painter, fitted.translate(shift), radius, slide.glyph);
+            player.paint(&ctx, &painter, media.translate(shift), radius, slide.glyph);
         }
-        let place = Rect::from_min_size(
-            egui::pos2(places.text.left(), text_top),
-            egui::vec2(places.text.width(), text.height()),
-        );
+        let place = Rect::from_min_size(text_at, egui::vec2(places.text.width(), text.height()));
         text.paint(ui, &painter, place.translate(shift));
         if index == view.paging.position {
             // Read out as one label.
@@ -320,6 +316,9 @@ struct Places {
     media: Rect,
     /// The room for the text; the same as `media` where they share it.
     text: Rect,
+    /// The room for the text of a slide with nothing beside it: all of the
+    /// surface over the controls.
+    alone: Rect,
     controls: Rect,
     beside: bool,
 }
@@ -341,34 +340,42 @@ impl Places {
         Self {
             media: if beside { media } else { text },
             text,
+            alone: content.with_max_y(text.bottom()),
             controls: column.with_min_y(top),
             beside,
         }
     }
 
-    /// The clip's place, if it has room, and the top of the text, which is
-    /// `text_height` tall at most: the same on every slide, so nothing jumps
+    /// The place of a clip `aspect` as high as it is wide, if there is one
+    /// and it has room, and the top-left corner of the text, which is
+    /// `text_height` tall at most: the same on slides alike, so nothing jumps
     /// from one to the next.
-    fn fit(&self, text_height: f32) -> (Option<Rect>, f32) {
+    fn fit(&self, aspect: Option<f32>, text_height: f32) -> (Option<Rect>, Pos2) {
+        let Some(aspect) = aspect else {
+            let left = self.alone.center().x - self.text.width() * 0.5;
+            let top = centred_top(self.alone, text_height);
+            return (None, egui::pos2(left, top));
+        };
+        let text_at = |top| egui::pos2(self.text.left(), top);
         let room = if self.beside {
             self.media.height()
         } else {
             self.media.height() - text_height - GAP
         };
-        let height = (self.media.width() * MEDIA_ASPECT).min(room);
-        let size = egui::vec2(height / MEDIA_ASPECT, height);
+        let height = (self.media.width() * aspect).min(room);
+        let size = egui::vec2(height / aspect, height);
         let shows = height >= MIN_MEDIA;
         if self.beside {
             let media = shows.then(|| Rect::from_center_size(self.media.center(), size));
-            return (media, centred_top(self.text, text_height));
+            return (media, text_at(centred_top(self.text, text_height)));
         }
         if !shows {
-            return (None, centred_top(self.text, text_height));
+            return (None, text_at(centred_top(self.text, text_height)));
         }
         let top = centred_top(self.text, height + GAP + text_height);
         let left = self.media.center().x - size.x * 0.5;
         let media = Rect::from_min_size(egui::pos2(left, top), size);
-        (Some(media), media.bottom() + GAP)
+        (Some(media), text_at(media.bottom() + GAP))
     }
 }
 
@@ -376,12 +383,6 @@ impl Places {
 /// where it is taller.
 fn centred_top(room: Rect, height: f32) -> f32 {
     room.top() + ((room.height() - height) * 0.5).max(0.0)
-}
-
-/// `size` scaled to fit in the middle of `room`.
-fn fit(size: Vec2, room: Rect) -> Rect {
-    let scale = (room.size() / size.max(Vec2::splat(1.0))).min_elem();
-    Rect::from_center_size(room.center(), size * scale)
 }
 
 /// A slide's title and body, centred.

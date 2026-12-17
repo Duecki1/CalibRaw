@@ -192,12 +192,14 @@ struct Tile {
 }
 
 impl Tile {
-    /// The tile's feature popup.
+    /// The tile's feature popup and slide.
     fn explainer(&self) -> super::super::Explainer {
-        let experimental = self.pick.effect().is_some_and(MaskEffect::is_experimental);
+        let effect = self.pick.effect();
+        let experimental = effect.is_some_and(MaskEffect::is_experimental);
         super::super::Explainer::new(self.label, self.icon)
             .body(self.help)
             .note(experimental.then(|| tr("Experimental")))
+            .image(effect.and_then(super::effect_image))
     }
 }
 

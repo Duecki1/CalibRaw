@@ -339,7 +339,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 86] = [
+const CASES: [Case; 88] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -724,6 +724,11 @@ const CASES: [Case; 86] = [
         guide: Guide::EffectSlides(1),
         ..case("effect-slides", AppTab::Develop, SidebarTab::Adjustments)
     },
+    // A slide without an image.
+    Case {
+        guide: Guide::EffectSlides(2),
+        ..case("effect-slides-2", AppTab::Develop, SidebarTab::Adjustments)
+    },
     Case {
         guide: Guide::EffectSlides(3),
         ..case("effect-slides-3", AppTab::Develop, SidebarTab::Adjustments)
@@ -734,6 +739,18 @@ const CASES: [Case; 86] = [
             control: "Glow",
         },
         ..case("popup-effect", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    // A popup without an image.
+    Case {
+        guide: Guide::Popup {
+            opener: Some("Add effect"),
+            control: "Sharpen",
+        },
+        ..case(
+            "popup-effect-text",
+            AppTab::Develop,
+            SidebarTab::Adjustments,
+        )
     },
     Case {
         setup: Setup::MasksEmpty,

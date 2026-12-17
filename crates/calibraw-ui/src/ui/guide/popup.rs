@@ -1,5 +1,5 @@
 //! Feature popups: a card beside a control that says what it does, with its
-//! title, a sentence and a clip, shown once the pointer rests on the control.
+//! title, a sentence and a clip or an image, shown once the pointer rests on the control.
 //!
 //! A view hands its control's response to [`explain`], which records the
 //! request; the app shows the popup at the end of the frame ([`show`]),
@@ -72,6 +72,12 @@ impl Explainer {
 
     pub(crate) fn clip(mut self, bytes: &'static [u8]) -> Self {
         self.media = Media::Clip(bytes);
+        self
+    }
+
+    /// Shows `image`, a still WebP, or without one the text alone.
+    pub(crate) fn image(mut self, image: Option<&'static [u8]>) -> Self {
+        self.media = image.map_or(Media::Nothing, Media::Clip);
         self
     }
 
@@ -362,7 +368,8 @@ fn placement(ctx: &egui::Context, request: &Request, size: Vec2) -> Pos2 {
 /// The popup's content laid out, from its top-left corner.
 struct Layout {
     size: Vec2,
-    media: Rect,
+    /// Where the clip goes, if there is something to show.
+    media: Option<Rect>,
     title: Arc<egui::Galley>,
     note: Option<Arc<egui::Galley>>,
     body: Option<Arc<egui::Galley>>,
@@ -375,14 +382,12 @@ impl Layout {
         let style = ctx.global_style();
         let visuals = &style.visuals;
         let inner = WIDTH - 2.0 * PADDING;
-        let aspect = shown
-            .media
-            .size()
-            .map_or(PLACEHOLDER_ASPECT, |size| size.y / size.x.max(1.0));
-        let media = Rect::from_min_size(
-            egui::pos2(PADDING, PADDING),
-            egui::vec2(inner, inner * aspect),
-        );
+        let media = shown.media.aspect(PLACEHOLDER_ASPECT).map(|aspect| {
+            Rect::from_min_size(
+                egui::pos2(PADDING, PADDING),
+                egui::vec2(inner, inner * aspect),
+            )
+        });
         let body_font = egui::TextStyle::Body.resolve(&style);
         let small_font = egui::TextStyle::Small.resolve(&style);
         let painter = ctx.layer_painter(layer());
@@ -412,7 +417,7 @@ impl Layout {
         let detail = explainer
             .detail
             .map(|detail| layout(detail, small_font, visuals.weak_text_color(), inner));
-        let mut height = media.bottom() + moduwu_design::SPACE_SM + title.size().y;
+        let mut height = Self::text_top(media) + title.size().y;
         for text in [&body, &detail].into_iter().flatten() {
             height += moduwu_design::SPACE_XS + text.size().y;
         }
@@ -424,6 +429,11 @@ impl Layout {
             body,
             detail,
         }
+    }
+
+    /// Where the text starts, under `media` if there is any.
+    fn text_top(media: Option<Rect>) -> f32 {
+        media.map_or(PADDING, |media| media.bottom() + moduwu_design::SPACE_SM)
     }
 }
 
@@ -446,17 +456,16 @@ fn paint(ctx: &egui::Context, shown: &Shown, layout: &Layout) {
     // The content changes height under the frame as it glides to its own.
     let mut content = painter.with_clip_rect(rect.shrink(1.0));
     content.multiply_opacity(shown.content.value());
-    let origin = rect.min.to_vec2();
-    let media = layout.media.translate(origin);
-    let media_radius = (radius - PADDING * 0.5).max(2.0);
-    shown.media.paint(
-        ctx,
-        &content,
-        media,
-        media_radius,
-        shown.request.explainer.glyph,
-    );
-    let mut cursor = egui::pos2(media.left(), media.bottom() + moduwu_design::SPACE_SM);
+    if let Some(media) = layout.media {
+        shown.media.paint(
+            ctx,
+            &content,
+            media.translate(rect.min.to_vec2()),
+            (radius - PADDING * 0.5).max(2.0),
+            shown.request.explainer.glyph,
+        );
+    }
+    let mut cursor = rect.min + egui::vec2(PADDING, Layout::text_top(layout.media));
     content.galley(cursor, layout.title.clone(), visuals.strong_text_color());
     if let Some(note) = &layout.note {
         let title_row = layout
