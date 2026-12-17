@@ -40,6 +40,11 @@ pub(crate) enum Anchor {
     MaskKinds,
     /// The mask list, strip or selector.
     MaskList,
+    /// The selected mask's Add, Subtract and Intersect.
+    MaskCombine,
+    /// The selected mask's row or card, which a right-click or a long press
+    /// opens the menu of.
+    MaskMenu,
     /// The selected mask's controls.
     MaskAdjustments,
     /// Remove, Clone and Heal.

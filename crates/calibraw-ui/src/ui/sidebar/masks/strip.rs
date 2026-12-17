@@ -428,6 +428,9 @@ impl Sidebar {
                 input.tint,
             )
         };
+        if selected {
+            anchors::mark(ui, Anchor::MaskMenu, response.rect);
+        }
         let group_can_drag = input.masks.len() > 1;
         if group_can_drag && response.is_pointer_button_down_on() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);

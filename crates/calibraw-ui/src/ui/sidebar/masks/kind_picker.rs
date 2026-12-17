@@ -294,7 +294,7 @@ pub(super) fn add_component_buttons(
             egui::Layout::left_to_right(egui::Align::Center),
         )
     };
-    ui.allocate_ui_with_layout(extent, layout, |ui| {
+    let buttons = ui.allocate_ui_with_layout(extent, layout, |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(COMBINE_GAP, COMBINE_GAP);
         let mut picked = None;
         for combine in COMBINE_MODES {
@@ -302,8 +302,9 @@ pub(super) fn add_component_buttons(
             picked = add_component_button(ui, enabled, button, picker_edge).or(picked);
         }
         picked
-    })
-    .inner
+    });
+    anchors::mark(ui, Anchor::MaskCombine, buttons.response.rect);
+    buttons.inner
 }
 
 /// The mask selector's three, as tall as its cards (`strip`): a full-height
@@ -324,7 +325,7 @@ fn selector_combine_buttons(
         CombineLabel::Hidden
     };
     let extent = egui::vec2(add.x + COMBINE_GAP + half.x, strip.card_depth);
-    ui.allocate_ui_with_layout(
+    let buttons = ui.allocate_ui_with_layout(
         extent,
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
@@ -343,8 +344,9 @@ fn selector_combine_buttons(
             );
             picked
         },
-    )
-    .inner
+    );
+    anchors::mark(ui, Anchor::MaskCombine, buttons.response.rect);
+    buttons.inner
 }
 
 /// How far the picker's fill leans towards its mode's colour.

@@ -335,7 +335,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 82] = [
+const CASES: [Case; 83] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -694,6 +694,10 @@ const CASES: [Case; 82] = [
     Case {
         guide: Guide::Tour(1),
         ..case("tour-mask-edit", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        guide: Guide::Tour(2),
+        ..case("tour-mask-edit-2", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
         setup: Setup::MasksEmpty,

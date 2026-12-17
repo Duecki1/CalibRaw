@@ -256,22 +256,28 @@ impl Tour {
                     tr("Each mask you make shows here. Select one to adjust its area."),
                 ),
             ]],
-            Self::MaskEdit => vec![vec![
-                spot(
-                    Anchor::MaskList,
-                    tr("Mask list"),
-                    if overlay {
-                        tr("Add, Subtract and Intersect combine more areas into the selected mask. The plus starts another mask.")
-                    } else {
-                        tr("Add, Subtract and Intersect combine more areas into the selected mask. New starts another mask.")
-                    },
-                ),
-                spot(
-                    Anchor::MaskAdjustments,
-                    tr("Adjust only that area"),
-                    tr("These controls change only the selected mask's area."),
-                ),
-            ]],
+            Self::MaskEdit => vec![
+                vec![spot(
+                    Anchor::MaskCombine,
+                    tr("Add, Subtract and Intersect"),
+                    tr("Add extends the selected mask with another area, Subtract cuts an area out of it, and Intersect keeps only where both overlap. The plus starts a separate mask."),
+                )],
+                vec![
+                    spot(
+                        Anchor::MaskMenu,
+                        tr("Mask menu"),
+                        pick(
+                            tr("Right-click a mask to rename, duplicate, copy, export or delete it. The three dots by its name in the panel open the same menu."),
+                            tr("Touch and hold a mask to rename, duplicate, copy, export or delete it. The three dots by its name in the panel open the same menu."),
+                        ),
+                    ),
+                    spot(
+                        Anchor::MaskAdjustments,
+                        tr("Adjust only that area"),
+                        tr("These controls change only the selected mask's area."),
+                    ),
+                ],
+            ],
             Self::Retouch => vec![vec![
                 spot(
                     Anchor::RetouchTools,
