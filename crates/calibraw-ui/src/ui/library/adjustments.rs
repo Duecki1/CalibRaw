@@ -261,9 +261,139 @@ pub(super) fn reset_adjustments(
                     LibraryLocator::Desktop(path) => {
                         app.reload_desktop_library_document_after_reset(path.clone(), frame)
                     }
-                    LibraryLocator::Android { uri } => {
-                        app.reload_android_library_document_after_reset(uri, &asset.display_name)
+                    LibraryLocator::Android { uri } => app
+                        .reload_android_library_document_after_reset(
+                            uri,
+                            &asset.display_name,
+                            crate::app::ReloadAfter::Reset,
+                        ),
+                }
+            }
+        },
+    );
+}
+
+/// Applies an imported edit file to `asset` and returns whether it started.
+/// Made for this photo (same name, and same size where both are known), it
+/// replaces the photo's saved edit whole and an open photo is opened again,
+/// as after Reset adjustments; made for another photo, it is pasted like
+/// copied edits, every category replacing the photo's.
+pub(crate) fn apply_imported_edit(
+    app: &mut CalibRawApp,
+    asset: LibraryAsset,
+    package: crate::sidecar::package::EditPackage,
+    frame: &eframe::Frame,
+) -> bool {
+    let current = app.library_asset_is_current(&asset);
+    if !current && !app.library.entry_indices.contains_key(&asset.id) {
+        app.report_error(
+            ErrorKind::EditImport,
+            tr_fmt(
+                "{name} is no longer in the library, so the edit was not imported.",
+                &[("name", &asset.display_name)],
+            ),
+        );
+        return false;
+    }
+    if app.adjusting_photos() {
+        app.report_error(
+            ErrorKind::EditImport,
+            tr("Another change to photos is running, so the edit was not imported."),
+        );
+        return false;
+    }
+    let bytes = match &asset.locator {
+        LibraryLocator::Desktop(path) => {
+            std::fs::metadata(path).ok().map(|metadata| metadata.len())
+        }
+        LibraryLocator::Android { .. } => Some(asset.metadata.bytes),
+    };
+    if package.photo().matches(&asset.display_name, bytes) {
+        restore_imported_edit(app, asset, package.into_sidecar(), frame);
+        return true;
+    }
+    let photo = package.photo().name.clone();
+    let clipboard = AdjustmentClipboard {
+        edits: package.into_sidecar().edits,
+        selection: crate::sidecar::EditSelection::ALL,
+    };
+    start_transfer(
+        app,
+        vec![asset],
+        LibraryTransfer::Paste(Box::new(clipboard), AdjustmentPasteMode::Replace),
+        frame,
+    );
+    app.ui.notice = Some(tr_fmt(
+        "The edit was made for {photo}, so it was pasted like copied edits.",
+        &[("photo", &photo)],
+    ));
+    true
+}
+
+/// Replaces the saved edit of `asset` with `sidecar`'s edits and start,
+/// keeping its review, then opens it again if it is open.
+fn restore_imported_edit(
+    app: &mut CalibRawApp,
+    asset: LibraryAsset,
+    sidecar: crate::sidecar::LoadedSidecar,
+    frame: &eframe::Frame,
+) {
+    let current = app.library_asset_is_current(&asset);
+    let editing_time = current.then(|| app.raw_editing_time_ms());
+    if current {
+        // Queue the last edit before clearing its save target, as Reset
+        // adjustments does.
+        app.detach_for_adjustment_reset();
+    }
+    let start = sidecar.start.map_or(
+        crate::sidecar::SidecarStart::Keep,
+        crate::sidecar::SidecarStart::Set,
+    );
+    let edits = sidecar.edits;
+    let platform = Arc::clone(&app.platform);
+    app.queue_adjustment_job(
+        frame,
+        move || {
+            let restored = match &asset.locator {
+                LibraryLocator::Desktop(path) => {
+                    crate::sidecar::restore_desktop_edits(path, edits, start, editing_time)
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                }
+                LibraryLocator::Android { uri } => {
+                    platform.restore_edits(uri, &asset.display_name, edits, start, editing_time)
+                }
+            };
+            (asset, restored)
+        },
+        move |app, frame, ctx, (asset, restored)| {
+            app.library
+                .invalidate_adjustment_thumbnail_for_asset(&asset);
+            app.library.refresh(ctx);
+            match restored {
+                Ok(()) => {
+                    app.library.status = tr_fmt(
+                        "Imported the edit of {name}.",
+                        &[("name", &asset.display_name)],
+                    );
+                }
+                Err(error) => app.report_error(
+                    ErrorKind::EditImport,
+                    tr_fmt("Could not import the edit: {error}", &[("error", &error)]),
+                ),
+            }
+            // Restore the editor's save target, including after a failed write.
+            if current {
+                match &asset.locator {
+                    LibraryLocator::Desktop(path) => {
+                        app.reload_desktop_library_document_after_reset(path.clone(), frame)
                     }
+                    LibraryLocator::Android { uri } => app
+                        .reload_android_library_document_after_reset(
+                            uri,
+                            &asset.display_name,
+                            crate::app::ReloadAfter::EditImport,
+                        ),
                 }
             }
         },

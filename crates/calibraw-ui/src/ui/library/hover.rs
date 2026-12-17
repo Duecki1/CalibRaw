@@ -20,9 +20,9 @@ use moduwu_design::{CARD_RADIUS, SPACE_SM, SPACE_XS, SPACE_XXS};
 
 use super::catalog::{thumbnail_capture_fields, thumbnail_file_fields, CHECK_EDGE, CHECK_HIT_EDGE};
 use super::review::{
-    flag_buttons, paint_review_badge, star_buttons, ReviewSurface, BADGE_FILL, REVIEW_ICON_SIZE,
+    flag_buttons, paint_review_badge, star_buttons, ReviewSurface, REVIEW_ICON_SIZE,
 };
-use super::{LibraryAction, LibraryEntry, ThumbnailEdits};
+use super::{BadgeSlots, LibraryAction, LibraryEntry, ThumbnailEdits};
 use crate::i18n::tr;
 use crate::pipeline::RenderedImageFormat;
 use crate::ui::capture_format::FIELD_SEPARATOR;
@@ -30,6 +30,7 @@ use crate::ui::capture_format::FIELD_SEPARATOR;
 const ANIMATION_SECONDS: f32 = 0.18;
 /// Share of the tile height the card may cover.
 const MAX_CARD_SHARE: f32 = 0.45;
+const CARD_FILL: Color32 = Color32::from_black_alpha(150);
 
 // Card layout, in points at full size.
 /// From the tile's edges to the card.
@@ -55,14 +56,14 @@ const MAX_EXTENSION_LEN: usize = 6;
 /// The hover card of the thumbnail at `rect`, shown while the pointer is
 /// over the photo or, with `always`, at all times. The review badges fade
 /// into the card, and the card stays while the pointer moves from the photo
-/// onto a button. `corner_badges_bottom` is where the tile's top-right
-/// badges end, which a corner flag card stays below.
+/// onto a button. `badges` holds the tile's badges, whose top-right ones a
+/// corner flag card stays below.
 pub(super) fn thumbnail_hover_overlay(
     ui: &mut Ui,
     rect: Rect,
     entry: &LibraryEntry,
     stacked_formats: &[RenderedImageFormat],
-    corner_badges_bottom: f32,
+    badges: &mut BadgeSlots,
     always: bool,
 ) -> Option<LibraryAction> {
     let asset = &entry.asset;
@@ -74,18 +75,18 @@ pub(super) fn thumbnail_hover_overlay(
         egui::emath::easing::cubic_out,
     );
     if progress <= 0.0 {
-        paint_review_badge(ui, rect, entry.review());
+        paint_review_badge(ui, badges, entry.review());
         return None;
     }
     if progress < 1.0 {
         let mut badge = ui.new_child(UiBuilder::new());
         badge.multiply_opacity(1.0 - progress);
-        paint_review_badge(&badge, rect, entry.review());
+        paint_review_badge(&badge, badges, entry.review());
     }
 
     let mut overlay = ui.new_child(UiBuilder::new());
     overlay.multiply_opacity(progress);
-    let card = CardLayout::new(rect, corner_badges_bottom);
+    let card = CardLayout::new(rect, badges.top_right_bottom());
     let text_rows = stack_text_rows(&overlay, rect, &card, entry, stacked_formats);
     let card_top = text_rows.last().map_or(
         card.review_top - BUTTON_PADDING * card.scale,
@@ -93,9 +94,9 @@ pub(super) fn thumbnail_hover_overlay(
     );
     let painter = overlay.painter_at(rect);
     let radius = CARD_RADIUS * card.scale;
-    painter.rect_filled(card.rect(card_top), radius, BADGE_FILL);
+    painter.rect_filled(card.rect(card_top), radius, CARD_FILL);
     if let Some(flag_card) = card.flag_card {
-        painter.rect_filled(flag_card, radius, BADGE_FILL);
+        painter.rect_filled(flag_card, radius, CARD_FILL);
     }
     for (row_top, galley) in text_rows {
         painter.galley(

@@ -4,8 +4,9 @@ use crate::app::{
 use crate::i18n::tr;
 use crate::ui::library::photo_actions_menu;
 use crate::ui::library::{
-    apply_library_action, current_document_id, current_photo_asset, take_review_key, FilmstripItem,
-    LibraryLocator,
+    apply_library_action, current_photo_asset, paint_edit_badge, paint_glyph_badge,
+    paint_review_badge, shown_document_id, take_review_key, BadgeSlots, Corner, EditBadge,
+    FilmstripItem, LibraryLocator, BADGE_EDGE, MIN_BADGE_TILE_WIDTH,
 };
 use eframe::egui::{self, Align2, Color32, FontId, Sense, Stroke, StrokeKind, Ui};
 use moduwu_design::ScrollFade;
@@ -32,10 +33,6 @@ const FILMSTRIP_NAME_STRIP_HEIGHT: f32 = 16.0;
 const FILMSTRIP_NAME_STRIP_ALPHA: u8 = 170;
 const FILMSTRIP_NAME_SIZE: f32 = 10.0;
 const FILMSTRIP_NAME_PADDING: f32 = 4.0;
-/// The badge on the photo Compare compares with: its edge and its inset from
-/// the thumbnail's corner, in points.
-const FILMSTRIP_REFERENCE_BADGE_EDGE: f32 = 18.0;
-const FILMSTRIP_REFERENCE_BADGE_INSET: f32 = 5.0;
 
 pub(crate) struct Develop;
 
@@ -54,10 +51,16 @@ fn filmstrip_card_height(ctx: &egui::Context) -> f32 {
     filmstrip_height(ctx) - f32::from(FILMSTRIP_TOP_MARGIN + FILMSTRIP_BOTTOM_MARGIN)
 }
 
-/// Opens the folder photo before or after the open one, as the library
-/// shows them; media-library photos have no neighbours here.
+/// Opens the folder photo before or after the open one, or the one opening,
+/// as the library shows them; media-library photos have no neighbours here.
 fn open_adjacent_photo(app: &mut CalibRawApp, forward: bool, frame: &eframe::Frame) {
-    let Some(current_path) = app.develop.current_path.as_deref() else {
+    let current_path = app.develop.current_path.as_deref().or_else(|| {
+        app.develop
+            .running_load
+            .as_ref()
+            .and_then(crate::app::RunningLoad::desktop_path)
+    });
+    let Some(current_path) = current_path else {
         return;
     };
     if let Some(path) = app.library.adjacent_library_path(current_path, forward) {
@@ -74,10 +77,12 @@ impl Develop {
     /// the layout keys (Y, Shift+Y, Alt+Y) show Side by side, Split view and
     /// Side by side top and bottom, or switch Compare off again. In Retouch,
     /// the next-source key (`/`) makes the latest Clone or Heal stroke again
-    /// from the next source found for it. The Full screen key (F) turns Full
-    /// screen on or off, and Escape ends it. While a brush is in use, the
-    /// brush keys (`[`, `]` and Shift with them) and the digits change its
-    /// size, feather and opacity in place of the rating keys.
+    /// from the next source found for it. In Crop, the overlay keys (O and
+    /// Shift+O) show the next overlay over the crop and turn it. The Full
+    /// screen key (F) turns Full screen on or off, and Escape ends it. While
+    /// a brush is in use, the brush keys (`[`, `]` and Shift with them) and
+    /// the digits change its size, feather and opacity in place of the rating
+    /// keys.
     pub(crate) fn handle_shortcuts(
         context: &egui::Context,
         app: &mut CalibRawApp,
@@ -127,6 +132,8 @@ impl Develop {
                     ShortcutAction::CompareSplit,
                     ShortcutAction::CompareTopBottom,
                     ShortcutAction::NextRetouchSource,
+                    ShortcutAction::NextCropOverlay,
+                    ShortcutAction::TurnCropOverlay,
                     ShortcutAction::ShowHistory,
                     ShortcutAction::ShowInfo,
                     ShortcutAction::FullScreen,
@@ -176,6 +183,12 @@ impl Develop {
             {
                 app.switch_to_next_retouch_source(frame);
             }
+            Some(ShortcutAction::NextCropOverlay) if app.ui.sidebar_tab == SidebarTab::Crop => {
+                app.show_next_crop_overlay();
+            }
+            Some(ShortcutAction::TurnCropOverlay) if app.ui.sidebar_tab == SidebarTab::Crop => {
+                app.turn_crop_overlay();
+            }
             Some(ShortcutAction::PreviousPhoto) => open_adjacent_photo(app, false, frame),
             Some(ShortcutAction::NextPhoto) => open_adjacent_photo(app, true, frame),
             _ => {}
@@ -202,6 +215,17 @@ impl Develop {
         true
     }
 
+    /// Where the filmstrip toggle shows at the bottom right of the central
+    /// `panel`.
+    pub(crate) fn filmstrip_toggle_rect(panel: egui::Rect) -> egui::Rect {
+        let size = moduwu_design::toolbar_icon_size();
+        let margin = moduwu_design::SPACE_SM;
+        egui::Rect::from_min_size(
+            panel.right_bottom() - size - egui::vec2(margin, margin),
+            size,
+        )
+    }
+
     /// Shows or hides the filmstrip: a neutral toggle at the bottom right of
     /// the photo `canvas`, on the filmstrip's edge whether it is open or not.
     pub(crate) fn show_filmstrip_toggle(
@@ -210,8 +234,7 @@ impl Develop {
         canvas: egui::Rect,
     ) {
         let size = moduwu_design::toolbar_icon_size();
-        let margin = moduwu_design::SPACE_SM;
-        let origin = canvas.right_bottom() - size - egui::vec2(margin, margin);
+        let origin = Self::filmstrip_toggle_rect(canvas).min;
         let open = app.develop_ui.filmstrip_open;
         egui::Area::new(egui::Id::new("develop-filmstrip-toggle"))
             .order(egui::Order::Middle)
@@ -275,7 +298,7 @@ fn show_filmstrip_contents(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::F
     }
 
     let card_height = filmstrip_card_height(ui.ctx());
-    let active_id = current_document_id(app);
+    let active_id = shown_document_id(app);
     let reference = app
         .compare
         .reference()
@@ -299,7 +322,9 @@ fn show_filmstrip_contents(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::F
     let filmstrip_cards = filmstrip
         .iter()
         .map(|&index| {
-            let width = app.library.filmstrip_item_aspect(index) * card_height;
+            // Every card keeps room for one column of badges.
+            let width =
+                (app.library.filmstrip_item_aspect(index) * card_height).max(MIN_BADGE_TILE_WIDTH);
             let card = (cards_width, width);
             cards_width += width + FILMSTRIP_GAP;
             card
@@ -470,18 +495,22 @@ fn filmstrip_thumbnail(
 
     filmstrip_name_hover_overlay(ui, &response, rect, &item.asset.display_name, always_name);
     let response = response.on_hover_text(&item.asset.display_name);
-    crate::ui::library::paint_edit_badge(
+    // In priority order: the Compare reference, the edit mark, then the
+    // review badges. The file format shows in the name strip instead.
+    let mut badges = BadgeSlots::new(rect);
+    if reference {
+        paint_reference_badge(ui, &mut badges);
+    }
+    paint_edit_badge(
         ui,
-        rect,
-        crate::ui::library::EditBadge {
+        &mut badges,
+        EditBadge {
             edited: item.asset.metadata.edited,
             stale: item.developed_thumbnail_pending,
         },
     );
-    // The file format shows in the name strip; a small thumbnail keeps
-    // only the edit and review badges.
     if !response.hovered() {
-        crate::ui::library::paint_review_badge(ui, rect, item.asset.metadata.review);
+        paint_review_badge(ui, &mut badges, item.asset.metadata.review);
     }
 
     if active {
@@ -495,32 +524,15 @@ fn filmstrip_thumbnail(
         );
     }
 
-    if reference {
-        paint_reference_badge(ui, rect);
-    }
-
     response
 }
 
-/// Marks the photo Compare compares with: its icon on a dark square in the
-/// thumbnail's upper left corner, clear of the review and edit badges.
-fn paint_reference_badge(ui: &Ui, rect: egui::Rect) {
-    // On whole pixels, so the icon sits exactly in the middle of it.
-    let badge = moduwu_design::pixel_box(
-        egui::Rect::from_min_size(
-            rect.min + egui::Vec2::splat(FILMSTRIP_REFERENCE_BADGE_INSET),
-            egui::Vec2::splat(FILMSTRIP_REFERENCE_BADGE_EDGE),
-        ),
-        ui.pixels_per_point(),
-    );
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(badge, 4.0, Color32::from_black_alpha(170));
-    moduwu_design::Glyph::from(crate::ui::compare::REFERENCE_ICON).paint_in(
-        &painter,
-        badge,
-        12.0,
-        Color32::WHITE,
-    );
+/// Marks the photo Compare compares with: its icon on a badge in the
+/// thumbnail's upper left corner.
+fn paint_reference_badge(ui: &Ui, badges: &mut BadgeSlots) {
+    if let Some(slot) = badges.place(Corner::TopLeft, BADGE_EDGE) {
+        paint_glyph_badge(ui.painter(), slot, crate::ui::compare::REFERENCE_ICON);
+    }
 }
 
 /// While the pointer is on a thumbnail, or at all times with `always`, its

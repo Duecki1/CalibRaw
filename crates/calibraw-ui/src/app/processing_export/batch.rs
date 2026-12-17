@@ -5,6 +5,7 @@ use crate::pipeline::CardSwitch;
 use crate::pipeline::FilmSettlement;
 
 use super::export::{ai_denoise_phase, run_export_item};
+use crate::platform::ExportPublishResult;
 
 pub(in crate::app) fn batch_export_overall_fraction(
     completed: usize,
@@ -435,7 +436,7 @@ fn prepare_desktop_library_export_item(
 impl CalibRawApp {
     pub(crate) fn export_progress_state(&self) -> Option<(usize, usize)> {
         self.export.task.as_ref().and_then(|task| {
-            if task.kind == ExportTaskKind::Replay {
+            if matches!(task.kind, ExportTaskKind::Replay | ExportTaskKind::Masks) {
                 return None;
             }
             (task.total_tiles > 0).then_some((task.completed_tiles, task.total_tiles))
@@ -475,13 +476,48 @@ impl CalibRawApp {
         format: ExportFormat,
         export_override: ExportOverride,
     ) {
-        if targets.is_empty() || self.export.task.is_some() {
-            if self.export.task.is_some() {
-                self.report_error(
-                    ErrorKind::ExportUnavailable,
-                    tr("An export is already running.").to_owned(),
-                );
-            }
+        if !self.android_library_exports_can_start(&targets) {
+            return;
+        }
+        let Some(location) = self.task_location() else {
+            self.ask_export_folder(ExportFolderRequest::Batch {
+                targets,
+                settings,
+                format,
+                export_override: Box::new(export_override),
+            });
+            return;
+        };
+        self.start_android_library_exports_to(targets, settings, format, export_override, location);
+    }
+
+    /// Whether a media-library batch of `targets` can start now; tells why
+    /// not when an export is running or waits for its folder.
+    fn android_library_exports_can_start(
+        &mut self,
+        targets: &[AndroidLibraryExportTarget],
+    ) -> bool {
+        let busy = self.export.task.is_some() || self.export.folder_request.is_some();
+        if busy {
+            self.report_error(
+                ErrorKind::ExportUnavailable,
+                tr("An export is already running.").to_owned(),
+            );
+        }
+        !targets.is_empty() && !busy
+    }
+
+    /// Starts the media-library batch of `targets`, publishing where
+    /// `location` says.
+    pub(super) fn start_android_library_exports_to(
+        &mut self,
+        targets: Vec<AndroidLibraryExportTarget>,
+        settings: ExportSettings,
+        format: ExportFormat,
+        export_override: ExportOverride,
+        location: TaskLocation,
+    ) {
+        if !self.android_library_exports_can_start(&targets) {
             return;
         }
         let pending = targets
@@ -503,6 +539,11 @@ impl CalibRawApp {
             export_override,
             edit_in: None,
             edit_in_file: None,
+            location,
+            current_elsewhere: None,
+            saved_elsewhere: Vec::new(),
+            current_beside_photo: false,
+            beside_photo: 0,
         });
         self.export.task = Some(ExportTask::new(
             ExportTaskKind::LibraryBatch,
@@ -634,6 +675,15 @@ impl CalibRawApp {
         let settings = batch.settings.clone();
         let export_override = batch.export_override.clone();
         let display_name = current.display_name().to_owned();
+        let (folder, elsewhere) = self.resolve_publish_folder(
+            &batch.location,
+            Some((current.uri.as_str(), current.display_name())),
+        );
+        if let Some(batch) = self.export.batch.as_mut() {
+            batch.current_elsewhere = elsewhere;
+            batch.current_beside_photo =
+                matches!(folder, crate::platform::PublishFolder::BesidePhoto { .. });
+        }
         self.export.settings = settings;
         let original_name = super::export::export_source_stem(None, Some(&display_name));
         let Some(raw) = self.develop.loaded_raw.as_deref() else {
@@ -653,21 +703,25 @@ impl CalibRawApp {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis();
-        // MediaStore numbers a name that is already taken when it creates the
-        // item, so the batch asks for the plain name every time.
+        // MediaStore and the folders number a name that is already taken, so
+        // the batch asks for the plain name every time.
         let gallery_name = format!("{stem}.{}", format.extension());
         let cache_file_name = format!("{stem}-{timestamp}.{}", format.extension());
-        let destination =
-            match self.prepare_android_export_destination(gallery_name, cache_file_name, format) {
-                Ok(destination) => destination,
-                Err(error) => {
-                    self.complete_android_library_batch_export_item(Err(tr_fmt(
-                        "{display_name}: {error}",
-                        &[("display_name", &display_name), ("error", &error)],
-                    )));
-                    return;
-                }
-            };
+        let destination = match self.prepare_android_export_destination(
+            gallery_name,
+            cache_file_name,
+            format,
+            &folder,
+        ) {
+            Ok(destination) => destination,
+            Err(error) => {
+                self.complete_android_library_batch_export_item(Err(tr_fmt(
+                    "{display_name}: {error}",
+                    &[("display_name", &display_name), ("error", &error)],
+                )));
+                return;
+            }
+        };
         let cleanup = destination.clone();
         let mut start_error = None;
         let started = match self.capture_export_task_request(
@@ -714,8 +768,20 @@ impl CalibRawApp {
                 .as_ref()
                 .map(LibraryBatchExportJob::display_name)
                 .unwrap_or_else(|| tr("image").to_owned());
+            let elsewhere = batch.current_elsewhere.take();
+            let beside_photo = std::mem::take(&mut batch.current_beside_photo);
             match result {
-                Ok(()) => batch.completed += 1,
+                Ok(()) => {
+                    batch.completed += 1;
+                    if let Some(reason) = elsewhere {
+                        batch.saved_elsewhere.push(tr_fmt(
+                            "{name}: {error}",
+                            &[("name", &name), ("error", &reason)],
+                        ));
+                    } else if beside_photo {
+                        batch.beside_photo += 1;
+                    }
+                }
                 Err(error) if !batch.cancel_requested => {
                     batch.failures.push(if error.starts_with(&name) {
                         error
@@ -758,9 +824,9 @@ impl CalibRawApp {
         });
         if self.ui.active_tab == AppTab::Develop
             || self.android.picker_pending
-            || self.develop.load_receiver.is_some()
+            || self.develop.running_load.is_some()
             || export_worker_active
-            || self.export.publish_pending
+            || self.export.publishing.is_some()
         {
             return;
         }
@@ -805,21 +871,58 @@ impl CalibRawApp {
                 &[("succeeded", &succeeded), ("total", &batch.total)],
             )
         } else if batch.failures.is_empty() {
-            match (self.caps().has_media_library(), succeeded == 1) {
-                (true, true) => tr_fmt(
-                    "Exported {succeeded} image to Pictures/CalibRaw.",
-                    &[("succeeded", &succeeded)],
-                ),
-                (true, false) => tr_fmt(
-                    "Exported {succeeded} images to Pictures/CalibRaw.",
-                    &[("succeeded", &succeeded)],
-                ),
-                (false, true) => {
+            let location = match &batch.location {
+                TaskLocation::CalibRawFolder => Some(self.platform.export_location_label()),
+                TaskLocation::PhotoFolder => None,
+                TaskLocation::Picked(folder) => Some(folder.label.as_str()),
+            };
+            let exported_to = |succeeded: usize, location: &str| {
+                if succeeded == 1 {
+                    tr_fmt(
+                        "Exported {succeeded} image to {location}.",
+                        &[("succeeded", &succeeded), ("location", &location)],
+                    )
+                } else {
+                    tr_fmt(
+                        "Exported {succeeded} images to {location}.",
+                        &[("succeeded", &succeeded), ("location", &location)],
+                    )
+                }
+            };
+            let exported_beside_photos = |succeeded: usize| {
+                if succeeded == 1 {
+                    tr_fmt(
+                        "Exported {succeeded} image next to its photo.",
+                        &[("succeeded", &succeeded)],
+                    )
+                } else {
+                    tr_fmt(
+                        "Exported {succeeded} images next to their photos.",
+                        &[("succeeded", &succeeded)],
+                    )
+                }
+            };
+            match (self.caps().has_media_library(), location) {
+                (true, Some(location)) => exported_to(succeeded, location),
+                // Photo's folder: a photo in CalibRaw's own library, or one
+                // saved elsewhere, went to the CalibRaw folder instead.
+                (true, None) => {
+                    let in_calibraw_folder = succeeded.saturating_sub(batch.beside_photo);
+                    let calibraw_folder = self.platform.export_location_label();
+                    match (batch.beside_photo, in_calibraw_folder) {
+                        (beside, 0) => exported_beside_photos(beside),
+                        (0, other) => exported_to(other, calibraw_folder),
+                        (beside, other) => format!(
+                            "{} {}",
+                            exported_beside_photos(beside),
+                            exported_to(other, calibraw_folder)
+                        ),
+                    }
+                }
+                (false, _) if succeeded == 1 => {
                     tr_fmt("Exported {succeeded} image.", &[("succeeded", &succeeded)])
                 }
-                (false, false) => {
-                    tr_fmt("Exported {succeeded} images.", &[("succeeded", &succeeded)])
-                }
+                (false, _) => tr_fmt("Exported {succeeded} images.", &[("succeeded", &succeeded)]),
             }
         } else {
             tr_fmt(
@@ -831,12 +934,31 @@ impl CalibRawApp {
                 ],
             )
         };
-        if batch.failures.is_empty() {
-            self.ui.notice = Some(message);
+        let message = if batch.saved_elsewhere.is_empty() {
+            message
         } else {
+            let saved_elsewhere = tr_fmt(
+                "{count} saved to {location} instead: {fallbacks}",
+                &[
+                    ("count", &batch.saved_elsewhere.len()),
+                    ("location", &self.platform.export_location_label()),
+                    ("fallbacks", &batch.saved_elsewhere.join(" · ")),
+                ],
+            );
+            format!("{message} {saved_elsewhere}")
+        };
+        if !batch.failures.is_empty() {
             self.report_error(ErrorKind::BatchExport, message);
+        } else if !batch.saved_elsewhere.is_empty() {
+            self.report_error(ErrorKind::ExportElsewhere, message);
+        } else {
+            self.ui.notice = Some(message);
         }
         self.export.task = None;
+        if batch.location != TaskLocation::CalibRawFolder && succeeded > batch.saved_elsewhere.len()
+        {
+            self.show_folder_export_in_library();
+        }
         self.egui_ctx.request_repaint();
     }
 
@@ -935,6 +1057,11 @@ impl CalibRawApp {
             export_override,
             edit_in,
             edit_in_file: None,
+            location: TaskLocation::CalibRawFolder,
+            current_elsewhere: None,
+            saved_elsewhere: Vec::new(),
+            current_beside_photo: false,
+            beside_photo: 0,
         });
         self.export.task = Some(ExportTask::new(
             ExportTaskKind::LibraryBatch,
@@ -949,16 +1076,24 @@ impl CalibRawApp {
 
     pub(in crate::app) fn poll_android_export_publish(&mut self) {
         while let Some(result) = self.platform.take_export_publish_result() {
-            self.export.publish_pending = false;
+            let into_folder = self
+                .export
+                .publishing
+                .take()
+                .is_some_and(|publish| publish.into_folder);
             let Some(result) = self.take_slide_publish_result(result) else {
                 continue;
             };
-            if self.export.batch.is_some() {
+            if let Some(batch) = self.export.batch.as_mut() {
                 match result {
-                    crate::platform::ExportPublishResult::Published(_) => {
+                    ExportPublishResult::Published(_) => {
                         self.complete_android_library_batch_export_item(Ok(()));
                     }
-                    crate::platform::ExportPublishResult::Failed(error) => {
+                    ExportPublishResult::PublishedInstead { reason, .. } => {
+                        batch.current_elsewhere = Some(reason);
+                        self.complete_android_library_batch_export_item(Ok(()));
+                    }
+                    ExportPublishResult::Failed(error) => {
                         log::error!("Android batch export publish failed: {error}");
                         self.complete_android_library_batch_export_item(Err(error));
                     }
@@ -966,15 +1101,29 @@ impl CalibRawApp {
                 continue;
             }
             match result {
-                crate::platform::ExportPublishResult::Published(published) => {
+                ExportPublishResult::Published(published) => {
                     self.ui.notice = Some(tr_fmt(
                         "Exported to {location}",
                         &[("location", &published.location)],
                     ));
+                    self.report_saved_elsewhere(&published.location);
+                    self.share_finished_export(&published);
+                    if into_folder {
+                        self.show_folder_export_in_library();
+                    }
+                }
+                ExportPublishResult::PublishedInstead { published, reason } => {
+                    self.ui.notice = Some(tr_fmt(
+                        "Exported to {location}",
+                        &[("location", &published.location)],
+                    ));
+                    self.export.saved_elsewhere.get_or_insert(reason);
+                    self.report_saved_elsewhere(&published.location);
                     self.share_finished_export(&published);
                 }
-                crate::platform::ExportPublishResult::Failed(error) => {
+                ExportPublishResult::Failed(error) => {
                     self.export.share_mime_type = None;
+                    self.export.saved_elsewhere = None;
                     self.report_error(
                         ErrorKind::Export,
                         tr_fmt("Export failed: {error}", &[("error", &error)]),
@@ -1045,6 +1194,7 @@ impl CalibRawApp {
                     }
                 }
                 LibraryBatchExportEvent::ItemFinished { path, error } => {
+                    let mut exported = None;
                     if let Some(batch) = self.export.batch.as_mut() {
                         batch.completed += 1;
                         batch.current = None;
@@ -1053,6 +1203,8 @@ impl CalibRawApp {
                         }
                         if batch.edit_in.is_some() {
                             batch.edit_in_file = path;
+                        } else {
+                            exported = path;
                         }
                     }
                     if let Some(task) = self.export.task.as_mut() {
@@ -1062,6 +1214,9 @@ impl CalibRawApp {
                         task.phase = tr("Preparing next image…").to_owned();
                     }
                     self.update_library_batch_export_progress();
+                    if let Some(exported) = exported {
+                        self.remember_export_folder(&exported);
+                    }
                 }
                 LibraryBatchExportEvent::Finished { cancelled, error } => {
                     if let Some(batch) = self.export.batch.as_mut() {

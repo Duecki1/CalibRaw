@@ -86,7 +86,7 @@ impl CalibRawApp {
     /// Whether the open document is being reopened, as for a chosen camera
     /// profile.
     fn document_switch_pending(&self) -> bool {
-        self.develop.load_receiver.is_some()
+        self.develop.running_load.is_some()
             || self.android.picker_pending
             || self.android.pending_android_profile_reload.is_some()
     }

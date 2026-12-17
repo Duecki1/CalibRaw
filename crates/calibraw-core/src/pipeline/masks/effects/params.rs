@@ -524,7 +524,17 @@ pub mod styled_glow {
         0,
         None
     );
-    /// The card's section with Core and, for Motion, Streak and Star,
+    // Shape: Spread as the shape's size, Direction as its own rotation, and
+    // one field for a Star shape's tips and a Polygon's corners. Their labels
+    // differ from Star's "Points" (its rays) and Frame's "Sides" (the photo's
+    // edges), so each gets its own translation.
+    float_param!(SIZE, "Size", 0.0, 100.0, 50.0, 0.5, 0, None);
+    float_param!(ROTATION, "Rotation", -180.0, 180.0, 0.0, 1.0, 0, None);
+    float_param!(SHAPE_POINTS, "Tips", 3.0, 12.0, 5.0, 1.0, 0, None);
+    float_param!(SHAPE_CORNERS, "Corners", 3.0, 12.0, 5.0, 1.0, 0, None);
+    /// Help for the Shape picker.
+    pub const SHAPE_HELP: &str = "The shape each light glows in: a heart, a star, a four-pointed sparkle, a polygon, a ring or a circle. Tips sets a star's points and Corners a polygon's corners. Rotation turns the shape as it stands in the finished photo.";
+    /// The card's section with Core and, for Motion, Streak, Star and Shape,
     /// Softness.
     pub const GLOW_DETAILS: &str = "Glow details";
     /// Help for Glow details without Softness.
@@ -532,6 +542,8 @@ pub mod styled_glow {
         "Core: lower it so the brightest glow keeps its color instead of burning to white.";
     /// Help for Glow details with Softness.
     pub const STREAK_DETAILS_HELP: &str = "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how wide the streaks are.";
+    /// Help for Glow details of a Shape.
+    pub const SHAPE_DETAILS_HELP: &str = "Core: lower it so the brightest glow keeps its color instead of burning to white. Softness: how far in from the edge the shape fades.";
     /// The card's section with Dispersion and Split.
     pub const COLOR_SEPARATION: &str = "Color separation";
     /// Help for Color separation with Dispersion.

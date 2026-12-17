@@ -5,7 +5,7 @@ use super::{
     people_mask_quality_control, scene_depth_quality_control, subject_mask_quality_control,
     Settings,
 };
-use crate::app::{CalibRawApp, OnboardingStep, SettingsPage, GITHUB_UPDATE_CHECKS_AVAILABLE};
+use crate::app::{CalibRawApp, SettingsPage, SetupSection, GITHUB_UPDATE_CHECKS_AVAILABLE};
 use crate::i18n::tr;
 use crate::sidecar::AdjustmentCopySettings;
 use eframe::egui::Ui;
@@ -29,7 +29,7 @@ pub(super) struct Setting {
     pub(super) description: &'static str,
     control: Control,
     visible: fn(&CalibRawApp) -> bool,
-    setup: Option<OnboardingStep>,
+    setup: Option<SetupSection>,
 }
 
 impl Setting {
@@ -84,7 +84,6 @@ impl Setting {
         access: fn(&mut AdjustmentCopySettings) -> &mut bool,
     ) -> Self {
         Self::new(key, label, description, Control::CopySwitch(access))
-            .in_setup(OnboardingStep::CopyPaste)
     }
 
     const fn when(mut self, visible: fn(&CalibRawApp) -> bool) -> Self {
@@ -92,8 +91,8 @@ impl Setting {
         self
     }
 
-    const fn in_setup(mut self, step: OnboardingStep) -> Self {
-        self.setup = Some(step);
+    const fn in_setup(mut self, section: SetupSection) -> Self {
+        self.setup = Some(section);
         self
     }
 
@@ -173,11 +172,11 @@ impl Setting {
 }
 
 impl Settings {
-    pub(crate) fn show_setup_options(ui: &mut Ui, app: &mut CalibRawApp, step: OnboardingStep) {
+    pub(crate) fn show_setup_options(ui: &mut Ui, app: &mut CalibRawApp, section: SetupSection) {
         for page in SettingsPage::ALL {
             for setting in Setting::for_page(page)
                 .iter()
-                .filter(|setting| setting.setup == Some(step))
+                .filter(|setting| setting.setup == Some(section))
             {
                 setting.show(ui, app);
             }
@@ -190,7 +189,7 @@ const GENERAL: &[Setting] = &[
         "language", "Language",
         "System default follows the language set in your operating system. Text without a translation is shown in English.",
         language_control,
-    ).in_setup(OnboardingStep::Appearance),
+    ).in_setup(SetupSection::Appearance),
     Setting::switch("tips", "Show feature tips",
         "Shows a short animated tip the first time you use a feature, such as the Masks tab or the object mask.",
         |app| app.preferences.tips.enabled, CalibRawApp::set_tips_enabled),
@@ -199,7 +198,7 @@ const GENERAL: &[Setting] = &[
         "Shares only whether you are browsing the Library or editing, plus the elapsed edit time. Photo names and paths are never sent. Discord's desktop client must be running.",
         |app| app.preferences.discord_rich_presence, CalibRawApp::set_discord_rich_presence)
         .when(|app| app.discord_rich_presence_supported() && app.discord_rich_presence_configured())
-        .in_setup(OnboardingStep::Discord),
+        .in_setup(SetupSection::Discord),
     Setting::view("usage", "Total app use", "", Settings::show_usage),
     Setting::form("automatic-updates", "Automatically check for updates via GitHub",
         "Requires GitHub version-check permission. When enabled, CalibRaw checks once at startup. The connection exposes its public IP address and sends CalibRaw/<version> as its User-Agent; CalibRaw sends no photos, paths, account identifier, or analytics/telemetry.",
@@ -215,11 +214,11 @@ const APPEARANCE: &[Setting] = &[
         .when(CalibRawApp::can_dock),
     Setting::form("interface-size", "Interface size",
         "Makes text, controls and panels larger or smaller. The photo keeps its full sharpness.",
-        Settings::show_ui_scale).in_setup(OnboardingStep::Appearance),
-    Setting::form("design", "Design", "", Settings::show_design).in_setup(OnboardingStep::Appearance),
+        Settings::show_ui_scale).in_setup(SetupSection::Appearance),
+    Setting::form("design", "Design", "", Settings::show_design).in_setup(SetupSection::Appearance),
     Setting::form("preview-background", "Preview background",
         "Changes only the canvas around the photo. Toolbars, sidebars, and panels keep the selected design.",
-        Settings::show_backdrop).in_setup(OnboardingStep::Appearance),
+        Settings::show_backdrop).in_setup(SetupSection::Appearance),
     Setting::switch("transparency", "Transparency",
         "Lets the photo show through the top bar and the top of the tool panel while you edit. Turn it off for solid bars.",
         |app| app.preferences.portrait_transparency, |app, value| {
@@ -281,7 +280,7 @@ const EDITING: &[Setting] = &[
     Setting::switch("camera-match", "Match new photos to the camera's look",
         "Adjusts each photo that opens without saved edits to look like the JPEG your camera made. Photos with saved edits are never changed, and the look can be removed from any photo.",
         CalibRawApp::camera_match_enabled, CalibRawApp::set_camera_match_new_photos)
-        .in_setup(OnboardingStep::CameraMatch),
+        .in_setup(SetupSection::CameraMatch),
     Setting::view("copy-heading", "Copy & paste adjustments", "", |ui, _| {
         moduwu_design::section_title(ui, tr("Copy & paste adjustments"));
     }),
@@ -321,7 +320,14 @@ const EXPORT: &[Setting] = &[
             export_name_template_controls(ui, app, "settings-export-name-template");
         },
     )
-    .in_setup(OnboardingStep::ExportNames),
+    .in_setup(SetupSection::ExportNames),
+    Setting::view(
+        "export-location",
+        "Export folder",
+        "Where exports are saved.",
+        Settings::show_export_location,
+    )
+    .when(|app| app.caps().has_media_library() && app.caps().linked_folders),
     Setting::view(
         "export-folder",
         "Export folder",
@@ -345,7 +351,7 @@ const EXPORT: &[Setting] = &[
 ];
 
 const PERFORMANCE: &[Setting] = &[
-    Setting::form("preview-quality", "Preview quality", "", Settings::show_preview_quality).in_setup(OnboardingStep::Preview),
+    Setting::form("preview-quality", "Preview quality", "", Settings::show_preview_quality).in_setup(SetupSection::Preview),
     Setting::switch("full-preview", "Full-resolution preview",
         "When nothing has changed for a moment, renders the whole photo from the original RAW instead of the reduced preview and shows it scaled to your screen. Editing and zooming stay on the fast preview. Needs extra GPU memory and a few seconds on large photos.",
         |app| app.preview.full_resolution.enabled(), |app, enabled| {
@@ -386,21 +392,21 @@ const AI: &[Setting] = &[
         .when(|_| !calibraw_ai::ai_session_statuses().is_empty()),
     Setting::view("subject-quality", "Subject mask quality", "", |ui, app| {
         subject_mask_quality_control(ui, app, "settings-subject-mask-quality");
-    }).in_setup(OnboardingStep::AiQuality),
+    }).in_setup(SetupSection::AiQuality),
     Setting::view("people-quality", "People mask quality", "", |ui, app| {
         people_mask_quality_control(ui, app, "settings-people-mask-quality");
-    }).when(|_| calibraw_ai::models::people::PeopleMaskQuality::available().len() >= 2).in_setup(OnboardingStep::AiQuality),
+    }).when(|_| calibraw_ai::models::people::PeopleMaskQuality::available().len() >= 2).in_setup(SetupSection::AiQuality),
     Setting::view("object-quality", "Object mask quality", "", |ui, app| {
         object_mask_quality_control(ui, app, "settings-object-mask-quality");
-    }).when(|_| calibraw_ai::models::object::ObjectMaskQuality::AVAILABLE.len() >= 2).in_setup(OnboardingStep::AiQuality),
+    }).when(|_| calibraw_ai::models::object::ObjectMaskQuality::AVAILABLE.len() >= 2).in_setup(SetupSection::AiQuality),
     Setting::view("denoise-quality", "AI denoise quality", "", super::denoise_quality_control)
-        .in_setup(OnboardingStep::AiQuality),
+        .in_setup(SetupSection::AiQuality),
     Setting::view("remove-quality", "Remove quality", "", super::remove_quality_control)
         .when(|_| calibraw_ai::models::remove::RemoveQuality::available().len() > 1)
-        .in_setup(OnboardingStep::AiQuality),
+        .in_setup(SetupSection::AiQuality),
     Setting::view("depth-quality", "Scene depth quality", "", |ui, app| {
         scene_depth_quality_control(ui, app, "settings-scene-depth-quality");
-    }).when(|_| calibraw_ai::models::scene_geometry::SceneDepthQuality::AVAILABLE.len() >= 2).in_setup(OnboardingStep::AiQuality),
+    }).when(|_| calibraw_ai::models::scene_geometry::SceneDepthQuality::AVAILABLE.len() >= 2).in_setup(SetupSection::AiQuality),
     Setting::view("onnx", "ONNX Runtime", "", Settings::show_onnx_runtime)
         .when(|app| app.caps().configurable_ai_runtime),
 ];

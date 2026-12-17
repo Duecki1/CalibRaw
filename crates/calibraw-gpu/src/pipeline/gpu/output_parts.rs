@@ -300,13 +300,13 @@ impl OutputInputs {
 }
 
 /// The parts whose result depends on the render tier: those an active slot
-/// runs in whose effect has a Draft tier ([`MaskEffect::has_draft_tier`]) or
+/// runs in whose effect has a Draft tier ([`MaskData::has_draft_tier`]) or
 /// reads the scene bake, whose lights the tier builds.
 fn parts_reading_tier(slots: &[MaskData]) -> [bool; OutputPart::ALL.len()] {
     let mut parts = [false; OutputPart::ALL.len()];
     for effect in slots.iter().filter_map(|slot| {
         let effect = slot.active_effect()?;
-        let reads_tier = effect.has_draft_tier()
+        let reads_tier = slot.has_draft_tier()
             || slot
                 .scene_needs()
                 .is_some_and(|needs| needs != SceneNeeds::NONE);

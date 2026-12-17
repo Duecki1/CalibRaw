@@ -39,9 +39,9 @@ pub const PRESET_SUFFIX: &str = ".calibraw-preset";
 /// Schema 10 narrows Whites to the bright end of the scene.
 /// Schema 11 adds the Text and Image effects.
 /// Schema 12 limits Highlights at middle grey.
-/// Schema 14 keeps mixer Hue from pushing the colours ahead of a move. It
-/// takes the sidecars' number, which the migrations of both share; schema 13
-/// changed sidecars alone.
+/// Schema 14 adds the Glow's Shape style and keeps mixer Hue from pushing the
+/// colours ahead of a move. It takes the sidecars' number, which the migrations
+/// of both share; schema 13 changed sidecars alone.
 /// Presets use the oldest schema that holds them
 /// (`migrations::older_readers`).
 pub const PRESET_SCHEMA_VERSION: u32 = 14;

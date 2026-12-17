@@ -510,6 +510,18 @@ impl ActiveEventLoopExtMacOS for ActiveEventLoop {
     }
 }
 
+/// CalibRaw patch: sets the function that receives the files macOS asks the
+/// application to open (Finder's Open With, a drop on the Dock icon, `open -a`).
+///
+/// AppKit sends them to the application delegate as `application:openURLs:`,
+/// on a cold start while the event loop launches, before any window exists.
+/// winit installs its own delegate in `EventLoop::new`, so that delegate
+/// forwards the local file URLs to `handler` as paths. Only the first call
+/// sets it; without one, the files are ignored as before.
+pub fn set_open_files_handler(handler: fn(Vec<std::path::PathBuf>)) {
+    crate::platform_impl::set_open_files_handler(handler);
+}
+
 /// Option as alt behavior.
 ///
 /// The default is `None`.

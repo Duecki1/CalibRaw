@@ -9,7 +9,12 @@ mod keyboard_layout;
 mod macos_menu;
 #[cfg(target_os = "windows")]
 mod nvidia_vrr;
+mod open_requests;
 mod portal;
+mod single_instance;
+mod ui_wake;
+#[cfg(target_os = "linux")]
+mod wayland_activation;
 #[cfg(target_os = "linux")]
 mod wayland_pinch;
 mod window_state;
@@ -17,7 +22,7 @@ mod window_state;
 pub(crate) use entry::main;
 pub(crate) use window_state::save_window_out_of_full_screen;
 
-use super::service::{GpuLossRecovery, Platform};
+use super::service::{GpuLossRecovery, OpenRequest, Platform};
 use super::PlatformCaps;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -38,6 +43,8 @@ pub(crate) struct DesktopPlatform {
 
 impl DesktopPlatform {
     pub(crate) fn new(cc: &eframe::CreationContext<'_>) -> Arc<Self> {
+        #[cfg(target_os = "linux")]
+        wayland_activation::start(cc);
         Arc::new(Self {
             #[cfg(target_os = "linux")]
             wayland_pinch: std::sync::Mutex::new(wayland_pinch::WaylandPinch::start(cc)),
@@ -53,14 +60,15 @@ impl Platform for DesktopPlatform {
         PlatformCaps::DESKTOP
     }
 
-    #[cfg(target_os = "macos")]
     fn attach_ui(&self, request_repaint: Box<dyn Fn() + Send + Sync>) {
-        macos_menu::set_wake_ui(Some(request_repaint));
+        ui_wake::set(Some(request_repaint));
     }
 
     fn detach_ui(&self) {
-        #[cfg(target_os = "macos")]
-        macos_menu::set_wake_ui(None);
+        open_requests::close();
+        ui_wake::set(None);
+        #[cfg(target_os = "linux")]
+        wayland_activation::stop();
         drop(
             self.keyboard_layout
                 .lock()
@@ -94,6 +102,14 @@ impl Platform for DesktopPlatform {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_mut()?
             .current()
+    }
+
+    fn has_open_request(&self) -> bool {
+        open_requests::has_pending()
+    }
+
+    fn take_open_request(&self) -> Option<OpenRequest> {
+        open_requests::take()
     }
 
     #[cfg(target_os = "macos")]
@@ -154,8 +170,10 @@ impl Platform for DesktopPlatform {
         Some(calibraw_core::thumbnail_cache::desktop_app_cache_root().join("gpu-ai-job.txt"))
     }
 
-    /// Ends the lost render process after its notice; restarts it once with
-    /// the same arguments, outside Flatpak, whose sandbox ends with the process.
+    /// Ends the lost render process after its notice; restarts it once,
+    /// outside Flatpak, whose sandbox ends with the process. The restart
+    /// keeps `--new-window` but not the files of the first launch: they need
+    /// not be the photo that was open, and may be the one that lost the GPU.
     fn gpu_loss_recovery(&self) -> GpuLossRecovery {
         // An AppImage runs from a temporary mount; restart the image itself.
         let program = std::env::var_os("APPIMAGE")
@@ -165,11 +183,14 @@ impl Platform for DesktopPlatform {
             std::env::var_os(RESTARTED_AFTER_GPU_LOSS).is_none()
                 && std::env::var_os("FLATPAK_ID").is_none()
         });
+        let new_window = open_requests::paths_from_args(&std::env::args_os().collect::<Vec<_>>())
+            .new_window
+            .then_some("--new-window");
         GpuLossRecovery::new(restart.is_some(), move |title, message| {
             files::show_fatal_message(title, message);
             if let Some(program) = restart {
                 if let Err(error) = std::process::Command::new(program)
-                    .args(std::env::args_os().skip(1))
+                    .args(new_window)
                     .env(RESTARTED_AFTER_GPU_LOSS, "1")
                     .spawn()
                 {

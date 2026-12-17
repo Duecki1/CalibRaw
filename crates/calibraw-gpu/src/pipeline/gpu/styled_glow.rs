@@ -23,6 +23,12 @@
 //! - A Bloom, Diffusion or Halation that splits (Split) has its spread built
 //!   on the map's grid into its streak layers, which it does not otherwise
 //!   use, so the creative pass reads it at each channel's position.
+//! - Shape spreads the map into a shape around each light, gathered from
+//!   the map's mips, into its streak layers, which it does not otherwise use,
+//!   so the creative pass reads it as it reads streaks. The map's alpha, the
+//!   squared luminance of its cells, tells lights from lit areas. The Draft
+//!   tier ([`RenderTier`]), while a control is dragged, gathers one mip
+//!   coarser than Final, which exports always render, with rims twice as wide.
 //!
 //! Both are allocated when a Glow first renders, each with a budget
 //! reservation of its own sized for the slots, so pipelines whose edits hold
@@ -35,7 +41,7 @@ use crate::pipeline::effect_lanes::styled_glow::{AXES, SPLIT as SPLIT_LANE, STYL
 use crate::pipeline::{GlowStyle, StarPoints};
 
 /// The programs of the Glow's passes, in the order the pass plan places them.
-pub(super) const STYLED_GLOW_PASSES: usize = 9;
+pub(super) const STYLED_GLOW_PASSES: usize = 10;
 pub(super) const STYLED_GLOW_ENTRIES: [&str; STYLED_GLOW_PASSES] = [
     "build_styled_glow_near_first",
     "build_styled_glow_near_level",
@@ -46,6 +52,7 @@ pub(super) const STYLED_GLOW_ENTRIES: [&str; STYLED_GLOW_PASSES] = [
     "build_styled_glow_streak",
     "add_styled_glow_streak",
     "build_styled_glow_split",
+    "build_styled_glow_shape",
 ];
 const NEAR_FIRST: usize = 0;
 const NEAR_LEVEL: usize = 1;
@@ -56,6 +63,11 @@ const STREAK_ACROSS: usize = 5;
 const STREAK_ALONG: usize = 6;
 const STREAK_ADD: usize = 7;
 const SPLIT: usize = 8;
+const SHAPE: usize = 9;
+
+/// The shape pass's uniform x in the Draft tier
+/// (`STYLED_GLOW_SHAPE_DRAFT` in styled_glow.wgsl; [`shape_uniforms`]).
+pub(super) const STYLED_GLOW_SHAPE_DRAFT: u32 = 1;
 
 /// Passes of the streak filter in each direction, their taps 4^n cells apart:
 /// together they reach 4^6 − 1 cells, past the map's longer edge. The passes
@@ -139,10 +151,23 @@ pub(super) fn styled_glow_streaks(mask: &MaskData) -> StyledGlowStreaks {
     StyledGlowStreaks { lines, both_ways }
 }
 
+/// Whether the Glow slot `mask` draws shapes (`build_styled_glow_shape`).
+pub(super) fn is_shape(mask: &MaskData) -> bool {
+    GlowStyle::from_shader_value(mask.lane(STYLE)) == Some(GlowStyle::Shape)
+}
+
+/// Whether any Glow slot of `masks` draws shapes.
+pub(super) fn styled_glow_shapes_of<'a>(masks: impl IntoIterator<Item = &'a MaskData>) -> bool {
+    masks
+        .into_iter()
+        .filter(|mask| is_styled_glow(mask))
+        .any(is_shape)
+}
+
 /// Whether the Glow slot `mask` spreads all around and splits, so its split
 /// spread is built (`build_styled_glow_split`).
 fn splits_spread(mask: &MaskData) -> bool {
-    !styled_glow_streaks(mask).any() && mask.lane(SPLIT_LANE) > 0.0
+    !styled_glow_streaks(mask).any() && !is_shape(mask) && mask.lane(SPLIT_LANE) > 0.0
 }
 
 /// Whether any Glow slot of `masks` needs its split spread built.
@@ -470,6 +495,8 @@ pub(super) struct StyledGlowBindGroups {
     pub(super) streak_last_add: StyledGlowDispatch,
     /// The split spread into the streak layers.
     pub(super) split: StyledGlowDispatch,
+    /// The shapes into the streak layers, per tier ([`shape_uniforms`]).
+    pub(super) shape: PerTier<StyledGlowDispatch>,
     /// The sums the accumulation adds to, cleared before a new image.
     pub(super) map_cells: wgpu::Buffer,
 }
@@ -487,7 +514,8 @@ impl StyledGlowBindGroups {
             STREAK_ACROSS => &self.streak_lines[0].across.bind_group,
             STREAK_ALONG => &self.streak_lines[0].along[0].bind_group,
             STREAK_ADD => &self.streak_last_add.bind_group,
-            _ => &self.split.bind_group,
+            SPLIT => &self.split.bind_group,
+            _ => &self.shape.for_tier(RenderTier::Final).bind_group,
         }
     }
 }
@@ -518,8 +546,9 @@ impl StyledGlowSources<'_> {
         device: &wgpu::Device,
         near: &StyledGlowNear,
         map: &StyledGlowMap,
-        streak_uniforms: &StreakUniforms,
+        uniforms: &StyledGlowUniforms,
     ) -> StyledGlowBindGroups {
+        let streak_uniforms = &uniforms.streaks;
         let inputs = [self.tex1, self.tex2];
         let near_first = inputs.map(|input| StyledGlowDispatch {
             bind_group: create_bind_group(
@@ -671,20 +700,23 @@ impl StyledGlowSources<'_> {
             Some(&map.scratch.levels[0]),
             &streak_uniforms.lines[STREAK_LINES],
         );
-        let split = StyledGlowDispatch {
-            bind_group: create_bind_group(
-                device,
-                "bg Glow split",
-                &self.layouts[SPLIT],
-                &[
-                    buffer_binding(0, self.camera_uniforms),
-                    sampler_binding(28, self.mask_sampler),
-                    buffer_binding(33, self.mask_data),
-                    texture_binding(119, &map.map_layers),
-                    texture_binding(120, &map.streaks),
-                ],
-            ),
-            texels: map.grid,
+        // The split and shape passes read every mip of the map layers and
+        // write the streak layers; the shape pass reads its tier's uniform.
+        let into_streaks = |program: usize, label: &str, uniform: Option<&wgpu::Buffer>| {
+            let mut entries = vec![
+                buffer_binding(0, self.camera_uniforms),
+                sampler_binding(28, self.mask_sampler),
+                buffer_binding(33, self.mask_data),
+                texture_binding(119, &map.map_layers),
+                texture_binding(120, &map.streaks),
+            ];
+            if let Some(uniform) = uniform {
+                entries.push(buffer_binding(123, uniform));
+            }
+            StyledGlowDispatch {
+                bind_group: create_bind_group(device, label, &self.layouts[program], &entries),
+                texels: map.grid,
+            }
         };
         StyledGlowBindGroups {
             near_first,
@@ -694,7 +726,10 @@ impl StyledGlowSources<'_> {
             map_levels,
             streak_lines,
             streak_last_add,
-            split,
+            split: into_streaks(SPLIT, "bg Glow split", None),
+            shape: uniforms
+                .shape
+                .map(|uniform| into_streaks(SHAPE, "bg Glow shapes", Some(uniform))),
             map_cells: map.cells.clone(),
         }
     }
@@ -774,6 +809,60 @@ impl StreakUniforms {
     }
 }
 
+/// One of a pass's resources for each [`RenderTier`].
+#[derive(Clone)]
+pub(super) struct PerTier<T> {
+    final_tier: T,
+    draft: T,
+}
+
+impl<T> PerTier<T> {
+    fn new(mut make: impl FnMut(RenderTier) -> T) -> Self {
+        Self {
+            final_tier: make(RenderTier::Final),
+            draft: make(RenderTier::Draft),
+        }
+    }
+
+    fn for_tier(&self, tier: RenderTier) -> &T {
+        match tier {
+            RenderTier::Final => &self.final_tier,
+            RenderTier::Draft => &self.draft,
+        }
+    }
+
+    fn map<U>(&self, mut make: impl FnMut(&T) -> U) -> PerTier<U> {
+        PerTier {
+            final_tier: make(&self.final_tier),
+            draft: make(&self.draft),
+        }
+    }
+}
+
+/// The shape pass's uniforms (`styled_glow_level` in styled_glow.wgsl): x is
+/// [`STYLED_GLOW_SHAPE_DRAFT`] in Draft, where the pass gathers one mip
+/// coarser, a quarter of the taps, which dominate its cost; 0 in Final.
+fn shape_uniforms(device: &wgpu::Device) -> PerTier<wgpu::Buffer> {
+    PerTier::new(|tier| {
+        let draft = match tier {
+            RenderTier::Final => 0,
+            RenderTier::Draft => STYLED_GLOW_SHAPE_DRAFT,
+        };
+        create_initialized_buffer(
+            device,
+            "calibraw Glow shape pass",
+            bytemuck::bytes_of(&[draft, 0, 0, 0]),
+            wgpu::BufferUsages::UNIFORM,
+        )
+    })
+}
+
+/// The uniforms of the passes with one, which no render changes.
+struct StyledGlowUniforms {
+    streaks: StreakUniforms,
+    shape: PerTier<wgpu::Buffer>,
+}
+
 /// The pyramids a pipeline binds: its own or placeholders, and a map of its
 /// own or one it shares.
 pub(super) struct StyledGlowInputs {
@@ -783,7 +872,7 @@ pub(super) struct StyledGlowInputs {
     map: Option<Arc<StyledGlowMap>>,
     /// The map is this pipeline's to build, not a full frame's it shares.
     owns_map: bool,
-    streak_uniforms: StreakUniforms,
+    uniforms: StyledGlowUniforms,
 }
 
 impl StyledGlowInputs {
@@ -794,7 +883,10 @@ impl StyledGlowInputs {
             near: None,
             map: None,
             owns_map: false,
-            streak_uniforms: StreakUniforms::new(device),
+            uniforms: StyledGlowUniforms {
+                streaks: StreakUniforms::new(device),
+                shape: shape_uniforms(device),
+            },
         }
     }
 
@@ -900,7 +992,7 @@ impl StyledGlowInputs {
         } else {
             &self.placeholder_map
         };
-        sources.bind_groups(device, self.near(), map, &self.streak_uniforms)
+        sources.bind_groups(device, self.near(), map, &self.uniforms)
     }
 }
 
@@ -920,6 +1012,14 @@ pub(super) fn styled_glow_layout_entries() -> [Vec<wgpu::BindGroupLayoutEntry>; 
     let parent = texture_array_entry(121, wgpu::TextureSampleType::Float { filterable: true });
     let input = texture_entry(24, wgpu::TextureSampleType::Float { filterable: false });
     let mask = texture_array_entry(27, wgpu::TextureSampleType::Float { filterable: true });
+    let into_streaks = vec![
+        buffer_entry(0),
+        sampler_entry(28),
+        storage_buffer_entry(33, true),
+        texture_array_entry(119, wgpu::TextureSampleType::Float { filterable: true }),
+        level_out,
+    ];
+    let shape = [into_streaks.as_slice(), &[buffer_entry(123)]].concat();
     [
         vec![
             buffer_entry(0),
@@ -984,13 +1084,8 @@ pub(super) fn styled_glow_layout_entries() -> [Vec<wgpu::BindGroupLayoutEntry>; 
             buffer_entry(123),
             texture_array_entry(136, wgpu::TextureSampleType::Float { filterable: true }),
         ],
-        vec![
-            buffer_entry(0),
-            sampler_entry(28),
-            storage_buffer_entry(33, true),
-            texture_array_entry(119, wgpu::TextureSampleType::Float { filterable: true }),
-            level_out,
-        ],
+        into_streaks,
+        shape,
     ]
 }
 
@@ -1004,6 +1099,7 @@ pub(super) const STYLED_GLOW_LAYOUT_LABELS: [&str; STYLED_GLOW_PASSES] = [
     "bgl Glow streaks along",
     "bgl Glow streaks add",
     "bgl Glow split",
+    "bgl Glow shapes",
 ];
 
 /// The layers the pyramids need for `params`: one per Glow slot.
@@ -1069,7 +1165,7 @@ impl RawGpuPipeline {
     }
 
     /// The map's first level from its sums, then the levels after it, the
-    /// streaks and the split spreads of `params`' Glow slots.
+    /// streaks, the split spreads and the shapes of `params`' Glow slots.
     fn encode_styled_glow_map_levels(
         &self,
         encoder: &mut WorkEncoder<'_>,
@@ -1095,6 +1191,10 @@ impl RawGpuPipeline {
         }
         if params.styled_glow_splits_spread() {
             self.dispatch_styled_glow(encoder, SPLIT, &groups.split);
+        }
+        if params.styled_glow_shapes() {
+            let shape = groups.shape.for_tier(params.render_tier());
+            self.dispatch_styled_glow(encoder, SHAPE, shape);
         }
     }
 

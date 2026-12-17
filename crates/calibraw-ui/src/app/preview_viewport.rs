@@ -271,9 +271,14 @@ impl CalibRawApp {
 
     /// The displayed photo's width over its height, after its crop and
     /// turns, which Compare's automatic orientation follows.
+    /// While a photo opens, its loading thumbnail's, so the layout made for
+    /// it stays when the photo arrives.
     pub(crate) fn preview_photo_aspect(&self) -> f32 {
         let Some(raw) = self.develop.loaded_raw.as_ref() else {
-            return 1.5;
+            return match self.develop_ui.loading_thumbnail.texture_size {
+                Some([width, height]) if width > 0 && height > 0 => width as f32 / height as f32,
+                _ => 1.5,
+            };
         };
         let (width, height) = self
             .develop

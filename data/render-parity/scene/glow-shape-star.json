@@ -1,0 +1,23 @@
+{
+  "edits": {
+    "masks": {
+      "global_effects": [
+        {
+          "effect": "StyledGlow",
+          "settings": {
+            "styled_glow": {
+              "style": "Shape",
+              "amount": 120.0,
+              "range": 60.0,
+              "spread": 85.0,
+              "shape": "Star",
+              "shape_points": 5.0,
+              "direction": 15.0,
+              "softness": 20.0
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -493,7 +493,7 @@ impl CalibRawApp {
             self.ui.notice = Some(tr("That preset no longer exists.").to_owned());
             return;
         };
-        if self.develop.load_receiver.is_some() {
+        if self.develop.running_load.is_some() {
             self.ui.notice = Some(tr("Wait for the current photo to finish opening.").to_owned());
             return;
         }

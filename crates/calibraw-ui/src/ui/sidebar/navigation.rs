@@ -196,6 +196,14 @@ impl Sidebar {
                 }
                 if item(
                     ui,
+                    !app.masks.stack.masks.is_empty() && app.can_export(),
+                    moduwu_design::Icon::Export.into(),
+                    tr("Export masks…"),
+                ) {
+                    app.export_masks(None);
+                }
+                if item(
+                    ui,
                     true,
                     moduwu_design::Icon::Reset.into(),
                     tr("Reset all masks and clear the subject mask cache"),
@@ -234,6 +242,14 @@ impl Sidebar {
                     )
                 {
                     app.create_edit_replay(frame);
+                }
+                if item(
+                    ui,
+                    !app.masks.stack.masks.is_empty() && app.can_export(),
+                    moduwu_design::Icon::Export.into(),
+                    tr("Export masks…"),
+                ) {
+                    app.export_masks(None);
                 }
                 crate::ui::library::show_current_photo_adjustment_actions(ui, app, frame);
             }
@@ -814,7 +830,15 @@ impl Sidebar {
         foldable: bool,
     ) -> bool {
         let mut picking = app.develop_ui.area_picker == Some(AreaPicker::WhiteBalance);
-        let changes = Self::show_color(ui, &mut app.develop.exposure, raw, &mut picking, foldable);
+        let loading = super::photo_rows::photo_loading(app);
+        let changes = Self::show_color(
+            ui,
+            &mut app.develop.exposure,
+            raw,
+            loading,
+            &mut picking,
+            foldable,
+        );
         if changes.show_mix {
             // The white balance is picked on the card this leaves.
             picking = false;
@@ -827,10 +851,11 @@ impl Sidebar {
         changes.exposure
     }
 
-    /// Whether a photo is open and there is a LUT to show or a library to
-    /// choose one from.
+    /// Whether a photo is open or opening and there is a LUT to show or a
+    /// library to choose one from. A photo opening keeps the card, and
+    /// Portrait's LUT section, in place.
     fn look_lut_card_shown(app: &CalibRawApp) -> bool {
-        app.develop.loaded_raw.is_some()
+        (app.develop.loaded_raw.is_some() || app.develop.running_load.is_some())
             && (app.luts.is_available() || app.develop.look_lut.is_some())
     }
 
@@ -838,16 +863,25 @@ impl Sidebar {
         if !Self::look_lut_card_shown(app) {
             return;
         }
-        let response = Self::show_look_lut(
-            ui,
-            &look_lut::LookLutView {
-                look: app.develop.look_lut.as_ref(),
-                on: app.develop.exposure.card_on(CardSwitch::Lut),
-                entries: app.luts.entries(),
-                can_import: app.luts.is_available(),
-                layout,
-            },
-        );
+        // Disabled until the opening photo can render a choice.
+        let loading = super::photo_rows::photo_loading(app);
+        let response = ui
+            .add_enabled_ui(!loading, |ui| {
+                Self::show_look_lut(
+                    ui,
+                    &look_lut::LookLutView {
+                        look: app.develop.look_lut.as_ref(),
+                        on: app.develop.exposure.card_on(CardSwitch::Lut),
+                        entries: app.luts.entries(),
+                        can_import: app.luts.is_available(),
+                        layout,
+                    },
+                )
+            })
+            .inner;
+        if loading {
+            return;
+        }
         if let Some(choice) = response.hovered {
             app.luts.hover.request(choice);
         }
@@ -872,6 +906,13 @@ impl Sidebar {
     /// the open menu previews it. A profile with a tone curve adds a switch
     /// that renders with it or with the sigmoid.
     fn show_camera_profile_selector(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
+        let loading = super::photo_rows::photo_loading(app);
+        super::photo_rows::photo_rows(ui, "camera-profile", loading, |ui| {
+            Self::show_camera_profile_rows(ui, app, frame);
+        });
+    }
+
+    fn show_camera_profile_rows(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         if app.preferences.camera_profile_mode == crate::pipeline::CameraProfileMode::MatrixOnly {
             return;
         }

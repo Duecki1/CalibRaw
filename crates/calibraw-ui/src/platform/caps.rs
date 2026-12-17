@@ -31,6 +31,9 @@ pub(crate) struct PlatformCaps {
     /// Ratings can be read from and saved to XMP: the photo's own and the
     /// XMP sidecars other photo apps keep beside it.
     pub(crate) xmp_reviews: bool,
+    /// An edit can be saved as an edit file anywhere the person chooses and
+    /// imported from one (`app::edit_package`).
+    pub(crate) edit_files: bool,
 }
 
 /// How the person works with the app.
@@ -100,6 +103,7 @@ impl PlatformCaps {
         linked_folders: false,
         edited_thumbnails: true,
         xmp_reviews: true,
+        edit_files: true,
     };
 
     pub(crate) const ANDROID: Self = Self {
@@ -114,6 +118,7 @@ impl PlatformCaps {
         linked_folders: true,
         edited_thumbnails: true,
         xmp_reviews: true,
+        edit_files: true,
     };
 
     #[cfg(target_os = "ios")]
@@ -129,6 +134,7 @@ impl PlatformCaps {
         linked_folders: false,
         edited_thumbnails: false,
         xmp_reviews: false,
+        edit_files: false,
     };
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

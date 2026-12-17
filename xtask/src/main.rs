@@ -11,6 +11,7 @@ mod baseline;
 mod cfg_ratchet;
 mod colorchecker;
 mod error;
+mod file_types;
 mod icons;
 mod jni_contract;
 mod loc;
@@ -54,6 +55,7 @@ fn run() -> Result<()> {
         }
         "baseline-run" => baseline::run(rest),
         "cfg-ratchet" => cfg_ratchet::run(rest),
+        "file-types" => file_types::run(rest),
         "baseline-compare" => baseline::compare(rest),
         "android-bench" => android_bench::run(rest),
         "android-bench-compare" => android_bench::compare(rest),
@@ -94,6 +96,7 @@ pub(crate) fn print_help() {
          Verification:\n\
            arch-check                       check crate dependency boundaries\n\
            cfg-ratchet [--update]           fail when target_os conditions spread\n\
+           file-types [--update]            check the file types packages register\n\
            jni-contract                     check Rust JNI exports and calls against Java\n\
            loc [--json PATH] [REPO...]      count production, test and build lines\n\
            migrations                       list migrations of older files; fail when one is due\n\

@@ -132,6 +132,7 @@ impl CalibRawApp {
     fn handle_android_platform_events(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_android_picker(frame);
         self.poll_android_export_publish();
+        self.poll_export_folder_pick(frame);
         if self.platform.take_back_request() {
             if self.ui.error_dialogs.is_open() {
                 self.ui.error_dialogs.dismiss_current();
@@ -320,7 +321,7 @@ impl CalibRawApp {
         }
         if self.foreground_operation_active()
             || self.export.task.is_some()
-            || self.export.publish_pending
+            || self.export.publishing.is_some()
             || self.preview.fitted_rebuild.is_some()
             || self.preview.detail_rebuild.is_some()
             || self.preview.fitted_rendering()
@@ -405,10 +406,12 @@ impl eframe::App for CalibRawApp {
         }
 
         self.poll_desktop_picker(frame);
+        self.poll_open_requests(frame);
         self.poll_look_lut_table();
         self.start_requested_camera_match(frame);
         self.poll_watermark();
         self.poll_effect_graphics();
+        self.poll_edit_packages(frame);
         self.poll_frame();
         self.poll_export_settings();
         if caps.is_mobile() {
@@ -426,6 +429,12 @@ impl eframe::App for CalibRawApp {
         let viewport_size = ui.max_rect().size();
         let layout = ScreenLayout::from_size(viewport_size);
 
+        // The panels below are laid out for this tab. A switch made while they
+        // are (the top bar's Library/Develop control, the grid's open,
+        // Portrait's back button) discards the pass, so no frame shows one
+        // tab's panels around the other's content, which would also lay the
+        // Library grid out at the wrong size and clamp its scroll position.
+        let laid_out_tab = self.ui.active_tab;
         // Full screen shows the photo alone, in either arrangement.
         let full_screen_develop = self.ui.active_tab == AppTab::Develop && self.full_screen();
         let overlay_develop = self.ui.active_tab == AppTab::Develop
@@ -628,7 +637,11 @@ impl eframe::App for CalibRawApp {
         } else {
             egui::CentralPanel::default().frame(moduwu_design::window_frame(ui))
         };
+        // The central panel's outer rect, which the filmstrip toggle sits in.
+        let panel = ui.available_rect_before_wrap();
         let central = central_panel.show(ui, |ui| match self.ui.active_tab {
+            // Drawn again for the new tab in the next pass.
+            tab if tab != laid_out_tab => {}
             AppTab::Library => Library::show(ui, self, frame),
             AppTab::Develop if full_screen_develop => crate::ui::full_screen::show(ui, self, frame),
             AppTab::Develop if overlay_develop => {
@@ -636,12 +649,18 @@ impl eframe::App for CalibRawApp {
             }
             AppTab::Develop => {
                 let canvas = ui.available_rect_before_wrap();
-                let list = Sidebar::mask_list_on_canvas(self, ui.ctx(), canvas, mask_list_docked);
+                let list = Sidebar::mask_list_on_canvas(
+                    self,
+                    ui.ctx(),
+                    canvas,
+                    mask_list_docked,
+                    Develop::filmstrip_toggle_rect(panel),
+                );
                 crate::ui::preview::remember_mask_list(ui.ctx(), list.map(|(rect, _)| rect));
                 // Compare sits in the top bar here, not over the photo.
                 crate::ui::preview::remember_photo_control(ui.ctx(), None);
                 if let Some((rect, shown)) = list {
-                    Sidebar::show_mask_list_on_photo(ui.ctx(), self, frame, rect, shown);
+                    Sidebar::show_mask_list_on_photo(ui.ctx(), self, frame, rect, canvas, shown);
                 }
                 Sidebar::show_ai_update_on_photo(ui.ctx(), self, frame, canvas);
                 Sidebar::show_remove_draft_on_photo(ui.ctx(), self, frame, canvas);
@@ -650,6 +669,12 @@ impl eframe::App for CalibRawApp {
             }
             AppTab::Settings => Settings::show(ui, self),
         });
+        if self.ui.active_tab != laid_out_tab {
+            // egui lays the frame out again at once (`max_passes` is 2); a
+            // second pass gets no input, so it cannot switch again.
+            ui.ctx().request_discard("tab switched during layout");
+            ui.ctx().request_repaint();
+        }
         if docked_develop {
             Develop::show_filmstrip_toggle(ui.ctx(), self, central.response.rect);
         }

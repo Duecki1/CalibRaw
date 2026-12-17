@@ -111,6 +111,21 @@ pub struct PublishedExport {
 #[derive(Debug)]
 pub enum ExportPublishResult {
     Published(PublishedExport),
+    /// The export could not be saved where it was meant to go and was saved
+    /// to the CalibRaw folder instead; `reason` says why.
+    PublishedInstead {
+        published: PublishedExport,
+        reason: String,
+    },
+    Failed(String),
+}
+
+/// The answer to the export folder picker. The folder's grant is not
+/// persisted; it lasts until the device restarts.
+#[derive(Debug)]
+pub enum ExportFolderPick {
+    Picked { tree_uri: String, label: String },
+    Cancelled,
     Failed(String),
 }
 
@@ -139,6 +154,15 @@ pub enum StagedFilesResult {
     Failed(String),
 }
 
+/// The answer to [`save_document`].
+#[derive(Debug)]
+pub enum DocumentSaveResult {
+    /// Saved under this name, for messages.
+    Saved(String),
+    Cancelled,
+    Failed(String),
+}
+
 static RESULTS: OnceLock<Mutex<VecDeque<PickerResult>>> = OnceLock::new();
 /// Photos other apps sent ("Open with", Share). Kept apart from `RESULTS`,
 /// whose entries answer an open the UI requested.
@@ -149,8 +173,12 @@ static LUT_FILES_RESULTS: OnceLock<Mutex<VecDeque<StagedFilesResult>>> = OnceLoc
 static WATERMARK_IMAGE_RESULTS: OnceLock<Mutex<VecDeque<StagedFilesResult>>> = OnceLock::new();
 /// Text fonts and Image pictures, one picker open at a time.
 static EFFECT_GRAPHIC_RESULTS: OnceLock<Mutex<VecDeque<StagedFilesResult>>> = OnceLock::new();
+/// Edit files picked for import.
+static EDIT_PACKAGE_RESULTS: OnceLock<Mutex<VecDeque<StagedFilesResult>>> = OnceLock::new();
+static DOCUMENT_SAVE_RESULTS: OnceLock<Mutex<VecDeque<DocumentSaveResult>>> = OnceLock::new();
 static EXPORT_RESULTS: OnceLock<Mutex<VecDeque<ExportPublishResult>>> = OnceLock::new();
 static LINK_FOLDER_RESULTS: OnceLock<Mutex<VecDeque<LinkFolderResult>>> = OnceLock::new();
+static EXPORT_FOLDER_PICKS: OnceLock<Mutex<VecDeque<ExportFolderPick>>> = OnceLock::new();
 /// Set when sync changed the selected linked folder while the app was away.
 static LIBRARY_CHANGED: AtomicBool = AtomicBool::new(false);
 /// Only the newest progress matters, so this is a slot rather than a queue.
@@ -193,12 +221,24 @@ fn effect_graphic_results() -> &'static Mutex<VecDeque<StagedFilesResult>> {
     EFFECT_GRAPHIC_RESULTS.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
+fn edit_package_results() -> &'static Mutex<VecDeque<StagedFilesResult>> {
+    EDIT_PACKAGE_RESULTS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn document_save_results() -> &'static Mutex<VecDeque<DocumentSaveResult>> {
+    DOCUMENT_SAVE_RESULTS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
 fn export_results() -> &'static Mutex<VecDeque<ExportPublishResult>> {
     EXPORT_RESULTS.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
 fn link_folder_results() -> &'static Mutex<VecDeque<LinkFolderResult>> {
     LINK_FOLDER_RESULTS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn export_folder_picks() -> &'static Mutex<VecDeque<ExportFolderPick>> {
+    EXPORT_FOLDER_PICKS.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
 fn direct_exports() -> &'static Mutex<HashMap<PathBuf, DirectExportTarget>> {
@@ -304,12 +344,24 @@ pub fn take_effect_graphic_result() -> Option<StagedFilesResult> {
     take_queued(effect_graphic_results())
 }
 
+pub fn take_edit_package_result() -> Option<StagedFilesResult> {
+    take_queued(edit_package_results())
+}
+
+pub fn take_document_save_result() -> Option<DocumentSaveResult> {
+    take_queued(document_save_results())
+}
+
 pub fn take_export_publish_result() -> Option<ExportPublishResult> {
     take_queued(export_results())
 }
 
 pub fn take_link_folder_result() -> Option<LinkFolderResult> {
     take_queued(link_folder_results())
+}
+
+pub fn take_export_folder_pick() -> Option<ExportFolderPick> {
+    take_queued(export_folder_picks())
 }
 
 pub fn take_library_changed() -> bool {
@@ -364,6 +416,21 @@ pub fn open_link_folder_picker(app: &AndroidApp) -> Result<(), String> {
         env.call_method(
             activity,
             jni::jni_str!("openLinkFolderPicker"),
+            jni::jni_sig!(() -> void),
+            &[],
+        )?;
+        Ok(())
+    })
+    .map_err(|error| format!("could not open Android's folder picker: {error:#}"))
+}
+
+/// Asks for the folder of one export task; the answer arrives through
+/// [`take_export_folder_pick`].
+pub fn open_export_folder_picker(app: &AndroidApp) -> Result<(), String> {
+    with_activity(app, |env, activity| {
+        env.call_method(
+            activity,
+            jni::jni_str!("openExportFolderPicker"),
             jni::jni_sig!(() -> void),
             &[],
         )?;
@@ -435,6 +502,50 @@ pub fn open_font_file(app: &AndroidApp) -> Result<(), String> {
         Ok(())
     })
     .map_err(|error| format!("could not open Android's font picker: {error:#}"))
+}
+
+/// Asks for an edit file to import; the answer arrives through
+/// [`take_edit_package_result`].
+pub fn open_edit_package(app: &AndroidApp) -> Result<(), String> {
+    with_activity(app, |env, activity| {
+        env.call_method(
+            activity,
+            jni::jni_str!("openEditPackage"),
+            jni::jni_sig!(() -> void),
+            &[],
+        )?;
+        Ok(())
+    })
+    .map_err(|error| format!("could not open Android's file picker: {error:#}"))
+}
+
+/// Asks where to save the file at `path`, in the app's cache, as
+/// `display_name` and moves it there (`ACTION_CREATE_DOCUMENT`); the answer
+/// arrives through [`take_document_save_result`].
+pub fn save_document(
+    app: &AndroidApp,
+    path: &Path,
+    display_name: &str,
+    mime_type: &str,
+) -> Result<(), String> {
+    let path = path.to_string_lossy().into_owned();
+    with_activity(app, |env, activity| {
+        let path = env.new_string(&path)?;
+        let display_name = env.new_string(display_name)?;
+        let mime_type = env.new_string(mime_type)?;
+        env.call_method(
+            activity,
+            jni::jni_str!("saveDocument"),
+            jni::jni_sig!((JString, JString, JString) -> void),
+            &[
+                JValue::Object(&path),
+                JValue::Object(&display_name),
+                JValue::Object(&mime_type),
+            ],
+        )?;
+        Ok(())
+    })
+    .map_err(|error| format!("could not open Android's save dialog: {error:#}"))
 }
 
 pub fn remove_camera_profile_mirror(app: &AndroidApp, path: &Path) -> Result<(), String> {

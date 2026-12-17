@@ -459,11 +459,36 @@ impl CalibRawApp {
     }
 
     pub(crate) fn set_export_folder(&mut self, folder: crate::export_folders::ExportFolder) {
-        if self.preferences.export_folder == folder {
+        if self.preferences.export_folder.choice == folder {
             return;
         }
-        self.preferences.export_folder = folder;
+        self.preferences.export_folder.choice = folder;
         self.persist_performance_settings();
+    }
+
+    pub(crate) fn set_export_location(
+        &mut self,
+        location: crate::export_folders::PublishedExportLocation,
+    ) {
+        if self.preferences.export_location == location {
+            return;
+        }
+        self.preferences.export_location = location;
+        self.persist_performance_settings();
+    }
+
+    /// Remembers the folder of `exported`, an image an export dialog's export
+    /// saved, for the Last export folder choice.
+    pub(in crate::app) fn remember_export_folder(&mut self, exported: &Path) {
+        let Some(folder) = exported
+            .parent()
+            .filter(|folder| !folder.as_os_str().is_empty())
+        else {
+            return;
+        };
+        if self.preferences.export_folder.remember(folder) {
+            self.persist_performance_settings();
+        }
     }
 
     pub(crate) fn set_edit_replay_detail(&mut self, detail: crate::services::replay::ReplayDetail) {
@@ -476,8 +501,13 @@ impl CalibRawApp {
 
     /// Asks for the folder export dialogs open in; it applies once chosen.
     pub(crate) fn choose_export_folder(&mut self) {
-        let current = match &self.preferences.export_folder {
+        let current = match &self.preferences.export_folder.choice {
             crate::export_folders::ExportFolder::Folder(folder) => Some(folder.clone()),
+            crate::export_folders::ExportFolder::LastExport => self
+                .preferences
+                .export_folder
+                .last_export()
+                .map(Path::to_path_buf),
             crate::export_folders::ExportFolder::PhotoFolder => None,
         };
         self.choose_settings_folder(current, crate::app::DesktopPickerEvent::ExportFolder);
@@ -634,6 +664,16 @@ impl CalibRawApp {
         }
     }
 
+    pub(crate) fn set_mask_list_corner(
+        &mut self,
+        corner: crate::performance_settings::MaskListCorner,
+    ) {
+        if self.preferences.mask_list_corner != corner {
+            self.preferences.mask_list_corner = corner;
+            self.persist_performance_settings();
+        }
+    }
+
     pub(crate) fn set_mask_overlay_tint(
         &mut self,
         tint: crate::performance_settings::MaskOverlayTint,
@@ -644,11 +684,33 @@ impl CalibRawApp {
         }
     }
 
+    pub(crate) fn set_crop_overlay(&mut self, overlay: crate::app::CropOverlay) {
+        if self.preferences.crop_overlay != overlay {
+            self.preferences.crop_overlay = overlay;
+            self.persist_performance_settings();
+        }
+    }
+
+    /// Shows the crop overlay after the current one in the menu order.
+    pub(crate) fn show_next_crop_overlay(&mut self) {
+        self.set_crop_overlay(self.preferences.crop_overlay.next());
+    }
+
+    /// Turns an asymmetric crop overlay to its next orientation. Does nothing
+    /// for a symmetric one, so its saved orientation does not change unseen.
+    pub(crate) fn turn_crop_overlay(&mut self) {
+        if self.preferences.crop_overlay.turns() {
+            self.preferences.crop_overlay_flip = self.preferences.crop_overlay_flip.next();
+            self.persist_performance_settings();
+        }
+    }
+
     pub(crate) fn persist_performance_settings(&self) -> bool {
         let settings = crate::performance_settings::PerformanceSettings {
             develop_histogram_open: self.develop_ui.histogram_open,
             mask_list_placement: self.preferences.mask_list_placement,
             mask_list_collapsed: self.preferences.mask_list_collapsed,
+            mask_list_corner: self.preferences.mask_list_corner,
             mask_overlay_tint: self.preferences.mask_overlay_tint,
             develop_histogram_overlay: self.develop_ui.histogram_overlay,
             tone_curve_overlay_vertical: self.develop_ui.tone_curve_overlay.vertical,
@@ -683,7 +745,13 @@ impl CalibRawApp {
             export_watermark: self.export.watermark.saved(),
             export_carousel: self.export.carousel.saved(),
             export_frame: self.export.frame.saved(),
-            export_folder: self.preferences.export_folder.clone(),
+            export_folder: self.preferences.export_folder.choice.clone(),
+            last_export_folder: self
+                .preferences
+                .export_folder
+                .last_export()
+                .map(Path::to_path_buf),
+            export_location: self.preferences.export_location,
             edit_replay_detail: self.preferences.edit_replay_detail,
             edit_in_folder: self.preferences.edit_in.folder.clone(),
             edit_in_format: self.preferences.edit_in.format,
@@ -696,6 +764,8 @@ impl CalibRawApp {
             develop_sheet_size: self.preferences.develop_sheet_size,
             compare_layout: self.preferences.compare_layout,
             compare_orientation: self.preferences.compare_orientation,
+            crop_overlay: self.preferences.crop_overlay,
+            crop_overlay_flip: self.preferences.crop_overlay_flip,
             language: self.preferences.language,
             onboarding_completed: self.preferences.onboarding_completed,
             subject_mask_quality_chosen: self.preferences.subject_mask_quality_chosen,

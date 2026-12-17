@@ -160,6 +160,17 @@ impl LutStore {
         Ok(lut)
     }
 
+    /// The `.cube` file of LUT `id` as it was imported, for carrying it with
+    /// an edit (`sidecar::package`).
+    pub fn cube_bytes(&self, id: LutId) -> Result<Vec<u8>, LutLibraryError> {
+        match read_bounded(&lut_path(self.folder(), id), MAX_CUBE_FILE_BYTES) {
+            Err(LutLibraryError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                Err(LutLibraryError::NotFound(id))
+            }
+            result => result,
+        }
+    }
+
     /// The cached LUT `id`, marked as the most recently used.
     fn take_cached(&self, id: LutId) -> Option<Arc<CubeLut>> {
         let mut cache = self.lock_cache();

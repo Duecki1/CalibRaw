@@ -229,7 +229,7 @@ fn local_date(time: SystemTime) -> Option<String> {
         .map(|zoned| zoned.strftime("%Y-%m-%d").to_string())
 }
 
-fn sanitize_file_stem(value: &str) -> String {
+pub(crate) fn sanitize_file_stem(value: &str) -> String {
     let mut stem = value
         .chars()
         .map(|character| {

@@ -53,7 +53,9 @@ mod edit_history;
 use edit_history::EditHistory;
 pub(crate) use edit_history::{EditStep, EditStepId, EditStepPosition};
 mod version_update;
-pub(crate) use version_update::{GITHUB_UPDATE_CHECKS_AVAILABLE, UPDATE_STORE_NAME};
+pub(crate) use version_update::{
+    show_version_check_privacy, GITHUB_UPDATE_CHECKS_AVAILABLE, UPDATE_STORE_NAME,
+};
 mod worker;
 use worker::drain_worker_events;
 use worker::spawn_ui_worker;
@@ -71,6 +73,7 @@ mod brush_adjust;
 mod carousel;
 mod compare;
 mod develop_state;
+mod edit_package;
 mod effect_graphics;
 mod effect_handles;
 mod export_state;
@@ -87,6 +90,7 @@ mod mask_tool;
 mod persistence_state;
 mod preview_state;
 mod progress_tips;
+mod setup;
 mod ui_state;
 mod watermark;
 pub(crate) use area_tool::{area_combine, AreaOwner, AreaPointer, AreaTool, AreaToolAction};
@@ -100,6 +104,7 @@ pub(crate) use compare::{
 };
 pub(crate) use decoded_raw_cache::{DecodeKey, DecodeRequest, DecodedRaw, DecodedRawCache};
 pub(crate) use develop_state::*;
+pub(crate) use edit_package::{EditPackageState, ReloadAfter};
 pub(crate) use effect_graphics::{
     EffectGraphicRequest, EffectGraphicsState, GraphicPick, GraphicPickKind,
 };
@@ -120,6 +125,7 @@ pub(crate) use mask_strip::{MaskStripActions, MaskStripCommand, MaskStripEdit};
 pub(crate) use mask_tool::{BrushStrokeSamples, MaskPointerEdit, MaskToolAction};
 pub(crate) use persistence_state::*;
 pub(crate) use preview_state::*;
+pub(crate) use setup::{SetupFlow, SetupSection, SetupStep};
 pub(crate) use ui_state::*;
 pub(crate) use watermark::{
     WatermarkAction, WatermarkKind, WatermarkState, WatermarkText, WatermarkView,

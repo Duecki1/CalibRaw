@@ -28,7 +28,7 @@ impl CalibRawApp {
     /// driver time on another photo.
     pub(in crate::app) fn prefetch_neighbours_at_idle(&mut self, frame: &eframe::Frame) {
         if !self.develop.neighbour_prefetch.pending
-            || self.develop.load_receiver.is_some()
+            || self.develop.running_load.is_some()
             || self.preview.quality_dirty
             || self.preview.fitted_rebuild.is_some()
             || self.preview.detail_rebuild.is_some()

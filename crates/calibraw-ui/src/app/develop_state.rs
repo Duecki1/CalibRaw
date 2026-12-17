@@ -188,6 +188,102 @@ pub(crate) enum CropTool {
     Guides,
 }
 
+/// The composition guide drawn in the crop while the Crop tab is open.
+/// An app preference, saved by name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CropOverlay {
+    /// Only the crop border.
+    None,
+    /// The rule of thirds.
+    #[default]
+    Thirds,
+    /// A square grid for checking lines.
+    Grid,
+    /// 45° lines from every corner (the diagonal method).
+    Diagonals,
+    /// One diagonal and the perpendiculars to it from the other corners.
+    Triangles,
+    /// Lines at the golden sections of each side (the phi grid).
+    GoldenRatio,
+    /// The whirling-squares golden spiral with its square divisions.
+    GoldenSpiral,
+}
+
+impl CropOverlay {
+    /// The menu order, which the next-overlay shortcut also cycles through.
+    pub(crate) const ALL: [Self; 7] = [
+        Self::None,
+        Self::Thirds,
+        Self::Grid,
+        Self::Diagonals,
+        Self::Triangles,
+        Self::GoldenRatio,
+        Self::GoldenSpiral,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::None => tr("None"),
+            Self::Thirds => tr("Thirds"),
+            Self::Grid => tr("Grid"),
+            Self::Diagonals => tr("Diagonals"),
+            Self::Triangles => tr("Triangles"),
+            Self::GoldenRatio => tr("Golden ratio"),
+            Self::GoldenSpiral => tr("Golden spiral"),
+        }
+    }
+
+    /// Whether the overlay is asymmetric, so `CropOverlayFlip` turns it.
+    pub(crate) fn turns(self) -> bool {
+        matches!(self, Self::Triangles | Self::GoldenSpiral)
+    }
+
+    /// The next entry of `ALL`, wrapping around.
+    pub(crate) fn next(self) -> Self {
+        let index = Self::ALL
+            .iter()
+            .position(|overlay| *overlay == self)
+            .unwrap_or_default();
+        Self::ALL[(index + 1) % Self::ALL.len()]
+    }
+}
+
+/// Which way an asymmetric crop overlay faces: its mirror images about the
+/// crop's vertical and horizontal centre lines. Saved by name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CropOverlayFlip {
+    #[default]
+    None,
+    Horizontal,
+    Both,
+    Vertical,
+}
+
+impl CropOverlayFlip {
+    /// The next orientation in declaration order, wrapping around. Each step
+    /// mirrors about one axis, so a spiral's eye moves to the next quadrant.
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::None => Self::Horizontal,
+            Self::Horizontal => Self::Both,
+            Self::Both => Self::Vertical,
+            Self::Vertical => Self::None,
+        }
+    }
+
+    /// Whether the overlay is mirrored (horizontally, vertically).
+    pub(crate) fn mirrors(self) -> (bool, bool) {
+        match self {
+            Self::None => (false, false),
+            Self::Horizontal => (true, false),
+            Self::Both => (true, true),
+            Self::Vertical => (false, true),
+        }
+    }
+}
+
 /// What a drag over the photo samples.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AreaPicker {
@@ -465,6 +561,64 @@ pub(crate) enum LoadEvent {
     Finished(Result<LoadedPreview, LoadFailure>),
 }
 
+/// The document load in flight. Dropping it cancels the worker, which stops
+/// at its next check (`run_document_load`); its result, if it still sends
+/// one, is dropped with the receiver.
+pub(crate) struct RunningLoad {
+    receiver: mpsc::Receiver<LoadEvent>,
+    cancelled: Arc<AtomicBool>,
+    /// The document being opened.
+    target: crate::sidecar::SidecarTarget,
+    /// Opened for a batch export or a library AI-mask refresh, which wait
+    /// for it, so a user's open does not replace it.
+    background: bool,
+}
+
+impl RunningLoad {
+    /// The load and the flag its worker checks.
+    pub(super) fn new(
+        receiver: mpsc::Receiver<LoadEvent>,
+        target: crate::sidecar::SidecarTarget,
+        background: bool,
+    ) -> (Self, Arc<AtomicBool>) {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let load = Self {
+            receiver,
+            cancelled: Arc::clone(&cancelled),
+            target,
+            background,
+        };
+        (load, cancelled)
+    }
+
+    pub(super) fn try_recv(&self) -> Result<LoadEvent, mpsc::TryRecvError> {
+        self.receiver.try_recv()
+    }
+
+    pub(crate) fn target(&self) -> &crate::sidecar::SidecarTarget {
+        &self.target
+    }
+
+    /// The folder photo being opened; `None` for a media-library photo.
+    pub(crate) fn desktop_path(&self) -> Option<&Path> {
+        match &self.target {
+            crate::sidecar::SidecarTarget::Desktop { raw_path } => Some(raw_path),
+            crate::sidecar::SidecarTarget::Android { .. } => None,
+        }
+    }
+
+    pub(super) fn background(&self) -> bool {
+        self.background
+    }
+}
+
+impl Drop for RunningLoad {
+    fn drop(&mut self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// Whether hot pixel removal applies to `raw`: a raster has no photosites to
 /// repair.
 pub(super) fn hot_pixel_removal_applies(raw: &LoadedRaw) -> bool {
@@ -550,7 +704,12 @@ pub(crate) struct DevelopState {
     /// the photo's own: a previewed profile.
     pub(crate) target_profile_color: Option<Arc<crate::pipeline::ProfileColor>>,
     pub(crate) profile_preview: crate::app::lifecycle::CameraProfilePreview,
-    pub(crate) load_receiver: Option<mpsc::Receiver<LoadEvent>>,
+    pub(crate) running_load: Option<RunningLoad>,
+    /// Held by the document-load worker from before its first step until
+    /// after it sends its result, so at most one worker runs: a replacing
+    /// load waits for the replaced one to reach its next check, and two
+    /// decoded photos or preview graphs never coexist.
+    pub(crate) load_slot: Arc<std::sync::Mutex<()>>,
     pub(crate) loading_label: Option<String>,
     /// The view the loading document opens at; `None` fits it.
     pub(crate) loading_view: Option<crate::app::KeptView>,
@@ -616,6 +775,8 @@ pub(crate) struct DevelopUiState {
     pub(crate) effect_instances: crate::app::SelectedInstances,
     /// The Text or Image file being picked or read.
     pub(crate) effect_graphics: crate::app::EffectGraphicsState,
+    /// The edit file being exported or imported.
+    pub(crate) edit_packages: crate::app::EditPackageState,
     pub(crate) tone_curve_tab: ToneCurveTab,
     pub(crate) color_grade_tab: ColorGradeTab,
     pub(crate) hsl_mixer_color: HslMixerColor,

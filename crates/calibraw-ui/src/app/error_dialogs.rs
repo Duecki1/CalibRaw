@@ -15,6 +15,8 @@ const REPEAT_QUIET_PERIOD: Duration = Duration::from_secs(10);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ErrorKind {
     Export,
+    /// An export was saved, but not where it was meant to go.
+    ExportElsewhere,
     ExportUnavailable,
     BatchExport,
     Share,
@@ -54,6 +56,10 @@ pub(crate) enum ErrorKind {
     Settings,
     Tip,
     EditNotApplied,
+    /// An edit file could not be saved.
+    EditExport,
+    /// An edit file could not be read or applied.
+    EditImport,
     LibraryAdjustments,
     EditedThumbnails,
     PhotoReview,
@@ -65,6 +71,7 @@ impl ErrorKind {
     pub(in crate::app) fn title(self) -> &'static str {
         match self {
             Self::Export => tr("Export failed"),
+            Self::ExportElsewhere => tr("Saved to another folder"),
             Self::ExportUnavailable => tr("Export unavailable"),
             Self::BatchExport => tr("Batch export failed"),
             Self::Share => tr("Sharing failed"),
@@ -104,6 +111,8 @@ impl ErrorKind {
             Self::Settings => tr("Settings error"),
             Self::Tip => tr("Tip unavailable"),
             Self::EditNotApplied => tr("Edit not applied"),
+            Self::EditExport => tr("Edit not exported"),
+            Self::EditImport => tr("Edit not imported"),
             Self::LibraryAdjustments => tr("Library adjustment failed"),
             Self::EditedThumbnails => tr("Edited thumbnails failed"),
             Self::PhotoReview => tr("Rating not saved"),

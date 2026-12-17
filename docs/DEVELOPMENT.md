@@ -8,6 +8,11 @@ dependencies. Crate ownership, dependency rules and threading contracts are in
 cargo run -p calibraw-ui --bin calibraw --release
 ```
 
+A launch with files hands them to the CalibRaw window already running on
+Linux and Windows (the installed one too) and ends. Pass `--new-window` to run
+a development build with files in a window of its own:
+`cargo run -p calibraw-ui --bin calibraw --release -- --new-window PHOTO`.
+
 Release builds on every platform use the LibRaw master commit pinned as
 `libraw_revision` in `Cargo.toml`, because LibRaw releases up to 0.22.2 lack
 cameras such as the Sony A7 V. A distribution LibRaw still builds and runs,
@@ -53,8 +58,9 @@ update `Cargo.toml`, `scripts/build_lensfun.sh`,
 ## Checks
 
 The local `vendor/winit` dependency contains the Android Destroy/recreation
-backport only; see its `CALIBRAW_PATCHES.md` before updating winit. Keep the
-upstream license and remove the patch when a compatible release includes it.
+backport and the macOS `application:openURLs:` forwarding; see its
+`CALIBRAW_PATCHES.md` before updating winit. Keep the upstream license and
+remove each patch when a compatible release includes it.
 
 Ordinary CI runs these on every push and pull request; run them before
 finishing a change:
@@ -70,6 +76,7 @@ cargo xtask cfg-ratchet
 cargo xtask jni-contract
 cargo xtask ui-lint
 cargo xtask migrations
+cargo xtask file-types
 cargo deny check
 ```
 
@@ -99,6 +106,13 @@ cargo deny check
   under `crates/` and fails once the workspace version reaches one, or when a
   file in `crates/calibraw-core/src/migrations/` has no marker. Bumping the
   version for a release therefore requires deleting the migrations it retires.
+- `cargo xtask file-types` checks the file types the packages register for
+  "Open with" against the extensions CalibRaw opens
+  (`SUPPORTED_RAW_EXTENSIONS` and `SUPPORTED_RENDERED_EXTENSIONS`): the
+  `MimeType=` and `Exec=` lines of `packaging/linux/*.desktop` and the
+  generated `packaging/windows/file-associations.iss`. An extension added to
+  either list fails until its entry in `xtask/src/file_types.rs` says which
+  type it registers as; `--update` then rewrites the packaging files.
 - `layout_contract_tests` in `calibraw-gpu` compare Rust uniform/storage
   structs, buffer bindings and shared constants with the WGSL modules the
   production `ShaderManager` composes. They need no GPU.
@@ -329,7 +343,9 @@ exports in sRGB. Supported formats are `png`, `tif` and `dng`. Append
 `-binned` to the input name to exercise preview reduction to a 144-pixel
 long edge. A `thumbnail-png-<stem>/default.json` case uses an empty
 object and compares the library loader's 144-pixel sRGB thumbnail
-directly, before JPEG caching. Export cases render on the
+directly, before JPEG caching. A `masks-<input>` case exports the masks of
+its edit as the mask export writes them, one 16-bit greyscale golden per mask
+(`<name>-mask-<NN>.png`). Export cases render on the
 machine's GPU, or wgpu's software adapter without one (lavapipe in CI). GPUs
 round differently, so the mean colour of every 8×8 square must stay within
 two 8-bit levels of the golden; single-pixel rounding averages out, a changed
@@ -338,8 +354,9 @@ JSON and bless.
 
 `crates/calibraw-core/tests/formats.rs` reads every sidecar, preset,
 Lightroom XMP preset and XMP rating (`data/formats/review/`: sidecars of other
-apps and images with an embedded packet) in `data/formats/` the way the app
-does, writes it again and compares the result with `<name>.expected.json`. A layout change or new import
+apps and images with an embedded packet) and edit file (`data/formats/edit/`:
+`.calibraw-edit` packages and a bare `.calibraw` sidecar) in `data/formats/`
+the way the app does, writes it again and compares the result with `<name>.expected.json`. A layout change or new import
 mapping gets a fixture here: an old-layout or real-world file.
 
 ```sh
@@ -465,6 +482,13 @@ canvases, mask cards, and colour controls in their existing components.
   than Feather and Grow, the shape guides hide; while a brush's Size,
   Feather, Opacity or Flow is dragged, the brush ring shows at the photo's
   centre.
+- The floating mask list and side strip of the docked arrangement sit in the
+  canvas corner the user moves them to (drag the handle at their top and
+  release towards a quadrant, or pick a corner from the handle's menu),
+  below the histogram overlay and above the filmstrip toggle. Kind pickers
+  open left of a right-hand list or strip and below or above a left-hand
+  one. A new control that owns a corner of the docked canvas joins the
+  list's reserved rects in `Sidebar::mask_list_on_canvas`.
 - Brush settings change from the keyboard and pointer too
   (`app/brush_adjust.rs`). While a brush is in use, `[` `]` step its size and
   Shift+`[` `]` its feather; they match by key position, so they work on
@@ -638,6 +662,10 @@ canvases, mask cards, and colour controls in their existing components.
   Keep explanatory paragraphs and hint lines out of panels and tool rows.
   Settings and first-run setup may keep descriptions. Keep progress, empty
   states and dialog text that explains a choice.
+- First-run setup (`app/setup.rs`, `ui/onboarding.rs`) has at most four
+  steps: Welcome, Preview & performance, Editing and Privacy. A new question
+  becomes a `SetupSection` in one of them and adds neither a step nor a
+  dialog at start-up. A step with nothing to ask on a platform is left out.
 - Reserve the accent for selection, the primary action and slider fill. Each
   screen has at most one primary button. Use flat sections in panels and
   reserve cards for selectable items and dialogs.
@@ -1044,17 +1072,33 @@ is absent or invalid. Its artifact is named
 
 Imports use Android's document picker and are copied to
 `Android/media/de.duecki.calibraw/.library`; matching `.calibraw` sidecars remain next
-to each RAW. Legacy layouts are migrated only after a successful copy. Exports
-are published to `Pictures/CalibRaw` through MediaStore where available;
-MediaStore numbers a name that is already taken, and the reported location is
-read back from it.
+to each RAW. Legacy layouts are migrated only after a successful copy.
+
+Settings › Export folder says where exports, Share, carousels, library batches
+and edit replays go:
+
+- CalibRaw folder (the default): `Pictures/CalibRaw`, and `Movies/CalibRaw`
+  for edit replays, through MediaStore where available; MediaStore numbers a
+  name that is already taken, and the reported location is read back from it.
+- Photo's folder: beside the photo in its linked folder, named `name-1.jpg`
+  when the name is taken. Photos copied into `.library` go to
+  `Pictures/CalibRaw`, as `.library` is hidden from galleries and the folder
+  they came from is unknown.
+- Ask every time: the system folder picker opens for each export, batch,
+  carousel or replay, at the folder picked last. Its grant is not kept, so the
+  folder does not become a linked folder.
+
+An export that cannot be copied into its folder (the folder was unlinked, a
+card was removed) is saved to `Pictures/CalibRaw` instead, and a dialog or the
+batch summary says so. On Android 8 and 9 that needs the storage permission
+already granted; without it the export fails.
 
 A linked folder is worked on where it is: photos, `.calibraw` sidecars, XMP
 sidecars and AI results stay in the folder the person picked, so syncing it with another device
 behaves as on desktop. Linking takes no manifest permission. The system picker
 refuses the top level of storage, `Download` and `Android`. Unlinking only
 releases the grant. Photos other apps send always go to `.library`, and the
-library switches to it to show them; exports still go to `Pictures/CalibRaw`.
+library switches to it to show them.
 
 
 Long-running operations require the app to remain open. Android 13 and newer

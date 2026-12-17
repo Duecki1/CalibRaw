@@ -2,11 +2,14 @@ use super::*;
 use crate::i18n::tr;
 
 /// Show the embedded thumbnail, with its size, while the preview develops.
+/// `fitted` gives its size on the canvas laid out at a rect, the size the
+/// photo will have there; it is centred where the fitted photo is.
 pub(super) fn show_loading_thumbnail(
     ui: &mut Ui,
     thumbnail: Option<(&egui::TextureHandle, [u32; 2])>,
     available: egui::Vec2,
     unobscured: Option<Rect>,
+    fitted: impl FnOnce(Rect, [u32; 2]) -> egui::Vec2,
 ) -> bool {
     let Some((texture, [width, height])) = thumbnail else {
         return false;
@@ -15,24 +18,26 @@ pub(super) fn show_loading_thumbnail(
         return false;
     }
 
-    let (outer_rect, _) = ui.allocate_exact_size(available, Sense::hover());
-    let image_size = if unobscured.is_some() && available.y > available.x {
-        egui::vec2(available.x, available.x * height as f32 / width as f32)
-    } else {
-        fitted_image_size(outer_rect.size(), width as f32 / height as f32)
-    };
-    let image_rect = Rect::from_center_size(unobscured.unwrap_or(outer_rect).center(), image_size);
-    ui.painter_at(outer_rect).image(
+    let (canvas_rect, _) = ui.allocate_exact_size(available, Sense::hover());
+    let outer_rect = unobscured.unwrap_or(canvas_rect).intersect(canvas_rect);
+    // As `zoomed_image_rect` places the fitted photo at its centred view.
+    let image_rect = zoomed_image_rect(
+        outer_rect,
+        fitted(canvas_rect, [width, height]),
+        1.0,
+        [0.5, 0.5],
+    );
+    ui.painter_at(canvas_rect).image(
         texture.id(),
         image_rect,
         Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
         Color32::WHITE,
     );
 
-    if outer_rect.width() >= 104.0 && outer_rect.height() >= 48.0 {
-        let badge_width = 132.0_f32.min(outer_rect.width() - 16.0);
+    if canvas_rect.width() >= 104.0 && canvas_rect.height() >= 48.0 {
+        let badge_width = 132.0_f32.min(canvas_rect.width() - 16.0);
         let badge_rect = Rect::from_center_size(
-            unobscured.unwrap_or(outer_rect).center(),
+            unobscured.unwrap_or(canvas_rect).center(),
             egui::vec2(badge_width, 32.0),
         );
         ui.painter()

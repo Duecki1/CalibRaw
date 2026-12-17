@@ -109,6 +109,25 @@ pub(crate) enum PickerResult {
     Failed(String),
 }
 
+/// What the system asked CalibRaw to open: the command line, "Open with",
+/// or a launch handed to the running window.
+#[cfg_attr(
+    any(target_os = "android", target_os = "ios"),
+    allow(dead_code, reason = "constructed only by the desktop backend")
+)]
+#[derive(Debug)]
+pub(crate) enum OpenRequest {
+    /// Only bring the window forward.
+    Activate,
+    /// A photo to open in Develop, as File > Open does.
+    Photo(PathBuf),
+    /// A folder to open in Library, as Open Folder does.
+    Folder(PathBuf),
+    /// A photo reachable only through a single-file grant (Flatpak's
+    /// document portal), beside which edits cannot be saved.
+    PhotoNeedsFolder(PathBuf),
+}
+
 /// How far a running multi-photo import has copied into the library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ImportProgress {
@@ -132,7 +151,63 @@ pub(crate) struct PublishedExport {
 #[derive(Debug)]
 pub(crate) enum ExportPublishResult {
     Published(PublishedExport),
+    /// The export could not be saved where it was meant to go and was saved
+    /// to the shared media store instead; `reason` says why.
+    PublishedInstead {
+        published: PublishedExport,
+        reason: String,
+    },
     Failed(String),
+}
+
+/// A folder picked for one export task. Its grant lasts until the device
+/// restarts, so it is never saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PickedFolder {
+    pub(crate) tree_uri: String,
+    /// The folder's name, for notices.
+    pub(crate) label: String,
+}
+
+/// Where a finished export that was rendered into the cache is copied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PublishFolder {
+    /// The platform's shared media store: Pictures/CalibRaw, and
+    /// Movies/CalibRaw for edit replays, on Android; Photos on iOS.
+    MediaStore,
+    /// The linked folder that holds this media-library photo.
+    BesidePhoto {
+        photo_uri: String,
+        photo_name: String,
+    },
+    Picked(PickedFolder),
+}
+
+/// The platform's answer to the export folder picker.
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "constructed only by the Android backend")
+)]
+#[derive(Debug)]
+pub(crate) enum ExportFolderPick {
+    Picked(PickedFolder),
+    Cancelled,
+    Failed(String),
+}
+
+/// Whether exports of a media-library photo can be saved beside it.
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "constructed only by the Android backend")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PhotoFolderAccess {
+    /// It is in a linked folder CalibRaw can write to.
+    Writable,
+    /// It is in CalibRaw's own library, which galleries do not show.
+    InAppLibrary,
+    /// Its folder is no longer linked.
+    NotLinked,
 }
 
 #[cfg_attr(
@@ -164,6 +239,19 @@ pub(crate) enum StagedFilesResult {
     /// The picked files, copied into this folder, which the receiver deletes
     /// after importing them.
     Staged(PathBuf),
+    Cancelled,
+    Failed(String),
+}
+
+/// The answer to [`Platform::save_document`].
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "constructed only by the Android backend")
+)]
+#[derive(Debug)]
+pub(crate) enum DocumentSaveResult {
+    /// Saved where this names, for messages.
+    Saved(String),
     Cancelled,
     Failed(String),
 }
@@ -367,6 +455,16 @@ pub(crate) trait Platform: Send + Sync {
     fn has_external_open_result(&self) -> bool {
         false
     }
+    /// Whether the system asked to open something (desktop "Open with",
+    /// the command line, or a launch handed to the running window).
+    fn has_open_request(&self) -> bool {
+        false
+    }
+    /// The newest such request; a request not yet taken is replaced by the
+    /// next one.
+    fn take_open_request(&self) -> Option<OpenRequest> {
+        None
+    }
     /// The newest progress of a running multi-photo import.
     fn take_import_progress(&self) -> Option<ImportProgress> {
         None
@@ -386,6 +484,14 @@ pub(crate) trait Platform: Send + Sync {
     /// The picture or font [`Self::open_effect_image`] or
     /// [`Self::open_font_file`] asked for.
     fn take_effect_graphic_result(&self) -> Option<StagedFilesResult> {
+        None
+    }
+    /// The edit file [`Self::open_edit_package`] asked for.
+    fn take_edit_package_result(&self) -> Option<StagedFilesResult> {
+        None
+    }
+    /// The answer to [`Self::save_document`].
+    fn take_document_save_result(&self) -> Option<DocumentSaveResult> {
         None
     }
 
@@ -413,6 +519,25 @@ pub(crate) trait Platform: Send + Sync {
     /// [`Self::take_effect_graphic_result`]. Folder storage uses `FileDialog`.
     fn open_font_file(&self) -> Result<(), String> {
         Err(unavailable("the font picker"))
+    }
+
+    /// Asks for an edit file to import; the result arrives through
+    /// [`Self::take_edit_package_result`]. Folder storage uses `FileDialog`.
+    fn open_edit_package(&self) -> Result<(), String> {
+        Err(unavailable("the edit file picker"))
+    }
+
+    /// Asks where to save the file at `path`, in the app's cache, as
+    /// `display_name`, and moves it there; the answer arrives through
+    /// [`Self::take_document_save_result`]. Folder storage uses a save
+    /// dialog.
+    fn save_document(
+        &self,
+        _path: &Path,
+        _display_name: &str,
+        _mime_type: &str,
+    ) -> Result<(), String> {
+        Err(unavailable("the save dialog"))
     }
 
     fn open_camera_profile_folder(&self) -> Result<(), String> {
@@ -652,6 +777,19 @@ pub(crate) trait Platform: Send + Sync {
         _display_name: &str,
         _editing_time_ms: Option<u64>,
         _camera_match: bool,
+    ) -> Result<(), String> {
+        Err(unavailable("media-library sidecars"))
+    }
+    /// Replaces a media-library photo's saved edit with `edits`, keeping its
+    /// review; the editing time is `editing_time_ms` when given, else the
+    /// sidecar's. Its developed thumbnail is made again.
+    fn restore_edits(
+        &self,
+        _raw_uri: &str,
+        _display_name: &str,
+        _edits: EditState,
+        _start: SidecarStart,
+        _editing_time_ms: Option<u64>,
     ) -> Result<(), String> {
         Err(unavailable("media-library sidecars"))
     }
@@ -901,6 +1039,35 @@ pub(crate) trait Platform: Send + Sync {
         _mime_type: &str,
     ) -> Result<(), String> {
         Err(unavailable("publishing exports"))
+    }
+    /// Copies a finished file into `folder`; the result arrives through
+    /// [`Platform::take_export_publish_result`].
+    fn publish_image_to(
+        &self,
+        path: &Path,
+        display_name: &str,
+        mime_type: &str,
+        folder: &PublishFolder,
+    ) -> Result<(), String> {
+        match folder {
+            PublishFolder::MediaStore => self.publish_image(path, display_name, mime_type),
+            PublishFolder::BesidePhoto { .. } | PublishFolder::Picked(_) => {
+                Err(unavailable("export folders"))
+            }
+        }
+    }
+    /// Asks for the folder of one export task; the answer arrives through
+    /// [`Platform::take_export_folder_pick`].
+    fn open_export_folder_picker(&self) -> Result<(), String> {
+        Err(unavailable("export folders"))
+    }
+    fn take_export_folder_pick(&self) -> Option<ExportFolderPick> {
+        None
+    }
+    /// Whether exports of the media-library photo at `uri` can be saved
+    /// beside it. Reaches no storage.
+    fn photo_folder_access(&self, _uri: &str, _display_name: &str) -> PhotoFolderAccess {
+        PhotoFolderAccess::InAppLibrary
     }
     fn share_export(&self, _uri: &str, _mime_type: &str) -> Result<(), String> {
         Err(unavailable("sharing exports"))

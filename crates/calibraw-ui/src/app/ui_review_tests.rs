@@ -24,13 +24,16 @@
 
 use super::*;
 use crate::appearance::{UiDensity, UiScale};
-use crate::i18n::LanguageChoice;
-use crate::performance_settings::{MaskListPlacement, MaskOverlayTint, PerformanceSettings};
+use crate::i18n::{tr, LanguageChoice};
+use crate::performance_settings::{
+    MaskListCorner, MaskListPlacement, MaskOverlayTint, PerformanceSettings,
+};
 use crate::pipeline::{
     CameraColorModel, CameraWhiteBalanceModel, CfaKind, CompactPixelMap, EffectComponent,
-    EffectStyle, LightShaftsMode, MaskCombineMode, MaskEffect,
+    EffectStyle, GlowShape, GlowStyle, LightShaftsMode, MaskCombineMode, MaskEffect,
 };
 use crate::platform::PlatformCaps;
+use crate::sidecar::{PhotoFlag, PhotoReview};
 use eframe::egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
 use std::process::Command;
 
@@ -230,17 +233,30 @@ enum Setup {
     Adjustment(AdjustmentSection),
     /// Phones: the top bar's ⋯ menu tapped open.
     PortraitMenu,
+    /// The current panel's ⋯ menu tapped open, found by its accessible
+    /// name: the panel header's, or in Portrait the top bar's.
+    PanelMenu,
+    /// The first mask's menu, opened by a secondary click on its row or card.
+    MaskMenu,
     /// Phones: Compare tapped on, showing the original.
     CompareOn,
     /// Compare on in a layout that shows the original beside the edit.
     Compare(crate::app::CompareLayout),
+    /// The crop shows this overlay, faced this way.
+    CropOverlay(crate::app::CropOverlay, crate::app::CropOverlayFlip),
     /// The mask column is docked beside the adjustment panel.
     MasksDocked,
     /// The desktop mask list is collapsed into the side strip.
     MasksCollapsed,
+    /// The floating mask list dragged by its handle towards the canvas's
+    /// bottom left, where it settles.
+    MaskListMoved,
     /// The selected mask shows the 2D Light Rays controls.
     LightRays,
     Graphic(MaskEffect),
+    /// A Glow on the photo drawing star shapes, its card open with the
+    /// Shape style's controls.
+    GlowShape,
     /// New mask is open from the populated mask selector or desktop list.
     MaskPicker,
     /// The photo has no masks: the Masks panel offers every kind.
@@ -276,6 +292,8 @@ enum Setup {
     AiProgress,
     /// A Nikon HE* photo, which CalibRaw does not decode.
     FormatNotSupported,
+    /// First-run setup open on this step, as a new user meets it at start-up.
+    FirstRun(SetupStep),
 }
 
 struct Case {
@@ -298,7 +316,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 59] = [
+const CASES: [Case; 70] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -415,6 +433,10 @@ const CASES: [Case; 59] = [
         ..case("image-overlay", AppTab::Develop, SidebarTab::Adjustments)
     },
     Case {
+        setup: Setup::GlowShape,
+        ..case("glow-shape", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
         setup: Setup::PresetCreate,
         ..case("preset-create", AppTab::Develop, SidebarTab::Presets)
     },
@@ -431,6 +453,11 @@ const CASES: [Case; 59] = [
         document: Document::LandscapeEdited,
         setup: Setup::MasksCollapsed,
         ..case("masks-collapsed", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::MaskListMoved,
+        ..case("masks-moved", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
         document: Document::VerticalEdited,
@@ -454,9 +481,39 @@ const CASES: [Case; 59] = [
         ..case("crop-vertical", AppTab::Develop, SidebarTab::Crop)
     },
     Case {
+        setup: Setup::CropOverlay(
+            crate::app::CropOverlay::GoldenSpiral,
+            crate::app::CropOverlayFlip::Both,
+        ),
+        ..case("crop-golden-spiral", AppTab::Develop, SidebarTab::Crop)
+    },
+    Case {
+        document: Document::VerticalEdited,
+        setup: Setup::CropOverlay(
+            crate::app::CropOverlay::Triangles,
+            crate::app::CropOverlayFlip::Horizontal,
+        ),
+        ..case("crop-vertical-triangles", AppTab::Develop, SidebarTab::Crop)
+    },
+    Case {
         document: Document::LandscapeEdited,
         setup: Setup::PortraitMenu,
         ..case("portrait-menu", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::PanelMenu,
+        ..case("masks-menu", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::PanelMenu,
+        ..case("export-menu", AppTab::Develop, SidebarTab::Export)
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::MaskMenu,
+        ..case("mask-menu", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
         document: Document::VerticalEdited,
@@ -492,6 +549,26 @@ const CASES: [Case; 59] = [
     Case {
         document: Document::MonochromeEdited,
         ..case("monochrome-info", AppTab::Develop, SidebarTab::Info)
+    },
+    Case {
+        setup: Setup::FirstRun(SetupStep::Welcome),
+        ..case("setup-welcome", AppTab::Library, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::FirstRun(SetupStep::Performance),
+        ..case(
+            "setup-performance",
+            AppTab::Library,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::FirstRun(SetupStep::Editing),
+        ..case("setup-editing", AppTab::Library, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::FirstRun(SetupStep::Privacy),
+        ..case("setup-privacy", AppTab::Library, SidebarTab::Adjustments)
     },
     Case {
         setup: Setup::PopulatedLibrary,
@@ -596,9 +673,21 @@ impl Case {
             // Only an upright touch layout has the rail; a sideways phone or
             // tablet keeps the brush settings in its side sheet.
             Setup::MaskBrushRail => caps.is_mobile() && size[0] < size[1],
-            Setup::MaskPicker | Setup::MaskStroke | Setup::LightRays | Setup::Compare(_) => true,
-            Setup::Adjustment(AdjustmentSection::ColorMixer) | Setup::Graphic(_) => true,
+            Setup::MaskPicker
+            | Setup::PanelMenu
+            | Setup::MaskMenu
+            | Setup::MaskStroke
+            | Setup::LightRays
+            | Setup::Compare(_)
+            | Setup::CropOverlay(..) => true,
+            Setup::Adjustment(AdjustmentSection::ColorMixer)
+            | Setup::Graphic(_)
+            | Setup::GlowShape => true,
             Setup::Adjustment(_) => caps.is_mobile(),
+            // Only a landscape window docks Develop and floats the list; a
+            // portrait one draws the tools over the photo
+            // (`DevelopArrangement::of`).
+            Setup::MaskListMoved => caps.is_desktop() && size[0] >= size[1],
             Setup::MasksDocked
             | Setup::MasksCollapsed
             | Setup::EditHistory
@@ -608,7 +697,7 @@ impl Case {
             | Setup::ExportWatermark
             | Setup::MasksEmpty
             | Setup::RetouchStrokes => true,
-            Setup::AiProgress | Setup::FormatNotSupported => true,
+            Setup::AiProgress | Setup::FormatNotSupported | Setup::FirstRun(_) => true,
             Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
         }
     }
@@ -632,6 +721,15 @@ const LIBRARY_PHOTOS: [(&str, [u32; 2], f32); 8] = [
 ];
 /// The library photo the filmstrip case has open.
 const OPEN_LIBRARY_PHOTO: usize = 4;
+/// Ratings, flags and edit states of library photos, so the captures show
+/// every badge on each shape: name, rating, flag and edited.
+const LIBRARY_REVIEWS: [(&str, u8, PhotoFlag, bool); 5] = [
+    ("DSC08056.JPG", 5, PhotoFlag::Picked, true),
+    ("DSC08058.JPG", 3, PhotoFlag::Rejected, false),
+    ("DSC08062.JPG", 1, PhotoFlag::Unflagged, true),
+    ("DSC08070.JPG", 4, PhotoFlag::Picked, true),
+    ("DSC08071.JPG", 2, PhotoFlag::Unflagged, false),
+];
 
 #[test]
 #[ignore = "GPU screenshot review; set CALIBRAW_UI_REVIEW_DIR (optional CALIBRAW_UI_REVIEW_FILTER)"]
@@ -954,6 +1052,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // Tablets start collapsed, as Android does.
                 app.preferences.mask_list_collapsed = case.setup == Setup::MasksCollapsed
                     || PerformanceSettings::default_for(caps).mask_list_collapsed;
+                app.preferences.mask_list_corner = MaskListCorner::default();
                 app.preferences.mask_overlay_tint = if case.setup == Setup::MasksDocked {
                     MaskOverlayTint::Yellow
                 } else {
@@ -968,15 +1067,18 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     (case.setup == Setup::LightRays).then_some(MaskEffect::LightShafts);
                 // With Close other cards off every effect card starts open, so
                 // the docked panel scrolled to its end shows Light Rays.
-                app.preferences.close_other_cards =
-                    !matches!(case.setup, Setup::LightRays | Setup::Graphic(_));
+                app.preferences.close_other_cards = !matches!(
+                    case.setup,
+                    Setup::LightRays | Setup::Graphic(_) | Setup::GlowShape
+                );
                 app.develop_ui.effect_component = match case.setup {
                     Setup::Graphic(effect) => Some(effect),
+                    Setup::GlowShape => Some(MaskEffect::StyledGlow),
                     _ => None,
                 };
                 app.develop_ui.adjustment_section = match case.setup {
                     Setup::Adjustment(section) => section,
-                    Setup::Graphic(_) => AdjustmentSection::Effects,
+                    Setup::Graphic(_) | Setup::GlowShape => AdjustmentSection::Effects,
                     _ => AdjustmentSection::Light,
                 };
                 let mut original_color_raw = None;
@@ -1030,6 +1132,12 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     }
                     Setup::SidePanelInfo => {
                         app.develop_ui.side_panel_tab = crate::app::SidePanelTab::Info;
+                    }
+                    Setup::GlowShape => {
+                        let mut glow = EffectComponent::new(MaskEffect::StyledGlow);
+                        glow.set_style(EffectStyle::glow(GlowStyle::Shape));
+                        glow.settings.styled_glow.shape = GlowShape::Star;
+                        app.masks.stack.global_effects.push(glow);
                     }
                     Setup::PresetCreate => {
                         app.open_new_preset_editor("Landscape".to_owned());
@@ -1086,6 +1194,19 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             app.library.open_folder(library_folder.clone(), &context);
                         }
                         wait_for_library(&mut app, library_photos.len(), &mut run_frame);
+                        for (name, rating, flag, edited) in LIBRARY_REVIEWS {
+                            let asset = app
+                                .library
+                                .filmstrip_entry_indices()
+                                .into_iter()
+                                .filter_map(|index| app.library.filmstrip_item(index))
+                                .find(|item| item.asset.display_name == name)
+                                .expect("seeded review photo in the library")
+                                .asset;
+                            app.library
+                                .show_saved_review(&asset.id, PhotoReview { rating, flag });
+                            app.library.show_saved_edit_state(&asset.id, edited);
+                        }
                         // A tablet shows Folders beside the grid, as a desktop
                         // does; a phone's would cover it.
                         if caps.has_media_library()
@@ -1221,6 +1342,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             step: None,
                             steps,
                             cancelling: false,
+                            publish_folder: None,
                         });
                     }
                     Setup::AiProgress => {
@@ -1252,10 +1374,23 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             format: UnsupportedFormat::NikonHighEfficiency,
                         });
                     }
+                    Setup::FirstRun(step) => {
+                        app.preferences.onboarding_completed = false;
+                        app.ui.setup = SetupFlow::open(&app);
+                        let flow = app.ui.setup.as_mut().expect("first-run setup opens");
+                        while flow.step() != step {
+                            assert!(flow.has_next(), "{name}: setup has the {step:?} step");
+                            flow.next();
+                        }
+                    }
                     Setup::CompareOn => app.set_compare(true),
                     Setup::Compare(layout) => {
                         app.preferences.compare_layout = layout;
                         app.set_compare(true);
+                    }
+                    Setup::CropOverlay(overlay, flip) => {
+                        app.preferences.crop_overlay = overlay;
+                        app.preferences.crop_overlay_flip = flip;
                     }
                     Setup::None
                     | Setup::Graphic(_)
@@ -1264,8 +1399,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     | Setup::Adjustment(_)
                     | Setup::PresetsEmpty
                     | Setup::PortraitMenu
+                    | Setup::PanelMenu
+                    | Setup::MaskMenu
                     | Setup::MasksDocked
                     | Setup::MasksCollapsed
+                    | Setup::MaskListMoved
                     | Setup::MaskPicker
                     | Setup::MaskCurve => {}
                 }
@@ -1275,9 +1413,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let settle_frames = match case.setup {
                     Setup::MaskPicker if !docked => SETTLE_FRAMES + 5,
                     Setup::PortraitMenu | Setup::MaskPicker => SETTLE_FRAMES + 2,
-                    Setup::MaskCurve | Setup::LightRays | Setup::Graphic(_) => SETTLE_FRAMES + 5,
+                    Setup::PanelMenu | Setup::MaskMenu => SETTLE_FRAMES + 3,
+                    Setup::MaskCurve | Setup::LightRays | Setup::Graphic(_) | Setup::GlowShape => {
+                        SETTLE_FRAMES + 5
+                    }
                     Setup::MaskBrush | Setup::MaskStroke => SETTLE_FRAMES + 3,
                     Setup::MaskBrushRail => SETTLE_FRAMES + 7,
+                    // The drag, its release and the 0.15 s settle.
+                    Setup::MaskListMoved => SETTLE_FRAMES + 6,
                     // A view of its own lays the photo out smaller, which
                     // may rebuild the preview before the original renders.
                     Setup::Compare(_) => SETTLE_FRAMES + 6,
@@ -1320,6 +1463,18 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     }
                 }
                 let mut final_output = None;
+                // The menu cases find what they tap by its accessible name in
+                // the frame before.
+                let menu_case = matches!(case.setup, Setup::PanelMenu | Setup::MaskMenu);
+                // The panel's header holds its ⋯, so the panel shows; an
+                // earlier case may have hidden it, and later ones find it as
+                // it was.
+                let sidebar_was_open =
+                    menu_case.then(|| std::mem::replace(&mut app.develop_ui.sidebar_open, true));
+                if menu_case {
+                    context.enable_accesskit();
+                }
+                let mut accessible: Option<egui::accesskit::TreeUpdate> = None;
                 let mut drag_start = None;
                 let mut thumbnail_before_drag = None;
                 let mut rail_size_before = None;
@@ -1365,9 +1520,15 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 .expect("visible mask list");
                             // New starts the desktop list's last row, before
                             // its overlay, placement and collapse buttons. In
-                            // the side strip it is the tile below Expand.
+                            // the side strip it is the tile below the handle
+                            // and Expand.
                             tap(if list.width() < 100.0 {
-                                egui::pos2(list.center().x, list.top() + 62.0)
+                                egui::pos2(
+                                    list.center().x,
+                                    list.top()
+                                        + crate::ui::develop_viewport::HANDLE_STRIP_HEIGHT
+                                        + 62.0,
+                                )
                             } else {
                                 egui::pos2(list.left() + 30.0, list.bottom() - 21.0)
                             })
@@ -1395,6 +1556,30 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         }
                         (Setup::MaskBrushRail, 8) => tap(drag_start.expect("Size press")),
                         (Setup::MaskBrushRail, 9) => vec![egui::Event::PointerGone],
+                        // A press on the list's handle, a drag towards the
+                        // canvas's bottom left in two moves (the first only
+                        // starts the drag), the release, and the pointer
+                        // leaves while the list settles.
+                        (Setup::MaskListMoved, 2) => {
+                            let list = crate::ui::preview::mask_list_rect(&context)
+                                .expect("visible mask list");
+                            let grip = list.center_top() + egui::vec2(0.0, 8.0);
+                            drag_start = Some(grip);
+                            vec![egui::Event::PointerMoved(grip), pointer_button(grip, true)]
+                        }
+                        (Setup::MaskListMoved, 3..=5) => {
+                            let exposed = crate::ui::preview::exposed_canvas(&context)
+                                .expect("visible canvas");
+                            let end = exposed.left_bottom() + egui::vec2(40.0, -40.0);
+                            match settle_frame {
+                                3 => vec![egui::Event::PointerMoved(
+                                    drag_start.expect("handle press").lerp(end, 0.5),
+                                )],
+                                4 => vec![egui::Event::PointerMoved(end)],
+                                _ => vec![pointer_button(end, false)],
+                            }
+                        }
+                        (Setup::MaskListMoved, 6) => vec![egui::Event::PointerGone],
                         (Setup::MaskBrush | Setup::MaskStroke, 2) => {
                             let exposed = crate::ui::preview::exposed_canvas(&context)
                                 .expect("visible canvas");
@@ -1414,7 +1599,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             let end = drag_start.expect("brush press") + egui::vec2(24.0, 12.0);
                             vec![pointer_button(end, false), egui::Event::PointerGone]
                         }
-                        (Setup::LightRays | Setup::Graphic(_), 2) if docked => {
+                        (Setup::LightRays | Setup::Graphic(_) | Setup::GlowShape, 2) if docked => {
                             vec![
                                 egui::Event::PointerMoved(egui::pos2(screen.x - 140.0, 280.0)),
                                 egui::Event::MouseWheel {
@@ -1444,6 +1629,25 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             }
                         }
                         (Setup::PortraitMenu, 3) => vec![egui::Event::PointerGone],
+                        // A new window's first frames still move its bars, so
+                        // the tap waits for frame 3.
+                        (Setup::PanelMenu, 3) => {
+                            let more = tr("More actions");
+                            tap(labelled_widget(accessible.as_ref(), more, screen, false)
+                                .unwrap_or_else(|| panic!("{name}: a ⋯ button labelled {more}")))
+                        }
+                        // The first mask whose row or card shows whole.
+                        (Setup::MaskMenu, 3) => secondary_click(
+                            app.masks
+                                .stack
+                                .masks
+                                .iter()
+                                .find_map(|mask| {
+                                    labelled_widget(accessible.as_ref(), &mask.name, screen, true)
+                                })
+                                .unwrap_or_else(|| panic!("{name}: a mask's row or card")),
+                        ),
+                        (Setup::PanelMenu | Setup::MaskMenu, 4) => vec![egui::Event::PointerGone],
                         (Setup::MaskPicker, 3) if docked => vec![egui::Event::PointerGone],
                         _ => Vec::new(),
                     };
@@ -1456,6 +1660,27 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         },
                         |ui| eframe::App::ui(&mut app, ui, &mut frame),
                     );
+                    if menu_case {
+                        accessible = output.platform_output.accesskit_update.take();
+                    }
+                    // The menu shows its export row, which can be chosen.
+                    if menu_case && settle_frame == settle_frames - 1 {
+                        let export = if case.setup == Setup::MaskMenu {
+                            tr("Export mask…")
+                        } else {
+                            tr("Export masks…")
+                        };
+                        assert!(
+                            accessible
+                                .as_ref()
+                                .is_some_and(|update| update
+                                    .nodes
+                                    .iter()
+                                    .any(|(_, node)| node.label() == Some(export)
+                                        && !node.is_disabled())),
+                            "{name}: the menu offers {export}"
+                        );
+                    }
                     if case.setup == Setup::MaskStroke && settle_frame == settle_frames - 1 {
                         assert!(
                             crate::app::canvas_gesture::clears_surfaces(&context),
@@ -1481,6 +1706,23 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         assert_eq!(
                             app.masks.thumbnail_revision, app.masks.overlay_revision,
                             "{name}: refresh thumbnails after release"
+                        );
+                    }
+                    // The drag reached the handle and moved the list.
+                    if case.setup == Setup::MaskListMoved && settle_frame == settle_frames - 1 {
+                        assert_eq!(
+                            app.preferences.mask_list_corner,
+                            MaskListCorner::BottomLeft,
+                            "{name}: the drag moves the list to the bottom left"
+                        );
+                        let canvas =
+                            crate::ui::preview::exposed_canvas(&context).expect("visible canvas");
+                        let list = crate::ui::preview::mask_list_rect(&context)
+                            .expect("visible mask list");
+                        assert!(
+                            list.center().x < canvas.center().x
+                                && canvas.bottom() - list.bottom() <= 24.0,
+                            "{name}: the list settles at the canvas's bottom left"
                         );
                     }
                     // The script reached the rail: otherwise a moved rail
@@ -1519,6 +1761,12 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 let mut output = final_output.unwrap();
                 // The next case starts without the menu or the original.
+                if menu_case {
+                    context.disable_accesskit();
+                }
+                if let Some(open) = sidebar_was_open {
+                    app.develop_ui.sidebar_open = open;
+                }
                 moduwu_design::dismiss_menu_sheet(&context);
                 eframe::egui::Popup::close_all(&context);
                 app.hide_original_preview();
@@ -1547,6 +1795,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 app.foreground_operation = None;
                 drop(ai_progress_sender);
+                if matches!(case.setup, Setup::FirstRun(_)) {
+                    app.preferences.onboarding_completed = true;
+                    app.ui.setup = None;
+                }
                 if case.setup == Setup::EditHistory {
                     app.develop.exposure = original_exposure;
                     app.reset_edit_history();
@@ -1640,6 +1892,55 @@ fn tap(position: egui::Pos2) -> Vec<egui::Event> {
         pointer_button(position, true),
         pointer_button(position, false),
     ]
+}
+
+/// The events of a secondary click at `position`, which opens a context menu.
+fn secondary_click(position: egui::Pos2) -> Vec<egui::Event> {
+    let button = |pressed| egui::Event::PointerButton {
+        pos: position,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    vec![
+        egui::Event::PointerMoved(position),
+        button(true),
+        button(false),
+    ]
+}
+
+/// The centre of the topmost widget in `update` whose accessible name is
+/// `label` and that shows on a `screen` of this size: its centre, or with
+/// `whole` all of it, a card a strip scrolled half out of view being covered
+/// at its edge. A panel's ⋯ ends its header, above those of its sections;
+/// a phone's top bar lets its last button reach into the window's margin.
+fn labelled_widget(
+    update: Option<&egui::accesskit::TreeUpdate>,
+    label: &str,
+    screen: egui::Vec2,
+    whole: bool,
+) -> Option<egui::Pos2> {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, screen);
+    update?
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.label() == Some(label))
+        .filter_map(|(_, node)| node.bounds())
+        .map(|bounds| {
+            egui::Rect::from_min_max(
+                egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+            )
+        })
+        .filter(|rect| {
+            if whole {
+                screen.contains_rect(*rect)
+            } else {
+                screen.contains(rect.center())
+            }
+        })
+        .min_by(|a, b| a.top().total_cmp(&b.top()))
+        .map(|rect| rect.center())
 }
 
 fn pointer_button(pos: egui::Pos2, pressed: bool) -> egui::Event {

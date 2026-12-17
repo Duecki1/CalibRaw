@@ -169,9 +169,7 @@ impl CalibRawApp {
         match result {
             crate::app::DesktopPickerEvent::RawFile(Some(path)) => self.open_path(path, frame),
             crate::app::DesktopPickerEvent::LibraryFolder(Some(folder)) => {
-                self.library.open_folder(folder, &self.egui_ctx);
-                self.persist_performance_settings();
-                self.activate_tab(AppTab::Library);
+                self.open_library_folder(folder);
             }
             crate::app::DesktopPickerEvent::LibraryImport {
                 folder,
@@ -224,7 +222,68 @@ impl CalibRawApp {
             crate::app::DesktopPickerEvent::EffectGraphic(path) => {
                 self.effect_graphic_picked(path);
             }
+            crate::app::DesktopPickerEvent::EditPackage(path) => {
+                self.edit_package_picked(path);
+            }
             _ => {}
+        }
+    }
+
+    /// Opens the library folder `folder` in Library, as Open Folder does.
+    fn open_library_folder(&mut self, folder: PathBuf) {
+        self.library.open_folder(folder, &self.egui_ctx);
+        self.persist_performance_settings();
+        self.activate_tab(AppTab::Library);
+    }
+
+    /// Opens what the system asked to open (the command line, "Open with",
+    /// a later launch's files) once CalibRaw may open a photo: not while a
+    /// batch job owns Develop's document, a modal operation runs, setup is
+    /// open or a file dialog is. The newest request wins.
+    pub(in crate::app) fn poll_open_requests(&mut self, frame: &eframe::Frame) {
+        if std::mem::take(&mut self.ui.focus_after_open_request) {
+            self.egui_ctx
+                .send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        if !self.platform.has_open_request() {
+            return;
+        }
+        let busy = self.document_load_is_background()
+            || self.foreground_operation_active()
+            || self.adjusting_photos()
+            || self.ui.setup.is_some()
+            || self.ui.desktop_picker_receiver.is_some();
+        if busy {
+            // Those finish on their own or by the person's choice; check again shortly.
+            self.egui_ctx
+                .request_repaint_after(std::time::Duration::from_millis(250));
+            return;
+        }
+        let Some(request) = self.platform.take_open_request() else {
+            return;
+        };
+        // Where the window cannot tell (Wayland), restoring is ignored anyway.
+        if self
+            .egui_ctx
+            .input(|input| input.viewport().minimized == Some(true))
+        {
+            self.egui_ctx
+                .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        }
+        self.egui_ctx
+            .send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.ui.focus_after_open_request = true;
+        self.egui_ctx.request_repaint();
+        match request {
+            crate::platform::OpenRequest::Activate => {}
+            crate::platform::OpenRequest::Photo(path) => self.open_path(path, frame),
+            crate::platform::OpenRequest::Folder(folder) => self.open_library_folder(folder),
+            crate::platform::OpenRequest::PhotoNeedsFolder(path) => {
+                // Edits cannot be saved beside a single-file grant; as Open
+                // does under Flatpak, ask for its folder.
+                log::info!("{path:?} needs its folder granted before it opens");
+                self.open_library_folder_dialog();
+            }
         }
     }
 
@@ -331,6 +390,14 @@ impl CalibRawApp {
             self.effect_graphic_staged(result);
         }
 
+        while let Some(result) = self.platform.take_edit_package_result() {
+            self.edit_package_staged(result);
+        }
+
+        while let Some(result) = self.platform.take_document_save_result() {
+            self.edit_package_document_saved(result);
+        }
+
         while let Some(result) = self.platform.take_picker_result() {
             self.android.picker_pending = false;
             self.android.photo_import = None;
@@ -355,7 +422,7 @@ impl CalibRawApp {
         let requested_open_in_flight = self.android.picker_pending
             || self.export.android_batch_load_pending
             || self.android.pending_android_profile_reload.is_some()
-            || self.android.pending_android_library_reset_reload
+            || self.android.pending_android_library_reload.is_some()
             || self.ai.library_mask_refresh.is_some();
         if requested_open_in_flight {
             // Those workflows finish without user input; check again shortly.
@@ -387,14 +454,16 @@ impl CalibRawApp {
         result: crate::platform::PickerResult,
         frame: &eframe::Frame,
     ) {
+        // A photo tapped while the platform opened the previous tap opens now,
+        // in place of that one.
+        let next = self.android.library_open.take().and_then(|open| open.next);
         match result {
             crate::platform::PickerResult::Picked(document) => {
-                self.library.refresh(&self.egui_ctx);
                 let batch_owned_open = self.export.android_batch_load_pending;
                 let profile_reload_owned_open =
                     self.android.pending_android_profile_reload.is_some();
                 let reset_reload_owned_open =
-                    std::mem::take(&mut self.android.pending_android_library_reset_reload);
+                    self.android.pending_android_library_reload.take().is_some();
                 let library_refresh_owned_open = !batch_owned_open
                     && !profile_reload_owned_open
                     && !reset_reload_owned_open
@@ -403,6 +472,37 @@ impl CalibRawApp {
                     profile_reload_owned_open && self.ui.active_tab == AppTab::Library;
                 let keep_library_for_reset =
                     reset_reload_owned_open && self.ui.active_tab == AppTab::Library;
+                let interactive_open = !batch_owned_open
+                    && !profile_reload_owned_open
+                    && !reset_reload_owned_open
+                    && !library_refresh_owned_open;
+                let library_id =
+                    crate::ui::library::LibraryAssetId::Android(document.library_uri.clone());
+                let source = DocumentSource {
+                    path: document.path,
+                    label: document.display_name.clone(),
+                    sidecar_target: crate::sidecar::SidecarTarget::Android {
+                        raw_uri: document.library_uri,
+                        display_name: document.display_name,
+                    },
+                    delete_after_decode: document.delete_after_decode,
+                    raw_fd_guard: document.raw_fd_guard,
+                };
+                if let Some((uri, display_name)) = next.filter(|_| interactive_open) {
+                    // The handed-over photo is discarded unopened: its copy
+                    // is deleted and its descriptor closed.
+                    if let Some(copy) = source.disposable_copy() {
+                        remove_temporary_raw(copy);
+                    }
+                    drop(source);
+                    self.open_android_library_document(&uri, &display_name);
+                    return;
+                }
+                // A photo the library lists is not scanned for again; an
+                // import is new to it.
+                if self.library.filmstrip_index(&library_id).is_none() {
+                    self.library.refresh(&self.egui_ctx);
+                }
                 // Picker completion is owned by the background reload/batch
                 // workflow, so avoid interactive tab-exit cancellation hooks.
                 self.ui.active_tab = if batch_owned_open
@@ -414,23 +514,12 @@ impl CalibRawApp {
                 } else {
                     AppTab::Develop
                 };
-                let sidecar_target = crate::sidecar::SidecarTarget::Android {
-                    raw_uri: document.library_uri,
-                    display_name: document.display_name.clone(),
-                };
-                let source = DocumentSource {
-                    path: document.path,
-                    label: document.display_name,
-                    sidecar_target,
-                    delete_after_decode: document.delete_after_decode,
-                    raw_fd_guard: document.raw_fd_guard,
-                };
                 match self.android.pending_android_profile_reload.take() {
                     Some(reload) => self.reopen_with_camera_profile(source, reload, frame),
                     None => self.open_document(source, frame),
                 }
 
-                if self.develop.load_receiver.is_none() {
+                if self.develop.running_load.is_none() {
                     let error = self.ui.notice.clone().unwrap_or_else(|| {
                         tr("The photo decode worker could not be started.").to_owned()
                     });
@@ -448,7 +537,7 @@ impl CalibRawApp {
                 errors,
             } => {
                 self.develop_ui.loading_thumbnail.clear();
-                self.android.pending_android_library_reset_reload = false;
+                self.android.pending_android_library_reload = None;
                 // Batch import completion updates the visible tab directly;
                 // no interactive operation should be cancelled here.
                 self.ui.active_tab = AppTab::Library;
@@ -492,8 +581,7 @@ impl CalibRawApp {
             crate::platform::PickerResult::Cancelled => {
                 self.develop_ui.loading_thumbnail.clear();
                 self.android.pending_android_profile_reload = None;
-                let was_reset_reload =
-                    std::mem::take(&mut self.android.pending_android_library_reset_reload);
+                let library_reload = self.android.pending_android_library_reload.take();
                 if self.export.android_batch_load_pending {
                     self.export.android_batch_load_pending = false;
                     self.complete_android_library_batch_export_item(Err(tr(
@@ -505,19 +593,25 @@ impl CalibRawApp {
                         tr("RAW open was canceled").to_owned(),
                         frame,
                     );
-                } else if was_reset_reload {
-                    self.report_error(ErrorKind::OpenPhoto, tr("The photo could not be reloaded after resetting adjustments. Reopen it from the Library before continuing in Develop.")
-                            .to_owned(),);
+                } else if let Some(after) = library_reload {
+                    let message = match after {
+                        ReloadAfter::Reset => tr("The photo could not be reloaded after resetting adjustments. Reopen it from the Library before continuing in Develop."),
+                        ReloadAfter::EditImport => tr("The photo could not be reloaded with its imported edit. Reopen it from the Library before continuing in Develop."),
+                    };
+                    self.report_error(ErrorKind::OpenPhoto, message.to_owned());
                 } else {
                     self.ui.notice = Some(tr("No photos selected.").to_owned());
+                }
+                if let Some((uri, display_name)) = next {
+                    self.open_android_library_document(&uri, &display_name);
                 }
             }
             crate::platform::PickerResult::Failed(error) => {
                 self.develop_ui.loading_thumbnail.clear();
                 let was_profile_reload =
                     self.android.pending_android_profile_reload.take().is_some();
-                let was_reset_reload =
-                    std::mem::take(&mut self.android.pending_android_library_reset_reload);
+                let library_reload = self.android.pending_android_library_reload.take();
+                let was_reset_reload = library_reload.is_some();
                 if self.export.android_batch_load_pending
                     && !was_profile_reload
                     && !was_reset_reload
@@ -537,11 +631,16 @@ impl CalibRawApp {
                                 "Could not reload RAW for camera profile: {error}",
                                 &[("error", &error)],
                             )
-                        } else if was_reset_reload {
-                            tr_fmt(
-                                "Could not reload the photo after resetting adjustments: {error}",
-                                &[("error", &error)],
-                            )
+                        } else if let Some(after) = library_reload {
+                            let message = match after {
+                                ReloadAfter::Reset => {
+                                    "Could not reload the photo after resetting adjustments: {error}"
+                                }
+                                ReloadAfter::EditImport => {
+                                    "Could not reload the photo with its imported edit: {error}"
+                                }
+                            };
+                            tr_fmt(message, &[("error", &error)])
                         } else {
                             tr_fmt(
                                 "Could not import the selected file: {error}",
@@ -549,6 +648,9 @@ impl CalibRawApp {
                             )
                         },
                     );
+                }
+                if let Some((uri, display_name)) = next {
+                    self.open_android_library_document(&uri, &display_name);
                 }
             }
         }

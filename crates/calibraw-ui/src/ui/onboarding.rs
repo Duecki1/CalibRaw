@@ -1,4 +1,4 @@
-use crate::app::{CalibRawApp, ErrorKind, OnboardingStep, PreviewQuality};
+use crate::app::{CalibRawApp, PreviewQuality, SetupSection, SetupStep};
 use crate::ui::settings::Settings;
 use eframe::egui;
 
@@ -11,83 +11,104 @@ enum OnboardingAction {
     Finish,
 }
 
+/// Where the open page is among setup's pages.
+#[derive(Clone, Copy)]
+struct PagePosition {
+    index: usize,
+    count: usize,
+    has_previous: bool,
+    has_next: bool,
+}
+
 pub(crate) fn show(ctx: &egui::Context, app: &mut CalibRawApp) {
-    let Some(step) = app.ui.onboarding_step else {
+    let Some(flow) = &app.ui.setup else {
         return;
     };
-    let steps = OnboardingStep::pending(app);
+    let step = flow.step();
+    let sections = flow.sections().to_vec();
+    let position = PagePosition {
+        index: flow.index(),
+        count: flow.len(),
+        has_previous: flow.has_previous(),
+        has_next: flow.has_next(),
+    };
 
     let mut action = None;
     moduwu_design::Dialog::new(("calibraw-first-run-onboarding", step), step.title())
         .size(moduwu_design::DialogSize::Wide)
         .show_with_footer(
             ctx,
-            |ui| show_step_body(ui, app, steps, step),
-            |ui| action = show_navigation(ui, steps, step),
+            |ui| show_step_body(ui, app, &sections, position),
+            |ui| action = show_navigation(ui, position),
         );
 
     match action {
         Some(OnboardingAction::Back) => {
-            if let Some(previous) = step.previous(steps) {
-                app.ui.onboarding_step = Some(previous);
+            if let Some(flow) = app.ui.setup.as_mut() {
+                flow.back();
             }
         }
-        Some(OnboardingAction::Next) => app.ui.onboarding_step = step.next(steps),
-        Some(OnboardingAction::Finish) => {
-            app.preferences.onboarding_completed = true;
-            app.preferences.subject_mask_quality_chosen = true;
-            app.preferences.people_mask_quality_chosen = true;
-            app.preferences.scene_depth_quality_chosen = true;
-            app.preferences.object_mask_quality_chosen = true;
-            // Leaving the question as shown (on unless turned off) answers it.
-            app.preferences.camera_match_new_photos = Some(app.camera_match_enabled());
-            app.ui.onboarding_step = None;
-            if !app.persist_performance_settings() {
-                app.report_error(
-                    ErrorKind::Settings,
-                    tr("Setup is complete, but CalibRaw could not save the first-run preferences.")
-                        .to_owned(),
-                );
+        Some(OnboardingAction::Next) => {
+            if let Some(flow) = app.ui.setup.as_mut() {
+                flow.next();
             }
         }
+        Some(OnboardingAction::Finish) => app.finish_setup(),
         None => {}
     }
 }
 
+/// The page's place in setup, then its questions. A page with one question
+/// is introduced by it under the dialog's title; a page with several
+/// titles each.
 fn show_step_body(
     ui: &mut egui::Ui,
     app: &mut CalibRawApp,
-    steps: &[OnboardingStep],
-    step: OnboardingStep,
+    sections: &[SetupSection],
+    position: PagePosition,
 ) {
-    show_header(ui, steps, step);
-    ui.add_space(moduwu_design::SPACE_SM);
-    match step {
-        OnboardingStep::Appearance => show_appearance(ui, app),
-        OnboardingStep::Preview => show_preview(ui, app),
-        OnboardingStep::AiQuality => show_ai_quality(ui, app),
-        OnboardingStep::CopyPaste | OnboardingStep::CameraMatch | OnboardingStep::ExportNames => {
-            Settings::show_setup_options(ui, app, step);
+    if position.count > 1 {
+        ui.weak(tr_fmt(
+            "Step {step} of {count}",
+            &[("step", &(position.index + 1)), ("count", &position.count)],
+        ));
+    }
+    let titled = sections.len() > 1;
+    for (index, &section) in sections.iter().enumerate() {
+        if index > 0 {
+            moduwu_design::section_separator(ui);
         }
-        OnboardingStep::CameraProfiles => show_camera_profiles(ui, app),
-        OnboardingStep::Discord => show_discord(ui, app),
+        // Export names fold into a disclosure that carries its title and
+        // introduction.
+        if section != SetupSection::ExportNames {
+            if titled {
+                moduwu_design::section_title(ui, section.title());
+            }
+            let introduction = section.introduction();
+            if !introduction.is_empty() {
+                ui.label(introduction);
+                ui.add_space(moduwu_design::SPACE_SM);
+            }
+        }
+        show_section_body(ui, app, section);
     }
 }
 
-/// The step's place in the setup and what it is for. The dialog's header
-/// shows the step title.
-fn show_header(ui: &mut egui::Ui, steps: &[OnboardingStep], step: OnboardingStep) {
-    if steps.len() > 1 {
-        ui.weak(tr_fmt(
-            "Step {step} of {count}",
-            &[("step", &(step.index(steps) + 1)), ("count", &steps.len())],
-        ));
+fn show_section_body(ui: &mut egui::Ui, app: &mut CalibRawApp, section: SetupSection) {
+    match section {
+        SetupSection::Appearance => show_appearance(ui, app),
+        SetupSection::Preview => show_preview(ui, app),
+        SetupSection::AiQuality => show_ai_quality(ui, app),
+        SetupSection::CameraMatch => Settings::show_setup_options(ui, app, section),
+        SetupSection::CameraProfiles => show_camera_profiles(ui, app),
+        SetupSection::ExportNames => show_export_names(ui, app),
+        SetupSection::UpdateChecks => show_update_checks(ui, app),
+        SetupSection::Discord => show_discord(ui, app),
     }
-    ui.label(step.introduction());
 }
 
 fn show_appearance(ui: &mut egui::Ui, app: &mut CalibRawApp) {
-    Settings::show_setup_options(ui, app, OnboardingStep::Appearance);
+    Settings::show_setup_options(ui, app, SetupSection::Appearance);
     ui.add_space(moduwu_design::SPACE_SM);
     let sample_color = app
         .preferences
@@ -107,7 +128,7 @@ fn show_appearance(ui: &mut egui::Ui, app: &mut CalibRawApp) {
 }
 
 fn show_preview(ui: &mut egui::Ui, app: &mut CalibRawApp) {
-    Settings::show_setup_options(ui, app, OnboardingStep::Preview);
+    Settings::show_setup_options(ui, app, SetupSection::Preview);
     let constrained = app.caps().constrained_memory();
     let quality = app.preview.quality;
     ui.add_space(moduwu_design::SPACE_SM);
@@ -130,7 +151,7 @@ fn show_preview(ui: &mut egui::Ui, app: &mut CalibRawApp) {
 
 fn show_ai_quality(ui: &mut egui::Ui, app: &mut CalibRawApp) {
     app.preselect_recommended_ai_qualities();
-    Settings::show_setup_options(ui, app, OnboardingStep::AiQuality);
+    Settings::show_setup_options(ui, app, SetupSection::AiQuality);
     ui.add_space(moduwu_design::SPACE_SM);
     ui.small(crate::ui::settings::subject_mask_quality_descriptions());
 }
@@ -147,7 +168,7 @@ fn show_camera_profiles(ui: &mut egui::Ui, app: &mut CalibRawApp) {
 
     moduwu_design::action_row(ui, |ui| {
         if auto_detect_available
-            && moduwu_design::primary_action_button(ui, tr("Auto-detect (Recommended)")).clicked()
+            && moduwu_design::secondary_button(ui, tr("Auto-detect (Recommended)")).clicked()
         {
             app.auto_detect_camera_profile_folder();
         }
@@ -190,30 +211,51 @@ fn show_camera_profiles(ui: &mut egui::Ui, app: &mut CalibRawApp) {
 }
 
 fn show_discord(ui: &mut egui::Ui, app: &mut CalibRawApp) {
-    Settings::show_setup_options(ui, app, OnboardingStep::Discord);
+    Settings::show_setup_options(ui, app, SetupSection::Discord);
     ui.add_space(moduwu_design::SPACE_SM);
     ui.small(tr(
         "This is optional and disabled by default. You can change it later in Settings.",
     ));
 }
 
-fn show_navigation(
-    ui: &mut egui::Ui,
-    steps: &[OnboardingStep],
-    step: OnboardingStep,
-) -> Option<OnboardingAction> {
+fn show_export_names(ui: &mut egui::Ui, app: &mut CalibRawApp) {
+    let section = SetupSection::ExportNames;
+    moduwu_design::disclosure(ui, "setup-export-names", section.title(), false, |ui| {
+        ui.label(section.introduction());
+        Settings::show_setup_options(ui, app, section);
+    });
+}
+
+fn show_update_checks(ui: &mut egui::Ui, app: &mut CalibRawApp) {
+    crate::app::show_version_check_privacy(ui, tr("check GitHub for updates at startup"), None);
+    ui.add_space(moduwu_design::SPACE_SM);
+    let Some(flow) = app.ui.setup.as_mut() else {
+        return;
+    };
+    let mut enabled = flow.update_checks();
+    if moduwu_design::toggle_row(
+        ui,
+        &mut enabled,
+        tr("Automatically check for updates via GitHub"),
+    )
+    .changed()
+    {
+        flow.set_update_checks(enabled);
+    }
+}
+
+fn show_navigation(ui: &mut egui::Ui, position: PagePosition) -> Option<OnboardingAction> {
     // Footer actions are added primary first.
-    let (label, next) = if step.next(steps).is_some() {
+    let (label, next) = if position.has_next {
         (tr("Next"), OnboardingAction::Next)
-    } else if steps.len() > 1 {
+    } else if position.count > 1 {
         (tr("Finish setup"), OnboardingAction::Finish)
     } else {
         (tr("Done"), OnboardingAction::Finish)
     };
     let forward = moduwu_design::primary_action_button(ui, label).clicked();
     let back =
-        moduwu_design::secondary_button_enabled(ui, step.previous(steps).is_some(), tr("Back"))
-            .clicked();
+        moduwu_design::secondary_button_enabled(ui, position.has_previous, tr("Back")).clicked();
     if forward {
         Some(next)
     } else {
@@ -221,127 +263,32 @@ fn show_navigation(
     }
 }
 
-impl OnboardingStep {
-    /// Setup order; navigation and step numbers derive from it. Camera
-    /// profiles and Discord stay last so platforms without a camera profile
-    /// folder or Rich Presence can drop them from the end.
-    const ALL: &'static [Self] = &[
-        Self::Appearance,
-        Self::Preview,
-        Self::AiQuality,
-        Self::CopyPaste,
-        Self::CameraMatch,
-        Self::ExportNames,
-        Self::CameraProfiles,
-        Self::Discord,
-    ];
-
-    /// `ALL` for builds without Discord Rich Presence.
-    const ALL_WITHOUT_DISCORD: &'static [Self] = match Self::ALL.split_last() {
-        Some((Self::Discord, rest)) => rest,
-        _ => panic!("the Discord step must be the last setup step"),
-    };
-
-    /// `ALL` where camera profiles are imported through the system picker in
-    /// Settings, which has no Rich Presence either.
-    const ALL_WITHOUT_CAMERA_PROFILES: &'static [Self] =
-        match Self::ALL_WITHOUT_DISCORD.split_last() {
-            Some((Self::CameraProfiles, rest)) => rest,
-            _ => panic!("the camera profile step must precede the Discord step"),
-        };
-
-    /// Steps added after setup first shipped, shown alone to users who
-    /// finished an earlier setup and have not answered them: the AI quality
-    /// choices, the Camera match question, or both.
-    const CATCH_UP_QUALITY: &'static [Self] = &[Self::AiQuality];
-    const CATCH_UP_CAMERA_MATCH: &'static [Self] = &[Self::CameraMatch];
-    const CATCH_UP_BOTH: &'static [Self] = &[Self::AiQuality, Self::CameraMatch];
-
-    /// The steps a user still has to go through, empty when none.
-    pub(crate) fn pending(app: &CalibRawApp) -> &'static [Self] {
-        use calibraw_ai::models::object::ObjectMaskQuality;
-        use calibraw_ai::models::people::PeopleMaskQuality;
-        use calibraw_ai::models::scene_geometry::SceneDepthQuality;
-        // The quality step asks for every AI quality this device offers: the
-        // subject-mask quality, the people-mask, scene-depth and object-mask
-        // qualities it gained. A user who finished an earlier setup
-        // that had fewer still has those choices outstanding and is shown the
-        // step once again. Where the device offers a single quality for a
-        // model there is nothing left to ask.
-        let quality_choices_outstanding = !app.preferences.subject_mask_quality_chosen
-            || !(app.preferences.people_mask_quality_chosen
-                || PeopleMaskQuality::available().len() < 2)
-            || !(app.preferences.scene_depth_quality_chosen
-                || SceneDepthQuality::AVAILABLE.len() < 2)
-            || !(app.preferences.object_mask_quality_chosen
-                || ObjectMaskQuality::AVAILABLE.len() < 2);
-        Self::pending_with(
-            app.preferences.onboarding_completed,
-            quality_choices_outstanding,
-            app.preferences.camera_match_new_photos.is_none(),
-            app.caps().has_folders(),
-            app.discord_rich_presence_supported() && app.discord_rich_presence_configured(),
-        )
-    }
-
-    /// `quality_choices_outstanding`: setup has an AI-quality choice this
-    /// device offers that the user has not made. `camera_match_outstanding`:
-    /// the Camera match question has not been answered.
-    fn pending_with(
-        onboarding_completed: bool,
-        quality_choices_outstanding: bool,
-        camera_match_outstanding: bool,
-        camera_profile_folders: bool,
-        discord_supported: bool,
-    ) -> &'static [Self] {
-        if !onboarding_completed {
-            return if !camera_profile_folders {
-                Self::ALL_WITHOUT_CAMERA_PROFILES
-            } else if discord_supported {
-                Self::ALL
-            } else {
-                Self::ALL_WITHOUT_DISCORD
-            };
-        }
-        match (quality_choices_outstanding, camera_match_outstanding) {
-            (true, true) => Self::CATCH_UP_BOTH,
-            (true, false) => Self::CATCH_UP_QUALITY,
-            (false, true) => Self::CATCH_UP_CAMERA_MATCH,
-            (false, false) => &[],
+impl SetupStep {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Welcome => tr("Welcome to CalibRaw"),
+            Self::Performance => tr("Preview & performance"),
+            Self::Editing => tr("Editing"),
+            Self::Privacy => tr("Privacy"),
         }
     }
+}
 
-    fn index(self, steps: &[Self]) -> usize {
-        // The shown step is always one of the pending `steps`.
-        steps
-            .iter()
-            .position(|&step| step == self)
-            .unwrap_or_default()
-    }
-
-    fn next(self, steps: &[Self]) -> Option<Self> {
-        steps.get(self.index(steps) + 1).copied()
-    }
-
-    fn previous(self, steps: &[Self]) -> Option<Self> {
-        self.index(steps)
-            .checked_sub(1)
-            .and_then(|index| steps.get(index).copied())
-    }
-
+impl SetupSection {
     fn title(self) -> &'static str {
         match self {
             Self::Appearance => tr("Welcome to CalibRaw"),
             Self::Preview => tr("Preview setup"),
             Self::AiQuality => tr("AI model quality"),
-            Self::CopyPaste => tr("Copy & paste setup"),
             Self::CameraMatch => tr("Camera match"),
             Self::ExportNames => tr("Export file names"),
             Self::CameraProfiles => tr("Camera profiles"),
+            Self::UpdateChecks => tr("GitHub update checks"),
             Self::Discord => tr("Discord Rich Presence"),
         }
     }
 
+    /// Empty when the section's body explains it.
     fn introduction(self) -> &'static str {
         match self {
             Self::Appearance => {
@@ -353,9 +300,6 @@ impl OnboardingStep {
             Self::AiQuality => {
                 tr("Choose the model quality for subject, people and object masks and scene depth on this device. Each choice shows how well it suits this device. Models are downloaded when first needed.")
             }
-            Self::CopyPaste => {
-                tr("Choose which edit categories are included when copying and pasting adjustments.")
-            }
             Self::CameraMatch => tr("Match new photos to the camera's look?"),
             Self::ExportNames => {
                 tr("Choose how CalibRaw names exported files. You can combine source details with your own text.")
@@ -363,6 +307,7 @@ impl OnboardingStep {
             Self::CameraProfiles => {
                 tr("Choose where CalibRaw finds DCP camera profiles for your RAW files.")
             }
+            Self::UpdateChecks => "",
             Self::Discord => {
                 tr("Choose whether Discord may show that you are browsing or editing in CalibRaw.")
             }

@@ -2,8 +2,9 @@
 Type=Application
 Name=CalibRaw
 Comment=GPU-first RAW image editor
-Exec=calibraw
+Exec=calibraw %F
 Icon=de.duecki.calibraw
 StartupWMClass=de.duecki.calibraw
 Categories=Graphics;Photography;
 Terminal=false
+MimeType=image/jpeg;image/png;image/tiff;image/x-adobe-dng;image/x-canon-cr2;image/x-canon-cr3;image/x-canon-crw;image/x-dcraw;image/x-fuji-raf;image/x-kde-raw;image/x-kodak-dcr;image/x-kodak-k25;image/x-kodak-kdc;image/x-minolta-mrw;image/x-nikon-nef;image/x-nikon-nrw;image/x-olympus-orf;image/x-panasonic-rw;image/x-panasonic-rw2;image/x-pentax-pef;image/x-sony-arw;image/x-sony-sr2;image/x-sony-srf;

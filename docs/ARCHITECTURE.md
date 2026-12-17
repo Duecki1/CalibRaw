@@ -8,7 +8,7 @@ background work follows. Update it in the change that alters a boundary.
 
 | Crate | Owns | May depend on | Must not depend on |
 |---|---|---|---|
-| `calibraw-core` | Image and edit models, colour mathematics, geometry, parameter validation, RAW/rendered loading, sidecars, presets, the LUT library and `.cube` parsing (`luts`), thumbnail cache | std, decoding and serde crates | any other CalibRaw crate, egui/eframe |
+| `calibraw-core` | Image and edit models, colour mathematics, geometry, parameter validation, RAW/rendered loading, sidecars, edit packages (`sidecar::package`, a sidecar with the LUT and imported fonts it uses), mask coverage at export size (`MaskOutput`), presets, the LUT library and `.cube` parsing (`luts`), thumbnail cache | std, decoding and serde crates | any other CalibRaw crate, egui/eframe |
 | `calibraw-gpu` | Headless devices (`device`), adapter memory queries (`memory/`), GPU resource planning, WGSL composition, processing passes, readback, tiled export and file encoding | `calibraw-core`, wgpu, naga_oil; in `memory/`, the platform APIs under wgpu (`windows` DXGI, `ash`, `objc2-metal`) | UI crates, egui/eframe |
 | `calibraw-ai` | AI configuration and device capabilities (`config`), ONNX Runtime loading, its WebGPU plugin and the automatic packages (`runtime/`), where sessions run (GPU if they fit in free memory, else CPU), CPU memory admission, CPU fallback, GPU failure handling and platform and provider quirks (`placement/`), the model table, downloads and installation (`registry/`), the session slot (`slot`), the job worker (`jobs`), each model's measured run times (`run_times`), how well each AI quality suits the device (`suitability`), model-specific pre/postprocessing (`models/`) | `calibraw-core`, `calibraw-gpu` (denoise/remove render paths) | UI crates, egui/eframe |
 | `calibraw-ffi` | C ABI and the Android JNI bridge: storage, pickers, export publishing, notifications, replay encoder | `calibraw-core` (sidecar types), jni, android-activity | processing crates, UI crates, egui/eframe |
@@ -46,7 +46,7 @@ Source rules (in code; comments and strings are ignored):
   `placement::quirks` (platform bugs) instead.
 - `crates/calibraw-ui/src/` outside `platform/` must not use `target_os`,
   `calibraw_ffi`, `rfd`, `zbus`, `wayland_*`, `windows_sys`, `x11rb`,
-  `xkbcommon_dl`, `objc2*`, `env_logger` or `android_logger`: UI code reads
+  `xkbcommon_dl`, `objc2*`, `winit`, `env_logger` or `android_logger`: UI code reads
   `PlatformCaps` and calls `Platform`.
   `cargo xtask cfg-ratchet` does not count `platform/` either.
 
@@ -67,6 +67,9 @@ change that establishes a boundary, not in advance.
   Its path is only a publication token: the worker duplicates the file and
   is its sole writer/seeker, without reopening a proc path and rechecking
   storage permissions. Intermediates use a caller-chosen staging directory.
+  An Android export to a Storage Access Framework folder (beside the photo, or
+  a picked folder) is rendered as a `File` in the app's cache and copied in
+  once finished, because a provider may hand out a pipe that cannot seek.
 - An export keeps its intermediates (the linear raster a geometry export
   resamples, the raster a JPEG XL or carousel slide encoder compresses, a JPEG
   XL codestream awaiting its container) in memory while they fit an eighth of
@@ -80,6 +83,22 @@ change that establishes a boundary, not in advance.
   so slides continue each other pixel for pixel; a watermark is placed on every
   slide, each as its own frame. Its switch and placement belong to the open
   photo and are not saved in the sidecar.
+- A mask export (`export_mask_pngs`, `export/masks.rs`) writes each mask as a
+  16-bit greyscale PNG of linear coverage that lies pixel for pixel over a
+  full-size export without resize or frame. The coverage is computed on the
+  CPU in strips (`MaskOutput`): the mask is rasterized in source space as the
+  preview does, then sampled through the export's inverse geometry, so no GPU
+  work and no rendered photo is needed. Files go through the export's staged
+  targets, so a cancelled or failed export leaves none behind.
+- An edit file (`.calibraw-edit`, `sidecar::package::EditPackage`) is a ZIP
+  archive of a manifest, the photo's sidecar as saved, its LUT and its
+  imported fonts; a resource the exporting device lacks is listed as missing.
+  It is built and read in calibraw-core without UI types, so a transfer to
+  another device can send the same file. A read treats it as untrusted: the
+  file, every member and the manifest have size limits, member names must be
+  relative without `..`, a LUT must hash to its id, and a newer format
+  version is refused. A bare `.calibraw` sidecar is read as a package of the
+  sidecar alone.
 - A framed export (`ExportSettings::frame`, `export/frame.rs`) renders the
   photo exactly as without a frame and adds flat borders around its encoded
   rows on their way to the encoder (`FrameWriter`), so tiles, resize and
@@ -244,9 +263,9 @@ not ready (`effect_programs_ready`).
 
 | Job | Queue | Cancellation | Document change | Failure / disconnect |
 |---|---|---|---|---|
-| Document load | single receiver; a new load replaces it | the replaced receiver is dropped and its result discarded | the load installs the new document and bumps `document_generation` | notice or unsupported-file dialog; a disconnected worker is reported |
+| Document load | one worker at a time: it holds the load slot (`DevelopState::load_slot`) from before its first step until its result is sent, so a replacing worker waits for the replaced one to stop; a user's open replaces a user's load (`RunningLoad`); a load for a batch export or a library AI-mask refresh is not replaced, and a background open never replaces a user's, both refused with a notice; an Android tap made while the platform still opens the previous tap's file opens once it answers, in its place | dropping `RunningLoad` sets its `AtomicBool`, which the worker checks between steps and before and after waiting for the decode gate; a decode in flight finishes into `DecodedRawCache`, and the replaced receiver discards any result | the load installs the new document and bumps `document_generation` | notice or unsupported-file dialog; a disconnected worker is reported |
 | Camera match fit | runs inside the document load for a photo without a sidecar while the setting is on, and inside a camera-profile reload of a photo with a look; by hand, in the `ForegroundOperation` slot | the load's own; by hand, the slot's `AtomicBool` is not checked mid-fit and a cancelled result is discarded | a fit inside the load installs with it, before the new-photo preset and before the start settles; by hand, applied only if `document_id` equals the current `document_generation` | inside the load, no look and a diagnostics line; by hand, error dialog |
-| Neighbour prefetch (desktop) | one thread after each interactive load; prepares the library neighbours into `DecodedRawCache` | `AtomicBool` checked between steps; a new load or a profile-settings change cancels it | results only fill caches; an open of a photo being prefetched waits for that decode | ignored; the open reports its own failure |
+| Neighbour prefetch (desktop) | one thread after each interactive load; prepares the library neighbours into `DecodedRawCache` | `AtomicBool` checked between steps and before and after waiting for the decode gate; a new load or a profile-settings change cancels it | results only fill caches; an open of a photo being prefetched waits for that decode | ignored; the open reports its own failure |
 | Preview rebuild / detail | single receiver each; latest request wins | replaced receiver discards the stale result; `PreviewState::revision` rejects outdated detail renders. The zoomed crop's worker (`DetailRebuild`) also holds an `AtomicBool`, set when the view moves (`note_preview_motion`): it checks it every few rows it resamples (`build_region_proxy_until`) and ends with `Cancelled`; the next crop starts once that is reported and the view has settled. A finished crop is not installed while a drag is followed by the reduced preview | receivers cleared with the preview (`drop_detail_rebuild` also sets the flag) | disconnect clears the pending state |
 | Mobile scene adjustment compilation | One `calibraw-preview-compile` worker per preview dispatch gate. The worker shares only the missing programs selected by `StageIndices::visit_scene_adjustments` with the renderer. | The driver call runs to completion. The next frame rechecks the latest edit before submitting the pending stage. | No image or edit is returned. A replaced graph only reuses programs from its own template. | Dropping the job releases the slot and requests a frame, with a delay if the worker failed to start or unwound. |
 | Reduced preview warm-up | one receiver in `InteractiveState`, started when the editor is quiet and the GPU is slow | none; short | the result is used only while its source is still the fitted proxy or the zoomed crop's raw (`Arc::ptr_eq`); the graph is dropped when that changes (the fitted proxy, or the zoomed crop's raw), when an export starts, or when the GPU is no longer slow | a dead worker is an error dialog; a graph the budget cannot hold is skipped with a diagnostics line; neither is retried for that proxy |
@@ -263,6 +282,8 @@ not ready (`effect_programs_ready`).
 | Text font / Image picture (`app/effect_graphics.rs`) | one request in `EffectGraphicsState`: its picker, then one receiver reading the file (an image is decoded; a font is copied into `fonts/` beside the settings and registered) | another request is refused while one is open | the file goes to the instance that asked while the document and edit revision still match | error dialog |
 | Export watermark image | one receiver in `WatermarkState`: the saved image read at start-up, or a newly chosen one decoded and kept as `watermark.png` beside the settings | none; the card cannot choose another image while a load runs, and a picker result that arrives meanwhile replaces it | none; the watermark is an app setting, not part of a document, and each export takes the image it holds when it starts | error dialog; a saved image that cannot be read turns an image watermark off |
 | Sidecar save | `VecDeque` of requests, one write in flight | none; writes are short | requests carry `generation` and `revision`; stale completions are ignored | failure keeps a recovery request and shows a dialog |
+| Mask export (`app/processing_export/mask_export.rs`) | one `ExportTask` of kind `Masks` on a `calibraw-mask-export` thread, from a snapshot of the open photo's source, geometry and applied masks; on Android the files are then published like carousel slides (`SlidePublish`) | the task's `AtomicBool`, checked between strips | none; the snapshot is exported whatever opens next | staged files are discarded; error notice |
+| Edit file export and import (`app/edit_package.rs`) | export: the open photo's edit is captured on the UI thread, a library photo's read by the media-library job; the package is built and written atomically on a worker, on Android to the cache and then copied to the picked document by `DocumentSaver`. Import: the file is read and its fonts installed on a worker, its LUT added to the library, then the edit is restored as a reset is (same photo) or pasted with every group (another photo) | none; one export, one import at a time | the target photo is checked again before the edit is applied | error dialog; missing resources are named in a notice |
 | Library adjustment actions | one media-library job waits for earlier sidecar and rating saves, then reads or updates the selected photos on a worker. The UI captures the open edit and applies a transfer to the open photo last | a modal holds conflicting input while the job runs | the open photo is checked again on completion | each failed photo is reported alongside the successful count |
 | Histogram and clipping display | first use starts a worker to build each tool's compute pipeline. The UI polls for it and the clipping composites share one program across sizes | none | the device resources belong to the editor, independent of the selected photo | a disconnected compiler is logged |
 | Developed-thumbnail refresh (`app/sidecar_persistence/developed_thumbnail.rs`) | after each save of the open photo, a `calibraw-developed-thumbnail-check` thread checks the cached developed thumbnail against the sidecar, which on Android reads it through the storage provider, so never on the UI thread; a stale or missing one queues a render from the preview once it is current, read back on a `calibraw-developed-thumbnail` thread | a newer save replaces the check slot, dropping the older result | a check is applied only while its document is open; the render starts only while the job's revision is the saved one | a failed check queues the render; a failed render is logged |
@@ -500,7 +521,8 @@ Costly work has two tiers (`RenderTier`): previews render Draft while a control,
 handle or the view is dragged, and render the Output stage again in Final once it is
 released (`refine_draft_render`); exports always render Final. Draft builds the light
 bake and the air light more coarsely, and gathers the effects whose registry row says
-`draft: true` (Lens Blur) more coarsely; it coarsens detail, never the look, and Final
+`draft: true` (Lens Blur, and the Glow, whose slot narrows it to the Shape style,
+`MaskData::has_draft_tier`) more coarsely; it coarsens detail, never the look, and Final
 does not depend on it. A partial Output render counts the tier as read by the parts
 with an effect that has a Draft tier or reads the scene bake: such a part keeps a
 Final result through a Draft render it does not otherwise need, and renders again
@@ -574,8 +596,18 @@ production `ShaderManager` composes.
     `take_input_events`), the keyboard layout in use
     (`keyboard_layout/`: the compositor's or X server's keymap through
     libxkbcommon, `MapVirtualKeyExW` on Windows, `UCKeyTranslate` on macOS),
-    which `keyboard_layout` hands to the shortcut labels once a frame, and, on
-    Windows, the NVIDIA driver profile that keeps G-SYNC off for the window.
+    which `keyboard_layout` hands to the shortcut labels once a frame, on
+    Windows the NVIDIA driver profile that keeps G-SYNC off for the window,
+    and "Open with": `open_requests` holds the newest request (command-line
+    paths, the files a later launch handed over, the files macOS sends to
+    the app delegate through the `vendor/winit` patch), classified as
+    `OpenRequest`, which the app takes through `take_open_request` once it
+    may open a photo; `single_instance` lets a launch with files hand them
+    to the running window (`org.freedesktop.Application` on the D-Bus session
+    bus on Linux, a per-session named pipe on Windows) before it starts a
+    diagnostics session or a window; on Linux `wayland_activation` raises the
+    window with the launcher's `xdg_activation_v1` token. `ui_wake` wakes the
+    UI for the menu bar and the open requests.
   - Stateless desktop services are free functions: `FileDialog` (`rfd`),
     `trash`, `show_fatal_message`, camera-profile search folders.
   - `platform::fake::FakePlatform` (tests) takes any `PlatformCaps` and
@@ -599,6 +631,14 @@ production `ShaderManager` composes.
   be read and published from it like `.calibraw` sidecars
   (`calibraw_ffi::android::xmp`); `<photo>.xmp` is renamed and deleted with its
   photo, as `raw_companion_paths` does on desktop.
+- Android exports go where Settings › Export folder says
+  (`PublishedExportLocation`): MediaStore's `Pictures/CalibRaw`, beside the
+  photo through its `TreeLibraryStore` (`storeExport`), or a folder picked
+  for each export task. A task takes its `TaskLocation` when it starts; with
+  Ask it waits in `ExportState::folder_request` for the picker. The picked
+  folder's grant is never persisted, so it stays out of `LinkedFolders`, and
+  it is written through a throwaway `TreeLibraryStore`. A copy into a folder
+  that fails falls back to MediaStore, and the person is told.
 - Media-library previews: Java owns the cache directory (`ThumbnailCache`:
   trimming, size, clearing); `calibraw-ffi` names, reads and writes the files in
   it, so a cached preview needs no JNI call. The listing reports the size and

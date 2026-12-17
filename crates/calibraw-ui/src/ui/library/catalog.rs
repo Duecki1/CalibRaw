@@ -365,9 +365,8 @@ pub(super) fn thumbnail_cover_uv(
 /// A painted thumbnail.
 pub(super) struct ThumbnailTile {
     pub(super) response: egui::Response,
-    /// Bottom edge of the badges in the top-right corner, or the tile's top
-    /// edge when it has none.
-    pub(super) corner_badges_bottom: f32,
+    /// The badges painted so far, which the review badge joins.
+    pub(super) badges: BadgeSlots,
 }
 
 /// Paints a thumbnail and its badges. The grid handles the keyboard, so
@@ -426,29 +425,24 @@ pub(super) fn thumbnail_tile(
         );
     }
 
-    let mut corner_badges_bottom = rect.top();
+    let mut badges = BadgeSlots::new(tile_rect);
+    // Selecting shows the check on every tile, so no badge hides under it.
+    if selected.is_some() {
+        badges.reserve(thumbnail_check_rect(tile_rect));
+    }
     let stale = entry.edits.is_stale();
     let edit_badge = EditBadge {
         edited: entry.asset.metadata.edited,
         stale,
     };
-    let mut corner_inset = 0.0;
-    if let Some(pill) = paint_edit_badge(ui, tile_rect, edit_badge) {
-        corner_inset = corner_inset_beside(tile_rect, pill);
-        corner_badges_bottom = pill.bottom();
-    }
+    paint_edit_badge(ui, &mut badges, edit_badge);
     if entry.texture.is_some() {
-        if let Some(badge) = rendered_format_label(&entry.asset.display_name)
-            .and_then(|label| paint_format_badge(ui, tile_rect, label, corner_inset))
-        {
-            corner_badges_bottom = corner_badges_bottom.max(badge.bottom());
+        if let Some(label) = rendered_format_label(&entry.asset.display_name) {
+            paint_format_badge(ui, &mut badges, label);
         }
     }
 
-    ThumbnailTile {
-        response,
-        corner_badges_bottom,
-    }
+    ThumbnailTile { response, badges }
 }
 
 /// Outlines a selected thumbnail and tints it, and rings the active one.
@@ -518,6 +512,14 @@ const CHECK_INSET: f32 = 7.0;
 /// The check's hit square.
 pub(super) const CHECK_HIT_EDGE: f32 = 42.0;
 
+/// The select check's circle on the thumbnail at `thumbnail_rect`.
+fn thumbnail_check_rect(thumbnail_rect: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_size(
+        thumbnail_rect.min + egui::Vec2::splat(CHECK_INSET),
+        egui::Vec2::splat(CHECK_EDGE),
+    )
+}
+
 /// The round check in a thumbnail's corner that adds it to the selection
 /// or removes it, without opening the photo.
 pub(super) fn thumbnail_check_circle(
@@ -560,7 +562,7 @@ pub(super) fn thumbnail_check_circle(
         )
     });
     let radius = CHECK_EDGE * 0.5;
-    let center = thumbnail_rect.min + egui::Vec2::splat(CHECK_INSET + radius);
+    let center = thumbnail_check_rect(thumbnail_rect).center();
     let painter = ui.painter_at(thumbnail_rect);
     let fill = if selected {
         ui.visuals().selection.bg_fill

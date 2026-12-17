@@ -90,6 +90,19 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl EditSelection {
+    /// Every setting: an edit transferred whole.
+    pub const ALL: Self = Self {
+        adjustment_groups: AdjustmentGroupSet::ALL,
+        raw_processing: true,
+        geometry: true,
+        camera_profile: true,
+        masks: true,
+        ai_masks: true,
+        lens_correction: true,
+        lut: true,
+        camera_match: true,
+    };
+
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }

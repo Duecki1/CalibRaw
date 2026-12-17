@@ -1,7 +1,9 @@
 # CalibRaw's winit patch
 
 Source: the published `winit` 0.30.13 crate, with its Apache-2.0 license retained.
-All upstream source is unchanged except:
+All upstream source is unchanged except the two patches below.
+
+## Android: Destroy and recreation
 
 - `src/platform_impl/android/mod.rs`: exit on `MainEvent::Destroy`, and release
   the process-wide event-loop creation guard when the Android loop drops.
@@ -19,4 +21,18 @@ only after android-activity has notified Java that the native thread stopped.
 That lets the next Activity race the old loop's guard reset. The owned loop
 instead drops before `android_main` returns and before that notification.
 
-No desktop, numerical, shader or input behavior is changed by this patch.
+## macOS: forward `application:openURLs:`
+
+- `src/platform/macos.rs`: `set_open_files_handler`, a public function.
+- `src/platform_impl/macos/app_state.rs`: the application delegate implements
+  `application:openURLs:` and passes the local file URLs to that handler.
+- `Cargo.toml` (and `Cargo.toml.orig`): the `NSURL` feature of
+  `objc2-foundation`.
+
+macOS sends the documents a person opens with an app (Finder's Open With, a
+drop on the Dock icon, `open -a`) to the application delegate as
+`application:openURLs:`, on a cold start while `[NSApp run]` launches, before
+any window exists. winit 0.30 sets its own delegate in `EventLoop::new`, and
+eframe offers no hook between that and the run, so CalibRaw cannot add the
+method itself. Nothing changes unless a handler is set. Upstream winit has no
+equivalent in 0.30; remove this part when a release forwards opened files.

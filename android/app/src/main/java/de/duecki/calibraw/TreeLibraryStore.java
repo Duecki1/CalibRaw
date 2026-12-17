@@ -417,27 +417,75 @@ final class TreeLibraryStore implements LibraryStore {
         String normalized = normalizeFolder(folder);
         Map<String, Entry> entries = refresh(normalized);
         String name = uniqueName(entries, AndroidStorageContract.safeRawName(requestedName));
+        storeNew(input, normalized, name, StorageManager.MAX_RAW_IMPORT_BYTES);
+        return new Stored(photoUri(normalized, name), name);
+    }
 
+    /** An export saved in a folder: where it is, for notices, and its document, for sharing. */
+    static final class StoredExport {
+        final String location;
+        final String documentUri;
+
+        StoredExport(String location, String documentUri) {
+            this.location = location;
+            this.documentUri = documentUri;
+        }
+    }
+
+    /**
+     * Copies the export at {@code cached} into {@code folder} as {@code requestedName}, numbered
+     * on ("name-1.jpg") when the name is taken, so it never replaces a file.
+     */
+    StoredExport storeExport(File cached, String folder, String requestedName, String mimeType)
+            throws Exception {
+        String normalized = normalizeFolder(folder);
+        String name = uniqueName(
+                refresh(normalized),
+                AndroidStorageContract.safeImageName(
+                        requestedName, AndroidStorageContract.normalizeExportMimeType(mimeType)));
+        Entry stored;
+        try (InputStream input = new FileInputStream(cached)) {
+            // Exports have no import limit: a TIFF can pass 2 GB.
+            stored = storeNew(input, normalized, name, Long.MAX_VALUE);
+        }
+        return new StoredExport(
+                displayPath(normalized, name), documentUri(stored.documentId).toString());
+    }
+
+    /** The folder of the photo at {@code raw}, relative to this tree. */
+    String folderOf(Uri raw, String displayName) {
+        return place(raw, displayName).folder;
+    }
+
+    /**
+     * Writes {@code input} into a new file {@code name} in {@code folder}, under a temporary name
+     * that takes {@code name} once complete where the provider can rename, and returns the file
+     * as the provider then reports it; a provider may give a renamed document another ID.
+     * Both files are created as {@link #MIME_UNKNOWN}: a provider appends the extension of a
+     * known type to a name that lacks it, which {@link #createExact} refuses.
+     */
+    private Entry storeNew(InputStream input, String folder, String name, long maximumBytes)
+            throws Exception {
         Entry target = createExact(
-                normalized, AndroidStorageContract.importPartialName(name), MIME_UNKNOWN);
+                folder, AndroidStorageContract.importPartialName(name), MIME_UNKNOWN);
         boolean renameToFinish = target.supportsRename();
         if (!renameToFinish) {
-            deleteQuietly(normalized, target);
-            target = createExact(normalized, name, MIME_UNKNOWN);
+            deleteQuietly(folder, target);
+            target = createExact(folder, name, MIME_UNKNOWN);
         }
         boolean completed = false;
         try {
-            target = write(normalized, target, "w", input, StorageManager.MAX_RAW_IMPORT_BYTES);
+            target = write(folder, target, "w", input, maximumBytes);
             if (renameToFinish) {
-                target = renameExact(normalized, target, name);
+                target = renameExact(folder, target, name);
             }
             completed = true;
-            return new Stored(photoUri(normalized, name), name);
+            return target;
         } finally {
             if (!completed) {
-                deleteQuietly(normalized, target);
+                deleteQuietly(folder, target);
             }
-            noteWrite(normalized);
+            noteWrite(folder);
         }
     }
 

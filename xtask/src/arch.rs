@@ -119,6 +119,7 @@ const SOURCE_RULES: &[SourceRule] = &[
             "objc2",
             "objc2_app_kit",
             "objc2_foundation",
+            "winit",
             "env_logger",
             "android_logger",
         ],

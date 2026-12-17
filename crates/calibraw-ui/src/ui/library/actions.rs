@@ -1,4 +1,5 @@
 use super::*;
+use crate::export_folders::PublishedExportLocation;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{FilmSource, FilmStock};
 use egui_phosphor::bold;
@@ -16,6 +17,10 @@ pub(crate) enum LibraryAction {
     /// Opens the dialog that chooses which settings Copy adjustments takes.
     ChooseAdjustmentsToCopy(LibraryAsset),
     PasteAdjustments(Vec<LibraryAsset>),
+    /// Saves the photo's edit as an edit file.
+    ExportEdit(LibraryAsset),
+    /// Applies an edit file to the photo.
+    ImportEdit(LibraryAsset),
     ApplyPreset(Vec<LibraryAsset>, PathBuf),
     SetFilm(Vec<LibraryAsset>, FilmSource),
     Copy(Vec<LibraryAsset>),
@@ -211,6 +216,27 @@ fn adjustment_actions_menu(
     {
         return Some(LibraryAction::PasteAdjustments(assets.to_vec()));
     }
+    if app.caps().edit_files {
+        let edit_files = enabled && single.is_some() && !app.develop_ui.edit_packages.busy();
+        if menu_row(
+            ui,
+            edit_files,
+            MenuItem::new(tr("Export edit…")).icon(bold::FILE_ARROW_UP),
+        )
+        .clicked()
+        {
+            return single.cloned().map(LibraryAction::ExportEdit);
+        }
+        if menu_row(
+            ui,
+            edit_files,
+            MenuItem::new(tr("Import edit…")).icon(bold::FILE_ARROW_DOWN),
+        )
+        .clicked()
+        {
+            return single.cloned().map(LibraryAction::ImportEdit);
+        }
+    }
     None
 }
 
@@ -355,13 +381,15 @@ pub(crate) fn apply_library_action(
         LibraryAction::CopyAdjustments(..)
             | LibraryAction::ChooseAdjustmentsToCopy(..)
             | LibraryAction::PasteAdjustments(..)
+            | LibraryAction::ExportEdit(..)
+            | LibraryAction::ImportEdit(..)
             | LibraryAction::ApplyPreset(..)
             | LibraryAction::ResetAdjustments(..)
             | LibraryAction::SetFilm(..)
     );
     if adjustment && app.caps().has_media_library() {
         // The worker needs to know which selected photo belongs to the editor.
-        if app.android.picker_pending || app.develop.load_receiver.is_some() {
+        if app.android.picker_pending || app.develop.running_load.is_some() {
             app.library.status = tr("Wait for the current photo to finish opening.").to_owned();
             return;
         }
@@ -391,6 +419,8 @@ pub(crate) fn apply_library_action(
         LibraryAction::CopyAdjustments(asset) => copy_adjustments(app, asset, false, frame),
         LibraryAction::ChooseAdjustmentsToCopy(asset) => copy_adjustments(app, asset, true, frame),
         LibraryAction::PasteAdjustments(assets) => inspect_adjustment_paste(app, assets, frame),
+        LibraryAction::ExportEdit(asset) => app.export_edit(asset, frame),
+        LibraryAction::ImportEdit(asset) => app.import_edit(asset),
         LibraryAction::ApplyPreset(assets, preset) => {
             apply_library_preset(app, assets, &preset, frame);
         }
@@ -1056,8 +1086,11 @@ pub(crate) fn show_library_action_overlays(
     // panel's.
     let watermark = app.export.watermark.view();
     let frame_view = app.batch_frame_view();
-    // Folder exports ask where to save; media-library exports are published.
+    // Folder exports ask where to save; media-library exports are published
+    // where the Export folder setting says, which may also ask.
     let publishes = app.caps().has_media_library();
+    let published_location = app.published_export_location();
+    let media_store = app.platform.export_location_label();
     let presets = app.presets.all();
     let luts = app.luts.entries();
     if let Some(dialog) = app.library.export_dialog.as_mut() {
@@ -1068,17 +1101,31 @@ pub(crate) fn show_library_action_overlays(
             tr_fmt("Export {count} images", &[("count", &count)])
         };
         let help = if publishes {
-            tr("Exports are saved to Pictures/CalibRaw. File names are generated from each photo's name.")
+            match published_location {
+                PublishedExportLocation::CalibRawFolder => tr_fmt(
+                    "Exports are saved to {location}. File names are generated from each photo's name.",
+                    &[("location", &media_store)],
+                ),
+                PublishedExportLocation::PhotoFolder => tr_fmt(
+                    "Exports are saved next to each photo; photos in CalibRaw's library go to {location}. File names are generated from each photo's name.",
+                    &[("location", &media_store)],
+                ),
+                PublishedExportLocation::Ask => tr(
+                    "Choose the folder after pressing Export. File names are generated from each photo's name.",
+                )
+                .to_owned(),
+            }
         } else if count > 1 {
-            tr("A destination folder will be selected for the batch. File names are generated from each photo's name.")
+            tr("A destination folder will be selected for the batch. File names are generated from each photo's name.").to_owned()
         } else {
-            tr("Choose the output file after pressing Export.")
+            tr("Choose the output file after pressing Export.").to_owned()
         };
-        let label = match (count, publishes) {
-            (1, false) => tr("Export 1 image…").to_owned(),
-            (1, true) => tr("Export 1 image").to_owned(),
-            (_, false) => tr_fmt("Export {count} images…", &[("count", &count)]),
-            (_, true) => tr_fmt("Export {count} images", &[("count", &count)]),
+        let asks = !publishes || published_location == PublishedExportLocation::Ask;
+        let label = match (count, asks) {
+            (1, true) => tr("Export 1 image…").to_owned(),
+            (1, false) => tr("Export 1 image").to_owned(),
+            (_, true) => tr_fmt("Export {count} images…", &[("count", &count)]),
+            (_, false) => tr_fmt("Export {count} images", &[("count", &count)]),
         };
         moduwu_design::Dialog::new("library-export-dialog", title)
             .size(moduwu_design::DialogSize::Wide)

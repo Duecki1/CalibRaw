@@ -640,6 +640,11 @@ fn shared_constants_and_effect_ids_match_rust() {
         constant("STYLED_GLOW_MAP_LONG"),
         super::styled_glow::STYLED_GLOW_MAP_LONG
     );
+    // The shape pass's uniform tells it the Draft tier with this value.
+    assert_eq!(
+        constant("STYLED_GLOW_SHAPE_DRAFT"),
+        super::styled_glow::STYLED_GLOW_SHAPE_DRAFT
+    );
     // Lens Blur's textures and sums are sized from these.
     assert_eq!(
         constant("DEFOCUS_LOCAL_BINS") as usize,
@@ -1325,6 +1330,7 @@ fn banded_entry_points_offset_their_invocations() {
         "xtrans_markesteijn_smooth",
         "xtrans_demosaic_finish",
         "build_styled_glow_map_level",
+        "build_styled_glow_shape",
     ] {
         assert!(
             shaders::entry_reads_dispatch_band(name),

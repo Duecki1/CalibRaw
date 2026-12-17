@@ -1,6 +1,6 @@
 use crate::app::FrameStyle;
 use crate::edit_in::{EditInFormat, ExternalEditor};
-use crate::export_folders::{EditInFolder, ExportFolder};
+use crate::export_folders::{EditInFolder, ExportFolder, PublishedExportLocation};
 use crate::pipeline::{
     CameraProfileMode, Carousel, ExportBitDepth, ExportFormat, ExportResizeMode, ExportSettings,
     FrameColor, OutputColorSpace, OutputRatio, WatermarkAnchor, WatermarkOpacity,
@@ -53,6 +53,28 @@ pub(crate) enum MaskListPlacement {
     Docked,
 }
 
+/// The corner of the docked arrangement's canvas the floating mask list and
+/// the side strip sit in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MaskListCorner {
+    TopLeft,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl MaskListCorner {
+    pub(crate) fn is_left(self) -> bool {
+        matches!(self, Self::TopLeft | Self::BottomLeft)
+    }
+
+    pub(crate) fn is_top(self) -> bool {
+        matches!(self, Self::TopLeft | Self::TopRight)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MaskOverlayTint {
@@ -70,10 +92,15 @@ pub(crate) enum MaskOverlayTint {
 pub(crate) struct PerformanceSettings {
     pub develop_histogram_open: bool,
     pub mask_list_placement: MaskListPlacement,
-    /// The docked arrangement's mask list is collapsed into the strip along
-    /// the photo's right edge, wherever it is placed expanded. Android
-    /// starts collapsed; only its tablets dock the list.
+    /// The docked arrangement's mask list is collapsed into the side strip,
+    /// in the list's corner, wherever it is placed expanded. Android starts
+    /// collapsed; only its tablets dock the list.
     pub mask_list_collapsed: bool,
+    /// The canvas corner the floating mask list and side strip sit in.
+    /// Missing in files written before it existed: the top right, where they
+    /// always were.
+    #[serde(deserialize_with = "lenient")]
+    pub mask_list_corner: MaskListCorner,
     pub mask_overlay_tint: MaskOverlayTint,
     /// Draw the histogram over the preview.
     pub develop_histogram_overlay: bool,
@@ -127,6 +154,14 @@ pub(crate) struct PerformanceSettings {
     /// Missing in files written before it existed: automatic.
     #[serde(deserialize_with = "lenient")]
     pub compare_orientation: crate::app::CompareOrientation,
+    /// The guide over the crop. Missing in files written before it existed,
+    /// which therefore show the rule of thirds as they did.
+    #[serde(deserialize_with = "lenient")]
+    pub crop_overlay: crate::app::CropOverlay,
+    /// Which way an asymmetric crop guide faces. Missing in files written
+    /// before it existed: unmirrored.
+    #[serde(deserialize_with = "lenient")]
+    pub crop_overlay_flip: crate::app::CropOverlayFlip,
     /// Opening a sidebar card closes the other open ones, except Mask Properties.
     /// Missing in files written before it existed, which therefore turn it on.
     pub close_other_cards: bool,
@@ -155,11 +190,20 @@ pub(crate) struct PerformanceSettings {
     /// without a frame as they did.
     #[serde(deserialize_with = "lenient")]
     pub export_frame: SavedFrame,
-    /// Where export dialogs open; folder storage only. Missing in files
-    /// written before it existed, which therefore open in the photo's folder
-    /// as they did.
+    /// Where export dialogs open, possibly the folder of the last image
+    /// export; folder storage only. Missing in files written before it
+    /// existed, which therefore open in the photo's folder as they did.
     #[serde(deserialize_with = "lenient")]
     pub export_folder: ExportFolder,
+    /// The folder the last image export from an export dialog was saved in,
+    /// which `ExportFolder::LastExport` opens; folder storage only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_export_folder: Option<PathBuf>,
+    /// Where exports are published; media library with linked folders only.
+    /// Missing in files written before it existed, which therefore keep
+    /// exporting to Pictures/CalibRaw as they did.
+    #[serde(deserialize_with = "lenient")]
+    pub export_location: PublishedExportLocation,
     /// Where Edit In saves its copy, the file it renders and the editors it
     /// offers; folder storage only (`crate::edit_in`).
     /// How finely Edit Replay breaks the edit into stages. Missing in files
@@ -733,6 +777,7 @@ impl PerformanceSettings {
             develop_histogram_open: caps.is_desktop(),
             mask_list_placement: MaskListPlacement::default(),
             mask_list_collapsed: caps.is_mobile(),
+            mask_list_corner: MaskListCorner::default(),
             mask_overlay_tint: MaskOverlayTint::default(),
             develop_histogram_overlay: caps.is_mobile(),
             tone_curve_overlay_vertical: true,
@@ -758,6 +803,8 @@ impl PerformanceSettings {
             develop_sheet_size: crate::ui::develop_viewport::SheetSize::Auto,
             compare_layout: crate::app::CompareLayout::default(),
             compare_orientation: crate::app::CompareOrientation::default(),
+            crop_overlay: crate::app::CropOverlay::default(),
+            crop_overlay_flip: crate::app::CropOverlayFlip::default(),
             close_other_cards: true,
             develop_card_order: crate::app::DevelopCardOrder::default(),
             keyboard_shortcuts: crate::app::Shortcuts::default(),
@@ -770,6 +817,8 @@ impl PerformanceSettings {
             export_carousel: SavedCarousel::default(),
             export_frame: SavedFrame::default(),
             export_folder: ExportFolder::default(),
+            last_export_folder: None,
+            export_location: PublishedExportLocation::default(),
             edit_replay_detail: ReplayDetail::default(),
             edit_in_folder: EditInFolder::default(),
             edit_in_format: EditInFormat::default(),

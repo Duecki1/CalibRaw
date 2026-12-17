@@ -51,11 +51,13 @@ impl Sidebar {
 
     /// The tiles of a mask strip of `photo` running `orientation`. In the mask
     /// selector New mask is as wide as Add and as tall as a mask's thumbnail;
-    /// in the side strip it is as wide as one and short.
+    /// in the side strip it is as wide as one and short. The side strip's
+    /// pickers open left of it where `pickers_left`.
     pub(super) fn strip_tiles(
         ctx: &egui::Context,
         orientation: MaskStripOrientation,
         photo: Option<(egui::TextureId, [u32; 2])>,
+        pickers_left: bool,
     ) -> super::kind_picker::StripTiles {
         let [thumbnail, component_thumbnail] = selector_depths(photo);
         let touch = moduwu_design::Metrics::of(ctx).touch_layout;
@@ -69,6 +71,7 @@ impl Sidebar {
                 combine_extent: STRIP_COMBINE_EXTENT,
                 card_depth: thumbnail + 2.0 * SELECTION_RING_OFFSET,
                 min_along,
+                pickers_left,
             },
             MaskStripOrientation::Vertical => super::kind_picker::StripTiles {
                 orientation,
@@ -78,6 +81,7 @@ impl Sidebar {
                 combine_extent: SIDE_COMBINE_EXTENT,
                 card_depth: Self::SIDE_STRIP_CARD_DEPTH,
                 min_along,
+                pickers_left,
             },
         }
     }

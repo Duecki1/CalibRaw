@@ -248,9 +248,7 @@ pub fn publish_image(
     display_name: &str,
     mime_type: &str,
 ) -> Result<(), String> {
-    let path = path
-        .to_str()
-        .ok_or_else(|| "Android export cache path is not valid UTF-8".to_owned())?;
+    let path = export_cache_path(path)?;
     with_export_publisher(app, |env, export_publisher| {
         let path = env.new_string(path)?;
         let display_name = env.new_string(display_name)?;
@@ -268,4 +266,96 @@ pub fn publish_image(
         Ok(())
     })
     .map_err(|error| format!("could not publish Android image: {error:#}"))
+}
+
+/// Copies a finished export beside the photo at `photo_uri`, in its linked
+/// folder; the result arrives through [`take_export_publish_result`].
+pub fn publish_image_beside_photo(
+    app: &AndroidApp,
+    path: &Path,
+    display_name: &str,
+    mime_type: &str,
+    photo_uri: &str,
+    photo_name: &str,
+) -> Result<(), String> {
+    let path = export_cache_path(path)?;
+    with_export_publisher(app, |env, export_publisher| {
+        let path = env.new_string(path)?;
+        let display_name = env.new_string(display_name)?;
+        let mime_type = env.new_string(mime_type)?;
+        let photo_uri = env.new_string(photo_uri)?;
+        let photo_name = env.new_string(photo_name)?;
+        env.call_method(
+            export_publisher,
+            jni::jni_str!("publishImageBesidePhoto"),
+            jni::jni_sig!((JString, JString, JString, JString, JString) -> void),
+            &[
+                JValue::Object(&path),
+                JValue::Object(&display_name),
+                JValue::Object(&mime_type),
+                JValue::Object(&photo_uri),
+                JValue::Object(&photo_name),
+            ],
+        )?;
+        Ok(())
+    })
+    .map_err(|error| format!("could not save the export beside its photo: {error:#}"))
+}
+
+/// Copies a finished export into the picked folder `tree_uri`; the result
+/// arrives through [`take_export_publish_result`].
+pub fn publish_image_to_folder(
+    app: &AndroidApp,
+    path: &Path,
+    display_name: &str,
+    mime_type: &str,
+    tree_uri: &str,
+    label: &str,
+) -> Result<(), String> {
+    let path = export_cache_path(path)?;
+    with_export_publisher(app, |env, export_publisher| {
+        let path = env.new_string(path)?;
+        let display_name = env.new_string(display_name)?;
+        let mime_type = env.new_string(mime_type)?;
+        let tree_uri = env.new_string(tree_uri)?;
+        let label = env.new_string(label)?;
+        env.call_method(
+            export_publisher,
+            jni::jni_str!("publishImageToFolder"),
+            jni::jni_sig!((JString, JString, JString, JString, JString) -> void),
+            &[
+                JValue::Object(&path),
+                JValue::Object(&display_name),
+                JValue::Object(&mime_type),
+                JValue::Object(&tree_uri),
+                JValue::Object(&label),
+            ],
+        )?;
+        Ok(())
+    })
+    .map_err(|error| format!("could not save the export in the picked folder: {error:#}"))
+}
+
+/// Whether exports of the media-library photo at `uri` can be saved beside
+/// it, as a `StorageManager.photoFolderAccess` code: 0 in its linked folder,
+/// 1 not as it is in CalibRaw's own library, 2 not as its folder is no longer
+/// linked.
+pub fn photo_folder_access(app: &AndroidApp, uri: &str, display_name: &str) -> Result<i32, String> {
+    with_storage_manager(app, |env, storage_manager| {
+        let uri = env.new_string(uri)?;
+        let display_name = env.new_string(display_name)?;
+        env.call_method(
+            storage_manager,
+            jni::jni_str!("photoFolderAccess"),
+            jni::jni_sig!((JString, JString) -> i32),
+            &[JValue::Object(&uri), JValue::Object(&display_name)],
+        )?
+        .i()
+    })
+    .map_err(|error| format!("could not check the photo's folder: {error:#}"))
+}
+
+fn export_cache_path(path: &Path) -> Result<&str, String> {
+    path.to_str()
+        .ok_or_else(|| "Android export cache path is not valid UTF-8".to_owned())
 }

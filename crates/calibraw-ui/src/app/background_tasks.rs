@@ -138,6 +138,7 @@ impl CalibRawApp {
 fn export_task_view(task: &ExportTask) -> BackgroundTaskView {
     let title = match task.kind {
         ExportTaskKind::Replay => tr("Edit Replay").to_owned(),
+        ExportTaskKind::Masks => tr("Mask export").to_owned(),
         _ if task.total > 1 => tr_fmt(
             "Exporting {completed} / {total}",
             &[

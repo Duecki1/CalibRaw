@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 mod actions;
 mod adjustments;
+mod badges;
 mod catalog;
 mod clipboard;
 mod companions;
@@ -43,14 +44,15 @@ mod thumbnails;
 mod view;
 use hover::thumbnail_hover_overlay;
 pub(crate) use review::{
-    current_document_id, current_photo_asset, paint_review_badge, show_current_photo_review,
-    show_current_photo_review_row, show_review_feedback, take_review_key, ReviewChange,
-    ReviewFeedback,
+    current_photo_asset, paint_review_badge, show_current_photo_review,
+    show_current_photo_review_row, show_review_feedback, shown_document_id, take_review_key,
+    ReviewChange, ReviewFeedback,
 };
 pub(crate) use state::ReviewSave;
 
 use actions::*;
 use adjustments::*;
+use badges::*;
 use catalog::*;
 use clipboard::*;
 use companions::*;
@@ -74,9 +76,10 @@ pub(crate) use actions::{
     apply_library_action, show_current_photo_adjustment_actions, show_library_action_overlays,
     LibraryAction,
 };
-pub(crate) use adjustments::show_develop_adjustment_feedback;
+pub(crate) use adjustments::{apply_imported_edit, show_develop_adjustment_feedback};
+pub(crate) use badges::{paint_glyph_badge, BadgeSlots, Corner, BADGE_EDGE, MIN_BADGE_TILE_WIDTH};
 pub(crate) use companions::{
-    corner_inset_beside, paint_edit_badge, paint_format_badge, rendered_format_label, EditBadge,
+    paint_edit_badge, paint_format_badge, rendered_format_label, EditBadge,
 };
 pub(crate) use merge::{MergeKind, MergeOutcome};
 pub(crate) use thumbnails::{load_desktop_cached_thumbnail, load_reference_preview};
@@ -1041,6 +1044,7 @@ pub(crate) struct LibraryState {
     stack_raw_companions: bool,
     raw_companions: RawCompanions,
     selection: state::LibrarySelection,
+    grid_anchor: state::GridAnchor,
     reviews: state::ReviewWriter,
     image_clipboard: Option<ImageClipboard>,
     pub(crate) adjustment_clipboard: Option<AdjustmentClipboard>,

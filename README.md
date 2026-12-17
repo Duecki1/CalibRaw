@@ -56,6 +56,16 @@ Edit RAW files with sliders, curves, color grading and masks. AI tools can selec
 | **Windows** (x86_64 / ARM64) | Installer or portable `.zip` from the [latest release](https://github.com/Duecki1/CalibRaw/releases/latest) |
 | **macOS** (Apple Silicon / Intel) | `.zip` from the [latest release](https://github.com/Duecki1/CalibRaw/releases/latest) |
 
+Once installed, CalibRaw appears in "Open with" for RAW, TIFF, JPEG and PNG
+files, and opens a photo chosen there in the window already running:
+
+- **Linux:** Flatpak and `.deb` register it. An AppImage does once an
+  integration tool such as AppImageLauncher or Gear Lever installs its desktop
+  entry.
+- **Windows:** the installer registers it. The portable `.zip` registers
+  nothing; choose "Choose another app" and browse to `calibraw.exe`.
+- **macOS:** Finder's Open With lists the app.
+
 AI models are downloaded once, on first use and only after you agree; they are verified by SHA-256 and then run offline.
 
 ### Graphics requirements
@@ -136,7 +146,7 @@ Where more than one graphics API works, such as Direct3D 12 and Vulkan on Window
 Apply effects to the whole photo or stack them on a local mask. The Effects card adds Glow, Halation, Grain and Vignette in one click; every effect is in the Add menu. Each card keeps its main controls visible, with optional details collapsed. Hide a card to compare, reset its settings, or remove it independently. While their card is open, Relight, Light Rays, Radial Blur, Tilt-Shift and Vignette also show controls on the photo: drag a light or center into place, and rotate or widen the Tilt-Shift focus band directly.
 
 - **Blur & Movement:** Soften distractions with Blur, shape bokeh with Lens Blur and keep a range of depths in focus, add directional trails with Motion Blur, zoom or spin with Radial Blur, or keep a band in focus with Tilt Shift. Feather the mask for a smooth transition.
-- **Glow & Light Rays:** Glow spreads colored light from bright pixels selected by the mask, as Bloom, Diffusion, Halation, Motion or Streak, or as Star rays with 4, 6 or 8 points; Dispersion spreads red wider than blue, as diffraction does, and Split pulls the glow's red and blue apart, along a direction or outward from the center, while the photo stays in place; lower Core to keep a bright glow coloured instead of burning white. Turn on Self-illuminating to let the mask itself emit light, which Scene light lets fall on the surroundings, Fog and Smoke. Light Rays uses the mask to shape light shafts. Both can spread beyond the selection. Drag position pads to place a center or source; Precise position also lets you place a ray source beyond the image.
+- **Glow & Light Rays:** Glow spreads colored light from bright pixels selected by the mask, as Bloom, Diffusion, Halation, Motion or Streak, as Star rays with 4, 6 or 8 points, or as Shapes: hearts, stars, sparkles, polygons, rings and circles around each light; Dispersion spreads red wider than blue, as diffraction does, and Split pulls the glow's red and blue apart, along a direction or outward from the center, while the photo stays in place; lower Core to keep a bright glow coloured instead of burning white. Turn on Self-illuminating to let the mask itself emit light, which Scene light lets fall on the surroundings, Fog and Smoke. Light Rays uses the mask to shape light shafts. Both can spread beyond the selection. Drag position pads to place a center or source; Precise position also lets you place a ray source beyond the image.
 - **Relight:** Add a light that shapes the scene in depth. Drag the light on the photo (or use the same position pad as Light Rays) and scroll over it to move it in front of or behind the subject, and let nearer objects cast soft shadows. Surfaces facing the light brighten most; Ambient light dims the existing light for a stronger key light. Scene depth is generated automatically.
 - **Edge Glow & Neon:** Trace image contours with colored outlines and halos. Both effects stay inside the mask; Neon's Original image control retains the photo behind the lines, and its Scene light lets the lines light their surroundings.
 - **Fog & Smoke:** Add atmospheric haze or textured plumes. Fog's Scene depth control builds haze with distance; turn it off for an even-distance veil. Light glow makes both glow around Relight, Light Rays, Glow and Neon lights; Image lights adds the photo's own lamps, signs and lit windows in their colours.

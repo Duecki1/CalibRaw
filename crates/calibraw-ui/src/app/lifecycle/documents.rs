@@ -14,21 +14,40 @@ impl CalibRawApp {
             self.egui_ctx.request_repaint();
             return;
         }
+        let requested = (uri.to_owned(), display_name.to_owned());
         if self.android.picker_pending {
+            // The platform is still opening an earlier tap's file, which can
+            // mean copying all of it. The latest tap opens once it answers;
+            // other workflows own the picker, and the tap is dropped.
+            if let Some(open) = self.android.library_open.as_mut() {
+                open.next = (open.requested != requested).then_some(requested);
+            }
             return;
         }
 
+        let is_this_photo = |target: &crate::sidecar::SidecarTarget| {
+            matches!(
+                target,
+                crate::sidecar::SidecarTarget::Android {
+                    raw_uri,
+                    display_name: current_name,
+                } if raw_uri == uri && current_name == display_name
+            )
+        };
         let already_loaded = self.develop.loaded_raw.is_some()
             && self.develop.preview_raw.is_some()
             && self.preview.gpu_pipeline.is_some()
-            && matches!(
-                self.persistence.sidecar_target.as_ref(),
-                Some(crate::sidecar::SidecarTarget::Android {
-                    raw_uri,
-                    display_name: current_name,
-                }) if raw_uri == uri && current_name == display_name
-            );
-        if already_loaded {
+            && self
+                .persistence
+                .sidecar_target
+                .as_ref()
+                .is_some_and(is_this_photo);
+        let already_opening = self
+            .develop
+            .running_load
+            .as_ref()
+            .is_some_and(|load| is_this_photo(load.target()));
+        if already_loaded || already_opening {
             self.activate_tab(AppTab::Develop);
             self.ui.notice = None;
             self.refresh_status();
@@ -42,6 +61,10 @@ impl CalibRawApp {
         match self.platform.open_library_document(uri, display_name) {
             Ok(()) => {
                 self.android.picker_pending = true;
+                self.android.library_open = Some(LibraryOpen {
+                    requested,
+                    next: None,
+                });
                 self.ui.notice = None;
                 self.ui.status = tr_fmt(
                     "Opening {display_name}…",
@@ -55,35 +78,52 @@ impl CalibRawApp {
         }
     }
 
+    /// Opens the media-library photo again once its saved edit was replaced,
+    /// for the reason `after` gives.
     pub(crate) fn reload_android_library_document_after_reset(
         &mut self,
         uri: &str,
         display_name: &str,
+        after: ReloadAfter,
     ) {
         if self.android.picker_pending {
-            self.report_error(ErrorKind::OpenPhoto, tr_fmt("Could not reload {display_name} after resetting adjustments because another Android document operation is still pending.", &[("display_name", &display_name)]));
+            let message = match after {
+                ReloadAfter::Reset => tr_fmt("Could not reload {display_name} after resetting adjustments because another Android document operation is still pending.", &[("display_name", &display_name)]),
+                ReloadAfter::EditImport => tr_fmt("Could not reload {display_name} with its imported edit because another Android document operation is still pending.", &[("display_name", &display_name)]),
+            };
+            self.report_error(ErrorKind::OpenPhoto, message);
             return;
         }
         self.export.android_batch_load_pending = false;
-        self.android.pending_android_library_reset_reload = true;
+        self.android.pending_android_library_reload = Some(after);
         match self.platform.open_library_document(uri, display_name) {
             Ok(()) => {
                 self.android.picker_pending = true;
                 self.ui.notice = None;
-                self.ui.status = tr_fmt(
-                    "Reloading {display_name} after reset…",
-                    &[("display_name", &display_name)],
-                );
+                self.ui.status = match after {
+                    ReloadAfter::Reset => tr_fmt(
+                        "Reloading {display_name} after reset…",
+                        &[("display_name", &display_name)],
+                    ),
+                    ReloadAfter::EditImport => tr_fmt(
+                        "Reloading {display_name} with its imported edit…",
+                        &[("display_name", &display_name)],
+                    ),
+                };
             }
             Err(error) => {
-                self.android.pending_android_library_reset_reload = false;
-                self.report_error(
-                    ErrorKind::OpenPhoto,
-                    tr_fmt(
+                self.android.pending_android_library_reload = None;
+                let message = match after {
+                    ReloadAfter::Reset => tr_fmt(
                         "Could not reload {display_name} after resetting adjustments: {error}",
                         &[("display_name", &display_name), ("error", &error)],
                     ),
-                );
+                    ReloadAfter::EditImport => tr_fmt(
+                        "Could not reload {display_name} with its imported edit: {error}",
+                        &[("display_name", &display_name), ("error", &error)],
+                    ),
+                };
+                self.report_error(ErrorKind::OpenPhoto, message);
             }
         }
     }
@@ -95,11 +135,30 @@ impl CalibRawApp {
     /// Opens another photo from Develop's filmstrip or its previous/next
     /// shortcuts at the current zoom and position.
     pub(crate) fn switch_to_path(&mut self, path: PathBuf, frame: &eframe::Frame) {
-        let view = self.preview.kept_view();
+        // While a photo opens, the view it opens at is the one kept.
+        let view = if self.develop.running_load.is_some() {
+            self.develop.loading_view
+        } else {
+            self.preview.kept_view()
+        };
         self.open_path_at_view(path, view, frame);
     }
 
     fn open_path_at_view(&mut self, path: PathBuf, view: Option<KeptView>, frame: &eframe::Frame) {
+        // A user's open of the photo that is open or opening shows it in
+        // Develop as it is, with its history. A library AI-mask refresh
+        // needs the real reload.
+        let open_already = match &self.develop.running_load {
+            Some(load) => load.desktop_path() == Some(path.as_path()),
+            None => {
+                self.develop.current_path.as_deref() == Some(path.as_path())
+                    && self.preview.gpu_pipeline.is_some()
+            }
+        };
+        if open_already && !self.document_load_is_background() {
+            self.activate_tab(AppTab::Develop);
+            return;
+        }
         if self.ai.library_mask_refresh.is_some() {
             // Background refresh temporarily opens each document in Develop.
             // Preserve that loading context without interactive AI cancellation.
@@ -159,12 +218,20 @@ impl CalibRawApp {
         view: Option<KeptView>,
         frame: &eframe::Frame,
     ) {
-        if self.develop.load_receiver.is_some() {
-            if let Some(copy) = source.disposable_copy() {
-                remove_temporary_raw(copy);
+        let background = self.document_load_is_background()
+            || (self.caps().has_media_library() && self.export.android_batch_load_pending);
+        if let Some(running) = &self.develop.running_load {
+            // A batch export or a library AI-mask refresh waits for its load,
+            // and a background open never replaces a user's.
+            if running.background() || background {
+                if let Some(copy) = source.disposable_copy() {
+                    remove_temporary_raw(copy);
+                }
+                self.ui.notice =
+                    Some(tr("Wait for the current photo to finish opening.").to_owned());
+                return;
             }
-            self.ui.notice = Some(tr("Wait for the current photo to finish opening.").to_owned());
-            return;
+            self.abandon_document_load();
         }
         let Some(render_state) = frame.wgpu_render_state() else {
             if let Some(copy) = source.disposable_copy() {
@@ -209,6 +276,9 @@ impl CalibRawApp {
 
         let label = source.label.clone();
         let source_cleanup_on_spawn_failure = source.disposable_copy().map(Path::to_path_buf);
+        let (sender, receiver) = mpsc::channel();
+        let (running_load, cancelled) =
+            RunningLoad::new(receiver, source.sidecar_target.clone(), background);
         let job = DocumentLoadJob {
             decoded_raws: self.develop.decoded_raws.clone(),
             decode_gate: self.library.decode_gate(),
@@ -229,10 +299,11 @@ impl CalibRawApp {
             source,
             profile_reload,
             editing_time_override_ms,
+            cancelled,
         };
         let repaint = self.egui_ctx.clone();
-        let (sender, receiver) = mpsc::channel();
-        self.develop.load_receiver = Some(receiver);
+        let load_slot = Arc::clone(&self.develop.load_slot);
+        self.develop.running_load = Some(running_load);
         self.develop.loading_label = Some(label);
         self.develop.loading_view = view;
         self.ui.notice = None;
@@ -242,15 +313,22 @@ impl CalibRawApp {
         let spawn_result = std::thread::Builder::new()
             .name("calibraw-decode-preview".to_owned())
             .spawn(move || {
+                // Held until the result is sent or, for a replaced load
+                // whose receiver is gone, dropped, so the next load's graph
+                // is never allocated beside this one's.
+                let slot = load_slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let result = run_document_load(job);
                 let _ = sender.send(LoadEvent::Finished(result));
+                drop(slot);
                 repaint.request_repaint();
             });
         if let Err(error) = spawn_result {
             if let Some(path) = source_cleanup_on_spawn_failure {
                 remove_temporary_raw(&path);
             }
-            self.develop.load_receiver = None;
+            self.develop.running_load = None;
             self.develop.loading_label = None;
             self.develop.loading_view = None;
             self.develop_ui.loading_thumbnail.clear();
@@ -263,6 +341,16 @@ impl CalibRawApp {
             );
             self.refresh_status();
         }
+    }
+
+    /// Stops the running load for an open that replaces it. Its worker
+    /// stops at its next check and its result is never received.
+    fn abandon_document_load(&mut self) {
+        if let Some(label) = self.develop.loading_label.take() {
+            calibraw_core::diagnostics::record(format!("RAW open replaced: label=\"{label}\""));
+        }
+        self.develop.running_load = None;
+        self.develop.loading_view = None;
     }
 
     fn prepare_loading_thumbnail_for(&mut self, target: &crate::sidecar::SidecarTarget) {
@@ -344,13 +432,13 @@ impl CalibRawApp {
     pub(in crate::app) fn poll_load_worker(&mut self, frame: &eframe::Frame) {
         let received = self
             .develop
-            .load_receiver
+            .running_load
             .as_ref()
-            .map(|receiver| receiver.try_recv());
+            .map(RunningLoad::try_recv);
         let event = match received {
             Some(Ok(event)) => Some(event),
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                self.develop.load_receiver = None;
+                self.develop.running_load = None;
                 self.develop.loading_label = None;
                 self.develop.loading_view = None;
                 self.develop_ui.loading_thumbnail.clear();
@@ -370,7 +458,7 @@ impl CalibRawApp {
             return;
         };
 
-        self.develop.load_receiver = None;
+        self.develop.running_load = None;
         self.develop.loading_label = None;
         let kept_view = self.develop.loading_view.take();
         self.develop_ui.loading_thumbnail.clear();

@@ -67,17 +67,21 @@ raw-window-handle.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
+# The patched winit eframe uses (`vendor/winit`), for the files macOS sends to
+# the app delegate.
+winit = { version = "0.30.13", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "=5.19.0"
-# The versions winit uses, for the touchpad pinch it does not forward.
+# The versions winit uses, for the touchpad pinch it does not forward and
+# for raising the window (`staging`: xdg-activation).
 raw-window-handle.workspace = true
 wayland-backend = { version = "0.3.15", features = ["client_system"] }
 wayland-client = "0.31.14"
-wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging", "unstable"] }
 # The versions and features winit uses, for the keyboard layout of shortcut
 # labels; both load their system libraries at run time.
 x11rb = { version = "0.13.2", features = ["allow-unsafe-code", "dl-libxcb", "xkb"] }

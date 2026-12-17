@@ -19,11 +19,11 @@ pub use effects::{
     ColorFringeEffectSettings, ColorFringeStyle, ColorLane, DefocusEffectSettings,
     EdgeGlowEffectSettings, EffectControl, EffectControls, EffectDetails, EffectFamily,
     EffectInstances, EffectLanes, EffectOption, EffectPass, EffectReach, EffectSettings,
-    EffectSettingsVisitor, EffectStyle, FogEffectSettings, GlowEffectSettings, GlowSplitMode,
-    GlowStyle, GrainEffectSettings, HalationEffectSettings, ImageEffectSettings, ImageItem, Lane,
-    LaneName, LegacyHighlightGlowEffectSettings, LensBlurEffectSettings, LightColorMode,
-    LightRaysEffectSettings, LightShaftSource, LightShaftsEffectSettings, LightShaftsMode,
-    MaskEffect, MaskEffectCategory, MaskEffectSettings, MotionBlurEffectSettings,
+    EffectSettingsVisitor, EffectStyle, FogEffectSettings, GlowEffectSettings, GlowShape,
+    GlowSplitMode, GlowStyle, GrainEffectSettings, HalationEffectSettings, ImageEffectSettings,
+    ImageItem, Lane, LaneName, LegacyHighlightGlowEffectSettings, LensBlurEffectSettings,
+    LightColorMode, LightRaysEffectSettings, LightShaftSource, LightShaftsEffectSettings,
+    LightShaftsMode, MaskEffect, MaskEffectCategory, MaskEffectSettings, MotionBlurEffectSettings,
     NeonEffectSettings, PackContext, PixelateEffectSettings, RadialBlurEffectSettings,
     RadialBlurMode, ReachGroup, RelightEffectSettings, RelightLight, SceneNeed, SceneNeeds,
     SharpenEffectSettings, SmokeEffectSettings, StarPoints, StyledGlowEffectSettings, TextBlock,
@@ -38,6 +38,7 @@ mod edge_room;
 mod editing;
 mod layers;
 mod morphology;
+mod output;
 mod probability;
 mod range_filters;
 mod raster;
@@ -47,6 +48,7 @@ use area::*;
 pub use area::{object_prompt_coverage, Area};
 pub use brush::*;
 pub use layers::MaskRegion;
+pub use output::{MaskOutput, MaskOutputError};
 use probability::*;
 use range_filters::*;
 use raster::*;

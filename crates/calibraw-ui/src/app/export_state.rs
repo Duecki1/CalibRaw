@@ -138,6 +138,48 @@ impl AndroidLibraryExportTarget {
     }
 }
 
+/// Where a published export task's files go, fixed when the task starts so
+/// that changing the setting while it runs changes nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TaskLocation {
+    CalibRawFolder,
+    /// Beside each photo where it is in a linked folder; see
+    /// `CalibRawApp::resolve_publish_folder`.
+    PhotoFolder,
+    Picked(crate::platform::PickedFolder),
+}
+
+/// An export that waits for the export folder picker and starts in the
+/// folder picked. The photo exports record the document they were asked
+/// for, so they export nothing once another photo is open.
+pub(crate) enum ExportFolderRequest {
+    Single {
+        format: ExportFormat,
+        share: bool,
+        document_generation: u64,
+    },
+    Carousel {
+        carousel: crate::pipeline::Carousel,
+        format: ExportFormat,
+        share: bool,
+        document_generation: u64,
+    },
+    Replay {
+        document_generation: u64,
+    },
+    /// The open photo's masks, or only mask `only`.
+    Masks {
+        only: Option<usize>,
+        document_generation: u64,
+    },
+    Batch {
+        targets: Vec<AndroidLibraryExportTarget>,
+        settings: ExportSettings,
+        format: ExportFormat,
+        export_override: Box<ExportOverride>,
+    },
+}
+
 /// One photo of a Library AI refresh, which regenerates its AI masks and then
 /// its AI denoise.
 #[derive(Clone, Debug)]
@@ -192,6 +234,22 @@ pub(crate) struct LibraryBatchExportState {
     /// Edit In), and the file it was saved as.
     pub(super) edit_in: Option<crate::edit_in::EditInTarget>,
     pub(super) edit_in_file: Option<PathBuf>,
+    /// Where a media-library batch publishes; `CalibRawFolder` for folder
+    /// batches, which do not publish.
+    pub(super) location: TaskLocation,
+    /// Why the photo being exported is saved to the CalibRaw folder instead
+    /// of where `location` says, once that is known.
+    pub(super) current_elsewhere: Option<String>,
+    /// "{photo}: {reason}" for every photo saved to the CalibRaw folder
+    /// instead of where `location` says.
+    pub(super) saved_elsewhere: Vec<String>,
+    /// Whether the photo being exported is copied beside its photo, once
+    /// that is known.
+    pub(super) current_beside_photo: bool,
+    /// How many photos were saved beside their photo; with the Photo's
+    /// folder setting, a photo in CalibRaw's own library or one saved
+    /// elsewhere goes to the CalibRaw folder instead.
+    pub(super) beside_photo: usize,
 }
 
 /// A batch export's settings as chosen, which a media-library batch keeps for
@@ -234,6 +292,8 @@ pub(super) enum ExportTaskKind {
     Single,
     LibraryBatch,
     Replay,
+    /// The open photo's masks as images (`processing_export::mask_export`).
+    Masks,
 }
 
 /// The steps of one export, in order: the AI denoise its edit needs, then
@@ -301,6 +361,14 @@ pub(super) enum ExportTaskReceiver {
     Tiled(mpsc::Receiver<ExportItemEvent>),
     LibraryBatch(mpsc::Receiver<LibraryBatchExportEvent>),
     Replay(mpsc::Receiver<ReplayExportEvent>),
+    Masks(mpsc::Receiver<MaskExportEvent>),
+}
+
+pub(super) enum MaskExportEvent {
+    /// Output rows written, of all the files' rows together.
+    Progress { done: usize, total: usize },
+    /// The first file written, or why the export stopped.
+    Finished(Result<PathBuf, String>),
 }
 
 pub(super) enum ReplayExportEvent {
@@ -357,10 +425,12 @@ pub(super) enum ExportDestination {
         file: Arc<std::fs::File>,
         staging_dir: PathBuf,
     },
+    /// A file in the app's cache, copied to `folder` once it is rendered.
     AndroidGallery {
         path: PathBuf,
         display_name: String,
         format: ExportFormat,
+        folder: crate::platform::PublishFolder,
     },
 }
 
@@ -416,6 +486,9 @@ pub(crate) struct ExportTask {
     /// until its worker plans them, and between a batch's images.
     pub(super) steps: Option<ExportSteps>,
     pub(super) cancelling: bool,
+    /// Where a replay is published; single and carousel exports carry theirs
+    /// in their `ExportDestination`.
+    pub(super) publish_folder: Option<crate::platform::PublishFolder>,
 }
 
 pub(super) struct PreparedExportSource {
@@ -458,6 +531,15 @@ pub(super) struct LensCorrectionTaskRequest {
     pub(super) cached_raws: Option<(Arc<LoadedRaw>, Arc<LoadedRaw>)>,
 }
 
+/// A finished export being copied to where it goes.
+pub(crate) struct PendingPublish {
+    /// What the status line says meanwhile.
+    pub(crate) status: String,
+    /// It goes into a folder of the person's (beside the photo, or picked),
+    /// which the library may show.
+    pub(crate) into_folder: bool,
+}
+
 pub(crate) struct ExportState {
     pub(crate) format: ExportFormat,
     pub(crate) gpu_prewarm: Option<Arc<GpuProgramPrewarm>>,
@@ -471,7 +553,14 @@ pub(crate) struct ExportState {
     pub(crate) settings_unsaved: bool,
     pub(crate) task: Option<ExportTask>,
     pub(crate) batch: Option<LibraryBatchExportState>,
-    pub(crate) publish_pending: bool,
+    /// The finished export being copied to where it goes, which the
+    /// platform reports back.
+    pub(crate) publishing: Option<PendingPublish>,
+    /// The export waiting for the export folder picker.
+    pub(crate) folder_request: Option<ExportFolderRequest>,
+    /// Why the running single export, carousel or replay is saved to the
+    /// CalibRaw folder instead of where the setting says, once that is known.
+    pub(crate) saved_elsewhere: Option<String>,
     /// The platform is opening a photo for the media-library batch export.
     pub(crate) android_batch_load_pending: bool,
     /// MIME type to share the next finished single export or replay as; `None`
@@ -488,8 +577,10 @@ pub(crate) struct ExportState {
     pub(crate) frame: FrameState,
     /// Cuts the next export of the open photo into slides while it is on; see `app::carousel`.
     pub(crate) carousel: CarouselState,
-    /// The finished carousel being published, slide by slide.
+    /// The finished carousel or mask export being published, file by file.
     pub(crate) slide_publish: Option<processing_export::SlidePublish>,
+    /// Where the running mask export writes, one destination per mask.
+    pub(super) mask_destinations: Option<Vec<ExportDestination>>,
 }
 
 /// What the next export of the open photo writes, as the Export panel's Size

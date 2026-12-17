@@ -7,6 +7,7 @@ use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::camera_look::{CameraLook, CameraMatch};
 use crate::pipeline::{CardSwitch, FilmSettlement};
 use crate::sidecar::SidecarStart;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::RwLock;
 
 /// The load notice for edits migrated to the current sidecar format. It is
@@ -100,6 +101,55 @@ pub(super) struct DocumentLoadJob {
     pub(super) queue: wgpu::Queue,
     pub(super) programs: PreviewProgramSources,
     pub(super) platform: Arc<dyn Platform>,
+    /// Set when another open replaced this one (`RunningLoad`).
+    pub(super) cancelled: Arc<AtomicBool>,
+}
+
+/// The error of a decode given up because its open was replaced.
+#[derive(Debug)]
+struct LoadCancelled;
+
+impl std::fmt::Display for LoadCancelled {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("photo open was replaced")
+    }
+}
+
+impl std::error::Error for LoadCancelled {}
+
+/// Why the worker's steps after the decode stopped.
+enum Stop {
+    /// Another open replaced this one.
+    Cancelled,
+    Failed(String),
+}
+
+impl From<String> for Stop {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+/// Ends a replaced load before its decoded file is released: the Android
+/// copy is deleted and the descriptor closed with `source`. Nothing receives
+/// the failure, as the replaced load's receiver was dropped.
+fn replaced_before_decode_finished(source: DocumentSource, open_started: Instant) -> LoadFailure {
+    if let Some(copy) = source.disposable_copy() {
+        remove_temporary_raw(copy);
+    }
+    replaced(source.label, open_started)
+}
+
+fn replaced(label: String, open_started: Instant) -> LoadFailure {
+    calibraw_core::diagnostics::record(format!(
+        "RAW open worker replaced after {:.3}s",
+        open_started.elapsed().as_secs_f64()
+    ));
+    LoadFailure {
+        label,
+        message: LoadCancelled.to_string(),
+        unsupported: None,
+    }
 }
 
 type SidecarLookup = Result<Option<crate::sidecar::LoadedSidecar>, crate::sidecar::SidecarError>;
@@ -126,7 +176,13 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         queue,
         programs,
         platform,
+        cancelled,
     } = job;
+    let cancelled = || cancelled.load(Ordering::Acquire);
+    // A load replaced while it waited for the load slot ends here.
+    if cancelled() {
+        return Err(replaced_before_decode_finished(source, open_started));
+    }
 
     let sidecar_started = Instant::now();
     let loaded_sidecar = load_sidecar_for_target(&source.sidecar_target, &*platform);
@@ -157,6 +213,9 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
     };
     let profile_request =
         CameraProfileRequest::resolve(reload_profile, &loaded_sidecar, &camera_profiles);
+    if cancelled() {
+        return Err(replaced_before_decode_finished(source, open_started));
+    }
 
     let decode_started = Instant::now();
     let decoded = decode_cached(
@@ -165,7 +224,13 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         decode_request(&profile_request, &camera_profiles),
         &decode_gate,
         DecodePriority::Interactive,
+        &cancelled,
     );
+    // A decode that finished stays cached, so opening the photo again is
+    // instant; one given up at the gate returned `LoadCancelled`.
+    if cancelled() {
+        return Err(replaced_before_decode_finished(source, open_started));
+    }
     let unsupported_format = decoded.as_ref().err().and_then(UnsupportedFormat::of);
     match &decoded {
         Ok(decoded) => {
@@ -220,7 +285,14 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         loaded_sidecar,
         initial_exposure,
     );
-    let result = (|| {
+    let result = (|| -> Result<LoadedPreview, Stop> {
+        let stop_if_replaced = || {
+            if cancelled() {
+                Err(Stop::Cancelled)
+            } else {
+                Ok(())
+            }
+        };
         let decoded = decoded.map_err(|error| format!("{error:#}"))?;
         let original_raw = Arc::clone(&decoded.original);
         let InitialEdits {
@@ -254,6 +326,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             sidecar_needs_rewrite = true;
         }
         record_edit_state(&exposure, &masks);
+        stop_if_replaced()?;
         // The edit's programs compile beside the corrections, analyses and
         // proxy below; the preview pipeline then finds them compiled or
         // waits for the ones still compiling. Not on constrained devices:
@@ -317,6 +390,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
 
         let lens_state_saved = saved_lens.is_some();
         let hot_pixels_removed = source_removes_hot_pixels(&exposure, &original_raw);
+        stop_if_replaced()?;
         let (lens_correction, full_raw) = apply_saved_source_corrections(
             &decoded,
             hot_pixels_removed,
@@ -342,6 +416,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             && lens_correction.catalog.available
             && lens_correction.catalog.auto_match.is_none()
             && is_camera_raw_source(&original_raw, &label);
+        stop_if_replaced()?;
         if let crate::sidecar::SidecarTarget::Android {
             raw_uri,
             display_name,
@@ -380,6 +455,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
                 camera.filter(|_| exposure.card_on(CardSwitch::CameraMatch)),
             )
         };
+        stop_if_replaced()?;
         prepare_highlight_analysis(&full_raw, &rendered_exposure);
         // A first open matches at the default amount, a refit at the amount
         // the photo had; either way the photo is fitted anew.
@@ -398,6 +474,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             prepare_highlight_analysis(&full_raw, &exposure.source_reference());
         }
 
+        stop_if_replaced()?;
         let preview_raw = build_preview_proxy(
             &full_raw,
             preview_quality,
@@ -409,6 +486,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         let initial_params = GpuParams::new(&rendered_exposure, &masks, &preview_raw)
             .with_vignette_geometry(geometry)
             .with_look_lut(initial_look.as_ref());
+        stop_if_replaced()?;
         let pipeline = create_preview_pipeline(
             &device,
             &queue,
@@ -417,6 +495,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             programs,
             masks.masks.len(),
         )?;
+        stop_if_replaced()?;
         let fitted = camera_fit.and_then(|preview| {
             let fit_started = Instant::now();
             let fitted = crate::app::camera_match::automatic_look(
@@ -444,6 +523,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         // The sidecar still says pending.
         sidecar_needs_rewrite |= saved_pending_match;
         let look = rendered_look(creative_look, camera_match.look());
+        stop_if_replaced()?;
         let mask_source = if needs_canonical_mask_source(&masks) {
             Some(reconstruct_canonical_mask_source(
                 &pipeline,
@@ -463,6 +543,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             switched
         });
         let rendered_masks = switched_masks.as_ref().unwrap_or(&masks);
+        stop_if_replaced()?;
         let mask_upload_started = Instant::now();
         CalibRawApp::upload_preview_masks(&pipeline, &queue, rendered_masks, &preview_raw)?;
         calibraw_core::diagnostics::record(format!(
@@ -472,6 +553,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         let params = GpuParams::new(&rendered_exposure, rendered_masks, &preview_raw)
             .with_vignette_geometry(geometry)
             .with_look_lut(look.as_ref());
+        stop_if_replaced()?;
         let render_started = Instant::now();
         pipeline
             .recompute_with_remove(
@@ -530,15 +612,18 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         })
     })();
 
-    result.map_err(|message| {
-        calibraw_core::diagnostics::record(format!(
-            "RAW open worker failed after {:.3}s: {message}",
-            open_started.elapsed().as_secs_f64()
-        ));
-        LoadFailure {
-            label,
-            message,
-            unsupported: unsupported_format,
+    result.map_err(|stop| match stop {
+        Stop::Cancelled => replaced(label, open_started),
+        Stop::Failed(message) => {
+            calibraw_core::diagnostics::record(format!(
+                "RAW open worker failed after {:.3}s: {message}",
+                open_started.elapsed().as_secs_f64()
+            ));
+            LoadFailure {
+                label,
+                message,
+                unsupported: unsupported_format,
+            }
         }
     })
 }
@@ -574,6 +659,7 @@ pub(super) fn prepare_ahead_of_open(
         decode_request(&profile_request, &context.camera_profiles),
         &context.decode_gate,
         DecodePriority::Background,
+        &cancelled,
     )?;
     if cancelled() {
         return Ok(());
@@ -751,6 +837,7 @@ fn decode_cached(
     request: DecodeRequest,
     decode_gate: &RwLock<()>,
     priority: DecodePriority,
+    cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<RequestedDecode> {
     let key = DecodeKey::new(raw_cache_key_for_target(&source.sidecar_target), &request);
     // A decode that can match DCPs also serves the embedded matrix.
@@ -779,13 +866,28 @@ fn decode_cached(
                 raw
             };
             let poisoned = || anyhow::anyhow!(tr("RAW decode gate was poisoned"));
+            // A replaced open gives up before and right after waiting for the
+            // gate; its reservation is then removed and a caller waiting for
+            // the same photo decodes itself (`get_or_decode`). A decode that
+            // has started runs to the end: LibRaw's C API and Rawler have no
+            // way to interrupt one.
+            let give_up = || {
+                if cancelled() {
+                    Err(anyhow::Error::new(LoadCancelled))
+                } else {
+                    Ok(())
+                }
+            };
+            give_up()?;
             match priority {
                 DecodePriority::Interactive => {
                     let _exclusive = decode_gate.write().map_err(|_| poisoned())?;
+                    give_up()?;
                     decode()
                 }
                 DecodePriority::Background => {
                     let _shared = decode_gate.read().map_err(|_| poisoned())?;
+                    give_up()?;
                     decode()
                 }
             }
@@ -1345,4 +1447,46 @@ fn is_camera_raw_source(raw: &LoadedRaw, label: &str) -> bool {
     !raw.is_pre_demosaiced_raster()
         || (raw.is_camera_linear_raster()
             && crate::pipeline::is_camera_raw_path(std::path::Path::new(label)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replaced_open_gives_up_at_the_decode_gate() {
+        let cache = DecodedRawCache::new(2);
+        let gate = RwLock::new(());
+        let cancelled = AtomicBool::new(false);
+        // A missing file: a decode that ran would fail to read it instead.
+        let source = DocumentSource::desktop(
+            std::env::temp_dir().join("calibraw-replaced-open-missing.dng"),
+            String::new(),
+        );
+        let request = DecodeRequest {
+            mode: CameraProfileMode::Automatic,
+            folder: None,
+            profile: None,
+        };
+        let held = gate.write().unwrap();
+        let result = std::thread::scope(|scope| {
+            let decode = scope.spawn(|| {
+                decode_cached(
+                    &cache,
+                    &source,
+                    request.clone(),
+                    &gate,
+                    DecodePriority::Interactive,
+                    &|| cancelled.load(Ordering::Acquire),
+                )
+                .map(|_| ())
+            });
+            cancelled.store(true, Ordering::Release);
+            drop(held);
+            decode.join().unwrap()
+        });
+        assert!(result.unwrap_err().is::<LoadCancelled>());
+        let key = DecodeKey::new(raw_cache_key_for_target(&source.sidecar_target), &request);
+        assert!(cache.get_ready(&key).is_none());
+    }
 }

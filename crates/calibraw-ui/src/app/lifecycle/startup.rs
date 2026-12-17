@@ -129,7 +129,8 @@ impl CalibRawApp {
                 lens_correction_dirty: false,
                 hot_pixels_removed: false,
                 hot_pixels_failed: None,
-                load_receiver: None,
+                running_load: None,
+                load_slot: Default::default(),
                 loading_label: None,
                 loading_view: None,
                 image_status: tr("Open a RAW, TIFF, JPEG or PNG photo to get started.").to_owned(),
@@ -217,6 +218,7 @@ impl CalibRawApp {
                 mask_effect_mask: None,
                 effect_instances: Default::default(),
                 effect_graphics: Default::default(),
+                edit_packages: Default::default(),
                 tone_curve_tab: ToneCurveTab::default(),
                 color_grade_tab: ColorGradeTab::default(),
                 hsl_mixer_color: HslMixerColor::default(),
@@ -335,7 +337,9 @@ impl CalibRawApp {
                 settings_unsaved: false,
                 task: None,
                 batch: None,
-                publish_pending: false,
+                publishing: None,
+                folder_request: None,
+                saved_elsewhere: None,
                 android_batch_load_pending: false,
                 share_mime_type: None,
                 edit_in: None,
@@ -344,6 +348,7 @@ impl CalibRawApp {
                 frame: FrameState::new(performance.export_frame),
                 carousel: CarouselState::new(performance.export_carousel),
                 slide_publish: None,
+                mask_destinations: None,
             },
             persistence: PersistenceState {
                 history: edit_history,
@@ -389,6 +394,7 @@ impl CalibRawApp {
                 portrait_transparency: performance.portrait_transparency,
                 mask_list_placement: performance.mask_list_placement,
                 mask_list_collapsed: performance.mask_list_collapsed,
+                mask_list_corner: performance.mask_list_corner,
                 mask_overlay_tint: performance.mask_overlay_tint,
                 close_other_cards: performance.close_other_cards,
                 always_show_thumbnail_details: performance.always_show_thumbnail_details,
@@ -406,7 +412,11 @@ impl CalibRawApp {
                 new_photo_preset: performance.new_photo_preset.clone(),
                 camera_match_new_photos: performance.camera_match_new_photos,
                 export_name_template: performance.export_name_template.clone(),
-                export_folder: performance.export_folder.clone(),
+                export_folder: crate::export_folders::ExportFolderSetting::new(
+                    performance.export_folder.clone(),
+                    performance.last_export_folder.clone(),
+                ),
+                export_location: performance.export_location,
                 edit_replay_detail: performance.edit_replay_detail,
                 edit_in: crate::edit_in::EditInSettings {
                     folder: performance.edit_in_folder.clone(),
@@ -425,6 +435,8 @@ impl CalibRawApp {
                 develop_sheet_size: performance.develop_sheet_size,
                 compare_layout: performance.compare_layout,
                 compare_orientation: performance.compare_orientation,
+                crop_overlay: performance.crop_overlay,
+                crop_overlay_flip: performance.crop_overlay_flip,
                 language: performance.language,
                 onboarding_completed: performance.onboarding_completed,
                 subject_mask_quality_chosen: performance.subject_mask_quality_chosen,
@@ -455,6 +467,7 @@ impl CalibRawApp {
                 tab_before_settings: AppTab::default(),
                 sidebar_tab: SidebarTab::default(),
                 desktop_picker_receiver: None,
+                focus_after_open_request: false,
                 status: tr("Open a RAW, TIFF, JPEG or PNG photo to get started.").to_owned(),
                 adaptive_preview_backdrop: crate::ui::theme::CANVAS_BACKDROP,
                 notice: None,
@@ -463,7 +476,7 @@ impl CalibRawApp {
                 missing_lens_profile_prompt: None,
                 runtime_restart_prompt: None,
                 // Set below; the pending steps depend on the AI runtime state.
-                onboarding_step: None,
+                setup: None,
                 ai_qualities_preselected: false,
                 tip: None,
                 progress_tips: Default::default(),
@@ -499,8 +512,9 @@ impl CalibRawApp {
             foreground_operation: None,
             android: AndroidState {
                 picker_pending: false,
+                library_open: None,
                 companion_publishes: Vec::new(),
-                pending_android_library_reset_reload: false,
+                pending_android_library_reload: None,
                 camera_profile_folder_importing_label: None,
                 pending_android_profile_reload: None,
                 photo_import: None,
@@ -510,7 +524,7 @@ impl CalibRawApp {
         let mut app = app;
         app.load_saved_watermark();
         app.load_imported_fonts();
-        app.ui.onboarding_step = OnboardingStep::pending(&app).first().copied();
+        app.ui.setup = SetupFlow::open(&app);
         if caps.has_folders() {
             if let Some(folder) = last_library_folder.filter(|folder| folder.is_dir()) {
                 app.library

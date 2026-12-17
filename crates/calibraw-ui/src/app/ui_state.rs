@@ -1,4 +1,4 @@
-//! Application-level UI state: tabs, preferences, onboarding and platform chrome.
+//! Application-level UI state: tabs, preferences, setup and platform chrome.
 
 use super::*;
 
@@ -20,6 +20,8 @@ pub(crate) enum DesktopPickerEvent {
     WatermarkImage(Option<PathBuf>),
     /// A Text font or Image picture for the open effect-graphic request.
     EffectGraphic(Option<PathBuf>),
+    /// An edit file to import onto the photo that asked.
+    EditPackage(Option<PathBuf>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -40,6 +42,7 @@ pub(crate) struct PreferencesState {
     pub(crate) portrait_transparency: bool,
     pub(crate) mask_list_placement: crate::performance_settings::MaskListPlacement,
     pub(crate) mask_list_collapsed: bool,
+    pub(crate) mask_list_corner: crate::performance_settings::MaskListCorner,
     pub(crate) mask_overlay_tint: crate::performance_settings::MaskOverlayTint,
     pub(crate) close_other_cards: bool,
     /// Library and filmstrip thumbnails show their details card or name
@@ -57,7 +60,8 @@ pub(crate) struct PreferencesState {
     /// `None` until the setup question is answered, which counts as off.
     pub(crate) camera_match_new_photos: Option<bool>,
     pub(crate) export_name_template: String,
-    pub(crate) export_folder: crate::export_folders::ExportFolder,
+    pub(crate) export_folder: crate::export_folders::ExportFolderSetting,
+    pub(crate) export_location: crate::export_folders::PublishedExportLocation,
     pub(crate) edit_replay_detail: crate::services::replay::ReplayDetail,
     pub(crate) edit_in: crate::edit_in::EditInSettings,
     pub(crate) discord_rich_presence: bool,
@@ -75,6 +79,8 @@ pub(crate) struct PreferencesState {
     pub(crate) develop_sheet_size: crate::ui::develop_viewport::SheetSize,
     pub(crate) compare_layout: crate::app::CompareLayout,
     pub(crate) compare_orientation: crate::app::CompareOrientation,
+    pub(crate) crop_overlay: crate::app::CropOverlay,
+    pub(crate) crop_overlay_flip: crate::app::CropOverlayFlip,
     pub(crate) language: crate::i18n::LanguageChoice,
     pub(crate) onboarding_completed: bool,
     pub(crate) subject_mask_quality_chosen: bool,
@@ -92,21 +98,6 @@ pub(crate) struct PreferencesState {
     pub(crate) camera_profile_folder_label: Option<String>,
     pub(crate) camera_profile_auto_detect: bool,
     pub(crate) last_camera_profile: Option<PathBuf>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum OnboardingStep {
-    Appearance,
-    Preview,
-    AiQuality,
-    CopyPaste,
-    /// Whether new photos are matched to their camera's look.
-    CameraMatch,
-    ExportNames,
-    /// Desktop only: Android imports profiles from Settings.
-    CameraProfiles,
-    /// Desktop only, where Discord can be reached.
-    Discord,
 }
 
 /// A Settings dialog for a list too long for its card.
@@ -180,8 +171,9 @@ pub(crate) struct UiState {
     /// The message of the open restart prompt, shown after an ONNX Runtime
     /// choice changed while another runtime is already loaded.
     pub(crate) runtime_restart_prompt: Option<String>,
-    pub(crate) onboarding_step: Option<OnboardingStep>,
-    /// Setup's AI quality step has set the qualities not chosen yet to the
+    /// First-run setup, or the catch-up of questions added since, while open.
+    pub(crate) setup: Option<SetupFlow>,
+    /// Setup's AI quality section has set the qualities not chosen yet to the
     /// recommended ones in this run (`preselect_recommended_ai_qualities`).
     pub(in crate::app) ai_qualities_preselected: bool,
     /// The feature tip offered and not yet answered.
@@ -207,6 +199,10 @@ pub(crate) struct UiState {
     pub(crate) installed_editors_receiver:
         Option<mpsc::Receiver<Vec<crate::edit_in::ExternalEditor>>>,
     pub(crate) desktop_picker_receiver: Option<mpsc::Receiver<DesktopPickerEvent>>,
+    /// The window was asked to come forward for an open request last frame;
+    /// it is asked once more, as a minimized window takes focus only once
+    /// it has been restored.
+    pub(in crate::app) focus_after_open_request: bool,
     /// The platform was last asked for the soft keyboard's number layout.
     pub(in crate::app) numeric_keyboard: bool,
     /// The confirmation of the last rating or flag key, while it shows.
@@ -219,17 +215,31 @@ pub(crate) struct UiState {
 /// library reloads and imports. Idle where storage is folders.
 pub(crate) struct AndroidState {
     pub(crate) picker_pending: bool,
+    /// The library photo the pending picker request opens, and the photo
+    /// tapped since, which opens instead once the platform answers.
+    pub(crate) library_open: Option<LibraryOpen>,
     /// AI results being copied into the linked folder of their photo.
     pub(crate) companion_publishes: Vec<(
         crate::sidecar::PhotoCompanion,
         std::sync::mpsc::Receiver<Result<(), String>>,
     )>,
-    pub(crate) pending_android_library_reset_reload: bool,
+    /// Why the media-library photo is being opened again, while it is.
+    pub(crate) pending_android_library_reload: Option<crate::app::ReloadAfter>,
     pub(crate) camera_profile_folder_importing_label: Option<String>,
     pub(crate) pending_android_profile_reload: Option<ProfileReload>,
     /// A multi-photo import the library shows progress for, until the
     /// imported photos appear.
     pub(crate) photo_import: Option<PhotoImportStatus>,
+}
+
+/// A media-library photo by URI and display name.
+pub(crate) type LibraryDocument = (String, String);
+
+/// An interactive open of a media-library photo, while the platform opens it.
+pub(crate) struct LibraryOpen {
+    pub(crate) requested: LibraryDocument,
+    /// The latest photo tapped meanwhile.
+    pub(crate) next: Option<LibraryDocument>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

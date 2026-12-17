@@ -63,6 +63,10 @@ pub(crate) enum MaskStripCommand {
         component_index: usize,
         component: Box<MaskComponent>,
     },
+    /// Export the mask as an image (`processing_export::mask_export`).
+    ExportGroup {
+        mask_index: usize,
+    },
     CreateGroup(MaskKind),
     AddComponent(MaskKind, MaskCombineMode),
     SelectGroup(usize),
@@ -216,6 +220,10 @@ impl CalibRawApp {
             } => self.commit_mask_change(tr("Component copy"), Some(mask_index), true, |stack| {
                 stack.insert_component_copy(mask_index, component_index, *component, false)
             }),
+            MaskStripCommand::ExportGroup { mask_index } => {
+                self.export_masks(Some(mask_index));
+                false
+            }
             MaskStripCommand::CreateGroup(kind) => {
                 let Some((mask_index, _)) = self.masks.stack.add_mask(kind) else {
                     return false;

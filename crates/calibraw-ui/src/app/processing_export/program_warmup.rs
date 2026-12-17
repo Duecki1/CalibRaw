@@ -89,7 +89,7 @@ impl CalibRawApp {
             }
         };
         let idle = now.saturating_duration_since(since);
-        let busy = self.develop.load_receiver.is_some()
+        let busy = self.develop.running_load.is_some()
             || self.preview.processing_pending()
             || self.export.task.is_some()
             || crate::app::interaction::pointer_engaged(&self.egui_ctx);

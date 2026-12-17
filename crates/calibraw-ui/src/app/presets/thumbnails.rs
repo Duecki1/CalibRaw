@@ -91,7 +91,7 @@ impl CalibRawApp {
             })
             .cloned()
             .collect();
-        if missing.is_empty() || self.develop.load_receiver.is_some() {
+        if missing.is_empty() || self.develop.running_load.is_some() {
             return;
         }
         let (Some(gpu), Some(preview_raw), Some(open_raw)) = (

@@ -31,7 +31,7 @@ impl CalibRawApp {
             Some("the fitted preview is being rebuilt")
         } else if self.develop.lens_correction_dirty || self.lens_correction_busy() {
             Some("lens correction is running")
-        } else if self.develop.load_receiver.is_some() {
+        } else if self.develop.running_load.is_some() {
             Some("a photo is loading")
         } else if self.ai_denoise_running() {
             Some("AI denoise is running")

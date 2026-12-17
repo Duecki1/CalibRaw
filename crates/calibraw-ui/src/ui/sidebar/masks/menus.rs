@@ -5,12 +5,13 @@ use moduwu_design::MenuItem;
 
 impl Sidebar {
     /// The mask's menu: its name, then Rename, the duplicates, the
-    /// clipboard and Delete. Whether it applies is its eye and whether it
-    /// is inverted is the panel's Invert, so neither repeats here.
+    /// clipboard, its export and Delete. Whether it applies is its eye and
+    /// whether it is inverted is the panel's Invert, so neither repeats here.
     pub(super) fn mask_group_context_menu(
         ui: &mut Ui,
         mask: &LocalMask,
         can_add_group: bool,
+        can_export: bool,
         mask_index: usize,
         requests: &mut MaskStripRequests,
     ) {
@@ -66,6 +67,17 @@ impl Sidebar {
             .clicked()
         {
             requests.paste_mask = Some(mask_index);
+            ui.close();
+        }
+        ui.separator();
+        if ui
+            .add_enabled(
+                can_export,
+                MenuItem::new(tr("Export mask…")).icon(moduwu_design::Icon::Export),
+            )
+            .clicked()
+        {
+            requests.export_mask = Some(mask_index);
             ui.close();
         }
         ui.separator();

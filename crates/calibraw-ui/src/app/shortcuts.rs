@@ -130,6 +130,8 @@ pub(crate) enum ShortcutAction {
     CompareSplit,
     CompareTopBottom,
     NextRetouchSource,
+    NextCropOverlay,
+    TurnCropOverlay,
     ShowHistory,
     ShowInfo,
     FullScreen,
@@ -164,7 +166,7 @@ pub(crate) enum ShortcutAction {
 
 impl ShortcutAction {
     /// Every action, in the order the settings list them.
-    pub(crate) const ALL: [Self; 42] = [
+    pub(crate) const ALL: [Self; 44] = [
         Self::Undo,
         Self::Redo,
         Self::SaveEdits,
@@ -177,6 +179,8 @@ impl ShortcutAction {
         Self::CompareSplit,
         Self::CompareTopBottom,
         Self::NextRetouchSource,
+        Self::NextCropOverlay,
+        Self::TurnCropOverlay,
         Self::ShowHistory,
         Self::ShowInfo,
         Self::FullScreen,
@@ -249,6 +253,8 @@ impl ShortcutAction {
             Self::NextRetouchSource => {
                 tr("Try the next source for the latest Clone or Heal stroke")
             }
+            Self::NextCropOverlay => tr("Show the next crop overlay"),
+            Self::TurnCropOverlay => tr("Turn the crop overlay"),
             Self::ShowHistory => tr("Show or hide the edit history"),
             Self::ShowInfo => tr("Show or hide the photo info"),
             Self::FullScreen => tr("Show the photo full screen"),
@@ -296,6 +302,8 @@ impl ShortcutAction {
             | Self::CompareSplit
             | Self::CompareTopBottom
             | Self::NextRetouchSource
+            | Self::NextCropOverlay
+            | Self::TurnCropOverlay
             | Self::ShowHistory
             | Self::ShowInfo
             | Self::FullScreen => ShortcutGroup::General,
@@ -424,6 +432,16 @@ impl ShortcutAction {
             }
             // Lightroom's key for sampling another Heal source.
             Self::NextRetouchSource => &const { [KeyBinding::plain(Key::Slash)] },
+            // Lightroom's crop overlay keys.
+            Self::NextCropOverlay => &const { [KeyBinding::plain(Key::O)] },
+            Self::TurnCropOverlay => {
+                &const {
+                    [KeyBinding {
+                        shift: true,
+                        ..KeyBinding::plain(Key::O)
+                    }]
+                }
+            }
             Self::ShowHistory => &const { [KeyBinding::plain(Key::H)] },
             Self::ShowInfo => &const { [KeyBinding::plain(Key::I)] },
             // Lightroom's full-screen preview key.
@@ -502,6 +520,8 @@ impl ShortcutAction {
             Self::CompareSplit => "compare_split",
             Self::CompareTopBottom => "compare_top_bottom",
             Self::NextRetouchSource => "next_retouch_source",
+            Self::NextCropOverlay => "next_crop_overlay",
+            Self::TurnCropOverlay => "turn_crop_overlay",
             Self::ShowHistory => "show_history",
             Self::ShowInfo => "show_info",
             Self::FullScreen => "full_screen",

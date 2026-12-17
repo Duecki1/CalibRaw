@@ -46,14 +46,28 @@ fn physical_pixel_size(size: egui::Vec2, pixels_per_point: f32) -> [u32; 2] {
 pub(crate) struct PreviewPlaceholder<'a> {
     preparing: bool,
     loading_thumbnail: Option<(&'a egui::TextureHandle, [u32; 2])>,
+    /// The tool and export frame the photo will be fitted for, read as
+    /// `PreviewViewportInput::of` reads them.
+    sidebar_tab: SidebarTab,
+    original_visible: bool,
+    frame: Option<ExportFrame>,
 }
 
 impl<'a> PreviewPlaceholder<'a> {
     pub(crate) fn of(app: &'a CalibRawApp) -> Self {
         let thumbnail = &app.develop_ui.loading_thumbnail;
+        // Full screen fits the photo without a tool or the export frame.
+        let full_screen = app.full_screen();
         Self {
             preparing: app.preview_is_preparing(),
             loading_thumbnail: thumbnail.texture.as_ref().zip(thumbnail.texture_size),
+            sidebar_tab: if full_screen {
+                SidebarTab::Adjustments
+            } else {
+                app.ui.sidebar_tab
+            },
+            original_visible: app.preview.original_visible(),
+            frame: app.previewed_frame().filter(|_| !full_screen),
         }
     }
 }
@@ -332,6 +346,54 @@ impl PreviewDetailImage {
 /// crop handle, in points.
 const CROP_HANDLE_CLEARANCE: f32 = 12.0;
 
+/// The photo's size at zoom 1 on a canvas laid out at `canvas_rect`, with
+/// the overlay layout's `unobscured` part. `photo_size` gives the shown
+/// photo's aspect; `frame` is the export frame drawn around it. The photo
+/// and the loading thumbnail before it are fitted alike, so the photo does
+/// not move when it arrives.
+fn fitted_photo_size(
+    canvas_rect: Rect,
+    unobscured: Option<Rect>,
+    inset: f32,
+    photo_size: egui::Vec2,
+    frame: Option<ExportFrame>,
+    sidebar_tab: SidebarTab,
+    crop_preview: bool,
+) -> egui::Vec2 {
+    let outer_rect = unobscured.unwrap_or(canvas_rect).intersect(canvas_rect);
+    // The inset sizes the fitted photo only. Were the viewport inset too, a
+    // zoomed photo would show a frame its mask overlays, tools and detail
+    // render stop at.
+    let inset_rect = canvas_rect.shrink(inset);
+    let image_aspect = photo_size.x / photo_size.y.max(1.0);
+    // Without a frame, the photo's own aspect and all of the fitted size.
+    let (fit_aspect, photo_share) = framed_fit(frame, photo_size.x, photo_size.y);
+    // Crop's handles sit on the photo's edges: the fitted photo keeps half a
+    // handle clear of the canvas, so none is cut off.
+    let fit_rect = if crop_preview {
+        inset_rect.shrink(CROP_HANDLE_CLEARANCE)
+    } else {
+        inset_rect
+    };
+    let portrait = unobscured.is_some() && canvas_rect.height() > canvas_rect.width();
+    if portrait && sidebar_tab == SidebarTab::Crop {
+        // Portrait's Crop fits the whole photo above the tool sheet, its
+        // handles clear of the edges, so every edge can be dragged.
+        fitted_image_size(
+            outer_rect.shrink(CROP_HANDLE_CLEARANCE).size(),
+            image_aspect,
+        )
+    } else if portrait {
+        // Portrait has a width-fitted image, independent of the tool sheet.
+        egui::vec2(
+            fit_rect.width(),
+            fit_rect.width() / fit_aspect.max(f32::EPSILON),
+        ) * photo_share
+    } else {
+        fitted_image_size(fit_rect.size(), fit_aspect) * photo_share
+    }
+}
+
 impl Preview {
     /// Fill the preview area with the backdrop, clip `ui` to it and measure
     /// the canvas.
@@ -375,11 +437,25 @@ impl Preview {
         unobscured: Option<Rect>,
     ) {
         if placeholder.preparing {
+            let fitted = |canvas_rect: Rect, [width, height]: [u32; 2]| {
+                let crop_preview =
+                    placeholder.sidebar_tab == SidebarTab::Crop && !placeholder.original_visible;
+                fitted_photo_size(
+                    canvas_rect,
+                    unobscured,
+                    canvas.inset,
+                    egui::vec2(width as f32, height as f32),
+                    placeholder.frame,
+                    placeholder.sidebar_tab,
+                    crop_preview,
+                )
+            };
             if show_loading_thumbnail(
                 ui,
                 placeholder.loading_thumbnail,
                 canvas.available,
                 unobscured,
+                fitted,
             ) {
                 return;
             }
@@ -417,9 +493,6 @@ impl Preview {
         let mut actions = Vec::new();
         let (canvas_rect, _) = ui.allocate_exact_size(canvas.available, Sense::hover());
         let outer_rect = unobscured.unwrap_or(canvas_rect).intersect(canvas_rect);
-        // The inset sizes the fitted photo only. Were the viewport inset too,
-        // a zoomed photo would show a frame its mask overlays, tools and
-        // detail render stop at.
         let inset_rect = canvas_rect.shrink(canvas.inset);
         let source_size = input.source_size.unwrap_or(input.pipeline_size);
         let crop_preview = input.sidebar_tab == SidebarTab::Crop && !input.original_visible;
@@ -440,34 +513,15 @@ impl Preview {
         } else {
             source_size
         };
-        let image_aspect = geometry_width as f32 / geometry_height.max(1) as f32;
-        // Without a frame, the photo's own aspect and all of the fitted size.
-        let (fit_aspect, photo_share) =
-            framed_fit(input.frame, geometry_width as f32, geometry_height as f32);
-        // Crop's handles sit on the photo's edges: the fitted photo keeps
-        // half a handle clear of the canvas, so none is cut off.
-        let fit_rect = if crop_preview {
-            inset_rect.shrink(CROP_HANDLE_CLEARANCE)
-        } else {
-            inset_rect
-        };
-        let portrait = unobscured.is_some() && canvas_rect.height() > canvas_rect.width();
-        let base_size = if portrait && input.sidebar_tab == SidebarTab::Crop {
-            // Portrait's Crop fits the whole photo above the tool sheet, its
-            // handles clear of the edges, so every edge can be dragged.
-            fitted_image_size(
-                outer_rect.shrink(CROP_HANDLE_CLEARANCE).size(),
-                image_aspect,
-            )
-        } else if portrait {
-            // Portrait has a width-fitted image, independent of the tool sheet.
-            egui::vec2(
-                fit_rect.width(),
-                fit_rect.width() / fit_aspect.max(f32::EPSILON),
-            ) * photo_share
-        } else {
-            fitted_image_size(fit_rect.size(), fit_aspect) * photo_share
-        };
+        let base_size = fitted_photo_size(
+            canvas_rect,
+            unobscured,
+            canvas.inset,
+            egui::vec2(geometry_width as f32, geometry_height as f32),
+            input.frame,
+            input.sidebar_tab,
+            crop_preview,
+        );
         actions.push(PreviewViewportAction::SetSourceAxesSwapped(
             input.geometry.quarter_turns % 2 == 1,
         ));

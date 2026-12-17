@@ -27,11 +27,12 @@ mod xmp_reviews;
 pub(crate) struct Settings;
 
 /// An option of the Export and Edit In folder menus; choosing `Other` asks for
-/// the folder.
+/// the folder. Only the Export folder menu offers `LastExport`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FolderChoice {
     AppCache,
     Photo,
+    LastExport,
     Other,
 }
 
@@ -40,6 +41,7 @@ impl FolderChoice {
         match self {
             Self::AppCache => tr("App cache"),
             Self::Photo => tr("Photo's folder"),
+            Self::LastExport => tr("Last export folder"),
             Self::Other => tr("Other folder"),
         }
     }
@@ -935,14 +937,16 @@ impl Settings {
 
     fn show_export_folder(ui: &mut Ui, app: &mut CalibRawApp) {
         use crate::export_folders::ExportFolder;
-        let chosen = match &app.preferences.export_folder {
-            ExportFolder::Folder(folder) => Some(folder.clone()),
-            ExportFolder::PhotoFolder => None,
-        };
-        let current = if chosen.is_some() {
-            FolderChoice::Other
-        } else {
-            FolderChoice::Photo
+        let export_folder = &app.preferences.export_folder;
+        let (current, shown) = match &export_folder.choice {
+            ExportFolder::PhotoFolder => (FolderChoice::Photo, None),
+            ExportFolder::LastExport => (
+                FolderChoice::LastExport,
+                export_folder
+                    .last_export()
+                    .map(std::path::Path::to_path_buf),
+            ),
+            ExportFolder::Folder(folder) => (FolderChoice::Other, Some(folder.clone())),
         };
         let mut choice = current;
         moduwu_design::form_combo_with_help(
@@ -953,7 +957,11 @@ impl Settings {
             190.0,
             tr("The folder export dialogs open in."),
             |ui| {
-                for option in [FolderChoice::Photo, FolderChoice::Other] {
+                for option in [
+                    FolderChoice::Photo,
+                    FolderChoice::LastExport,
+                    FolderChoice::Other,
+                ] {
                     moduwu_design::combo_value(ui, &mut choice, option, option.label());
                 }
             },
@@ -961,15 +969,65 @@ impl Settings {
         if choice != current {
             match choice {
                 FolderChoice::Other => app.choose_export_folder(),
+                FolderChoice::LastExport => app.set_export_folder(ExportFolder::LastExport),
                 FolderChoice::Photo | FolderChoice::AppCache => {
                     app.set_export_folder(ExportFolder::PhotoFolder);
                 }
             }
         }
-        if let Some(folder) = chosen {
-            if Self::chosen_folder(ui, app, &folder) {
-                app.choose_export_folder();
+        if let Some(folder) = shown {
+            if current == FolderChoice::Other {
+                if Self::chosen_folder(ui, app, &folder) {
+                    app.choose_export_folder();
+                }
+            } else {
+                Self::folder_path_label(ui, &folder);
             }
+        }
+    }
+
+    /// Where exports go where they are published (Android).
+    fn show_export_location(ui: &mut Ui, app: &mut CalibRawApp) {
+        use crate::export_folders::PublishedExportLocation;
+        fn label(location: PublishedExportLocation) -> &'static str {
+            match location {
+                PublishedExportLocation::CalibRawFolder => tr("CalibRaw folder"),
+                PublishedExportLocation::PhotoFolder => tr("Photo's folder"),
+                PublishedExportLocation::Ask => tr("Ask every time"),
+            }
+        }
+        let current = app.preferences.export_location;
+        let help = match current {
+            PublishedExportLocation::CalibRawFolder => {
+                tr("Pictures/CalibRaw, and Movies/CalibRaw for edit replays.")
+            }
+            PublishedExportLocation::PhotoFolder => tr(
+                "Photos in linked folders are exported beside them; photos in CalibRaw's library go to Pictures/CalibRaw.",
+            ),
+            PublishedExportLocation::Ask => {
+                tr("You choose a folder for each export, batch or replay.")
+            }
+        };
+        let mut choice = current;
+        moduwu_design::form_combo_with_help(
+            ui,
+            tr("Export folder"),
+            "settings-export-location",
+            label(choice),
+            190.0,
+            help,
+            |ui| {
+                for option in [
+                    PublishedExportLocation::CalibRawFolder,
+                    PublishedExportLocation::PhotoFolder,
+                    PublishedExportLocation::Ask,
+                ] {
+                    moduwu_design::combo_value(ui, &mut choice, option, label(option));
+                }
+            },
+        );
+        if choice != current {
+            app.set_export_location(choice);
         }
     }
 
@@ -1001,7 +1059,9 @@ impl Settings {
         if choice != current {
             match choice {
                 FolderChoice::AppCache => app.set_edit_in_folder(EditInFolder::AppCache),
-                FolderChoice::Photo => app.set_edit_in_folder(EditInFolder::PhotoFolder),
+                FolderChoice::Photo | FolderChoice::LastExport => {
+                    app.set_edit_in_folder(EditInFolder::PhotoFolder);
+                }
                 FolderChoice::Other => app.choose_edit_in_folder(),
             }
         }
@@ -1015,15 +1075,20 @@ impl Settings {
     /// Shows a chosen folder with a button to choose another; returns whether
     /// it was pressed.
     fn chosen_folder(ui: &mut Ui, app: &CalibRawApp, folder: &std::path::Path) -> bool {
-        ui.add(
-            egui::Label::new(egui::RichText::new(folder.display().to_string()).monospace()).wrap(),
-        );
+        Self::folder_path_label(ui, folder);
         let picker_open = app.ui.desktop_picker_receiver.is_some();
         moduwu_design::action_row(ui, |ui| {
             moduwu_design::secondary_button_enabled(ui, !picker_open, tr("Choose folder…"))
                 .clicked()
         })
         .inner
+    }
+
+    /// Shows a folder's path, wrapped, in the monospace face.
+    fn folder_path_label(ui: &mut Ui, folder: &std::path::Path) {
+        ui.add(
+            egui::Label::new(egui::RichText::new(folder.display().to_string()).monospace()).wrap(),
+        );
     }
 
     fn show_raw_color_profiles(ui: &mut Ui, app: &mut CalibRawApp) {

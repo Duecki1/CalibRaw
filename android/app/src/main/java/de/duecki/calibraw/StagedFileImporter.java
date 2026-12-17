@@ -59,6 +59,10 @@ final class StagedFileImporter {
     // picked. The size matches MAX_FONT_FILE_BYTES in calibraw-core.
     static final Spec FONT = new Spec(
             "font", "*/*", 1, 64L * 1024L * 1024L, "font-import-", "font.ttf");
+    // Edit files have no registered MIME type, so any file can be picked.
+    // The size matches MAX_EDIT_PACKAGE_BYTES in calibraw-core (Android).
+    static final Spec EDIT = new Spec(
+            "edit", "*/*", 1, 673L * 1024L * 1024L, "edit-import-", "edit.calibraw-edit");
 
     interface Callbacks {
         /** An empty folder and error mean the picker was cancelled. */
@@ -122,7 +126,9 @@ final class StagedFileImporter {
             }
             for (int index = 0; index < uris.size(); index++) {
                 Uri uri = uris.get(index);
-                // The index keeps files with the same name apart.
+                // The index keeps files with the same name apart. Rust's
+                // effect_graphics::staged_file_name removes it again; keep
+                // the "<index>-<name>" form.
                 File destination = new File(staging, index + "-" + safeFileName(queryName(uri)));
                 try (InputStream input = storage.getContentResolver().openInputStream(uri);
                         OutputStream output = new FileOutputStream(destination)) {
