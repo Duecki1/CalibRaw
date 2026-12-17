@@ -8,7 +8,7 @@
 //! control's tooltip instead.
 
 use super::clip::Clip;
-use super::motion::{self, Clock, Spring};
+use super::motion::{self, Clock, Spring, SpringPos};
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 use std::sync::Arc;
 use std::time::Duration;
@@ -205,8 +205,8 @@ struct Shown {
     alpha: Spring,
     /// The content's fade as it changes to the next control's.
     content: Spring,
-    left: Spring,
-    top: Spring,
+    /// Its top-left corner as it glides to the control's place.
+    position: SpringPos,
     height: Spring,
 }
 
@@ -288,14 +288,12 @@ fn open(ctx: &egui::Context, request: Request) -> Shown {
         left_at: None,
         alpha: Spring::at(0.0),
         content: Spring::at(1.0),
-        left: Spring::default(),
-        top: Spring::default(),
+        position: SpringPos::default(),
         height: Spring::default(),
     };
     let layout = Layout::of(ctx, &shown);
     let place = placement(ctx, &request, layout.size);
-    shown.left = Spring::at(place.x);
-    shown.top = Spring::at(place.y);
+    shown.position = SpringPos::at(place);
     shown.height = Spring::at(layout.size.y);
     shown
 }
@@ -319,20 +317,16 @@ fn decode(ctx: &egui::Context, explainer: &Explainer) -> Option<Clip> {
 /// Moves the popup on by one frame and paints it. Returns whether it has
 /// faded out and is gone.
 fn step(ctx: &egui::Context, shown: &mut Shown, closing: bool, clock: Clock) -> bool {
-    let mut moving = false;
-    shown.alpha.step(
-        if closing { 0.0 } else { 1.0 },
-        if closing {
-            motion::FADE_OUT
-        } else {
-            motion::FADE_IN
-        },
-        clock,
-    );
+    let (opacity, fade) = if closing {
+        (0.0, motion::FADE_OUT)
+    } else {
+        (1.0, motion::FADE_IN)
+    };
+    shown.alpha.step(opacity, fade, clock);
     if closing && shown.alpha.value() < 0.01 {
         return true;
     }
-    moving |= shown.alpha.value() != if closing { 0.0 } else { 1.0 };
+    let mut moving = shown.alpha.value() != opacity;
 
     // The content dips out, changes to the next control's and comes back.
     if let Some(next) = shown.next {
@@ -365,12 +359,9 @@ fn step(ctx: &egui::Context, shown: &mut Shown, closing: bool, clock: Clock) -> 
     }
     let layout = Layout::of(ctx, shown);
     let place = placement(ctx, &shown.request, layout.size);
-    shown.left.step(place.x, motion::GLIDE, clock);
-    shown.top.step(place.y, motion::GLIDE, clock);
+    shown.position.step(place, motion::GLIDE, clock);
     shown.height.step(layout.size.y, motion::GLIDE, clock);
-    moving |= shown.left.value() != place.x
-        || shown.top.value() != place.y
-        || shown.height.value() != layout.size.y;
+    moving |= shown.position.value() != place || shown.height.value() != layout.size.y;
 
     paint(ctx, shown, &layout);
     if moving {
@@ -482,7 +473,7 @@ fn layer() -> egui::LayerId {
 
 fn paint(ctx: &egui::Context, shown: &Shown, layout: &Layout) {
     let rect = Rect::from_min_size(
-        egui::pos2(shown.left.value(), shown.top.value()),
+        shown.position.value(),
         egui::vec2(layout.size.x, shown.height.value()),
     );
     let mut painter = ctx.layer_painter(layer());
@@ -490,14 +481,7 @@ fn paint(ctx: &egui::Context, shown: &Shown, layout: &Layout) {
     let style = ctx.global_style();
     let visuals = &style.visuals;
     let radius = moduwu_design::Metrics::of(ctx).card_radius;
-    painter.add(visuals.popup_shadow.as_shape(rect, radius));
-    painter.rect(
-        rect,
-        radius,
-        visuals.window_fill,
-        visuals.window_stroke,
-        egui::StrokeKind::Inside,
-    );
+    super::paint_card(&painter, visuals, rect, radius);
     // The content changes height under the frame as it glides to its own.
     let mut content = painter.with_clip_rect(rect.shrink(1.0));
     content.multiply_opacity(shown.content.value());

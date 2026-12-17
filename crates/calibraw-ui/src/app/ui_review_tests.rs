@@ -2054,7 +2054,6 @@ fn guide_events(
     })
 }
 
-/// The events of a tap at `position`.
 /// The centres of the Portrait brush rail's mode and Size buttons: its first
 /// slot, and the first below the divider (`quick_controls.rs` lays out 48 pt
 /// slots with an 8 pt divider gap after the mode).
@@ -2077,6 +2076,7 @@ fn selected_brush_size(app: &CalibRawApp) -> f32 {
     }
 }
 
+/// The events of a tap at `position`.
 fn tap(position: egui::Pos2) -> Vec<egui::Event> {
     vec![
         egui::Event::PointerMoved(position),

@@ -19,3 +19,18 @@ pub(crate) mod tour;
 
 pub(crate) use anchors::Anchor;
 pub(crate) use popup::{explain, Explainer, PopupState};
+
+use eframe::egui::{self, Rect};
+
+/// Paints the card that callouts and popups show their text on: the theme's
+/// window, with its shadow.
+fn paint_card(painter: &egui::Painter, visuals: &egui::Visuals, rect: Rect, radius: f32) {
+    painter.add(visuals.popup_shadow.as_shape(rect, radius));
+    painter.rect(
+        rect,
+        radius,
+        visuals.window_fill,
+        visuals.window_stroke,
+        egui::StrokeKind::Inside,
+    );
+}

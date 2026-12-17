@@ -3,7 +3,8 @@
 //! keeps its side of the spot while it still fits there, and glides when it
 //! has to move.
 
-use super::{Target, TourView};
+use super::{covered, overlap, Target, TourView};
+use crate::ui::guide;
 use crate::ui::guide::motion::{self, Clock, Spring, SpringPos};
 use crate::ui::guide::tour::{Spot, MAX_SPOTS};
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
@@ -223,7 +224,6 @@ fn place(
     safe: Rect,
     previous: Option<Side>,
 ) -> (Rect, Option<Side>) {
-    let covered = |rect: Rect| -> f32 { avoid.iter().map(|other| overlap(rect, *other)).sum() };
     let places: Vec<Place> = Side::ALL
         .into_iter()
         .filter(|side| side.room(target, safe) >= side.needs(size))
@@ -235,7 +235,7 @@ fn place(
         .map(|(side, rect, slid)| Place {
             side,
             rect,
-            cover: covered(rect),
+            cover: covered(rect, avoid),
             slid,
             from_middle: rect.center().distance(safe.center()),
         })
@@ -283,7 +283,6 @@ fn over(target: Rect, size: Vec2, avoid: &[Rect], safe: Rect) -> Rect {
         .copied()
         .filter(|other| *other != target)
         .collect();
-    let covered = |rect: Rect| -> f32 { others.iter().map(|other| overlap(rect, *other)).sum() };
     let centred = keep_inside(Rect::from_center_size(target.center(), size), safe);
     let slid = others
         .iter()
@@ -292,7 +291,13 @@ fn over(target: Rect, size: Vec2, avoid: &[Rect], safe: Rect) -> Rect {
         .map(|rect| keep_inside(rect, safe));
     std::iter::once(centred)
         .chain(slid)
-        .map(|rect| (rect, covered(rect), rect.center().distance(target.center())))
+        .map(|rect| {
+            (
+                rect,
+                covered(rect, &others),
+                rect.center().distance(target.center()),
+            )
+        })
         .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)))
         .map_or(centred, |(rect, ..)| rect)
 }
@@ -396,15 +401,6 @@ fn keep_inside(rect: Rect, bounds: Rect) -> Rect {
     rect.translate(shift)
 }
 
-fn overlap(a: Rect, b: Rect) -> f32 {
-    let both = a.intersect(b);
-    if both.is_positive() {
-        both.area()
-    } else {
-        0.0
-    }
-}
-
 /// The cards and their arrows, as far as they have grown, faded with the
 /// scrim's `opacity`: each a small card in the theme's window colours.
 pub(super) fn paint(ui: &egui::Ui, motion: &CalloutMotion, opacity: f32) {
@@ -430,14 +426,7 @@ pub(super) fn paint(ui: &egui::Ui, motion: &CalloutMotion, opacity: f32) {
                 paint_arrow(&painter, from, to, card.growth.value(), arrow);
             }
         }
-        painter.add(visuals.popup_shadow.as_shape(rect, radius));
-        painter.rect(
-            rect,
-            radius,
-            visuals.window_fill,
-            visuals.window_stroke,
-            egui::StrokeKind::Inside,
-        );
+        guide::paint_card(&painter, visuals, rect, radius);
         let text = rect.shrink(PADDING);
         painter.galley(
             text.min,

@@ -84,7 +84,7 @@ impl Spring {
         }
     }
 
-    pub(crate) fn settled(self, target: f32, stiffness: f32) -> bool {
+    fn settled(self, target: f32, stiffness: f32) -> bool {
         (self.value - target).abs() < SETTLE_DISTANCE
             && self.velocity.abs() < SETTLE_DISTANCE * stiffness
     }

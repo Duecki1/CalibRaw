@@ -1,7 +1,7 @@
 //! Where the things a tutorial points at are on screen. Views mark what they
 //! draw with one line; the tutorial overlay looks the marks up at the end of
 //! the frame. Marking costs nothing unless the app asked for marks
-//! ([`set_marking`]).
+//! ([`begin_frame`]).
 
 use eframe::egui::{self, Rect, Ui};
 
@@ -81,23 +81,21 @@ fn registry_id() -> egui::Id {
     egui::Id::new("guide-anchors")
 }
 
-/// Turns marking on or off for this frame. Call it before any view draws.
-pub(crate) fn set_marking(ctx: &egui::Context, marking: bool) {
-    ctx.data_mut(|data| {
-        data.get_temp_mut_or_default::<Registry>(registry_id())
-            .marking = marking
-    });
-}
-
-/// The anchors of the tutorial page shown: their views scroll them into
-/// view when they mark them.
-pub(crate) fn set_wanted(ctx: &egui::Context, anchors: impl IntoIterator<Item = Anchor>) {
-    let wanted = anchors
+/// Turns marking on or off for this frame, and says which anchors the
+/// tutorial page shown points at: their views scroll them into view when they
+/// mark them. Call it before any view draws.
+pub(crate) fn begin_frame(
+    ctx: &egui::Context,
+    marking: bool,
+    wanted: impl IntoIterator<Item = Anchor>,
+) {
+    let wanted = wanted
         .into_iter()
         .fold(0, |bits, anchor| bits | anchor.bit());
     ctx.data_mut(|data| {
-        data.get_temp_mut_or_default::<Registry>(registry_id())
-            .wanted = wanted
+        let registry = data.get_temp_mut_or_default::<Registry>(registry_id());
+        registry.marking = marking;
+        registry.wanted = wanted;
     });
 }
 

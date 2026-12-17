@@ -2,7 +2,8 @@
 //! for the spots a page points at, each outlined in the accent like a
 //! selection dragged across a desktop, a small card with an arrow for each
 //! ([`callout`]), and a bar of buttons to page through the tutorial
-//! ([`bar`]). This module moves them on each frame and paints them.
+//! ([`bar`]), which keys and swipes do too ([`input`]). This module moves
+//! them on each frame and paints them.
 //!
 //! It is an `egui::Modal` painted by hand rather than a Moduwu `Dialog`: it
 //! covers the window and leaves holes in its backdrop, which a dialog cannot.
@@ -14,12 +15,13 @@
 
 mod bar;
 mod callout;
+mod input;
 mod scrim;
 
 use super::anchors;
 use super::motion::{self, Clock, Spring, SpringRect};
 use super::tour::{Spot, MAX_SPOTS};
-use eframe::egui::{self, Color32, Rect, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 
 /// How far a spot reaches beyond what it points at, in points.
 const SPOT_MARGIN: f32 = 6.0;
@@ -66,6 +68,22 @@ pub(crate) struct TourView<'a> {
     pub(crate) safe: Rect,
 }
 
+impl TourView<'_> {
+    const fn first(&self) -> bool {
+        self.position == 0
+    }
+
+    const fn last(&self) -> bool {
+        self.position + 1 >= self.count
+    }
+
+    /// Whether the user's answers count: not while it fades out or waits
+    /// under a dialog.
+    const fn takes_input(&self) -> bool {
+        !self.closing && !self.paused
+    }
+}
+
 /// Where a spot goes this frame.
 #[derive(Clone, Copy)]
 enum Target {
@@ -109,6 +127,8 @@ pub(crate) struct TourMotion {
     page: Option<usize>,
     callouts: callout::CalloutMotion,
     bar: bar::BarMotion,
+    /// Where the swipe under way began.
+    swipe: Option<Pos2>,
 }
 
 fn overlay_id() -> egui::Id {
@@ -146,10 +166,10 @@ pub(crate) fn show(
             draw(ui, screen, view, motion)
         });
     // Keys go to a dialog in front of it.
-    let takes_keys = !view.closing && !view.paused && shown.is_top_modal;
+    let takes_keys = view.takes_input() && shown.is_top_modal;
     shown
         .inner
-        .or_else(|| takes_keys.then(|| keys(ctx, view)).flatten())
+        .or_else(|| takes_keys.then(|| input::keys(ctx, view)).flatten())
 }
 
 fn draw(
@@ -204,7 +224,9 @@ fn draw(
     scrim::paint(ui, screen, &holes, opacity);
     paint_spots(ui, &holes, opacity);
     callout::paint(ui, &motion.callouts, opacity);
-    let event = bar::show(ui, view, &mut motion.bar, bar.rect, opacity);
+    // Under the bar, whose buttons keep their taps.
+    let swiped = input::swipe(ui, view, screen, &mut motion.swipe);
+    let event = bar::show(ui, view, &mut motion.bar, bar.rect, opacity).or(swiped);
 
     if view.closing && opacity < 0.01 {
         return Some(TourEvent::Finished);
@@ -254,43 +276,39 @@ fn targets(
 /// towards a neighbour among `others` it would meet, so neighbouring spots
 /// share one edge rather than cross.
 fn spot_rect(rect: Rect, others: &[Option<Rect>], screen: Rect) -> Rect {
-    // Left, top, right and bottom.
-    let mut grow = [SPOT_MARGIN; 4];
+    let mut grow = egui::epaint::MarginF32::same(SPOT_MARGIN);
     for other in others.iter().flatten().filter(|other| **other != rect) {
         // How far apart they are across and down, less than 0 where they
         // overlap.
         let gap_x = (other.left() - rect.right()).max(rect.left() - other.right());
         let gap_y = (other.top() - rect.bottom()).max(rect.top() - other.bottom());
-        if gap_x.max(gap_y) >= 2.0 * SPOT_MARGIN {
-            continue;
-        }
         // They face each other across the wider gap.
-        let (side, gap) = if gap_x >= gap_y {
-            (
-                if other.center().x > rect.center().x {
-                    2
-                } else {
-                    0
-                },
-                gap_x,
-            )
-        } else {
-            (
-                if other.center().y > rect.center().y {
-                    3
-                } else {
-                    1
-                },
-                gap_y,
-            )
+        let gap = gap_x.max(gap_y);
+        let towards = other.center() - rect.center();
+        let side = match (gap_x >= gap_y, towards.x > 0.0, towards.y > 0.0) {
+            (true, true, _) => &mut grow.right,
+            (true, false, _) => &mut grow.left,
+            (false, _, true) => &mut grow.bottom,
+            (false, _, false) => &mut grow.top,
         };
-        grow[side] = grow[side].min((gap * 0.5).max(0.0));
+        *side = side.min((gap * 0.5).max(0.0));
     }
-    Rect::from_min_max(
-        rect.min - egui::vec2(grow[0], grow[1]),
-        rect.max + egui::vec2(grow[2], grow[3]),
-    )
-    .intersect(screen.shrink(OUTLINE_WIDTH))
+    (rect + grow).intersect(screen.shrink(OUTLINE_WIDTH))
+}
+
+/// The area `a` and `b` share, in square points.
+fn overlap(a: Rect, b: Rect) -> f32 {
+    let both = a.intersect(b);
+    if both.is_positive() {
+        both.area()
+    } else {
+        0.0
+    }
+}
+
+/// How much of `others` `rect` covers, in square points.
+fn covered(rect: Rect, others: &[Rect]) -> f32 {
+    others.iter().map(|other| overlap(rect, *other)).sum()
 }
 
 /// Moves `slot` towards `target`: a new spot is dragged open from its
@@ -358,25 +376,4 @@ fn paint_spots(ui: &egui::Ui, holes: &[(Rect, f32)], opacity: f32) {
             egui::StrokeKind::Middle,
         );
     }
-}
-
-/// Right arrow or Enter for Next, left arrow for Back, Escape to close.
-/// Enter is left to a focused button, which it presses.
-fn keys(ctx: &egui::Context, view: &TourView<'_>) -> Option<TourEvent> {
-    let focused = ctx.memory(|memory| memory.focused().is_some());
-    ctx.input_mut(|input| {
-        if input.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
-            Some(TourEvent::Close)
-        } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)
-            || (!focused && input.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
-        {
-            Some(TourEvent::Next)
-        } else if view.position > 0
-            && input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)
-        {
-            Some(TourEvent::Back)
-        } else {
-            None
-        }
-    })
 }
