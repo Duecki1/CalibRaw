@@ -7,7 +7,7 @@
 //! control, and a user who turned the popups off get the text as the
 //! control's tooltip instead.
 
-use super::clip::Clip;
+use super::media::{Media, Player};
 use super::motion::{self, Clock, Spring, SpringPos};
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 use std::sync::Arc;
@@ -26,22 +26,6 @@ const GAP: f32 = 8.0;
 const MARGIN: f32 = 8.0;
 /// A placeholder's shape, until a clip replaces it.
 const PLACEHOLDER_ASPECT: f32 = 9.0 / 16.0;
-const PLACEHOLDER_GLYPH: f32 = 28.0;
-/// The placeholder's shimmer crosses it in this many seconds and repaints
-/// at most this often.
-const SHIMMER_PERIOD: f64 = 1.6;
-const SHIMMER_FRAME: f32 = 1.0 / 30.0;
-
-/// What a popup shows besides its text.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Media {
-    /// A placeholder until the feature has a clip: its glyph on a faint
-    /// panel with a soft shimmer.
-    Placeholder,
-    /// An animated or still WebP, at most 640 px wide.
-    Clip(&'static [u8]),
-}
-
 /// What a popup says about a control.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Explainer {
@@ -196,8 +180,7 @@ pub(crate) struct PopupState {
 
 struct Shown {
     request: Request,
-    /// The decoded clip; `None` shows the placeholder.
-    clip: Option<Clip>,
+    media: Player,
     /// The control the popup moves on to, once its content has dipped out.
     next: Option<Request>,
     /// When the pointer left the control, if it did.
@@ -280,10 +263,11 @@ pub(crate) fn show(ctx: &egui::Context, state: &mut PopupState, allowed: bool) {
 
 /// Opens the popup of `request`, decoding its clip.
 fn open(ctx: &egui::Context, request: Request) -> Shown {
-    let clip = decode(ctx, &request.explainer);
+    let explainer = &request.explainer;
+    let media = Player::new(ctx, explainer.title, explainer.media);
     let mut shown = Shown {
         request,
-        clip,
+        media,
         next: None,
         left_at: None,
         alpha: Spring::at(0.0),
@@ -296,22 +280,6 @@ fn open(ctx: &egui::Context, request: Request) -> Shown {
     shown.position = SpringPos::at(place);
     shown.height = Spring::at(layout.size.y);
     shown
-}
-
-fn decode(ctx: &egui::Context, explainer: &Explainer) -> Option<Clip> {
-    let Media::Clip(bytes) = explainer.media else {
-        return None;
-    };
-    match Clip::new(ctx, explainer.title, bytes) {
-        Ok(clip) => Some(clip),
-        Err(error) => {
-            log::warn!(
-                "the clip of the “{}” popup could not be decoded: {error}",
-                explainer.title
-            );
-            None
-        }
-    }
 }
 
 /// Moves the popup on by one frame and paints it. Returns whether it has
@@ -338,7 +306,7 @@ fn step(ctx: &egui::Context, shown: &mut Shown, closing: bool, clock: Clock) -> 
                 (Media::Clip(a), Media::Clip(b)) if std::ptr::eq(a, b)
             );
             if !same_media {
-                shown.clip = decode(ctx, &next.explainer);
+                shown.media = Player::new(ctx, next.explainer.title, next.explainer.media);
             }
             shown.request = next;
         }
@@ -348,15 +316,7 @@ fn step(ctx: &egui::Context, shown: &mut Shown, closing: bool, clock: Clock) -> 
         moving |= shown.content.value() < 1.0;
     }
 
-    if let Some(clip) = shown.clip.as_mut() {
-        if let Err(error) = clip.advance(ctx) {
-            log::warn!(
-                "the clip of the “{}” popup could not be played: {error}",
-                shown.request.explainer.title
-            );
-            shown.clip = None;
-        }
-    }
+    shown.media.advance(ctx);
     let layout = Layout::of(ctx, shown);
     let place = placement(ctx, &shown.request, layout.size);
     shown.position.step(place, motion::GLIDE, clock);
@@ -415,9 +375,10 @@ impl Layout {
         let style = ctx.global_style();
         let visuals = &style.visuals;
         let inner = WIDTH - 2.0 * PADDING;
-        let aspect = shown.clip.as_ref().map_or(PLACEHOLDER_ASPECT, |clip| {
-            clip.size().y / clip.size().x.max(1.0)
-        });
+        let aspect = shown
+            .media
+            .size()
+            .map_or(PLACEHOLDER_ASPECT, |size| size.y / size.x.max(1.0));
         let media = Rect::from_min_size(
             egui::pos2(PADDING, PADDING),
             egui::vec2(inner, inner * aspect),
@@ -488,23 +449,13 @@ fn paint(ctx: &egui::Context, shown: &Shown, layout: &Layout) {
     let origin = rect.min.to_vec2();
     let media = layout.media.translate(origin);
     let media_radius = (radius - PADDING * 0.5).max(2.0);
-    match shown.clip.as_ref() {
-        Some(clip) => {
-            content.add(
-                egui::epaint::RectShape::filled(media, media_radius, Color32::WHITE).with_texture(
-                    clip.texture().id(),
-                    Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                ),
-            );
-        }
-        None => paint_placeholder(
-            ctx,
-            &content,
-            media,
-            media_radius,
-            shown.request.explainer.glyph,
-        ),
-    }
+    shown.media.paint(
+        ctx,
+        &content,
+        media,
+        media_radius,
+        shown.request.explainer.glyph,
+    );
     let mut cursor = egui::pos2(media.left(), media.bottom() + moduwu_design::SPACE_SM);
     content.galley(cursor, layout.title.clone(), visuals.strong_text_color());
     if let Some(note) = &layout.note {
@@ -528,56 +479,4 @@ fn paint(ctx: &egui::Context, shown: &Shown, layout: &Layout) {
         content.galley(cursor, text.clone(), visuals.text_color());
         cursor.y += text.size().y;
     }
-}
-
-/// A faint panel with the control's glyph, which a soft band of light
-/// crosses again and again until a clip replaces it.
-fn paint_placeholder(
-    ctx: &egui::Context,
-    painter: &egui::Painter,
-    rect: Rect,
-    radius: f32,
-    glyph: moduwu_design::Glyph<'static>,
-) {
-    let visuals = ctx.global_style().visuals.clone();
-    painter.rect_filled(rect, radius, visuals.faint_bg_color);
-    let clipped = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
-    let time = ctx.input(|input| input.time);
-    let phase = (time % SHIMMER_PERIOD / SHIMMER_PERIOD) as f32;
-    let band = rect.height() * 0.8;
-    // The band runs from fully left of the panel to fully right of it.
-    let x =
-        rect.left() - band - rect.height() + phase * (rect.width() + 2.0 * band + rect.height());
-    let light = if visuals.dark_mode {
-        Color32::from_white_alpha(14)
-    } else {
-        Color32::from_black_alpha(10)
-    };
-    let mut mesh = egui::Mesh::default();
-    // A slanted band whose edges fade out: the middle is lit, the sides
-    // clear.
-    let slant = egui::vec2(rect.height(), 0.0);
-    let (top, bottom) = (rect.top(), rect.bottom());
-    let columns = [
-        (x, Color32::TRANSPARENT),
-        (x + band * 0.5, light),
-        (x + band, Color32::TRANSPARENT),
-    ];
-    for (offset, (column, color)) in columns.iter().enumerate() {
-        mesh.colored_vertex(egui::pos2(*column, bottom), *color);
-        mesh.colored_vertex(egui::pos2(*column, top) + slant, *color);
-        if offset > 0 {
-            let base = (offset as u32 - 1) * 2;
-            mesh.add_triangle(base, base + 1, base + 2);
-            mesh.add_triangle(base + 1, base + 2, base + 3);
-        }
-    }
-    clipped.add(egui::Shape::mesh(mesh));
-    moduwu_design::GlyphPlace::At(rect.center()).paint(
-        painter,
-        glyph,
-        egui::FontId::proportional(PLACEHOLDER_GLYPH),
-        visuals.weak_text_color(),
-    );
-    ctx.request_repaint_after(Duration::from_secs_f32(SHIMMER_FRAME));
 }

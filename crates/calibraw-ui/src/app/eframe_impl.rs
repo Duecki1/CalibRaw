@@ -136,6 +136,9 @@ impl CalibRawApp {
         if self.platform.take_back_request() {
             if self.ui.error_dialogs.is_open() {
                 self.ui.error_dialogs.dismiss_current();
+            } else if self.ui.guide.slides_open() {
+                // In front of the picker they explain.
+                self.close_tour();
             } else if moduwu_design::dismiss_menu_sheet(ui.ctx()) {
                 // Back left a menu's submenu page, or closed the menu.
             } else if self.library.dismiss_adjustment_dialog()

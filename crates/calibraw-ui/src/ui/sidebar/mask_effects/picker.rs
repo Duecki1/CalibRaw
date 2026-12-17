@@ -5,8 +5,10 @@ use super::{add_effect_buttons, effect_description, egui, MaskEffect, Ui};
 use crate::app::{CalibRawApp, CAMERA_MATCH_CARD_TITLE, FILM_NEGATIVE_CARD_TITLE};
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{
-    effect_places, EffectComponent, FilmSource, MaskEffectCategory, MAX_EFFECT_COMPONENTS,
+    effect_places, EffectComponent, EffectFamily, FilmSource, MaskEffectCategory,
+    MAX_EFFECT_COMPONENTS,
 };
+use crate::ui::guide::slides::{self, Deck};
 
 /// The picker's width when its button is narrower, as the touch Add tab is.
 const PICKER_MIN_WIDTH: f32 = 360.0;
@@ -133,12 +135,50 @@ pub(in crate::ui::sidebar) fn effect_picker_menu(
     photo_tiles: PhotoTiles,
     title: &str,
 ) -> Option<EffectPick> {
+    slides::offer(button, || effect_slides(photo_tiles));
     moduwu_design::Picker::new(
         PICKER_MIN_WIDTH,
         moduwu_design::PickerPlacement::BelowOrAbove,
     )
     .title(title)
     .show_menu(button, |ui| effect_picker(ui, components, photo_tiles))
+}
+
+/// The families of `category` the picker offers, in its order: each once, where
+/// its first effect is listed. Effects switched off for good or replaced are
+/// never offered.
+fn offered_families(category: MaskEffectCategory) -> impl Iterator<Item = EffectFamily> {
+    MaskEffect::ALL
+        .into_iter()
+        .filter_map(|effect| {
+            effect
+                .family()
+                .filter(|family| family.first_effect() == effect)
+        })
+        .filter(move |family| family.category() == Some(category))
+        .filter(|family| family.styles().any(|style| style.effect().is_offered()))
+}
+
+/// A slide for each tile of the picker, in its order.
+fn effect_slides(photo_tiles: PhotoTiles) -> Deck {
+    let mut slides = Vec::new();
+    for category in MaskEffectCategory::ALL {
+        if category == MaskEffectCategory::FilmAndFinish {
+            slides.extend(photo_wide_tiles(photo_tiles).map(|tile| tile.explainer()));
+        }
+        slides.extend(offered_families(category).map(|family| {
+            // The effect its tile adds first.
+            let effect = family
+                .styles_to_add(&[])
+                .next()
+                .map_or(family.first_effect(), |style| style.effect());
+            super::effect_explainer(effect, tr(family.label()))
+        }));
+    }
+    Deck {
+        key: "effect_slides",
+        slides,
+    }
 }
 
 /// One tile of the picker.
@@ -161,6 +201,39 @@ impl Tile {
     }
 }
 
+/// The tiles that change the whole photo, without those `photo_tiles` hides.
+fn photo_wide_tiles(photo_tiles: PhotoTiles) -> impl Iterator<Item = Tile> {
+    [
+        (
+            photo_tiles.film_negative,
+            EffectPick::FilmNegative,
+            FILM_NEGATIVE_CARD_TITLE,
+            moduwu_design::Icon::Film,
+            tr("Develop a scanned film negative as its positive."),
+        ),
+        (
+            photo_tiles.camera_match,
+            EffectPick::CameraMatch,
+            CAMERA_MATCH_CARD_TITLE,
+            moduwu_design::Icon::Camera,
+            tr("Match the colors and tones of the camera's own JPEG."),
+        ),
+    ]
+    .into_iter()
+    .filter(|(state, ..)| *state != PhotoTile::Hidden)
+    .map(|(state, pick, title, icon, help)| {
+        let added = state == PhotoTile::Added;
+        Tile {
+            pick,
+            label: super::super::adjustment_cards::card_title_text(title),
+            icon: icon.into(),
+            help: Some(help),
+            added,
+            enabled: !added,
+        }
+    })
+}
+
 /// Every effect family as a tile under its category's heading, to add one of
 /// its effects to `components`: the first style whose effect `components`
 /// lacks; the film negative and Camera match tiles lead Film & Finish unless
@@ -179,67 +252,28 @@ fn effect_picker(
     // Narrower than the popup while the scrollbar shows.
     let columns = crate::ui::sidebar::masks::picker_columns(ui.available_width());
     let tile_width = moduwu_design::tile_width(ui, columns);
-    for category in MaskEffectCategory::ALL {
-        moduwu_design::picker_heading(ui, tr(category.label()));
+    for (index, category) in MaskEffectCategory::ALL.into_iter().enumerate() {
+        let heading = moduwu_design::picker_heading(ui, tr(category.label()));
+        if index == 0 {
+            slides::info_button(ui, heading.rect, || effect_slides(photo_tiles));
+        }
         let mut tiles = Vec::new();
         if category == MaskEffectCategory::FilmAndFinish {
-            let photo_wide = [
-                (
-                    photo_tiles.film_negative,
-                    EffectPick::FilmNegative,
-                    FILM_NEGATIVE_CARD_TITLE,
-                    moduwu_design::Icon::Film,
-                    tr("Develop a scanned film negative as its positive."),
-                ),
-                (
-                    photo_tiles.camera_match,
-                    EffectPick::CameraMatch,
-                    CAMERA_MATCH_CARD_TITLE,
-                    moduwu_design::Icon::Camera,
-                    tr("Match the colors and tones of the camera's own JPEG."),
-                ),
-            ];
-            for (state, pick, title, icon, help) in photo_wide {
-                if state == PhotoTile::Hidden {
-                    continue;
-                }
-                let added = state == PhotoTile::Added;
-                tiles.push(Tile {
-                    pick,
-                    label: super::super::adjustment_cards::card_title_text(title),
-                    icon: icon.into(),
-                    help: Some(help),
-                    added,
-                    enabled: !added,
-                });
-            }
+            tiles.extend(photo_wide_tiles(photo_tiles));
         }
-        tiles.extend(
-            MaskEffect::ALL
-                .into_iter()
-                // Each family once, where its first effect is listed.
-                .filter_map(|effect| {
-                    effect
-                        .family()
-                        .filter(|family| family.first_effect() == effect)
-                })
-                .filter(|family| family.category() == Some(category))
-                .filter_map(|family| {
-                    // Effects switched off for good or replaced are never offered.
-                    family.styles().find(|style| style.effect().is_offered())?;
-                    let to_add = family.styles_to_add(components).next();
-                    let effect = to_add.map_or(family.first_effect(), |style| style.effect());
-                    let added = to_add.is_none();
-                    Some(Tile {
-                        pick: EffectPick::Effect(effect),
-                        label: tr(family.label()),
-                        icon: effect_icon(family.first_effect()),
-                        help: effect_description(effect),
-                        added,
-                        enabled: !added && !full,
-                    })
-                }),
-        );
+        tiles.extend(offered_families(category).map(|family| {
+            let to_add = family.styles_to_add(components).next();
+            let effect = to_add.map_or(family.first_effect(), |style| style.effect());
+            let added = to_add.is_none();
+            Tile {
+                pick: EffectPick::Effect(effect),
+                label: tr(family.label()),
+                icon: effect_icon(family.first_effect()),
+                help: effect_description(effect),
+                added,
+                enabled: !added && !full,
+            }
+        }));
         for row in tiles.chunks(columns) {
             ui.horizontal(|ui| {
                 for tile in row {

@@ -2,7 +2,7 @@
 //! for the spots a page points at, each outlined in the accent like a
 //! selection dragged across a desktop, a small card with an arrow for each
 //! ([`callout`]), and a bar of buttons to page through the tutorial
-//! ([`bar`]), which keys and swipes do too ([`input`]). This module moves
+//! ([`bar`]), which keys and swipes do too (`paging`). This module moves
 //! them on each frame and paints them.
 //!
 //! It is an `egui::Modal` painted by hand rather than a Moduwu `Dialog`: it
@@ -15,11 +15,11 @@
 
 mod bar;
 mod callout;
-mod input;
 mod scrim;
 
 use super::anchors;
 use super::motion::{self, Clock, Spring, SpringRect};
+use super::paging::{self, GuideEvent, Paging};
 use super::tour::{Spot, MAX_SPOTS};
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 
@@ -37,51 +37,19 @@ const HOLD_SECONDS: f64 = 0.6;
 /// The margin kept free around the window's edges, in points.
 const EDGE_MARGIN: f32 = 16.0;
 
-/// What the user asked of the tutorial.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TourEvent {
-    Next,
-    Back,
-    Close,
-    /// Close and offer no more tutorials.
-    DisableTutorials,
-    /// The overlay finished fading out and is gone.
-    Finished,
-}
-
 /// What the overlay shows this frame.
 pub(crate) struct TourView<'a> {
     /// The page shown, as an index into the tutorial's pages; a change moves
     /// the overlay to it.
     pub(crate) page: usize,
     pub(crate) spots: &'a [Spot],
-    /// Where the page is among the pages that show, from 0, and how many
-    /// show.
-    pub(crate) position: usize,
-    pub(crate) count: usize,
-    /// The overlay fades out, then reports [`TourEvent::Finished`].
+    /// Where the page is among the pages that show. While something is in
+    /// front of the overlay it stays drawn and moving but takes no input.
+    pub(crate) paging: Paging,
+    /// The overlay fades out, then reports [`GuideEvent::Finished`].
     pub(crate) closing: bool,
-    /// Something is in front of the overlay: it stays drawn and moving but
-    /// takes no input.
-    pub(crate) paused: bool,
     /// The part of the window clear of system bars and the keyboard.
     pub(crate) safe: Rect,
-}
-
-impl TourView<'_> {
-    const fn first(&self) -> bool {
-        self.position == 0
-    }
-
-    const fn last(&self) -> bool {
-        self.position + 1 >= self.count
-    }
-
-    /// Whether the user's answers count: not while it fades out or waits
-    /// under a dialog.
-    const fn takes_input(&self) -> bool {
-        !self.closing && !self.paused
-    }
 }
 
 /// Where a spot goes this frame.
@@ -146,7 +114,7 @@ pub(crate) fn show(
     ctx: &egui::Context,
     view: &TourView<'_>,
     motion: &mut TourMotion,
-) -> Option<TourEvent> {
+) -> Option<GuideEvent> {
     let screen = ctx.content_rect();
     // Its own fade in, not the area's.
     let area = egui::Modal::default_area(overlay_id())
@@ -166,10 +134,10 @@ pub(crate) fn show(
             draw(ui, screen, view, motion)
         });
     // Keys go to a dialog in front of it.
-    let takes_keys = view.takes_input() && shown.is_top_modal;
+    let takes_keys = view.paging.takes_input && shown.is_top_modal;
     shown
         .inner
-        .or_else(|| takes_keys.then(|| input::keys(ctx, view)).flatten())
+        .or_else(|| takes_keys.then(|| paging::keys(ctx, view.paging)).flatten())
 }
 
 fn draw(
@@ -177,7 +145,7 @@ fn draw(
     screen: Rect,
     view: &TourView<'_>,
     motion: &mut TourMotion,
-) -> Option<TourEvent> {
+) -> Option<GuideEvent> {
     let ctx = ui.ctx().clone();
     let clock = Clock::of(&ctx);
     let safe = view.safe.shrink(EDGE_MARGIN);
@@ -216,13 +184,13 @@ fn draw(
     scrim::paint(ui, screen, &holes, opacity);
     paint_spots(ui, &holes, opacity);
     // Under the bar, whose buttons keep their taps.
-    let swiped = input::swipe(ui, view, screen, &mut motion.swipe);
+    let swiped = paging::swipe(ui, view.paging, screen, &mut motion.swipe);
     let event = bar::show(ui, view, &mut motion.bar, bar.rect, opacity).or(swiped);
     // Over the bar, which glides past a card without covering its text.
     callout::paint(ui, &motion.callouts, opacity);
 
     if view.closing && opacity < 0.01 {
-        return Some(TourEvent::Finished);
+        return Some(GuideEvent::Finished);
     }
     if moving {
         ctx.request_repaint();

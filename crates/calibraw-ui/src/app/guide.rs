@@ -5,10 +5,15 @@
 //! front of it, or at once from a panel's "Show tutorial". A dialog that
 //! opens over it stacks above it, and the tutorial waits under it on its
 //! page; it closes when its screen goes.
+//!
+//! A picker's slides show over it the first time it opens, and again from its
+//! info button, on platforms that have them.
 
 use super::*;
 use crate::i18n::tr;
-use crate::ui::guide::overlay::{self, TourEvent, TourMotion, TourView};
+use crate::ui::guide::overlay::{self, TourMotion, TourView};
+use crate::ui::guide::paging::{GuideEvent, Paging};
+use crate::ui::guide::slides::{self, Deck, SlidesMotion, SlidesView};
 use crate::ui::guide::tour::{Device, Page, Tour};
 use crate::ui::guide::{anchors, popup, PopupState};
 use std::collections::BTreeSet;
@@ -42,8 +47,14 @@ pub(crate) struct GuideState {
 }
 
 impl GuideState {
+    /// Whether a tutorial or slides show.
     pub(crate) fn tour_open(&self) -> bool {
-        self.shown().is_some()
+        self.shown().is_some() || self.slides_open()
+    }
+
+    /// Whether slides show, which are in front of the picker they explain.
+    pub(crate) fn slides_open(&self) -> bool {
+        matches!(self.stage, Stage::Slides(_))
     }
 
     fn shown(&self) -> Option<&ActiveTour> {
@@ -81,6 +92,18 @@ enum Stage {
         pass: u64,
     },
     Shown(Box<ActiveTour>),
+    Slides(Box<ActiveSlides>),
+}
+
+/// A picker's slides on screen.
+struct ActiveSlides {
+    deck: Deck,
+    /// The user asked for them.
+    asked: bool,
+    page: usize,
+    /// Closed by the user: they fade out.
+    closing: bool,
+    motion: SlidesMotion,
 }
 
 /// A tutorial on screen.
@@ -150,6 +173,7 @@ impl CalibRawApp {
         let tour = self.ui.guide.shown();
         let marking = match self.ui.guide.stage {
             Stage::Shown(_) | Stage::Requested { .. } => true,
+            Stage::Slides(_) => false,
             Stage::Idle | Stage::Settling { .. } => self
                 .screen_tour()
                 .is_some_and(|tour| self.offers_tour(tour)),
@@ -164,8 +188,9 @@ impl CalibRawApp {
             ctx,
             self.preferences.guide.popups_enabled
                 && !moduwu_design::Metrics::of(ctx).touch_layout
-                && tour.is_none(),
+                && !self.ui.guide.tour_open(),
         );
+        slides::set_enabled(ctx, self.caps().picker_slides);
     }
 
     /// After every view and dialog: starts the screen's tutorial when it
@@ -173,6 +198,7 @@ impl CalibRawApp {
     pub(in crate::app) fn show_guide(&mut self, ctx: &egui::Context) {
         let in_front = self.dialog_open(ctx) || self.adjusting_photos() || other_modal_open(ctx);
         self.follow_screen(ctx);
+        self.open_slides(ctx);
         if !self.ui.guide.tour_open() {
             self.ui.guide.stage = self.next_stage(ctx, in_front);
             if self.ui.guide.tour_open() {
@@ -181,6 +207,7 @@ impl CalibRawApp {
             }
         }
         self.show_tour(ctx, in_front);
+        self.show_slides(ctx, in_front);
         let allowed = !self.ui.guide.tour_open() && !in_front;
         popup::show(ctx, &mut self.ui.guide.popup, allowed);
     }
@@ -342,16 +369,21 @@ impl CalibRawApp {
         }
     }
 
-    /// Draws the tutorial, paused while something is `in_front` of it.
-    fn show_tour(&mut self, ctx: &egui::Context, in_front: bool) {
+    /// The part of the window clear of system bars and the keyboard.
+    fn guide_safe_area(&self, ctx: &egui::Context) -> egui::Rect {
         let [left, top, right, _] = self
             .platform
             .system_bar_insets_points(ctx.pixels_per_point());
         let unobscured = moduwu_design::unobscured_content_rect(ctx);
-        let safe = egui::Rect::from_min_max(
+        egui::Rect::from_min_max(
             unobscured.min + egui::vec2(left, top),
             unobscured.max - egui::vec2(right, 0.0),
-        );
+        )
+    }
+
+    /// Draws the tutorial, paused while something is `in_front` of it.
+    fn show_tour(&mut self, ctx: &egui::Context, in_front: bool) {
+        let safe = self.guide_safe_area(ctx);
         let Some(active) = self.ui.guide.shown_mut() else {
             return;
         };
@@ -359,45 +391,105 @@ impl CalibRawApp {
         let view = TourView {
             page: active.page,
             spots: &active.pages[active.page],
-            position,
-            count: position + 1 + active.after(ctx).count(),
+            paging: Paging {
+                position,
+                count: position + 1 + active.after(ctx).count(),
+                takes_input: !active.closing && !in_front,
+                can_disable: true,
+            },
             closing: active.closing,
-            paused: in_front,
             safe,
         };
         let Some(event) = overlay::show(ctx, &view, &mut active.motion) else {
             return;
         };
         match event {
-            TourEvent::Next => {
+            GuideEvent::Next => {
                 let next = active.after(ctx).next();
                 match next {
                     Some(page) => active.page = page,
                     None => self.close_tour(),
                 }
             }
-            TourEvent::Back => {
+            GuideEvent::Back => {
                 let back = active.before(ctx).next_back();
                 active.page = back.unwrap_or(active.page);
             }
-            TourEvent::Close => self.close_tour(),
-            TourEvent::DisableTutorials => {
-                self.preferences.guide.tutorials_enabled = false;
-                self.close_tour();
-            }
-            TourEvent::Finished => self.ui.guide.stage = Stage::Idle,
+            GuideEvent::Close => self.close_tour(),
+            GuideEvent::DisableTutorials => self.disable_tutorials(),
+            GuideEvent::Finished => self.ui.guide.stage = Stage::Idle,
         }
     }
 
-    /// Closes the shown tutorial, which fades out, and keeps it from
-    /// starting again.
-    pub(in crate::app) fn close_tour(&mut self) {
-        let Some(active) = self.ui.guide.shown_mut().filter(|active| !active.closing) else {
+    /// Opens the slides a picker asked for: those the user asked for, or the
+    /// picker's own the first time it opens.
+    fn open_slides(&mut self, ctx: &egui::Context) {
+        let Some(slides::Request { deck, asked }) = slides::take_request(ctx) else {
             return;
         };
-        active.closing = true;
-        let key = active.tour.key().to_owned();
-        self.preferences.guide.seen.insert(key);
+        let guide = &self.preferences.guide;
+        let due = guide.tutorials_enabled && !guide.seen.contains(deck.key);
+        if self.ui.guide.tour_open() || !(asked || due) {
+            return;
+        }
+        self.ui.guide.stage = Stage::Slides(Box::new(ActiveSlides {
+            deck,
+            asked,
+            page: 0,
+            closing: false,
+            motion: SlidesMotion::default(),
+        }));
+    }
+
+    /// Draws the slides, paused while something is `in_front` of them.
+    fn show_slides(&mut self, ctx: &egui::Context, in_front: bool) {
+        let safe = self.guide_safe_area(ctx);
+        let Stage::Slides(active) = &mut self.ui.guide.stage else {
+            return;
+        };
+        let count = active.deck.slides.len();
+        let view = SlidesView {
+            slides: &active.deck.slides,
+            paging: Paging {
+                position: active.page,
+                count,
+                takes_input: !active.closing && !in_front,
+                can_disable: !active.asked,
+            },
+            closing: active.closing,
+            safe,
+        };
+        match slides::show(ctx, &view, &mut active.motion) {
+            None => {}
+            Some(GuideEvent::Next) if active.page + 1 < count => active.page += 1,
+            Some(GuideEvent::Back) => active.page = active.page.saturating_sub(1),
+            Some(GuideEvent::Next | GuideEvent::Close) => self.close_tour(),
+            Some(GuideEvent::DisableTutorials) => self.disable_tutorials(),
+            Some(GuideEvent::Finished) => self.ui.guide.stage = Stage::Idle,
+        }
+    }
+
+    /// Closes what shows and offers no more tutorials.
+    fn disable_tutorials(&mut self) {
+        self.preferences.guide.tutorials_enabled = false;
+        self.close_tour();
+    }
+
+    /// Closes the shown tutorial or slides, which fade out, and keeps them
+    /// from starting again by themselves.
+    pub(in crate::app) fn close_tour(&mut self) {
+        let key = match &mut self.ui.guide.stage {
+            Stage::Shown(active) if !active.closing => {
+                active.closing = true;
+                active.tour.key()
+            }
+            Stage::Slides(active) if !active.closing => {
+                active.closing = true;
+                active.deck.key
+            }
+            _ => return,
+        };
+        self.preferences.guide.seen.insert(key.to_owned());
         self.save_guide_preferences();
         self.egui_ctx.request_repaint();
     }
@@ -450,10 +542,10 @@ impl CalibRawApp {
     }
 }
 
-/// Whether a modal other than the tutorial's was on top in the last frame,
-/// such as a progress dialog.
+/// Whether a modal other than the tutorial's and the slides' was on top in the
+/// last frame, such as a progress dialog.
 fn other_modal_open(ctx: &egui::Context) -> bool {
-    let tour = overlay::layer();
+    let own = [overlay::layer(), slides::layer()];
     ctx.memory(|memory| memory.top_modal_layer())
-        .is_some_and(|layer| layer != tour)
+        .is_some_and(|layer| !own.contains(&layer))
 }

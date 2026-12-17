@@ -304,6 +304,10 @@ enum Guide {
     /// The screen's tutorial, started as Show tutorial starts it, on this
     /// page (from 1), which Next is tapped to reach.
     Tour(usize),
+    /// The effect picker opened by Add and, from 1, its slides on this one,
+    /// which Next is tapped to reach; 0 is the picker alone, its slides seen.
+    /// Only devices with slides have the case.
+    EffectSlides(usize),
     /// Feature popups on, and the pointer resting on the control whose
     /// accessible name is `control`, in the picker the button named `opener`
     /// opens if one is given. Popups need a pointer: desktops only.
@@ -335,7 +339,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 83] = [
+const CASES: [Case; 86] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -713,6 +717,18 @@ const CASES: [Case; 83] = [
         ..case("tour-export", AppTab::Develop, SidebarTab::Export)
     },
     Case {
+        guide: Guide::EffectSlides(0),
+        ..case("effect-picker", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        guide: Guide::EffectSlides(1),
+        ..case("effect-slides", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        guide: Guide::EffectSlides(3),
+        ..case("effect-slides-3", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
         guide: Guide::Popup {
             opener: Some("Add effect"),
             control: "Glow",
@@ -753,6 +769,7 @@ impl Case {
         // The effect picker opens from the docked panel's Add effect.
         let guide = match self.guide {
             Guide::None | Guide::Tour(_) => true,
+            Guide::EffectSlides(_) => caps.picker_slides,
             Guide::Popup { opener: None, .. } => caps.is_desktop(),
             Guide::Popup {
                 opener: Some(_), ..
@@ -1532,6 +1549,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     // other frame from frame 4; the springs settle in about
                     // 0.6 s, at most 0.05 s a frame.
                     Guide::Tour(page) => 2 * page + TOUR_SETTLE_FRAMES,
+                    // Add is tapped in frame 4 and Next from frame 8.
+                    Guide::EffectSlides(page) => 2 * page + 6 + TOUR_SETTLE_FRAMES,
                     // The pointer rests from frame 6, once Portrait's sheet
                     // or the picker has settled; the popup opens 0.45 s later
                     // and fades in.
@@ -1591,6 +1610,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // for while its screen is not ready is dropped.
                 if matches!(case.guide, Guide::Tour(_)) {
                     app.show_tutorial();
+                }
+                // Add shows the slides as the first time; the picker alone
+                // comes as after them.
+                if matches!(case.guide, Guide::EffectSlides(page) if page > 0) {
+                    app.preferences.guide.tutorials_enabled = true;
                 }
                 let mut accessible: Option<egui::accesskit::TreeUpdate> = None;
                 let mut drag_start = None;
@@ -1801,7 +1825,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         );
                     }
                     // The tutorial reached its page.
-                    if let (Guide::Tour(page), true) =
+                    if let (Guide::Tour(page @ 1..) | Guide::EffectSlides(page @ 1..), true) =
                         (case.guide, settle_frame == settle_frames - 1)
                     {
                         // A label's text is its node's value.
@@ -1816,7 +1840,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             if page == 1 {
                                 shown(tr("Close tutorial"))
                             } else {
-                                (page..=MAX_TOUR_PAGES).any(|count| {
+                                (page..=MAX_GUIDE_PAGES).any(|count| {
                                     shown(&crate::i18n::tr_fmt(
                                         "Page {page} of {count}",
                                         &[("page", &page), ("count", &count)],
@@ -1913,6 +1937,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 if case.guide != Guide::None {
                     app.ui.guide = Default::default();
                     app.set_feature_popups_enabled(false);
+                    app.preferences.guide.tutorials_enabled = false;
                 }
                 if let Some(open) = sidebar_was_open {
                     app.develop_ui.sidebar_open = open;
@@ -2014,9 +2039,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
     assert_eq!(count, filenames.len());
 }
 
-/// The most pages a tutorial has, on a phone, where each thing it points at
-/// takes a page.
-const MAX_TOUR_PAGES: usize = 8;
+/// More pages than a tutorial has on a phone, where each thing it points at
+/// takes a page, or the effect picker slides.
+const MAX_GUIDE_PAGES: usize = 40;
 /// Frames a tutorial's motion takes to settle after it opens or turns a
 /// page.
 const TOUR_SETTLE_FRAMES: usize = 16;
@@ -2047,6 +2072,18 @@ fn guide_events(
         }
         Guide::Tour(page) if page > 1 && frame == 2 * page + 1 => vec![egui::Event::PointerGone],
         Guide::Tour(_) => Vec::new(),
+        // Portrait's Add tab, which the largest interface size shows late, or
+        // the panel's button.
+        Guide::EffectSlides(_) if frame == 4 => {
+            tap(find("Add photo effect").or_else(|_| find("Add effect"))?)
+        }
+        Guide::EffectSlides(page)
+            if frame >= 8 && frame.is_multiple_of(2) && frame / 2 < page + 3 =>
+        {
+            tap(find("Next")?)
+        }
+        Guide::EffectSlides(page) if frame == 2 * page + 5 => vec![egui::Event::PointerGone],
+        Guide::EffectSlides(_) => Vec::new(),
         Guide::Popup {
             opener: Some(opener),
             ..

@@ -698,7 +698,7 @@ and keeps the user's answers. The tutorial overlay is the one exception to
 (`ui/guide/overlay.rs`, with its scrim, cards and bar in `ui/guide/overlay/`)
 because it must leave holes in its scrim. A dialog that opens over it stacks
 above it, and the tutorial waits underneath. Its buttons, the arrow keys and
-a swipe across the screen turn the page (`ui/guide/overlay/input.rs`); the
+a swipe across the screen turn the page (`ui/guide/paging.rs`); the
 swipe turns it as the finger lifts, and for patent reasons given there its
 cards neither follow the finger nor bounce at the ends. On narrow windows the
 buttons sit in a card under the page dots, with a Swipe hint on touch. The bar
@@ -706,6 +706,16 @@ takes its place together with the text cards (`callout::Page`), so neither
 covers the other at any window shape with room for both. Its springs
 (`ui/guide/motion.rs`) and its bar are presentation that would belong in
 Moduwu and move there once Moduwu takes them.
+
+The effect picker has slides (`ui/guide/slides.rs`), one for each tile: a clip
+over its name and description, with the tutorials' dots, buttons and swipe. They
+open over the picker the first time Add effect is pressed, and again from the
+info button at its top right. They fill a phone's screen, put the clip beside
+the text on a sideways one and take a card on a tablet. Only platforms with
+`PlatformCaps::picker_slides` have them, for now Android; on a desktop the
+feature popups explain the same tiles. A slide is the effect's `Explainer`
+(`effect_explainer`), so a clip given to it shows in both; slides fit a 4:3 clip
+(640x480) best.
 
 Every gesture or behaviour the copy names must be the one the view it points
 at handles, on every layout it shows on: give a wording per layout through
@@ -741,9 +751,10 @@ control differ, and add the translations in the same change.
   the limits: check the encoded clip's size and length, and look at it frame by
   frame.
 
-The `tour-` and `popup-` review cases capture a tutorial page and a popup;
-run them (`cargo xtask baseline-run <label> --filter tour-,popup-`) after
-changing a tutorial, an anchor or a popup.
+The `tour-`, `popup-` and `effect-` review cases capture a tutorial page, a
+popup and the effect picker with its slides; run them (`cargo xtask
+baseline-run <label> --filter tour-,popup-,effect-`) after changing a tutorial,
+an anchor, a popup or the slides.
 
 ## Diagnostics and release helpers
 
