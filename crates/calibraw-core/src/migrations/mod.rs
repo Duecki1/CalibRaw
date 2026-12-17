@@ -38,7 +38,8 @@
 //!   tonemap.wgsl and view_transform.wgsl, selected by the flags set in
 //!   mixer_and_shadows for schemas through 5.
 //! - The limited ordered mixer Hue response in GPU parameter packing for
-//!   active bands saved in schemas 6 and 7 (`mixer_hue`).
+//!   active bands saved in schemas 6 and 7, and the wide one saved in schemas
+//!   8 to 13, with its interpolation in view_transform.wgsl (`mixer_hue`).
 //! - The legacy response of negative mixer Saturation (global and masked) in
 //!   view_transform.wgsl, selected by the flags set in mixer_saturation for
 //!   schemas through 6.
@@ -104,7 +105,6 @@ mod effect_sliders;
 pub(crate) mod grading_luminance;
 mod highlight_glow;
 pub(crate) mod highlights_reach;
-mod hot_pixel_removal;
 pub(crate) mod mixer_and_shadows;
 pub(crate) mod mixer_hue;
 pub(crate) mod mixer_saturation;
@@ -126,7 +126,6 @@ pub(crate) use scene_depth_layout::LegacySceneDepth;
 use crate::sidecar::EditState;
 use capture_sharpening::LegacyCaptureSharpening;
 use highlight_glow::LegacyHighlightGlows;
-use hot_pixel_removal::LegacyHotPixelRemoval;
 use profile_tone_curves::LegacyProfileToneCurve;
 use scene_depth_controls::LegacySceneControls;
 use serde::{Deserialize, Deserializer};
@@ -136,8 +135,8 @@ use tone_responses::LegacyToneResponses;
 /// edit decodes: the Effects-card sliders, Relight's old scene controls, the
 /// Self-illuminating switch of Glows, which tone controls were saved without
 /// a response, whether capture sharpening was saved with its method, and
-/// whether the profile tone curve and hot pixel removal choices were saved.
-/// Read in the same pass as a document's header.
+/// whether the profile tone curve choice was saved. Read in
+/// the same pass as a document's header.
 #[derive(Debug, Default)]
 pub(crate) struct LegacyEdits {
     sliders: LegacyEffectSliders,
@@ -146,7 +145,6 @@ pub(crate) struct LegacyEdits {
     tone_responses: LegacyToneResponses,
     capture_sharpening: LegacyCaptureSharpening,
     profile_tone_curve: LegacyProfileToneCurve,
-    hot_pixel_removal: LegacyHotPixelRemoval,
 }
 
 impl<'de> Deserialize<'de> for LegacyEdits {
@@ -161,7 +159,6 @@ impl<'de> Deserialize<'de> for LegacyEdits {
             tone_responses: LegacyToneResponses::deserialize(&edits).map_err(read)?,
             capture_sharpening: LegacyCaptureSharpening::deserialize(&edits).map_err(read)?,
             profile_tone_curve: LegacyProfileToneCurve::deserialize(&edits).map_err(read)?,
-            hot_pixel_removal: LegacyHotPixelRemoval::deserialize(&edits).map_err(read)?,
         })
     }
 }
@@ -181,13 +178,6 @@ impl LegacyEdits {
     /// rather than [`migrate_edits`].
     pub(crate) fn profile_tone_curve(&self) -> LegacyProfileToneCurve {
         self.profile_tone_curve
-    }
-
-    /// Whether the hot pixel removal choice was saved. Like the profile tone
-    /// curve's, its migration needs to know whether the photo was edited, so
-    /// the caller runs it.
-    pub(crate) fn hot_pixel_removal(&self) -> LegacyHotPixelRemoval {
-        self.hot_pixel_removal
     }
 }
 

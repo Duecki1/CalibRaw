@@ -25,10 +25,10 @@
 //!   use, so the creative pass reads it at each channel's position.
 //! - Shape spreads the map into a shape around each light, gathered from
 //!   the map's mips, into its streak layers, which it does not otherwise use,
-//!   so the creative pass reads it as it reads streaks. Final, which
-//!   exports always render, takes each texel of the gather as a tap; the
-//!   Draft tier ([`RenderTier`]), while a control is dragged, takes each 2×2
-//!   block of them as one, with rims a block wide.
+//!   so the creative pass reads it as it reads streaks. The map's alpha, the
+//!   squared luminance of its cells, tells lights from lit areas. The Draft
+//!   tier ([`RenderTier`]), while a control is dragged, gathers one mip
+//!   coarser than Final, which exports always render, with rims twice as wide.
 //!
 //! Both are allocated when a Glow first renders, each with a budget
 //! reservation of its own sized for the slots, so pipelines whose edits hold
@@ -840,9 +840,8 @@ impl<T> PerTier<T> {
 }
 
 /// The shape pass's uniforms (`styled_glow_level` in styled_glow.wgsl): x is
-/// [`STYLED_GLOW_SHAPE_DRAFT`] in Draft, where the pass takes each 2×2 block
-/// of its gather's texels as one tap, a quarter of the shape evaluations,
-/// which dominate its cost; 0 in Final.
+/// [`STYLED_GLOW_SHAPE_DRAFT`] in Draft, where the pass gathers one mip
+/// coarser, a quarter of the taps, which dominate its cost; 0 in Final.
 fn shape_uniforms(device: &wgpu::Device) -> PerTier<wgpu::Buffer> {
     PerTier::new(|tier| {
         let draft = match tier {

@@ -62,20 +62,26 @@
 // is anti-aliased, fade the SOFTNESS lane, over which the shape brightens
 // from its rim inward. Every shape is mirror-symmetric about its up axis.
 // Each primary's kernel is the shape scaled by Dispersion's factor.
-// Gather: at the map mip m where the radius is 8 to 16 texels, as Lens
-// Blur's gather, every mip-m texel within the shape's square; work per cell
-// is bounded whatever the image's resolution. The Draft tier takes each 2×2
-// block of mip-m texels as one tap weighted at its centre, so the rim is
-// twice as wide, while each texel keeps its own prominence; gathering at
-// mip m + 1, as Lens Blur's Draft does, would judge prominence at another
-// scale and change which lights stamp a shape.
-// Brightness: the shape's one exception to unit energy. A tap S of
-// prominence p, smoothstep over 1 to 3 stops of Y(S) over Y of mip m + 2 at
-// the same place (Lens Blur's Boost), adds S · (1 − p) to a unit-energy
-// kernel (ΣK S / ΣK), so an even bright area glows as Bloom does, and
-// S · p · f / scale² to a stamp, f the mip-0 cells per mip-m texel: a light
-// that stands out and fills one cell at value V stamps the whole shape at
-// about V, whatever its size, and each primary's stamp keeps its energy
+// Gather: at the map mip m where the radius is 16 to 32 texels, every mip-m
+// texel within the shape's square; work per cell is bounded whatever the
+// image's resolution. The Draft tier gathers at mip m + 1, as Lens Blur's
+// does, so its rims are twice as wide; what counts as a light and how bright
+// its shape is do not depend on the gather's mip, so both tiers draw the same
+// shapes.
+// Brightness (`styled_glow_shape_light`). The map's alpha holds each cell's
+// squared luminance, so at every level V = mean(Y^2) / mean(Y) is the level of
+// the cells the light comes from and mean(Y) / V the share of them it fills.
+// Read around a tap with a deviation of STYLED_GLOW_SHAPE_SURROUND radii, a
+// small fill means a light, a large one a lit area. A lit area spreads by a unit-energy
+// kernel (sum K S / sum K), as Bloom does. A light's S, each cell weighted by its
+// luminance, is divided by the sum of Y^2 around it and scaled to
+// L V / (V + L), L = STYLED_GLOW_SHAPE_LEVEL, so it draws its shape once at
+// that level, in its own colour, however many cells it fills. The weight
+// gives a lamp its shape rather than its halo; lights crowded within one
+// surround share one shape's level. Overlapping shapes add up and roll off
+// (`styled_glow_shape_overlap`). This is
+// the shape's one exception to unit energy; each primary's shape keeps its
+// energy
 // under Dispersion. DIRECTION is the shape's rotation turned into the source
 // frame for the output's geometry (`with_vignette_geometry` in params.rs),
 // so a shape stays upright after the photo is turned or flipped.
@@ -104,9 +110,9 @@
 // Edges. Levels clamp at the tile and image edges: light beyond the frame
 // continues the edge, so Diffusion does not darken the borders and streaks
 // do not fade toward them. Shapes take no light from beyond the frame, which
-// a clamp would smear into shapes along the edge; the taps there still count
-// in ΣK, so an even area keeps its level up to the edge only where it fills
-// the kernel.
+// a clamp would smear into shapes along the edge; the kernel's sum still
+// counts the taps there, so an even area keeps its level up to the edge only
+// where it fills the kernel.
 //
 // Composite, with K*S the spread light and a the STRENGTH lane:
 // - Bloom:     C + a · tint · K*S
@@ -162,15 +168,25 @@ const STYLED_GLOW_SPARKLE_INNER: f32 = 0.2;
 // 1.34521 half-diagonals from it, lie on the unit circle.
 const STYLED_GLOW_HEART_HALF_DIAGONAL: f32 = 0.74338;
 const STYLED_GLOW_HEART_DROP: f32 = 0.076979;
-// The radius in gather texels a shape's mip is chosen for (8 to 16).
-const STYLED_GLOW_SHAPE_TAPS: f32 = 16.0;
+// The radius in gather texels a shape's mip is chosen for (16 to 32).
+const STYLED_GLOW_SHAPE_TAPS: f32 = 32.0;
+// Half the steps per axis of the quadrature over a shape's square.
+const STYLED_GLOW_SHAPE_AREA_STEPS: i32 = 8;
 // The shape pass's `styled_glow_level.x` in the Draft tier
 // (`STYLED_GLOW_SHAPE_DRAFT` in styled_glow.rs).
 const STYLED_GLOW_SHAPE_DRAFT: u32 = 1u;
-// The stamp's brightness over a prominent light's, at Amount 100.
-const STYLED_GLOW_SHAPE_STAMP: f32 = 1.0;
-// Stops over its wider surroundings over which a light becomes prominent.
-const STYLED_GLOW_SHAPE_PROMINENCE_STOPS: vec2<f32> = vec2<f32>(1.0, 3.0);
+// The deviation of a light's surroundings, in shape radii.
+const STYLED_GLOW_SHAPE_SURROUND: f32 = 0.35;
+// The share of its surroundings a light fills up to which it draws its shape,
+// and from which it glows as a lit area instead. A disc of radius r fills
+// 1 - e^(-r^2 / 2 sigma^2): 0.22 at a quarter of the shape's radius, and the
+// edge of a large area fills half.
+const STYLED_GLOW_SHAPE_FILL: vec2<f32> = vec2<f32>(0.2, 0.45);
+// The scene luminance a light's shape nears as the light brightens.
+const STYLED_GLOW_SHAPE_LEVEL: f32 = 2.0;
+// The scene luminance over which overlapping shapes roll off, to at most
+// twice it.
+const STYLED_GLOW_SHAPE_OVERLAP: f32 = 1.0;
 // Diffusion's profile gives each octave half the energy of the next wider
 // one, a wide, soft veil; the others give every octave the same, which falls
 // off as 1/r² like lens glare and film halation.
@@ -399,7 +415,9 @@ fn accumulate_styled_glow_map(@builtin(global_invocation_id) dispatch_gid: vec3<
     }
 }
 
-// The map's first level: each cell's mean S.
+// The map's first level: each cell's mean S, and in alpha its luminance
+// squared, from which Shape tells lights from lit areas at the levels after it
+// (`styled_glow_shape_light`).
 @compute @workgroup_size(8, 8, 1)
 fn resolve_styled_glow_map(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     let gid = Common::dispatch_id(dispatch_gid);
@@ -409,7 +427,9 @@ fn resolve_styled_glow_map(@builtin(global_invocation_id) dispatch_gid: vec3<u32
     for (var layer = 0u; layer < layers; layer = layer + 1u) {
         let sums = styled_glow_cells[styled_glow_cell_index(gid.xy, layer, size)];
         let mean = select(vec3<f32>(0.0), sums.xyz / sums.w, sums.w > 0.0);
-        textureStore(styled_glow_level_out, vec2<i32>(gid.xy), layer, vec4<f32>(mean, 0.0));
+        // Squared below the f16 range's root.
+        let luma = min(dot(mean, Common::LUMA), 255.0);
+        textureStore(styled_glow_level_out, vec2<i32>(gid.xy), layer, vec4<f32>(mean, luma * luma));
     }
 }
 
@@ -878,11 +898,21 @@ fn styled_glow_shape_distance(u: vec2<f32>, shape: f32, points: f32) -> f32 {
         // From the square's centre, folded onto the right half.
         let v = vec2<f32>(abs(u.x), u.y + STYLED_GLOW_HEART_DROP);
         let h = STYLED_GLOW_HEART_HALF_DIAGONAL;
-        // The square in its own axes, half its edge h / sqrt(2).
-        let turned = abs(vec2<f32>(v.x + v.y, v.y - v.x)) * 0.70710678 - vec2<f32>(h * 0.70710678);
-        let square = length(max(turned, vec2<f32>(0.0))) + min(max(turned.x, turned.y), 0.0);
-        let lobe = length(v - vec2<f32>(0.5 * h)) - h * 0.70710678;
-        return min(square, lobe);
+        // The outline is the square's lower edge, from its side corner to its
+        // tip, and the lobe's outer half circle, from that corner to the
+        // notch.
+        let side = vec2<f32>(h, 0.0);
+        let along = clamp(dot(side - v, vec2<f32>(0.5 / h)), 0.0, 1.0);
+        let edge = length(v - side + vec2<f32>(h * along));
+        let from_lobe = v - vec2<f32>(0.5 * h);
+        let lobe = length(from_lobe) - h * 0.70710678;
+        let arc = select(
+            min(length(v - side), length(v - vec2<f32>(0.0, h))),
+            abs(lobe),
+            from_lobe.x + from_lobe.y >= 0.0,
+        );
+        let inside = lobe <= 0.0 || v.x + abs(v.y) <= h;
+        return select(1.0, -1.0, inside) * min(edge, arc);
     }
     if shape == STYLED_GLOW_SHAPE_RING {
         return abs(r - 0.5 * (1.0 + STYLED_GLOW_RING_INNER)) - 0.5 * (1.0 - STYLED_GLOW_RING_INNER);
@@ -946,33 +976,71 @@ fn styled_glow_shape_offset(uv: vec2<f32>, light_uv: vec2<f32>, full_size: vec2<
     ) / radius;
 }
 
-// Adds a tap's `light` of luminance `luma` at kernel weight `weight`: to the
-// stamp as much as it stands out from its surroundings' `surround`
-// (smoothstep over STYLED_GLOW_SHAPE_PROMINENCE_STOPS), the rest to the even
-// glow.
-fn styled_glow_shape_add(
-    even: ptr<function, vec3<f32>>,
-    stamp: ptr<function, vec3<f32>>,
-    weight: vec3<f32>,
-    light: vec3<f32>,
-    luma: f32,
-    surround: f32,
-) {
-    let prominence = smoothstep(
-        STYLED_GLOW_SHAPE_PROMINENCE_STOPS.x,
-        STYLED_GLOW_SHAPE_PROMINENCE_STOPS.y,
-        log2(luma / max(surround, 1e-6)),
+// The area under a shape's kernel, in square shape radii: the midpoint rule
+// over its right half, as every shape is mirror-symmetric.
+fn styled_glow_shape_area(shape: f32, points: f32, half: f32, fade: f32) -> f32 {
+    let step = 1.0 / f32(STYLED_GLOW_SHAPE_AREA_STEPS);
+    var sum = 0.0;
+    for (var y = -STYLED_GLOW_SHAPE_AREA_STEPS; y < STYLED_GLOW_SHAPE_AREA_STEPS; y = y + 1) {
+        for (var x = 0; x < STYLED_GLOW_SHAPE_AREA_STEPS; x = x + 1) {
+            let u = (vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5)) * step;
+            sum += styled_glow_shape_weight(styled_glow_shape_distance(u, shape, points), max(half, 0.5 * step), fade);
+        }
+    }
+    return 2.0 * sum * step * step;
+}
+
+// The variance of map level `mip` read bilinearly, in square cells: as
+// `styled_glow_map_deviation`, with a bilinear read's 1 / 6 of a texel's for a
+// B-spline's 1 / 3.
+fn styled_glow_shape_variance(mip: u32) -> f32 {
+    let cells = f32(1u << (2u * mip));
+    return 1.0 / 12.0 + 0.25 * (cells - 1.0) + cells / 6.0;
+}
+
+// How the light at `uv` is drawn, from its surroundings at the fractional map
+// level `lod`: x its share that draws the shape, y the gain that brings the
+// light there, each cell weighted by its luminance, however many cells it
+// fills, to one cell of its shape's level.
+fn styled_glow_shape_light(uv: vec2<f32>, layer: u32, lod: f32) -> vec2<f32> {
+    let lower = u32(lod);
+    let upper = min(lower + 1u, textureNumLevels(styled_glow_map_tex) - 1u);
+    let blend = lod - f32(lower);
+    let sampler_ = SceneAdjustments::local_mask_sampler;
+    let low = textureSampleLevel(styled_glow_map_tex, sampler_, uv, layer, f32(lower));
+    let high = textureSampleLevel(styled_glow_map_tex, sampler_, uv, layer, f32(upper));
+    let luma = vec2<f32>(dot(low.rgb, Common::LUMA), dot(high.rgb, Common::LUMA));
+    // The light's level, the mean cell luminance its light comes from.
+    let level = max(mix(low.a, high.a, blend) / max(mix(luma.x, luma.y, blend), 1e-6), 1e-6);
+    let fill = mix(luma.x, luma.y, blend) / level;
+    // The sum of the squared cell luminances around: a Gaussian's value at
+    // its centre is its sum over 2 pi sigma^2.
+    let energy = 2.0 * STYLED_GLOW_PI * mix(
+        low.a * styled_glow_shape_variance(lower),
+        high.a * styled_glow_shape_variance(upper),
+        blend,
     );
-    *even += weight * light * (1.0 - prominence);
-    *stamp += weight * light * prominence;
+    let shown = level * STYLED_GLOW_SHAPE_LEVEL / (level + STYLED_GLOW_SHAPE_LEVEL);
+    return vec2<f32>(
+        1.0 - smoothstep(STYLED_GLOW_SHAPE_FILL.x, STYLED_GLOW_SHAPE_FILL.y, fill),
+        shown / max(energy, level * level),
+    );
+}
+
+// The shapes' summed light `light`, its luminance past STYLED_GLOW_SHAPE_OVERLAP
+// rolled off below twice that, so crowded lights keep their colour.
+fn styled_glow_shape_overlap(light: vec3<f32>) -> vec3<f32> {
+    let luma = dot(light, Common::LUMA);
+    let level = STYLED_GLOW_SHAPE_OVERLAP;
+    if luma <= level { return light; }
+    return light * ((2.0 * level - level * exp(-(luma - level) / level)) / luma);
 }
 
 // The shapes of the Shape slots, per map cell, into their streak layers:
 // each light's shape, each channel by its primary's kernel, gathered from
-// the map's mip where the shape is 8 to 16 texels in radius. In the Draft
-// tier (`styled_glow_level.x` STYLED_GLOW_SHAPE_DRAFT) each 2×2 block of
-// that mip's texels is one tap. Reads the map's layers at every mip; writes the streak layers at
-// mip 0.
+// the map's mip where the shape is 16 to 32 texels in radius, or in the Draft
+// tier (`styled_glow_level.x` STYLED_GLOW_SHAPE_DRAFT) the mip after it.
+// Reads the map's layers at every mip; writes the streak layers at mip 0.
 @compute @workgroup_size(8, 8, 1)
 fn build_styled_glow_shape(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     let gid = Common::dispatch_id(dispatch_gid);
@@ -986,6 +1054,7 @@ fn build_styled_glow_shape(@builtin(global_invocation_id) dispatch_gid: vec3<u32
     );
     let short_edge = min(full_size.x, full_size.y);
     let levels = textureNumLevels(styled_glow_map_tex);
+    let coarser = select(0.0, 1.0, styled_glow_level.x == STYLED_GLOW_SHAPE_DRAFT);
     let layers = styled_glow_layer_count(textureNumLayers(styled_glow_level_out));
     for (var layer = 0u; layer < layers; layer = layer + 1u) {
         let params = mask_effect_params(styled_glow_slot(layer));
@@ -994,117 +1063,60 @@ fn build_styled_glow_shape(@builtin(global_invocation_id) dispatch_gid: vec3<u32
         let points = mask_effect_lane(params, STYLED_GLOW_AXES_LANE);
         let fade = mask_effect_lane(params, STYLED_GLOW_SOFTNESS_LANE);
         let angle = mask_effect_lane(params, STYLED_GLOW_DIRECTION_LANE);
-        let radius = max(mask_effect_lane(params, STYLED_GLOW_REACH_LANE) * short_edge, 1e-3);
+        let reach_lane = mask_effect_lane(params, STYLED_GLOW_REACH_LANE);
+        let radius = max(reach_lane * short_edge, 1e-3);
         let scale = styled_glow_dispersion_scale(params);
         let widest = max(scale.r, max(scale.g, scale.b));
+        let radius_cells = max(reach_lane * min(grid.x, grid.y), 1e-3);
         // The gather mip and its texels' size in full-image pixels.
-        let radius_cells = mask_effect_lane(params, STYLED_GLOW_REACH_LANE) * min(grid.x, grid.y) * widest;
-        let mip = u32(clamp(ceil(log2(max(radius_cells, 1.0) / STYLED_GLOW_SHAPE_TAPS)), 0.0, f32(levels - 1u)));
-        let surround_mip = min(mip + 2u, levels - 1u);
+        let mip = u32(clamp(
+            ceil(log2(max(radius_cells * widest, 1.0) / STYLED_GLOW_SHAPE_TAPS)) + coarser,
+            0.0,
+            f32(levels - 1u),
+        ));
         let mip_size = vec2<f32>(textureDimensions(styled_glow_map_tex, mip));
         let texel = full_size / mip_size;
         let cells_per_texel = (grid.x * grid.y) / (mip_size.x * mip_size.y);
+        // The map level as wide as the surroundings, from the deviation
+        // sqrt(5 / 12) 2^mip cells `styled_glow_shape_variance` nears.
+        let surround_lod = clamp(
+            log2(STYLED_GLOW_SHAPE_SURROUND * radius_cells / 0.64549722),
+            0.0,
+            f32(levels - 1u),
+        );
         let turn = vec2<f32>(cos(angle), sin(angle));
+        // Half a tap in shape radii, before each primary's scale.
+        let half = 0.5 * max(texel.x, texel.y) / radius;
+        let reach = vec2<i32>(min(
+            ceil(widest * radius / texel) + vec2<f32>(1.0),
+            vec2<f32>(STYLED_GLOW_SHAPE_TAPS + 2.0),
+        ));
+        let centre = vec2<i32>(round(uv * mip_size - vec2<f32>(0.5)));
+        // Light beyond the frame counts as none.
+        let low = max(centre - reach, vec2<i32>(0));
+        let high = min(centre + reach, vec2<i32>(mip_size) - vec2<i32>(1));
         var even = vec3<f32>(0.0);
         var stamp = vec3<f32>(0.0);
-        var total = vec3<f32>(0.0);
-        if styled_glow_level.x == STYLED_GLOW_SHAPE_DRAFT {
-            // Draft: each 2×2 block of texels is one tap, its kernel weight
-            // taken at the block's centre, with a quarter of the shape
-            // evaluations and fewer reads. Each texel keeps its own light
-            // and prominence, judged at Final's mips, so the lights that
-            // stamp shapes are those of Final; the detail Draft gives up:
-            // rims a block wide, a light's shape drawn up to half a texel
-            // from where Final draws it (which way depends on the texel's
-            // place in its block), and one surround read for the block, at
-            // its centre, so a light near the prominence threshold can
-            // stamp more or less than in Final.
-            let block = 2.0 * texel;
-            let block_half = 0.5 * max(block.x, block.y) / radius;
-            let block_reach = vec2<i32>(min(
-                ceil(widest * radius / block) + vec2<f32>(1.0),
-                vec2<f32>(0.5 * STYLED_GLOW_SHAPE_TAPS + 2.0),
-            ));
-            let texels = vec2<i32>(mip_size);
-            let block_centre = vec2<i32>(round(0.5 * uv * mip_size - vec2<f32>(0.5)));
-            for (var y = -block_reach.y; y <= block_reach.y; y = y + 1) {
-                for (var x = -block_reach.x; x <= block_reach.x; x = x + 1) {
-                    let first = 2 * (block_centre + vec2<i32>(x, y));
-                    let block_uv = (vec2<f32>(first) + vec2<f32>(1.0)) / mip_size;
-                    let u = styled_glow_shape_offset(uv, block_uv, full_size, turn, radius);
-                    if length(u) > widest * (1.0 + block_half) { continue; }
-                    let weight = styled_glow_shape_weights(u, scale, shape, points, block_half, fade);
-                    total += 4.0 * weight;
-                    if all(weight <= vec3<f32>(0.0)) { continue; }
-                    var surround = -1.0;
-                    for (var i = 0; i < 4; i = i + 1) {
-                        let tap = first + vec2<i32>(i & 1, i >> 1u);
-                        // Light beyond the frame counts as none.
-                        if any(tap < vec2<i32>(0)) || any(tap >= texels) { continue; }
-                        let light = textureLoad(styled_glow_map_tex, tap, layer, i32(mip)).rgb;
-                        let luma = dot(light, Common::LUMA);
-                        if luma <= 0.0 { continue; }
-                        if surround < 0.0 {
-                            surround = dot(
-                                textureSampleLevel(
-                                    styled_glow_map_tex,
-                                    SceneAdjustments::local_mask_sampler,
-                                    block_uv,
-                                    layer,
-                                    f32(surround_mip),
-                                ).rgb,
-                                Common::LUMA,
-                            );
-                        }
-                        styled_glow_shape_add(&even, &stamp, weight, light, luma, surround);
-                    }
-                }
-            }
-        } else {
-            // Half a tap in shape radii, before each primary's scale.
-            let half = 0.5 * max(texel.x, texel.y) / radius;
-            let reach = vec2<i32>(min(
-                ceil(widest * radius / texel) + vec2<f32>(1.0),
-                vec2<f32>(STYLED_GLOW_SHAPE_TAPS + 2.0),
-            ));
-            let centre = vec2<i32>(round(uv * mip_size - vec2<f32>(0.5)));
-            for (var y = -reach.y; y <= reach.y; y = y + 1) {
-                for (var x = -reach.x; x <= reach.x; x = x + 1) {
-                    let tap = centre + vec2<i32>(x, y);
-                    let tap_uv = (vec2<f32>(tap) + vec2<f32>(0.5)) / mip_size;
-                    let u = styled_glow_shape_offset(uv, tap_uv, full_size, turn, radius);
-                    if length(u) > widest * (1.0 + half) { continue; }
-                    let weight = styled_glow_shape_weights(u, scale, shape, points, half, fade);
-                    total += weight;
-                    // Light beyond the frame counts as none.
-                    if any(tap < vec2<i32>(0)) || any(vec2<f32>(tap) >= mip_size) || all(weight <= vec3<f32>(0.0)) {
-                        continue;
-                    }
-                    let light = textureSampleLevel(
-                        styled_glow_map_tex,
-                        SceneAdjustments::local_mask_sampler,
-                        tap_uv,
-                        layer,
-                        f32(mip),
-                    ).rgb;
-                    let luma = dot(light, Common::LUMA);
-                    if luma <= 0.0 { continue; }
-                    let surround = dot(
-                        textureSampleLevel(
-                            styled_glow_map_tex,
-                            SceneAdjustments::local_mask_sampler,
-                            tap_uv,
-                            layer,
-                            f32(surround_mip),
-                        ).rgb,
-                        Common::LUMA,
-                    );
-                    styled_glow_shape_add(&even, &stamp, weight, light, luma, surround);
-                }
+        for (var y = low.y; y <= high.y; y = y + 1) {
+            for (var x = low.x; x <= high.x; x = x + 1) {
+                let light = textureLoad(styled_glow_map_tex, vec2<i32>(x, y), layer, i32(mip));
+                let luma = dot(light.rgb, Common::LUMA);
+                if luma <= 0.0 { continue; }
+                let tap_uv = (vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5)) / mip_size;
+                let u = styled_glow_shape_offset(uv, tap_uv, full_size, turn, radius);
+                if length(u) > widest * (1.0 + half) { continue; }
+                let weight = styled_glow_shape_weights(u, scale, shape, points, half, fade);
+                if all(weight <= vec3<f32>(0.0)) { continue; }
+                let drawn = styled_glow_shape_light(tap_uv, layer, surround_lod);
+                even += weight * light.rgb * (1.0 - drawn.x);
+                stamp += weight * light.rgb * (light.a / luma * drawn.x * drawn.y);
             }
         }
-        let value = even / max(total, vec3<f32>(1e-6))
-            + stamp * (STYLED_GLOW_SHAPE_STAMP * cells_per_texel) / (scale * scale);
+        // The kernel's sum over the taps, unbounded by the frame.
+        let taps_per_area = radius * radius / (texel.x * texel.y);
+        let total = styled_glow_shape_area(shape, points, half, fade) * taps_per_area;
+        let value = (even / max(total, 1e-6)
+            + styled_glow_shape_overlap(stamp * cells_per_texel)) / (scale * scale);
         textureStore(styled_glow_level_out, vec2<i32>(gid.xy), layer, vec4<f32>(value, 0.0));
     }
 }

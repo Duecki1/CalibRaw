@@ -48,7 +48,8 @@ pub use size_limits::*;
 // Schema 11 adds the Text and Image effects.
 // Schema 12 limits Highlights at middle grey.
 // Schema 13 stores per-photo Camera Match white-balance gains.
-// Schema 14 adds the Glow's Shape style.
+// Schema 14 adds the Glow's Shape style and keeps mixer Hue from pushing the colours ahead of a
+// move (`migrations::mixer_hue`).
 // Edits use the oldest schema that holds them (`migrations::older_readers`).
 pub const SIDECAR_SCHEMA_VERSION: u32 = 14;
 /// Mixed into a developed thumbnail's saved fingerprint. Changing it renders
@@ -613,6 +614,7 @@ pub fn encode_with_review_and_editing_time(
     validate_edit_state(&edits)?;
     let edit_fingerprint = EditFingerprint::of(&edits)?;
     let schema_version = migrations::older_readers::schema_version(&edits, SIDECAR_SCHEMA_VERSION);
+    migrations::mixer_hue::leave_out_wide(&mut edits, schema_version);
     let mask_assets = extract_mask_assets(&mut edits)?;
     let (remove_assets, remove_asset_refs) = extract_remove_assets(&mut edits)?;
     let document = SidecarDocument {
@@ -701,7 +703,6 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
 
     let (mut document, legacy_depth) = decode_versioned_document(bytes, header.schema_version)?;
     let legacy_profile_tone_curve = header.edits.profile_tone_curve();
-    let legacy_hot_pixel_removal = header.edits.hot_pixel_removal();
     // Mask indices still match the serialized masks here.
     let edits_migrated =
         migrations::migrate_edits(&mut document.edits, header.edits, header.schema_version);
@@ -754,16 +755,9 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
             migrations::edit_fingerprints::edited_without_fingerprints(&document.edits)?,
         ),
     };
+    // After the start is taken: a photo at its start keeps the default.
     let profile_tone_curve_migrated =
         legacy_profile_tone_curve.migrate(&mut document.edits.exposure, edited);
-    // After the start is taken: a photo at its start keeps the default.
-    // Without adjustments, judged on the edits as returned, which may hold
-    // the tone curve choice just migrated, callers open the photo like a
-    // first import, so it keeps the default too and stays without
-    // adjustments.
-    let keeps_hot_pixels = edited && edit_state_has_adjustments(&document.edits);
-    let hot_pixel_removal_migrated =
-        legacy_hot_pixel_removal.migrate(&mut document.edits.exposure, keeps_hot_pixels);
     Ok(LoadedSidecar {
         edits: document.edits,
         review: PhotoReview {
@@ -773,10 +767,7 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
         editing_time_ms: document.editing_time_ms,
         start,
         edited,
-        migrated: depth_migrated
-            || edits_migrated
-            || hot_pixel_removal_migrated
-            || profile_tone_curve_migrated,
+        migrated: depth_migrated || edits_migrated || profile_tone_curve_migrated,
     })
 }
 

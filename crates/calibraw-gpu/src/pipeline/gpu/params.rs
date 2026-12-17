@@ -164,6 +164,11 @@ pub(super) const LEGACY_DEHAZE: u32 = 1 << 10;
 ///
 /// migration: remove in v2.0.0, with `MixerHueResponse::Limited`.
 pub(super) const LIMITED_MIXER_HUE: u32 = 1 << 11;
+/// Wide mixer Hue saved in schemas 8 to 13, in the same places: the two bits
+/// above together, as a mask slot has no other left.
+///
+/// migration: remove in v2.0.0, with `MixerHueResponse::Wide`.
+pub(super) const WIDE_MIXER_HUE: u32 = LEGACY_MIXER_HUE | LIMITED_MIXER_HUE;
 /// Negative Highlights saved through schema 8, in the same places.
 ///
 /// migration: remove in v2.0.0, with `HighlightsResponse::Original`.
@@ -526,8 +531,7 @@ impl MaskData {
 /// handle or the view is dragged, so a drag stays quick; Final when the
 /// preview is idle, and for every export. Draft builds the light bake and the
 /// air light more coarsely (`scene::lights`), gathers Lens Blur one level
-/// coarser (`defocus`) and the Glow's shapes in blocks of 2×2 taps
-/// (`styled_glow`).
+/// coarser (`defocus`) and the Glow's shapes one mip coarser (`styled_glow`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RenderTier {
     #[default]

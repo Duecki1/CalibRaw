@@ -2,7 +2,7 @@
   "edited": true,
   "migrated": true,
   "saved": {
-    "edit_fingerprint": "7d68af257463f2c2",
+    "edit_fingerprint": "6c6e4e09bb42a712",
     "editing_time_ms": 61000,
     "edits": {
       "ai_masks_need_update": false,
@@ -65,7 +65,6 @@
         "highlight_method": "InpaintOpposed",
         "highlight_reconstruction": 1.0,
         "highlights": -40.0,
-        "hot_pixel_removal": false,
         "hsl_hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
         "hsl_luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
         "hsl_saturation": [0.0,-12.0,0.0,0.0,0.0,0.0,0.0,0.0],

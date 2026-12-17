@@ -413,9 +413,14 @@ pub enum MixerHueResponse {
     /// Ordered anchors with 45% travel from v1.6.0.
     /// migration: remove in v2.0.0
     Limited,
-    /// Ordered anchors that carry neighbouring hues along on large moves.
-    #[default]
+    /// Ordered anchors from v1.6.1 that push and pull every neighbouring hue
+    /// along on large moves.
+    /// migration: remove in v2.0.0
     Wide,
+    /// Anchors that move past the colours ahead of them and pull along only
+    /// the next one behind.
+    #[default]
+    Local,
 }
 
 pub const HSL_HUE_LIMIT: f32 = 200.0;
@@ -479,14 +484,13 @@ pub struct ExposureParams {
     #[serde(default = "default_ai_denoise_amount")]
     pub ai_denoise_amount: f32,
     /// Repairs the hot pixels found in the mosaic before it is developed
-    /// ([`remove_hot_pixels`]); a Detail card setting, on by default. It
-    /// changes the source the edit develops rather than how it is developed,
-    /// so renderers apply it to the decode (`SourceCorrections`). Written in
-    /// every file; a file without it was saved by v1.6.1 or earlier
-    /// (`migrations::hot_pixel_removal`).
+    /// ([`remove_hot_pixels`]); a Detail card setting. It changes the source
+    /// the edit develops rather than how it is developed, so renderers apply
+    /// it to the decode (`SourceCorrections`). Left out of files while off,
+    /// which stay as they were.
     ///
     /// [`remove_hot_pixels`]: super::remove_hot_pixels
-    #[serde(default = "default_hot_pixel_removal")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hot_pixel_removal: bool,
     pub demosaic_mode: DemosaicMode,
     pub dual_threshold: f32,
@@ -565,7 +569,7 @@ pub struct ExposureParams {
         default,
         rename = "legacy_hsl_hue",
         with = "crate::migrations::mixer_hue",
-        skip_serializing_if = "crate::migrations::mixer_hue::is_wide"
+        skip_serializing_if = "crate::migrations::mixer_hue::is_local"
     )]
     pub mixer_hue_response: MixerHueResponse,
     pub hsl_saturation: [f32; 8],
@@ -680,7 +684,7 @@ impl Default for ExposureParams {
             denoise_quality: DenoiseQuality::default(),
             ai_denoise_enabled: false,
             ai_denoise_amount: default_ai_denoise_amount(),
-            hot_pixel_removal: default_hot_pixel_removal(),
+            hot_pixel_removal: false,
             demosaic_mode: DemosaicMode::Reference,
             dual_threshold: 20.0,
             frequency_chroma: 1.0,
@@ -707,7 +711,7 @@ impl Default for ExposureParams {
             sharpen_masking: 0.0,
             sharpen_method: SharpenMethod::Deconvolution,
             hsl_hue: [0.0; 8],
-            mixer_hue_response: MixerHueResponse::Wide,
+            mixer_hue_response: MixerHueResponse::Local,
             hsl_saturation: [0.0; 8],
             legacy_hsl_saturation: false,
             hsl_luminance: [0.0; 8],
@@ -723,10 +727,6 @@ impl Default for ExposureParams {
 
 pub(super) const fn default_denoise_detail() -> f32 {
     50.0
-}
-
-const fn default_hot_pixel_removal() -> bool {
-    true
 }
 
 const fn default_ai_denoise_amount() -> f32 {

@@ -2154,10 +2154,6 @@ fn open_document(
     app.develop.loaded_raw = Some(Arc::clone(&document.raw));
     app.develop.preview_raw = Some(Arc::clone(&document.raw));
     app.develop.original_raw = Some(Arc::clone(&document.raw));
-    // As opening a photo installs it: a generated scene has no hot pixels,
-    // so its source is what the repair leaves.
-    app.develop.hot_pixels_removed =
-        super::develop_state::source_removes_hot_pixels(&app.develop.exposure, &document.raw);
     app.develop.current_label = Some(document.label.to_owned());
     app.develop.image_status = format!(
         "{} · {} × {}",

@@ -54,7 +54,6 @@
         "highlight_method": "InpaintOpposed",
         "highlight_reconstruction": 1.0,
         "highlights": -35.0,
-        "hot_pixel_removal": true,
         "hsl_hue": [100.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
         "hsl_luminance": [0.0,8.0,0.0,0.0,0.0,0.0,0.0,0.0],
         "hsl_saturation": [0.0,-12.0,0.0,0.0,0.0,0.0,0.0,0.0],
@@ -130,7 +129,7 @@
     "format": "CalibRaw preset",
     "group": "Test Group",
     "name": "Warm & Bright é",
-    "schema_version": 12,
+    "schema_version": 14,
     "selection": {
       "adjustment_groups": [
         "light",

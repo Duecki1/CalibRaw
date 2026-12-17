@@ -1,17 +1,10 @@
 {
   "edited": true,
-  "migrated": true,
+  "migrated": false,
   "saved": {
-    "edit_fingerprint": "7f0629774794ab1d",
+    "edit_fingerprint": "7d5cd599905ee302",
     "edits": {
       "ai_masks_need_update": false,
-      "camera_look": {
-        "amount": 0.5,
-        "balance": [-0.2737507,0.26128492],
-        "curve": [0.0050178207,0.056638174,0.11180013,0.17552902,0.2553161,0.33621016,0.40777373,0.47336277,0.5379191,0.6035929,0.6673983,0.7233281,0.77495915,0.82966554,0.8850486,0.940458,0.99588794],
-        "exposure_ev": 0.39099497,
-        "matrix": [[1.3242872,-0.43865496,0.0929377],[-0.032693222,1.0058919,-0.0041383575],[-0.0025303185,0.038388867,0.87828755]]
-      },
       "exposure": {
         "ai_denoise_amount": 1.0,
         "ai_denoise_enabled": false,
@@ -53,7 +46,7 @@
         "denoise_detail": 50.0,
         "denoise_quality": "balanced",
         "dual_threshold": 20.0,
-        "exposure": 0.5,
+        "exposure": 0.0,
         "frequency_chroma": 1.0,
         "glow_amount": 0.0,
         "glow_radius": 50.0,
@@ -64,11 +57,11 @@
         "highlight_method": "InpaintOpposed",
         "highlight_reconstruction": 1.0,
         "highlights": 0.0,
-        "hot_pixel_removal": false,
-        "hsl_hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "hsl_hue": [0.0,0.0,0.0,200.0,0.0,0.0,0.0,0.0],
         "hsl_luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
         "hsl_saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
         "hue": 0.0,
+        "legacy_hsl_hue": "wide",
         "luminance_denoise": 0.0,
         "point_colors": [],
         "profile_tone_curve": "applied",
@@ -132,7 +125,96 @@
         "model": ""
       },
       "masks": {
-        "masks": [],
+        "masks": [
+          {
+            "adjustments": {
+              "blacks": 0.0,
+              "blacks_response": "rgb",
+              "clarity": 0.0,
+              "color_grading": {
+                "balance": 0.0,
+                "blending": 50.0,
+                "global": {
+                  "hue": 0.0,
+                  "luminance": 0.0,
+                  "saturation": 0.0
+                },
+                "highlights": {
+                  "hue": 0.0,
+                  "luminance": 0.0,
+                  "saturation": 0.0
+                },
+                "midtones": {
+                  "hue": 0.0,
+                  "luminance": 0.0,
+                  "saturation": 0.0
+                },
+                "shadows": {
+                  "hue": 0.0,
+                  "luminance": 0.0,
+                  "saturation": 0.0
+                }
+              },
+              "contrast": 0.0,
+              "contrast_response": "rgb",
+              "dehaze": 0.0,
+              "exposure": 0.0,
+              "highlights": 0.0,
+              "hsl_hue": [0.0,0.0,-200.0,0.0,0.0,0.0,0.0,0.0],
+              "hsl_luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+              "hsl_saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+              "hue": 0.0,
+              "point_colors": [],
+              "saturation": 0.0,
+              "shadows": 0.0,
+              "temperature": 0.0,
+              "texture": 0.0,
+              "tint": 0.0,
+              "tone_curve": {
+                "len": 2,
+                "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+              },
+              "tone_curve_blue": {
+                "len": 2,
+                "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+              },
+              "tone_curve_green": {
+                "len": 2,
+                "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+              },
+              "tone_curve_red": {
+                "len": 2,
+                "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+              },
+              "tone_curve_response": "rgb",
+              "whites": 0.0
+            },
+            "adjustments_enabled": true,
+            "components": [
+              {
+                "combine": "Add",
+                "enabled": true,
+                "geometry": {
+                  "Radial": {
+                    "center": [0.5,0.5],
+                    "feather": 0.01,
+                    "initialized": true,
+                    "radius": [1.0,1.0],
+                    "rotation": 0.0
+                  }
+                },
+                "invert": false,
+                "kind": "Radial",
+                "name": "Radial Gradient"
+              }
+            ],
+            "effect": "Adjustment",
+            "enabled": true,
+            "invert": false,
+            "name": "Contrast",
+            "opacity": 1.0
+          }
+        ],
         "selected_component": null,
         "selected_mask": null
       }
@@ -142,7 +224,7 @@
       "flag": "unflagged",
       "rating": 0
     },
-    "schema_version": 13,
+    "schema_version": 14,
     "start_fingerprint": "cbf29ce484222325"
   }
 }

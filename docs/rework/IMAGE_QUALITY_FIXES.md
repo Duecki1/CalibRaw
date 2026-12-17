@@ -53,6 +53,7 @@ reaches the exported image. How often each issue occurs is largely unknown.
 | 8 | Blacks reaches the midtones | intended | ≤ 1.5.1 | revisit only with issues 5 and 6 | no change |
 | 9 | ~~Pale colours change hue in the default rendering~~ | measurement error | | no | dropped |
 | 22 | [Color Mixer Hue loses range](https://github.com/Duecki1/CalibRaw/issues/235) | regression | 1.6.0 | yellow and green at ±200 | fixed, schema 8 |
+| 24 | [Color Mixer Hue drags neighbouring colours along](https://github.com/Duecki1/CalibRaw/issues/247) | regression | 1.6.1 | skin turns magenta with Yellow below about −100 | fixed, schema 14 |
 
 ## Follow-up on ranks 1–5
 
@@ -808,6 +809,9 @@ cover the global and radial-mask paths. On the final workspace run all
 153 renders matched their local PNGs exactly. The `mixer-hue-v1.6` sidecar
 fixture checks that both active edits keep the limited response on save.
 
+[Item 24](#24-color-mixer-hue-drags-neighbouring-colours-along-fixed) replaces
+this response for new edits.
+
 ### 23. Camera Match consistency and colour loss
 
 The original fit started from the as-shot reference, matched median
@@ -905,6 +909,60 @@ Zero amount matched the disabled export byte for byte. Custom temperature
 and tint still changed the export. Reset with Camera Match enabled restored
 the same fit at full amount. Reset with it disabled removed the fit.
 Remove and add Camera Match to refit a photo with a saved look.
+
+### 24. Color Mixer Hue drags neighbouring colours along (fixed)
+
+[GitHub #247](https://github.com/Duecki1/CalibRaw/issues/247) reports that
+Yellow below −100 turns skin magenta, and that Orange to the right moves
+foliage. Both come from item 22. A band may move 1.8 gaps, so it passes the
+next anchor, and the response kept all hues in order, so it pushed that anchor
+ahead of it. Full travel, untouched neighbours and a fixed order cannot all
+hold. Item 22 gave up the neighbours. This gives up the order.
+
+**Response.** `Spacing::Trailing` in `gpu/mixer_hue.rs` limits only the
+stretch between two anchors, to 3 times. Stretching spreads hue noise. A band
+passing the colours ahead leaves their anchors where they are, and the hues
+between run backwards with a slope of −1 at most. Behind the band, the next
+anchor follows as far as the limit requires. 3 is the smallest whole stretch
+at which a single slider never moves the second one. The worst case, Blue
+−200, needs 2.94. In the shader all intervals use the eased interpolation,
+whose slope peaks at 1 + 2/0.9 = 3.2.
+
+A float64 transcription of the packing and the shader gives these anchor
+offsets in degrees. The slope range covers all 3⁸ combinations of −200, 0 and
++200.
+
+| Slider | Wide (schema 8) | Current (schema 14) |
+| --- | --- | --- |
+| Yellow −200 | red −30, orange −51, yellow −103, green −73, aqua −26 | yellow −103, green −37 |
+| Orange +200 | magenta 27, red 81, orange 103, yellow 51, green 22 | red 56, orange 103 |
+
+The hue slope stays between −3.0 and 3.2. For single sliders at ±200, v1.5.1
+reached −5.4 and 6.8 and the wide response 0.02 and 2.0, so new edits carry
+more hue noise than in 1.6.1 and less than in 1.5.1.
+
+**On the reporter's RAW.** Export it with neutral edits except Hue. Medians of
+the OKLab hue change from the neutral export, at 600 px width:
+
+| Edit | Area | v1.5.1 | Wide | Current |
+| --- | --- | ---: | ---: | ---: |
+| Yellow −150, Green −200 | face | 0° | −16° | 0° |
+| Yellow −200, Green −200 | face | 0° | −40° | 0° |
+| Yellow −200, Green −200 | foliage | −78° | −84° | −77° |
+| Orange +200 | foliage | 0° | 39° | 0° |
+
+**Limits.** Red and Orange are only 23.5° apart, so the colour behind the move
+still follows at the ends of the range: Orange +200 turns lips orange, and Red
+−200 moves the orange anchor by 62° (32° in v1.5.1, 88° with Wide). Removing the carry
+altogether left blotches in the skin at Orange +200.
+
+**Compatibility checks.** All 191 previous render cases, including both wide
+ones, match the renders of `cad6eb6b` on the same GPU pixel by pixel. The
+reporter's RAW with a schema 8 edit does too. `mixer-hue-past-orange`,
+`mixer-hue-past-yellow`, `mixer-hue-opposed` and `mask-mixer-hue` cover the
+current response. The `mixer-hue-v8` fixture checks that a wide edit stays in
+schema 8, and `mixer-hue-mixed` a wide photo beside a mask with the current
+response.
 
 ## Pipeline evidence
 
@@ -1098,7 +1156,13 @@ The serialized `legacy_hsl_hue` field keeps its boolean type. True selects
 the original response and false selects the limited one. For omitted flags
 the migration restores active Hue edits through schema 5 as original and
 schemas 6–7 as limited. In schema 8 omission selects wide. The GPU uses
-bit 11 for the limited response. A Color Mixer group reset returns to wide.
+bit 11 for the limited response.
+
+Item 24 needs schema 14, which presets share, for active Hue edits with its
+response. `legacy_hsl_hue` gains the name "wide" for item 22's response. Files
+of schemas 8 to 13 leave it out as before, so 1.6.1 still opens wide edits that
+are saved again. The GPU marks them with bits 7 and 11 together. A Color Mixer
+group reset returns to the current response.
 
 ## Release notes
 
@@ -1141,6 +1205,15 @@ For the release with item 22
   Large changes also move neighbouring colours. Existing active Hue edits
   keep their look. Reset the Color Mixer group to use the wider range.
   Sidecars and presets using the new range require a schema 8 reader.
+
+For the release with item 24
+
+- Color Mixer Hue no longer drags the colours ahead of a move along: Yellow
+  can turn foliage red without turning skin magenta, and Orange leaves foliage
+  alone. Existing Hue edits keep their look. Reset the Color Mixer group to use
+  the new response.
+- Sidecars and presets with new Hue edits are saved as schema 14, which 1.6.1
+  cannot open.
 
 ## How it was measured
 

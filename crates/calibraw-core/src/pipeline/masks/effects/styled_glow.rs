@@ -33,10 +33,10 @@
 //!   ring or a circle, Size wide and turned by Rotation as seen in the
 //!   output. Softness fades it from its rim in toward the light.
 //! - Every kernel holds unit energy, so spreading light farther does not add
-//!   to it. Shape's is the one exception: light that stands out from its
-//!   surroundings (a street light, a fairy light) stamps the whole shape at
-//!   its own brightness, as Lens Blur's Boost lifts such lights, while an
-//!   even bright area keeps unit energy (styled_glow.wgsl).
+//!   to it. Shape's is the one exception: a light that fills little of its
+//!   surroundings (a street light, a fairy light) draws the whole shape once,
+//!   at a level and in a colour set by the light whatever its size, while a
+//!   lit area keeps unit energy (styled_glow.wgsl).
 //! - Amount up to 100 sets how much of that light is spread (or moved, or
 //!   for Halation the halo's gain). Past 100 it brightens the spread light
 //!   beyond the light that emits, [`AMOUNT_BOOST_STOPS`] stops more at 200,
@@ -432,6 +432,9 @@ const MIDDLE_GREY: f32 = 0.18;
 /// sources glow), and every 100 of Range lowers it by [`RANGE_STOPS`].
 const RANGE_TOP_STOPS: f32 = 4.0;
 const RANGE_STOPS: f32 = 7.0;
+/// Shape draws lights, not lit surfaces, so its Range lowers the knee less:
+/// to middle grey at 100.
+const SHAPE_RANGE_STOPS: f32 = 4.0;
 /// The finest Gaussian deviation of every style, in shorter edges.
 const FINEST_SCALE: f32 = 0.0015;
 /// The widest deviation at Spread 0, and the octaves Spread 100 adds, for
@@ -462,7 +465,8 @@ const STREAK_SOFTNESS_AT_FULL: f32 = 0.04;
 /// it on a log scale, about 0.055 at 50.
 const SHAPE_RADIUS_AT_ZERO: f32 = 0.012;
 const SHAPE_RADIUS_AT_FULL: f32 = 0.25;
-/// How far in from its rim a shape fades at Softness 100, in shape radii.
+/// How far in from its rim a shape fades at Softness 100, in shape radii; it
+/// grows with the square of Softness, so the default keeps a crisp rim.
 const SHAPE_FADE_AT_FULL: f32 = 0.6;
 /// Amount 100 adds the light that emits, spread along the streaks; a
 /// Star's lines share it.
@@ -601,9 +605,14 @@ impl EffectSettings for StyledGlowEffectSettings {
         let amount = AMOUNT.clamp(self.amount) / 100.0;
         let range = RANGE.clamp(self.range) / 100.0;
         slot.set(lanes::STYLE, self.style.shader_value());
+        let range_stops = if self.style.shaped() {
+            SHAPE_RANGE_STOPS
+        } else {
+            RANGE_STOPS
+        };
         slot.set(
             lanes::THRESHOLD,
-            MIDDLE_GREY.log2() + RANGE_TOP_STOPS - RANGE_STOPS * range,
+            MIDDLE_GREY.log2() + RANGE_TOP_STOPS - range_stops * range,
         );
         // Up to 100 Amount is the share of the light; past it, a gain on the
         // tint, which multiplies only the spread light in every style.
@@ -638,10 +647,8 @@ impl EffectSettings for StyledGlowEffectSettings {
                 );
                 // The shape has whole points or sides.
                 slot.set(lanes::AXES, SHAPE_POINTS.clamp(self.shape_points).round());
-                slot.set(
-                    lanes::SOFTNESS,
-                    SHAPE_FADE_AT_FULL * SOFTNESS.clamp(self.softness) / 100.0,
-                );
+                let softness = SOFTNESS.clamp(self.softness) / 100.0;
+                slot.set(lanes::SOFTNESS, SHAPE_FADE_AT_FULL * softness * softness);
                 return;
             }
             GlowStyle::Bloom => BLOOM_STRENGTH,
