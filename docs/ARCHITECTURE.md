@@ -211,7 +211,9 @@ change that establishes a boundary, not in advance.
   document lifecycle, worker startup and polling, persistence scheduling.
 - `ui/` — views. They read state, keep view-local drafts, selection, focus and
   drag state, and return actions; application handlers perform mutation,
-  persistence and background work.
+  persistence and background work. `ui/keyboard_focus.rs` owns where the
+  keyboard is: the screen regions F6 moves between, the key surfaces, and
+  the `KeyFocus` the shortcuts read.
 - `services/` — presentation-independent workflows (no egui/eframe): edit
   replay, and the AI denoise of photos not open in Develop (exports,
   merges). Progress is reported through callbacks and failures through
@@ -243,6 +245,7 @@ job records the value it started with.
 | `wgpu::Device` / `wgpu::Queue` | any thread; cloned into workers |
 | egui-wgpu renderer (texture registration and release) | UI thread, through `frame.wgpu_render_state()`. `PreviewPipeline` owns a registration; dropping it queues the texture in `TextureRetirement`, which the UI thread releases at the start of the next frame, after the current frame can no longer paint it |
 | JNI environment | the calling thread; `with_activity` attaches it for the call's duration. Java→Rust callbacks run on Java threads and only enqueue results and request a repaint |
+| gilrs (desktop game controllers) | the `calibraw-gamepads` thread that opened it; it only queues input and wakes the UI |
 | ONNX Runtime sessions | one process-wide slot in `calibraw-ai::slot`, locked by the running job, holding the sessions of one load unit (a single model, or SAM's encoder and decoder); every AI job runs on its own `jobs::spawn_job` thread |
 
 ### Background jobs
@@ -593,7 +596,8 @@ production `ShaderManager` composes.
     keyboard Java's `HardwareKeyboard` reports (whether one is attached, which
     shows the Keyboard settings, and its layout for shortcut labels) and the
     system clipboard that text fields copy and paste through, as egui-winit
-    keeps egui's clipboard inside the app there (`app/text_clipboard.rs`);
+    keeps egui's clipboard inside the app there (`app/text_clipboard.rs`),
+    and the game controller input the `vendor/winit` patch hands over;
     `platform/desktop/` holds the
     window entry point, the Flatpak portal, Discord IPC, on macOS the menu
     bar (`macos_menu`, whose Settings… reaches the app through
@@ -602,7 +606,10 @@ production `ShaderManager` composes.
     `take_input_events`), the keyboard layout in use
     (`keyboard_layout/`: the compositor's or X server's keymap through
     libxkbcommon, `MapVirtualKeyExW` on Windows, `UCKeyTranslate` on macOS),
-    which `keyboard_layout` hands to the shortcut labels once a frame, on
+    which `keyboard_layout` hands to the shortcut labels once a frame, the
+    game controllers gilrs reads on a thread (`gamepad`, handed over through
+    `take_gamepad_input` as `GamepadInput`, which `app/gamepad.rs` turns into
+    keys on every platform), on
     Windows the NVIDIA driver profile that keeps G-SYNC off for the window,
     and "Open with": `open_requests` holds the newest request (command-line
     paths, the files a later launch handed over, the files macOS sends to

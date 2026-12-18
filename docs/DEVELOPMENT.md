@@ -588,6 +588,22 @@ canvases, mask cards, and colour controls in their existing components.
   Keep initial focus requests one-time, and run keyboard fallback after
   controls process input. Backdrop clicks dismiss nothing unless a dialog opts
   in.
+- Every control works from the keyboard (`ui::keyboard_focus`). A view that
+  fills a part of the screen registers it as a `FocusRegion`; F6 and Shift+F6
+  move between regions, Tab walks every control and the arrows move only
+  within a region. Content that takes keys as a whole (the library grid, the
+  filmstrip, the photo) is one `keyboard_focus::surface`. While another
+  control has the focus, the shortcuts on keys it uses (arrows, Enter, Space,
+  Delete) wait (`KeyFocus::Control`) and the others still work. A focused
+  slider takes ← and →, Page Up and Down, Home, End and Delete, and ↑ and ↓
+  move on; Enter types its value. Moduwu's menus focus their first item when
+  the keyboard opens them, Shift+F10 opens a focused control's context menu,
+  and a row's Delete matches its menu's. A custom-painted control takes the
+  focus once, cancels egui's move by position for the arrows it uses
+  (`Memory::move_focus(FocusDirection::None)`, as a focus lock filter applies
+  only from the next frame) and paints a ring while focused. A list that
+  previews what the pointer rests on previews the focused row too. Game
+  controllers press these keys (`app::gamepad`).
 - Work that may run while the app stays usable (exports, Edit Replays, HDR
   merges, focus stacks, panoramas) reports through the toolbar task indicator
   (`ui/background_tasks.rs`), not a dialog. Work that edits the open document,
