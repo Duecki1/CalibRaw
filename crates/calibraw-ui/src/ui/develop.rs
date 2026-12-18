@@ -8,6 +8,7 @@ use crate::ui::library::{
     paint_review_badge, shown_document_id, take_review_key, BadgeSlots, Corner, EditBadge,
     FilmstripItem, LibraryAsset, LibraryAssetId, LibraryLocator, BADGE_EDGE, MIN_BADGE_TILE_WIDTH,
 };
+use crate::ui::{photo_contents, photo_flight};
 use eframe::egui::{self, Align2, Color32, FontId, Sense, Stroke, StrokeKind, Ui};
 use moduwu_design::ScrollFade;
 use std::collections::HashSet;
@@ -54,7 +55,12 @@ fn filmstrip_card_height(ctx: &egui::Context) -> f32 {
 /// Opens the photo before or after the open one, or the one opening, as the
 /// library shows them: for the previous and next photo keys and Portrait's
 /// swipe.
-pub(crate) fn open_adjacent_photo(app: &mut CalibRawApp, forward: bool, frame: &eframe::Frame) {
+pub(crate) fn open_adjacent_photo(
+    ctx: &egui::Context,
+    app: &mut CalibRawApp,
+    forward: bool,
+    frame: &eframe::Frame,
+) {
     // The media-library photo the platform is still handing over, which
     // the next tap or swipe replaces, comes before any load.
     let shown = match &app.android.library_open {
@@ -69,18 +75,28 @@ pub(crate) fn open_adjacent_photo(app: &mut CalibRawApp, forward: bool, frame: &
     };
     // Cloned to let go of the library before the photo opens.
     if let Some(asset) = app.library.adjacent_library_asset(&shown, forward).cloned() {
-        open_library_asset(app, asset, frame);
+        open_library_asset(ctx, app, asset, frame);
     }
 }
 
 /// Opens `asset` from Develop: a folder photo at the current zoom and
-/// position.
-fn open_library_asset(app: &mut CalibRawApp, asset: LibraryAsset, frame: &eframe::Frame) {
+/// position. The photo fades in where the last one was
+/// ([`photo_flight::switch`]).
+fn open_library_asset(
+    ctx: &egui::Context,
+    app: &mut CalibRawApp,
+    asset: LibraryAsset,
+    frame: &eframe::Frame,
+) {
     match asset.locator {
         LibraryLocator::Desktop(path) => app.switch_to_path(path, frame),
         LibraryLocator::Android { uri } => {
             app.open_android_library_document(&uri, &asset.display_name);
         }
+    }
+    // Unless the photo was open already or something kept it from opening.
+    if photo_contents::loading(app) {
+        photo_flight::switch(ctx);
     }
 }
 
@@ -130,7 +146,7 @@ impl Develop {
             if let Some(asset) = current_photo_asset(app) {
                 app.review_photos_from_keyboard(vec![asset], key.change);
                 if key.advance {
-                    open_adjacent_photo(app, true, frame);
+                    open_adjacent_photo(context, app, true, frame);
                 }
             }
             return;
@@ -205,8 +221,8 @@ impl Develop {
             Some(ShortcutAction::TurnCropOverlay) if app.ui.sidebar_tab == SidebarTab::Crop => {
                 app.turn_crop_overlay();
             }
-            Some(ShortcutAction::PreviousPhoto) => open_adjacent_photo(app, false, frame),
-            Some(ShortcutAction::NextPhoto) => open_adjacent_photo(app, true, frame),
+            Some(ShortcutAction::PreviousPhoto) => open_adjacent_photo(context, app, false, frame),
+            Some(ShortcutAction::NextPhoto) => open_adjacent_photo(context, app, true, frame),
             _ => {}
         }
     }
@@ -458,7 +474,7 @@ fn show_filmstrip_contents(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::F
         crate::ui::compare::apply_filmstrip_compare(app, action, &item);
     }
     if let Some(asset) = open_asset {
-        open_library_asset(app, asset, frame);
+        open_library_asset(ui.ctx(), app, asset, frame);
     }
 }
 

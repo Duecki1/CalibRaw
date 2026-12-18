@@ -1,12 +1,12 @@
-//! What docked Develop's panels show of the open photo. While one opens they
-//! have nothing of it, or defaults in place of its edit, until the RAW is
-//! there. Here its contents fade in then, and the controls, dim meanwhile,
-//! brighten with the photo's values.
+//! What Develop's panels and Portrait's sheet show of the open photo. While
+//! one opens, also in place of another, they have nothing of it, or defaults
+//! in place of its edit, until the RAW is there. Here its contents fade in
+//! then, and the controls, dim meanwhile, brighten with the photo's values.
 //!
 //! [`begin_frame`] is the only place time passes; everything else reads how
-//! far the contents are in. Only docked Develop has any of this, and only
-//! while animations are on ([`motion::enabled`]): everywhere else contents
-//! show as soon as they are there.
+//! far the contents are in. Only Develop has any of this, and only while
+//! animations are on ([`motion::enabled`]): everywhere else contents show as
+//! soon as they are there.
 
 use crate::app::CalibRawApp;
 use crate::ui::guide::motion::{self, Clock, Spring};
@@ -42,10 +42,10 @@ pub(crate) fn loading(app: &CalibRawApp) -> bool {
     app.photo_is_opening() && app.develop.loaded_raw.is_none()
 }
 
-/// Moves the contents on by this frame, before any panel draws. `docked`:
-/// docked Develop shows.
-pub(crate) fn begin_frame(ctx: &egui::Context, docked: bool, loading: bool) {
-    if !docked || !motion::enabled(ctx) {
+/// Moves the contents on by this frame, before any panel draws. `develop`:
+/// Develop shows, in any arrangement.
+pub(crate) fn begin_frame(ctx: &egui::Context, develop: bool, loading: bool) {
+    if !develop || !motion::enabled(ctx) {
         ctx.data_mut(|data| data.remove::<Contents>(contents_id()));
         return;
     }
@@ -103,8 +103,8 @@ pub(crate) fn keep_opacity(ui: &mut Ui, opacity: f32) {
     }
 }
 
-/// How long an animation of `seconds` takes that only docked Develop shows:
-/// 0 everywhere else.
+/// How long an animation of `seconds` takes that only Develop shows: 0
+/// everywhere else.
 pub(crate) fn seconds(ctx: &egui::Context, seconds: f32) -> f32 {
     if contents(ctx).is_some() {
         motion::seconds(ctx, seconds)

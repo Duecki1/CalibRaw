@@ -1,9 +1,12 @@
 //! A photo on its way from the Library into Develop: it leaves its tile and
 //! flies to where Develop shows it while Develop's tools come in around it,
 //! and its thumbnail stays over the place until the developed render has
-//! faded in.
+//! faded in. A photo Develop switches to (the filmstrip, the previous and
+//! next photo keys, Portrait's swipe) fades in at its place instead, and its
+//! render fades in under it the same way.
 //!
-//! The Library calls [`launch`] as it opens a photo. The canvas, which lays
+//! The Library calls [`launch`] as it opens a photo, and Develop [`switch`]
+//! as it opens another. The canvas, which lays
 //! the photo out, says where it goes every frame: [`show_thumbnail`] while the
 //! photo opens and [`reveal`] once its render is there, so the photo lands
 //! exactly where it stays, also when its place changes on the way. Nothing
@@ -60,6 +63,9 @@ struct Flight {
     way: Spring,
     /// The thumbnail's opacity over the render.
     cover: Spring,
+    /// The photo's opacity over the backdrop, thumbnail and render alike: it
+    /// rises from 0 for a photo Develop switched to, once any of it shows.
+    appear: Spring,
     /// The render is there, under the thumbnail.
     rendered: bool,
     /// When the canvas first showed the thumbnail, in egui's time.
@@ -77,6 +83,7 @@ impl Flight {
             stiffness: FLIGHT,
             way: Spring::at(WAY),
             cover: Spring::at(1.0),
+            appear: Spring::at(1.0),
             rendered: false,
             shown_at: None,
             frame: ctx.cumulative_frame_nr(),
@@ -166,6 +173,31 @@ pub(crate) fn launch(ctx: &egui::Context, tile: Option<PhotoTile>) {
     ctx.request_repaint();
 }
 
+/// Develop opened another photo in place of the one it showed, and shows it
+/// opening from the next pass on: the photo fades in at its place, over the
+/// backdrop the last one left. A photo still on its way from the Library is
+/// replaced where it is, and the tools go on coming in.
+pub(crate) fn switch(ctx: &egui::Context) {
+    if !motion::enabled(ctx) {
+        end(ctx);
+        return;
+    }
+    let flight = flight(ctx).unwrap_or_else(|| Flight::landed(ctx));
+    keep(
+        ctx,
+        Flight {
+            tile: None,
+            thumbnail: None,
+            cover: Spring::at(1.0),
+            appear: Spring::at(0.0),
+            rendered: false,
+            shown_at: None,
+            ..flight
+        },
+    );
+    ctx.request_repaint();
+}
+
 /// Moves the flight on by this frame, before anything draws. A flight ends
 /// with the visit to `develop` it belongs to.
 pub(crate) fn begin_frame(ctx: &egui::Context, develop: bool) {
@@ -182,6 +214,12 @@ pub(crate) fn begin_frame(ctx: &egui::Context, develop: bool) {
         return;
     }
     let clock = Clock::of(ctx);
+    // The photo fades in once its thumbnail or its render shows.
+    let appearing = flight.appear.value() < 1.0;
+    if appearing && (flight.shown_at.is_some() || flight.rendered) {
+        flight.appear.step(1.0, motion::FADE_IN, clock);
+        ctx.request_repaint();
+    }
     if !flight.has_landed() {
         flight.way.step(WAY, flight.stiffness, clock);
         if WAY - flight.way.value() < LANDED {
@@ -191,7 +229,7 @@ pub(crate) fn begin_frame(ctx: &egui::Context, develop: bool) {
     } else if flight.rendered {
         flight.cover.step(0.0, motion::FADE_OUT, clock);
         ctx.request_repaint();
-        if flight.cover.value() <= 0.0 {
+        if flight.cover.value() <= 0.0 && flight.appear.value() >= 1.0 {
             end(ctx);
             return;
         }
@@ -240,8 +278,12 @@ pub(crate) fn show_thumbnail(ui: &Ui, thumbnail: Thumbnail, place: Rect) -> f32 
     flight.rendered = false;
     flight.cover = Spring::at(1.0);
     let waited = now - *flight.shown_at.get_or_insert(now) - MESSAGE_DELAY;
-    flight.paint(ui, place, 1.0);
+    let appear = flight.appear.value();
+    flight.paint(ui, place, appear);
     keep(ctx, flight);
+    if appear < 1.0 {
+        ctx.request_repaint();
+    }
 
     if waited < 0.0 {
         ctx.request_repaint_after_secs(-waited as f32);
@@ -258,25 +300,32 @@ pub(crate) fn show_thumbnail(ui: &Ui, thumbnail: Thumbnail, place: Rect) -> f32 
 
 /// The photo's render shows at `place`: hides it behind the canvas `backdrop`
 /// while the photo is on its way, then lets it fade in under the thumbnail.
-/// Called over everything the canvas paints. The thumbnail shows the finished
-/// photo; where the canvas shows another `view` of it, as Crop does, the
-/// render replaces it at once.
+/// A photo Develop switched to fades in from the backdrop as well, also one
+/// without a thumbnail. Called over everything the canvas paints. The
+/// thumbnail shows the finished photo; where the canvas shows another `view`
+/// of it, as Crop does, the render replaces it at once.
 pub(crate) fn reveal(ui: &Ui, place: Rect, backdrop: Color32, finished_view: bool) {
     let ctx = ui.ctx();
     let Some(mut flight) = flight(ctx) else {
         return;
     };
     let landed = flight.has_landed();
-    if flight.thumbnail.is_none() || !motion::enabled(ctx) || (landed && !finished_view) {
+    let appear = flight.appear.value();
+    if !motion::enabled(ctx)
+        || (landed && !finished_view)
+        || (flight.thumbnail.is_none() && appear >= 1.0)
+    {
         if landed {
             end(ctx);
         }
         return;
     }
-    if !landed {
-        ui.painter().rect_filled(ui.clip_rect(), 0.0, backdrop);
+    let veil = if landed { 1.0 - appear } else { 1.0 };
+    if veil > 0.0 {
+        ui.painter()
+            .rect_filled(ui.clip_rect(), 0.0, backdrop.gamma_multiply(veil));
     }
-    flight.paint(ui, place, flight.cover.value());
+    flight.paint(ui, place, flight.cover.value() * appear);
     if !std::mem::replace(&mut flight.rendered, true) {
         ctx.request_repaint();
     }

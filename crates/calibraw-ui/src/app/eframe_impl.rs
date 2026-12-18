@@ -458,7 +458,11 @@ impl eframe::App for CalibRawApp {
         let surfaces = crate::ui::layout::DockedSurfaces::of(ui.ctx());
         let docked_develop =
             self.ui.active_tab == AppTab::Develop && !overlay_develop && !full_screen_develop;
-        photo_contents::begin_frame(ui.ctx(), docked_develop, photo_contents::loading(self));
+        photo_contents::begin_frame(
+            ui.ctx(),
+            self.ui.active_tab == AppTab::Develop,
+            photo_contents::loading(self),
+        );
         if !overlay_develop && !full_screen_develop && surfaces.inset() {
             // The window colour around the inset surfaces and behind the
             // top bar and tool rail.

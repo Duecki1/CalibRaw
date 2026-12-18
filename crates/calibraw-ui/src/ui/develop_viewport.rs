@@ -505,7 +505,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     }
     // Once the photo's frame is drawn: opening the next one closes it.
     if let Some(swipe) = photo_swipe.or(bar_swipe) {
-        crate::ui::develop::open_adjacent_photo(app, swipe.forward(), frame);
+        crate::ui::develop::open_adjacent_photo(&context, app, swipe.forward(), frame);
     }
 }
 

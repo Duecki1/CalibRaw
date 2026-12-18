@@ -571,12 +571,16 @@ canvases, mask cards, and colour controls in their existing components.
   slide, the others take `photo_flight::fade_in`. The load starts with the tap
   and never waits for the flight. On Android Develop shows from the tap on,
   while the platform still hands the file over
-  (`CalibRawApp::photo_is_opening`).
-- While a photo opens, docked Develop's panels have nothing of it, or defaults
-  in place of its edit (`ui::photo_contents`). What only an open photo has takes
+  (`CalibRawApp::photo_is_opening`). A photo Develop switches to (filmstrip,
+  previous and next photo keys, Portrait's swipe) fades in at its place from
+  the backdrop instead (`photo_flight::switch`), and its render fades in under
+  its thumbnail the same way.
+- While a photo opens, also in place of another, Develop's panels and
+  Portrait's sheet have nothing of it, or defaults in place of its edit
+  (`ui::photo_contents`). What only an open photo has takes
   `photo_contents::fade_in`, controls that show its edit `dim_controls`, and
   rows whose height depends on the photo go through `sidebar::photo_rows`, which
-  keeps their place. Portrait and Reduce animation show contents at once.
+  keeps their place. Reduce animation shows contents at once.
 - Every dialog is a modal `moduwu_design::Dialog`: actions go in the footer of
   `show_with_footer` (primary action first), and it becomes a bottom sheet on
   narrow and touch portrait screens. Use `dialog_confirmation_actions` for
