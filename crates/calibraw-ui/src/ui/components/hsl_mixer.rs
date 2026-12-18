@@ -217,6 +217,14 @@ fn color_selector_button(
 ) -> egui::Response {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(width, SELECTOR_HEIGHT), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::RadioButton,
+            ui.is_enabled(),
+            selected,
+            name,
+        )
+    });
     let interaction = moduwu_design::interaction_visuals(ui, &response, selected);
 
     ui.painter().rect_filled(rect, 4.0, interaction.weak_fill);

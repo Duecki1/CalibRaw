@@ -153,8 +153,19 @@ fn color_wheel_picker(ui: &mut Ui, wheel: &mut ColorGradeWheel) -> bool {
     let size = ui.available_width().clamp(1.0, limit);
 
     ui.vertical_centered(|ui| {
+        // The Hue and Saturation sliders below set the same values from the
+        // keyboard, so the wheel takes no focus.
         let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(size, size), Sense::click_and_drag());
+            ui.allocate_exact_size(egui::vec2(size, size), Sense::CLICK | Sense::DRAG);
+        response.widget_info(|| {
+            let mut info = egui::WidgetInfo::labeled(
+                egui::WidgetType::Other,
+                ui.is_enabled(),
+                tr("Hue / Saturation"),
+            );
+            info.current_text_value = Some(format!("{:.0}°, {:.0}%", wheel.hue, wheel.saturation));
+            info
+        });
         // The wheel shows whole at the Portrait sheet's automatic height.
         crate::ui::sheet_reveal::reveal_to(ui, rect.bottom());
         let painter = ui.painter_at(rect);

@@ -79,8 +79,14 @@ pub(crate) fn point_color(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         for index in 0..MAX_POINT_COLORS {
-            let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(cell_width, 30.0), Sense::click());
+            // Only the colours and the cell after them, which samples
+            // another, answer clicks and take the focus.
+            let sense = if index <= colors.len() {
+                Sense::click()
+            } else {
+                Sense::hover()
+            };
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(cell_width, 30.0), sense);
             let selected = index == state.selected && index < colors.len();
             let visual = moduwu_design::interaction_visuals(ui, &response, selected);
             ui.painter().rect_filled(rect, 4.0, visual.weak_fill);
@@ -95,8 +101,27 @@ pub(crate) fn point_color(
                     radius,
                     Stroke::new(1.0, Color32::from_white_alpha(100)),
                 );
+                response.widget_info(|| {
+                    let label = format!("{} {}", tr("Color"), index + 1);
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::RadioButton,
+                        ui.is_enabled(),
+                        selected,
+                        label,
+                    )
+                });
                 if response.clicked() {
                     state.selected = index;
+                }
+                // As the menu's Delete color.
+                if response.has_focus()
+                    && ui.input_mut(|input| {
+                        input.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
+                            || input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
+                    })
+                {
+                    state.selected = index;
+                    delete = true;
                 }
                 moduwu_design::context_menu(&response, |ui| {
                     let reset_item =
@@ -130,6 +155,13 @@ pub(crate) fn point_color(
                     12.0,
                     ui.visuals().weak_text_color(),
                 );
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::Button,
+                        ui.is_enabled(),
+                        tr("Sample another color"),
+                    )
+                });
                 if response.on_hover_text(tr("Sample another color")).clicked() {
                     state.picker_active = true;
                 }

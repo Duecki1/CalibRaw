@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use eframe::egui::{
     self, Color32, FontId, Mesh, Pos2, Response, Sense, Shape, Stroke, StrokeKind, Ui,
 };
@@ -43,6 +44,12 @@ pub(crate) fn sidebar_color_picker(
 
     let swatch = moduwu_design::property_row(ui, label, |ui| {
         color_swatch_button(ui, display_color(*color), state.expanded)
+    });
+    let hex = color_hex(display_color(*color));
+    swatch.inner.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label);
+        info.current_text_value = Some(hex.clone());
+        info
     });
     swatch.response.on_hover_text(tooltip);
     if swatch.inner.clicked() {
@@ -110,8 +117,41 @@ pub(crate) fn sidebar_color_picker(
                     }
                 }
 
+                let (saturation_steps, value_steps) = plane_keys(ui, &plane_response);
+                if saturation_steps != 0 || value_steps != 0 {
+                    saturation = (saturation + saturation_steps as f32 * KEY_STEP).clamp(0.0, 1.0);
+                    value = (value + value_steps as f32 * KEY_STEP).clamp(0.0, 1.0);
+                    changed = true;
+                }
+                plane_response.widget_info(|| {
+                    let label = format!("{} / {}", tr("Saturation"), tr("Brightness"));
+                    let mut info = egui::WidgetInfo::labeled(egui::WidgetType::Other, true, label);
+                    info.current_text_value =
+                        Some(format!("{:.0}%, {:.0}%", saturation * 100.0, value * 100.0));
+                    info
+                });
+                if let Some(next_hue) = hue_keys(ui, &hue_response, state.hue) {
+                    if (state.hue - next_hue).abs() > f32::EPSILON {
+                        state.hue = next_hue;
+                        changed = true;
+                    }
+                }
+
                 paint_saturation_value_plane(ui, plane, state.hue, saturation, value);
                 paint_hue_strip(ui, hue_strip, state.hue);
+                for (focused, rect) in [
+                    (plane_response.has_focus(), plane),
+                    (hue_response.has_focus(), hue_strip),
+                ] {
+                    if focused {
+                        ui.painter().rect_stroke(
+                            rect.expand(2.0),
+                            4.0,
+                            ui.visuals().selection.stroke,
+                            StrokeKind::Outside,
+                        );
+                    }
+                }
             });
         });
     }
@@ -121,6 +161,100 @@ pub(crate) fn sidebar_color_picker(
     }
     ui.data_mut(|data| data.insert_temp(picker_id, state));
     changed
+}
+
+/// What an arrow changes in the plane or on the hue strip: a hundredth of
+/// saturation or brightness, or of the hue's turn (3.6°).
+const KEY_STEP: f32 = 0.01;
+
+/// Keeps `keys`' arrows from moving the focus away from the focused
+/// `response`, as a focus lock filter does only from the frame after it is
+/// set.
+fn keep_arrows(ui: &Ui, response: &Response, horizontal: bool) {
+    use egui::Key;
+    let keys: &[Key] = if horizontal {
+        &[
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::ArrowUp,
+            Key::ArrowDown,
+        ]
+    } else {
+        &[Key::ArrowUp, Key::ArrowDown]
+    };
+    let arrow = ui.input(|input| keys.iter().any(|key| input.key_pressed(*key)));
+    ui.memory_mut(|memory| {
+        memory.set_focus_lock_filter(
+            response.id,
+            egui::EventFilter {
+                horizontal_arrows: horizontal,
+                vertical_arrows: true,
+                ..Default::default()
+            },
+        );
+        if arrow {
+            memory.move_focus(egui::FocusDirection::None);
+        }
+    });
+}
+
+/// The steps of saturation (← and →) and brightness (↓ and ↑) pressed on the
+/// focused saturation and brightness plane.
+fn plane_keys(ui: &mut Ui, response: &Response) -> (i32, i32) {
+    use egui::{Key, Modifiers};
+    if !response.has_focus() {
+        return (0, 0);
+    }
+    keep_arrows(ui, response, true);
+    ui.input_mut(|input| {
+        let mut count = |key| input.count_and_consume_key(Modifiers::NONE, key) as i32;
+        (
+            count(Key::ArrowRight) - count(Key::ArrowLeft),
+            count(Key::ArrowUp) - count(Key::ArrowDown),
+        )
+    })
+}
+
+/// The hue strip as a slider of degrees for assistive technologies, and the
+/// hue (0..=1) its keys and actions set. ↓ and ↑ move the marker as they
+/// point: the strip runs from 0 at its top to a whole turn at its bottom.
+fn hue_keys(ui: &mut Ui, response: &Response, hue: f32) -> Option<f32> {
+    use egui::accesskit::{Action, ActionData};
+    use egui::{Key, Modifiers};
+    let mut steps = 0_i32;
+    if response.has_focus() {
+        keep_arrows(ui, response, false);
+        steps += ui.input_mut(|input| {
+            let mut count = |key| input.count_and_consume_key(Modifiers::NONE, key) as i32;
+            count(Key::ArrowDown) - count(Key::ArrowUp)
+        });
+    }
+    let id = response.id;
+    let set_degrees = ui.input(|input| {
+        steps += input.num_accesskit_action_requests(id, Action::Increment) as i32;
+        steps -= input.num_accesskit_action_requests(id, Action::Decrement) as i32;
+        input
+            .accesskit_action_requests(id, Action::SetValue)
+            .filter_map(|request| match request.data {
+                Some(ActionData::NumericValue(degrees)) => Some(degrees as f32),
+                _ => None,
+            })
+            .last()
+    });
+    let degrees = f64::from(hue * 360.0);
+    response.widget_info(|| egui::WidgetInfo::slider(true, degrees, tr("Hue")));
+    ui.ctx().accesskit_node_builder(id, |builder| {
+        builder.set_min_numeric_value(0.0);
+        builder.set_max_numeric_value(360.0);
+        builder.set_numeric_value_step(f64::from(KEY_STEP * 360.0));
+        builder.add_action(Action::SetValue);
+        builder.add_action(Action::Increment);
+        builder.add_action(Action::Decrement);
+    });
+    if let Some(degrees) = set_degrees {
+        return Some((degrees / 360.0).clamp(0.0, 1.0));
+    }
+    (steps != 0).then(|| (hue + steps as f32 * KEY_STEP).clamp(0.0, 1.0))
 }
 
 fn color_swatch_button(ui: &mut Ui, color: Color32, expanded: bool) -> Response {

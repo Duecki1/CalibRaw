@@ -78,8 +78,31 @@ fn tone_curve_editor(
     let (rect, area) = ui.allocate_exact_size(size, area_sense);
     // Each point takes drags that begin within the radius a drag picks it
     // from. Its taps count as taps on the curve: a widget that takes drags
-    // also takes the clicks on it, so the area beneath would miss them.
+    // also takes the clicks on it, so the area beneath would miss them. The
+    // keyboard reaches the points through the area, so they take no focus.
     let area_id = area.id;
+    let focused = area.has_focus();
+    let key_point = area_id.with("key-point");
+    let mut selected = ui
+        .data(|data| data.get_temp::<usize>(key_point))
+        .unwrap_or(0)
+        .min(curve.len as usize - 1);
+    let mut changed = false;
+    if focused {
+        changed |= curve_keys(ui, area_id, curve, &mut selected);
+        ui.data_mut(|data| data.insert_temp(key_point, selected));
+    }
+    let [input, output] = curve.points[selected].map(|value| (value * 255.0).round());
+    area.widget_info(|| {
+        let mut info =
+            egui::WidgetInfo::labeled(egui::WidgetType::Other, ui.is_enabled(), tr("Tone curve"));
+        info.current_text_value = Some(format!(
+            "{} / {}: {input:.0}, {output:.0}",
+            selected + 1,
+            curve.len
+        ));
+        info
+    });
     let response = (0..curve.len as usize).fold(area, |response, index| {
         let hit = egui::Rect::from_center_size(
             curve_to_screen(rect, curve.points[index]),
@@ -89,7 +112,7 @@ fn tone_curve_editor(
         response.union(ui.interact(
             hit,
             area_id.with(("curve-point", index)),
-            Sense::click_and_drag(),
+            Sense::CLICK | Sense::DRAG,
         ))
     });
     let painter = ui.painter_at(rect);
@@ -158,8 +181,13 @@ fn tone_curve_editor(
         overlay_painter.circle_filled(center, POINT_RADIUS, Color32::WHITE);
         overlay_painter.circle_stroke(center, POINT_RADIUS, Stroke::new(1.5, curve_color));
     }
+    if focused {
+        let focus = ui.visuals().selection.stroke;
+        painter.rect_stroke(rect, 4.0, focus, StrokeKind::Inside);
+        let center = curve_to_screen(rect, curve.points[selected]);
+        overlay_painter.circle_stroke(center, POINT_RADIUS + 3.0, focus);
+    }
 
-    let mut changed = false;
     // The point is chosen where the press began and kept for the whole drag.
     // Re-picking the nearest point each frame dropped it whenever the pointer
     // outran it (e.g. while it was pinned at an edge or a neighbor) or
@@ -242,6 +270,93 @@ fn tone_curve_editor(
     }
 
     curve.sanitize();
+    changed
+}
+
+/// What an arrow moves a point by: one level of 255, the scale the curve's
+/// values are read in.
+const KEY_STEP: f32 = 1.0 / 255.0;
+
+/// The keys of the focused curve, whose point `selected` they act on: ← and
+/// → choose the previous and next point, ↑ and ↓ move it up and down, Shift
+/// with ← and → moves it sideways within its neighbours, Insert or + adds a
+/// point halfway to the next on the curve, and Delete or Backspace removes it
+/// unless it is an end point. Returns whether the curve changed.
+fn curve_keys(ui: &Ui, area_id: egui::Id, curve: &mut PointCurve, selected: &mut usize) -> bool {
+    use egui::{Key, Modifiers};
+    let arrow = ui.input(|input| {
+        [
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::ArrowUp,
+            Key::ArrowDown,
+        ]
+        .into_iter()
+        .any(|key| input.key_pressed(key))
+    });
+    ui.memory_mut(|memory| {
+        memory.set_focus_lock_filter(
+            area_id,
+            egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                ..Default::default()
+            },
+        );
+        // The filter applies from the next frame, which may be the first
+        // with the focus here.
+        if arrow {
+            memory.move_focus(egui::FocusDirection::None);
+        }
+    });
+    let (sideways, choose, lift, insert, delete) = ui.input_mut(|input| {
+        let mut count = |modifiers, key| input.count_and_consume_key(modifiers, key) as i32;
+        // `consume_key` ignores an extra Shift, so Shift's moves go first.
+        let sideways =
+            count(Modifiers::SHIFT, Key::ArrowRight) - count(Modifiers::SHIFT, Key::ArrowLeft);
+        let choose =
+            count(Modifiers::NONE, Key::ArrowRight) - count(Modifiers::NONE, Key::ArrowLeft);
+        let lift = count(Modifiers::NONE, Key::ArrowUp) - count(Modifiers::NONE, Key::ArrowDown);
+        let insert = count(Modifiers::NONE, Key::Insert) + count(Modifiers::NONE, Key::Plus) > 0;
+        let delete =
+            count(Modifiers::NONE, Key::Delete) + count(Modifiers::NONE, Key::Backspace) > 0;
+        (sideways, choose, lift, insert, delete)
+    });
+    let len = curve.len as usize;
+    let before = curve.points;
+    *selected = (*selected as i32 + choose).clamp(0, len as i32 - 1) as usize;
+    let index = *selected;
+    if sideways != 0 || lift != 0 {
+        let min_x = if index == 0 {
+            0.0
+        } else {
+            curve.points[index - 1][0] + MIN_POINT_X_GAP
+        };
+        let max_x = if index + 1 == len {
+            1.0
+        } else {
+            curve.points[index + 1][0] - MIN_POINT_X_GAP
+        };
+        let [x, y] = curve.points[index];
+        curve.points[index] = [
+            (x + sideways as f32 * KEY_STEP).clamp(min_x, max_x.max(min_x)),
+            (y + lift as f32 * KEY_STEP).clamp(0.0, 1.0),
+        ];
+    }
+    let mut changed = curve.points != before;
+    if insert {
+        let next = (index + 1).min(len - 1);
+        let previous = next - 1;
+        let x = 0.5 * (curve.points[previous][0] + curve.points[next][0]);
+        if insert_point(curve, [x, sample_curve(curve, x)]) {
+            *selected = next;
+            changed = true;
+        }
+    }
+    if delete && remove_point(curve, index) {
+        *selected = index - 1;
+        changed = true;
+    }
     changed
 }
 
