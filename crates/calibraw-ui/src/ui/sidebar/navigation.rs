@@ -405,10 +405,15 @@ impl Sidebar {
                 tab.short_label(),
                 app.ui.sidebar_tab == tab,
             );
-            let response = if label.is_some() {
-                response.on_hover_text(tab.tooltip())
-            } else {
-                response
+            // An item without a label already shows its name as the tooltip.
+            let keys = tab
+                .shortcut()
+                .and_then(|action| app.preferences.shortcuts.label(action));
+            let response = match (label.is_some(), keys) {
+                (true, Some(keys)) => response.on_hover_text(format!("{} ({keys})", tab.tooltip())),
+                (true, None) => response.on_hover_text(tab.tooltip()),
+                (false, Some(keys)) => response.on_hover_text(keys),
+                (false, None) => response,
             };
             if response.clicked() {
                 app.dispatch_action(AppAction::SelectSidebarTab(tab));

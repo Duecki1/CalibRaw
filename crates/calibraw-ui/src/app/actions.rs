@@ -51,6 +51,54 @@ impl CalibRawApp {
         }
     }
 
+    /// The keys that switch screens and Develop tools
+    /// ([`ShortcutGroup::Screens`](super::shortcuts::ShortcutGroup::Screens)).
+    /// Settings opens rather than toggles, as the macOS menu's request does.
+    /// A tool key opens Develop on that tool, which a click on the tool rail
+    /// would then show.
+    pub(in crate::app) fn handle_screen_shortcuts(&mut self, ctx: &egui::Context) {
+        use super::ShortcutAction;
+        let Some(focus) = self.shortcut_focus(ctx) else {
+            return;
+        };
+        let mut actions = vec![
+            ShortcutAction::ShowLibrary,
+            ShortcutAction::ShowDevelop,
+            ShortcutAction::ShowSettings,
+        ];
+        if self.ui.active_tab != AppTab::Settings {
+            actions.extend(
+                SidebarTab::EDITING_TOOLS
+                    .into_iter()
+                    .filter_map(SidebarTab::shortcut),
+            );
+        }
+        let shortcuts = &self.preferences.shortcuts;
+        let Some(action) = ctx.input_mut(|input| shortcuts.take(input, &actions, focus)) else {
+            return;
+        };
+        match action {
+            ShortcutAction::ShowLibrary => self.activate_tab(AppTab::Library),
+            ShortcutAction::ShowDevelop => self.activate_tab(AppTab::Develop),
+            ShortcutAction::ShowSettings => self.activate_tab(AppTab::Settings),
+            _ => {
+                let Some(tab) = SidebarTab::EDITING_TOOLS
+                    .into_iter()
+                    .find(|tab| tab.shortcut() == Some(action))
+                else {
+                    return;
+                };
+                let entering = self.ui.active_tab != AppTab::Develop;
+                self.activate_tab(AppTab::Develop);
+                // The rail folds the panel of the tool already open; a key
+                // that brings the tool from another screen keeps it open.
+                if !(entering && self.ui.sidebar_tab == tab && self.develop_ui.sidebar_open) {
+                    self.dispatch_action(AppAction::SelectSidebarTab(tab));
+                }
+            }
+        }
+    }
+
     pub(crate) fn app_shortcuts_allowed(&self, ctx: &egui::Context) -> bool {
         !ctx.egui_wants_keyboard_input() && self.shortcut_overlays_clear(ctx)
     }

@@ -254,6 +254,7 @@ impl CalibRawApp {
         }
         self.handle_edit_history_shortcuts(ctx);
         self.handle_sidecar_shortcut(ctx);
+        self.handle_screen_shortcuts(ctx);
         if self.ui.active_tab == AppTab::Develop {
             Develop::handle_shortcuts(ctx, self, frame);
         }

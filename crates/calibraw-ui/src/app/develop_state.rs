@@ -92,6 +92,19 @@ impl SidebarTab {
         }
     }
 
+    /// The shortcut that opens this tool, for the editing tools.
+    pub(crate) const fn shortcut(self) -> Option<super::ShortcutAction> {
+        use super::ShortcutAction;
+        match self {
+            Self::Adjustments => Some(ShortcutAction::EditTool),
+            Self::Presets => Some(ShortcutAction::PresetsTool),
+            Self::Crop => Some(ShortcutAction::CropTool),
+            Self::Masks => Some(ShortcutAction::MasksTool),
+            Self::Inpainting => Some(ShortcutAction::RetouchTool),
+            Self::Export | Self::Info => None,
+        }
+    }
+
     pub(crate) const fn glyph(self) -> moduwu_design::Icon {
         use moduwu_design::Icon;
         match self {

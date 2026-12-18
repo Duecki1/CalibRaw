@@ -69,6 +69,7 @@ pub(crate) enum KeyFocus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ShortcutGroup {
     General,
+    Screens,
     Zoom,
     Brush,
     Library,
@@ -76,8 +77,9 @@ pub(crate) enum ShortcutGroup {
 }
 
 impl ShortcutGroup {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::General,
+        Self::Screens,
         Self::Zoom,
         Self::Brush,
         Self::Library,
@@ -87,6 +89,7 @@ impl ShortcutGroup {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::General => tr("General"),
+            Self::Screens => tr("Screens and tools"),
             Self::Zoom => tr("Zoom"),
             Self::Brush => tr("Brushes"),
             Self::Library => tr("Library"),
@@ -149,6 +152,14 @@ pub(crate) enum ShortcutAction {
     ShowHistory,
     ShowInfo,
     FullScreen,
+    ShowLibrary,
+    ShowDevelop,
+    ShowSettings,
+    EditTool,
+    PresetsTool,
+    CropTool,
+    MasksTool,
+    RetouchTool,
     ZoomIn,
     ZoomOut,
     ZoomFit,
@@ -180,7 +191,7 @@ pub(crate) enum ShortcutAction {
 
 impl ShortcutAction {
     /// Every action, in the order the settings list them.
-    pub(crate) const ALL: [Self; 44] = [
+    pub(crate) const ALL: [Self; 52] = [
         Self::Undo,
         Self::Redo,
         Self::SaveEdits,
@@ -198,6 +209,14 @@ impl ShortcutAction {
         Self::ShowHistory,
         Self::ShowInfo,
         Self::FullScreen,
+        Self::ShowLibrary,
+        Self::ShowDevelop,
+        Self::ShowSettings,
+        Self::EditTool,
+        Self::PresetsTool,
+        Self::CropTool,
+        Self::MasksTool,
+        Self::RetouchTool,
         Self::ZoomIn,
         Self::ZoomOut,
         Self::ZoomFit,
@@ -272,6 +291,14 @@ impl ShortcutAction {
             Self::ShowHistory => tr("Show or hide the edit history"),
             Self::ShowInfo => tr("Show or hide the photo info"),
             Self::FullScreen => tr("Show the photo full screen"),
+            Self::ShowLibrary => tr("Library"),
+            Self::ShowDevelop => tr("Develop"),
+            Self::ShowSettings => tr("Settings"),
+            Self::EditTool => tr("Edit"),
+            Self::PresetsTool => tr("Presets"),
+            Self::CropTool => tr("Crop"),
+            Self::MasksTool => tr("Masks"),
+            Self::RetouchTool => tr("Retouch"),
             Self::ZoomIn => tr("Zoom in"),
             Self::ZoomOut => tr("Zoom out"),
             Self::ZoomFit => tr("Fit photo to view"),
@@ -321,6 +348,14 @@ impl ShortcutAction {
             | Self::ShowHistory
             | Self::ShowInfo
             | Self::FullScreen => ShortcutGroup::General,
+            Self::ShowLibrary
+            | Self::ShowDevelop
+            | Self::ShowSettings
+            | Self::EditTool
+            | Self::PresetsTool
+            | Self::CropTool
+            | Self::MasksTool
+            | Self::RetouchTool => ShortcutGroup::Screens,
             Self::ZoomIn | Self::ZoomOut | Self::ZoomFit | Self::ZoomNative => ShortcutGroup::Zoom,
             Self::BrushSmaller
             | Self::BrushLarger
@@ -353,6 +388,11 @@ impl ShortcutAction {
             ShortcutGroup::General => match self {
                 Self::SaveEdits => Scope::Everywhere,
                 _ => Scope::Develop,
+            },
+            ShortcutGroup::Screens => match self {
+                Self::ShowLibrary | Self::ShowDevelop | Self::ShowSettings => Scope::Everywhere,
+                // A tool key in the Library opens Develop on that tool.
+                _ => Scope::Photos,
             },
             ShortcutGroup::Zoom => Scope::Develop,
             ShortcutGroup::Brush => Scope::Brush,
@@ -460,6 +500,20 @@ impl ShortcutAction {
             Self::ShowInfo => &const { [KeyBinding::plain(Key::I)] },
             // Lightroom's full-screen preview key.
             Self::FullScreen => &const { [KeyBinding::plain(Key::F)] },
+            // Lightroom Classic's module and tool keys: G for the Library
+            // grid, D for Develop, R for Crop and Q for Spot Removal
+            // (Adobe, "Keyboard shortcuts in Lightroom Classic",
+            // helpx.adobe.com/lightroom-classic/help/keyboard-shortcuts.html).
+            // M for Masks is CalibRaw's own. Edit and Presets start unbound.
+            Self::ShowLibrary => &const { [KeyBinding::plain(Key::G)] },
+            Self::ShowDevelop => &const { [KeyBinding::plain(Key::D)] },
+            // The usual settings key on macOS, where the Settings… menu item
+            // also answers it, and in Linux and Windows apps that follow it.
+            Self::ShowSettings => &const { [KeyBinding::command(Key::Comma)] },
+            Self::EditTool | Self::PresetsTool => &[],
+            Self::CropTool => &const { [KeyBinding::plain(Key::R)] },
+            Self::MasksTool => &const { [KeyBinding::plain(Key::M)] },
+            Self::RetouchTool => &const { [KeyBinding::plain(Key::Q)] },
             Self::ZoomOut => &const { [KeyBinding::command(Key::Minus)] },
             Self::ZoomFit => &const { [KeyBinding::command(Key::Num0)] },
             Self::ZoomNative => &const { [KeyBinding::command(Key::Num1)] },
@@ -539,6 +593,14 @@ impl ShortcutAction {
             Self::ShowHistory => "show_history",
             Self::ShowInfo => "show_info",
             Self::FullScreen => "full_screen",
+            Self::ShowLibrary => "show_library",
+            Self::ShowDevelop => "show_develop",
+            Self::ShowSettings => "show_settings",
+            Self::EditTool => "edit_tool",
+            Self::PresetsTool => "presets_tool",
+            Self::CropTool => "crop_tool",
+            Self::MasksTool => "masks_tool",
+            Self::RetouchTool => "retouch_tool",
             Self::ZoomIn => "zoom_in",
             Self::ZoomOut => "zoom_out",
             Self::ZoomFit => "zoom_fit",
@@ -1094,6 +1156,36 @@ impl Shortcuts {
         }
     }
 
+    /// Drops the default bindings that answer a press the user bound to
+    /// another action, as [`Self::assign`] would have, so a default that a
+    /// later version adds never shares a key with the user's own choice. The
+    /// reduced list is kept as a change, which a reset undoes.
+    fn yield_defaults_to_changes(&mut self) {
+        let changed: Vec<(ShortcutAction, KeyBinding)> = self
+            .changed
+            .iter()
+            .flat_map(|(&action, bindings)| bindings.iter().map(move |&binding| (action, binding)))
+            .collect();
+        for action in ShortcutAction::ALL {
+            if self.is_changed(action) {
+                continue;
+            }
+            let defaults = action.defaults();
+            let kept: Vec<KeyBinding> = defaults
+                .iter()
+                .copied()
+                .filter(|default| {
+                    !changed
+                        .iter()
+                        .any(|&(other, binding)| collide(action, *default, other, binding))
+                })
+                .collect();
+            if kept.len() != defaults.len() {
+                self.set(action, kept);
+            }
+        }
+    }
+
     pub(crate) fn reset(&mut self, action: ShortcutAction) {
         self.changed.remove(&action);
     }
@@ -1228,6 +1320,7 @@ impl<'de> Deserialize<'de> for Shortcuts {
             }
             shortcuts.set(action, parsed);
         }
+        shortcuts.yield_defaults_to_changes();
         Ok(shortcuts)
     }
 }
