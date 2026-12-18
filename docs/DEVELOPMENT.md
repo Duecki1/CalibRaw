@@ -656,8 +656,10 @@ canvases, mask cards, and colour controls in their existing components.
   measured from the bottom of the screen, as the bars below it change height
   with the tool (`SheetMotion`). The photo never moves with the tool: it stays
   placed above the sheet Edit has at that size, and a taller sheet covers its
-  lower edge. Only Crop fits the whole photo, its handles clear, above its
-  sheet and Compare, and the photo glides in and out of that view. The top bar is a shade over the photo, which is placed under it too,
+  lower edge. Only Crop and Export fit the whole photo, clear of the edges by
+  half a crop handle, above their sheet and Compare
+  (`SidebarTab::fits_whole_photo`), and the photo glides in and out of that
+  view. Docked and sideways layouts keep the same clearance in both. The top bar is a shade over the photo, which is placed under it too,
   and under the sheet's top half, which fades from 75 % to full opacity, and
   sooner where the photo under it ends. The sheet's controls are cut off at
   its top instead of fading there. A photo taller than its room keeps its top

@@ -46,6 +46,14 @@ impl SidebarTab {
         Self::Inpainting,
     ];
 
+    /// Whether the tool shows the whole photo zoomed out: clear of the canvas
+    /// edges by half a crop handle and, in Portrait, fitted above the tool's
+    /// own sheet and clear of the bars. Crop, whose handles sit on the
+    /// photo's edges, and Export, which shows the photo as it is exported.
+    pub(crate) fn fits_whole_photo(self) -> bool {
+        matches!(self, Self::Crop | Self::Export)
+    }
+
     /// The sidebar header title.
     pub(crate) fn title(self) -> &'static str {
         match self {

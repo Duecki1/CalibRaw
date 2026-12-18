@@ -326,8 +326,8 @@ enum TopBackground {
 /// The photo shows above the sheet, with Compare at its lower left. It is
 /// placed above the sheet Edit has at this size, whichever tool is open, so
 /// it stays where it is when the tool changes: a taller tool's sheet covers
-/// its lower edge instead. Only Crop fits the whole photo above its own
-/// sheet. The photo reaches under the see-through top bar and the sheet's
+/// its lower edge instead. Only Crop and Export fit the whole photo above
+/// their own sheet ([`SidebarTab::fits_whole_photo`]). The photo reaches under the see-through top bar and the sheet's
 /// see-through top ([`transparency`]); a tool that works on it can pan its
 /// ends clear of them ([`PhotoArea::reach`]). A swipe across the fitted
 /// photo or the tool bar opens the previous or next photo
@@ -369,8 +369,8 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         SheetTop::of(&context, app, bar),
         crate::ui::sheet_reveal::measured(&context),
     );
-    let crop = app.ui.sidebar_tab == SidebarTab::Crop;
-    let photo_heights = if crop {
+    let whole_photo = app.ui.sidebar_tab.fits_whole_photo();
+    let photo_heights = if whole_photo {
         heights
     } else {
         sheet_heights(edit_bars, SheetTop::NONE, None)
@@ -459,15 +459,16 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         })
         .inner;
 
-    // Crop's handles take the whole photo clear of the bars.
-    let under_surfaces = transparency(app) && !crop;
+    // Crop's handles take the whole photo clear of the bars, and Export
+    // shows it the same way.
+    let under_surfaces = transparency(app) && !whole_photo;
     let photo_top = if under_surfaces {
         canvas.top()
     } else {
         top.bottom()
     };
     let mut photo_bottom = canvas.bottom() - photo_reach;
-    if let (true, Some(compare)) = (crop, compare) {
+    if let (true, Some(compare)) = (whole_photo, compare) {
         // Crop's corner handles stay clear of Compare, which takes taps.
         photo_bottom = photo_bottom.min(compare.top());
     }
@@ -482,7 +483,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         let overflow = photo.width() / app.preview_photo_aspect() - photo.height();
         photo.max.y += overflow.clamp(0.0, see_through_depth(photo_reach - edit_bars));
     }
-    let area = if crop {
+    let area = if whole_photo {
         PhotoArea::clear(photo)
     } else {
         PhotoArea {

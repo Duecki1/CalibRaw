@@ -69,11 +69,35 @@ impl PhotoArea {
     }
 }
 
-/// The photo on its way between Crop's placement and the other tools'. The
+/// How the open tool places the photo in the overlay layouts, which a
+/// [`PlacementGlide`] follows from one to the next.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    /// Crop's workspace: the whole uncropped photo, zoomed out.
+    Crop,
+    /// The whole photo zoomed out as in Crop ([`SidebarTab::fits_whole_photo`]).
+    WholePhoto,
+    /// Above Edit's sheet, reaching under the see-through surfaces.
+    Edit,
+}
+
+impl Placement {
+    fn of(tab: SidebarTab) -> Self {
+        if tab == SidebarTab::Crop {
+            Self::Crop
+        } else if tab.fits_whole_photo() {
+            Self::WholePhoto
+        } else {
+            Self::Edit
+        }
+    }
+}
+
+/// The photo on its way between one tool's [`Placement`] and another's. The
 /// part of it the crop keeps moves and scales without a jump, though Crop
 /// shows the whole photo around it and the other tools only that part.
 #[derive(Clone, Copy)]
-struct CropGlide {
+struct PlacementGlide {
     /// Where the kept part was on screen when the tool changed.
     from: Rect,
     /// The kept part within the image as shown now, from 0 to 1.
@@ -82,7 +106,7 @@ struct CropGlide {
     progress: f32,
 }
 
-impl CropGlide {
+impl PlacementGlide {
     /// Where the image shows that rests at `rest`.
     fn place(self, rest: Rect) -> Rect {
         let target = part_of(rest, self.kept);
@@ -102,10 +126,11 @@ fn part_of(rect: Rect, part: Rect) -> Rect {
     )
 }
 
-/// The photo as the last pass showed it, which a [`CropGlide`] starts from.
+/// The photo as the last pass showed it, which a [`PlacementGlide`] starts
+/// from.
 #[derive(Clone, Copy)]
 struct ShownPhoto {
-    crop: bool,
+    placement: Placement,
     /// The kept part on screen.
     kept: Rect,
     /// The running or last glide.
@@ -229,7 +254,7 @@ pub(crate) struct PreviewViewport {
     /// [`PhotoArea::kept`]).
     reach: Rect,
     kept: Rect,
-    glide: Option<CropGlide>,
+    glide: Option<PlacementGlide>,
     /// The area a photo is fitted to.
     fit_size: egui::Vec2,
     image_rect: Rect,
@@ -375,25 +400,25 @@ impl PreviewViewport {
         }
     }
 
-    /// Starts or continues the glide into or out of Crop in the overlay
-    /// layouts, once the viewport is laid out for the open tool.
-    fn glide_with_crop(&mut self, ctx: &egui::Context) {
-        let crop = self.sidebar_tab == SidebarTab::Crop;
+    /// Starts or continues the glide between the tools' placements in the
+    /// overlay layouts, once the viewport is laid out for the open tool.
+    fn glide_with_placement(&mut self, ctx: &egui::Context) {
+        let placement = Placement::of(self.sidebar_tab);
         let (pass, frame) = (ctx.cumulative_pass_nr(), ctx.cumulative_frame_nr());
         // A gap means the photo was not on screen: it shows at rest.
         let last = ctx
             .data(|data| data.get_temp::<ShownPhoto>(shown_photo_id()))
             .filter(|last| pass <= last.pass + 1);
         let mut shown = last.unwrap_or(ShownPhoto {
-            crop,
+            placement,
             kept: self.image_rect,
             from: self.image_rect,
             progress: Spring::at(1.0),
             pass,
             frame,
         });
-        if shown.crop != crop {
-            shown.crop = crop;
+        if shown.placement != placement {
+            shown.placement = placement;
             shown.from = shown.kept;
             shown.progress = Spring::at(0.0);
         }
@@ -402,7 +427,7 @@ impl PreviewViewport {
             shown.progress.step(1.0, SETTLE_STIFFNESS, Clock::of(ctx));
         }
         let progress = shown.progress.value();
-        self.glide = (progress < 1.0).then(|| CropGlide {
+        self.glide = (progress < 1.0).then(|| PlacementGlide {
             from: shown.from,
             kept: self.kept_part(),
             progress,
@@ -558,24 +583,22 @@ fn fitted_photo_size(
     // zoomed photo would show a frame its mask overlays, tools and detail
     // render stop at.
     let inset_rect = canvas_rect.shrink(inset);
-    let image_aspect = photo_size.x / photo_size.y.max(1.0);
     // Without a frame, the photo's own aspect and all of the fitted size.
     let (fit_aspect, photo_share) = framed_fit(frame, photo_size.x, photo_size.y);
     // Crop's handles sit on the photo's edges: the fitted photo keeps half a
-    // handle clear of the canvas, so none is cut off.
-    let fit_rect = if crop_preview {
+    // handle clear of the canvas, so none is cut off. Export shows the photo
+    // as zoomed out as Crop does.
+    let fit_rect = if crop_preview || sidebar_tab == SidebarTab::Export {
         inset_rect.shrink(CROP_HANDLE_CLEARANCE)
     } else {
         inset_rect
     };
     let portrait = unobscured.is_some() && canvas_rect.height() > canvas_rect.width();
-    if portrait && sidebar_tab == SidebarTab::Crop {
+    if portrait && sidebar_tab.fits_whole_photo() {
         // Portrait's Crop fits the whole photo above the tool sheet, its
-        // handles clear of the edges, so every edge can be dragged.
-        fitted_image_size(
-            outer_rect.shrink(CROP_HANDLE_CLEARANCE).size(),
-            image_aspect,
-        )
+        // handles clear of the edges, so every edge can be dragged; Export
+        // fits it, in its frame, the same way.
+        fitted_image_size(outer_rect.shrink(CROP_HANDLE_CLEARANCE).size(), fit_aspect) * photo_share
     } else if portrait {
         // Portrait has a width-fitted image, independent of the tool sheet.
         egui::vec2(
@@ -820,7 +843,7 @@ impl Preview {
             response,
         };
         if area.is_some() {
-            viewport.glide_with_crop(ui.ctx());
+            viewport.glide_with_placement(ui.ctx());
         }
         if let Some(multi_touch) = multi_touch {
             let previous_touch_center = multi_touch.center_pos - multi_touch.translation_delta;
