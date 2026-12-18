@@ -91,6 +91,7 @@ mod persistence_state;
 mod preview_state;
 mod progress_tips;
 mod setup;
+mod text_clipboard;
 mod ui_state;
 mod watermark;
 pub(crate) use area_tool::{area_combine, AreaOwner, AreaPointer, AreaTool, AreaToolAction};
@@ -159,6 +160,12 @@ impl CalibRawApp {
     /// What this device offers; views and handlers branch on it.
     pub(crate) fn caps(&self) -> PlatformCaps {
         self.platform.caps()
+    }
+
+    /// Whether a hardware keyboard is attached: always on desktops, and on
+    /// phones and tablets while one is connected.
+    pub(crate) fn has_keyboard(&self) -> bool {
+        self.platform.hardware_keyboard()
     }
 
     pub(crate) fn app_usage_duration(&self) -> Duration {

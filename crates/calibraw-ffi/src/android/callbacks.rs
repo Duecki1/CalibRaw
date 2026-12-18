@@ -47,6 +47,36 @@ pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnKeyboard
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_de_duecki_calibraw_HardwareKeyboard_nativeOnChanged<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    attached: jni::sys::jboolean,
+    layout: JIntArray<'local>,
+) {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<()> {
+            let layout = if layout.as_raw().is_null() {
+                None
+            } else {
+                let mut chars = vec![0; layout.len(env)?];
+                layout.get_region(env, 0, &mut chars)?;
+                Some(
+                    chars
+                        .into_iter()
+                        .map(HardwareKeyChar::from_reported)
+                        .collect(),
+                )
+            };
+            *hardware_keyboard_state() = HardwareKeyboard { attached, layout };
+            request_repaint();
+            Ok(())
+        })
+        .resolve_with::<LogContextErrorAndDefault, _>(|| {
+            "HardwareKeyboard.nativeOnChanged".to_owned()
+        });
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnFilePicked<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,

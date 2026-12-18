@@ -73,6 +73,7 @@ public final class CalibRawActivity extends NativeActivity {
     private ExportPublisher exportPublisher;
     private TaskNotificationController taskNotificationController;
     // Created on first use; UI thread only.
+    private HardwareKeyboard hardwareKeyboard;
     private NumericInputView numericInputView;
     // The view that had input focus before the number layout took it.
     private View focusBeforeNumericInput;
@@ -106,6 +107,8 @@ public final class CalibRawActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         updateRequestedOrientation(getResources().getConfiguration());
+        hardwareKeyboard = new HardwareKeyboard(this);
+        hardwareKeyboard.report(getResources().getConfiguration());
         // Before NativeActivity starts Rust, which asks for it.
         Intent launch = getIntent();
         if (launch != null && launch.getBooleanExtra(
@@ -242,6 +245,7 @@ public final class CalibRawActivity extends NativeActivity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         updateRequestedOrientation(newConfig);
+        hardwareKeyboard.report(newConfig);
     }
 
     // Without a vote, Android infers the window's rate from how fast it presents. A FIFO
@@ -658,6 +662,32 @@ public final class CalibRawActivity extends NativeActivity {
         });
     }
 
+    // Text fields copy and paste through these: egui keeps a clipboard of its own inside the app
+    // on Android. Reading needs the app in the foreground, which it is while a text field has
+    // the keyboard.
+    public String clipboardText() {
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        if (clipboard == null || !clipboard.hasPrimaryClip()) {
+            return null;
+        }
+        ClipData clip = clipboard.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            return null;
+        }
+        CharSequence text = clip.getItemAt(0).coerceToText(this);
+        return text == null ? null : text.toString();
+    }
+
+    public void setClipboardText(String text) {
+        final String safeText = text == null ? "" : text;
+        runOnUiThread(() -> {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("CalibRaw", safeText));
+            }
+        });
+    }
+
     public String deviceDiagnostics() {
         return "manufacturer=" + Build.MANUFACTURER
                 + "\nbrand=" + Build.BRAND
@@ -842,6 +872,9 @@ public final class CalibRawActivity extends NativeActivity {
     @Override
     protected void onDestroy() {
         startupMaintenanceExecutor.shutdownNow();
+        if (hardwareKeyboard != null) {
+            hardwareKeyboard.close();
+        }
         if (taskNotificationController != null) {
             taskNotificationController.clear();
         }

@@ -41,8 +41,8 @@ impl SettingsPage {
         }
     }
 
-    pub(super) fn visible(self, caps: crate::platform::PlatformCaps) -> bool {
-        self != Self::Keyboard || caps.is_desktop()
+    pub(super) fn visible(self, app: &CalibRawApp) -> bool {
+        self != Self::Keyboard || app.has_keyboard()
     }
 }
 
@@ -237,10 +237,11 @@ impl Settings {
             .auto_shrink([false, false])
             .show_faded(ui, |ui| {
                 let searching = !app.ui.settings_search.trim().is_empty();
-                let caps = app.caps();
+                let visible = SettingsPage::ALL.map(|page| page.visible(app));
                 for page in SettingsPage::ALL
                     .into_iter()
-                    .filter(|page| page.visible(caps))
+                    .zip(visible)
+                    .filter_map(|(page, visible)| visible.then_some(page))
                 {
                     let selected =
                         side_by_side.then_some(!searching && app.ui.settings_page == Some(page));
@@ -313,7 +314,7 @@ impl Settings {
     fn show_settings_results(ui: &mut Ui, app: &mut CalibRawApp, terms: &[String]) {
         let mut found = false;
         for page in SettingsPage::ALL {
-            if !page.visible(app.caps()) {
+            if !page.visible(app) {
                 continue;
             }
             let page_label = page.label().to_lowercase();

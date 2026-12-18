@@ -5,8 +5,9 @@
 //! name, and otherwise after the US key in the same place, so on a German
 //! layout Ü arrives as `[`, # as `\` and the dead ^ as `` ` ``. Shortcut labels
 //! look the character up here to name the key the user sees. The desktop
-//! backends read the layout from the system (`desktop/keyboard_layout/`); the
-//! others have none, and labels keep egui's names.
+//! backends read the layout from the system (`desktop/keyboard_layout/`),
+//! Android from the attached keyboard's `KeyCharacterMap` (Java's
+//! `HardwareKeyboard`); without one, labels keep egui's names.
 
 use eframe::egui::Key;
 

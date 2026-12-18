@@ -339,6 +339,11 @@ pub(crate) trait Platform: Send + Sync {
     fn keyboard_layout(&self) -> Option<super::KeyboardLayout> {
         None
     }
+    /// Whether a hardware keyboard is attached, so keyboard settings apply.
+    /// Desktops are taken to have one.
+    fn hardware_keyboard(&self) -> bool {
+        self.caps().is_desktop()
+    }
     /// Whether the app handles the system back gesture, or leaves it to the system.
     fn set_back_navigation_active(&self, _active: bool) {}
     fn take_back_request(&self) -> bool {
@@ -383,6 +388,20 @@ pub(crate) trait Platform: Send + Sync {
     /// when egui's clipboard reaches the system one.
     fn copy_text_to_clipboard(&self, _label: &str, _text: &str) -> Option<Result<(), String>> {
         None
+    }
+    /// Whether text fields copy and paste through [`Self::clipboard_text`]
+    /// and [`Self::set_clipboard_text`], because the window backend keeps
+    /// egui's clipboard inside the app (egui-winit on Android).
+    fn bridges_text_clipboard(&self) -> bool {
+        false
+    }
+    /// The system clipboard's text, `None` while it holds none.
+    fn clipboard_text(&self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    /// Puts `text` on the system clipboard.
+    fn set_clipboard_text(&self, _text: &str) -> Result<(), String> {
+        Ok(())
     }
     fn update_task_notification(&self, _notification: TaskNotification<'_>) -> Result<(), String> {
         Ok(())

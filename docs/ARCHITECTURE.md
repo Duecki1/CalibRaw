@@ -589,7 +589,12 @@ production `ShaderManager` composes.
     "unavailable" or do nothing, so a backend implements only what it has;
     `release_free_memory` defaults to the heap purge every backend shares,
     which tests replace to observe it.
-    `platform/android.rs` wraps `calibraw-ffi`; `platform/desktop/` holds the
+    `platform/android.rs` wraps `calibraw-ffi`, including the hardware
+    keyboard Java's `HardwareKeyboard` reports (whether one is attached, which
+    shows the Keyboard settings, and its layout for shortcut labels) and the
+    system clipboard that text fields copy and paste through, as egui-winit
+    keeps egui's clipboard inside the app there (`app/text_clipboard.rs`);
+    `platform/desktop/` holds the
     window entry point, the Flatpak portal, Discord IPC, on macOS the menu
     bar (`macos_menu`, whose Settings… reaches the app through
     `take_settings_request`), on Linux the Wayland touchpad pinch winit does

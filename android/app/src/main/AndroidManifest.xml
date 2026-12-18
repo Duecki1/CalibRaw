@@ -24,7 +24,7 @@
         android:theme="@style/AppTheme">
         <activity
             android:name=".CalibRawActivity"
-            android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|uiMode|density"
+            android:configChanges="orientation|keyboard|keyboardHidden|screenSize|screenLayout|uiMode|density"
             android:exported="true"
             android:launchMode="singleTask">
             <meta-data

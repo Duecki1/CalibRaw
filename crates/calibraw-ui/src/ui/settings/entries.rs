@@ -425,7 +425,7 @@ const KEYBOARD: &[Setting] = &[Setting::view(
     "Mouse and other controls",
     Settings::show_shortcuts_section,
 )
-.when(|app| app.caps().is_desktop())];
+.when(CalibRawApp::has_keyboard)];
 
 const ABOUT: &[Setting] = &[
     Setting::view(

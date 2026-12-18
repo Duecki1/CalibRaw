@@ -715,6 +715,7 @@ impl eframe::App for CalibRawApp {
         crate::ui::library::show_review_feedback(ui.ctx(), &mut self.ui.review_feedback);
         self.show_dialogs(ui.ctx(), frame);
         self.sync_persistence(ui.ctx(), frame);
+        self.copy_to_system_clipboard(ui.ctx());
         // The only place the system back-press routing is published: after
         // every view and handler has run, so it reflects this frame's state.
         let handles_back =
@@ -724,6 +725,7 @@ impl eframe::App for CalibRawApp {
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.platform.take_input_events(&mut raw_input.events);
+        self.paste_from_system_clipboard(&mut raw_input.events);
         super::set_keyboard_layout(self.platform.keyboard_layout());
     }
 

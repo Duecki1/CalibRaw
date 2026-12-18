@@ -171,6 +171,23 @@ impl Platform for AndroidPlatform {
         calibraw_ffi::system_bar_insets_points(pixels_per_point)
     }
 
+    fn hardware_keyboard(&self) -> bool {
+        calibraw_ffi::hardware_keyboard().attached
+    }
+
+    fn keyboard_layout(&self) -> Option<super::KeyboardLayout> {
+        let layout = calibraw_ffi::hardware_keyboard().layout?;
+        let mut chars = layout.into_iter();
+        // Java reports the keys in `KeyPosition::ALL`'s order.
+        Some(super::KeyboardLayout::from_fn(|_| {
+            let key = chars.next().flatten()?;
+            Some(super::keyboard_layout::KeyChar {
+                character: key.character,
+                dead: key.dead,
+            })
+        }))
+    }
+
     fn keyboard_inset_points(&self, pixels_per_point: f32) -> f32 {
         calibraw_ffi::keyboard_inset_points(pixels_per_point)
     }
@@ -193,6 +210,18 @@ impl Platform for AndroidPlatform {
 
     fn copy_text_to_clipboard(&self, label: &str, text: &str) -> Option<Result<(), String>> {
         Some(calibraw_ffi::copy_text_to_clipboard(&self.app, label, text))
+    }
+
+    fn bridges_text_clipboard(&self) -> bool {
+        true
+    }
+
+    fn clipboard_text(&self) -> Result<Option<String>, String> {
+        calibraw_ffi::clipboard_text(&self.app)
+    }
+
+    fn set_clipboard_text(&self, text: &str) -> Result<(), String> {
+        calibraw_ffi::set_clipboard_text(&self.app, text)
     }
 
     fn update_task_notification(&self, notification: TaskNotification<'_>) -> Result<(), String> {

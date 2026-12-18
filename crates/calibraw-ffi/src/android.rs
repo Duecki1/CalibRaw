@@ -4,7 +4,7 @@ pub use replay::ReplayVideoEncoder;
 use android_activity::AndroidApp;
 use jni::{
     errors::LogContextErrorAndDefault,
-    objects::{JClass, JObject, JString},
+    objects::{JClass, JIntArray, JObject, JString},
     refs::Global,
     EnvUnowned, JValue, JavaVM,
 };
@@ -199,6 +199,10 @@ static SYSTEM_INSET_BOTTOM_PX: AtomicI32 = AtomicI32::new(0);
 /// Height of the soft keyboard from the bottom of the window in pixels, 0
 /// while it is hidden.
 static KEYBOARD_INSET_BOTTOM_PX: AtomicI32 = AtomicI32::new(0);
+static HARDWARE_KEYBOARD: Mutex<HardwareKeyboard> = Mutex::new(HardwareKeyboard {
+    attached: false,
+    layout: None,
+});
 
 fn results() -> &'static Mutex<VecDeque<PickerResult>> {
     RESULTS.get_or_init(|| Mutex::new(VecDeque::new()))
@@ -308,6 +312,51 @@ pub fn system_bar_insets_points(pixels_per_point: f32) -> [f32; 4] {
 /// while it is hidden.
 pub fn keyboard_inset_points(pixels_per_point: f32) -> f32 {
     KEYBOARD_INSET_BOTTOM_PX.load(Ordering::Acquire).max(0) as f32 / pixels_per_point.max(0.5)
+}
+
+/// The hardware keyboard as Java's `HardwareKeyboard` last reported it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HardwareKeyboard {
+    /// A hardware keyboard is attached and not folded away.
+    pub attached: bool,
+    /// What the keyboard types without modifiers on the keys whose character
+    /// differs between layouts, in the order of `HardwareKeyboard.KEY_CODES`
+    /// (calibraw-ui's `KeyPosition::ALL`); `None` without a physical
+    /// alphabetic keyboard.
+    pub layout: Option<Vec<Option<HardwareKeyChar>>>,
+}
+
+/// What one key of a hardware keyboard types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HardwareKeyChar {
+    pub character: char,
+    /// A dead key types nothing itself and accents the next letter.
+    pub dead: bool,
+}
+
+impl HardwareKeyChar {
+    /// `HardwareKeyboard.DEAD_KEY` in Java: bit 31 marks a dead key, the
+    /// other bits are the code point, and 0 is a key that types nothing.
+    const DEAD_KEY: u32 = 1 << 31;
+
+    pub(crate) fn from_reported(reported: jni::sys::jint) -> Option<Self> {
+        let bits = reported as u32;
+        Some(Self {
+            character: char::from_u32(bits & !Self::DEAD_KEY).filter(|c| *c != '\0')?,
+            dead: bits & Self::DEAD_KEY != 0,
+        })
+    }
+}
+
+fn hardware_keyboard_state() -> std::sync::MutexGuard<'static, HardwareKeyboard> {
+    HARDWARE_KEYBOARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The hardware keyboard as the activity last reported it.
+pub fn hardware_keyboard() -> HardwareKeyboard {
+    hardware_keyboard_state().clone()
 }
 
 pub fn take_picker_result() -> Option<PickerResult> {
@@ -737,6 +786,40 @@ pub fn copy_text_to_clipboard(app: &AndroidApp, label: &str, text: &str) -> Resu
         Ok(())
     })
     .map_err(|error| format!("could not copy diagnostics to Android clipboard: {error:#}"))
+}
+
+/// The system clipboard's text, `None` while it holds none.
+pub fn clipboard_text(app: &AndroidApp) -> Result<Option<String>, String> {
+    with_activity(app, |env, activity| {
+        let value = env
+            .call_method(
+                activity,
+                jni::jni_str!("clipboardText"),
+                jni::jni_sig!(() -> JString),
+                &[],
+            )?
+            .l()?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(env.cast_local::<JString>(value)?.to_string()))
+    })
+    .map_err(|error| format!("could not read the Android clipboard: {error:#}"))
+}
+
+/// Puts `text` on the system clipboard, without a notice of its own.
+pub fn set_clipboard_text(app: &AndroidApp, text: &str) -> Result<(), String> {
+    with_activity(app, |env, activity| {
+        let text = env.new_string(text)?;
+        env.call_method(
+            activity,
+            jni::jni_str!("setClipboardText"),
+            jni::jni_sig!((JString) -> void),
+            &[JValue::Object(&text)],
+        )?;
+        Ok(())
+    })
+    .map_err(|error| format!("could not copy to the Android clipboard: {error:#}"))
 }
 
 pub fn performance_settings_path(app: &AndroidApp) -> Result<PathBuf, String> {
