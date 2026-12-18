@@ -7,7 +7,7 @@ use super::super::*;
 
 /// The framed file's rectangle on screen: `frame` around the photo, scaled
 /// as the export scales it.
-pub(in crate::ui::preview) fn framed_file_rect(frame: ExportFrame, layout: PreviewLayout) -> Rect {
+fn framed_file_rect(frame: ExportFrame, layout: PreviewLayout) -> Rect {
     let photo = layout.image_rect;
     let placement = frame.place([photo.width(), photo.height()].map(f64::from));
     let origin = placement.photo_origin.map(|edge| edge as f32);

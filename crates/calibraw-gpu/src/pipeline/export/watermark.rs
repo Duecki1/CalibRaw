@@ -4,8 +4,8 @@
 //! resize), or on each slide of a carousel, and blended into the final linear
 //! Rec.2020 rows after output sharpening and before encoding, so it is never
 //! sharpened and every format and bit depth receives the same pixels. A framed
-//! file places it against the whole file: the photo's rows blend it shifted by
-//! the photo's position, and the frame blends it into the border it reaches.
+//! file places it on the photo, as without the frame: the frame only extends
+//! the photo, and its border never shows the watermark.
 //!
 //! An image is resampled to its size in the file; text is rasterized at that
 //! size, so it stays sharp at every resolution.
@@ -427,70 +427,48 @@ pub(super) struct PreparedWatermark {
 }
 
 impl PreparedWatermark {
-    /// The watermark of `request` over the rows it renders: each slide's, or
-    /// the photo's inside its frame.
+    /// The watermark of `request` over the rows it renders, placed on each
+    /// slide, or on the photo also inside a frame.
     pub(super) fn for_request(request: &ExportRequest<'_>) -> Result<Option<Self>> {
-        let origin = request
-            .frame
-            .map_or((0, 0), |frame| frame.layout.photo_origin());
         let Some(watermark) = request.watermark else {
             return Ok(None);
         };
-        let prepared = Self::new(
-            watermark,
-            request.file_size(),
-            origin,
-            request.slide_width(),
-        )?;
-        let (file_width, file_height) = request.file_size();
+        let slide = (request.slide_width(), request.window.height);
+        let prepared = Self::new(watermark, slide, request.slide_width())?;
+        let (slide_width, slide_height) = slide;
         let [placed_width, placed_height] = prepared.content.size();
         let source = match &watermark.content {
             WatermarkContent::Image(image) => format!("image {}x{}", image.width(), image.height()),
             WatermarkContent::Text { .. } => "text".to_owned(),
         };
         calibraw_core::diagnostics::record(format!(
-            "Export watermark: source={source} placed={placed_width}x{placed_height} at ({}, {}) in {file_width}x{file_height} opacity={}%",
-            prepared.left + i64::from(origin.0),
-            prepared.top + i64::from(origin.1),
+            "Export watermark: source={source} placed={placed_width}x{placed_height} at ({}, {}) in {slide_width}x{slide_height} opacity={}%",
+            prepared.left,
+            prepared.top,
             watermark.opacity.percent(),
         ));
         Ok(Some(prepared))
     }
 
-    /// The watermark of `request` over whole file rows, for the frame's border.
-    pub(super) fn for_file(request: &ExportRequest<'_>) -> Result<Option<Self>> {
-        let (file_width, _) = request.file_size();
-        request
-            .watermark
-            .map(|watermark| Self::new(watermark, request.file_size(), (0, 0), file_width))
-            .transpose()
-    }
-
-    /// Places `watermark` in a `file` (width, height) and counts its pixels
-    /// from `origin` in the file, for rows `row_width` pixels a slide.
+    /// Places `watermark` in a `slide` (width, height), for rows `row_width`
+    /// pixels a slide.
     fn new(
         watermark: &ExportWatermark,
-        (file_width, file_height): (u32, u32),
-        origin: (u32, u32),
+        (slide_width, slide_height): (u32, u32),
         row_width: u32,
     ) -> Result<Self> {
         let [left, top, width, height] = watermark.placement.rect(
             watermark.content.shape(),
-            [file_width as f32, file_height as f32],
+            [slide_width as f32, slide_height as f32],
         );
         let [left, top] = [left, top].map(|edge| edge.round() as i64);
         Ok(Self {
             content: PlacedContent::new(&watermark.content, width, height)?,
             slide_row_values: row_width.max(1) as usize * 3,
-            left: left - i64::from(origin.0),
-            top: top - i64::from(origin.1),
+            left,
+            top,
             opacity: watermark.opacity.fraction(),
         })
-    }
-
-    /// Whether the watermark reaches row `y`.
-    pub(super) fn covers_row(&self, y: u32) -> bool {
-        usize::try_from(i64::from(y) - self.top).is_ok_and(|row| row < self.content.size()[1])
     }
 
     /// Blends the watermark over output row `y` on every slide, each clipped

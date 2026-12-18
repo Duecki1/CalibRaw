@@ -1,7 +1,7 @@
 //! The export watermark over the preview, shown only while the Export panel
-//! is open. It is drawn in the output frame, or on each carousel slide, as
-//! the export places it, clipped to that frame, which is where the export
-//! cuts it off. Text shows the open photo's capture details. The opacity
+//! is open. It is drawn on the photo, also inside an export frame, or on each
+//! carousel slide, as the export places it, clipped to that frame, which is
+//! where the export cuts it off. Text shows the open photo's capture details. The opacity
 //! tints the image or text; egui blends in gamma space, the export in linear
 //! light.
 //!

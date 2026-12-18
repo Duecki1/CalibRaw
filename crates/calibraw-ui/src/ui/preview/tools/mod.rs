@@ -13,7 +13,6 @@ pub(super) use masks::MaskToolInput;
 mod area;
 mod area_picker;
 mod frame;
-pub(super) use frame::framed_file_rect;
 mod point_color;
 mod shape_guides;
 mod watermark;

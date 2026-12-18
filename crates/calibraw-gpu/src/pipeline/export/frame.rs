@@ -6,9 +6,9 @@
 //! photo's edge. [`FrameWriter`] adds the borders around the photo's encoded rows on their way to
 //! the encoder. They are encoded once, in the export's colour space and row format, so a border
 //! row costs a copy. The picked colour is encoded exactly rather than gamut-compressed as the
-//! photo's light is, so the border matches the picker and the preview. A watermark is placed against the whole file: the
-//! photo's rows blend it shifted by the photo's position, and the border rows it reaches blend it
-//! here. A carousel's slides have no frame.
+//! photo's light is, so the border matches the picker and the preview. A watermark stays on the
+//! photo, placed as without the frame: the frame only extends the photo, and its border rows are
+//! the flat colour alone. A carousel's slides have no frame.
 
 use super::*;
 use calibraw_core::color_math::{linear_srgb_to_rec2020, srgb_decode};
@@ -343,16 +343,12 @@ pub(super) struct PlacedFrame {
 /// Writes the file rows of a framed export to `output`: the photo's encoded rows as they are
 /// written, with the borders around them. The top border goes out before the first photo row
 /// and the bottom border in [`Self::finish`].
-pub(super) struct FrameWriter<'a, W> {
+pub(super) struct FrameWriter<W> {
     output: W,
     layout: OutputLayout,
     row_format: ExportRowFormat,
-    transform: Option<&'a OutputTransform>,
-    /// The border colour across a whole file row, in linear Rec.2020 and encoded.
-    linear_row: Vec<f32>,
+    /// The border colour across a whole file row, encoded.
     encoded_row: Vec<u8>,
-    /// The watermark in file pixels, blended into the border it reaches.
-    watermark: Option<PreparedWatermark>,
     /// Bytes of one photo row, and of the current one already written.
     photo_row_bytes: usize,
     written: usize,
@@ -361,11 +357,11 @@ pub(super) struct FrameWriter<'a, W> {
     top_written: bool,
 }
 
-impl<'a, W: Write> FrameWriter<'a, W> {
+impl<W: Write> FrameWriter<W> {
     pub(super) fn new(
         output: W,
         frame: PlacedFrame,
-        request: &ExportRequest<'a>,
+        request: &ExportRequest<'_>,
         row_format: ExportRowFormat,
     ) -> Result<Self> {
         let layout = frame.layout;
@@ -393,10 +389,7 @@ impl<'a, W: Write> FrameWriter<'a, W> {
             output,
             layout,
             row_format,
-            transform,
-            linear_row,
             encoded_row,
-            watermark: PreparedWatermark::for_file(request)?,
             photo_row_bytes: photo_width as usize * row_format.bytes_per_pixel(),
             written: 0,
             rows: 0,
@@ -404,41 +397,17 @@ impl<'a, W: Write> FrameWriter<'a, W> {
         })
     }
 
-    /// Writes `bytes` (a byte range) of file row `y`'s border, with the watermark where it
-    /// reaches the row.
-    fn write_border(&mut self, y: u32, bytes: Range<usize>) -> Result<()> {
-        match &self.watermark {
-            Some(watermark) if watermark.covers_row(y) => {
-                let mut row = self.linear_row.clone();
-                watermark.blend_row(y, &mut row);
-                let mut encoded = encode_output_row(&row, self.transform, self.row_format)?;
-                // Pixels the watermark leaves as they were (where it is transparent or does not
-                // reach) keep the border's exact encoding.
-                let pixel = self.row_format.bytes_per_pixel();
-                for ((blended, flat), (out, exact)) in row
-                    .chunks_exact(3)
-                    .zip(self.linear_row.chunks_exact(3))
-                    .zip(
-                        encoded
-                            .chunks_exact_mut(pixel)
-                            .zip(self.encoded_row.chunks_exact(pixel)),
-                    )
-                {
-                    if blended == flat {
-                        out.copy_from_slice(exact);
-                    }
-                }
-                self.output.write_all(&encoded[bytes])
-            }
-            _ => self.output.write_all(&self.encoded_row[bytes]),
-        }
-        .context("write export frame")
+    /// Writes `bytes` (a byte range) of a file row's border.
+    fn write_border(&mut self, bytes: Range<usize>) -> Result<()> {
+        self.output
+            .write_all(&self.encoded_row[bytes])
+            .context("write export frame")
     }
 
     fn write_border_rows(&mut self, rows: Range<u32>) -> Result<()> {
         let row_bytes = self.encoded_row.len();
         rows.into_iter()
-            .try_for_each(|y| self.write_border(y, 0..row_bytes))
+            .try_for_each(|_| self.write_border(0..row_bytes))
     }
 
     /// The side borders' byte ranges of a file row.
@@ -456,14 +425,13 @@ impl<'a, W: Write> FrameWriter<'a, W> {
             self.rows < photo_height,
             "the photo has more rows than its frame"
         );
-        let y = top + self.rows;
         let [left, right] = self.side_bytes();
         if self.written == 0 {
             if !self.top_written {
                 self.write_border_rows(0..top)?;
                 self.top_written = true;
             }
-            self.write_border(y, left)?;
+            self.write_border(left)?;
         }
         let taken = bytes.len().min(self.photo_row_bytes - self.written);
         self.output
@@ -471,7 +439,7 @@ impl<'a, W: Write> FrameWriter<'a, W> {
             .context("write framed photo row")?;
         self.written += taken;
         if self.written == self.photo_row_bytes {
-            self.write_border(y, right)?;
+            self.write_border(right)?;
             self.written = 0;
             self.rows += 1;
         }
@@ -494,7 +462,7 @@ impl<'a, W: Write> FrameWriter<'a, W> {
     }
 }
 
-impl<W: Write> Write for FrameWriter<'_, W> {
+impl<W: Write> Write for FrameWriter<W> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         if bytes.is_empty() {
             return Ok(0);

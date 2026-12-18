@@ -106,8 +106,9 @@ change that establishes a boundary, not in advance.
   edge. The resize settings size the whole file. The border's picked sRGB
   colour is encoded exactly (`OutputTransform::transform_srgb_color`) rather
   than gamut-compressed as light is, so it matches the preview, which draws
-  the frame while the Export panel is open; the watermark is placed against
-  the whole file. A carousel's slides have no frame. The frame is an app
+  the frame while the Export panel is open. The watermark stays on the photo,
+  placed as without the frame, and the border is the flat colour alone. A
+  carousel's slides have no frame. The frame is an app
   setting, not part of any sidecar.
 - Text and Image (`effects/text.rs`, `effects/image.rs`) are mask effects drawn
   last in the Display finish (`graphics.wgsl`), over the photo after the view

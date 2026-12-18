@@ -1394,14 +1394,12 @@ impl Preview {
         // The export watermark and carousel show only beside the Export panel;
         // they are not part of the edit.
         if app.ui.sidebar_tab == SidebarTab::Export {
-            // The watermark sits on each slide, or in the framed file, as the
-            // export places it.
+            // The watermark sits on each slide, or on the photo, also inside
+            // an export frame, as the export places it.
             let watermark_frames = |app: &CalibRawApp| -> Vec<Rect> {
                 match &app.carousel_view().layout {
                     Some(stencil) => tools::carousel_slide_rects(stencil, layout).collect(),
-                    None => vec![app.previewed_frame().map_or(layout.image_rect, |frame| {
-                        tools::framed_file_rect(frame, layout)
-                    })],
+                    None => vec![layout.image_rect],
                 }
             };
             // The watermark goes first: it lies over the carousel stencil and
