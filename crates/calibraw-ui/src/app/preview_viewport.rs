@@ -4,11 +4,11 @@
 //! previous one left.
 
 use super::*;
-use crate::ui::photo_swipe::PhotoSwipe;
 use crate::ui::preview::{
     BrushDragInput, CompareAxis, CompareView, PhotoArea, Preview, PreviewDetailImage,
     PreviewPlaceholder, PreviewViewportInput,
 };
+use crate::ui::swipe::Swipe;
 
 pub(crate) enum PreviewViewportAction {
     SetSourceAxesSwapped(bool),
@@ -50,7 +50,7 @@ impl CalibRawApp {
         frame: &eframe::Frame,
         unobscured: Option<egui::Rect>,
         photo: Option<PhotoArea>,
-    ) -> Option<PhotoSwipe> {
+    ) -> Option<Swipe> {
         let exposed = unobscured.unwrap_or_else(|| ui.available_rect_before_wrap());
         crate::ui::preview::remember_exposed_canvas(ui.ctx(), exposed);
         if !self.full_screen() {
@@ -112,7 +112,7 @@ impl CalibRawApp {
         area: Option<PhotoArea>,
         compare: Option<CompareCanvas>,
         other: Option<CompareView<'_>>,
-    ) -> Option<PhotoSwipe> {
+    ) -> Option<Swipe> {
         let unobscured = area.map(|area| area.fit);
         let canvas = Preview::begin_canvas(ui, self.preview_backdrop_color(), unobscured);
         if self.preview_base_pipeline().is_none() && self.preview_is_preparing() {

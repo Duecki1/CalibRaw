@@ -331,7 +331,7 @@ enum TopBackground {
 /// see-through top ([`transparency`]); a tool that works on it can pan its
 /// ends clear of them ([`PhotoArea::reach`]). A swipe across the fitted
 /// photo or the tool bar opens the previous or next photo
-/// ([`crate::ui::photo_swipe`]).
+/// ([`crate::ui::swipe`]).
 pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     // A phone held sideways puts the tools in a rail beside the photo.
     if app.caps().is_mobile() && ui.available_width() >= ui.available_height() {

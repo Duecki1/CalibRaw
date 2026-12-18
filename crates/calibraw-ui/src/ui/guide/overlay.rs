@@ -21,7 +21,7 @@ use super::anchors;
 use super::motion::{self, Clock, Spring, SpringRect};
 use super::paging::{self, GuideEvent, Paging};
 use super::tour::{Spot, MAX_SPOTS};
-use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
+use eframe::egui::{self, Color32, Rect, Vec2};
 
 /// How far a spot reaches beyond what it points at, in points.
 const SPOT_MARGIN: f32 = 6.0;
@@ -95,8 +95,6 @@ pub(crate) struct TourMotion {
     page: Option<usize>,
     callouts: callout::CalloutMotion,
     bar: bar::BarMotion,
-    /// Where the swipe under way began.
-    swipe: Option<Pos2>,
 }
 
 fn overlay_id() -> egui::Id {
@@ -184,7 +182,7 @@ fn draw(
     scrim::paint(ui, screen, &holes, opacity);
     paint_spots(ui, &holes, opacity);
     // Under the bar, whose buttons keep their taps.
-    let turned = paging::swipe_or_click(ui, view.paging, screen, &mut motion.swipe);
+    let turned = paging::swipe_or_click(ui, view.paging, screen);
     let event = bar::show(ui, view, &mut motion.bar, bar.rect, opacity).or(turned);
     // Over the bar, which glides past a card without covering its text.
     callout::paint(ui, &motion.callouts, opacity);

@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
-use crate::ui::photo_swipe::{self, PhotoSwipe};
+use crate::ui::swipe::{self, Swipe, SwipeRule};
 use eframe::egui::Rect;
 use moduwu_design::ScrollFade;
 
@@ -48,8 +48,8 @@ impl Sidebar {
     /// Portrait's bottom bars across `ui`: in Edit and Masks their tabs,
     /// then the tools. Where `ui` is shorter than both, as while the tabs
     /// slide out, the tools cover the tabs' lower end. Returns the swipe
-    /// across the tools ([`photo_swipe`]); the tabs scroll sideways instead.
-    pub(crate) fn show_portrait_bars(ui: &mut Ui, app: &mut CalibRawApp) -> Option<PhotoSwipe> {
+    /// across the tools ([`swipe`]); the tabs scroll sideways instead.
+    pub(crate) fn show_portrait_bars(ui: &mut Ui, app: &mut CalibRawApp) -> Option<Swipe> {
         let rect = ui.max_rect();
         ui.painter().rect_filled(rect, 0.0, ui.visuals().panel_fill);
         let bar = Self::portrait_tool_bar_height(app);
@@ -74,7 +74,14 @@ impl Sidebar {
         let mut tools_ui = ui.new_child(egui::UiBuilder::new().max_rect(tools));
         Self::show_mobile_primary_tabs(&mut tools_ui, app);
         let allowed = ui.input(|input| input.multi_touch().is_none());
-        photo_swipe::follow(ui, &swipe_area, allowed, tools.width())
+        swipe::follow(
+            ui,
+            &swipe_area,
+            allowed,
+            SwipeRule::Pager {
+                width: tools.width(),
+            },
+        )
     }
 
     fn paint_bar_divider(ui: &Ui, bar: Rect) {

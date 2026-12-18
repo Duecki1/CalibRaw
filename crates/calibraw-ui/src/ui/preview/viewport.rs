@@ -9,7 +9,7 @@ use crate::i18n::tr;
 use crate::ui::develop_viewport::SETTLE_STIFFNESS;
 use crate::ui::guide::motion::{Clock, Spring};
 use crate::ui::library::{current_photo_asset, photo_actions_menu, LibraryAction};
-use crate::ui::photo_swipe::{self, PhotoSwipe};
+use crate::ui::swipe::{self, Swipe, SwipeRule};
 
 /// The preview area after the backdrop is painted.
 #[derive(Clone, Copy)]
@@ -624,7 +624,7 @@ impl Preview {
     }
 
     /// Shows that the photo is opening, or that none is open. Returns the
-    /// swipe ([`photo_swipe`]) a drag across an opening photo ends with,
+    /// swipe ([`swipe`]) a drag across an opening photo ends with,
     /// which no tool takes before the photo shows: there is no zoom yet to
     /// leave the fit, and only a second finger or a tab whose tool takes a
     /// drag on the photo keep it from being one.
@@ -633,7 +633,7 @@ impl Preview {
         canvas: PreviewCanvas,
         placeholder: &PreviewPlaceholder<'_>,
         unobscured: Option<Rect>,
-    ) -> Option<PhotoSwipe> {
+    ) -> Option<Swipe> {
         if placeholder.preparing {
             let canvas_rect =
                 Rect::from_min_size(ui.available_rect_before_wrap().min, canvas.available);
@@ -641,7 +641,14 @@ impl Preview {
             let response = ui.interact(outer_rect, navigation_interaction_id(ui), Sense::drag());
             let allowed = !tool_takes_drag(placeholder.sidebar_tab)
                 && ui.input(|input| input.multi_touch().is_none());
-            let swipe = photo_swipe::follow(ui, &response, allowed, outer_rect.width());
+            let swipe = swipe::follow(
+                ui,
+                &response,
+                allowed,
+                SwipeRule::Pager {
+                    width: outer_rect.width(),
+                },
+            );
             let fitted = |canvas_rect: Rect, [width, height]: [u32; 2]| {
                 let crop_preview =
                     placeholder.sidebar_tab == SidebarTab::Crop && !placeholder.original_visible;
@@ -1054,7 +1061,7 @@ impl Preview {
         actions
     }
 
-    /// The swipe ([`photo_swipe`]) a drag across the photo ends with, once
+    /// The swipe ([`swipe`]) a drag across the photo ends with, once
     /// navigated: one that would pan the photo (no tool, second finger or
     /// Space takes it) at fit throughout, during which the hold never showed
     /// the original (`original_shown`).
@@ -1062,12 +1069,19 @@ impl Preview {
         ui: &Ui,
         viewport: &PreviewViewport,
         original_shown: bool,
-    ) -> Option<PhotoSwipe> {
+    ) -> Option<Swipe> {
         let allowed = zoom_is_fit(viewport.zoom)
             && viewport.primary_drag_pans()
             && !viewport.space_pan
             && !original_shown;
-        photo_swipe::follow(ui, &viewport.response, allowed, viewport.outer_rect.width())
+        swipe::follow(
+            ui,
+            &viewport.response,
+            allowed,
+            SwipeRule::Pager {
+                width: viewport.outer_rect.width(),
+            },
+        )
     }
 
     /// A mouse wheel zooms at the pointer and a touchpad's two-finger scroll

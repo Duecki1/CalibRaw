@@ -3,6 +3,7 @@
 
 use super::motion::{self, Clock, Spring};
 use crate::i18n::{tr, tr_fmt};
+use crate::ui::swipe::{self, Swipe, SwipeRule};
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use moduwu_design::ButtonKind;
 use std::time::Duration;
@@ -86,8 +87,9 @@ impl PagingMotion {
 }
 
 /// How far across a swipe goes to turn the page, in points: about a
-/// fingertip's touch target, clear of a tap that slips.
-const SWIPE_DISTANCE: f32 = 48.0;
+/// fingertip's touch target, clear of a tap that slips. A drag here does
+/// nothing else, so any that far is a swipe.
+const SWIPE: SwipeRule = SwipeRule::Distance(48.0);
 
 /// Right arrow or Enter for Next, left arrow for Back, Escape to close.
 /// Enter is left to a focused button, which it presses.
@@ -109,20 +111,10 @@ pub(super) fn keys(ctx: &egui::Context, paging: Paging) -> Option<GuideEvent> {
     })
 }
 
-/// A swipe anywhere on `screen`: to the left for Next, which is Done on the
-/// last page, to the right for Back; or, where [`Paging::click_turns`], a
-/// click for Next. `from` keeps where the swipe began.
-///
-/// The page turns once the finger lifts, so moving it back calls the turn
-/// off. Nothing follows the finger and nothing bounces at the first and last
-/// page, on purpose: US 7,469,381 claims content that does, dragged past its
-/// edge.
-pub(super) fn swipe_or_click(
-    ui: &egui::Ui,
-    paging: Paging,
-    screen: Rect,
-    from: &mut Option<Pos2>,
-) -> Option<GuideEvent> {
+/// A swipe anywhere on `screen` ([`swipe`]): to the left for Next, which is
+/// Done on the last page, to the right for Back; or, where
+/// [`Paging::click_turns`], a click for Next.
+pub(super) fn swipe_or_click(ui: &egui::Ui, paging: Paging, screen: Rect) -> Option<GuideEvent> {
     // Not `Sense::drag()` or `click()`, which the Tab key would stop at.
     let sense = if paging.click_turns {
         egui::Sense::DRAG | egui::Sense::CLICK
@@ -133,29 +125,11 @@ pub(super) fn swipe_or_click(
     if response.clicked() && paging.takes_input {
         return Some(GuideEvent::Next);
     }
-    let (pressed_at, pinching) =
-        ui.input(|input| (input.pointer.press_origin(), input.multi_touch().is_some()));
-    if response.drag_started() {
-        *from = pressed_at;
-    }
-    if pinching {
-        *from = None;
-    }
-    if !response.drag_stopped() {
-        return None;
-    }
-    let from = from.take()?;
-    // Escape and a long touch end a drag too, with the finger still down.
-    if !paging.takes_input || !response.drag_stopped_by(egui::PointerButton::Primary) {
-        return None;
-    }
-    let travel = response.interact_pointer_pos()? - from;
-    if travel.x.abs() < SWIPE_DISTANCE || travel.x.abs() <= travel.y.abs() {
-        None
-    } else if travel.x < 0.0 {
-        Some(GuideEvent::Next)
-    } else {
-        (!paging.first()).then_some(GuideEvent::Back)
+    let pinching = ui.input(|input| input.multi_touch().is_some());
+    match swipe::follow(ui, &response, !pinching, SWIPE)? {
+        _ if !paging.takes_input => None,
+        Swipe::Next => Some(GuideEvent::Next),
+        Swipe::Previous => (!paging.first()).then_some(GuideEvent::Back),
     }
 }
 

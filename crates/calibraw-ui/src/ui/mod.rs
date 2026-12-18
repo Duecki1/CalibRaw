@@ -15,7 +15,6 @@ pub(crate) mod onboarding;
 pub(crate) mod performance_stats;
 pub(crate) mod photo_contents;
 pub(crate) mod photo_flight;
-pub(crate) mod photo_swipe;
 pub(crate) mod presets;
 pub(crate) mod preview;
 pub(crate) mod progress_dialog;
@@ -24,6 +23,7 @@ pub(crate) mod settings;
 pub(crate) mod sheet_reveal;
 pub(crate) mod side_panel;
 pub(crate) mod sidebar;
+pub(crate) mod swipe;
 pub(crate) mod theme;
 pub(crate) mod top_bar;
 

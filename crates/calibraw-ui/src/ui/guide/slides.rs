@@ -160,8 +160,6 @@ pub(crate) struct SlidesMotion {
     /// The clips of the slides in view; others are dropped, so one or two are
     /// decoded at a time.
     players: BTreeMap<usize, Player>,
-    /// Where the swipe under way began.
-    swipe: Option<Pos2>,
 }
 
 fn slides_id() -> egui::Id {
@@ -267,7 +265,7 @@ fn draw(
     }
 
     // Under the controls, whose buttons keep their taps.
-    let turned = paging::swipe_or_click(ui, view.paging, screen, &mut motion.swipe);
+    let turned = paging::swipe_or_click(ui, view.paging, screen);
     let mut controls = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(places.controls)

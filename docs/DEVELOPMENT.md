@@ -672,7 +672,7 @@ canvases, mask cards, and colour controls in their existing components.
   zoom, the tool's resets, save status, Settings) go in the ⋯ menu, not in
   the sheet or a bar. A one-finger swipe across the photo at fit, or across
   the tool bar, opens the previous or next photo in the library's order, as
-  ← and → do (`ui/photo_swipe.rs`); also while a photo opens, so photos can
+  ← and → do (`ui/swipe.rs`, `SwipeRule::Pager`); also while a photo opens, so photos can
   be swiped through quickly. On the photo it counts only where the drag would
   pan it, so no tool's drag and no pinch becomes one; the context tabs scroll
   instead. As with the tutorial's pages, the photo turns as the finger lifts,
@@ -727,7 +727,8 @@ because it must leave holes in its scrim. A dialog that opens over it stacks
 above it, and the tutorial waits underneath. Its buttons, the arrow keys and
 a swipe across the screen turn the page (`ui/guide/paging.rs`), and on a
 desktop a click anywhere goes to the next one, or closes the last; the
-swipe turns it as the finger lifts, and for patent reasons given there its
+swipe (`ui/swipe.rs`, `SwipeRule::Distance`, which Portrait's photo swipe
+shares) turns it as the finger lifts, and for patent reasons given there its
 cards neither follow the finger nor bounce at the ends. On narrow windows the
 buttons sit in a card under the page dots, with a Swipe hint on touch. The bar
 takes its place together with the text cards (`callout::Page`), so neither
