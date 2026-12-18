@@ -155,7 +155,10 @@ change that establishes a boundary, not in advance.
   embedded JPEG. It compares the as-shot fit with a fit using bounded red
   and blue gains relative to green. Both use the same held-out pixels.
   Callers supply a render closure so the fit can measure the effect of the
-  gains through the actual profile and tone mapping. `ResolvedLook` carries
+  gains through the actual profile and tone mapping. A colour render is not
+  fitted to an effectively greyscale preview (a camera's B/W creative
+  style), which leaves the photo in its natural colour without a look;
+  monochrome sensors keep the exposure and curve fit. `ResolvedLook` carries
   the gains and scene exposure offset at the chosen amount. The gains scale
   the camera-to-working matrix columns and the offset adds to the profile's
   default exposure. The curve, matrix and optional residual grid render

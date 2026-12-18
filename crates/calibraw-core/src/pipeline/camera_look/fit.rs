@@ -20,6 +20,13 @@
 //! same test against the canonical render, and otherwise fits no look.
 //! The fit repeats with a bounded camera-space correction estimated from
 //! training pixels. Both candidates compete on the same held-out pixels.
+//!
+//! A colour render is never fitted to an effectively greyscale preview (such
+//! as a camera's B/W creative style): the preview has no colour to train a
+//! colour look, and a matrix fitted to it would only partly desaturate and
+//! tint the photo. Such a preview leaves the photo without a look, in its
+//! natural colour. A monochrome sensor's render is greyscale too, and keeps
+//! the exposure and curve fit.
 
 use super::bake::BakeCheck;
 use super::delta_e::{ciede2000, linear_srgb_to_lab};
@@ -108,6 +115,9 @@ const MAX_RESIDUAL_P90_RISE: f32 = 0.05;
 pub enum CameraLookFitError {
     /// The preview's long edge is below [`MIN_PREVIEW_EDGE`].
     PreviewTooSmall { edge: u32 },
+    /// The preview is effectively greyscale, so it carries no colour for a
+    /// colour photo's look.
+    AchromaticPreview,
     /// A render the fit asked for failed.
     Render(anyhow::Error),
     /// No scale and offset overlays the preview on the render, or the best
@@ -125,6 +135,9 @@ impl fmt::Display for CameraLookFitError {
             Self::PreviewTooSmall { edge } => write!(
                 formatter,
                 "the embedded preview is {edge} pixels; at least {MIN_PREVIEW_EDGE} are needed"
+            ),
+            Self::AchromaticPreview => formatter.write_str(
+                "the embedded preview is black and white, so a colour look cannot be matched to it",
             ),
             Self::Render(error) => write!(formatter, "the photo could not be rendered: {error:#}"),
             Self::Alignment {
@@ -242,6 +255,15 @@ pub fn fit_camera_look(
         return Err(CameraLookFitError::PreviewTooSmall { edge });
     }
     let canonical = render(0.0, CameraBalance::NEUTRAL).map_err(CameraLookFitError::Render)?;
+    // A camera's B/W creative style writes a greyscale preview, which has no
+    // colour for a colour photo's look to learn. An invertible colour matrix
+    // cannot render a colour RAW grey, so fitting to it only partly
+    // desaturates and tints the photo. Leave it without a look instead.
+    // Monochrome sensors have greyscale previews and renders; they keep the
+    // exposure and curve fit below.
+    if image_is_achromatic(preview) && !image_is_achromatic(&canonical) {
+        return Err(CameraLookFitError::AchromaticPreview);
+    }
     let preview = &trim_preview_borders(
         preview,
         canonical.width as f32 / canonical.height.max(1) as f32,
@@ -533,6 +555,34 @@ const ACHROMATIC_TOLERANCE: f32 = 1.5 / 255.0;
 /// Whether an sRGB-encoded colour is grey ([`ACHROMATIC_TOLERANCE`]).
 fn is_achromatic([red, green, blue]: [f32; 3]) -> bool {
     (red - green).abs() < ACHROMATIC_TOLERANCE && (green - blue).abs() < ACHROMATIC_TOLERANCE
+}
+
+/// Largest difference between the brightest and darkest channel, in 8-bit
+/// levels, that counts as grey in an embedded preview. JPEG rounding can
+/// leave a grey pixel's channels a level or two apart.
+const ACHROMATIC_PREVIEW_SPREAD: u8 = 2;
+/// Minimum percentage of an image's pixels that must be grey
+/// ([`ACHROMATIC_PREVIEW_SPREAD`]) for it to count as achromatic. Measured
+/// on the 2026-12 Sony ARW library: every B/W creative-style preview is
+/// wholly grey, while colour previews stay below 1% grey pixels.
+const MIN_ACHROMATIC_PREVIEW_PERCENT: u64 = 99;
+
+/// Whether an 8-bit sRGB RGBA image is effectively greyscale.
+fn image_is_achromatic(image: &RawThumbnail) -> bool {
+    let pixels = u64::from(image.width) * u64::from(image.height);
+    if pixels == 0 {
+        return false;
+    }
+    let grey = image
+        .rgba
+        .chunks_exact(4)
+        .filter(|pixel| {
+            let spread =
+                pixel[0].max(pixel[1]).max(pixel[2]) - pixel[0].min(pixel[1]).min(pixel[2]);
+            spread <= ACHROMATIC_PREVIEW_SPREAD
+        })
+        .count() as u64;
+    grey * 100 >= pixels * MIN_ACHROMATIC_PREVIEW_PERCENT
 }
 
 struct Sample {
