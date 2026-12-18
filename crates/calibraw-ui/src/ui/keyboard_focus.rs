@@ -111,6 +111,18 @@ pub(crate) fn surface(
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, label));
     with_state(ui.ctx(), |state| state.surfaces.push(id));
     if response.has_focus() {
+        // egui applies the filter from the next frame on, which may be the
+        // first with the focus here; an arrow then also cancels its move.
+        let arrow = ui.input(|input| {
+            [
+                egui::Key::ArrowLeft,
+                egui::Key::ArrowRight,
+                egui::Key::ArrowUp,
+                egui::Key::ArrowDown,
+            ]
+            .into_iter()
+            .any(|key| input.key_pressed(key))
+        });
         ui.memory_mut(|memory| {
             memory.set_focus_lock_filter(
                 id,
@@ -120,6 +132,9 @@ pub(crate) fn surface(
                     ..Default::default()
                 },
             );
+            if arrow {
+                memory.move_focus(egui::FocusDirection::None);
+            }
         });
         paint_focus_ring(ui, id, rect);
     }
@@ -168,14 +183,16 @@ pub(crate) fn begin_frame(ctx: &egui::Context) {
 
     // egui clears the focus on Escape before the frame. A control in a
     // region was left: the press is spent. A surface keeps its Escape, as do
-    // dialogs and menus, which lie in no region.
-    if let (Some(before), None) = (state.last_focused, focused) {
+    // dialogs and menus, which lie in no region, and a menu or dialog opened
+    // over the control closes on it.
+    let overlay = overlay_open(ctx);
+    if let (Some(before), None, false) = (state.last_focused, focused, overlay) {
         if region_of(before).is_some() && !state.previous_surfaces.contains(&before) {
             ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         }
     }
 
-    if overlay_open(ctx) {
+    if overlay {
         return;
     }
     // `consume_key` ignores an extra Shift, so Shift+F6 is taken first.
