@@ -17,6 +17,7 @@ impl Sidebar {
         layout: ScreenLayout,
         frame: &eframe::Frame,
     ) {
+        crate::ui::keyboard_focus::ui_region(ui, crate::ui::keyboard_focus::FocusRegion::Panel);
         let curve_overlay = app.develop_ui.tone_curve_overlay;
         Self::requesting_new_content(app, frame, |app| {
             Self::show_contents(ui, app, layout, frame);
@@ -388,6 +389,7 @@ impl Sidebar {
     /// labels them unless the navigation labels are switched off; the compact
     /// rail shows icons, named by their tooltips.
     pub(crate) fn show_docked_tool_rail(ui: &mut Ui, app: &mut CalibRawApp) {
+        crate::ui::keyboard_focus::ui_region(ui, crate::ui::keyboard_focus::FocusRegion::ToolRail);
         ui.set_min_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 2.0;
         let compact = moduwu_design::Metrics::of(ui.ctx()).density.is_compact();

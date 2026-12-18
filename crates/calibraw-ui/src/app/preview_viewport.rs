@@ -176,6 +176,7 @@ impl CalibRawApp {
             hold.tracking
         };
 
+        Preview::photo_keys(ui, &mut viewport);
         let actions = Preview::navigate_viewport(
             ui,
             &mut viewport,

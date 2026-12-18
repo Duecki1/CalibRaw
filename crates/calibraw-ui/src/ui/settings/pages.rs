@@ -231,6 +231,10 @@ impl Settings {
     }
 
     fn show_settings_categories(ui: &mut Ui, app: &mut CalibRawApp, side_by_side: bool) {
+        crate::ui::keyboard_focus::ui_region(
+            ui,
+            crate::ui::keyboard_focus::FocusRegion::Navigation,
+        );
         ui.spacing_mut().scroll = moduwu_design::solid_scroll_style(ui);
         egui::ScrollArea::vertical()
             .id_salt("settings-categories")
@@ -260,6 +264,7 @@ impl Settings {
     }
 
     fn show_settings_page(ui: &mut Ui, app: &mut CalibRawApp, terms: &[String], heading: bool) {
+        crate::ui::keyboard_focus::ui_region(ui, crate::ui::keyboard_focus::FocusRegion::Panel);
         let page = app.ui.settings_page.unwrap_or_default();
         let searching = !terms.is_empty();
         let scroll_source = if moduwu_design::slider_scroll_locked(ui.ctx()) {

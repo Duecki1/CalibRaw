@@ -8,6 +8,7 @@ pub(crate) mod edit_selection;
 pub(crate) mod full_screen;
 pub(crate) mod guide;
 pub(crate) mod icons;
+pub(crate) mod keyboard_focus;
 pub(crate) mod layout;
 pub(crate) mod library;
 pub(crate) mod manual_lens_dialog;

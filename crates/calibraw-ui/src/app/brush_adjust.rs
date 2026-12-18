@@ -12,7 +12,9 @@
 //! brush with the new value for a moment ([`BrushHud`]).
 
 use super::mask_properties::apply_component_action;
-use super::{AppTab, AreaTool, CalibRawApp, MaskPropertyAction, ShortcutAction, SidebarTab};
+use super::{
+    AppTab, AreaTool, CalibRawApp, KeyFocus, MaskPropertyAction, ShortcutAction, SidebarTab,
+};
 use crate::i18n::tr;
 use crate::pipeline::{MaskComponent, MaskGeometry, MaskKind};
 use eframe::egui;
@@ -413,7 +415,7 @@ impl CalibRawApp {
     /// in use, before the rating keys see them. A key of a setting the brush
     /// lacks does nothing, so a feather key never rates the photo and opens
     /// the next one.
-    pub(crate) fn handle_brush_keys(&mut self, ctx: &egui::Context) {
+    pub(crate) fn handle_brush_keys(&mut self, ctx: &egui::Context, focus: KeyFocus) {
         let Some(brush) = self.active_brush() else {
             self.preview.brush_adjust.digit = None;
             return;
@@ -421,7 +423,7 @@ impl CalibRawApp {
         let shortcuts = &self.preferences.shortcuts;
         let (pressed, digit, now) = ctx.input_mut(|input| {
             (
-                shortcuts.take(input, &ShortcutAction::BRUSH),
+                shortcuts.take(input, &ShortcutAction::BRUSH, focus),
                 take_digit(input),
                 input.time,
             )

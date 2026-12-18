@@ -343,6 +343,11 @@ impl Sidebar {
             MaskListOnPhoto::SideStrip => "side-mask-strip",
         };
         let strip = shown != MaskListOnPhoto::List;
+        crate::ui::keyboard_focus::region(
+            ctx,
+            crate::ui::keyboard_focus::FocusRegion::MaskList,
+            rect,
+        );
         egui::Area::new(egui::Id::new(id))
             .order(egui::Order::Middle)
             .fixed_pos(rect.min)
@@ -518,6 +523,7 @@ impl Sidebar {
         frame: &eframe::Frame,
         docked: bool,
     ) -> f32 {
+        crate::ui::keyboard_focus::ui_region(ui, crate::ui::keyboard_focus::FocusRegion::MaskList);
         let can_add_group = app.masks.stack.masks.len() < MAX_LOCAL_MASKS;
         // Like the panel, the list leaves its own space between its parts.
         ui.spacing_mut().item_spacing.y = 0.0;

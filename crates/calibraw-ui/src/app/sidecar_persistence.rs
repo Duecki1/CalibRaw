@@ -377,9 +377,11 @@ impl CalibRawApp {
         }
         let action = AppAction::SaveEdits;
         let shortcuts = &self.preferences.shortcuts;
+        let focus = crate::ui::keyboard_focus::key_focus(ctx);
         if self.action_enabled(action)
-            && ctx
-                .input_mut(|input| shortcuts.consume(input, crate::app::ShortcutAction::SaveEdits))
+            && ctx.input_mut(|input| {
+                shortcuts.consume(input, crate::app::ShortcutAction::SaveEdits, focus)
+            })
         {
             self.dispatch_action(action);
         }

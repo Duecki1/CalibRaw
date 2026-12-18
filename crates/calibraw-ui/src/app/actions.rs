@@ -59,8 +59,11 @@ impl CalibRawApp {
         self.shortcut_overlays_clear(ctx)
     }
 
-    pub(crate) fn navigation_shortcuts_allowed(&self, ctx: &egui::Context) -> bool {
-        self.app_shortcuts_allowed(ctx) && ctx.memory(|memory| memory.focused().is_none())
+    /// Where the keyboard is for the photo shortcuts, or `None` while a text
+    /// field, dialog, menu or tutorial has it.
+    pub(crate) fn shortcut_focus(&self, ctx: &egui::Context) -> Option<KeyFocus> {
+        self.app_shortcuts_allowed(ctx)
+            .then(|| crate::ui::keyboard_focus::key_focus(ctx))
     }
 
     fn transient_ui_open(&self, ctx: &egui::Context) -> bool {

@@ -9,6 +9,10 @@ pub(crate) struct Library;
 
 impl Library {
     pub(crate) fn show_folder_sidebar(ui: &mut Ui, app: &mut CalibRawApp) {
+        crate::ui::keyboard_focus::ui_region(
+            ui,
+            crate::ui::keyboard_focus::FocusRegion::Navigation,
+        );
         let action_in_progress = sources::local_action_in_progress(app);
         let folders_available = sources::local_folders_available(app);
         let can_create_folder = sources::can_create_local_folder(app);
@@ -347,6 +351,11 @@ fn show_bottom_bar(
     }
     let margin = Metrics::of(ui.ctx()).floating_action_margin;
     let bounds = ui.max_rect();
+    crate::ui::keyboard_focus::region(
+        ui.ctx(),
+        crate::ui::keyboard_focus::FocusRegion::BottomBar,
+        bounds,
+    );
     let bottom = bounds
         .bottom()
         .min(moduwu_design::unobscured_content_rect(ui.ctx()).bottom());
@@ -685,12 +694,13 @@ fn show_filename_search(ui: &mut Ui, app: &mut CalibRawApp, width: f32) {
     use crate::app::ShortcutAction;
     // One ID keeps the draft and focus when the header changes rows.
     let id = egui::Id::new("library-filename-search");
-    let focus_search = app.app_shortcuts_allowed(ui.ctx())
-        && ui.input(|input| {
+    let focus_search = app.shortcut_focus(ui.ctx()).is_some_and(|focus| {
+        ui.input(|input| {
             app.preferences
                 .shortcuts
-                .pressed(input, ShortcutAction::SearchFilenames)
-        });
+                .pressed(input, ShortcutAction::SearchFilenames, focus)
+        })
+    });
     let focused = ui.memory(|memory| memory.has_focus(id));
     let take_key =
         |key| focused && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
@@ -981,6 +991,19 @@ fn show_thumbnail_grid(
         grid_ui.set_clip_rect(grid_rect.intersect(parent.ctx().content_rect()));
     }
     let ui = &mut grid_ui;
+    // The grid takes its keys as a whole (`take_grid_key`), so its tiles take
+    // no focus and the grid is one key surface.
+    crate::ui::keyboard_focus::region(
+        ui.ctx(),
+        crate::ui::keyboard_focus::FocusRegion::Content,
+        grid_rect,
+    );
+    crate::ui::keyboard_focus::surface(
+        ui,
+        egui::Id::new("library-grid-key-surface"),
+        grid_rect,
+        tr("Photos"),
+    );
     let view = app.library.view();
     let selecting = app.library.is_selecting();
     let active = app
@@ -1037,8 +1060,8 @@ fn show_thumbnail_grid(
             let (mut placements, mut grid_height) =
                 grid_layout(app, &visible, available, available_height, ui.ctx());
 
-            if app.navigation_shortcuts_allowed(ui.ctx()) {
-                if let Some(key) = take_grid_key(ui.ctx(), &app.preferences.shortcuts) {
+            if let Some(focus) = app.shortcut_focus(ui.ctx()) {
+                if let Some(key) = take_grid_key(ui.ctx(), &app.preferences.shortcuts, focus) {
                     grid_key_used = true;
                     apply_grid_key(
                         app,

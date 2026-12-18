@@ -4,10 +4,13 @@
 //! the phases, so the app state each phase reads matches the frame order.
 
 use super::*;
-use crate::app::{KeptView, PreviewUvRect, PreviewViewportAction, ShortcutAction, Shortcuts};
+use crate::app::{
+    KeptView, KeyFocus, PreviewUvRect, PreviewViewportAction, ShortcutAction, Shortcuts,
+};
 use crate::i18n::tr;
 use crate::ui::develop_viewport::SETTLE_STIFFNESS;
 use crate::ui::guide::motion::{Clock, Spring};
+use crate::ui::keyboard_focus;
 use crate::ui::library::{current_photo_asset, photo_actions_menu, LibraryAction};
 use crate::ui::swipe::{self, Swipe, SwipeRule};
 
@@ -471,6 +474,13 @@ impl PreviewViewport {
         } else {
             self.kept
         }
+    }
+
+    /// Whether the photo shows larger than the view, so a pan moves it.
+    fn larger_than_view(&self) -> bool {
+        const SLACK: f32 = 0.5;
+        self.image_rect.width() > self.outer_rect.width() + SLACK
+            || self.image_rect.height() > self.outer_rect.height() + SLACK
     }
 
     /// Move the image by `delta` screen points, as a drag does.
@@ -1028,6 +1038,36 @@ impl Preview {
         }
     }
 
+    /// The photo's key surface (`keyboard_focus::surface`), which F6 and Tab
+    /// focus. While it has the keyboard and the photo shows larger than the
+    /// view, the arrows pan it by a tenth of the view per press, in place of
+    /// the previous and next photo keys ([`arrows_pan_photo`]).
+    pub(crate) fn photo_keys(ui: &Ui, viewport: &mut PreviewViewport) {
+        /// Part of the view one arrow press pans.
+        const PAN_STEP: f32 = 0.1;
+        let response = keyboard_focus::surface(
+            ui,
+            egui::Id::new("photo-key-surface"),
+            viewport.outer_rect,
+            tr("Photo"),
+        );
+        let pans = response.has_focus() && viewport.larger_than_view();
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(arrows_pan_photo_id(), pans));
+        if !pans {
+            return;
+        }
+        let steps = ui.input_mut(|input| {
+            let mut count = |key| input.count_and_consume_key(egui::Modifiers::NONE, key) as f32;
+            egui::vec2(
+                count(egui::Key::ArrowRight) - count(egui::Key::ArrowLeft),
+                count(egui::Key::ArrowDown) - count(egui::Key::ArrowUp),
+            )
+        });
+        // Showing more of the right moves the photo left, as a drag would.
+        viewport.pan_by(-steps * viewport.outer_rect.size() * PAN_STEP);
+    }
+
     /// Scroll and pinch zoom, pan, and the double-click fit; then publish the
     /// visible region. `visible_uv` is the region requested last frame.
     pub(crate) fn navigate_viewport(
@@ -1134,7 +1174,8 @@ impl Preview {
     /// place when the pointer is over the preview, otherwise the preview's
     /// centre.
     fn zoom_with_keyboard(ui: &Ui, viewport: &mut PreviewViewport, shortcuts: &Shortcuts) {
-        let Some(zoom) = ui.input_mut(|input| keyboard_zoom(input, shortcuts)) else {
+        let focus = crate::ui::keyboard_focus::key_focus(ui.ctx());
+        let Some(zoom) = ui.input_mut(|input| keyboard_zoom(input, shortcuts, focus)) else {
             return;
         };
         let anchor = ui
@@ -1456,24 +1497,40 @@ pub(super) enum KeyboardZoom {
     Native,
 }
 
+fn arrows_pan_photo_id() -> egui::Id {
+    egui::Id::new("arrows-pan-photo")
+}
+
+/// Whether the arrows pan the photo, as its key surface had the keyboard and
+/// the photo showed larger than the view on the last frame
+/// ([`Preview::photo_keys`]); the previous and next photo keys wait then.
+pub(crate) fn arrows_pan_photo(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp(arrows_pan_photo_id()))
+        .unwrap_or(false)
+}
+
 /// Consumes the preview zoom shortcuts. By default they are Ctrl/Cmd +/-
 /// (egui's interface-zoom shortcuts, which CalibRaw disables), Ctrl/Cmd 0
 /// and Ctrl/Cmd 1.
 pub(super) fn keyboard_zoom(
     input: &mut egui::InputState,
     shortcuts: &Shortcuts,
+    focus: KeyFocus,
 ) -> Option<KeyboardZoom> {
     const STEP: f32 = 1.25;
 
-    if shortcuts.consume(input, ShortcutAction::ZoomFit) {
+    if shortcuts.consume(input, ShortcutAction::ZoomFit, focus) {
         return Some(KeyboardZoom::Fit);
     }
-    if shortcuts.consume(input, ShortcutAction::ZoomNative) {
+    if shortcuts.consume(input, ShortcutAction::ZoomNative, focus) {
         return Some(KeyboardZoom::Native);
     }
     // Zoom in and out pressed in one frame cancel out.
-    let zoom_in = shortcuts.consume(input, ShortcutAction::ZoomIn);
-    match (zoom_in, shortcuts.consume(input, ShortcutAction::ZoomOut)) {
+    let zoom_in = shortcuts.consume(input, ShortcutAction::ZoomIn, focus);
+    match (
+        zoom_in,
+        shortcuts.consume(input, ShortcutAction::ZoomOut, focus),
+    ) {
         (true, false) => Some(KeyboardZoom::Step(STEP)),
         (false, true) => Some(KeyboardZoom::Step(STEP.recip())),
         _ => None,

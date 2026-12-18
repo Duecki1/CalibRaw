@@ -66,7 +66,8 @@ mod develop_cards;
 pub(crate) use develop_cards::{DevelopCard, DevelopCardOrder};
 mod shortcuts;
 pub(crate) use shortcuts::{
-    set_keyboard_layout, KeyBinding, ShortcutAction, ShortcutGroup, Shortcuts, MAX_BINDINGS,
+    set_keyboard_layout, KeyBinding, KeyFocus, ShortcutAction, ShortcutGroup, Shortcuts,
+    MAX_BINDINGS,
 };
 mod area_tool;
 mod brush_adjust;

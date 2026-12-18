@@ -16,6 +16,7 @@ use moduwu_design::ScrollFade;
 const VALUES_MAX_SHARE: f32 = 0.6;
 
 pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp) {
+    crate::ui::keyboard_focus::ui_region(ui, crate::ui::keyboard_focus::FocusRegion::SidePanel);
     ui.take_available_width();
     show_header(ui, app);
     let tab = app.develop_ui.side_panel_tab;

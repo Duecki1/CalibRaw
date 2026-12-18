@@ -775,7 +775,8 @@ impl CalibRawApp {
         .map(|(shortcut, _)| shortcut)
         .collect();
         let shortcuts = &self.preferences.shortcuts;
-        let action = match ctx.input_mut(|input| shortcuts.take(input, &actions)) {
+        let focus = crate::ui::keyboard_focus::key_focus(ctx);
+        let action = match ctx.input_mut(|input| shortcuts.take(input, &actions, focus)) {
             Some(ShortcutAction::Redo) => AppAction::RedoEdit,
             Some(ShortcutAction::Undo) => AppAction::UndoEdit,
             _ => return,

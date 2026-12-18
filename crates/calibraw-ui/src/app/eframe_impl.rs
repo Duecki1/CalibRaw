@@ -427,6 +427,7 @@ impl eframe::App for CalibRawApp {
         }
 
         self.poll_workers(frame);
+        crate::ui::keyboard_focus::begin_frame(ui.ctx());
         self.handle_keyboard_shortcuts(ui.ctx(), frame);
         self.settle_brush_adjust(ui.ctx());
         // Before any view draws, which reads what it turns on.
@@ -716,6 +717,7 @@ impl eframe::App for CalibRawApp {
         self.show_dialogs(ui.ctx(), frame);
         self.sync_persistence(ui.ctx(), frame);
         self.copy_to_system_clipboard(ui.ctx());
+        crate::ui::keyboard_focus::end_frame(ui.ctx());
         // The only place the system back-press routing is published: after
         // every view and handler has run, so it reflects this frame's state.
         let handles_back =

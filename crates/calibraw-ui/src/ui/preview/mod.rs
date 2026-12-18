@@ -113,7 +113,7 @@ pub(crate) use compare::{CompareAxis, CompareView};
 pub(crate) use tools::BrushDragInput;
 pub(crate) use transform::{shortest_angle_delta, source_angle_from, SourceProjection};
 pub(crate) use viewport::{
-    PhotoArea, PreviewDetailImage, PreviewPlaceholder, PreviewViewportInput,
+    arrows_pan_photo, PhotoArea, PreviewDetailImage, PreviewPlaceholder, PreviewViewportInput,
 };
 
 use canvas::*;

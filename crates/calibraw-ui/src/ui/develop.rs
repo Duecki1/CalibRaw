@@ -1,5 +1,6 @@
 use crate::app::{
-    CalibRawApp, CompareLayout, CompareOrientation, ShortcutAction, SidePanelTab, SidebarTab,
+    CalibRawApp, CompareLayout, CompareOrientation, KeyFocus, ShortcutAction, SidePanelTab,
+    SidebarTab,
 };
 use crate::i18n::tr;
 use crate::ui::library::photo_actions_menu;
@@ -120,21 +121,19 @@ impl Develop {
         app: &mut CalibRawApp,
         frame: &eframe::Frame,
     ) {
-        // A slider keeps the focus after it is clicked but takes only arrow
-        // keys, so only typing in a text field stops the brush and stroke
-        // keys.
-        if app.app_shortcuts_allowed(context) {
-            app.handle_brush_keys(context);
-            if app.ui.sidebar_tab == SidebarTab::Inpainting
-                && Self::handle_stroke_keys(context, app)
-            {
-                return;
-            }
-        }
-        if !app.navigation_shortcuts_allowed(context) {
+        // Only typing in a text field stops these keys. A focused control
+        // keeps the keys that move and edit (`KeyFocus::Control`).
+        let Some(focus) = app.shortcut_focus(context) else {
+            return;
+        };
+        app.handle_brush_keys(context, focus);
+        if app.ui.sidebar_tab == SidebarTab::Inpainting
+            && Self::handle_stroke_keys(context, app, focus)
+        {
             return;
         }
         if app.full_screen()
+            && focus == KeyFocus::Photo
             && context
                 .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
@@ -142,7 +141,7 @@ impl Develop {
             return;
         }
 
-        if let Some(key) = take_review_key(context, &app.preferences.shortcuts) {
+        if let Some(key) = take_review_key(context, &app.preferences.shortcuts, focus) {
             if let Some(asset) = current_photo_asset(app) {
                 app.review_photos_from_keyboard(vec![asset], key.change);
                 if key.advance {
@@ -153,6 +152,11 @@ impl Develop {
         }
 
         let shortcuts = &app.preferences.shortcuts;
+        let browse: &[ShortcutAction] = if crate::ui::preview::arrows_pan_photo(context) {
+            &[]
+        } else {
+            &[ShortcutAction::PreviousPhoto, ShortcutAction::NextPhoto]
+        };
         let pressed = context.input_mut(|input| {
             shortcuts.take(
                 input,
@@ -169,9 +173,12 @@ impl Develop {
                     ShortcutAction::ShowHistory,
                     ShortcutAction::ShowInfo,
                     ShortcutAction::FullScreen,
-                    ShortcutAction::PreviousPhoto,
-                    ShortcutAction::NextPhoto,
-                ],
+                ]
+                .iter()
+                .chain(browse)
+                .copied()
+                .collect::<Vec<_>>(),
+                focus,
             )
         });
         match pressed {
@@ -229,7 +236,7 @@ impl Develop {
 
     /// Select All selects the Retouch tool's strokes and Delete deletes the
     /// selected ones. Returns whether a key was taken.
-    fn handle_stroke_keys(context: &egui::Context, app: &mut CalibRawApp) -> bool {
+    fn handle_stroke_keys(context: &egui::Context, app: &mut CalibRawApp, focus: KeyFocus) -> bool {
         // Full screen shows neither the history nor the strokes.
         if app.full_screen() || app.inpaint_processing() || app.inpaint_tool_strokes().is_empty() {
             return false;
@@ -239,7 +246,7 @@ impl Develop {
             actions.push(ShortcutAction::Delete);
         }
         let shortcuts = &app.preferences.shortcuts;
-        match context.input_mut(|input| shortcuts.take(input, &actions)) {
+        match context.input_mut(|input| shortcuts.take(input, &actions, focus)) {
             Some(ShortcutAction::SelectAll) => app.select_all_inpaint_strokes(),
             Some(ShortcutAction::Delete) => app.delete_selected_inpaint_strokes(),
             _ => return false,
@@ -297,6 +304,20 @@ impl Develop {
 
     pub(crate) fn show_filmstrip(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         app.library.poll(ui.ctx());
+        // Like the photo, the filmstrip is a key surface: the previous and
+        // next photo keys browse it.
+        let strip = ui.max_rect().intersect(ui.clip_rect());
+        crate::ui::keyboard_focus::region(
+            ui.ctx(),
+            crate::ui::keyboard_focus::FocusRegion::Filmstrip,
+            strip,
+        );
+        crate::ui::keyboard_focus::surface(
+            ui,
+            egui::Id::new("filmstrip-key-surface"),
+            strip,
+            tr("Filmstrip"),
+        );
         // The filmstrip is the lower end of the canvas surface, whose frame
         // paints the backdrop around the thumbnails.
         egui::Frame::new()

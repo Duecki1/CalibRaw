@@ -1,6 +1,6 @@
 use super::hover::BUTTON_HIGHLIGHT_RADIUS;
 use super::*;
-use crate::app::Shortcuts;
+use crate::app::{KeyFocus, Shortcuts};
 use crate::i18n::{tr, tr_fmt};
 use crate::sidecar::{PhotoFlag, PhotoReview};
 use crate::ui::{photo_contents, theme};
@@ -53,8 +53,12 @@ pub(crate) struct ReviewKey {
 
 /// Takes this frame's first rating or flag key press, matched as
 /// [`Shortcuts::take_review`] describes.
-pub(crate) fn take_review_key(ctx: &egui::Context, shortcuts: &Shortcuts) -> Option<ReviewKey> {
-    let (action, advance) = ctx.input_mut(|input| shortcuts.take_review(input))?;
+pub(crate) fn take_review_key(
+    ctx: &egui::Context,
+    shortcuts: &Shortcuts,
+    focus: KeyFocus,
+) -> Option<ReviewKey> {
+    let (action, advance) = ctx.input_mut(|input| shortcuts.take_review(input, focus))?;
     Some(ReviewKey {
         change: action.review_change()?,
         advance,

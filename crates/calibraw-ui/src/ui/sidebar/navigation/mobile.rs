@@ -50,6 +50,7 @@ impl Sidebar {
     /// slide out, the tools cover the tabs' lower end. Returns the swipe
     /// across the tools ([`swipe`]); the tabs scroll sideways instead.
     pub(crate) fn show_portrait_bars(ui: &mut Ui, app: &mut CalibRawApp) -> Option<Swipe> {
+        crate::ui::keyboard_focus::ui_region(ui, crate::ui::keyboard_focus::FocusRegion::BottomBar);
         let rect = ui.max_rect();
         ui.painter().rect_filled(rect, 0.0, ui.visuals().panel_fill);
         let bar = Self::portrait_tool_bar_height(app);
@@ -516,6 +517,7 @@ impl Sidebar {
     /// The sideways phone's tool rail along the right edge: the editing
     /// tools ([`SidebarTab::EDITING_TOOLS`]).
     pub(crate) fn show_android_landscape_primary_tabs(ui: &mut Ui, app: &mut CalibRawApp) {
+        crate::ui::keyboard_focus::ui_region(ui, crate::ui::keyboard_focus::FocusRegion::ToolRail);
         ui.set_width(Self::ANDROID_LANDSCAPE_TOOL_RAIL_WIDTH);
         ui.spacing_mut().item_spacing.y = 0.0;
         let show_labels = app.preferences.show_develop_navigation_labels;

@@ -51,6 +51,20 @@ fn keyboard_layout() -> Option<KeyboardLayout> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Where the keyboard is, for the shortcuts that share keys with controls
+/// (`ui::keyboard_focus::key_focus`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyFocus {
+    /// No control has the keyboard, or a key surface such as the library grid
+    /// or the photo has it: every shortcut works.
+    Photo,
+    /// A control other than a text field has the keyboard. It keeps the keys
+    /// that move and edit (arrows, Enter, Space, Delete), so the shortcuts
+    /// bound to them without Ctrl, Cmd or Alt wait until it lets go; the
+    /// others work.
+    Control,
+}
+
 /// The settings group an action is listed in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ShortcutGroup {
@@ -759,6 +773,17 @@ impl KeyBinding {
         u8::from(self.command) + u8::from(self.shift) + u8::from(self.alt)
     }
 
+    /// Whether this binding works while the keyboard is at `focus`: one
+    /// on a key that moves or edits, without Ctrl, Cmd or Alt, waits while a
+    /// control has the keyboard.
+    fn works_with(self, focus: KeyFocus) -> bool {
+        let kept_by_controls = match self.trigger {
+            Trigger::Key(key) => !self.command && !self.alt && moves_or_edits(key),
+            Trigger::Mouse(_) => false,
+        };
+        focus == KeyFocus::Photo || !kept_by_controls
+    }
+
     /// Whether `press` answers this binding. As with egui's `consume_key`,
     /// an extra Shift or Alt is ignored. `by_position` also matches a key
     /// that is not a letter where it sits.
@@ -1086,12 +1111,14 @@ impl Shortcuts {
         &self,
         input: &mut egui::InputState,
         actions: &[ShortcutAction],
+        focus: KeyFocus,
     ) -> Option<ShortcutAction> {
         let mut candidates: Vec<(KeyBinding, ShortcutAction)> = actions
             .iter()
             .flat_map(|&action| {
                 self.bindings(action)
                     .iter()
+                    .filter(|binding| binding.works_with(focus))
                     .map(move |&binding| (binding, action))
             })
             .collect();
@@ -1111,20 +1138,33 @@ impl Shortcuts {
     }
 
     /// Consumes a press of `action`'s bindings.
-    pub(crate) fn consume(&self, input: &mut egui::InputState, action: ShortcutAction) -> bool {
-        self.take(input, &[action]).is_some()
+    pub(crate) fn consume(
+        &self,
+        input: &mut egui::InputState,
+        action: ShortcutAction,
+        focus: KeyFocus,
+    ) -> bool {
+        self.take(input, &[action], focus).is_some()
     }
 
     /// Whether `action`'s bindings were pressed this frame, leaving the press
     /// for others.
-    pub(crate) fn pressed(&self, input: &egui::InputState, action: ShortcutAction) -> bool {
+    pub(crate) fn pressed(
+        &self,
+        input: &egui::InputState,
+        action: ShortcutAction,
+        focus: KeyFocus,
+    ) -> bool {
         let held = input.modifiers;
         let by_position = action.matches_by_position();
-        self.bindings(action).iter().any(|binding| {
-            input.events.iter().any(|event| {
-                press_of(event, held).is_some_and(|press| binding.matches(&press, by_position))
+        let bindings = self.bindings(action).iter();
+        bindings
+            .filter(|binding| binding.works_with(focus))
+            .any(|binding| {
+                input.events.iter().any(|event| {
+                    press_of(event, held).is_some_and(|press| binding.matches(&press, by_position))
+                })
             })
-        })
     }
 
     /// Takes this frame's first rating or flag press: its action, and
@@ -1132,6 +1172,7 @@ impl Shortcuts {
     pub(crate) fn take_review(
         &self,
         input: &mut egui::InputState,
+        focus: KeyFocus,
     ) -> Option<(ShortcutAction, bool)> {
         let held = input.modifiers;
         let (index, action, shift) =
@@ -1140,9 +1181,9 @@ impl Shortcuts {
                 ShortcutAction::REVIEW
                     .into_iter()
                     .find(|&action| {
-                        self.bindings(action)
-                            .iter()
-                            .any(|binding| binding.matches_review(&press))
+                        self.bindings(action).iter().any(|binding| {
+                            binding.works_with(focus) && binding.matches_review(&press)
+                        })
                     })
                     .map(|action| (index, action, press.modifiers.shift))
             })?;

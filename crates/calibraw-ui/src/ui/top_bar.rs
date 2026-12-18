@@ -174,6 +174,7 @@ impl TopBar {
     /// its overlay controls ([`Self::show_portrait`]) instead, and a phone's
     /// destinations draw their own headers.
     pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, _frame: &eframe::Frame) {
+        crate::ui::keyboard_focus::ui_region(ui, crate::ui::keyboard_focus::FocusRegion::TopBar);
         moduwu_design::prepare_toolbar(ui);
         let toolbar_width = ui.available_width();
         let metrics = moduwu_design::Metrics::of(ui.ctx());
@@ -365,6 +366,7 @@ impl TopBar {
     /// The Portrait top bar: Back, Undo and Redo, then at the right end ⋯
     /// and Export. Running tasks and a failed save show between them.
     pub(crate) fn show_portrait(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
+        crate::ui::keyboard_focus::ui_region(ui, crate::ui::keyboard_focus::FocusRegion::TopBar);
         moduwu_design::prepare_toolbar(ui);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             Self::show_portrait_menu(ui, app, frame);

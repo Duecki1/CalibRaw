@@ -4,7 +4,7 @@
 
 use super::review::{take_review_key, ReviewKey};
 use super::*;
-use crate::app::{ShortcutAction, Shortcuts};
+use crate::app::{KeyFocus, ShortcutAction, Shortcuts};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum GridKey {
@@ -62,16 +62,24 @@ const PHOTO_SHORTCUTS: [(ShortcutAction, GridKey); 6] = [
 ];
 
 /// Takes this frame's first grid key press: a changeable shortcut first,
-/// then the fixed movement keys, then a rating or flag key.
-pub(super) fn take_grid_key(ctx: &egui::Context, shortcuts: &Shortcuts) -> Option<GridKey> {
+/// then the fixed movement keys, then a rating or flag key. The movement
+/// keys wait while another control has the keyboard (`KeyFocus::Control`).
+pub(super) fn take_grid_key(
+    ctx: &egui::Context,
+    shortcuts: &Shortcuts,
+    focus: KeyFocus,
+) -> Option<GridKey> {
     use egui::{Key, Modifiers};
     let actions = PHOTO_SHORTCUTS.map(|(action, _)| action);
     let pressed = ctx.input_mut(|input| {
-        if let Some(action) = shortcuts.take(input, &actions) {
+        if let Some(action) = shortcuts.take(input, &actions, focus) {
             return PHOTO_SHORTCUTS
                 .iter()
                 .find(|(candidate, _)| *candidate == action)
                 .map(|(_, key)| *key);
+        }
+        if focus != KeyFocus::Photo {
+            return None;
         }
         // `consume_key` ignores an extra Shift, so the Shift forms come first.
         let fixed = MOVES
@@ -101,7 +109,7 @@ pub(super) fn take_grid_key(ctx: &egui::Context, shortcuts: &Shortcuts) -> Optio
         }
         None
     });
-    pressed.or_else(|| take_review_key(ctx, shortcuts).map(GridKey::Review))
+    pressed.or_else(|| take_review_key(ctx, shortcuts, focus).map(GridKey::Review))
 }
 
 /// Carries out a grid key. `visible` and `placements` are the grid as
