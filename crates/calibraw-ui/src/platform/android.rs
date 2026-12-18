@@ -151,11 +151,14 @@ fn queue_gamepad_input(input: winit::platform::android::GamepadInput) {
             let button = match button {
                 Button::A => GamepadButton::South,
                 Button::B => GamepadButton::East,
+                Button::X => GamepadButton::West,
+                Button::Y => GamepadButton::North,
                 Button::L1 => GamepadButton::LeftBumper,
                 Button::R1 => GamepadButton::RightBumper,
                 Button::L2 => GamepadButton::LeftTrigger,
                 Button::R2 => GamepadButton::RightTrigger,
                 Button::Start => GamepadButton::Start,
+                Button::Select => GamepadButton::Select,
                 _ => return,
             };
             vec![GamepadInput::Button { button, pressed }]

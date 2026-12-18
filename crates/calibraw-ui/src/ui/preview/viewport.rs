@@ -981,10 +981,12 @@ impl Preview {
             }
             _ => navigation_interaction_id(ui),
         };
+        // Not focusable: the photo's key surface takes the keyboard
+        // (`photo_keys`).
         let interaction_sense = if area_picker_canvas || point_color_canvas {
-            Sense::drag()
+            Sense::DRAG
         } else {
-            Sense::click_and_drag()
+            Sense::CLICK | Sense::DRAG
         };
         ui.interact(interaction_rect, interaction_id, interaction_sense)
     }
@@ -1038,15 +1040,17 @@ impl Preview {
         }
     }
 
-    /// The photo's key surface (`keyboard_focus::surface`), which F6 and Tab
-    /// focus. While it has the keyboard and the photo shows larger than the
-    /// view, the arrows pan it by a tenth of the view per press, in place of
-    /// the previous and next photo keys ([`arrows_pan_photo`]).
+    /// The photo's key surface (`keyboard_focus::surface`), which stands in
+    /// for the focus while nothing has it. While it has the keyboard and the
+    /// photo shows larger than the view, the arrows pan it by a tenth of the
+    /// view per press, in place of the previous and next photo keys
+    /// ([`arrows_pan_photo`]).
     pub(crate) fn photo_keys(ui: &Ui, viewport: &mut PreviewViewport) {
         /// Part of the view one arrow press pans.
         const PAN_STEP: f32 = 0.1;
         let response = keyboard_focus::surface(
             ui,
+            keyboard_focus::FocusRegion::Content,
             egui::Id::new("photo-key-surface"),
             viewport.outer_rect,
             tr("Photo"),

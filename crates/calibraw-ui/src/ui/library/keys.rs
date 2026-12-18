@@ -64,10 +64,13 @@ const PHOTO_SHORTCUTS: [(ShortcutAction, GridKey); 6] = [
 /// Takes this frame's first grid key press: a changeable shortcut first,
 /// then the fixed movement keys, then a rating or flag key. The movement
 /// keys wait while another control has the keyboard (`KeyFocus::Control`).
+/// An arrow that would not move the active photo (`moves`), at the grid's
+/// edge, is left to move the keyboard focus out of the grid.
 pub(super) fn take_grid_key(
     ctx: &egui::Context,
     shortcuts: &Shortcuts,
     focus: KeyFocus,
+    moves: impl Fn(GridStep) -> bool,
 ) -> Option<GridKey> {
     use egui::{Key, Modifiers};
     let actions = PHOTO_SHORTCUTS.map(|(action, _)| action);
@@ -103,13 +106,27 @@ pub(super) fn take_grid_key(
                 (Modifiers::NONE, Key::Escape, GridKey::StopSelecting),
             ]);
         for (modifiers, key, command) in fixed {
-            if input.consume_key(modifiers, key) {
+            let at_edge = match command {
+                GridKey::Move {
+                    step,
+                    extend: false,
+                } => is_arrow(key) && !moves(step),
+                _ => false,
+            };
+            if !at_edge && input.consume_key(modifiers, key) {
                 return Some(command);
             }
         }
         None
     });
     pressed.or_else(|| take_review_key(ctx, shortcuts, focus).map(GridKey::Review))
+}
+
+fn is_arrow(key: egui::Key) -> bool {
+    matches!(
+        key,
+        egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::ArrowUp | egui::Key::ArrowDown
+    )
 }
 
 /// Carries out a grid key. `visible` and `placements` are the grid as

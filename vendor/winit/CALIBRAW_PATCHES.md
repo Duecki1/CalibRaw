@@ -57,6 +57,22 @@ was written; remove it when one ships.
 Upstream 0.30 names gamepad buttons `Key::Unidentified`, which egui drops, and
 has no event for joystick axes. Nothing changes unless a handler is set.
 
+## Android: mouse hover and wheel
+
+- `src/platform_impl/android/mod.rs`: `ACTION_HOVER_ENTER` and
+  `ACTION_HOVER_MOVE` send `WindowEvent::CursorMoved`, `ACTION_HOVER_EXIT`
+  sends `CursorLeft`, and `ACTION_SCROLL` sends `CursorMoved` to the pointer
+  and then `MouseWheel` with a `LineDelta` of (−`AXIS_HSCROLL`,
+  `AXIS_VSCROLL`). Android's vertical axis is positive when the content
+  should move down and its horizontal one when it should move left
+  (`android.view.MotionEvent` reference); `LineDelta` is positive toward
+  right and down.
+
+Upstream 0.30 drops every motion action but the touch ones, so a mouse wheel
+did nothing and a hovering mouse had no position (issue #239). Upstream's
+`master` (`winit-android`) still skips mouse input; remove this part when a
+release handles it.
+
 ## macOS: forward `application:openURLs:`
 
 - `src/platform/macos.rs`: `set_open_files_handler`, a public function.

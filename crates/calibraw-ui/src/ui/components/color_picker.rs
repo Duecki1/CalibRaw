@@ -167,37 +167,6 @@ pub(crate) fn sidebar_color_picker(
 /// saturation or brightness, or of the hue's turn (3.6°).
 const KEY_STEP: f32 = 0.01;
 
-/// Keeps `keys`' arrows from moving the focus away from the focused
-/// `response`, as a focus lock filter does only from the frame after it is
-/// set.
-fn keep_arrows(ui: &Ui, response: &Response, horizontal: bool) {
-    use egui::Key;
-    let keys: &[Key] = if horizontal {
-        &[
-            Key::ArrowLeft,
-            Key::ArrowRight,
-            Key::ArrowUp,
-            Key::ArrowDown,
-        ]
-    } else {
-        &[Key::ArrowUp, Key::ArrowDown]
-    };
-    let arrow = ui.input(|input| keys.iter().any(|key| input.key_pressed(*key)));
-    ui.memory_mut(|memory| {
-        memory.set_focus_lock_filter(
-            response.id,
-            egui::EventFilter {
-                horizontal_arrows: horizontal,
-                vertical_arrows: true,
-                ..Default::default()
-            },
-        );
-        if arrow {
-            memory.move_focus(egui::FocusDirection::None);
-        }
-    });
-}
-
 /// The steps of saturation (← and →) and brightness (↓ and ↑) pressed on the
 /// focused saturation and brightness plane.
 fn plane_keys(ui: &mut Ui, response: &Response) -> (i32, i32) {
@@ -205,7 +174,6 @@ fn plane_keys(ui: &mut Ui, response: &Response) -> (i32, i32) {
     if !response.has_focus() {
         return (0, 0);
     }
-    keep_arrows(ui, response, true);
     ui.input_mut(|input| {
         let mut count = |key| input.count_and_consume_key(Modifiers::NONE, key) as i32;
         (
@@ -223,7 +191,6 @@ fn hue_keys(ui: &mut Ui, response: &Response, hue: f32) -> Option<f32> {
     use egui::{Key, Modifiers};
     let mut steps = 0_i32;
     if response.has_focus() {
-        keep_arrows(ui, response, false);
         steps += ui.input_mut(|input| {
             let mut count = |key| input.count_and_consume_key(Modifiers::NONE, key) as i32;
             count(Key::ArrowDown) - count(Key::ArrowUp)

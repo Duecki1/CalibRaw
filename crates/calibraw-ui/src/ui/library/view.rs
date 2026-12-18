@@ -351,18 +351,13 @@ fn show_bottom_bar(
     }
     let margin = Metrics::of(ui.ctx()).floating_action_margin;
     let bounds = ui.max_rect();
-    crate::ui::keyboard_focus::region(
-        ui.ctx(),
-        crate::ui::keyboard_focus::FocusRegion::BottomBar,
-        bounds,
-    );
     let bottom = bounds
         .bottom()
         .min(moduwu_design::unobscured_content_rect(ui.ctx()).bottom());
     let inner_margin =
         egui::Margin::symmetric(moduwu_design::SPACE_SM as i8, BOTTOM_BAR_INNER_MARGIN_Y);
     let inner_width = (bounds.width() - 2.0 * margin - inner_margin.sum().x + 2.0).max(1.0);
-    egui::Area::new(egui::Id::new("library-bottom-bar"))
+    let bar = egui::Area::new(egui::Id::new("library-bottom-bar"))
         .order(egui::Order::Foreground)
         .pivot(egui::Align2::CENTER_BOTTOM)
         .fixed_pos(egui::pos2(bounds.center().x, bottom - margin))
@@ -398,6 +393,11 @@ fn show_bottom_bar(
                     });
                 });
         });
+    crate::ui::keyboard_focus::region(
+        ui.ctx(),
+        crate::ui::keyboard_focus::FocusRegion::BottomBar,
+        bar.response.rect,
+    );
 }
 
 /// The Sort & filter button of a narrow library, whose menu also holds the
@@ -993,13 +993,9 @@ fn show_thumbnail_grid(
     let ui = &mut grid_ui;
     // The grid takes its keys as a whole (`take_grid_key`), so its tiles take
     // no focus and the grid is one key surface.
-    crate::ui::keyboard_focus::region(
-        ui.ctx(),
-        crate::ui::keyboard_focus::FocusRegion::Content,
-        grid_rect,
-    );
     crate::ui::keyboard_focus::surface(
         ui,
+        crate::ui::keyboard_focus::FocusRegion::Content,
         egui::Id::new("library-grid-key-surface"),
         grid_rect,
         tr("Photos"),
@@ -1061,7 +1057,11 @@ fn show_thumbnail_grid(
                 grid_layout(app, &visible, available, available_height, ui.ctx());
 
             if let Some(focus) = app.shortcut_focus(ui.ctx()) {
-                if let Some(key) = take_grid_key(ui.ctx(), &app.preferences.shortcuts, focus) {
+                let from = app.library.active_position(&visible);
+                let moves =
+                    |step| grid_step_target(&placements, from, step, available_height) != from;
+                if let Some(key) = take_grid_key(ui.ctx(), &app.preferences.shortcuts, focus, moves)
+                {
                     grid_key_used = true;
                     apply_grid_key(
                         app,

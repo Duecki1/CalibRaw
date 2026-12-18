@@ -324,13 +324,9 @@ impl Develop {
         // Like the photo, the filmstrip is a key surface: the previous and
         // next photo keys browse it.
         let strip = ui.max_rect().intersect(ui.clip_rect());
-        crate::ui::keyboard_focus::region(
-            ui.ctx(),
-            crate::ui::keyboard_focus::FocusRegion::Filmstrip,
-            strip,
-        );
         crate::ui::keyboard_focus::surface(
             ui,
+            crate::ui::keyboard_focus::FocusRegion::Filmstrip,
             egui::Id::new("filmstrip-key-surface"),
             strip,
             tr("Filmstrip"),

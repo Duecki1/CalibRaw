@@ -588,22 +588,29 @@ canvases, mask cards, and colour controls in their existing components.
   Keep initial focus requests one-time, and run keyboard fallback after
   controls process input. Backdrop clicks dismiss nothing unless a dialog opts
   in.
-- Every control works from the keyboard (`ui::keyboard_focus`). A view that
-  fills a part of the screen registers it as a `FocusRegion`; F6 and Shift+F6
-  move between regions, Tab walks every control and the arrows move only
-  within a region. Content that takes keys as a whole (the library grid, the
-  filmstrip, the photo) is one `keyboard_focus::surface`. While another
+- Every control works from the keyboard (`ui::keyboard_focus`), which moves
+  the focus as Android does: a focused control takes a key first, and a Tab
+  or arrow it leaves unconsumed moves the focus. The arrows go to the nearest
+  control that way anywhere on the screen. Tab and Shift+Tab (or F6) go to
+  the next group in reading order: a view that fills a part of the screen
+  registers it as a `FocusRegion`, whose controls are one group. In a dialog
+  or menu Tab walks each control. Content that takes keys as a whole (the
+  library grid, the filmstrip, the photo) is one `keyboard_focus::surface`,
+  standing in for the focus while nothing has it; it consumes only the
+  arrows it uses, so one past its edge moves the focus out. While another
   control has the focus, the shortcuts on keys it uses (arrows, Enter, Space,
   Delete) wait (`KeyFocus::Control`) and the others still work. A focused
   slider takes ← and →, Page Up and Down, Home, End and Delete, and ↑ and ↓
-  move on; Enter types its value. Moduwu's menus focus their first item when
+  move on, unless the pointer set it: then they step it too until it loses
+  the focus. Enter types its value. Moduwu's menus focus their first item when
   the keyboard opens them, Shift+F10 opens a focused control's context menu,
   and a row's Delete matches its menu's. A custom-painted control takes the
-  focus once, cancels egui's move by position for the arrows it uses
-  (`Memory::move_focus(FocusDirection::None)`, as a focus lock filter applies
-  only from the next frame) and paints a ring while focused. A list that
-  previews what the pointer rests on previews the focused row too. Game
-  controllers press these keys (`app::gamepad`).
+  focus once, consumes the arrows it uses and paints a ring while focused; a
+  faded scroll area brings the control the keyboard moves to into view. A
+  list that previews what the pointer rests on previews the focused row too.
+  Game controllers press these keys (`app::gamepad`), following the
+  fallbacks Android gives controller buttons: A is Enter, B Escape, X
+  Backspace, Y Space, and Start and Select open the focused control's menu.
 - Work that may run while the app stays usable (exports, Edit Replays, HDR
   merges, focus stacks, panoramas) reports through the toolbar task indicator
   (`ui/background_tasks.rs`), not a dialog. Work that edits the open document,

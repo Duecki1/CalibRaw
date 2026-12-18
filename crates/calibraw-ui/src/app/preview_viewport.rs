@@ -83,10 +83,11 @@ impl CalibRawApp {
             child
         };
         let mut other_ui = child(ui, "compare-other-view", other_view);
+        // Not focusable, as the edited view's canvas is not.
         let response = other_ui.interact(
             other_view,
             other_ui.id().with("navigation"),
-            egui::Sense::click_and_drag(),
+            egui::Sense::CLICK | egui::Sense::DRAG,
         );
         let mut edit_ui = child(ui, "compare-edit-view", edit_view);
         self.show_preview_canvas(

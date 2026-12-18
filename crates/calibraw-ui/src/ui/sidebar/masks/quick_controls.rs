@@ -726,9 +726,10 @@ fn vertical_slider(
         }
     }
     if response.has_focus() {
-        let steps = ui.input(|input| {
-            i32::from(input.key_pressed(egui::Key::ArrowUp))
-                - i32::from(input.key_pressed(egui::Key::ArrowDown))
+        // Consumed, so the arrows do not also move the focus.
+        let steps = ui.input_mut(|input| {
+            i32::from(input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp))
+                - i32::from(input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown))
         });
         if steps != 0 {
             *value = snap(spec, *value + steps as f32 * spec.step as f32);

@@ -5,13 +5,25 @@
 //!
 //! - the D-pad, the hat and the left stick: the arrows, repeated while held;
 //! - South (A, Cross): Enter; East (B, Circle): Escape;
-//! - the bumpers: Shift+F6 and F6, to the previous and next screen region;
-//! - Start: Shift+F10, the focused control's menu;
+//! - West (X, Square): Backspace, which resets a focused slider and deletes
+//!   what a focused row or the Library's photos stand for, as Delete does;
+//! - North (Y, Triangle): Space, which selects the Library's photo;
+//! - Start and Select: Shift+F10, the focused control's menu;
+//! - the bumpers: Shift+Tab and Tab, to the previous and next group of
+//!   controls;
 //! - the triggers: the previous and next photo in Develop
 //!   ([`GamepadCommand`]), wherever the focus is. A trigger cannot be an
 //!   arrow key, which a focused slider would take.
 //!
-//! The mapping and its timings are CalibRaw's own: no platform defines them.
+//! The face buttons and Select follow the keys Android falls back to for an
+//! unhandled controller button (AOSP frameworks/base,
+//! data/keyboards/Generic.kcm: `BUTTON_A` → `DPAD_CENTER`, `BUTTON_B` →
+//! `BACK`, `BUTTON_X` → `DEL`, `BUTTON_Y` → `SPACE`, `BUTTON_SELECT` →
+//! `MENU`); Start opens the menu as the Menu button does in Windows apps
+//! (Microsoft, "Gamepad and remote control interactions", accelerator
+//! support). Android gives the bumpers and triggers nothing; Windows pages a
+//! view with them, which the groups and photos stand in for here. The
+//! timings are CalibRaw's own.
 
 use crate::platform::{GamepadButton, GamepadInput, GamepadStick};
 use eframe::egui;
@@ -97,9 +109,11 @@ impl GamepadKeys {
             }
             GamepadButton::South => Some((Key::Enter, Modifiers::NONE)),
             GamepadButton::East => Some((Key::Escape, Modifiers::NONE)),
-            GamepadButton::LeftBumper => Some((Key::F6, Modifiers::SHIFT)),
-            GamepadButton::RightBumper => Some((Key::F6, Modifiers::NONE)),
-            GamepadButton::Start => Some((Key::F10, Modifiers::SHIFT)),
+            GamepadButton::West => Some((Key::Backspace, Modifiers::NONE)),
+            GamepadButton::North => Some((Key::Space, Modifiers::NONE)),
+            GamepadButton::LeftBumper => Some((Key::Tab, Modifiers::SHIFT)),
+            GamepadButton::RightBumper => Some((Key::Tab, Modifiers::NONE)),
+            GamepadButton::Start | GamepadButton::Select => Some((Key::F10, Modifiers::SHIFT)),
             GamepadButton::LeftTrigger => {
                 if pressed {
                     self.commands.push(GamepadCommand::PreviousPhoto);

@@ -212,8 +212,8 @@ change that establishes a boundary, not in advance.
 - `ui/` — views. They read state, keep view-local drafts, selection, focus and
   drag state, and return actions; application handlers perform mutation,
   persistence and background work. `ui/keyboard_focus.rs` owns where the
-  keyboard is: the screen regions F6 moves between, the key surfaces, and
-  the `KeyFocus` the shortcuts read.
+  keyboard is: where Tab and the arrows move the focus, the screen regions
+  Tab moves between, the key surfaces, and the `KeyFocus` the shortcuts read.
 - `services/` — presentation-independent workflows (no egui/eframe): edit
   replay, and the AI denoise of photos not open in Develop (exports,
   merges). Progress is reported through callbacks and failures through

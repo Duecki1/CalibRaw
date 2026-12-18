@@ -183,6 +183,10 @@ impl DockedSurfaces {
             .resizable(true)
             .show_separator_line(!self.inset())
             .frame(frame);
+        // Only a drag resizes the panel: the keyboard passes over its handle,
+        // whose id egui keeps private (egui 0.36.2 containers/panel.rs,
+        // `resize_widget_id`).
+        moduwu_design::pass_over_in_navigation(ui.ctx(), id.with("__resize"));
         if !self.inset() {
             return panel
                 .show(ui, |ui| docked_panel_contents(ui, add_contents))

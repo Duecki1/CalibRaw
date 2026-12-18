@@ -448,7 +448,58 @@ impl<T: 'static> EventLoop<T> {
                 let device_id = event::DeviceId(DeviceId(motion_event.device_id()));
                 self.sync_modifiers(motion_event.meta_state(), callback);
 
-                let phase = match motion_event.action() {
+                // CalibRaw patch: a mouse or touchpad hovering moves the
+                // cursor, and its wheel scrolls. Android's
+                // `MotionEvent.AXIS_VSCROLL` is positive when the content
+                // should move down, as `LineDelta`'s y is; `AXIS_HSCROLL` is
+                // positive when it should move left, against `LineDelta`'s x
+                // (developer.android.com, `android.view.MotionEvent`).
+                let action = motion_event.action();
+                if matches!(
+                    action,
+                    MotionAction::HoverEnter | MotionAction::HoverMove | MotionAction::Scroll
+                ) && motion_event.pointer_count() > 0
+                {
+                    let pointer = motion_event.pointer_at_index(0);
+                    let position = PhysicalPosition { x: pointer.x() as f64, y: pointer.y() as f64 };
+                    callback(
+                        event::Event::WindowEvent {
+                            window_id,
+                            event: event::WindowEvent::CursorMoved { device_id, position },
+                        },
+                        self.window_target(),
+                    );
+                    if action == MotionAction::Scroll {
+                        let delta = event::MouseScrollDelta::LineDelta(
+                            -pointer.axis_value(Axis::Hscroll),
+                            pointer.axis_value(Axis::Vscroll),
+                        );
+                        callback(
+                            event::Event::WindowEvent {
+                                window_id,
+                                event: event::WindowEvent::MouseWheel {
+                                    device_id,
+                                    delta,
+                                    phase: event::TouchPhase::Moved,
+                                },
+                            },
+                            self.window_target(),
+                        );
+                    }
+                    return input_status;
+                }
+                if action == MotionAction::HoverExit {
+                    callback(
+                        event::Event::WindowEvent {
+                            window_id,
+                            event: event::WindowEvent::CursorLeft { device_id },
+                        },
+                        self.window_target(),
+                    );
+                    return input_status;
+                }
+
+                let phase = match action {
                     MotionAction::Down | MotionAction::PointerDown => {
                         Some(event::TouchPhase::Started)
                     },

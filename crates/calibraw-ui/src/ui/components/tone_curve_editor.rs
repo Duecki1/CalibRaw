@@ -89,7 +89,7 @@ fn tone_curve_editor(
         .min(curve.len as usize - 1);
     let mut changed = false;
     if focused {
-        changed |= curve_keys(ui, area_id, curve, &mut selected);
+        changed |= curve_keys(ui, curve, &mut selected);
         ui.data_mut(|data| data.insert_temp(key_point, selected));
     }
     let [input, output] = curve.points[selected].map(|value| (value * 255.0).round());
@@ -282,33 +282,8 @@ const KEY_STEP: f32 = 1.0 / 255.0;
 /// with ← and → moves it sideways within its neighbours, Insert or + adds a
 /// point halfway to the next on the curve, and Delete or Backspace removes it
 /// unless it is an end point. Returns whether the curve changed.
-fn curve_keys(ui: &Ui, area_id: egui::Id, curve: &mut PointCurve, selected: &mut usize) -> bool {
+fn curve_keys(ui: &Ui, curve: &mut PointCurve, selected: &mut usize) -> bool {
     use egui::{Key, Modifiers};
-    let arrow = ui.input(|input| {
-        [
-            Key::ArrowLeft,
-            Key::ArrowRight,
-            Key::ArrowUp,
-            Key::ArrowDown,
-        ]
-        .into_iter()
-        .any(|key| input.key_pressed(key))
-    });
-    ui.memory_mut(|memory| {
-        memory.set_focus_lock_filter(
-            area_id,
-            egui::EventFilter {
-                horizontal_arrows: true,
-                vertical_arrows: true,
-                ..Default::default()
-            },
-        );
-        // The filter applies from the next frame, which may be the first
-        // with the focus here.
-        if arrow {
-            memory.move_focus(egui::FocusDirection::None);
-        }
-    });
     let (sideways, choose, lift, insert, delete) = ui.input_mut(|input| {
         let mut count = |modifiers, key| input.count_and_consume_key(modifiers, key) as i32;
         // `consume_key` ignores an extra Shift, so Shift's moves go first.

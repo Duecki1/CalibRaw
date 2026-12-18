@@ -9,11 +9,17 @@ pub(crate) enum GamepadButton {
     South,
     /// The right face button (B, Circle).
     East,
+    /// The left face button (X, Square).
+    West,
+    /// The upper face button (Y, Triangle).
+    North,
     LeftBumper,
     RightBumper,
     LeftTrigger,
     RightTrigger,
     Start,
+    /// The button left of Start (Back, View, Select, Share).
+    Select,
     DPadUp,
     DPadDown,
     DPadLeft,

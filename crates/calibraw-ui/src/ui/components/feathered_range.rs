@@ -461,17 +461,7 @@ pub(crate) fn feathered_range_track<R: FeatheredRange>(
     }
 
     if enabled && response.has_focus() {
-        // Arrow keys edit the range instead of moving focus away.
-        ui.memory_mut(|memory| {
-            memory.set_focus_lock_filter(
-                response.id,
-                egui::EventFilter {
-                    horizontal_arrows: true,
-                    vertical_arrows: true,
-                    ..Default::default()
-                },
-            );
-        });
+        // The range consumes the arrows, which then do not move the focus.
         let (left, right, up, down, large) = ui.input_mut(|input| {
             let large = input.modifiers.shift;
             let mut pressed = |key| {

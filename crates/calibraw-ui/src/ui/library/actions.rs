@@ -825,7 +825,7 @@ pub(super) fn show_library_selection_action_bar(
     let inner_margin = moduwu_design::SPACE_SM;
     let mut select_all = false;
     let mut clear_selection = false;
-    egui::Area::new(egui::Id::new("library-selection-action-bar"))
+    let bar = egui::Area::new(egui::Id::new("library-selection-action-bar"))
         .order(egui::Order::Foreground)
         .pivot(egui::Align2::CENTER_BOTTOM)
         .fixed_pos(egui::pos2(
@@ -950,6 +950,11 @@ pub(super) fn show_library_selection_action_bar(
                     });
                 });
         });
+    crate::ui::keyboard_focus::region(
+        ui.ctx(),
+        crate::ui::keyboard_focus::FocusRegion::BottomBar,
+        bar.response.rect,
+    );
     if select_all {
         app.library.select_all();
     }
