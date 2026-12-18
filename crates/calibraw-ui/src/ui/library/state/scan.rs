@@ -34,6 +34,7 @@ impl LibraryState {
         let renders_saved_edits = self.renders_saved_edits();
         for entry in &mut self.entries {
             entry.thumbnail_queued = false;
+            entry.thumbnail_loads_received = 0;
             entry.thumbnail_error = None;
             entry.thumbnail_failures = 0;
             entry.thumbnail_retry_after = None;
@@ -491,6 +492,7 @@ impl LibraryState {
                     generation,
                     asset_id,
                     display_priority,
+                    load,
                     result,
                 } if generation == self.generation.load(Ordering::Acquire) => {
                     self.thumbnail_progress
@@ -498,7 +500,11 @@ impl LibraryState {
                     let Some(index) = self.entry_indices.get(&asset_id).copied() else {
                         continue;
                     };
-                    self.entries[index].thumbnail_queued = false;
+                    let entry = &mut self.entries[index];
+                    // A display request still pending is answered by this load
+                    // (`ThumbnailWorkQueue::claim`), so the load is its result.
+                    let requested = std::mem::take(&mut entry.thumbnail_queued);
+                    entry.thumbnail_loads_received = entry.thumbnail_loads_received.max(load);
                     match result {
                         Ok(loaded) => {
                             if let Some(metadata) = loaded.display_metadata {
@@ -555,7 +561,8 @@ impl LibraryState {
                                 continue;
                             }
                             let decoded_size = [thumbnail.width, thumbnail.height];
-                            let install_pixels = display_priority || entry.texture.is_some();
+                            let install_pixels =
+                                display_priority || requested || entry.texture.is_some();
                             entry.resident_thumbnail = Some(resident_thumbnail);
                             entry.texture_is_resident = false;
                             if install_pixels {

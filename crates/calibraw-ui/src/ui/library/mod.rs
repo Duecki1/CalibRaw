@@ -508,6 +508,9 @@ pub(crate) struct LibraryEntry {
     thumbnail_failures: u8,
     thumbnail_retry_after: Option<Instant>,
     thumbnail_queued: bool,
+    /// The most loads of the thumbnail received in this scan generation; a
+    /// display request carries it.
+    thumbnail_loads_received: u32,
     edits: ThumbnailEdits,
     last_used: u64,
 }
@@ -586,12 +589,18 @@ struct ThumbnailRequest {
     generation: u64,
     asset_id: LibraryAssetId,
     display_priority: bool,
+    /// How many loads of the photo in this generation the library had
+    /// received when it asked; 0 for the background pass. A load that
+    /// finished since then answers the request (`ThumbnailWorkQueue::claim`).
+    loads_received: u32,
 }
 
 struct ThumbnailWorkQueue {
     background: VecDeque<ThumbnailRequest>,
+    /// Photos being loaded, and whether a display request joined the load.
     in_flight: HashMap<LibraryAssetId, bool>,
-    initial_completed: HashSet<LibraryAssetId>,
+    /// How many loads of each photo have finished in this generation.
+    finished_loads: HashMap<LibraryAssetId, u32>,
 }
 
 #[derive(Default)]
@@ -656,15 +665,28 @@ impl ThumbnailWorkQueue {
                     generation,
                     asset_id: asset.id.clone(),
                     display_priority: false,
+                    loads_received: 0,
                 })
                 .collect(),
             in_flight: HashMap::new(),
-            initial_completed: HashSet::new(),
+            finished_loads: HashMap::new(),
         }
     }
 
-    fn claim(&mut self, request: &ThumbnailRequest, initial_background: bool) -> bool {
-        if initial_background && self.initial_completed.contains(&request.asset_id) {
+    /// Whether a worker loads `request`'s photo now. A request is answered
+    /// instead by a load of the photo that finished after it was made, or
+    /// joins one that is running. So the background pass loads each photo at
+    /// most once, and a display request sent while the pass loaded its photo
+    /// does not load it again when a worker reads the request only after that
+    /// load finished: the result reaches the library while the request is
+    /// pending, and the library shows it (`LibraryState::poll`).
+    fn claim(&mut self, request: &ThumbnailRequest) -> bool {
+        let finished = self
+            .finished_loads
+            .get(&request.asset_id)
+            .copied()
+            .unwrap_or(0);
+        if finished > request.loads_received {
             return false;
         }
         if let Some(display_priority) = self.in_flight.get_mut(&request.asset_id) {
@@ -676,9 +698,17 @@ impl ThumbnailWorkQueue {
         true
     }
 
-    fn finish(&mut self, request: &ThumbnailRequest) -> bool {
-        self.initial_completed.insert(request.asset_id.clone());
-        self.in_flight.remove(&request.asset_id).unwrap_or(false)
+    /// Ends the load of `request`'s photo: whether a display request joined
+    /// it, and its number among the photo's loads in this generation, from 1.
+    fn finish(&mut self, request: &ThumbnailRequest) -> (bool, u32) {
+        let finished = self
+            .finished_loads
+            .entry(request.asset_id.clone())
+            .or_default();
+        *finished = finished.saturating_add(1);
+        let load = *finished;
+        let display_priority = self.in_flight.remove(&request.asset_id).unwrap_or(false);
+        (display_priority, load)
     }
 }
 
@@ -701,6 +731,8 @@ enum ScanEvent {
         generation: u64,
         asset_id: LibraryAssetId,
         display_priority: bool,
+        /// The load's number among the photo's loads in this generation, from 1.
+        load: u32,
         result: Result<LoadedLibraryThumbnail, String>,
     },
     Failed {

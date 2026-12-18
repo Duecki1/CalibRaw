@@ -2275,11 +2275,10 @@ fn take_document_pipeline(app: &mut CalibRawApp) -> RawGpuPipeline {
 ///
 /// In the media library a loaded preview brings the sidecar's badges, which
 /// replace the reviews the caller shows afterwards, so no load may still be
-/// running then. The background pass finishes before the grid is drawn: a
-/// tile drawn while its preview loads asks for it again, and that second
-/// load can arrive at any later frame. A tile then shows its preview kept in
-/// memory, and asks for the decoded one only where their sizes differ, until
-/// its preview has the decoded size.
+/// running then. The background pass finishes before the grid is drawn, so
+/// no frame depends on how far the pass got. A tile then shows its preview
+/// kept in memory, and asks for the decoded one only where their sizes
+/// differ, until its preview has the decoded size.
 fn wait_for_library(
     app: &mut CalibRawApp,
     context: &egui::Context,

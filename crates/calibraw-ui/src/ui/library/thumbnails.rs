@@ -36,6 +36,7 @@ impl LibraryState {
             generation,
             asset_id: entry.asset.id.clone(),
             display_priority: true,
+            loads_received: entry.thumbnail_loads_received,
         };
         if request_sender
             .as_ref()
@@ -274,6 +275,7 @@ pub(super) fn new_library_entry(asset: LibraryAsset) -> LibraryEntry {
         thumbnail_failures: 0,
         thumbnail_retry_after: None,
         thumbnail_queued: false,
+        thumbnail_loads_received: 0,
         edits: ThumbnailEdits::Unedited,
         last_used: 0,
     }

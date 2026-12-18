@@ -626,6 +626,7 @@ impl LibraryState {
             entry.thumbnail_failures = 0;
             entry.thumbnail_retry_after = None;
             entry.thumbnail_queued = false;
+            entry.thumbnail_loads_received = 0;
             entry.edits = ThumbnailEdits::Unedited;
             entry.last_used = 0;
         }

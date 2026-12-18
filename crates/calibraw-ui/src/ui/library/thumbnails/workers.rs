@@ -125,8 +125,8 @@ fn run_one_thumbnail_worker(context: ThumbnailWorkerContext) {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .try_recv();
-        let (request, initial_background) = match received {
-            Ok(request) => (request, false),
+        let request = match received {
+            Ok(request) => request,
             Err(mpsc::TryRecvError::Empty) => {
                 if decoding_paused.load(Ordering::Acquire) {
                     std::thread::sleep(THUMBNAIL_PAUSE_POLL_INTERVAL);
@@ -141,7 +141,7 @@ fn run_one_thumbnail_worker(context: ThumbnailWorkerContext) {
                     std::thread::sleep(THUMBNAIL_QUEUE_POLL_INTERVAL);
                     continue;
                 };
-                (request, true)
+                request
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 if decoding_paused.load(Ordering::Acquire) {
@@ -155,7 +155,7 @@ fn run_one_thumbnail_worker(context: ThumbnailWorkerContext) {
                 let Some(request) = background else {
                     break;
                 };
-                (request, true)
+                request
             }
         };
         if request.generation != generation {
@@ -164,7 +164,7 @@ fn run_one_thumbnail_worker(context: ThumbnailWorkerContext) {
         if !work_queue
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .claim(&request, initial_background)
+            .claim(&request)
         {
             continue;
         }
@@ -191,17 +191,16 @@ fn run_one_thumbnail_worker(context: ThumbnailWorkerContext) {
             };
             break load(asset);
         };
-        let display_priority = {
-            let mut queue = work_queue
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            queue.finish(&request)
-        };
+        let (display_priority, load) = work_queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .finish(&request);
         if event_sender
             .send(ScanEvent::Thumbnail {
                 generation,
                 asset_id: request.asset_id.clone(),
                 display_priority,
+                load,
                 result,
             })
             .is_err()
