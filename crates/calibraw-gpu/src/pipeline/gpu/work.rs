@@ -58,6 +58,12 @@ fn chunk_target() -> Duration {
 /// with bands of half a megapixel.
 const PROBE_WORKGROUPS: u64 = 256;
 
+/// Workgroups in one band on Mali-G68 r38p1. With an 8192 workgroup limit
+/// the driver stops a 127x64 capture-deconvolution band during export; 2048
+/// keeps preview drags and exports stable with practically the same
+/// interaction latency as 4096.
+const MALI_R38P1_WORKGROUPS: u64 = 2048;
+
 /// A chunk that took this many times its estimate raises the estimates of
 /// its passes.
 const RAISE_ABOVE: f64 = 1.5;
@@ -93,17 +99,30 @@ pub(super) struct PassWork {
 /// Conservative execution bound shared by banded processing and export geometry.
 /// This identifies the measured driver, rather than imposing its workaround on all Mali GPUs.
 pub(super) fn driver_workgroup_limit(adapter: &wgpu::AdapterInfo) -> Option<u64> {
-    // SM-A336B, Mali-G68 r32p1: adaptive bands lose the device during
-    // X100V export. Limiting recalculation alone moves the failure to
-    // homogeneity; limiting Markesteijn still leaves large finish/NR
-    // submissions. Keep every band conservative on this driver, without
-    // changing shader arithmetic. The Xiaomi 11T reports the same driver
-    // revision and device loss on export.
+    // SM-A336B and Xiaomi 11T, Mali-G68/Mali-G77 MC9 r32p1: adaptive bands
+    // lose the device during X100V export. Limiting recalculation alone moves
+    // the failure to homogeneity; limiting Markesteijn still leaves large
+    // finish/NR submissions. Keep every band conservative on that driver,
+    // without changing shader arithmetic.
+    //
+    // SM-X510 (Galaxy Tab S9 FE), Mali-G68 r38p1: adaptive bands lose the
+    // device in the high-resolution RAW preview and in export capture
+    // deconvolution. An 8192 workgroup limit still drops the device on export
+    // (127x64 capture passes); 2048-workgroup bands stay stable at the same
+    // drag latency as 4096 and with a small export-time cost.
     let limited = adapter.backend == wgpu::Backend::Vulkan
         && adapter.vendor == 0x13b5
-        && (adapter.name == "Mali-G68" || adapter.name == "Mali-G77 MC9")
-        && adapter.driver_info.contains("r32p1");
-    limited.then_some(PROBE_WORKGROUPS)
+        && (adapter.name == "Mali-G68" || adapter.name == "Mali-G77 MC9");
+    if !limited {
+        return None;
+    }
+    if adapter.driver_info.contains("r32p1") {
+        return Some(PROBE_WORKGROUPS);
+    }
+    if adapter.driver_info.contains("r38p1") {
+        return Some(MALI_R38P1_WORKGROUPS);
+    }
+    None
 }
 
 /// Workgroups in one dispatch of a pass that submits outside `WorkEncoder` and bounds its own
