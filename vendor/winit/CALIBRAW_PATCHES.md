@@ -21,7 +21,7 @@ only after android-activity has notified Java that the native thread stopped.
 That lets the next Activity race the old loop's guard reset. The owned loop
 instead drops before `android_main` returns and before that notification.
 
-## Android: keyboard modifiers and joystick motion
+## Android: keyboard modifiers, keypad and joystick motion
 
 - `src/platform_impl/android/mod.rs`: `sync_modifiers` sends
   `WindowEvent::ModifiersChanged` before a key or motion event whose meta state
@@ -34,7 +34,14 @@ instead drops before `android_main` returns and before that notification.
   sticks and hat). Upstream turns every motion event into touches, so a stick
   moved the pointer to the window's top-left corner.
 
-No upstream release or pull request with either fix was found when the patch
+- `src/platform_impl/android/keycodes.rs`: with Num Lock off, the keypad's
+  digits and dot become the keys AOSP's `data/keyboards/Generic.kcm` names as
+  their fallbacks (NUMPAD_8 → DPAD_UP, NUMPAD_1 → MOVE_END, NUMPAD_DOT →
+  FORWARD_DEL), as they do on desktops. The key map types nothing on them
+  then, and Android applies fallbacks only to keys an app leaves unhandled,
+  which this backend never does; upstream named them by their digit instead.
+
+No upstream release or pull request with these fixes was found when the patch
 was written; remove it when one ships.
 
 ## macOS: forward `application:openURLs:`
