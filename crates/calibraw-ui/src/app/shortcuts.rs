@@ -612,6 +612,21 @@ struct Press {
     repeat: bool,
 }
 
+impl Press {
+    /// Whether this press is of the key in `bound`'s place, for bindings that
+    /// also match by position. Letters match only by what they type. A press
+    /// that moves or edits (an arrow, Delete, Enter) never stands for the
+    /// key in its place: with Num Lock off the keypad's 2 is ↓, and must not
+    /// also rate a photo 2 stars.
+    fn matches_position_of(&self, bound: egui::Key) -> bool {
+        let moves_or_edits = match self.trigger {
+            Trigger::Key(pressed) => moves_or_edits(pressed),
+            Trigger::Mouse(_) => false,
+        };
+        !is_letter(bound) && !moves_or_edits && self.physical_key == Some(bound)
+    }
+}
+
 /// The press `event` is, if it is one. `held` is the modifiers held this
 /// frame. A modifier key on its own is no press: it arrives as a key event
 /// before the key it modifies. egui-winit sends Cmd/Ctrl with C, X or V as
@@ -750,9 +765,7 @@ impl KeyBinding {
     fn matches(self, press: &Press, by_position: bool) -> bool {
         let trigger = press.trigger == self.trigger
             || match self.trigger {
-                Trigger::Key(bound) => {
-                    by_position && !is_letter(bound) && press.physical_key == Some(bound)
-                }
+                Trigger::Key(bound) => by_position && press.matches_position_of(bound),
                 Trigger::Mouse(_) => false,
             };
         trigger && press.modifiers.matches_logically(self.modifiers())
@@ -766,7 +779,7 @@ impl KeyBinding {
         }
         match (self.trigger, press.trigger) {
             (Trigger::Key(bound), Trigger::Key(pressed)) => {
-                pressed == bound || (!is_letter(bound) && press.physical_key == Some(bound))
+                pressed == bound || press.matches_position_of(bound)
             }
             (bound, pressed) => bound == pressed,
         }
@@ -836,6 +849,30 @@ impl KeyBinding {
         }
         Some(binding)
     }
+}
+
+/// A key that moves the focus, the selection or a text cursor, or edits,
+/// rather than typing a character.
+fn moves_or_edits(key: egui::Key) -> bool {
+    use egui::Key;
+    matches!(
+        key,
+        Key::ArrowLeft
+            | Key::ArrowRight
+            | Key::ArrowUp
+            | Key::ArrowDown
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Insert
+            | Key::Delete
+            | Key::Backspace
+            | Key::Enter
+            | Key::Escape
+            | Key::Tab
+            | Key::Space
+    )
 }
 
 fn is_letter(key: egui::Key) -> bool {
