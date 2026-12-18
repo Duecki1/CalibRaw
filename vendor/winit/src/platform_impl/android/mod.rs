@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use android_activity::input::{InputEvent, KeyAction, Keycode, MotionAction};
+use android_activity::input::{InputEvent, KeyAction, Keycode, MetaState, MotionAction};
 use android_activity::{
     AndroidApp, AndroidAppWaker, ConfigurationRef, InputStatus, MainEvent, Rect,
 };
@@ -18,6 +18,7 @@ use crate::error;
 use crate::error::EventLoopError;
 use crate::event::{self, Force, InnerSizeWriter, StartCause};
 use crate::event_loop::{self, ActiveEventLoop as RootAEL, ControlFlow, DeviceEvents};
+use crate::keyboard::ModifiersState;
 use crate::platform::pump_events::PumpStatus;
 use crate::platform_impl::Fullscreen;
 use crate::window::{
@@ -143,6 +144,9 @@ pub struct EventLoop<T: 'static> {
     cause: StartCause,
     ignore_volume_keys: bool,
     combining_accent: Option<char>,
+    /// CalibRaw patch: the modifiers last reported through
+    /// `WindowEvent::ModifiersChanged`, which upstream never sends on Android.
+    modifiers: ModifiersState,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -199,6 +203,7 @@ impl<T: 'static> EventLoop<T> {
             cause: StartCause::Init,
             ignore_volume_keys: attributes.ignore_volume_keys,
             combining_accent: None,
+            modifiers: ModifiersState::empty(),
         })
     }
 
@@ -241,6 +246,9 @@ impl<T: 'static> EventLoop<T> {
                 },
                 MainEvent::LostFocus => {
                     HAS_FOCUS.store(false, Ordering::Relaxed);
+                    // CalibRaw patch: consumers drop held modifiers when the
+                    // window loses focus, so the next event reports them again.
+                    self.modifiers = ModifiersState::empty();
                     callback(
                         event::Event::WindowEvent {
                             window_id: window::WindowId(WindowId),
@@ -382,9 +390,14 @@ impl<T: 'static> EventLoop<T> {
     {
         let mut input_status = InputStatus::Handled;
         match event {
+            // CalibRaw patch: a joystick (a gamepad's sticks and hat) reports
+            // axis values, not window positions, so it must not become touches.
+            InputEvent::MotionEvent(motion_event)
+                if motion_event.source().is_joystick_class() => {},
             InputEvent::MotionEvent(motion_event) => {
                 let window_id = window::WindowId(WindowId);
                 let device_id = event::DeviceId(DeviceId(motion_event.device_id()));
+                self.sync_modifiers(motion_event.meta_state(), callback);
 
                 let phase = match motion_event.action() {
                     MotionAction::Down | MotionAction::PointerDown => {
@@ -443,6 +456,7 @@ impl<T: 'static> EventLoop<T> {
                         input_status = InputStatus::Unhandled
                     },
                     keycode => {
+                        self.sync_modifiers(key.meta_state(), callback);
                         let state = match key.action() {
                             KeyAction::Down => event::ElementState::Pressed,
                             KeyAction::Up => event::ElementState::Released,
@@ -488,6 +502,30 @@ impl<T: 'static> EventLoop<T> {
         }
 
         input_status
+    }
+
+    /// CalibRaw patch: reports the modifiers held during an input event when
+    /// they differ from the last ones reported. Android carries them on every
+    /// key and motion event as its meta state (NDK `AKeyEvent_getMetaState`,
+    /// `AMotionEvent_getMetaState`) instead of sending a change event.
+    fn sync_modifiers<F>(&mut self, meta: MetaState, callback: &mut F)
+    where
+        F: FnMut(event::Event<T>, &RootAEL),
+    {
+        let mut modifiers = ModifiersState::empty();
+        modifiers.set(ModifiersState::SHIFT, meta.shift_on());
+        modifiers.set(ModifiersState::CONTROL, meta.ctrl_on());
+        modifiers.set(ModifiersState::ALT, meta.alt_on());
+        modifiers.set(ModifiersState::SUPER, meta.meta_on());
+        if modifiers == self.modifiers {
+            return;
+        }
+        self.modifiers = modifiers;
+        let event = event::Event::WindowEvent {
+            window_id: window::WindowId(WindowId),
+            event: event::WindowEvent::ModifiersChanged(modifiers.into()),
+        };
+        callback(event, self.window_target());
     }
 
     pub fn run<F>(mut self, event_handler: F) -> Result<(), EventLoopError>

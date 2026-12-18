@@ -1,7 +1,7 @@
 # CalibRaw's winit patch
 
 Source: the published `winit` 0.30.13 crate, with its Apache-2.0 license retained.
-All upstream source is unchanged except the two patches below.
+All upstream source is unchanged except the patches below.
 
 ## Android: Destroy and recreation
 
@@ -20,6 +20,22 @@ eframe's default caches the loop in thread-local storage, which otherwise drops
 only after android-activity has notified Java that the native thread stopped.
 That lets the next Activity race the old loop's guard reset. The owned loop
 instead drops before `android_main` returns and before that notification.
+
+## Android: keyboard modifiers and joystick motion
+
+- `src/platform_impl/android/mod.rs`: `sync_modifiers` sends
+  `WindowEvent::ModifiersChanged` before a key or motion event whose meta state
+  (`AKeyEvent_getMetaState`, `AMotionEvent_getMetaState`) holds other
+  modifiers than the last one reported, and `LostFocus` forgets them.
+  Upstream 0.30 never sends the event on Android, and egui-winit reads Shift,
+  Ctrl, Alt and Meta only from it, so every hardware-keyboard shortcut arrived
+  without its modifiers (Ctrl+F as F, Ctrl+1 as 1).
+- The same file drops motion events from joystick-class sources (a gamepad's
+  sticks and hat). Upstream turns every motion event into touches, so a stick
+  moved the pointer to the window's top-left corner.
+
+No upstream release or pull request with either fix was found when the patch
+was written; remove it when one ships.
 
 ## macOS: forward `application:openURLs:`
 
