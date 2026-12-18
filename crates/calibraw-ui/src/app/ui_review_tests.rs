@@ -20,7 +20,9 @@
 //! selects from these captures. Reuse a directory to replace the same
 //! captures, or separate baseline/after directories for manual comparison.
 //! A child test process isolates config/cache without mutating this process's
-//! environment. The parent bounds the entire capture, including GPU startup.
+//! environment, in a fixed `calibraw-ui-review` folder of the system temporary
+//! directory so shown paths match between runs; one review runs at a time.
+//! The parent bounds the entire capture, including GPU startup.
 
 use super::*;
 use crate::appearance::{UiDensity, UiScale};
@@ -877,10 +879,27 @@ fn gpu_ui_review() {
         return;
     }
 
-    let isolated = tempfile::tempdir().expect("create isolated review config/cache");
-    let config = isolated.path().join("config");
-    let cache = isolated.path().join("cache");
-    let data = isolated.path().join("data");
+    // The isolated config, cache and library live at one fixed path rather
+    // than a random temporary one, so paths the UI shows (the Info panel's
+    // Location) are the same in every run. The lock, released when this
+    // process exits, keeps a second review from sharing the folder; a run
+    // that fails leaves it for inspection and the next run clears it.
+    let review_lock = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(std::env::temp_dir().join("calibraw-ui-review.lock"))
+        .expect("open review lock file");
+    review_lock.lock().expect("lock review folder");
+    let isolated = std::env::temp_dir().join("calibraw-ui-review");
+    match std::fs::remove_dir_all(&isolated) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("clear {}: {error}", isolated.display()),
+    }
+    let config = isolated.join("config");
+    let cache = isolated.join("cache");
+    let data = isolated.join("data");
     for folder in [&config, &cache, &data] {
         std::fs::create_dir_all(folder).unwrap();
     }
@@ -892,7 +911,7 @@ fn gpu_ui_review() {
             "--nocapture",
             "--test-threads=1",
         ])
-        .env(CHILD_ROOT, isolated.path())
+        .env(CHILD_ROOT, &isolated)
         .env("CALIBRAW_UI_REVIEW_DIR", &output)
         .env("XDG_CONFIG_HOME", &config)
         .env("XDG_CACHE_HOME", &cache)
@@ -905,6 +924,7 @@ fn gpu_ui_review() {
     loop {
         if let Some(status) = child.try_wait().expect("poll screenshot test process") {
             assert!(status.success(), "screenshot test process failed: {status}");
+            std::fs::remove_dir_all(&isolated).expect("remove isolated review config/cache");
             break;
         }
         if started.elapsed() >= CAPTURE_TIMEOUT {
@@ -1327,7 +1347,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         } else if app.library.folder() != Some(library_folder.as_path()) {
                             app.library.open_folder(library_folder.clone(), &context);
                         }
-                        wait_for_library(&mut app, library_photos.len(), &mut run_frame);
+                        wait_for_library(&mut app, &context, library_photos.len(), &mut run_frame);
                         for (name, rating, flag, edited) in LIBRARY_REVIEWS {
                             let asset = app
                                 .library
@@ -1813,6 +1833,15 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         _ => guide_events(case.guide, settle_frame, accessible.as_ref(), screen)
                             .unwrap_or_else(|label| panic!("{name}: a control labelled {label}")),
                     };
+                    // Usage totals are wall-clock time: restarted every frame
+                    // from zero, they read 0s however long the review takes.
+                    // A running editing timer stays running.
+                    app.usage.app_persisted = Duration::ZERO;
+                    app.usage.app_started_at = Instant::now();
+                    app.usage.raw_accumulated = Duration::ZERO;
+                    if let Some(started) = &mut app.usage.raw_active_since {
+                        *started = Instant::now();
+                    }
                     let mut output = context.run_ui(
                         egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
@@ -2243,19 +2272,44 @@ fn take_document_pipeline(app: &mut CalibRawApp) -> RawGpuPipeline {
 
 /// Runs frames until the listed photos have their previews, so a capture
 /// does not depend on how long scans and preview extraction take.
+///
+/// In the media library a loaded preview brings the sidecar's badges, which
+/// replace the reviews the caller shows afterwards, so no load may still be
+/// running then. The background pass finishes before the grid is drawn: a
+/// tile drawn while its preview loads asks for it again, and that second
+/// load can arrive at any later frame. A tile then shows its preview kept in
+/// memory, and asks for the decoded one only where their sizes differ, until
+/// its preview has the decoded size.
 fn wait_for_library(
     app: &mut CalibRawApp,
+    context: &egui::Context,
     count: usize,
     run_frame: &mut impl FnMut(&mut CalibRawApp),
 ) {
     let started = Instant::now();
+    while app.library.is_scanning()
+        || app
+            .library
+            .thumbnail_background_progress()
+            .is_some_and(|progress| progress.stage == crate::ui::library::ThumbnailStage::Previews)
+    {
+        assert!(
+            started.elapsed() < LIBRARY_TIMEOUT,
+            "the review library did not load within {LIBRARY_TIMEOUT:?}"
+        );
+        app.library.poll(context);
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let loaded = |app: &CalibRawApp| {
         let entries = app.library.filmstrip_entry_indices();
         entries.len() == count
             && entries.iter().all(|index| {
-                app.library
-                    .filmstrip_item(*index)
-                    .is_some_and(|item| item.texture.is_some())
+                app.library.filmstrip_item(*index).is_some_and(|item| {
+                    item.texture.as_ref().is_some_and(|texture| {
+                        let [width, height] = texture.size();
+                        item.thumbnail_size == Some([width as u32, height as u32])
+                    })
+                })
             })
     };
     while !loaded(app) {
