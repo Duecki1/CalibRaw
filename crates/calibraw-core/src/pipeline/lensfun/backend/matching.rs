@@ -84,22 +84,31 @@ struct LensQuery<'a> {
     focal_length: f32,
 }
 
+/// Whether an automatic match may use Lensfun's camera-filtered name search or
+/// must rank the supplied catalog itself. The latter also covers adapted lenses
+/// that Lensfun does not list as compatible with the camera's mount.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AutoMatchScope {
+    Compatible,
+    All,
+}
+
 /// Picks the profile for the RAW's lens: by its EXIF name, then by the name
 /// its maker note's lens ID gives, then, for a camera with a built-in lens
-/// that names none, by the camera. `catalog` lists the profiles that fit the
-/// camera, or every profile when the camera is unknown.
+/// that names none, by the camera. `catalog` lists the profiles to consider.
 pub(super) fn find_auto_lens(
     database: &Database,
     camera: Option<*const lfCamera>,
     raw: &LoadedRaw,
     catalog: &[LensfunLens],
+    scope: AutoMatchScope,
 ) -> Option<LensfunLens> {
     let exif = LensQuery {
         make: &raw.lens_make,
         model: &raw.lens_model,
         focal_length: raw.focal_length,
     };
-    if let Some(found) = find_named_lens(database, camera, &exif, catalog) {
+    if let Some(found) = find_named_lens(database, camera, &exif, catalog, scope) {
         return Some(found);
     }
     let makernote = raw.makernote_lens_model.trim();
@@ -109,12 +118,16 @@ pub(super) fn find_auto_lens(
             model: makernote,
             focal_length: raw.focal_length,
         };
-        if let Some(found) = find_named_lens(database, camera, &query, catalog) {
+        if let Some(found) = find_named_lens(database, camera, &query, catalog, scope) {
             return Some(found);
         }
     }
     let camera = camera?;
-    if raw.lens_model.trim().is_empty() && makernote.is_empty() && is_own_body(camera, raw) {
+    if scope == AutoMatchScope::Compatible
+        && raw.lens_model.trim().is_empty()
+        && makernote.is_empty()
+        && is_own_body(camera, raw)
+    {
         return built_in_lens(database, camera, &exif, catalog);
     }
     None
@@ -158,19 +171,20 @@ fn built_in_lens(
     Some(first.clone())
 }
 
-/// Picks the profile for the lens `raw` names; `catalog` as for
+/// Picks the profile for the lens `raw` names; `catalog` and `scope` as for
 /// [`find_auto_lens`].
 fn find_named_lens(
     database: &Database,
     camera: Option<*const lfCamera>,
     raw: &LensQuery<'_>,
     catalog: &[LensfunLens],
+    scope: AutoMatchScope,
 ) -> Option<LensfunLens> {
     if raw.model.trim().is_empty() {
         return None;
     }
 
-    let mut candidates = if let Some(camera) = camera {
+    let mut candidates = if let (AutoMatchScope::Compatible, Some(camera)) = (scope, camera) {
         let maker = if raw.make.trim().is_empty() {
             None
         } else {
@@ -217,7 +231,8 @@ fn find_named_lens(
         }
     }
 
-    if camera.is_some()
+    if scope == AutoMatchScope::Compatible
+        && camera.is_some()
         && candidates.len() == 1
         && profile_supports_capture(database, camera, raw, &candidates[0])
     {
@@ -755,23 +770,73 @@ pub(super) fn find_lens(
     find_lens_in_database(database, selection)
 }
 
+/// Every profile named by `selection`, in Lensfun's preference order.
+/// Lensfun keeps separate profiles with the same name for different sensor
+/// crop factors; later ones can carry calibrations the camera-matched profile
+/// lacks. Without a camera match the database order is kept.
+pub(super) fn find_selected_lenses(
+    database: &Database,
+    camera: Option<*const lfCamera>,
+    selection: &LensfunLens,
+) -> Vec<*const lfLens> {
+    if let Some(camera) = camera {
+        if let (Ok(maker), Ok(model)) = (
+            CString::new(selection.maker.as_str()),
+            CString::new(selection.model.as_str()),
+        ) {
+            let list = OwnedPointerList {
+                pointer: unsafe {
+                    lf_db_find_lenses(database.0, camera, maker.as_ptr(), model.as_ptr(), 0)
+                },
+            };
+            let lenses = list
+                .values()
+                .into_iter()
+                .filter(|&pointer| {
+                    // SAFETY: `OwnedPointerList` returns only non-null lenses
+                    // the database owns.
+                    let lens = unsafe { &*pointer };
+                    lens_matches_selection(lens, selection)
+                })
+                .collect::<Vec<_>>();
+            if !lenses.is_empty() {
+                return lenses;
+            }
+        }
+    }
+
+    find_lenses_in_database(database, selection)
+}
+
 /// Compares every name a profile has, so a selection saved before the profile
 /// gained a translated name still finds it: Lensfun master gives many lenses
 /// an `en` manufacturer name, which `lens_name` now returns.
 fn find_lens_in_database(database: &Database, selection: &LensfunLens) -> Option<*const lfLens> {
-    let has_name = |names: *mut c_char, wanted: &str| {
-        multilingual_variants(names)
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(wanted))
-    };
+    find_lenses_in_database(database, selection)
+        .into_iter()
+        .next()
+}
+
+fn find_lenses_in_database(database: &Database, selection: &LensfunLens) -> Vec<*const lfLens> {
     pointer_list(unsafe { lf_db_get_lenses(database.0) })
         .into_iter()
-        .find(|&pointer| {
+        .filter(|&pointer| {
             // SAFETY: `pointer_list` returns only non-null lenses the database owns.
             let lens = unsafe { &*pointer };
-            has_name(lens.Model, &selection.model)
-                && (selection.maker.trim().is_empty() || has_name(lens.Maker, &selection.maker))
+            lens_matches_selection(lens, selection)
         })
+        .collect()
+}
+
+fn lens_matches_selection(lens: &lfLens, selection: &LensfunLens) -> bool {
+    has_lens_name(lens.Model, &selection.model)
+        && (selection.maker.trim().is_empty() || has_lens_name(lens.Maker, &selection.maker))
+}
+
+fn has_lens_name(names: *mut c_char, wanted: &str) -> bool {
+    multilingual_variants(names)
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(wanted))
 }
 
 #[derive(Clone, Copy)]

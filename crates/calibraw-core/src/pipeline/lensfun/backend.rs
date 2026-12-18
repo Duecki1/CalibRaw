@@ -86,17 +86,27 @@ fn catalog_from(database: &Database, raw: &LoadedRaw) -> Result<LensfunCatalog> 
         });
 
     // The picker always lists every profile: a camera that is missing or
-    // misidentified must not hide the lens the user needs. Only the automatic
-    // match is limited to profiles that fit the matched camera.
+    // misidentified must not hide the lens the user needs. The automatic match
+    // prefers profiles that fit the matched camera and falls back to the whole
+    // catalog only when that finds nothing, so adapted lenses, which Lensfun
+    // files under their own mount, are still found. The same uniqueness checks
+    // apply to both passes.
     let mut lenses = all_lenses(database);
     sort_and_deduplicate_lenses(&mut lenses);
     let auto_match = match camera {
         Some(camera) => {
             let mut compatible = compatible_lenses(database, camera);
             sort_and_deduplicate_lenses(&mut compatible);
-            find_auto_lens(database, Some(camera), raw, &compatible)
+            find_auto_lens(
+                database,
+                Some(camera),
+                raw,
+                &compatible,
+                AutoMatchScope::Compatible,
+            )
+            .or_else(|| find_auto_lens(database, Some(camera), raw, &lenses, AutoMatchScope::All))
         }
-        None => find_auto_lens(database, None, raw, &lenses),
+        None => find_auto_lens(database, None, raw, &lenses, AutoMatchScope::All),
     };
     let message = if let Some(found) = &auto_match {
         format!("Auto-detected {} from RAW metadata", found.label())
@@ -148,9 +158,44 @@ struct ConfiguredCorrection {
 impl ConfiguredCorrection {
     fn new(database: &Database, raw: &LoadedRaw, selection: &LensfunLens) -> Result<Self> {
         let camera = find_camera(database, &raw.camera_make, &raw.camera_model);
-        let lens = find_lens(database, camera, selection)
-            .ok_or_else(|| anyhow!("Lensfun has no profile for {}", selection.label()))?;
+        let lenses = find_selected_lenses(database, camera, selection);
+        if lenses.is_empty() {
+            return Err(anyhow!("Lensfun has no profile for {}", selection.label()));
+        }
+        // A same-named profile for another crop may carry the corrections
+        // this one lacks, so try later profiles before giving up.
+        let mut fallback = None;
+        let mut first_error = None;
+        for lens in lenses {
+            match Self::for_lens(camera, raw, selection, lens) {
+                Ok(correction) if correction.has_requested(&selection.corrections) => {
+                    return Ok(correction);
+                }
+                Ok(correction) => {
+                    fallback.get_or_insert(correction);
+                }
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        if let Some(correction) = fallback {
+            return Ok(correction);
+        }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        Err(anyhow!(
+            "the selected Lensfun profile contains no applicable data for the chosen corrections"
+        ))
+    }
 
+    fn for_lens(
+        camera: Option<*const lfCamera>,
+        raw: &LoadedRaw,
+        selection: &LensfunLens,
+        lens: *const lfLens,
+    ) -> Result<Self> {
         let lens_fields =
             lens_fields(lens).ok_or_else(|| anyhow!("Lensfun returned a null lens profile"))?;
         let crop = camera
@@ -227,6 +272,16 @@ impl ConfiguredCorrection {
             early_flags,
             geometry,
         })
+    }
+
+    fn has_requested(&self, corrections: &LensfunCorrections) -> bool {
+        let vignetting = !corrections.vignetting || self.early_flags & LF_MODIFY_VIGNETTING != 0;
+        let geometry = !corrections.geometry
+            || self.early_flags & LF_MODIFY_TCA != 0
+            || self.geometry.as_ref().is_some_and(|(_, flags)| {
+                flags & (LF_MODIFY_DISTORTION | LF_MODIFY_GEOMETRY | LF_MODIFY_SCALE) != 0
+            });
+        vignetting && geometry
     }
 
     fn apply(&self, raw: &LoadedRaw) -> Result<LoadedRaw> {
