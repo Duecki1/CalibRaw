@@ -481,6 +481,7 @@ impl Sidebar {
                 }
             }
         }
+        Self::delete_on_key(&response, MaskDeleteTarget::Group(index), &mask.name);
         // A secondary click opens the menu, and on touch screens a long press.
         moduwu_design::context_menu(&response, |ui| {
             Self::mask_group_context_menu(ui, mask, can_add_group, can_export, index, requests);
@@ -688,6 +689,13 @@ impl Sidebar {
                 });
                 state.hover_group = None;
             }
+        }
+        if menu.can_delete {
+            let target = MaskDeleteTarget::Component {
+                mask_index,
+                component_index,
+            };
+            Self::delete_on_key(&response, target, &component.name);
         }
         // A secondary click opens the menu, and on touch screens a long press.
         moduwu_design::context_menu(&response, |ui| {

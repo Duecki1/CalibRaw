@@ -236,6 +236,19 @@ impl Sidebar {
         });
     }
 
+    /// Delete or Backspace on the focused row of `target` asks to delete it,
+    /// as its menu's Delete does.
+    pub(super) fn delete_on_key(response: &egui::Response, target: MaskDeleteTarget, name: &str) {
+        let pressed = response.has_focus()
+            && response.ctx.input_mut(|input| {
+                input.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
+                    || input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
+            });
+        if pressed {
+            Self::open_mask_delete_dialog(&response.ctx, target, name.to_owned());
+        }
+    }
+
     fn open_mask_delete_dialog(ctx: &egui::Context, target: MaskDeleteTarget, name: String) {
         ctx.data_mut(|data| {
             data.insert_temp(
