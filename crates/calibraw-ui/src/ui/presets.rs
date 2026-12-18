@@ -597,7 +597,8 @@ fn show_preset_row(
         if response.clicked() {
             *action = Some(PresetAction::Apply(entry.path.clone()));
         }
-        response.hovered() && !egui::Popup::is_any_open(ui.ctx())
+        // The keyboard previews the row it rests on, as the pointer does.
+        (response.hovered() || response.has_focus()) && !egui::Popup::is_any_open(ui.ctx())
     })
     .inner
 }
@@ -740,7 +741,7 @@ fn show_preset_list(
         if response.clicked() {
             *action = Some(PresetAction::Apply(entry.path.clone()));
         }
-        if response.hovered() && !egui::Popup::is_any_open(ui.ctx()) {
+        if (response.hovered() || response.has_focus()) && !egui::Popup::is_any_open(ui.ctx()) {
             hovered = Some(entry.path.clone());
         }
     }

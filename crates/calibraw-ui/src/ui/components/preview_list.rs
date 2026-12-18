@@ -162,7 +162,8 @@ fn show_items<K: Clone>(
 }
 
 /// Draws `item` with `row` and records it in `response` when it is clicked
-/// or, when `previews`, hovered.
+/// or, when `previews`, hovered or focused: the keyboard previews the row it
+/// rests on as the pointer does. egui focuses a row only from the keyboard.
 fn show_item<K: Clone>(
     ui: &mut Ui,
     item: PreviewListItem<K>,
@@ -182,7 +183,7 @@ fn show_item<K: Clone>(
     if shown.clicked() {
         response.clicked = Some(key.clone());
     }
-    if previews && shown.hovered() && enabled {
+    if previews && (shown.hovered() || shown.has_focus()) && enabled {
         response.hovered = Some(key);
     }
 }

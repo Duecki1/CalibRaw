@@ -110,7 +110,8 @@ impl Sidebar {
             if response.clicked() {
                 *enabled = !on;
             }
-            paint_clipping_corner(ui, corner, *enabled, color, response.hovered());
+            let lit = response.hovered() || response.has_focus();
+            paint_clipping_corner(ui, corner, *enabled, color, lit);
         }
 
         let selected = Self::histogram_channel(ui.ctx());
@@ -138,7 +139,7 @@ impl Sidebar {
         channel_button.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("Histogram"))
         });
-        if channel_button.hovered() {
+        if channel_button.hovered() || channel_button.has_focus() {
             ui.painter()
                 .rect_filled(channel_rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
         }

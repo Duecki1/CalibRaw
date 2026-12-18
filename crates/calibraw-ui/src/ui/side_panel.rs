@@ -121,8 +121,9 @@ fn show_history(ui: &mut Ui, app: &mut CalibRawApp) {
                 ui.data_mut(|data| data.insert_temp(shown_current, entry.id));
             } else if row.clicked() {
                 jump = Some(entry.id);
-            } else if row.hovered() && pointer_previews(ui) {
+            } else if (row.hovered() || row.has_focus()) && pointer_previews(ui) {
                 // A touch has no hover; a tap returns to the state directly.
+                // The keyboard previews the row it rests on.
                 hovered = Some(entry.id);
             }
         }
