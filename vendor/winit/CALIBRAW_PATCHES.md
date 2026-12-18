@@ -44,6 +44,19 @@ instead drops before `android_main` returns and before that notification.
 No upstream release or pull request with these fixes was found when the patch
 was written; remove it when one ships.
 
+## Android: game controller input
+
+- `src/platform/android.rs`: `set_gamepad_handler`, a public function, with the
+  `GamepadInput` and `GamepadButton` types it receives.
+- `src/platform_impl/android/mod.rs`: with a handler set, joystick-class motion
+  events pass the left stick (`AXIS_X`, `AXIS_Y`) and the hat (`AXIS_HAT_X`,
+  `AXIS_HAT_Y`) to it, y turned to point up, and the `KEYCODE_BUTTON_*` keys
+  pass to it as buttons, their repeats dropped. Handling them keeps Android
+  from turning an unhandled B into Back. The D-pad's keys stay arrows.
+
+Upstream 0.30 names gamepad buttons `Key::Unidentified`, which egui drops, and
+has no event for joystick axes. Nothing changes unless a handler is set.
+
 ## macOS: forward `application:openURLs:`
 
 - `src/platform/macos.rs`: `set_open_files_handler`, a public function.

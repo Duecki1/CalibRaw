@@ -392,6 +392,11 @@ native JPEG-XL runtime dependency. The complete resolved notices for Rawler and
 its dependencies are included in `THIRD_PARTY_LICENSES.md`.
 JPEG XL export uses the pure-Rust `zune-jpegxl` encoder, licensed under
 MIT OR Apache-2.0 OR Zlib, without a native codec runtime.
+Desktop builds read game controllers with
+[gilrs 0.11](https://gitlab.com/gilrs-project/gilrs), licensed under
+Apache-2.0 OR MIT. It embeds the controller mappings of
+[SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB),
+Copyright (C) 1997-2025 Sam Lantinga, under the zlib license.
 
 Resolved Rust crate names, versions, and checksums are recorded in
 `Cargo.lock`. Each crate retains the license declared by its package and source

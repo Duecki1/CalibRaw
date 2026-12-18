@@ -7,7 +7,7 @@ use super::service::{
     PickerResult, Platform, PublishFolder, PublishedExport, ReplayVideoEncoder, StagedFilesResult,
     TaskNotification,
 };
-use super::PlatformCaps;
+use super::{GamepadButton, GamepadInput, GamepadStick, PlatformCaps};
 use crate::pipeline::RawThumbnail;
 use crate::sidecar::xmp_review::{XmpReview, XmpSidecarName};
 use crate::sidecar::{
@@ -135,8 +135,48 @@ pub(crate) struct AndroidPlatform {
 
 impl AndroidPlatform {
     pub(crate) fn new(app: AndroidApp) -> Arc<Self> {
+        winit::platform::android::set_gamepad_handler(queue_gamepad_input);
         Arc::new(Self { app })
     }
+}
+
+/// Game controller input from the patched winit, until the next frame takes
+/// it. winit calls its handler on the UI thread, between frames.
+static GAMEPAD_INPUT: std::sync::Mutex<Vec<GamepadInput>> = std::sync::Mutex::new(Vec::new());
+
+fn queue_gamepad_input(input: winit::platform::android::GamepadInput) {
+    use winit::platform::android::{GamepadButton as Button, GamepadInput as Input};
+    let mapped: Vec<GamepadInput> = match input {
+        Input::Button { button, pressed } => {
+            let button = match button {
+                Button::A => GamepadButton::South,
+                Button::B => GamepadButton::East,
+                Button::L1 => GamepadButton::LeftBumper,
+                Button::R1 => GamepadButton::RightBumper,
+                Button::L2 => GamepadButton::LeftTrigger,
+                Button::R2 => GamepadButton::RightTrigger,
+                Button::Start => GamepadButton::Start,
+                _ => return,
+            };
+            vec![GamepadInput::Button { button, pressed }]
+        }
+        Input::Axes { stick, hat } => vec![
+            GamepadInput::Stick {
+                stick: GamepadStick::Left,
+                position: stick,
+            },
+            GamepadInput::Stick {
+                stick: GamepadStick::Hat,
+                position: hat,
+            },
+        ],
+    };
+    GAMEPAD_INPUT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .extend(mapped);
+    // The handler takes the event from winit, so egui asks for no frame.
+    calibraw_ffi::request_repaint();
 }
 
 impl Platform for AndroidPlatform {
@@ -169,6 +209,14 @@ impl Platform for AndroidPlatform {
 
     fn system_bar_insets_points(&self, pixels_per_point: f32) -> [f32; 4] {
         calibraw_ffi::system_bar_insets_points(pixels_per_point)
+    }
+
+    fn take_gamepad_input(&self, input: &mut Vec<GamepadInput>) {
+        input.append(
+            &mut GAMEPAD_INPUT
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
     }
 
     fn hardware_keyboard(&self) -> bool {

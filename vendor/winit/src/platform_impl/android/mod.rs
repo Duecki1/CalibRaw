@@ -3,10 +3,12 @@ use std::collections::VecDeque;
 use std::hash::Hash;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use android_activity::input::{InputEvent, KeyAction, Keycode, MetaState, MotionAction};
+use android_activity::input::{
+    Axis, InputEvent, KeyAction, Keycode, MetaState, MotionAction, MotionEvent,
+};
 use android_activity::{
     AndroidApp, AndroidAppWaker, ConfigurationRef, InputStatus, MainEvent, Rect,
 };
@@ -19,6 +21,7 @@ use crate::error::EventLoopError;
 use crate::event::{self, Force, InnerSizeWriter, StartCause};
 use crate::event_loop::{self, ActiveEventLoop as RootAEL, ControlFlow, DeviceEvents};
 use crate::keyboard::ModifiersState;
+use crate::platform::android::{GamepadButton, GamepadInput};
 use crate::platform::pump_events::PumpStatus;
 use crate::platform_impl::Fullscreen;
 use crate::window::{
@@ -34,6 +37,46 @@ pub(crate) use crate::cursor::{
 pub(crate) use crate::icon::NoIcon as PlatformIcon;
 
 static HAS_FOCUS: AtomicBool = AtomicBool::new(true);
+
+/// CalibRaw patch: the receiver of game controller input; see
+/// `crate::platform::android::set_gamepad_handler`.
+static GAMEPAD_HANDLER: OnceLock<fn(GamepadInput)> = OnceLock::new();
+
+pub(crate) fn set_gamepad_handler(handler: fn(GamepadInput)) {
+    let _ = GAMEPAD_HANDLER.set(handler);
+}
+
+/// The game controller button of `keycode`, for the `KEYCODE_BUTTON_*` codes
+/// a gamepad sends.
+fn gamepad_button(keycode: Keycode) -> Option<GamepadButton> {
+    Some(match keycode {
+        Keycode::ButtonA => GamepadButton::A,
+        Keycode::ButtonB => GamepadButton::B,
+        Keycode::ButtonX => GamepadButton::X,
+        Keycode::ButtonY => GamepadButton::Y,
+        Keycode::ButtonL1 => GamepadButton::L1,
+        Keycode::ButtonR1 => GamepadButton::R1,
+        Keycode::ButtonL2 => GamepadButton::L2,
+        Keycode::ButtonR2 => GamepadButton::R2,
+        Keycode::ButtonThumbl => GamepadButton::ThumbLeft,
+        Keycode::ButtonThumbr => GamepadButton::ThumbRight,
+        Keycode::ButtonStart => GamepadButton::Start,
+        Keycode::ButtonSelect => GamepadButton::Select,
+        Keycode::ButtonMode => GamepadButton::Mode,
+        _ => return None,
+    })
+}
+
+/// The left stick and the hat of a joystick motion event. Android's
+/// `AXIS_Y` and `AXIS_HAT_Y` run from -1 at the top to 1 at the bottom
+/// (`android.view.MotionEvent`), so y is turned to point up.
+fn gamepad_axes(motion_event: &MotionEvent<'_>) -> GamepadInput {
+    let pointer = motion_event.pointer_at_index(0);
+    GamepadInput::Axes {
+        stick: [pointer.axis_value(Axis::X), -pointer.axis_value(Axis::Y)],
+        hat: [pointer.axis_value(Axis::HatX), -pointer.axis_value(Axis::HatY)],
+    }
+}
 
 /// Returns the minimum `Option<Duration>`, taking into account that `None`
 /// equates to an infinite timeout, not a zero timeout (so can't just use
@@ -391,9 +434,15 @@ impl<T: 'static> EventLoop<T> {
         let mut input_status = InputStatus::Handled;
         match event {
             // CalibRaw patch: a joystick (a gamepad's sticks and hat) reports
-            // axis values, not window positions, so it must not become touches.
+            // axis values, not window positions, so it must not become touches;
+            // they go to the gamepad handler, if one is set.
             InputEvent::MotionEvent(motion_event)
-                if motion_event.source().is_joystick_class() => {},
+                if motion_event.source().is_joystick_class() =>
+            {
+                if let Some(handler) = GAMEPAD_HANDLER.get() {
+                    handler(gamepad_axes(motion_event));
+                }
+            },
             InputEvent::MotionEvent(motion_event) => {
                 let window_id = window::WindowId(WindowId);
                 let device_id = event::DeviceId(DeviceId(motion_event.device_id()));
@@ -454,6 +503,24 @@ impl<T: 'static> EventLoop<T> {
                         if self.ignore_volume_keys =>
                     {
                         input_status = InputStatus::Unhandled
+                    },
+                    // CalibRaw patch: gamepad buttons go to the gamepad handler.
+                    // Handling them keeps Android from turning B into Back.
+                    keycode if GAMEPAD_HANDLER.get().is_some() && gamepad_button(keycode).is_some() => {
+                        let (Some(handler), Some(button)) =
+                            (GAMEPAD_HANDLER.get(), gamepad_button(keycode))
+                        else {
+                            return input_status;
+                        };
+                        match key.action() {
+                            KeyAction::Down if key.repeat_count() == 0 => {
+                                handler(GamepadInput::Button { button, pressed: true })
+                            },
+                            KeyAction::Up => {
+                                handler(GamepadInput::Button { button, pressed: false })
+                            },
+                            _ => {},
+                        }
                     },
                     keycode => {
                         self.sync_modifiers(key.meta_state(), callback);

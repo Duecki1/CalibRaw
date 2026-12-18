@@ -333,6 +333,9 @@ pub(crate) trait Platform: Send + Sync {
     /// Moves the input the window backend does not forward (the touchpad
     /// pinch on Wayland), received since the last frame, into `events`.
     fn take_input_events(&self, _events: &mut Vec<eframe::egui::Event>) {}
+    /// Moves the game controller input received since the last frame into
+    /// `input`.
+    fn take_gamepad_input(&self, _input: &mut Vec<super::GamepadInput>) {}
     /// What the keyboard layout in use types on the keys that differ between
     /// layouts, for shortcut labels. Called on the UI thread once a frame;
     /// `None` where the system does not say.

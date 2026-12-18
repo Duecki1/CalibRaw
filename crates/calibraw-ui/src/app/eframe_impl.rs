@@ -247,6 +247,8 @@ impl CalibRawApp {
     /// Edit-history, save, image-navigation and review shortcuts. The
     /// library grid handles its own keys, as they depend on its layout.
     fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // Taken every frame, so none waits for a later screen.
+        let gamepad_commands = self.gamepad.take_commands();
         if self.caps().is_desktop() {
             self.handle_settings_request(ctx);
         } else if self.android_foreground_task_active() {
@@ -256,6 +258,7 @@ impl CalibRawApp {
         self.handle_sidecar_shortcut(ctx);
         self.handle_screen_shortcuts(ctx);
         if self.ui.active_tab == AppTab::Develop {
+            Develop::handle_gamepad_commands(ctx, self, frame, &gamepad_commands);
             Develop::handle_shortcuts(ctx, self, frame);
         }
     }
@@ -726,8 +729,14 @@ impl eframe::App for CalibRawApp {
         self.platform.set_back_navigation_active(handles_back);
     }
 
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.platform.take_input_events(&mut raw_input.events);
+        let mut gamepad = Vec::new();
+        self.platform.take_gamepad_input(&mut gamepad);
+        let time = raw_input.time.unwrap_or_default();
+        if let Some(repeat) = self.gamepad.feed(&gamepad, time, &mut raw_input.events) {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(repeat));
+        }
         self.paste_from_system_clipboard(&mut raw_input.events);
         super::set_keyboard_layout(self.platform.keyboard_layout());
     }

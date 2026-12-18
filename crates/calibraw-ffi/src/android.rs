@@ -256,7 +256,8 @@ fn take_queued<T>(queue: &'static Mutex<VecDeque<T>>) -> Option<T> {
     queue.lock().ok()?.pop_front()
 }
 
-fn request_repaint() {
+/// Asks the attached UI for a frame, for input queued outside it.
+pub fn request_repaint() {
     // Call outside the lock so a notifier can never deadlock against attach.
     let notifier = REPAINT_NOTIFIER
         .lock()

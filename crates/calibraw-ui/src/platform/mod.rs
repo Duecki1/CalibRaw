@@ -18,6 +18,9 @@ mod caps;
 pub(crate) mod discord;
 mod files;
 mod fonts;
+// Android reports the D-pad as arrow keys, and iOS no controller at all.
+#[allow(dead_code, reason = "a backend reports only some controls")]
+mod gamepad;
 mod graphics;
 mod keyboard_layout;
 mod locale;
@@ -41,6 +44,7 @@ pub(crate) use files::{
     PRIMARY_MODIFIER_NAME,
 };
 pub(crate) use fonts::{chinese_font, hindi_font, SystemFont};
+pub(crate) use gamepad::{GamepadButton, GamepadInput, GamepadStick};
 pub(crate) use graphics::{PROCESSING_DRIVER_INSTALL_HINT, PROCESSING_GRAPHICS_API};
 pub(crate) use keyboard_layout::KeyboardLayout;
 pub(crate) use locale::preferred_languages;

@@ -15,6 +15,7 @@
         "--socket=wayland",
         "--socket=fallback-x11",
         "--device=dri",
+        "--device=input",
         "--filesystem=xdg-pictures"
     ],
     "cleanup": [

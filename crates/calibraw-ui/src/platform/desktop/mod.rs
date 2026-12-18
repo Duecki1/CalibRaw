@@ -4,6 +4,7 @@ pub(super) mod discord;
 mod editors;
 mod entry;
 pub(super) mod files;
+mod gamepad;
 mod keyboard_layout;
 #[cfg(target_os = "macos")]
 mod macos_menu;
@@ -39,6 +40,8 @@ pub(crate) struct DesktopPlatform {
     /// The keyboard layout for shortcut labels; `None` once the UI
     /// detaches, as on Wayland it uses the window's connection.
     keyboard_layout: std::sync::Mutex<Option<keyboard_layout::KeyboardLayoutSource>>,
+    /// The game controller reader; `None` once the UI detaches.
+    gamepads: std::sync::Mutex<Option<gamepad::Gamepads>>,
 }
 
 impl DesktopPlatform {
@@ -51,6 +54,7 @@ impl DesktopPlatform {
             keyboard_layout: std::sync::Mutex::new(keyboard_layout::KeyboardLayoutSource::start(
                 cc,
             )),
+            gamepads: std::sync::Mutex::new(gamepad::Gamepads::start()),
         })
     }
 }
@@ -75,6 +79,12 @@ impl Platform for DesktopPlatform {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take(),
         );
+        drop(
+            self.gamepads
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        );
         #[cfg(target_os = "linux")]
         drop(
             self.wayland_pinch
@@ -93,6 +103,17 @@ impl Platform for DesktopPlatform {
             .as_ref()
         {
             pinch.take_events(events);
+        }
+    }
+
+    fn take_gamepad_input(&self, input: &mut Vec<super::GamepadInput>) {
+        if let Some(gamepads) = self
+            .gamepads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            gamepads.take(input);
         }
     }
 

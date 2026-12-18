@@ -509,6 +509,7 @@ impl CalibRawApp {
                 )
             },
             discord_presence,
+            gamepad: Default::default(),
             egui_ctx: ctx.clone(),
             adjustment_job: None,
             foreground_operation: None,

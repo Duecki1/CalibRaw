@@ -47,6 +47,8 @@ pub(crate) use actions::AppAction;
 mod ai_denoise;
 mod discord_presence;
 mod edit_in;
+mod gamepad;
+pub(crate) use gamepad::GamepadCommand;
 mod photo_companions;
 use discord_presence::DiscordPresence;
 mod edit_history;
@@ -150,6 +152,7 @@ pub struct CalibRawApp {
     pub(crate) luts: LutState,
     pub(crate) ui: UiState,
     discord_presence: DiscordPresence,
+    gamepad: gamepad::GamepadKeys,
     egui_ctx: egui::Context,
     adjustment_job: Option<library_adjustments::AdjustmentJob>,
     foreground_operation: Option<ForegroundOperation>,

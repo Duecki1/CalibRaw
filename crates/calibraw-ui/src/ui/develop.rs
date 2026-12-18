@@ -1,6 +1,6 @@
 use crate::app::{
-    CalibRawApp, CompareLayout, CompareOrientation, KeyFocus, ShortcutAction, SidePanelTab,
-    SidebarTab,
+    CalibRawApp, CompareLayout, CompareOrientation, GamepadCommand, KeyFocus, ShortcutAction,
+    SidePanelTab, SidebarTab,
 };
 use crate::i18n::tr;
 use crate::ui::library::photo_actions_menu;
@@ -116,6 +116,23 @@ impl Develop {
     /// a brush is in use, the brush keys (`[`, `]` and Shift with them) and
     /// the digits change its size, feather and opacity in place of the rating
     /// keys.
+    /// A controller's triggers open the previous and next photo wherever the
+    /// focus is, unless a text field, dialog or menu has the keyboard.
+    pub(crate) fn handle_gamepad_commands(
+        context: &egui::Context,
+        app: &mut CalibRawApp,
+        frame: &mut eframe::Frame,
+        commands: &[GamepadCommand],
+    ) {
+        if commands.is_empty() || app.shortcut_focus(context).is_none() {
+            return;
+        }
+        for command in commands {
+            let forward = *command == GamepadCommand::NextPhoto;
+            open_adjacent_photo(context, app, forward, frame);
+        }
+    }
+
     pub(crate) fn handle_shortcuts(
         context: &egui::Context,
         app: &mut CalibRawApp,

@@ -167,6 +167,43 @@ impl<T> EventLoopBuilderExtAndroid for EventLoopBuilder<T> {
 /// #[cfg(target_os = "android")]
 /// use winit::platform::android::activity::AndroidApp;
 /// ```
+/// CalibRaw patch: a game controller's input, which winit does not report.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GamepadInput {
+    /// A face, shoulder, trigger, stick or menu button went down or up. The
+    /// D-pad stays keys: the arrows, and Enter for its centre.
+    Button { button: GamepadButton, pressed: bool },
+    /// The left stick and the hat (a D-pad reporting axes) moved: each
+    /// `[x, y]` from -1 to 1, with x to the right and y up.
+    Axes { stick: [f32; 2], hat: [f32; 2] },
+}
+
+/// CalibRaw patch: a game controller button, by its Android key code
+/// (`KEYCODE_BUTTON_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GamepadButton {
+    A,
+    B,
+    X,
+    Y,
+    L1,
+    R1,
+    L2,
+    R2,
+    ThumbLeft,
+    ThumbRight,
+    Start,
+    Select,
+    Mode,
+}
+
+/// CalibRaw patch: sets the function that receives game controllers' buttons
+/// and axes. Without one, their buttons arrive as unidentified keys and their
+/// axes are dropped, as before. Only the first call sets it.
+pub fn set_gamepad_handler(handler: fn(GamepadInput)) {
+    crate::platform_impl::set_gamepad_handler(handler);
+}
+
 pub mod activity {
     // We enable the `"native-activity"` feature just so that we can build the
     // docs, but it'll be very confusing for users to see the docs with that
