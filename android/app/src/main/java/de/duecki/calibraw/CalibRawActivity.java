@@ -81,6 +81,20 @@ public final class CalibRawActivity extends NativeActivity {
     // Whether this process was started by GpuLossRestartActivity. Kept for the
     // process, as the activity's intent changes with "Open with" and Share.
     private static volatile boolean restartedAfterGpuLoss;
+    // Android's draw-finished reports waiting for Rust to present a frame, chained into
+    // one Runnable; null when none waits. UI thread only.
+    private Runnable pendingDrawFinished;
+    // Releases pendingDrawFinished if Rust never presents, so the window still shows.
+    // The wait only has to cover a slow cold start; the value is a choice, not a
+    // platform limit.
+    private static final long DRAW_FINISHED_FALLBACK_MS = 4000;
+    private final Runnable drawFinishedFallback = () -> {
+        if (pendingDrawFinished != null) {
+            Log.w(LOG_TAG, "No frame presented in " + DRAW_FINISHED_FALLBACK_MS
+                    + " ms; reporting the window drawn anyway");
+        }
+        releaseDrawFinished();
+    };
     private final ExecutorService startupMaintenanceExecutor =
             Executors.newSingleThreadExecutor(runnable ->
                     new Thread(runnable, "CalibRaw startup maintenance"));
@@ -257,6 +271,54 @@ public final class CalibRawActivity extends NativeActivity {
             holder.getSurface().setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
         } catch (RuntimeException error) {
             Log.w(LOG_TAG, "Could not request a " + rate + " Hz frame rate", error);
+        }
+    }
+
+    // ViewRootImpl tells the window manager the window is drawn once this callback runs
+    // drawingFinished, and the window manager then removes the splash screen and animates
+    // the window in. NativeActivity only implements the blocking surfaceRedrawNeeded, whose
+    // default async wrapper (SurfaceHolder.Callback2) reports at once, and android-activity
+    // returns from onNativeWindowRedrawNeeded before Rust has drawn. The launch animation
+    // then showed an empty surface. Hold the report until Rust has presented a frame
+    // (onFramePresented), as GLSurfaceView does for its render thread. Sources: AOSP
+    // frameworks/base ViewRootImpl.performDraw, SurfaceCallbackHelper, NativeActivity;
+    // the NDK's native_activity.h onNativeWindowRedrawNeeded contract.
+    @Override
+    public void surfaceRedrawNeededAsync(SurfaceHolder holder, Runnable drawingFinished) {
+        Runnable earlier = pendingDrawFinished;
+        pendingDrawFinished = earlier == null
+                ? drawingFinished
+                : () -> {
+                    earlier.run();
+                    drawingFinished.run();
+                };
+        // Before the redraw command reaches Rust, so the frame it triggers sees the request.
+        nativeOnRedrawNeeded();
+        super.surfaceRedrawNeeded(holder);
+        View decorView = getWindow().getDecorView();
+        decorView.removeCallbacks(drawFinishedFallback);
+        decorView.postDelayed(drawFinishedFallback, DRAW_FINISHED_FALLBACK_MS);
+    }
+
+    // Rust has presented a frame that started after the last nativeOnRedrawNeeded.
+    // Called from the Rust thread.
+    public void onFramePresented() {
+        runOnUiThread(this::releaseDrawFinished);
+    }
+
+    // Without a surface there is nothing left to wait for; GLSurfaceView also reports early.
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        releaseDrawFinished();
+        super.surfaceDestroyed(holder);
+    }
+
+    private void releaseDrawFinished() {
+        getWindow().getDecorView().removeCallbacks(drawFinishedFallback);
+        Runnable finished = pendingDrawFinished;
+        pendingDrawFinished = null;
+        if (finished != null) {
+            finished.run();
         }
     }
 
@@ -459,6 +521,7 @@ public final class CalibRawActivity extends NativeActivity {
             int importedCount, int failedCount, String errors);
     private static native void nativeOnFolderLinked(String key, String error);
     private static native void nativeOnLibraryChanged();
+    private static native void nativeOnRedrawNeeded();
     private static native void nativeOnCameraProfileFolderImportStarted(String displayName);
     private static native void nativeOnCameraProfileFolderPicked(
             String cachedPath, String displayName, int profileCount, String error);

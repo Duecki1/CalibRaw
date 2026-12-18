@@ -250,6 +250,15 @@ pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnLibraryC
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnRedrawNeeded<'local>(
+    _unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    FRAME_REPORT_REQUESTED.store(true, Ordering::Release);
+    request_repaint();
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnCameraProfileFolderImportStarted<
     'local,
 >(

@@ -17,6 +17,7 @@ use crate::sidecar::{
 use calibraw_core::display_metadata_cache::XmpSidecarStamps;
 use calibraw_core::pipeline::RawDisplayMetadata;
 use calibraw_ffi::AndroidApp;
+use eframe::egui::{plugin::Plugin, Context, RawInput, ViewportId};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -62,16 +63,64 @@ pub fn android_main(android_app: AndroidApp) {
     options.android_app = Some(android_app.clone());
     options.viewport = eframe::egui::ViewportBuilder::default();
 
+    let frame_report = PresentedFrameReport {
+        app: android_app.clone(),
+        awaiting_frame: None,
+    };
     let platform = AndroidPlatform::new(android_app);
     let result = eframe::run_native(
         "CalibRaw",
         options,
-        Box::new(move |cc| Ok(crate::app::create_app(cc, platform))),
+        Box::new(move |cc| {
+            // On the context rather than in an App, so the unsupported-GPU
+            // screen answers too.
+            cc.egui_ctx.add_plugin(frame_report);
+            Ok(crate::app::create_app(cc, platform))
+        }),
     );
     if let Err(error) = result {
         log::error!("CalibRaw terminated: {error:#}");
     }
     calibraw_core::diagnostics::flush();
+}
+
+/// Answers `CalibRawActivity.surfaceRedrawNeededAsync`: Android shows the
+/// window, and ends the launch animation's splash screen, only once told that
+/// a frame drawn after its request has been presented.
+///
+/// eframe presents a frame at the end of egui-wgpu's
+/// `Painter::paint_and_update_textures` (`Queue::present`), after
+/// `Context::run_ui` returns and before the next frame begins, and egui counts
+/// a frame at the end of `run_ui` (egui 0.36 `Context::cumulative_frame_nr`).
+/// So once the count passes the frame that started after the request, that
+/// frame has been presented. A frame whose surface texture could not be
+/// acquired presents nothing; the report then comes a frame early.
+struct PresentedFrameReport {
+    app: AndroidApp,
+    /// The frame that started after Android's request, until it is presented.
+    awaiting_frame: Option<u64>,
+}
+
+impl Plugin for PresentedFrameReport {
+    fn debug_name(&self) -> &'static str {
+        "CalibRaw presented-frame report"
+    }
+
+    // Runs before each pass; a frame may have several passes.
+    fn input_hook(&mut self, ctx: &Context, _input: &mut RawInput) {
+        let frame = ctx.cumulative_frame_nr_for(ViewportId::ROOT);
+        if self.awaiting_frame.is_some_and(|awaited| frame > awaited) {
+            self.awaiting_frame = None;
+            if let Err(error) = calibraw_ffi::report_frame_presented(&self.app) {
+                log::warn!("{error}");
+            }
+        }
+        if self.awaiting_frame.is_none() && calibraw_ffi::take_frame_report_request() {
+            self.awaiting_frame = Some(frame);
+            // The next frame delivers the report even when nothing else changes.
+            ctx.request_repaint();
+        }
+    }
 }
 
 /// The program's `main` does nothing on Android; the activity starts

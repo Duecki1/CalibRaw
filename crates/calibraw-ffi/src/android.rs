@@ -181,6 +181,9 @@ static LINK_FOLDER_RESULTS: OnceLock<Mutex<VecDeque<LinkFolderResult>>> = OnceLo
 static EXPORT_FOLDER_PICKS: OnceLock<Mutex<VecDeque<ExportFolderPick>>> = OnceLock::new();
 /// Set when sync changed the selected linked folder while the app was away.
 static LIBRARY_CHANGED: AtomicBool = AtomicBool::new(false);
+/// Set when Android waits to hear that a frame was presented; see
+/// `CalibRawActivity.surfaceRedrawNeededAsync`.
+static FRAME_REPORT_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// Only the newest progress matters, so this is a slot rather than a queue.
 static IMPORT_PROGRESS: Mutex<Option<ImportProgress>> = Mutex::new(None);
 static DIRECT_EXPORTS: OnceLock<Mutex<HashMap<PathBuf, DirectExportTarget>>> = OnceLock::new();
@@ -366,6 +369,27 @@ pub fn take_export_folder_pick() -> Option<ExportFolderPick> {
 
 pub fn take_library_changed() -> bool {
     LIBRARY_CHANGED.swap(false, Ordering::AcqRel)
+}
+
+/// Whether Android asked, since the last call, to be told when the next frame
+/// is presented; answer with [`report_frame_presented`].
+pub fn take_frame_report_request() -> bool {
+    FRAME_REPORT_REQUESTED.swap(false, Ordering::AcqRel)
+}
+
+/// Tells the activity a frame has been presented, so Android may show the
+/// window (and end the launch animation's splash screen) with it.
+pub fn report_frame_presented(app: &AndroidApp) -> Result<(), String> {
+    with_activity(app, |env, activity| {
+        env.call_method(
+            activity,
+            jni::jni_str!("onFramePresented"),
+            jni::jni_sig!(() -> void),
+            &[],
+        )?;
+        Ok(())
+    })
+    .map_err(|error| format!("could not report a presented frame to Android: {error:#}"))
 }
 
 /// Switches the soft keyboard between its number and text layouts. winit
