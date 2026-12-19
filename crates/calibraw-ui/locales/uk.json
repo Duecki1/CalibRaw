@@ -1689,6 +1689,7 @@
   "The photo is already level.": "Фотографію вже вирівняно.",
   "The photo is already upright.": "Фотографія вже має правильну орієнтацію.",
   "The photo's embedded preview does not show the same picture as the RAW.": "Вбудований попередній перегляд фотографії показує не те саме зображення, що й RAW.",
+  "The photo's embedded preview is black and white, so it has no colors to match.": "Вбудований попередній перегляд фотографії чорно-білий, тому в ньому немає кольорів для відтворення.",
   "The preview could not be prepared for people selection.": "Не вдалося підготувати попередній перегляд для вибору людей.",
   "The preview could not be prepared for {model} selection.": "Не вдалося підготувати попередній перегляд для вибору за допомогою {model}.",
   "The preview image is not available yet.": "Зображення попереднього перегляду поки недоступне.",

@@ -23,10 +23,11 @@
 //!
 //! A colour render is never fitted to an effectively greyscale preview (such
 //! as a camera's B/W creative style): the preview has no colour to train a
-//! colour look, and a matrix fitted to it would only partly desaturate and
-//! tint the photo. Such a preview leaves the photo without a look, in its
+//! colour look, and a look fitted to it only partly desaturates and tints
+//! the photo. Such a preview leaves the photo without a look, in its
 //! natural colour. A monochrome sensor's render is greyscale too, and keeps
-//! the exposure and curve fit.
+//! the exposure and curve fit. Toned B/W styles (sepia) carry colour and are
+//! still fitted.
 
 use super::bake::BakeCheck;
 use super::delta_e::{ciede2000, linear_srgb_to_lab};
@@ -255,13 +256,11 @@ pub fn fit_camera_look(
         return Err(CameraLookFitError::PreviewTooSmall { edge });
     }
     let canonical = render(0.0, CameraBalance::NEUTRAL).map_err(CameraLookFitError::Render)?;
-    // A camera's B/W creative style writes a greyscale preview, which has no
-    // colour for a colour photo's look to learn. An invertible colour matrix
-    // cannot render a colour RAW grey, so fitting to it only partly
-    // desaturates and tints the photo. Leave it without a look instead.
-    // Monochrome sensors have greyscale previews and renders; they keep the
-    // exposure and curve fit below.
-    if image_is_achromatic(preview) && !image_is_achromatic(&canonical) {
+    // A B/W preview of a colour photo (see the module doc). A photo whose
+    // chroma cannot be told goes on to the fit, which rejects it if needed.
+    if image_chroma(preview) == Some(Chroma::Grey)
+        && image_chroma(&canonical) == Some(Chroma::Colour)
+    {
         return Err(CameraLookFitError::AchromaticPreview);
     }
     let preview = &trim_preview_borders(
@@ -546,7 +545,6 @@ struct AlignedPreview {
     pixels: Vec<Option<[f32; 3]>>,
 }
 
-/// One compared pixel, sRGB-encoded.
 /// Largest difference between an sRGB-encoded render's channels that still
 /// counts as grey: the render is quantized to 8 bits, and rounding may leave
 /// a grey's channels one level apart.
@@ -557,34 +555,51 @@ fn is_achromatic([red, green, blue]: [f32; 3]) -> bool {
     (red - green).abs() < ACHROMATIC_TOLERANCE && (green - blue).abs() < ACHROMATIC_TOLERANCE
 }
 
-/// Largest difference between the brightest and darkest channel, in 8-bit
-/// levels, that counts as grey in an embedded preview. JPEG rounding can
+/// Largest difference between a pixel's brightest and darkest channel, in
+/// 8-bit levels, that counts as grey in a whole image. JPEG rounding can
 /// leave a grey pixel's channels a level or two apart.
-const ACHROMATIC_PREVIEW_SPREAD: u8 = 2;
-/// Minimum percentage of an image's pixels that must be grey
-/// ([`ACHROMATIC_PREVIEW_SPREAD`]) for it to count as achromatic. Measured
-/// on the 2026-12 Sony ARW library: every B/W creative-style preview is
-/// wholly grey, while colour previews stay below 1% grey pixels.
-const MIN_ACHROMATIC_PREVIEW_PERCENT: u64 = 99;
+const GREY_IMAGE_SPREAD: u8 = 2;
+/// Share of an image's usable pixels, in percent, that must be grey
+/// ([`GREY_IMAGE_SPREAD`]) for the image to be greyscale. Measured on
+/// 512-pixel previews: Sony B/W creative-style and monochrome-sensor previews
+/// are wholly grey. Of 6,465 colour previews (mostly Sony, some Canon, Nikon,
+/// Fujifilm, Olympus, Panasonic, Pentax and DNG) all but two stay below 75%;
+/// the two are near-black misfires (98% and 99.8%).
+const MIN_GREY_IMAGE_PERCENT: u64 = 99;
 
-/// Whether an 8-bit sRGB RGBA image is effectively greyscale.
-fn image_is_achromatic(image: &RawThumbnail) -> bool {
-    let pixels = u64::from(image.width) * u64::from(image.height);
-    if pixels == 0 {
-        return false;
-    }
-    let grey = image
-        .rgba
-        .chunks_exact(4)
-        .filter(|pixel| {
-            let spread =
-                pixel[0].max(pixel[1]).max(pixel[2]) - pixel[0].min(pixel[1]).min(pixel[2]);
-            spread <= ACHROMATIC_PREVIEW_SPREAD
-        })
-        .count() as u64;
-    grey * 100 >= pixels * MIN_ACHROMATIC_PREVIEW_PERCENT
+/// Whether an image shows colour.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Chroma {
+    Grey,
+    Colour,
 }
 
+/// The [`Chroma`] of an 8-bit sRGB RGBA image, judged on the pixels a fit
+/// could use: near-black and clipped pixels ([`CLIP_LOW`], [`CLIP_HIGH`])
+/// are grey whatever the scene, so a dark or blown frame would otherwise
+/// look like a B/W one. `None` when fewer than [`MIN_TRAINING_SAMPLES`]
+/// pixels are usable, too few to tell and too few for a fit.
+fn image_chroma(image: &RawThumbnail) -> Option<Chroma> {
+    let (mut usable, mut grey) = (0_u64, 0_u64);
+    for pixel in image.rgba.chunks_exact(4) {
+        let max = pixel[0].max(pixel[1]).max(pixel[2]);
+        let min = pixel[0].min(pixel[1]).min(pixel[2]);
+        if (CLIP_LOW..CLIP_HIGH).contains(&(f32::from(max) / 255.0)) {
+            usable += 1;
+            grey += u64::from(max - min <= GREY_IMAGE_SPREAD);
+        }
+    }
+    if usable < MIN_TRAINING_SAMPLES as u64 {
+        return None;
+    }
+    Some(if grey * 100 >= usable * MIN_GREY_IMAGE_PERCENT {
+        Chroma::Grey
+    } else {
+        Chroma::Colour
+    })
+}
+
+/// One compared pixel, sRGB-encoded.
 struct Sample {
     index: usize,
     /// The render with the trial exposure and balance.

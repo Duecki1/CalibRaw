@@ -1688,6 +1688,7 @@
   "The photo is already level.": "The photograph is already level.",
   "The photo is already upright.": "The photograph is already upright.",
   "The photo's embedded preview does not show the same picture as the RAW.": "The photograph's embedded preview does not show the same picture as the RAW.",
+  "The photo's embedded preview is black and white, so it has no colors to match.": "Alas, the photograph's embedded preview is black and white, so it has no colours to match.",
   "The preview could not be prepared for people selection.": "The preview could not be prepared for people selection. Most regrettable.",
   "The preview could not be prepared for {model} selection.": "The preview could not be prepared for {model} selection. Most regrettable.",
   "The preview image is not available yet.": "The preview image is, most regrettably, not yet available.",

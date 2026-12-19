@@ -926,6 +926,7 @@
   "The originals and their edits are deleted from this folder, and from other devices when it syncs. This cannot be undone.": "原始文件及其编辑将从此文件夹中删除，同步后也会从其他设备中删除。此操作无法撤销。",
   "The photo has no embedded preview that can be compared with it.": "这张照片没有可用于比较的内嵌预览。",
   "The photo's embedded preview does not show the same picture as the RAW.": "照片的内嵌预览与 RAW 显示的不是同一画面。",
+  "The photo's embedded preview is black and white, so it has no colors to match.": "照片的内嵌预览是黑白的，没有可匹配的颜色。",
   "These slides cannot be exported at this size.": "无法以此大小导出这些幻灯片。",
   "This folder": "此文件夹",
   "This folder is not available": "此文件夹不可用",

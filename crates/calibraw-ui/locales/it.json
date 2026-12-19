@@ -257,6 +257,7 @@
   "The originals and their edits are deleted from this folder, and from other devices when it syncs. This cannot be undone.": "Gli originali e le relative modifiche vengono eliminati da questa cartella e, alla sincronizzazione, anche dagli altri dispositivi. L'operazione non può essere annullata.",
   "The photo has no embedded preview that can be compared with it.": "La foto non ha un'anteprima incorporata con cui confrontarla.",
   "The photo's embedded preview does not show the same picture as the RAW.": "L'anteprima incorporata della foto non mostra la stessa immagine del RAW.",
+  "The photo's embedded preview is black and white, so it has no colors to match.": "L'anteprima incorporata della foto è in bianco e nero, quindi non ha colori da riprodurre.",
   "These controls change only the selected mask's area.": "Questi controlli cambiano solo l'area della maschera selezionata.",
   "These slides cannot be exported at this size.": "Impossibile esportare queste diapositive a questa dimensione.",
   "This folder": "Questa cartella",

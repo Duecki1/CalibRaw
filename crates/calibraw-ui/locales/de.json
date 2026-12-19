@@ -926,6 +926,7 @@
   "The originals and their edits are deleted from this folder, and from other devices when it syncs. This cannot be undone.": "Die Originale und ihre Bearbeitungen werden aus diesem Ordner gelöscht und beim Synchronisieren auch von anderen Geräten. Das kann nicht rückgängig gemacht werden.",
   "The photo has no embedded preview that can be compared with it.": "Das Foto hat keine eingebettete Vorschau, mit der es verglichen werden kann.",
   "The photo's embedded preview does not show the same picture as the RAW.": "Die eingebettete Vorschau des Fotos zeigt nicht dasselbe Bild wie das RAW.",
+  "The photo's embedded preview is black and white, so it has no colors to match.": "Die eingebettete Vorschau des Fotos ist schwarzweiß und enthält daher keine Farben zum Nachbilden.",
   "These slides cannot be exported at this size.": "Diese Slides können in dieser Größe nicht exportiert werden.",
   "This folder": "Dieser Ordner",
   "This folder is not available": "Dieser Ordner ist nicht verfügbar",

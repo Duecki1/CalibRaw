@@ -241,7 +241,10 @@ fn fit_error_outcome(error: &CameraLookFitError) -> OpenPhotoFit {
         CameraLookFitError::PreviewTooSmall { .. } => {
             OpenPhotoFit::NotMatched(no_preview_message())
         }
-        CameraLookFitError::AchromaticPreview => OpenPhotoFit::NotMatched(not_matched_message()),
+        CameraLookFitError::AchromaticPreview => OpenPhotoFit::NotMatched(
+            tr("The photo's embedded preview is black and white, so it has no colors to match.")
+                .to_owned(),
+        ),
         CameraLookFitError::Alignment { .. } | CameraLookFitError::TooFewSamples { .. } => {
             OpenPhotoFit::NotMatched(
                 tr("The photo's embedded preview does not show the same picture as the RAW.")
