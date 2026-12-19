@@ -65,6 +65,16 @@ const DEFAULT_FOCAL_LENGTH_35MM: f32 = 35.0;
 const NORMAL_TANGENT_SIGMA: f32 = 0.025;
 /// Range sigma in log-depth for the pre-normal bilateral filter (~3.5% step).
 const NORMAL_BILATERAL_SIGMA_R: f32 = 0.035;
+/// Range sigma in log-depth for the joint bilateral normal filter (~2% step),
+/// preventing normals on opposite sides of a silhouette from blending together.
+const NORMAL_FILTER_SIGMA_Z: f32 = 0.02;
+/// Passes of the joint bilateral normal filter (Tomasi & Manduchi 1998;
+/// Jones, Durand & Zwicker 2003). Two passes suppress ViT patch-grid ripples
+/// on flat and gently curved faces while keeping sharp corners and silhouettes.
+const NORMAL_FILTER_PASSES: usize = 2;
+/// Exponent on `max(dot(n, n_j), 0)` in the joint bilateral normal filter so
+/// faces meeting at a sharp corner stay distinct.
+const NORMAL_FILTER_DOT_POWER: u32 = 4;
 
 /// Which inference resolution DA3Metric-Large runs at. Serialized in the
 /// performance settings; keep the names stable.
@@ -427,8 +437,7 @@ fn derive_normals(
         ]
     };
 
-    let mut enc_x = vec![128u8; w * h];
-    let mut enc_y = vec![128u8; w * h];
+    let mut raw_normals = vec![[0.0f32, 0.0, -1.0]; w * h];
     let inv_2tangent_sigma2 = 1.0 / (2.0 * NORMAL_TANGENT_SIGMA * NORMAL_TANGENT_SIGMA);
     let tangent_weight = |other_idx: usize, center_log: f32| -> f32 {
         let non_sky = (1.0 - sky[other_idx]).clamp(0.0, 1.0);
@@ -437,12 +446,11 @@ fn derive_normals(
     };
     const FALLBACK_WEIGHT: f32 = 1e-4;
 
-    enc_x
+    raw_normals
         .par_chunks_mut(w)
-        .zip(enc_y.par_chunks_mut(w))
         .enumerate()
-        .for_each(|(y, (row_x, row_y))| {
-            for x in 0..w {
+        .for_each(|(y, row)| {
+            for (x, out) in row.iter_mut().enumerate() {
                 let idx = y * w + x;
                 let s = sky[idx].clamp(0.0, 1.0);
                 if s >= 1.0 {
@@ -502,26 +510,113 @@ fn derive_normals(
                 ];
                 let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
                 if len.is_finite() && len > 1e-8 {
-                    let mut nx = n[0] / len;
-                    let mut ny = n[1] / len;
+                    let nx = n[0] / len;
+                    let ny = n[1] / len;
                     // Keep normals on the camera-facing hemisphere (z <= 0) so
                     // octahedral encoding stays inside the seamless |ex|+|ey|<=1
                     // diamond under GPU bilinear filtering while retaining
                     // ~0.45° angular precision down to grazing angles.
-                    let mut nz = (n[2] / len).min(0.0);
-                    if s > 0.0 {
-                        // Smoothly blend partial-sky pixels toward camera-facing
-                        // (0, 0, -1) so normals stay continuous across the sky edge.
-                        nx *= 1.0 - s;
-                        ny *= 1.0 - s;
-                        nz = nz * (1.0 - s) - s;
-                    }
+                    let nz = (n[2] / len).min(0.0);
                     let blen = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-8);
-                    let [ex, ey] =
-                        SceneNormals::encode_octahedral([nx / blen, ny / blen, nz / blen]);
-                    row_x[x] = ex;
-                    row_y[x] = ey;
+                    *out = [nx / blen, ny / blen, nz / blen];
                 }
+            }
+        });
+
+    // Joint bilateral filter in normal space (Tomasi & Manduchi 1998;
+    // Jones, Durand & Zwicker 2003): suppresses ViT patch-grid ripples and
+    // mottling on flat/curved surfaces while preserving sharp corners (via the
+    // dot-product weight) and silhouettes (via the log-depth weight).
+    let inv_2filter_z2 = 1.0 / (2.0 * NORMAL_FILTER_SIGMA_Z * NORMAL_FILTER_SIGMA_Z);
+    let mut filtered_normals = vec![[0.0f32, 0.0, -1.0]; w * h];
+    let mut src_normals = &raw_normals;
+    let mut dst_normals = &mut filtered_normals;
+    for pass in 0..NORMAL_FILTER_PASSES {
+        dst_normals
+            .par_chunks_mut(w)
+            .enumerate()
+            .for_each(|(y, row)| {
+                for (x, out) in row.iter_mut().enumerate() {
+                    let idx = y * w + x;
+                    if sky[idx] >= 1.0 {
+                        *out = [0.0, 0.0, -1.0];
+                        continue;
+                    }
+                    let nc = src_normals[idx];
+                    let lc = smooth_log[idx];
+                    let mut acc = [0.0f32; 3];
+                    for dy in -radius..=radius {
+                        let ny = (y as isize + dy).clamp(0, (h - 1) as isize) as usize;
+                        for dx in -radius..=radius {
+                            let nx = (x as isize + dx).clamp(0, (w - 1) as isize) as usize;
+                            let nidx = ny * w + nx;
+                            let non_sky = (1.0 - sky[nidx]).clamp(0.0, 1.0);
+                            if non_sky <= 0.0 {
+                                continue;
+                            }
+                            let nn = src_normals[nidx];
+                            let dp =
+                                (nc[0] * nn[0] + nc[1] * nn[1] + nc[2] * nn[2]).clamp(0.0, 1.0);
+                            let mut wn = 1.0f32;
+                            for _ in 0..NORMAL_FILTER_DOT_POWER {
+                                wn *= dp;
+                            }
+                            if wn <= 0.0 {
+                                continue;
+                            }
+                            let dz = smooth_log[nidx] - lc;
+                            let ws = (-((dx * dx + dy * dy) as f32) * inv_2sigma_s2).exp();
+                            let wz = (-(dz * dz) * inv_2filter_z2).exp();
+                            let wt = non_sky * ws * wz * wn;
+                            acc[0] += wt * nn[0];
+                            acc[1] += wt * nn[1];
+                            acc[2] += wt * nn[2];
+                        }
+                    }
+                    let len = (acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]).sqrt();
+                    if len.is_finite() && len > 1e-6 {
+                        let nx = acc[0] / len;
+                        let ny = acc[1] / len;
+                        let nz = (acc[2] / len).min(0.0);
+                        let blen = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-8);
+                        *out = [nx / blen, ny / blen, nz / blen];
+                    } else {
+                        *out = nc;
+                    }
+                }
+            });
+        if pass + 1 < NORMAL_FILTER_PASSES {
+            std::mem::swap(&mut raw_normals, &mut filtered_normals);
+            src_normals = &raw_normals;
+            dst_normals = &mut filtered_normals;
+        }
+    }
+
+    let mut enc_x = vec![128u8; w * h];
+    let mut enc_y = vec![128u8; w * h];
+    enc_x
+        .par_chunks_mut(w)
+        .zip(enc_y.par_chunks_mut(w))
+        .enumerate()
+        .for_each(|(y, (row_x, row_y))| {
+            for x in 0..w {
+                let idx = y * w + x;
+                let s = sky[idx].clamp(0.0, 1.0);
+                if s >= 1.0 {
+                    continue;
+                }
+                let [mut nx, mut ny, mut nz] = filtered_normals[idx];
+                if s > 0.0 {
+                    // Smoothly blend partial-sky pixels toward camera-facing
+                    // (0, 0, -1) so normals stay continuous across the sky edge.
+                    nx *= 1.0 - s;
+                    ny *= 1.0 - s;
+                    nz = nz * (1.0 - s) - s;
+                }
+                let blen = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-8);
+                let [ex, ey] = SceneNormals::encode_octahedral([nx / blen, ny / blen, nz / blen]);
+                row_x[x] = ex;
+                row_y[x] = ey;
             }
         });
 

@@ -15,6 +15,25 @@ const FOG_LIGHT_GLOW_GAIN: f32 = 4.0;
 // depth maps older edits were made with (`migrations::scene_depth_controls`).
 const FOG_FLAT_RANGE_RATIO: f32 = 9.695652;
 
+// Linear depth of control depth `control` for Fog, flooring the range ratio at
+// FOG_FLAT_RANGE_RATIO on DA3Metric-Large depth (`scene_bake.flags.x & 1u`) so
+// fog falloff and onset match older depth models whose distance ratio Q was
+// larger, while keeping deeper scenes and legacy sidecars unchanged.
+fn fog_depth_of_control(camera: Camera::SceneCamera, control: f32, floor_ratio: bool) -> f32 {
+    if !floor_ratio {
+        return Camera::scene_depth_of_control(camera, control);
+    }
+    let ratio = max(camera.anchors.w / camera.anchors.z, FOG_FLAT_RANGE_RATIO);
+    return (pow(ratio, control) - 1.0) / (ratio - 1.0);
+}
+
+fn fog_surface_distance(camera: Camera::SceneCamera, d: f32, floor_ratio: bool) -> f32 {
+    if !floor_ratio || (camera.anchors.w / camera.anchors.z) >= FOG_FLAT_RANGE_RATIO {
+        return d;
+    }
+    return fog_depth_of_control(camera, Camera::scene_control_of_depth(camera, d), true);
+}
+
 // What every surface of a pixel shares.
 struct FogMedium {
     volume: MediumVolume,
@@ -80,10 +99,11 @@ fn apply_fog(pos: vec2<i32>, input_rgb: vec3<f32>, params: MaskEffectParams) -> 
     }
     let influence = mask_effect_percent(params, FOG_DEPTH_INFLUENCE_LANE);
     let baked = Geometry::scene_geometry_present() && influence > 1e-6;
+    let floor_ratio = (Bake::scene_bake.flags.x & 1u) != 0u;
     let start_control = clamp(mask_effect_lane(params, FOG_START_LANE) / 100.0, 0.0, 0.95);
     var start = (pow(FOG_FLAT_RANGE_RATIO, start_control) - 1.0) / (FOG_FLAT_RANGE_RATIO - 1.0);
     if baked {
-        start = Camera::scene_depth_of_control(Bake::scene_bake.camera, start_control);
+        start = fog_depth_of_control(Bake::scene_bake.camera, start_control, floor_ratio);
     }
 
     let scale = clamp(mask_effect_lane(params, FOG_SCALE_LANE) / 100.0, 0.01, 1.0);
@@ -114,15 +134,25 @@ fn apply_fog(pos: vec2<i32>, input_rgb: vec3<f32>, params: MaskEffectParams) -> 
     let scene_rgb = Geometry::scene_unedited_at(pos);
     let pixel = Geometry::scene_pixel(uv, scene_rgb, 1.0);
     let colors = Geometry::scene_split(pixel, scene_rgb, input_rgb);
+    let near_depth = fog_surface_distance(
+        Bake::scene_bake.camera,
+        medium_surface_depth(pixel.near),
+        floor_ratio,
+    );
     let near = fog_shade(
-        pos, colors[0], mix(1.0, medium_surface_depth(pixel.near), influence), fog, params,
+        pos, colors[0], mix(1.0, near_depth, influence), fog, params,
         medium_target(pixel, pixel.near, uv),
     );
     if !pixel.in_band {
         return near;
     }
+    let far_depth = fog_surface_distance(
+        Bake::scene_bake.camera,
+        medium_surface_depth(pixel.far),
+        floor_ratio,
+    );
     let far = fog_shade(
-        pos, colors[1], mix(1.0, medium_surface_depth(pixel.far), influence), fog, params,
+        pos, colors[1], mix(1.0, far_depth, influence), fog, params,
         medium_target(pixel, pixel.far, uv),
     );
     return Geometry::scene_blend(pixel, near, far);

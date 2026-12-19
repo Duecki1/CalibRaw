@@ -61,6 +61,7 @@
 
 // Window radius in working texels, from twice the lens blur's deviation.
 const SCENE_COVERAGE_LEAST_RADIUS: i32 = 2;
+const SCENE_COVERAGE_LEAST_RADIUS_MAX: i32 = 8;
 const SCENE_COVERAGE_MOST_RADIUS: i32 = 12;
 // Regularization: guide differences below about this fraction of the
 // window's mean guide count as none, so texture does not cut a surface. Being
@@ -233,13 +234,15 @@ fn scene_sky_colours(texel: vec2<i32>) -> SceneSkyColours {
     return SceneSkyColours(near, sky, origin, direction, vec2<f32>(f32(ground_end), f32(sky_end)), true);
 }
 
-// Whether the sky probability crosses 1/2 within SCENE_BAND_RADIUS of
-// `texel`, on a lattice of every other texel.
+// Whether the sky probability crosses 1/2 within `scene_band_radius()` of
+// `texel`, on a lattice of stride `scene_band_step()`.
 fn scene_sky_crosses_near(texel: vec2<i32>) -> bool {
+    let band_radius = Bake::scene_band_radius();
+    let band_step = Bake::scene_band_step();
     var low = 1.0;
     var high = 0.0;
-    for (var dy = -Bake::SCENE_BAND_RADIUS; dy <= Bake::SCENE_BAND_RADIUS; dy = dy + 2) {
-        for (var dx = -Bake::SCENE_BAND_RADIUS; dx <= Bake::SCENE_BAND_RADIUS; dx = dx + 2) {
+    for (var dy = -band_radius; dy <= band_radius; dy = dy + band_step) {
+        for (var dx = -band_radius; dx <= band_radius; dx = dx + band_step) {
             let sky = textureLoad(Bake::scene_geometry_tex, Bake::scene_bake_clamp(texel + vec2<i32>(dx, dy)), 0).y;
             low = min(low, sky);
             high = max(high, sky);
@@ -409,12 +412,13 @@ fn bake_scene_coverage(@builtin(global_invocation_id) gid: vec3<u32>) {
     var split = 0.0;
     var near_depth = 0.0;
     if (band & Bake::SCENE_BAND_DEPTH) != 0u {
-        // The depth edge test, on a lattice of every other texel within the
-        // band radius.
+        // The depth edge test, on a lattice spanning `scene_band_radius()`.
+        let band_radius = Bake::scene_band_radius();
+        let band_step = Bake::scene_band_step();
         var lowest = 1e9;
         var highest = -1e9;
-        for (var dy = -Bake::SCENE_BAND_RADIUS; dy <= Bake::SCENE_BAND_RADIUS; dy = dy + 2) {
-            for (var dx = -Bake::SCENE_BAND_RADIUS; dx <= Bake::SCENE_BAND_RADIUS; dx = dx + 2) {
+        for (var dy = -band_radius; dy <= band_radius; dy = dy + band_step) {
+            for (var dx = -band_radius; dx <= band_radius; dx = dx + band_step) {
                 let tap = textureLoad(Bake::scene_geometry_tex, Bake::scene_bake_clamp(texel + vec2<i32>(dx, dy)), 0);
                 let depth = scene_log_depth(tap.x);
                 lowest = min(lowest, depth);
@@ -428,8 +432,8 @@ fn bake_scene_coverage(@builtin(global_invocation_id) gid: vec3<u32>) {
         for (var iteration = 0; iteration < SCENE_EDGE_ITERATIONS; iteration = iteration + 1) {
             var sums = vec4<f32>(0.0); // near sum, near count, far sum, far count
             var square = 0.0;
-            for (var dy = -Bake::SCENE_BAND_RADIUS; dy <= Bake::SCENE_BAND_RADIUS; dy = dy + 2) {
-                for (var dx = -Bake::SCENE_BAND_RADIUS; dx <= Bake::SCENE_BAND_RADIUS; dx = dx + 2) {
+            for (var dy = -band_radius; dy <= band_radius; dy = dy + band_step) {
+                for (var dx = -band_radius; dx <= band_radius; dx = dx + band_step) {
                     let tap = textureLoad(Bake::scene_geometry_tex, Bake::scene_bake_clamp(texel + vec2<i32>(dx, dy)), 0);
                     let depth = scene_log_depth(tap.x);
                     square += depth * depth;
@@ -472,15 +476,22 @@ fn bake_scene_coverage(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     // The window: the lens blur's at a depth edge; at a sky outline whose
-    // mask follows the photo's colours already, the least.
-    var radius = SCENE_COVERAGE_LEAST_RADIUS;
+    // mask follows the photo's colours already, the least. Scale the minimum
+    // window with the depth-to-working upsample ratio so a sub-depth-texel
+    // window never latches onto surface texture inside a blurred ramp.
+    let least_radius = clamp(
+        i32(round(f32(SCENE_COVERAGE_LEAST_RADIUS) * Bake::scene_depth_upsample())),
+        SCENE_COVERAGE_LEAST_RADIUS,
+        SCENE_COVERAGE_LEAST_RADIUS_MAX,
+    );
+    var radius = least_radius;
     if (kind & SCENE_EDGE_DEPTH) != 0u || model.found < 1.0 {
         var depth = near_depth;
         if (kind & SCENE_EDGE_DEPTH) == 0u {
             depth = scene_log_depth(textureLoad(Bake::scene_geometry_tex, texel, 0).x);
         }
         let blur = Bake::scene_focus_blur(exp(depth));
-        radius = clamp(i32(round(2.0 * blur)), SCENE_COVERAGE_LEAST_RADIUS, SCENE_COVERAGE_MOST_RADIUS);
+        radius = clamp(i32(round(2.0 * blur)), least_radius, max(SCENE_COVERAGE_MOST_RADIUS, least_radius));
     }
     let step = max(1, (radius + 2) / 4);
     var count = 0.0;

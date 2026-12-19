@@ -30,28 +30,28 @@ fn bake_scene_distance(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 // An extent (least and greatest depth, least and greatest sky probability)
 // widened by a tap's `values` (in the same order) `distance` texels away:
-// depth within SCENE_BAND_RADIUS, sky probability within
-// SCENE_SKY_BAND_RADIUS.
-fn scene_extend(extent: vec4<f32>, values: vec4<f32>, distance: i32) -> vec4<f32> {
+// depth within `band_radius` and sky probability within SCENE_SKY_BAND_RADIUS.
+fn scene_extend(extent: vec4<f32>, values: vec4<f32>, distance: i32, band_radius: i32) -> vec4<f32> {
     var result = vec4<f32>(extent.xy, min(extent.z, values.z), max(extent.w, values.w));
-    if distance <= Bake::SCENE_BAND_RADIUS {
+    if distance <= band_radius {
         result = vec4<f32>(min(extent.x, values.x), max(extent.y, values.y), result.zw);
     }
     return result;
 }
 
-// B2, rows: the least and greatest depth (xy) within SCENE_BAND_RADIUS and sky
-// probability (zw) within SCENE_SKY_BAND_RADIUS along the row, into the
+// B2, rows: the least and greatest depth (xy) within `scene_band_radius()` and
+// sky probability (zw) within SCENE_SKY_BAND_RADIUS along the row, into the
 // scratch buffer.
 @compute @workgroup_size(8, 8, 1)
 fn bake_scene_extent_rows(@builtin(global_invocation_id) gid: vec3<u32>) {
     let texel = vec2<i32>(gid.xy);
     if any(texel >= Bake::scene_bake_size()) { return; }
+    let band_radius = Bake::scene_band_radius();
     var extent = vec4<f32>(1.0, 0.0, 1.0, 0.0);
     for (var dx = -Bake::SCENE_SKY_BAND_RADIUS; dx <= Bake::SCENE_SKY_BAND_RADIUS; dx = dx + 1) {
         let tap = Bake::scene_bake_clamp(texel + vec2<i32>(dx, 0));
         let depth = textureLoad(Bake::scene_coverage_tex, tap, 0).xy;
-        extent = scene_extend(extent, vec4<f32>(depth.xx, depth.yy), abs(dx));
+        extent = scene_extend(extent, vec4<f32>(depth.xx, depth.yy), abs(dx), band_radius);
     }
     Bake::scene_bake_scratch[Bake::scene_bake_index(texel)] = bitcast<vec4<u32>>(extent);
 }
@@ -64,11 +64,12 @@ fn bake_scene_extent_rows(@builtin(global_invocation_id) gid: vec3<u32>) {
 fn bake_scene_extent_columns(@builtin(global_invocation_id) gid: vec3<u32>) {
     let texel = vec2<i32>(gid.xy);
     if any(texel >= Bake::scene_bake_size()) { return; }
+    let band_radius = Bake::scene_band_radius();
     var extent = vec4<f32>(1.0, 0.0, 1.0, 0.0);
     for (var dy = -Bake::SCENE_SKY_BAND_RADIUS; dy <= Bake::SCENE_SKY_BAND_RADIUS; dy = dy + 1) {
         let tap = Bake::scene_bake_clamp(texel + vec2<i32>(0, dy));
         let rows = bitcast<vec4<f32>>(Bake::scene_bake_scratch[Bake::scene_bake_index(tap)]);
-        extent = scene_extend(extent, rows, abs(dy));
+        extent = scene_extend(extent, rows, abs(dy), band_radius);
     }
     let depth = textureLoad(Bake::scene_coverage_tex, texel, 0).xy;
     var band = 0u;

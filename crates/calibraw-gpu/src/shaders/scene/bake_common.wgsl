@@ -157,9 +157,39 @@ const SCENE_LAYER_FAR: u32 = 4u;
 // Band codes, added: a depth edge and the sky's outline nearby.
 const SCENE_BAND_DEPTH: u32 = 1u;
 const SCENE_BAND_SKY: u32 = 2u;
-// How far from an edge the band reaches, in working texels: the width of the
-// depth model's own ramp across a silhouette (6–10 texels at 1540).
+// How far from an edge the band reaches at 1:1 depth resolution, in working
+// texels: the width of the depth model's own ramp across a silhouette (6–10
+// texels at 1540). When the depth input is coarser than the working grid
+// (DA3Metric-Large at Low 504 / Medium 756 / High 1008 in a 1540 bake),
+// `scene_band_radius()` scales this up so the band spans the full upsampled
+// silhouette ramp without exceeding SCENE_SKY_BAND_RADIUS or the layer
+// pyramid's reach (2^SCENE_LAYER_LEVELS = 32).
 const SCENE_BAND_RADIUS: i32 = 8;
+const SCENE_BAND_RADIUS_MAX: i32 = 24;
+
+// Ratio of the bake's working grid to the depth input's resolution (>= 1).
+// Legacy sidecars whose bake was capped at the disparity size read 1.
+fn scene_depth_upsample() -> f32 {
+    let working = vec2<f32>(scene_bake.size.xy);
+    let depth = max(vec2<f32>(scene_bake.size.zw), vec2<f32>(1.0));
+    return max(1.0, max(working.x / depth.x, working.y / depth.y));
+}
+
+// Effective depth-edge band radius in working texels. Equals SCENE_BAND_RADIUS
+// at 1:1 depth resolution and scales with `scene_depth_upsample()`.
+fn scene_band_radius() -> i32 {
+    return clamp(
+        i32(round(f32(SCENE_BAND_RADIUS) * scene_depth_upsample())),
+        SCENE_BAND_RADIUS,
+        SCENE_BAND_RADIUS_MAX,
+    );
+}
+
+// Lattice stride for depth-edge tests over `scene_band_radius()`. Equals 2 at
+// 1:1 depth resolution and keeps the 9×9 tap count constant when upsampled.
+fn scene_band_step() -> i32 {
+    return max(2, scene_band_radius() / 4);
+}
 // How far from the sky's outline the band reaches. Coverage there follows the
 // photo's own ramp (bake_coverage.wgsl), which a defocused tree line spreads
 // over 20–30 texels at 1540, and the depth model's outline may lie 20 texels
