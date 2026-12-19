@@ -873,7 +873,7 @@ public final class CalibRawActivity extends NativeActivity {
     protected void onDestroy() {
         startupMaintenanceExecutor.shutdownNow();
         if (hardwareKeyboard != null) {
-            hardwareKeyboard.close();
+            hardwareKeyboard.stopListening();
         }
         if (taskNotificationController != null) {
             taskNotificationController.clear();

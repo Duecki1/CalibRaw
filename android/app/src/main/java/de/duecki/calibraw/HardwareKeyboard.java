@@ -63,7 +63,7 @@ final class HardwareKeyboard implements InputManager.InputDeviceListener {
     }
 
     /** Stops listening for input devices; the activity is going away. */
-    void close() {
+    void stopListening() {
         if (inputManager != null) {
             inputManager.unregisterInputDeviceListener(this);
         }

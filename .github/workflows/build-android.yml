@@ -92,6 +92,7 @@ jobs:
             clang \
             curl \
             libclang-dev \
+            libudev-dev \
             pkg-config \
             tar \
             unzip \

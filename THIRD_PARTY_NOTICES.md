@@ -305,8 +305,6 @@ The object-selection models for Medium and High quality are exported by
 [CascadePSP](https://github.com/hkchengrex/CascadePSP) release v1.0 model,
 Copyright (c) 2020 Ho Kei Cheng, Jihoon Chung.
 
-The Android depth model originates from the [ONNX Community FP32 ONNX export](https://huggingface.co/onnx-community/depth-anything-v2-small/tree/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx).
-
 The SkySeg model's upstream MIT notice is reproduced here:
 
 > MIT License
