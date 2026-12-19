@@ -38,7 +38,9 @@ use crate::pipeline::{
     MaskStack, Treatment, VignetteEffectSettings, WhiteBalance, CALIBRATION_LIMIT, HSL_HUE_LIMIT,
     MAX_TEMPERATURE_KELVIN, MAX_WHITE_BALANCE_TINT, MIN_TEMPERATURE_KELVIN, MIN_WHITE_BALANCE_TINT,
 };
-use crate::sidecar::{default_edit_state, is_manual_mask_kind, EditSelection, LensEditState};
+use crate::sidecar::{
+    default_edit_state, is_manual_mask_kind, EditSelection, LensEditState, LensSource,
+};
 use curves::{compose, point_curve, read_points, ParametricCurve};
 use document::{parse_document, split_bom, Document, Properties, Warnings};
 use point_colors::read_point_colors;
@@ -760,7 +762,7 @@ impl Converter<'_> {
             enabled: profile || manual.is_some(),
             geometry: distortion > 0.0,
             vignetting: vignetting > 0.0,
-            manual,
+            source: manual.map_or(LensSource::Profile, LensSource::Manual),
             ..LensEditState::default()
         })
     }

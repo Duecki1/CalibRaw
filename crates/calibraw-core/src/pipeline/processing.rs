@@ -241,6 +241,7 @@ mod tests {
             noise_profile: crate::pipeline::NoiseProfile::default(),
             available_camera_profiles: Vec::new(),
             lens_geometry: None,
+            embedded_lens_warp: None,
             lens_shading: None,
             lateral_chromatic_aberration: crate::pipeline::LateralChromaticAberration::NONE,
             capture_radius: crate::pipeline::FALLBACK_CAPTURE_RADIUS,

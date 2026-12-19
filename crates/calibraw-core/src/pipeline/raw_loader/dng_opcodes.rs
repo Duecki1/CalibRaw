@@ -6,6 +6,7 @@
 //! specification stores opcode lists big-endian whatever the file's byte
 //! order.
 
+use crate::pipeline::WarpPlane;
 use anyhow::{ensure, Result};
 
 /// One opcode of a list, with its parameters still unread.
@@ -75,6 +76,97 @@ fn opcode_name(id: u32) -> Option<&'static str> {
         13 => "ScalePerColumn",
         _ => return None,
     })
+}
+
+/// The WarpRectilinear opcode ID and the newest version CalibRaw reads.
+const WARP_RECTILINEAR: u32 = 1;
+const WARP_RECTILINEAR_VERSION: u32 = 0x0103_0000;
+
+/// The parameters of a WarpRectilinear opcode.
+pub(super) struct WarpRectilinear {
+    pub(super) planes: Vec<WarpPlane>,
+    /// The optical centre as fractions of the image width and height.
+    pub(super) center: [f64; 2],
+}
+
+/// The WarpRectilinear of OpcodeList3 `bytes`, which the photo offers as its
+/// built-in lens correction; its other opcodes are recorded as not applied
+/// ([`report_unapplied`]). `None`, with the warp recorded as not applied too,
+/// when the list holds no single WarpRectilinear that reads.
+pub(super) fn opcode_list_3_warp(bytes: &[u8]) -> Option<WarpRectilinear> {
+    let Ok(opcodes) = opcodes(bytes) else {
+        report_unapplied(bytes, 3);
+        return None;
+    };
+    let mut warps = opcodes
+        .iter()
+        .filter(|opcode| opcode.id == WARP_RECTILINEAR);
+    let warp = match (warps.next(), warps.next()) {
+        (Some(warp), None) => warp,
+        // None to offer, or a chain of warps CalibRaw does not compose.
+        _ => {
+            report_unapplied(bytes, 3);
+            return None;
+        }
+    };
+    let read = if warp.version <= WARP_RECTILINEAR_VERSION {
+        warp_rectilinear(warp.params)
+    } else {
+        Err(anyhow::anyhow!(
+            "version {:#010x} is newer than CalibRaw reads",
+            warp.version
+        ))
+    };
+    let others = opcodes
+        .iter()
+        .filter(|opcode| opcode.id != WARP_RECTILINEAR)
+        .map(|opcode| (opcode.id, opcode.optional))
+        .collect::<Vec<_>>();
+    match read {
+        Ok(read) => {
+            report_skipped(&others, 3);
+            crate::diagnostics::record(
+                "DNG OpcodeList3: WarpRectilinear offered as the built-in lens correction",
+            );
+            Some(read)
+        }
+        Err(error) => {
+            log::warn!("DNG OpcodeList3: WarpRectilinear is unreadable: {error:#}");
+            crate::diagnostics::record(format!(
+                "DNG OpcodeList3: WarpRectilinear is unreadable: {error:#}"
+            ));
+            report_skipped(&others, 3);
+            None
+        }
+    }
+}
+
+/// Reads WarpRectilinear parameters (DNG 1.4, chapter 6; the layout
+/// `dng_opcode_WarpRectilinear` reads in Adobe's DNG SDK): the plane count,
+/// then per plane four radial and two tangential coefficients, then the
+/// optical centre's horizontal and vertical fraction, all big-endian. The
+/// SDK accepts one to four planes and refuses a size that does not match.
+fn warp_rectilinear(params: &[u8]) -> Result<WarpRectilinear> {
+    const MAX_PLANES: usize = 4;
+    let mut reader = Reader::new(params);
+    let count = reader.u32()? as usize;
+    ensure!(
+        (1..=MAX_PLANES).contains(&count),
+        "WarpRectilinear has {count} planes"
+    );
+    ensure!(
+        params.len() == 4 + count * 6 * 8 + 2 * 8,
+        "WarpRectilinear has {} bytes of parameters for {count} planes",
+        params.len()
+    );
+    let mut planes = Vec::with_capacity(count);
+    for _ in 0..count {
+        let radial = [reader.f64()?, reader.f64()?, reader.f64()?, reader.f64()?];
+        let tangential = [reader.f64()?, reader.f64()?];
+        planes.push(WarpPlane { radial, tangential });
+    }
+    let center = [reader.f64()?, reader.f64()?];
+    Ok(WarpRectilinear { planes, center })
 }
 
 /// Records that the decode applies none of the opcodes of `bytes`,

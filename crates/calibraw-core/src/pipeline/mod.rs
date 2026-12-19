@@ -23,6 +23,7 @@ mod lens_shading;
 pub mod lensfun;
 mod mask_region;
 pub mod masks;
+mod mosaic_resample;
 pub mod noise;
 mod output_color;
 pub mod panorama;
@@ -73,7 +74,8 @@ pub use geometry::{
     PerspectiveCorrection, PerspectiveEstimate, PerspectiveGuide, StraightenEstimate,
 };
 pub use lens_correction::{
-    apply_lens_correction, LensCorrection, ManualLensCorrection, ManualLensModel,
+    apply_lens_correction, EmbeddedLensWarp, FrameOrientation, LensCorrection,
+    ManualLensCorrection, ManualLensModel, WarpPlane,
 };
 pub use lens_shading::LensShadingMap;
 pub use lensfun::{

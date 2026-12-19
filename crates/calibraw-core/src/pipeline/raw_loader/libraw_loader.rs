@@ -19,6 +19,7 @@ use crate::pipeline::basicadj::{
 };
 use crate::pipeline::color_profile::{DcpMatrixSet, DcpProfile};
 use crate::pipeline::sensor_defects::MosaicLayout;
+use crate::pipeline::{EmbeddedLensWarp, FrameOrientation};
 use anyhow::{anyhow, Context, Result};
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -671,13 +672,6 @@ fn loaded_raw_from_context(
     let lens = &raw.lens;
     let other = &raw.other;
 
-    // OpcodeList3 corrects the demosaiced (stage 3) image, which CalibRaw
-    // never forms, so the decode applies none of it; a DNG whose camera wrote
-    // a required lens correction still opens, uncorrected.
-    if iparams.dng_version != 0 {
-        super::dng_opcodes::report_unapplied(opcode_list(color, 2), 3);
-    }
-
     if rawdata.raw_image.is_null() {
         return Err(anyhow!(
             "LibRaw did not expose a single-channel raw_image buffer"
@@ -743,6 +737,38 @@ fn loaded_raw_from_context(
     if monochrome {
         physical_black_levels = [physical_black_levels[0]; 4];
     }
+    // OpcodeList3 corrects the demosaiced (stage 3) image, which CalibRaw
+    // never forms, so the decode applies none of it; a DNG whose camera wrote
+    // a required lens correction still opens. Its WarpRectilinear is kept as
+    // the built-in lens correction, which the edit applies on request. The
+    // stage-3 image is LibRaw's active area before `flip` turns it.
+    let embedded_lens_warp = if iparams.dng_version != 0 {
+        super::dng_opcodes::opcode_list_3_warp(opcode_list(color, 2)).and_then(|warp| {
+            let orientation = match sizes.flip {
+                3 => FrameOrientation::Turned180,
+                5 => FrameOrientation::TurnedLeft,
+                6 => FrameOrientation::TurnedRight,
+                _ => FrameOrientation::Upright,
+            };
+            EmbeddedLensWarp::new(
+                warp.planes,
+                warp.center,
+                [width, height],
+                orientation,
+                cfa_kind,
+            )
+            .map(Arc::new)
+            .map_err(|error| {
+                log::warn!("DNG OpcodeList3: WarpRectilinear is not offered: {error:#}");
+                crate::diagnostics::record(format!(
+                    "DNG OpcodeList3: WarpRectilinear is not offered: {error:#}"
+                ));
+            })
+            .ok()
+        })
+    } else {
+        None
+    };
     let active_area = ActiveArea {
         origin: [crop_x as usize, crop_y as usize],
         dimensions: [width as usize, height as usize],
@@ -916,6 +942,7 @@ fn loaded_raw_from_context(
         color_source: Some(Arc::new(color_source)),
         available_camera_profiles: Vec::new(),
         lens_geometry: None,
+        embedded_lens_warp,
         lens_shading,
         lateral_chromatic_aberration: LateralChromaticAberration::NONE,
         capture_radius: crate::pipeline::FALLBACK_CAPTURE_RADIUS,

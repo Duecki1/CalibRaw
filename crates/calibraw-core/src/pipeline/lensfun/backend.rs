@@ -8,11 +8,9 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::Arc;
 
-mod cfa_sampling;
 mod correction;
 mod database;
 mod matching;
-use cfa_sampling::*;
 use correction::*;
 use database::*;
 use matching::*;

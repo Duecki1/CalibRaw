@@ -341,7 +341,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 88] = [
+const CASES: [Case; 89] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -656,6 +656,10 @@ const CASES: [Case; 88] = [
     Case {
         setup: Setup::Adjustment(AdjustmentSection::ToneCurve),
         ..case("tone-curve", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::Adjustment(AdjustmentSection::Optics),
+        ..case("lens-built-in", AppTab::Develop, SidebarTab::Adjustments)
     },
     Case {
         setup: Setup::EditHistory,
@@ -1244,6 +1248,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     Setup::Adjustment(AdjustmentSection::ColorMixer) => {
                         app.develop_ui.reveal_color_mixer_card = true;
                         app.develop_ui.hsl_mixer_color = super::HslMixerColor::Blue;
+                    }
+                    // A photo whose DNG carries a built-in lens correction,
+                    // with it selected.
+                    Setup::Adjustment(AdjustmentSection::Optics) => {
+                        app.develop.lens_correction.built_in_available = true;
+                        app.develop
+                            .lens_correction
+                            .set_mode(super::LensMode::BuiltIn);
                     }
                     Setup::Adjustment(AdjustmentSection::Color) => {
                         let mut raw = app.develop.loaded_raw.take().unwrap();

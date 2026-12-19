@@ -60,7 +60,7 @@ pub(super) fn validate_edit_state(edits: &EditState) -> Result<(), SidecarError>
     {
         return invalid("lens name is unreasonably long");
     }
-    if let Some(manual) = edits.lens.manual {
+    if let crate::sidecar::LensSource::Manual(manual) = edits.lens.source {
         for amount in [manual.distortion, manual.vignetting] {
             finite("manual lens correction", &[amount])?;
             bounded("manual lens correction", amount, -100.0, 100.0)?;

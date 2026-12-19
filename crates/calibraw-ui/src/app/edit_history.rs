@@ -7,9 +7,10 @@ use crate::i18n::tr;
 use crate::luts::LookLut;
 use crate::pipeline::camera_look::{CameraLook, CameraMatch};
 use crate::pipeline::{
-    ExposureParams, GeometryTransform, LoadedRaw, ManualLensCorrection, MaskGeometry, MaskStack,
-    ProcessingStage, RemoveEditState,
+    ExposureParams, GeometryTransform, LoadedRaw, MaskGeometry, MaskStack, ProcessingStage,
+    RemoveEditState,
 };
+use crate::sidecar::LensSource;
 use eframe::egui;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -46,7 +47,7 @@ struct LensEditState {
     corrections: LensfunCorrections,
     selected_maker: String,
     selected_model: String,
-    manual: Option<ManualLensCorrection>,
+    source: LensSource,
 }
 
 impl LensEditState {
@@ -56,7 +57,7 @@ impl LensEditState {
             corrections: lens.corrections,
             selected_maker: lens.selected_maker.clone(),
             selected_model: lens.selected_model.clone(),
-            manual: lens.manual,
+            source: lens.source,
         }
     }
 
@@ -65,7 +66,7 @@ impl LensEditState {
             && self.corrections == lens.corrections
             && self.selected_maker == lens.selected_maker
             && self.selected_model == lens.selected_model
-            && self.manual == lens.manual
+            && self.source == lens.source
     }
 
     fn apply_to(&self, lens: &mut LensCorrectionState) {
@@ -73,7 +74,7 @@ impl LensEditState {
         lens.corrections = self.corrections;
         lens.selected_maker.clone_from(&self.selected_maker);
         lens.selected_model.clone_from(&self.selected_model);
-        lens.manual = self.manual;
+        lens.source = self.source;
     }
 }
 

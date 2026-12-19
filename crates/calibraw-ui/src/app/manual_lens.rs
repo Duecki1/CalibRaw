@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::sidecar::LensSource;
 
 impl CalibRawApp {
     /// Asks about the photo that just opened without its automatic lens
@@ -74,7 +75,7 @@ impl CalibRawApp {
     /// Opens the adjust dialog on the current manual values.
     pub(crate) fn open_manual_lens_dialog(&mut self) {
         let lens = &self.develop.lens_correction;
-        let current = lens.manual.unwrap_or_default();
+        let current = lens.manual().unwrap_or_default();
         // In manual mode an applied correction is the current values, and its
         // vignetting is already in the preview pixels.
         let shown = if lens.applied {
@@ -92,10 +93,10 @@ impl CalibRawApp {
     pub(crate) fn apply_manual_lens_correction(&mut self, correction: ManualLensCorrection) {
         self.develop_ui.manual_lens_dialog = None;
         let lens = &mut self.develop.lens_correction;
-        if lens.enabled && lens.manual == Some(correction) {
+        if lens.enabled && lens.manual() == Some(correction) {
             return;
         }
-        lens.manual = Some(correction);
+        lens.source = LensSource::Manual(correction);
         lens.enabled = true;
         self.lens_correction_edited();
     }
@@ -110,8 +111,8 @@ impl CalibRawApp {
         }
         self.develop_ui.adjustment_section = AdjustmentSection::Optics;
         self.develop_ui.reveal_lens_card = true;
-        if self.develop.lens_correction.manual.is_none() {
-            self.develop.lens_correction.set_manual_mode(true);
+        if self.develop.lens_correction.mode() != LensMode::Manual {
+            self.develop.lens_correction.set_mode(LensMode::Manual);
             self.lens_correction_edited();
         }
     }

@@ -1,6 +1,9 @@
 //! Applying distortion, TCA and vignetting corrections to mosaic and raster data.
 
 use super::*;
+use crate::pipeline::mosaic_resample::{
+    for_each_coordinate_batch, resample_mosaic, RowBatch, ROW_BATCH,
+};
 use crate::pipeline::LateralChromaticAberration;
 
 #[derive(Clone, Copy)]
@@ -121,7 +124,14 @@ pub(super) fn correct_mosaic(
     let coordinate_enabled =
         flags & (LF_MODIFY_DISTORTION | LF_MODIFY_GEOMETRY | LF_MODIFY_TCA | LF_MODIFY_SCALE) != 0;
     let mut corrected = if coordinate_enabled {
-        let mut resampled = resample_mosaic(raw, modifier);
+        let width = raw.width;
+        let mut resampled = resample_mosaic(
+            raw,
+            |batch, coordinates| {
+                fill_source_coordinates(modifier, width, batch.y, batch.rows, coordinates)
+            },
+            "Lensfun",
+        );
         // The profile moved red and blue toward green; measure what is left.
         resampled.lateral_chromatic_aberration = LateralChromaticAberration::estimate(&resampled);
         // Resampling blurs the mosaic, so its radius is measured again.
@@ -141,116 +151,6 @@ pub(super) fn correct_mosaic(
     }
     corrected.lens_geometry = lens_geometry;
     Ok(corrected)
-}
-
-/// Resamples each CFA colour of the mosaic at its Lensfun-corrected (TCA)
-/// source positions.
-fn resample_mosaic(raw: &LoadedRaw, modifier: &Modifier) -> LoadedRaw {
-    let width = raw.width as usize;
-    let height = raw.height as usize;
-    let mut raw_pixels = vec![0u16; raw.raw_pixels.len()];
-    let uniform_black = raw
-        .black_levels_per_pixel
-        .storage_slice()
-        .first()
-        .copied()
-        .filter(|first| {
-            raw.black_levels_per_pixel
-                .storage_slice()
-                .iter()
-                .all(|value| value == first)
-        });
-    let mut black_levels_per_pixel = uniform_black
-        .is_none()
-        .then(|| vec![0.0f32; raw.black_levels_per_pixel.len()]);
-
-    let warp_started = std::time::Instant::now();
-    // The source samples of the corrected sample at `local_index` of `batch`.
-    let locate = |batch: RowBatch, coordinates: &[f32], local_index: usize| {
-        let local_y = local_index / width;
-        let x = local_index % width;
-        let y = batch.y + local_y;
-        let output_index = y * width + x;
-        let cfa_index = raw.color_indices[output_index];
-        let channel = lensfun_rgb_channel(cfa_index);
-        let coordinate_index = local_y * width * 6 + x * 6 + channel * 2;
-        CfaFootprint::locate(
-            raw,
-            CfaSample {
-                position: [
-                    coordinates[coordinate_index],
-                    coordinates[coordinate_index + 1],
-                ],
-                channel: cfa_index,
-                output: [x, y],
-            },
-        )
-    };
-    let batch_len = ROW_BATCH * width.max(1);
-    if let Some(output_black_map) = black_levels_per_pixel.as_mut() {
-        for_each_coordinate_batch(
-            raw_pixels
-                .par_chunks_mut(batch_len)
-                .zip(output_black_map.par_chunks_mut(batch_len)),
-            Some(modifier),
-            [width, height],
-            |(samples, blacks), batch, coordinates| {
-                for (local_index, (sample, black)) in
-                    samples.iter_mut().zip(blacks.iter_mut()).enumerate()
-                {
-                    let footprint = locate(batch, coordinates, local_index);
-                    *sample = stored_sample(footprint.value(raw));
-                    *black = footprint.black_level(raw);
-                }
-            },
-        );
-    } else {
-        // A uniform black level stays as it is, so only the values are resampled.
-        for_each_coordinate_batch(
-            raw_pixels.par_chunks_mut(batch_len),
-            Some(modifier),
-            [width, height],
-            |samples, batch, coordinates| {
-                for (local_index, sample) in samples.iter_mut().enumerate() {
-                    *sample = stored_sample(locate(batch, coordinates, local_index).value(raw));
-                }
-            },
-        );
-    }
-    crate::diagnostics::record(format!(
-        "Lensfun CFA TCA correction finished in {:.3}s",
-        warp_started.elapsed().as_secs_f64()
-    ));
-
-    let black_levels_per_pixel = if let Some(black) = uniform_black {
-        CompactPixelMap::repeating(raw.width, raw.height, 1, 1, vec![black])
-    } else {
-        CompactPixelMap::compact_from_dense(
-            raw.width,
-            raw.height,
-            black_levels_per_pixel.expect("non-uniform black map must be materialized"),
-            64,
-        )
-    };
-    // The corrected mosaic replaces the source as the full-sensor reference, so it starts its
-    // own highlight-model cache and source identity instead of sharing the uncorrected ones.
-    LoadedRaw {
-        highlight_model_cache: Default::default(),
-        highlight_source_identity: Default::default(),
-        highlight_reference_source: true,
-        ..raw.derive_with(
-            raw.width,
-            raw.height,
-            raw_pixels,
-            raw.color_indices.clone(),
-            black_levels_per_pixel,
-        )
-    }
-}
-
-/// A resampled mosaic value as the mosaic stores it: rounded and clamped to u16.
-fn stored_sample(value: f32) -> u16 {
-    value.round().clamp(0.0, f32::from(u16::MAX)) as u16
 }
 
 fn correct_raster(
@@ -288,9 +188,12 @@ fn correct_raster(
 
     let output = if coordinate_enabled {
         let mut output = vec![0.0f32; expected];
+        let image_width = raw.width;
         for_each_coordinate_batch(
             output.par_chunks_mut(ROW_BATCH * width.max(1) * 3),
-            Some(modifier),
+            |batch, coordinates| {
+                fill_source_coordinates(modifier, image_width, batch.y, batch.rows, coordinates)
+            },
             [width, height],
             |pixels, batch, coordinates| {
                 for (local_index, pixel) in pixels.chunks_exact_mut(3).enumerate() {
@@ -417,60 +320,6 @@ fn build_lens_shading_map(raw: &LoadedRaw, modifier: &Modifier) -> Result<LensSh
     .ok_or_else(|| anyhow!("Lensfun produced invalid vignetting gains"))
 }
 
-/// Image rows per Lensfun call. Batches are independent, so they run in
-/// parallel; each rayon worker reuses one scratch buffer for its batches.
-const ROW_BATCH: usize = 32;
-
-/// `rows` consecutive image rows starting at row `y`.
-#[derive(Clone, Copy)]
-struct RowBatch {
-    y: usize,
-    rows: usize,
-}
-
-impl RowBatch {
-    /// The `index`-th batch of an image `height` rows tall.
-    fn nth(index: usize, height: usize) -> Self {
-        let y = index * ROW_BATCH;
-        Self {
-            y,
-            rows: height.saturating_sub(y).min(ROW_BATCH),
-        }
-    }
-}
-
-/// Runs `process(output, batch, coordinates)` in parallel for every
-/// `ROW_BATCH`-row batch of a `width`×`height` image. `outputs` yields one item
-/// per batch, in row order. `coordinates` holds the batch's per-channel source
-/// positions: per pixel, `[x, y]` pairs for R, G and B (6 floats), from
-/// `modifier`, or each pixel's own position when it is `None`.
-fn for_each_coordinate_batch<T: Send>(
-    outputs: impl IndexedParallelIterator<Item = T>,
-    modifier: Option<&Modifier>,
-    [width, height]: [usize; 2],
-    process: impl Fn(T, RowBatch, &[f32]) + Sync + Send,
-) {
-    let row_len = width.saturating_mul(6);
-    outputs.enumerate().for_each_init(
-        || vec![0.0f32; row_len.saturating_mul(ROW_BATCH)],
-        |scratch, (index, output)| {
-            let batch = RowBatch::nth(index, height);
-            let coordinates = &mut scratch[..batch.rows * row_len];
-            match modifier {
-                Some(modifier) => fill_source_coordinates(
-                    modifier,
-                    width as u32,
-                    batch.y,
-                    batch.rows,
-                    coordinates,
-                ),
-                None => fill_identity_rows(coordinates, batch.y, batch.rows, width),
-            }
-            process(output, batch, coordinates);
-        },
-    );
-}
-
 /// Runs `process(output, batch, gains)` in parallel for every `ROW_BATCH`-row
 /// batch of `raw`. `outputs` yields one item per batch, in row order. `gains`
 /// holds Lensfun's row-major RGBA vignetting gains for the batch's pixels,
@@ -512,14 +361,6 @@ fn for_each_vignette_batch<T: Send>(
         },
     );
     Ok(())
-}
-
-fn lensfun_rgb_channel(cfa_index: u8) -> usize {
-    match cfa_index {
-        0 => 0,
-        2 => 2,
-        _ => 1,
-    }
 }
 
 /// Fills `coordinate_batch` with Lensfun's per-channel source positions for `batch_rows` image

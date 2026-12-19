@@ -560,10 +560,11 @@ impl CalibRawApp {
 }
 
 /// The name of a lens correction shown in the status line. A lens profile is
-/// named from its metadata; the manual correction's name is translated here.
-fn lens_correction_label(correction: &LensCorrection) -> String {
+/// named from its metadata; the other corrections' names are translated here.
+pub(in crate::app) fn lens_correction_label(correction: &LensCorrection) -> String {
     match correction {
         LensCorrection::Profile(lens) => lens.label(),
         LensCorrection::Manual(_) => tr("manual lens correction").to_owned(),
+        LensCorrection::Embedded => tr("built-in lens correction").to_owned(),
     }
 }

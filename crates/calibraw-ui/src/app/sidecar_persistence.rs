@@ -78,7 +78,7 @@ impl CalibRawApp {
                 model: self.develop.lens_correction.selected_model.clone(),
                 geometry: self.develop.lens_correction.corrections.geometry,
                 vignetting: self.develop.lens_correction.corrections.vignetting,
-                manual: self.develop.lens_correction.manual,
+                source: self.develop.lens_correction.source,
             },
             remove: self.committed_remove_state_for_persistence(),
             ai_masks_need_update: self.ai.update_needed,

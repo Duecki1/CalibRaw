@@ -1,7 +1,6 @@
 //! Resampling CFA data at corrected positions without mixing colour channels.
 
-use super::*;
-use crate::pipeline::CfaKind;
+use crate::pipeline::{CfaKind, LoadedRaw};
 
 #[derive(Clone, Copy)]
 pub(super) struct CfaSample {

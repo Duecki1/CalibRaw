@@ -45,14 +45,15 @@
 //!   highlight Glow it replaced (`highlight_glow`). Edits with either are
 //!   written with schema 5 too. A Glowing Area is written as the
 //!   Glow those readers know, without Self-illuminating, which they read as on.
-//! - Readers of schema 13 (v1.6.1) cannot decode the Glow's Shape style.
-//!   Edits with it are written with the current schema.
+//! - Readers of schema 13 (v1.6.1) cannot decode the Glow's Shape style
+//!   and would apply a lens profile in place of a built-in lens correction.
+//!   Edits with either are written with the current schema.
 
 use super::effect_sliders::GlobalSliders;
 use crate::pipeline::{
     CropAspectRatio, ExposureParams, GlowStyle, MaskEffect, MaskRgbImage, MixerHueResponse,
 };
-use crate::sidecar::EditState;
+use crate::sidecar::{EditState, LensSource};
 use serde::{Serialize, Serializer};
 
 /// The sidecar and preset schema that v1.2 and older read.
@@ -153,8 +154,9 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// negative Highlights or protected added haze needs schema 9. Narrow Whites
 /// needs schema 10, and the Text and Image effects, which no earlier reader
 /// decodes, need schema 11. Protected Highlights requires schema 12 and
-/// fitted Camera Match gains schema 13. Local Color Mixer Hue and the Glow's
-/// Shape style, which no earlier reader decodes, need schema 14.
+/// fitted Camera Match gains schema 13. Local Color Mixer Hue, the Glow's
+/// Shape style and a built-in lens correction, which no earlier reader
+/// decodes, need schema 14.
 pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {
@@ -175,7 +177,10 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
         .map(|component| &component.settings)
         .chain(masks.masks.iter().map(|mask| &mask.effect_settings))
         .any(|settings| settings.styled_glow.style == GlowStyle::Shape);
-    if shaped_glow || super::mixer_hue::uses(edits, MixerHueResponse::Local) {
+    if shaped_glow
+        || super::mixer_hue::uses(edits, MixerHueResponse::Local)
+        || edits.lens.source == LensSource::Embedded
+    {
         return current;
     }
     if edits
@@ -248,7 +253,8 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
     }
     let custom_aspect = matches!(edits.geometry.aspect_ratio, CropAspectRatio::Custom { .. });
     let removes_chromatic_aberration = edits.exposure.chromatic_aberration != 0.0;
-    if edits.lens.manual.is_some() || custom_aspect || removes_chromatic_aberration {
+    let manual_lens = matches!(edits.lens.source, LensSource::Manual(_));
+    if manual_lens || custom_aspect || removes_chromatic_aberration {
         V2_SCHEMA_VERSION
     } else {
         V1_SCHEMA_VERSION
@@ -332,7 +338,7 @@ mod tests {
     fn manual_lens_correction_is_written_as_schema_2() {
         let mut edits = edits(None);
         edits.lens.enabled = true;
-        edits.lens.manual = Some(crate::pipeline::ManualLensCorrection {
+        edits.lens.source = LensSource::Manual(crate::pipeline::ManualLensCorrection {
             distortion: 12.0,
             vignetting: -4.0,
         });

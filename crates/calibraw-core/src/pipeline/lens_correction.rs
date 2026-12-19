@@ -1,9 +1,13 @@
-//! Lens correction requests: a Lensfun profile, or hand-set corrections for
-//! lenses without one.
+//! Lens correction requests: a Lensfun profile, hand-set corrections for
+//! lenses without one, or the correction a DNG carries ([`embedded`]).
 //!
-//! Both produce the same result: a [`LoadedRaw`] whose mosaic (or raster) is
+//! All produce the same result: a [`LoadedRaw`] whose mosaic (or raster) is
 //! shading-corrected and whose `lens_geometry` maps corrected to source
 //! positions, so preview, masks and export treat them alike.
+
+mod embedded;
+
+pub use embedded::{EmbeddedLensWarp, FrameOrientation, WarpPlane};
 
 use super::lensfun::{apply_lensfun_correction, LensfunLens};
 use super::{LensGeometryMap, LensShadingMap, LoadedRaw};
@@ -17,6 +21,8 @@ use std::sync::Arc;
 pub enum LensCorrection {
     Profile(LensfunLens),
     Manual(ManualLensCorrection),
+    /// The photo's own correction ([`LoadedRaw::embedded_lens_warp`]).
+    Embedded,
 }
 
 impl LensCorrection {
@@ -24,6 +30,7 @@ impl LensCorrection {
         match self {
             Self::Profile(lens) => lens.label(),
             Self::Manual(_) => "manual lens correction".to_owned(),
+            Self::Embedded => "built-in lens correction".to_owned(),
         }
     }
 }
@@ -32,6 +39,7 @@ pub fn apply_lens_correction(raw: &LoadedRaw, correction: &LensCorrection) -> Re
     match correction {
         LensCorrection::Profile(lens) => apply_lensfun_correction(raw, lens),
         LensCorrection::Manual(manual) => apply_manual_lens_correction(raw, *manual),
+        LensCorrection::Embedded => embedded::apply_embedded_lens_correction(raw),
     }
 }
 
@@ -59,7 +67,7 @@ impl ManualLensCorrection {
 const MAX_DISTORTION_COEFFICIENT: f32 = 0.15;
 /// Corner exposure change, in stops, at full vignetting strength.
 const MAX_VIGNETTING_STOPS: f32 = 2.0;
-/// Corrected-image pixels between distortion map samples, as for Lensfun maps.
+/// Corrected-image pixels between geometry map samples, as for Lensfun maps.
 const GEOMETRY_GRID_STEP: u32 = 32;
 /// Points sampled along each image edge when fitting the auto-scale.
 const EDGE_SAMPLES: u32 = 64;
@@ -75,7 +83,10 @@ fn apply_manual_lens_correction(
     let lens_geometry = if model.coefficient == 0.0 {
         None
     } else {
-        Some(Arc::new(distortion_map(&model, raw)?))
+        Some(Arc::new(
+            geometry_map(raw, |point| model.source_position(point))
+                .ok_or_else(|| anyhow!("manual distortion produced an invalid map"))?,
+        ))
     };
     let mut corrected = if model.vignetting_stops == 0.0 {
         raw.clone()
@@ -197,7 +208,14 @@ impl ManualLensModel {
     }
 }
 
-fn distortion_map(model: &ManualLensModel, raw: &LoadedRaw) -> Result<LensGeometryMap> {
+/// The [`LensGeometryMap`] of `raw` whose corrected positions show the source
+/// positions `source_position` gives, sampled every [`GEOMETRY_GRID_STEP`]
+/// pixels; `None` when a position is not finite.
+fn geometry_map(
+    raw: &LoadedRaw,
+    source_position: impl Fn([f32; 2]) -> [f32; 2],
+) -> Option<LensGeometryMap> {
+    let source_position = &source_position;
     let grid_width = (raw.width.saturating_sub(1).div_ceil(GEOMETRY_GRID_STEP) + 1).max(2);
     let grid_height = (raw.height.saturating_sub(1).div_ceil(GEOMETRY_GRID_STEP) + 1).max(2);
     let grid_coordinate = |index: u32, cells: u32, extent: u32| {
@@ -208,12 +226,11 @@ fn distortion_map(model: &ManualLensModel, raw: &LoadedRaw) -> Result<LensGeomet
             let y = grid_coordinate(grid_y, grid_height, raw.height);
             (0..grid_width).map(move |grid_x| {
                 let x = grid_coordinate(grid_x, grid_width, raw.width);
-                model.source_position([x, y])
+                source_position([x, y])
             })
         })
         .collect();
     LensGeometryMap::new(raw.width, raw.height, grid_width, grid_height, coordinates)
-        .ok_or_else(|| anyhow!("manual distortion produced an invalid map"))
 }
 
 /// Applies the model's vignetting gain: as a [`LensShadingMap`] the GPU

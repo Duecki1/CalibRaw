@@ -214,6 +214,14 @@ first and normalizes descriptors as RootSIFT. Rob Hess's original notice:
 > OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
 > ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+### DNG built-in lens correction reference
+
+`crates/calibraw-core/src/pipeline/lens_correction/embedded.rs` applies a DNG's
+WarpRectilinear opcode with the model of the DNG specification (version 1.4,
+chapter 6), checked against how Adobe's DNG SDK 1.4 implements it
+(`dng_lens_correction.cpp`). It is an independent implementation; no DNG SDK
+source is included.
+
 ### Panorama merge design references
 
 These are independent implementations; no source from the projects below is

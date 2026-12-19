@@ -183,10 +183,65 @@ pub struct LensEditState {
     /// Apply the profile's vignetting data.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub vignetting: bool,
-    /// Hand-set corrections applied instead of the profile, which stays
-    /// selected for switching back.
+    /// What is applied: the profile above, or instead of it, which stays
+    /// selected for switching back, hand-set or built-in corrections.
+    #[serde(flatten)]
+    pub source: LensSource,
+}
+
+/// What the Lens Corrections card applies while it is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(from = "LensSourceFields", into = "LensSourceFields")]
+pub enum LensSource {
+    /// The selected Lensfun profile.
+    #[default]
+    Profile,
+    /// Hand-set corrections.
+    Manual(ManualLensCorrection),
+    /// The correction the photo carries ([`LoadedRaw::embedded_lens_warp`]).
+    /// A photo without one, such as one an edit was pasted to, takes the
+    /// profile.
+    Embedded,
+}
+
+/// How a [`LensSource`] is stored: the `manual` field sidecars have always
+/// had, and `embedded`, written only when set. A file with both, which
+/// CalibRaw never writes, keeps the manual corrections.
+#[derive(Default, Deserialize, Serialize)]
+struct LensSourceFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub manual: Option<ManualLensCorrection>,
+    manual: Option<ManualLensCorrection>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    embedded: bool,
+}
+
+impl From<LensSourceFields> for LensSource {
+    fn from(fields: LensSourceFields) -> Self {
+        match fields {
+            LensSourceFields {
+                manual: Some(manual),
+                ..
+            } => Self::Manual(manual),
+            LensSourceFields { embedded: true, .. } => Self::Embedded,
+            LensSourceFields { .. } => Self::Profile,
+        }
+    }
+}
+
+impl From<LensSource> for LensSourceFields {
+    fn from(source: LensSource) -> Self {
+        match source {
+            LensSource::Profile => Self::default(),
+            LensSource::Manual(manual) => Self {
+                manual: Some(manual),
+                embedded: false,
+            },
+            LensSource::Embedded => Self {
+                manual: None,
+                embedded: true,
+            },
+        }
+    }
 }
 
 impl Default for LensEditState {
@@ -197,7 +252,7 @@ impl Default for LensEditState {
             model: String::new(),
             geometry: true,
             vignetting: true,
-            manual: None,
+            source: LensSource::Profile,
         }
     }
 }
@@ -219,8 +274,14 @@ impl LensEditState {
         if !self.enabled {
             return None;
         }
-        if let Some(manual) = self.manual {
-            return (!manual.is_identity()).then_some(LensCorrection::Manual(manual));
+        match self.source {
+            LensSource::Manual(manual) => {
+                return (!manual.is_identity()).then_some(LensCorrection::Manual(manual));
+            }
+            LensSource::Embedded if raw.embedded_lens_warp.is_some() => {
+                return Some(LensCorrection::Embedded);
+            }
+            LensSource::Embedded | LensSource::Profile => {}
         }
         let catalog = lensfun_catalog(raw);
         if !catalog.available {
@@ -257,6 +318,10 @@ fn default_true() -> bool {
 
 fn is_true(value: &bool) -> bool {
     *value
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]

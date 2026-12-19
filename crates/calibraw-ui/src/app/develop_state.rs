@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::i18n::tr;
+use crate::sidecar::LensSource;
 
 type DevelopThumbnailResult = (PathBuf, Result<Option<RawThumbnail>, String>);
 
@@ -431,8 +432,21 @@ pub(crate) struct LensCorrectionState {
     pub catalog: LensfunCatalog,
     pub selected_maker: String,
     pub selected_model: String,
-    /// Hand-set corrections used instead of the selected profile.
-    pub manual: Option<ManualLensCorrection>,
+    /// What is applied: the selected profile, or instead of it hand-set or
+    /// built-in corrections.
+    pub source: LensSource,
+    /// Whether the photo carries a built-in lens correction
+    /// (`LoadedRaw::embedded_lens_warp`).
+    pub built_in_available: bool,
+}
+
+/// The modes of the Lens Corrections card's selector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LensMode {
+    /// The photo's built-in correction ([`LensSource::Embedded`]).
+    BuiltIn,
+    Profile,
+    Manual,
 }
 
 /// The Settings choice for lens correction on photos with no saved edits.
@@ -459,13 +473,22 @@ impl Default for AutomaticLensCorrection {
 }
 
 impl LensCorrectionState {
-    /// The state of a photo with no saved lens edits: the auto-matched profile,
-    /// applied only when `automatic` allows it. The match is still selected
-    /// when it is not applied so the user can enable it from the card.
-    pub(crate) fn automatic(catalog: LensfunCatalog, automatic: AutomaticLensCorrection) -> Self {
+    /// The state of a photo with no saved lens edits: its built-in
+    /// correction when it has one (`built_in_available`) and `automatic`
+    /// corrects geometry, otherwise the auto-matched profile; applied only
+    /// when `automatic` allows it. The match is still selected when it is not
+    /// applied so the user can enable it from the card.
+    pub(crate) fn automatic(
+        catalog: LensfunCatalog,
+        automatic: AutomaticLensCorrection,
+        built_in_available: bool,
+    ) -> Self {
+        let source = Self::automatic_source(automatic, built_in_available);
         let selected = catalog.auto_match.as_ref();
+        let correctable =
+            source == LensSource::Embedded || (catalog.available && selected.is_some());
         Self {
-            enabled: automatic.enabled && catalog.available && selected.is_some(),
+            enabled: automatic.enabled && correctable,
             applied: false,
             corrections: automatic.corrections,
             selected_maker: selected
@@ -477,43 +500,91 @@ impl LensCorrectionState {
                 .map(|lens| lens.model.clone())
                 .unwrap_or_default(),
             catalog,
-            manual: None,
+            source,
+            built_in_available,
         }
     }
 
-    /// Whether the profile, its corrections or the manual correction differ
-    /// from what [`Self::automatic`] would set, which the Lens Corrections
-    /// card's reset restores. The switch is not compared.
+    /// What [`Self::automatic`] applies: the built-in correction, which
+    /// corrects only geometry, when the photo has one and `automatic` corrects
+    /// geometry, otherwise the profile.
+    fn automatic_source(
+        automatic: AutomaticLensCorrection,
+        built_in_available: bool,
+    ) -> LensSource {
+        if built_in_available && automatic.corrections.geometry {
+            LensSource::Embedded
+        } else {
+            LensSource::Profile
+        }
+    }
+
+    /// Whether the profile, its corrections or the source differ from what
+    /// [`Self::automatic`] would set, which the Lens Corrections card's reset
+    /// restores. The switch is not compared.
     pub(crate) fn differs_from_automatic(&self, automatic: AutomaticLensCorrection) -> bool {
         let (maker, model) = self
             .catalog
             .auto_match
             .as_ref()
             .map_or(("", ""), |lens| (lens.maker.as_str(), lens.model.as_str()));
-        self.manual.is_some()
+        self.source != Self::automatic_source(automatic, self.built_in_available)
             || self.corrections != automatic.corrections
             || self.selected_maker != maker
             || self.selected_model != model
     }
 
-    /// Switches to hand-set corrections, starting neutral, or back to the
-    /// selected profile. `enabled` is the card's switch, which also gates its
-    /// chromatic aberration removal, so neither mode changes it.
-    pub(crate) fn set_manual_mode(&mut self, manual: bool) {
-        self.manual = manual.then(ManualLensCorrection::default);
+    /// The selector's mode. A built-in source on a photo without a built-in
+    /// correction, such as one an edit was pasted to, shows the profile it
+    /// applies instead.
+    pub(crate) fn mode(&self) -> LensMode {
+        match self.source {
+            LensSource::Manual(_) => LensMode::Manual,
+            LensSource::Embedded if self.built_in_available => LensMode::BuiltIn,
+            LensSource::Embedded | LensSource::Profile => LensMode::Profile,
+        }
+    }
+
+    /// Switches to `mode`: manual corrections start neutral, and the selected
+    /// profile stays selected. `enabled` is the card's switch, which also
+    /// gates its chromatic aberration removal, so no mode changes it.
+    pub(crate) fn set_mode(&mut self, mode: LensMode) {
+        if mode == self.mode() {
+            return;
+        }
+        self.source = match mode {
+            LensMode::BuiltIn => LensSource::Embedded,
+            LensMode::Profile => LensSource::Profile,
+            LensMode::Manual => LensSource::Manual(ManualLensCorrection::default()),
+        };
+    }
+
+    /// The hand-set corrections, in manual mode.
+    pub(crate) fn manual(&self) -> Option<ManualLensCorrection> {
+        match self.source {
+            LensSource::Manual(manual) => Some(manual),
+            LensSource::Profile | LensSource::Embedded => None,
+        }
     }
 
     /// The correction the photo should show; `None` shows the original
     /// geometry. Manual mode at its neutral values corrects nothing, and a
-    /// profile needs the Lensfun catalog.
+    /// profile needs the Lensfun catalog; a built-in source on a photo
+    /// without a built-in correction takes the profile
+    /// (`LensEditState::requested_correction`).
     pub(crate) fn requested_correction(&self) -> Option<LensCorrection> {
         if !self.enabled {
             return None;
         }
-        match self.manual {
-            Some(manual) => (!manual.is_identity()).then_some(LensCorrection::Manual(manual)),
-            None if self.catalog.available => self.selected_lens().map(LensCorrection::Profile),
-            None => None,
+        match self.source {
+            LensSource::Manual(manual) => {
+                (!manual.is_identity()).then_some(LensCorrection::Manual(manual))
+            }
+            LensSource::Embedded if self.built_in_available => Some(LensCorrection::Embedded),
+            LensSource::Embedded | LensSource::Profile if self.catalog.available => {
+                self.selected_lens().map(LensCorrection::Profile)
+            }
+            LensSource::Embedded | LensSource::Profile => None,
         }
     }
 

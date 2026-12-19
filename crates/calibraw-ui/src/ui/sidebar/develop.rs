@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::LensMode;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{
     effect_params, CardSwitch, SharpenMethod, Treatment, MAX_CAPTURE_RADIUS, MIN_CAPTURE_RADIUS,
@@ -24,14 +25,16 @@ pub(super) struct OpticsChanges {
     pub(super) exposure: bool,
 }
 
-/// Chooses between a Lensfun profile and hand-set corrections.
-fn lens_mode_selector(ui: &mut Ui, manual: &mut bool) {
-    moduwu_design::segmented_control(
-        ui,
-        manual,
-        &[(false, tr("Profile")), (true, tr("Manual"))],
-        ui.available_width().max(1.0),
-    );
+/// Chooses between the photo's built-in correction, offered only when it has
+/// one, a Lensfun profile and hand-set corrections.
+fn lens_mode_selector(ui: &mut Ui, mode: &mut LensMode, built_in: bool) {
+    let modes = [
+        (LensMode::BuiltIn, tr("Built-in")),
+        (LensMode::Profile, tr("Profile")),
+        (LensMode::Manual, tr("Manual")),
+    ];
+    let offered = if built_in { &modes[..] } else { &modes[1..] };
+    moduwu_design::segmented_control(ui, mode, offered, ui.available_width().max(1.0));
 }
 
 impl Sidebar {
@@ -71,12 +74,12 @@ impl Sidebar {
         let action = Self::adjustment_card(ui, LENS_CARD_TITLE, false, foldable, state, |ui| {
             let lens_correction_busy = app.lens_correction_busy();
             let state = &mut app.develop.lens_correction;
-            let mut manual_mode = state.manual.is_some();
+            let mut mode = state.mode();
             ui.add_enabled_ui(!lens_correction_busy, |ui| {
-                lens_mode_selector(ui, &mut manual_mode)
+                lens_mode_selector(ui, &mut mode, state.built_in_available)
             });
-            if manual_mode != state.manual.is_some() {
-                state.set_manual_mode(manual_mode);
+            if mode != state.mode() {
+                state.set_mode(mode);
                 changes.lens = true;
             }
 
@@ -115,7 +118,9 @@ impl Sidebar {
                 });
 
             ui.add_space(moduwu_design::SPACE_XS);
-            if state.manual.is_some() {
+            if mode == LensMode::BuiltIn {
+                // The DNG's own correction has nothing to choose.
+            } else if mode == LensMode::Manual {
                 open_adjust_dialog = ui
                     .add_enabled_ui(!lens_correction_busy, |ui| {
                         moduwu_design::full_width_button(ui, tr("Adjust"))
@@ -271,8 +276,11 @@ impl Sidebar {
             adjustment_cards::CardAction::Reset => {
                 let automatic = app.preferences.automatic_lens_correction;
                 let state = &mut app.develop.lens_correction;
-                *state =
-                    crate::app::LensCorrectionState::automatic(state.catalog.clone(), automatic);
+                *state = crate::app::LensCorrectionState::automatic(
+                    state.catalog.clone(),
+                    automatic,
+                    state.built_in_available,
+                );
                 changes.lens = true;
                 app.develop
                     .exposure

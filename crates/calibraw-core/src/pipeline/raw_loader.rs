@@ -518,6 +518,11 @@ pub struct LoadedRaw {
     pub color_source: Option<Arc<ProfileColorSource>>,
     pub available_camera_profiles: Vec<CameraProfileCandidate>,
     pub lens_geometry: Option<Arc<LensGeometryMap>>,
+    /// The lens correction the DNG carries (OpcodeList3's WarpRectilinear),
+    /// which [`super::LensCorrection::Embedded`] applies. It describes the
+    /// whole decode, so views derived from it keep it, and applying it to a
+    /// view of another size fails.
+    pub embedded_lens_warp: Option<Arc<super::EmbeddedLensWarp>>,
     /// Vignetting gains the GPU applies after highlight reconstruction; only
     /// sensor mosaics and camera-linear rasters carry them, as rendered
     /// rasters take their vignetting in the pixels. Placed over the whole
@@ -590,6 +595,7 @@ impl LoadedRaw {
             color_source: self.color_source.clone(),
             available_camera_profiles: self.available_camera_profiles.clone(),
             lens_geometry: None,
+            embedded_lens_warp: self.embedded_lens_warp.clone(),
             lens_shading: self.lens_shading.clone(),
             lateral_chromatic_aberration: self.lateral_chromatic_aberration,
             capture_radius: self.capture_radius,
@@ -644,6 +650,7 @@ impl LoadedRaw {
             color_source: None,
             available_camera_profiles: Vec::new(),
             lens_geometry: None,
+            embedded_lens_warp: None,
             lens_shading: None,
             lateral_chromatic_aberration: LateralChromaticAberration::NONE,
             capture_radius: super::FALLBACK_CAPTURE_RADIUS,

@@ -3,6 +3,7 @@
 //! GPU preview. The UI-thread half lives in `documents.rs`.
 
 use super::*;
+use crate::app::processing_export::lens_correction_label;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::camera_look::{CameraLook, CameraMatch};
 use crate::pipeline::{CardSwitch, FilmSettlement};
@@ -413,6 +414,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         }
         let lens_profile_missing = !lens_state_saved
             && automatic_lens.enabled
+            && lens_correction.mode() != LensMode::BuiltIn
             && lens_correction.catalog.available
             && lens_correction.catalog.auto_match.is_none()
             && is_camera_raw_source(&original_raw, &label);
@@ -1065,14 +1067,18 @@ fn apply_saved_source_corrections(
     sidecar_warning: &mut Option<String>,
 ) -> (LensCorrectionState, Arc<LoadedRaw>) {
     let lens_started = Instant::now();
-    let mut lens_correction =
-        LensCorrectionState::automatic(decoded.decoded.lens_catalog(), automatic_lens);
+    let mut lens_correction = LensCorrectionState::automatic(
+        decoded.decoded.lens_catalog(),
+        automatic_lens,
+        decoded.original.embedded_lens_warp.is_some(),
+    );
     calibraw_core::diagnostics::record(format!(
         "Lensfun catalog lookup finished in {:.3}s",
         lens_started.elapsed().as_secs_f64()
     ));
     if let Some(saved) = saved_lens {
-        let wants_profile = saved.manual.is_none() && !saved.model.is_empty();
+        lens_correction.source = saved.source;
+        let wants_profile = lens_correction.mode() == LensMode::Profile && !saved.model.is_empty();
         lens_correction.corrections = saved.corrections();
         lens_correction.selected_maker = saved.maker;
         lens_correction.selected_model = saved.model;
@@ -1118,7 +1124,7 @@ fn apply_saved_source_corrections(
                     lens_correction.applied = true;
                     lens_correction.catalog.status = tr_fmt(
                         "Automatically applied {selection} from RAW metadata",
-                        &[("selection", &selection.label())],
+                        &[("selection", &lens_correction_label(&selection))],
                     );
                     corrected
                 }
@@ -1132,7 +1138,7 @@ fn apply_saved_source_corrections(
                     lens_correction.catalog.status = tr_fmt(
                         "Matched {selection}, but correction failed: {error}",
                         &[
-                            ("selection", &selection.label()),
+                            ("selection", &lens_correction_label(&selection)),
                             ("error", &format!("{error:#}")),
                         ],
                     );

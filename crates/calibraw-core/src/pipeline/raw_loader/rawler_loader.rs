@@ -372,7 +372,8 @@ fn validate_layout(input: &Input) -> Result<SampleDecoder> {
         );
     }
     // Keep LibRaw's crop and bad-pixel handling for DNGs that need
-    // this fallback. Both backends apply OpcodeList2 to the active area.
+    // this fallback; the LibRaw decode also reads OpcodeList3's built-in
+    // lens correction. Both backends apply OpcodeList2 to the active area.
     for tag in [DngTag::OpcodeList1, DngTag::OpcodeList3] {
         ensure!(
             entry(raw, tag as u16).is_none(),
@@ -906,6 +907,7 @@ fn adapt(
         color_source: Some(Arc::new(color_source)),
         available_camera_profiles: Vec::new(),
         lens_geometry: None,
+        embedded_lens_warp: None,
         lens_shading: None,
         lateral_chromatic_aberration: LateralChromaticAberration::NONE,
         capture_radius: crate::pipeline::FALLBACK_CAPTURE_RADIUS,
