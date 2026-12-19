@@ -926,6 +926,7 @@
   "The originals and their edits are deleted from this folder, and from other devices when it syncs. This cannot be undone.": "元ファイルとその編集はこのフォルダーから削除され、同期されると他のデバイスからも削除されます。この操作は元に戻せません。",
   "The photo has no embedded preview that can be compared with it.": "この写真には比較できる埋め込みプレビューがありません。",
   "The photo's embedded preview does not show the same picture as the RAW.": "写真の埋め込みプレビューが RAW と同じ画像を示していません。",
+  "The photo's embedded preview is black and white, so it has no colors to match.": "写真の埋め込みプレビューは白黒のため、再現する色がありません。",
   "These slides cannot be exported at this size.": "このサイズではスライドを書き出せません。",
   "This folder": "このフォルダー",
   "This folder is not available": "このフォルダーは利用できません",

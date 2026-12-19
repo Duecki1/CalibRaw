@@ -1689,6 +1689,7 @@
   "The photo is already level.": "Zdjęcie jest już wypoziomowane.",
   "The photo is already upright.": "Zdjęcie jest już ustawione pionowo.",
   "The photo's embedded preview does not show the same picture as the RAW.": "Osadzony podgląd zdjęcia nie przedstawia tego samego obrazu co plik RAW.",
+  "The photo's embedded preview is black and white, so it has no colors to match.": "Osadzony podgląd zdjęcia jest czarno-biały, więc nie ma kolorów do odtworzenia.",
   "The preview could not be prepared for people selection.": "Nie udało się przygotować podglądu do wyboru osób.",
   "The preview could not be prepared for {model} selection.": "Nie udało się przygotować podglądu do wyboru za pomocą {model}.",
   "The preview image is not available yet.": "Podgląd obrazu nie jest jeszcze dostępny.",

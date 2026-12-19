@@ -1690,6 +1690,7 @@
   "The photo is already level.": "Фотография уже выровнена по горизонту.",
   "The photo is already upright.": "Фотография уже расположена вертикально.",
   "The photo's embedded preview does not show the same picture as the RAW.": "Встроенное превью фотографии показывает не то же изображение, что RAW.",
+  "The photo's embedded preview is black and white, so it has no colors to match.": "Встроенное превью фотографии чёрно-белое, поэтому в нём нет цветов для воспроизведения.",
   "The preview could not be prepared for people selection.": "Не удалось подготовить предварительный просмотр для выделения людей.",
   "The preview could not be prepared for {model} selection.": "Не удалось подготовить предварительный просмотр для выделения с помощью {model}.",
   "The preview image is not available yet.": "Предварительный просмотр изображения пока недоступен.",

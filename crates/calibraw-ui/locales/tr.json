@@ -1690,6 +1690,7 @@
   "The photo is already level.": "Fotoğraf zaten düz.",
   "The photo is already upright.": "Fotoğraf zaten dik.",
   "The photo's embedded preview does not show the same picture as the RAW.": "Fotoğrafın gömülü önizlemesi RAW ile aynı görüntüyü göstermiyor.",
+  "The photo's embedded preview is black and white, so it has no colors to match.": "Fotoğrafın gömülü önizlemesi siyah beyaz olduğundan eşleştirilecek renk yok.",
   "The preview could not be prepared for people selection.": "Kişi seçimi için önizleme hazırlanamadı.",
   "The preview could not be prepared for {model} selection.": "{model} seçimi için önizleme hazırlanamadı.",
   "The preview image is not available yet.": "Önizleme görüntüsü henüz kullanılamıyor.",
