@@ -671,8 +671,11 @@ fn loaded_raw_from_context(
     let lens = &raw.lens;
     let other = &raw.other;
 
+    // OpcodeList3 corrects the demosaiced (stage 3) image, which CalibRaw
+    // never forms, so the decode applies none of it; a DNG whose camera wrote
+    // a required lens correction still opens, uncorrected.
     if iparams.dng_version != 0 {
-        super::dng_opcodes::require_optional(opcode_list(color, 2), 3)?;
+        super::dng_opcodes::report_unapplied(opcode_list(color, 2), 3);
     }
 
     if rawdata.raw_image.is_null() {

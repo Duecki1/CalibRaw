@@ -1,6 +1,7 @@
 //! DNG opcode lists (DNG specification 1.4, chapter 6), read for the GainMaps
 //! of OpcodeList2 (`dng_gain_map`) and the bad pixel opcodes of
-//! OpcodeList1 (`libraw_loader::declared_defects`). A list is a count, then
+//! OpcodeList1 (`libraw_loader::declared_defects`), and reported where a
+//! decoder skips them. A list is a count, then
 //! each opcode's ID, DNG version, flags, parameter size and parameters; the
 //! specification stores opcode lists big-endian whatever the file's byte
 //! order.
@@ -53,6 +54,71 @@ pub(super) fn require_optional(bytes: &[u8], list: u8) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// The name DNG 1.4 gives opcode `id` (chapter 6; the `dngOpcode_*` IDs of
+/// Adobe's DNG SDK, `dng_opcodes.h`), or `None` for an ID it does not define.
+fn opcode_name(id: u32) -> Option<&'static str> {
+    Some(match id {
+        1 => "WarpRectilinear",
+        2 => "WarpFisheye",
+        3 => "FixVignetteRadial",
+        4 => "FixBadPixelsConstant",
+        5 => "FixBadPixelsList",
+        6 => "TrimBounds",
+        7 => "MapTable",
+        8 => "MapPolynomial",
+        9 => "GainMap",
+        10 => "DeltaPerRow",
+        11 => "DeltaPerColumn",
+        12 => "ScalePerRow",
+        13 => "ScalePerColumn",
+        _ => return None,
+    })
+}
+
+/// Records that the decode applies none of the opcodes of `bytes`,
+/// OpcodeList`list`. Unlike [`require_optional`] it never fails, so a file
+/// whose list this decoder cannot run still opens, uncorrected, as it did
+/// before CalibRaw read the list. A list that cannot be read is recorded too.
+pub(super) fn report_unapplied(bytes: &[u8], list: u8) {
+    match opcodes(bytes) {
+        Ok(opcodes) => report_skipped(
+            &opcodes
+                .iter()
+                .map(|opcode| (opcode.id, opcode.optional))
+                .collect::<Vec<_>>(),
+            list,
+        ),
+        Err(error) => {
+            log::warn!("DNG OpcodeList{list} is unreadable and not applied: {error:#}");
+            crate::diagnostics::record(format!(
+                "DNG OpcodeList{list} is unreadable and not applied: {error:#}"
+            ));
+        }
+    }
+}
+
+/// Records that opcodes `skipped`, `(ID, optional)` pairs of OpcodeList`list`,
+/// are not applied, with a warning when one is required.
+fn report_skipped(skipped: &[(u32, bool)], list: u8) {
+    if skipped.is_empty() {
+        return;
+    }
+    let described = skipped
+        .iter()
+        .map(|&(id, optional)| {
+            let name = opcode_name(id).map_or_else(|| format!("opcode {id}"), str::to_owned);
+            let kind = if optional { "optional" } else { "required" };
+            format!("{name} ({kind})")
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let message = format!("DNG OpcodeList{list} is not applied: {described}");
+    if skipped.iter().any(|&(_, optional)| !optional) {
+        log::warn!("{message}");
+    }
+    crate::diagnostics::record(message);
 }
 
 /// Big-endian reader over an opcode list or an opcode's parameters.
