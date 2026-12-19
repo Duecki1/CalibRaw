@@ -437,15 +437,16 @@ pub(crate) fn scene_depth_quality_control(
     app: &mut CalibRawApp,
     id_salt: &'static str,
 ) {
-    use calibraw_ai::models::scene_geometry::SceneDepthQuality;
+    use calibraw_ai::models::depth::SceneDepthQuality;
     if SceneDepthQuality::AVAILABLE.len() < 2 {
         return;
     }
     let help = tr(
-        "Applies to newly estimated scene depth, which shapes Relight, Fog and other \
-                depth effects.\n\
-                Low: faster\n\
-                Medium: finer surface shapes · 1.3 GB download, takes longer",
+        "Applies to newly estimated scene depth, which shapes Depth Range masks, Relight, Fog \
+         and other depth effects. All qualities share the same DA3Metric-Large model.\n\
+         Low: 504 px · fastest, lowest memory\n\
+         Medium: 756 px · balanced detail and speed\n\
+         High: 1008 px · finest edges and surface shapes",
     );
     let quality = ai_quality_control(
         ui,

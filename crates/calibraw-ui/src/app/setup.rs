@@ -75,9 +75,9 @@ impl SetupSection {
     /// Whether a user who finished an earlier setup has not answered the
     /// question yet, because it was added since.
     fn outstanding(self, app: &CalibRawApp) -> bool {
+        use calibraw_ai::models::depth::SceneDepthQuality;
         use calibraw_ai::models::object::ObjectMaskQuality;
         use calibraw_ai::models::people::PeopleMaskQuality;
-        use calibraw_ai::models::scene_geometry::SceneDepthQuality;
         let preferences = &app.preferences;
         match self {
             Self::Appearance

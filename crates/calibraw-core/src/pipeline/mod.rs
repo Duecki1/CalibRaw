@@ -34,7 +34,7 @@ pub mod raw_loader;
 pub mod remove;
 mod rendered_loader;
 mod scene_depth;
-pub use scene_depth::{DisparityMap, SceneCamera, SceneDepth};
+pub use scene_depth::{DepthSelectionMap, DisparityMap, SceneCamera, SceneDepth};
 mod sensor_defects;
 pub use sensor_defects::remove_hot_pixels;
 pub mod sigmoid;
@@ -100,8 +100,8 @@ pub use masks::{
     MaskOutputError, MaskRegion, MaskRgbImage, MaskStack, MotionBlurEffectSettings,
     NeonEffectSettings, ObjectSource, ObjectStroke, PackContext, PathPoint, PersonPart,
     PixelateEffectSettings, RadialBlurEffectSettings, RadialBlurMode, ReachGroup, RefineArea,
-    RefineItem, RelightEffectSettings, RelightLight, SceneNeed, SceneNeeds, SceneNormals,
-    SharpenEffectSettings, SmokeEffectSettings, StarPoints, StyledGlowEffectSettings,
+    RefineItem, RelightEffectSettings, RelightLight, SceneNeed, SceneNeeds, SceneNormalEncoding,
+    SceneNormals, SharpenEffectSettings, SmokeEffectSettings, StarPoints, StyledGlowEffectSettings,
     SubjectRefinement, TextBlock, TextEffectSettings, TiltShiftEffectSettings,
     VignetteEffectSettings, DEFAULT_COLOR_TOLERANCE, LUMINANCE_FEATHER_MAX,
     LUMINANCE_FEATHER_WIDTH, MAX_EFFECT_COMPONENTS, MAX_EFFECT_INSTANCES, MAX_LOCAL_MASKS,

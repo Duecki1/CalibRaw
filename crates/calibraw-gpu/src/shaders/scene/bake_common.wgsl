@@ -142,6 +142,9 @@ struct SceneBakeUniforms {
     // The lens blur's fit (`SceneFocus.fit`), copied here after B7 so that
     // effects, which bind no lens blur buffer, read it (`scene_lens_blur`).
     focus_fit: vec4<f32>,
+    // Bit 0 of flags.x: `scene_normals_tex` stores octahedral coordinates
+    // rather than legacy camera-space xy.
+    flags: vec4<u32>,
 }
 
 // Layers of the bake array.
@@ -246,8 +249,12 @@ fn scene_texel_depth(texel: vec2<i32>) -> vec2<f32> {
 // vector facing the camera.
 fn scene_input_normal_at(uv: vec2<f32>) -> vec3<f32> {
     let stored = textureSampleLevel(scene_normals_tex, scene_bake_sampler, uv, 0.0).xy;
-    // SceneNormals: round(127 n) + 128 per component, in 8 bits.
+    // SceneNormals: round(127 e) + 128 per component, in 8 bits.
     let xy = clamp((stored * 255.0 - vec2<f32>(128.0)) / 127.0, vec2<f32>(-1.0), vec2<f32>(1.0));
+    if (scene_bake.flags.x & 1u) != 0u {
+        return scene_from_octahedral(xy);
+    }
+    // migration: remove in v2.0.0 — legacy XY normals from sidecars <= schema 14.
     let z = -sqrt(max(1.0 - dot(xy, xy), 0.0));
     return normalize(vec3<f32>(xy, z));
 }

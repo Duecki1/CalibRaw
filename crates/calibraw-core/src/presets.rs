@@ -523,7 +523,10 @@ pub fn portable_masks(masks: &MaskStack) -> MaskStack {
         for component in &mut mask.components {
             match &mut component.geometry {
                 MaskGeometry::Ai { mask, .. } => *mask = None,
-                MaskGeometry::DepthRange { depth, .. } => *depth = None,
+                MaskGeometry::DepthRange { depth, source, .. } => {
+                    *depth = None;
+                    *source = None;
+                }
                 MaskGeometry::LuminanceRange { source, .. }
                 | MaskGeometry::ColorRange { source, .. } => *source = None,
                 _ => {}

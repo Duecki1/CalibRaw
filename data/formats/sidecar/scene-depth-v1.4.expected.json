@@ -5,7 +5,7 @@
     "edit_fingerprint": "e7a42d2fdc0218a9",
     "editing_time_ms": 61000,
     "edits": {
-      "ai_masks_need_update": false,
+      "ai_masks_need_update": true,
       "exposure": {
         "ai_denoise_amount": 1.0,
         "ai_denoise_enabled": false,
@@ -334,7 +334,7 @@
       "normal_assets": [2,3],
       "sky_asset": 1
     },
-    "schema_version": 6,
+    "schema_version": 15,
     "start_fingerprint": "cbf29ce484222325"
   }
 }

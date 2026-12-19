@@ -169,6 +169,46 @@ impl SceneCamera {
     }
 }
 
+/// What Depth Range masks select on, derived from [`SceneDepth`] at the
+/// disparity's size: 16 bits, 0 nearest and [`Self::FARTHEST`] farthest/sky.
+/// Held at runtime only (never stored in sidecars); 16-bit precision avoids
+/// contour banding on narrow Depth Range slices.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DepthSelectionMap {
+    width: u32,
+    height: u32,
+    values: Arc<[u16]>,
+    pub(super) sampling_rect: [f32; 4],
+}
+
+impl DepthSelectionMap {
+    pub const FARTHEST: u16 = u16::MAX;
+
+    pub fn new(width: u32, height: u32, values: Vec<u16>) -> Option<Self> {
+        let count = usize::try_from(width)
+            .ok()?
+            .checked_mul(usize::try_from(height).ok()?)?;
+        (count > 0 && values.len() == count).then(|| Self {
+            width,
+            height,
+            values: values.into(),
+            sampling_rect: [0.0, 0.0, 1.0, 1.0],
+        })
+    }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub fn values(&self) -> &Arc<[u16]> {
+        &self.values
+    }
+}
+
 /// One depth result: disparity, sky, normals and camera (module docs).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneDepth {
@@ -177,7 +217,7 @@ pub struct SceneDepth {
     normals: SceneNormals,
     camera: SceneCamera,
     /// Derived from the others when built (`selection_map`).
-    selection: MaskImage,
+    selection: DepthSelectionMap,
 }
 
 impl SceneDepth {
@@ -220,10 +260,10 @@ impl SceneDepth {
     }
 
     /// What Depth Range masks select on, at the disparity's size: 0 nearest,
-    /// 255 farthest. It is [`SceneCamera::selection`], moved toward the
-    /// farthest by the sky's probability, in 255 levels as Depth Range has
-    /// always selected. Shared by every clone of this result.
-    pub fn selection_map(&self) -> &MaskImage {
+    /// 65535 farthest. It is [`SceneCamera::selection`], moved toward the
+    /// farthest by the sky's probability, at 16-bit precision so narrow depth
+    /// slices do not band. Shared by every clone of this result.
+    pub fn selection_map(&self) -> &DepthSelectionMap {
         &self.selection
     }
 }
@@ -231,9 +271,13 @@ impl SceneDepth {
 /// [`SceneDepth::selection_map`] of `disparity`, with `sky` sampled bilinearly
 /// at each disparity pixel's centre: exactly the sky's own pixel when both
 /// have the same size.
-fn selection_map(disparity: &DisparityMap, sky: &MaskImage, camera: &SceneCamera) -> MaskImage {
+fn selection_map(
+    disparity: &DisparityMap,
+    sky: &MaskImage,
+    camera: &SceneCamera,
+) -> DepthSelectionMap {
     let width = disparity.width as usize;
-    let mut pixels = vec![0u8; disparity.values.len()];
+    let mut values = vec![0u16; disparity.values.len()];
     let scale_x = sky.width as f32 / disparity.width as f32;
     let scale_y = sky.height as f32 / disparity.height as f32;
     let axis = |position: usize, scale: f32, extent: u32| {
@@ -241,7 +285,7 @@ fn selection_map(disparity: &DisparityMap, sky: &MaskImage, camera: &SceneCamera
         let low = p.floor() as usize;
         (low, (low + 1).min(extent as usize - 1), p - low as f32)
     };
-    pixels
+    values
         .par_chunks_mut(width)
         .enumerate()
         .for_each(|(y, row)| {
@@ -254,9 +298,10 @@ fn selection_map(disparity: &DisparityMap, sky: &MaskImage, camera: &SceneCamera
                 let sky = (top + (bottom - top) * fy) / 255.0;
                 let near_far =
                     camera.selection(DisparityMap::decode(disparity.values[y * width + x]));
-                *pixel = ((near_far + (1.0 - near_far) * sky) * 255.0).round() as u8;
+                let combined = (near_far + (1.0 - near_far) * sky).clamp(0.0, 1.0);
+                *pixel = (combined * f32::from(DepthSelectionMap::FARTHEST)).round() as u16;
             }
         });
-    MaskImage::new(disparity.width, disparity.height, pixels)
-        .expect("the selection map has one pixel per disparity value")
+    DepthSelectionMap::new(disparity.width, disparity.height, values)
+        .expect("the selection map has one value per disparity pixel")
 }

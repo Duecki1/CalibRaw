@@ -9,7 +9,6 @@ pub mod masks;
 pub mod object;
 pub mod people;
 pub mod remove;
-pub mod scene_geometry;
 pub mod sky;
 pub mod subject;
 

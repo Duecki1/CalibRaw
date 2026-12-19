@@ -125,12 +125,12 @@ pub(crate) fn forecast() -> Forecast {
 }
 
 impl Forecast {
-    /// Where a session of `model` would run, with the options its jobs use
-    /// and what is known of it running out of GPU memory before.
-    pub(crate) fn place(&self, model: AiModel) -> Placement {
+    /// Where a session of `model` would run with explicit `options` (for a
+    /// model whose memory peak varies with its quality's input size).
+    pub(crate) fn place_with_options(&self, model: AiModel, options: SessionOptions) -> Placement {
         let source = crate::config::model_root().join(model.spec().artifact.cache_filename);
         place(
-            &model.session_options(),
+            &options,
             &self
                 .settings
                 .with_providers(&self.offers, out_of_memory::lookup(&source)),

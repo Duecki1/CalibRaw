@@ -272,7 +272,7 @@ pub(crate) struct PerformanceSettings {
     #[serde(deserialize_with = "lenient")]
     pub ai_remove_quality: calibraw_ai::models::remove::RemoveQuality,
     /// The normal model that runs with the depth model.
-    pub scene_depth_quality: calibraw_ai::models::scene_geometry::SceneDepthQuality,
+    pub scene_depth_quality: calibraw_ai::models::depth::SceneDepthQuality,
     // The fields below are read only where the platform offers what they
     // configure; every platform writes all of them.
     /// Where GPU AI is a setting (`GpuAi::Setting`).
@@ -857,7 +857,7 @@ impl PerformanceSettings {
             object_mask_quality: calibraw_ai::models::object::ObjectMaskQuality::default(),
             ai_denoise_quality: Default::default(),
             ai_remove_quality: Default::default(),
-            scene_depth_quality: calibraw_ai::models::scene_geometry::SceneDepthQuality::default(),
+            scene_depth_quality: calibraw_ai::models::depth::SceneDepthQuality::default(),
             ai_gpu_acceleration: true,
             experimental_gpu_ai: false,
             onnx_runtime_mode: crate::app::OnnxRuntimeMode::default(),
@@ -989,11 +989,10 @@ impl PerformanceSettings {
             self.subject_mask_quality = calibraw_ai::models::subject::SubjectMaskQuality::default();
         }
         // Settings shared from a device with more memory.
-        if !calibraw_ai::models::scene_geometry::SceneDepthQuality::AVAILABLE
+        if !calibraw_ai::models::depth::SceneDepthQuality::AVAILABLE
             .contains(&self.scene_depth_quality)
         {
-            self.scene_depth_quality =
-                calibraw_ai::models::scene_geometry::SceneDepthQuality::default();
+            self.scene_depth_quality = calibraw_ai::models::depth::SceneDepthQuality::default();
         }
         if !calibraw_ai::models::object::ObjectMaskQuality::AVAILABLE
             .contains(&self.object_mask_quality)

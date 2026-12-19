@@ -67,9 +67,9 @@ const SMOOTH_SHARE: f32 = 1.0 / 128.0;
 const SMOOTH_PASSES: i32 = 3;
 /// Longest edge of derived normals, about the normal model's.
 const NORMAL_EDGE: usize = 1540;
-/// Decoded bytes of a result per map pixel: disparity (2), sky and selection
-/// map (1 each).
-const DECODED_BYTES_PER_PIXEL: u64 = 4;
+/// Decoded bytes of a result per map pixel: disparity (2), sky (1) and
+/// 16-bit selection map (2).
+const DECODED_BYTES_PER_PIXEL: u64 = 5;
 
 /// Where schemas 1 to 4 kept scene depth, read from the same document as the
 /// rest of the edit. Every other field is ignored.

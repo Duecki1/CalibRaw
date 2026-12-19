@@ -86,7 +86,14 @@
 //!   Android previews stored as "raw-v4" (`load_cached_library_preview`).
 //! - Depth Anything V2 Small, the depth model before Distill-Any-Depth
 //!   Small, removed from the model folder on start-up (`calibraw-ui`,
-//!   `app/ai/models.rs`).
+//!   `app/ai/models.rs`), and Distill-Any-Depth Small and MoGe-2, retired when
+//!   DA3Metric-Large replaced them.
+//! - Legacy XY-encoded `SceneNormals` (`SceneNormalEncoding::LegacyXy`,
+//!   `pipeline/masks/primitives.rs`) and its shader/ground/bake compatibility
+//!   branches (`calibraw-gpu`: `shaders/scene/bake_common.wgsl`,
+//!   `pipeline/gpu/scene/ground.rs`, `pipeline/gpu/scene/mod.rs`), kept so old
+//!   edits render as before until the user refreshes their scene depth
+//!   (`scene_depth_model`).
 //!
 //! The start-up removals run through `remove_retired_app_data`
 //! (`calibraw-ui`, `app/lifecycle/startup.rs`). The ONNX Runtime selection
@@ -116,6 +123,7 @@ pub(crate) mod point_curve_slots;
 mod profile_tone_curves;
 mod scene_depth_controls;
 mod scene_depth_layout;
+pub(crate) mod scene_depth_model;
 mod tone_responses;
 pub(crate) mod white_balance_offsets;
 pub(crate) mod whites;

@@ -28,11 +28,11 @@ impl CalibRawApp {
         self.persist_performance_settings();
     }
 
-    /// Depth estimated from now on uses `quality`'s normal model; existing
-    /// depth keeps its normals.
+    /// Depth estimated from now on runs at `quality`'s resolution; existing
+    /// depth keeps its cached maps.
     pub(crate) fn set_scene_depth_quality(
         &mut self,
-        quality: calibraw_ai::models::scene_geometry::SceneDepthQuality,
+        quality: calibraw_ai::models::depth::SceneDepthQuality,
     ) {
         if self.ai.scene_depth_quality == quality {
             return;
@@ -47,9 +47,9 @@ impl CalibRawApp {
     /// shows its AI quality section. Once per run, so a choice made in the
     /// section stays; a quality chosen before keeps its value.
     pub(crate) fn preselect_recommended_ai_qualities(&mut self) {
+        use calibraw_ai::models::depth::SceneDepthQuality;
         use calibraw_ai::models::object::ObjectMaskQuality;
         use calibraw_ai::models::people::PeopleMaskQuality;
-        use calibraw_ai::models::scene_geometry::SceneDepthQuality;
         use calibraw_ai::models::subject::SubjectMaskQuality;
         if std::mem::replace(&mut self.ui.ai_qualities_preselected, true) {
             return;
@@ -117,6 +117,9 @@ impl CalibRawApp {
             return false;
         }
         if let Some(result) = self.masks.generated_cache(model) {
+            if model == AiMaskModel::Depth && self.masks.source_cache.is_none() {
+                let _ = self.capture_mask_source(frame);
+            }
             self.apply_generated_mask(model, result);
             return true;
         }
@@ -158,10 +161,7 @@ impl CalibRawApp {
                 path,
             ),
             AiMaskModel::Sky => calibraw_ai::models::sky::skyseg_model_is_present(path),
-            AiMaskModel::Depth => {
-                calibraw_ai::models::depth::depth_model_is_present(path)
-                    && self.scene_geometry_model().is_present()
-            }
+            AiMaskModel::Depth => calibraw_ai::models::depth::depth_model_is_present(path),
         }
     }
 
@@ -178,18 +178,15 @@ impl CalibRawApp {
             (AiMaskModel::Sky, true) => tr("Running SkySeg U2Net locally…").to_owned(),
             (AiMaskModel::Sky, false) => tr("Preparing SkySeg U2Net download…").to_owned(),
             (AiMaskModel::Depth, true) => tr_fmt(
-                "Running {name} and {normals} locally…",
-                &[
-                    ("name", &calibraw_ai::models::depth::MODEL.name),
-                    ("normals", &self.ai.scene_depth_quality.model().name),
-                ],
+                "Running {name} locally…",
+                &[("name", &calibraw_ai::models::depth::MODEL.name)],
             ),
             (AiMaskModel::Depth, false) => tr_fmt(
-                "Preparing {name} and {normals} download…",
-                &[
-                    ("name", &calibraw_ai::models::depth::MODEL.name),
-                    ("normals", &self.ai.scene_depth_quality.model().name),
-                ],
+                "Preparing {download_label} download…",
+                &[(
+                    "download_label",
+                    &calibraw_ai::models::depth::MODEL.download_label,
+                )],
             ),
         }
     }
@@ -223,7 +220,7 @@ impl CalibRawApp {
                 model,
                 subject_quality: self.ai.subject_mask_quality,
                 subject_precision,
-                scene_geometry: (model == AiMaskModel::Depth).then(|| self.scene_geometry_model()),
+                scene_depth_quality: self.ai.scene_depth_quality,
                 focal_length_35mm: self.known_focal_length(),
                 model_path,
                 downloads,
@@ -259,6 +256,23 @@ impl CalibRawApp {
             (AiMaskModel::Depth, AiMaskResult::SceneDepth(depth)) => {
                 self.masks.depth_cache = Some(depth.clone());
                 self.masks.stack.set_scene_depth(Some(depth));
+                if let Some(source) = self.masks.source_cache.as_ref() {
+                    for component in self
+                        .masks
+                        .stack
+                        .masks
+                        .iter_mut()
+                        .flat_map(|mask| &mut mask.components)
+                    {
+                        if let MaskGeometry::DepthRange { source: target, .. } =
+                            &mut component.geometry
+                        {
+                            if target.is_none() {
+                                *target = Some(source.clone());
+                            }
+                        }
+                    }
+                }
             }
             (AiMaskModel::Subject | AiMaskModel::Sky, AiMaskResult::Probability(mask)) => {
                 let cache = if model == AiMaskModel::Subject {

@@ -215,8 +215,9 @@ fn replace_selected_mask_categories(
 
 fn clear_copied_depth_images(masks: &mut MaskStack) {
     for component in masks.masks.iter_mut().flat_map(|mask| &mut mask.components) {
-        if let MaskGeometry::DepthRange { depth, .. } = &mut component.geometry {
+        if let MaskGeometry::DepthRange { depth, source, .. } = &mut component.geometry {
             *depth = None;
+            *source = None;
         }
     }
 }

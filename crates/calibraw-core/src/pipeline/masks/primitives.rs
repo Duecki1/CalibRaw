@@ -400,37 +400,125 @@ impl MaskImage {
     }
 }
 
+/// How [`SceneNormals`] packs unit normals into its two 8-bit channels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SceneNormalEncoding {
+    /// Camera-space `x` and `y`, each as `round(127 n) + 128`, with
+    /// `z = -sqrt(1 - x² - y²)`. Used by sidecars written before schema 15.
+    ///
+    /// migration: remove in v2.0.0
+    #[default]
+    LegacyXy,
+    /// Octahedral encoding (Cigolle et al., "A Survey of Efficient
+    /// Representations for Independent Unit Vectors", 2014) with the
+    /// camera-facing hemisphere (`z < 0`) unfolded, matching
+    /// `shaders/scene/bake_common.wgsl`, each coordinate stored as
+    /// `round(127 e) + 128`. Keeps uniform angular precision (~0.7°) down to
+    /// grazing angles and preserves slight `z > 0` tilt.
+    Octahedral,
+}
+
 /// Surface normals predicted together with the scene depth
 /// (`SceneDepth::normals`), in full-image coordinates at the model's
 /// resolution, which may differ from the depth's.
 ///
 /// Camera frame: x to the right, y down the image, z away from the camera.
-/// Visible surfaces face the camera, so x and y define a normal, its z taken
-/// as -sqrt(1 - x² - y²); one seen nearly edge-on that points slightly away
-/// keeps its x and y and reads as edge-on. Each is stored as
-/// `round(127 n) + 128`, which keeps 0 exact. Sky faces the camera straight on
-/// (both 128).
+/// Visible surfaces face the camera (`z < 0`). Sky faces the camera straight
+/// on (`(0, 0, -1)`), which encodes to `(128, 128)` in both encodings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneNormals {
     x: MaskImage,
     y: MaskImage,
+    encoding: SceneNormalEncoding,
 }
 
 impl SceneNormals {
-    /// The stored value of a normal component `n` in [-1, 1].
+    /// The stored value of a component `n` in [-1, 1].
     pub fn encode(n: f32) -> u8 {
         (128.0 + (n.clamp(-1.0, 1.0) * 127.0).round()) as u8
     }
 
-    /// The normal component a stored `value` holds; 0 decodes below -1.
+    /// The component a stored `value` holds; 0 decodes below -1.
     pub fn decode(value: u8) -> f32 {
         (f32::from(value) - 128.0) / 127.0
     }
 
-    /// Normals from their x and y components, which must cover the same
-    /// pixels.
+    /// Octahedral encoding of a camera-space unit normal `normal` into two
+    /// 8-bit channels (Cigolle et al., 2014), with `z < 0` unfolded so
+    /// `(0, 0, -1)` maps to `(128, 128)`.
+    pub fn encode_octahedral(normal: [f32; 3]) -> [u8; 2] {
+        let l1 = normal[0].abs() + normal[1].abs() + normal[2].abs();
+        if !l1.is_finite() || l1 <= 1e-8 {
+            return [128, 128];
+        }
+        let mut ex = normal[0] / l1;
+        let mut ey = normal[1] / l1;
+        if normal[2] > 0.0 {
+            let sx = if ex >= 0.0 { 1.0 } else { -1.0 };
+            let sy = if ey >= 0.0 { 1.0 } else { -1.0 };
+            let (ox, oy) = (ex, ey);
+            ex = (1.0 - oy.abs()) * sx;
+            ey = (1.0 - ox.abs()) * sy;
+        }
+        [Self::encode(ex), Self::encode(ey)]
+    }
+
+    /// Decodes an octahedral pair `(ex, ey)` in `[-1, 1]²` back to a unit
+    /// camera-space normal (Cigolle et al., 2014).
+    pub fn decode_octahedral_coords(ex: f32, ey: f32) -> [f32; 3] {
+        let ex = ex.clamp(-1.0, 1.0);
+        let ey = ey.clamp(-1.0, 1.0);
+        let z = ex.abs() + ey.abs() - 1.0;
+        let (x, y) = if z > 0.0 {
+            let sx = if ex >= 0.0 { 1.0 } else { -1.0 };
+            let sy = if ey >= 0.0 { 1.0 } else { -1.0 };
+            ((1.0 - ey.abs()) * sx, (1.0 - ex.abs()) * sy)
+        } else {
+            (ex, ey)
+        };
+        let length = (x * x + y * y + z * z).sqrt().max(1e-6);
+        [x / length, y / length, z / length]
+    }
+
+    /// Decodes interpolated normalized coordinates `(a, b)` in `[-1, 1]²`
+    /// according to this map's encoding into a unit camera-space normal.
+    pub fn decode_unit_coords(&self, a: f32, b: f32) -> [f32; 3] {
+        match self.encoding {
+            SceneNormalEncoding::LegacyXy => {
+                let x = a.clamp(-1.0, 1.0);
+                let y = b.clamp(-1.0, 1.0);
+                let z = -(1.0 - x * x - y * y).max(0.0).sqrt();
+                let length = (x * x + y * y + z * z).sqrt().max(1e-6);
+                [x / length, y / length, z / length]
+            }
+            SceneNormalEncoding::Octahedral => Self::decode_octahedral_coords(a, b),
+        }
+    }
+
+    /// Normals from their two components in the legacy XY encoding, which must
+    /// cover the same pixels.
     pub fn new(x: MaskImage, y: MaskImage) -> Option<Self> {
-        (x.width == y.width && x.height == y.height).then_some(Self { x, y })
+        Self::with_encoding(x, y, SceneNormalEncoding::LegacyXy)
+    }
+
+    /// Normals from their two octahedrally-encoded components, which must
+    /// cover the same pixels.
+    pub fn new_octahedral(x: MaskImage, y: MaskImage) -> Option<Self> {
+        Self::with_encoding(x, y, SceneNormalEncoding::Octahedral)
+    }
+
+    /// Normals from their two components and explicit `encoding`.
+    pub fn with_encoding(
+        x: MaskImage,
+        y: MaskImage,
+        encoding: SceneNormalEncoding,
+    ) -> Option<Self> {
+        (x.width == y.width && x.height == y.height).then_some(Self { x, y, encoding })
+    }
+
+    pub fn encoding(&self) -> SceneNormalEncoding {
+        self.encoding
     }
 
     pub fn x(&self) -> &MaskImage {

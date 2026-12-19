@@ -414,7 +414,7 @@ const AI: &[Setting] = &[
         .in_setup(SetupSection::AiQuality),
     Setting::view("depth-quality", "Scene depth quality", "", |ui, app| {
         scene_depth_quality_control(ui, app, "settings-scene-depth-quality");
-    }).when(|_| calibraw_ai::models::scene_geometry::SceneDepthQuality::AVAILABLE.len() >= 2).in_setup(SetupSection::AiQuality),
+    }).when(|_| calibraw_ai::models::depth::SceneDepthQuality::AVAILABLE.len() >= 2).in_setup(SetupSection::AiQuality),
     Setting::view("onnx", "ONNX Runtime", "", Settings::show_onnx_runtime)
         .when(|app| app.caps().configurable_ai_runtime),
 ];

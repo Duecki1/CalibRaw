@@ -23,8 +23,6 @@ pub(crate) enum AiModel {
     BiRefNetLowFp16,
     SkySeg,
     Depth,
-    SceneGeometryLow,
-    SceneGeometryMedium,
     SamEncoder,
     SamDecoder,
     SamHqEncoder,
@@ -51,8 +49,6 @@ impl AiModel {
             Self::BiRefNetLowFp16 => &BIREFNET_LOW_FP16,
             Self::SkySeg => &SKYSEG,
             Self::Depth => &DEPTH,
-            Self::SceneGeometryLow => &SCENE_GEOMETRY_LOW,
-            Self::SceneGeometryMedium => &SCENE_GEOMETRY_MEDIUM,
             Self::SamEncoder => &SAM_ENCODER,
             Self::SamDecoder => &SAM_DECODER,
             Self::SamHqEncoder => &SAM_HQ_ENCODER,
@@ -79,10 +75,7 @@ impl AiModel {
     pub(crate) const fn session_options(self) -> SessionOptions {
         let options = self.spec().session;
         match (self, CAPABILITIES.memory) {
-            (
-                Self::Depth | Self::SceneGeometryLow | Self::SceneGeometryMedium,
-                MemoryClass::Constrained,
-            ) => options.cpu_only(),
+            (Self::Depth, MemoryClass::Constrained) => options.cpu_only(),
             _ => options,
         }
     }
@@ -386,89 +379,42 @@ const SKYSEG: ModelSpec = ModelSpec {
     retention: ModelRetention::WhileWarm,
 };
 
-/// Distill-Any-Depth Small (Depth Anything V2 Small architecture) on every
-/// platform, exported by `packaging/models/distill_any_depth_export.py`. It
-/// predicts inverse depth (high values near) from an NCHW image of any size
-/// whose sides are multiples of its 14-pixel patches and returns
-/// `[1, height, width]`.
+/// Depth Anything 3 Metric Large (Apache-2.0), exported by
+/// `packaging/models/da3metric_large_export.py` with per-head attention
+/// (`attention_blocks.py heads 16 16`). Predicts canonical metric depth
+/// (`predicted_depth`, `[1, H, W]`) and raw sky score (`sky`, `[1, H, W]`)
+/// from an ImageNet-normalized NCHW image whose sides are multiples of 14.
+/// Weights of 4096 values or more are stored as float16 and cast back to
+/// float32 in the graph; CPU sessions keep them unfolded
+/// (`CpuFallbackProfile::UnfoldedWeights`) so peak CPU RAM above idle stays
+/// at 1.0–1.5 GiB across 504/756/1008 px, while GPU sessions fold them once
+/// at load. Each quality supplies its measured peak in `models/depth.rs`
+/// (2000 / 2600 / 3600 MiB GPU, 1100 / 1300 / 1600 MiB CPU).
 const DEPTH: ModelSpec = ModelSpec {
     id: AiModel::Depth,
     feature: AiFeature::SceneDepth,
     artifact: ModelArtifact {
-        name: "Distill-Any-Depth Small",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/distill/distill_any_depth_small_fp32_chunked.onnx"),
-        sha256: "188d8bba5da3fa07e3027c669bcbffaf6de638d6ada4134f14e7d4ed0977039a",
-        bytes: 102_696_543,
-        cache_filename: "distill_any_depth_small_fp32.onnx",
+        name: "DA3Metric-Large",
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/da3/da3metric-large-fp16-weights-heads.onnx"),
+        sha256: "47ef68ac39ea00a3771d51e2b11d9b084cdf372c4c5db504b8d9954a89c08fce",
+        bytes: 673_074_648,
+        cache_filename: "da3metric-large-fp16-weights.onnx",
     },
     source: ModelSource::Download {
         options: MASK_MODEL_DOWNLOAD,
-        progress_label: "Distill-Any-Depth Small",
+        progress_label: "DA3Metric-Large",
     },
     input: InputShape::Fitted {
-        edge: 1540,
+        edge: 1008,
         multiple: 14,
     },
-    // Measured at 1540 × 1036: 2045 MiB on the GPU, as the device's used
-    // memory above idle, and about 0.8 GiB resident on the CPU provider. The
-    // export splits attention into blocks small enough for WebGPU to reuse
-    // within a run; whole score matrices peaked at 6.3 GiB.
-    session: SessionOptions::new("Distill-Any-Depth Small").with_gpu_memory(measured_peak(2100)),
-    retention: ModelRetention::WhileWarm,
-};
-
-/// MoGe-2 ViT-S with normals, the authors' ONNX export, for the Low scene-depth
-/// quality. Inputs `image` (NCHW RGB in [0, 1], any size) and `num_tokens`,
-/// the patch count the model resizes the image to; among its outputs, `normal`
-/// is `[1, height, width, 3]` and `mask` `[1, height, width]`, the
-/// probability that a pixel has geometry rather than being sky.
-const SCENE_GEOMETRY_LOW: ModelSpec = ModelSpec {
-    id: AiModel::SceneGeometryLow,
-    feature: AiFeature::SceneDepth,
-    artifact: ModelArtifact {
-        name: "MoGe-2 ViT-S",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/moge/moge-2-vits-normal.onnx"),
-        sha256: "24eacb5dc7a2c54c7bc98f7de085ffbed79ad006ea5b664c2c2cdc02ff3a52f0",
-        bytes: 140_852_051,
-        cache_filename: "moge-2-vits-normal.onnx",
-    },
-    source: ModelSource::Download {
-        options: MASK_MODEL_DOWNLOAD,
-        progress_label: "MoGe-2 ViT-S",
-    },
-    input: InputShape::Fitted {
-        edge: 1036,
-        multiple: 14,
-    },
-    // Measured at 700 × 1036 with 2400 tokens: 1.5 GiB on the GPU, as the
-    // device's used memory above idle.
-    session: SessionOptions::new("MoGe-2 ViT-S").with_gpu_memory(measured_peak(1500)),
-    retention: ModelRetention::WhileWarm,
-};
-
-/// MoGe-2 ViT-L with normals, the authors' ONNX export, for the Medium
-/// scene-depth quality; the same interface as `SCENE_GEOMETRY_LOW`.
-const SCENE_GEOMETRY_MEDIUM: ModelSpec = ModelSpec {
-    id: AiModel::SceneGeometryMedium,
-    feature: AiFeature::SceneDepth,
-    artifact: ModelArtifact {
-        name: "MoGe-2 ViT-L",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/moge/moge-2-vitl-normal.onnx"),
-        sha256: "afbc4ccc3450298f3afb35b90f015f4c4f552dea21dc6470d5f7b78b77e2d751",
-        bytes: 1_324_265_014,
-        cache_filename: "moge-2-vitl-normal.onnx",
-    },
-    source: ModelSource::Download {
-        options: MASK_MODEL_DOWNLOAD,
-        progress_label: "MoGe-2 ViT-L",
-    },
-    input: InputShape::Fitted {
-        edge: 1036,
-        multiple: 14,
-    },
-    // Measured at 700 × 1036 with 3600 tokens: 4.8 GiB on the GPU, as the
-    // device's used memory above idle.
-    session: SessionOptions::new("MoGe-2 ViT-L").with_gpu_memory(measured_peak(4800)),
+    // Highest-quality peak measured at 1008 × 672: 3550 MiB on WebGPU (bucket
+    // cache), 1545 MiB above idle on CPU with unfolded weights. Lower qualities
+    // override these peaks via `SceneDepthQuality::session_options`.
+    session: SessionOptions::new("DA3Metric-Large")
+        .with_gpu_memory(measured_peak(3600))
+        .with_cpu_memory(1600 * MIB)
+        .with_cpu_fallback_profile(CpuFallbackProfile::UnfoldedWeights),
     retention: ModelRetention::WhileWarm,
 };
 

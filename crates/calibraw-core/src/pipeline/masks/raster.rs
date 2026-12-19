@@ -84,6 +84,18 @@ pub(super) fn crop_mask_image(source: &MaskImage, u0: f32, v0: f32, du: f32, dv:
     cropped
 }
 
+pub(super) fn crop_depth_selection_map(
+    source: &crate::pipeline::DepthSelectionMap,
+    u0: f32,
+    v0: f32,
+    du: f32,
+    dv: f32,
+) -> crate::pipeline::DepthSelectionMap {
+    let mut cropped = source.clone();
+    cropped.sampling_rect = crop_sampling_rect(source.sampling_rect, u0, v0, du, dv);
+    cropped
+}
+
 pub(super) fn crop_rgb_image(
     source: &MaskRgbImage,
     u0: f32,
@@ -131,6 +143,11 @@ pub(super) fn rasterize_component(
         | MaskGeometry::ColorRange {
             source: Some(_),
             sampled: true,
+            ..
+        }
+        | MaskGeometry::DepthRange {
+            depth: Some(_),
+            source: Some(_),
             ..
         } => true,
         _ => false,
@@ -316,16 +333,74 @@ fn rasterize_component_internal(
         }
         MaskGeometry::DepthRange {
             depth: Some(depth),
+            source,
             range,
         } => {
-            let mut coverage = rasterize_mask_image(width, height, depth);
+            let mut coverage = rasterize_depth_selection_map(width, height, depth);
             coverage
                 .par_iter_mut()
                 .for_each(|value| *value = range.weight(*value));
+            if let Some(source) = source {
+                let guide_rgb = sample_rgb(width, height, source, |rgb| rgb);
+                let edge = raster_edge(width, source);
+                refine_depth_coverage(
+                    &mut coverage,
+                    &guide_rgb,
+                    width as usize,
+                    height as usize,
+                    edge,
+                    depth.width().min(depth.height()),
+                );
+            }
             coverage
         }
         _ => vec![0.0; width as usize * height as usize],
     }
+}
+
+pub(super) fn rasterize_depth_selection_map(
+    width: u32,
+    height: u32,
+    map: &crate::pipeline::DepthSelectionMap,
+) -> Vec<f32> {
+    if width == 0 || height == 0 || map.width() == 0 || map.height() == 0 {
+        return vec![0.0; width as usize * height as usize];
+    }
+    let map_width = map.width();
+    let map_height = map.height();
+    let values = map.values();
+    let inv_max = 1.0 / f32::from(crate::pipeline::DepthSelectionMap::FARTHEST);
+    let row_stride = width as usize;
+    let mut out = vec![0.0; row_stride * height as usize];
+    out.par_chunks_mut(row_stride)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let sample_v = map.sampling_rect[1]
+                + (y as f32 + 0.5) / height as f32 * (map.sampling_rect[3] - map.sampling_rect[1]);
+            let source_y = (sample_v * map_height as f32 - 0.5)
+                .clamp(0.0, map_height.saturating_sub(1) as f32);
+            let y0 = source_y.floor() as usize;
+            let y1 = (y0 + 1).min(map_height as usize - 1);
+            let fy = source_y - y0 as f32;
+            for (x, value) in row.iter_mut().enumerate() {
+                let sample_u = map.sampling_rect[0]
+                    + (x as f32 + 0.5) / width as f32
+                        * (map.sampling_rect[2] - map.sampling_rect[0]);
+                let source_x = (sample_u * map_width as f32 - 0.5)
+                    .clamp(0.0, map_width.saturating_sub(1) as f32);
+                let x0 = source_x.floor() as usize;
+                let x1 = (x0 + 1).min(map_width as usize - 1);
+                let fx = source_x - x0 as f32;
+                let top_left = f32::from(values[y0 * map_width as usize + x0]) * inv_max;
+                let top_right = f32::from(values[y0 * map_width as usize + x1]) * inv_max;
+                let bottom_left = f32::from(values[y1 * map_width as usize + x0]) * inv_max;
+                let bottom_right = f32::from(values[y1 * map_width as usize + x1]) * inv_max;
+                let top = top_left + (top_right - top_left) * fx;
+                let bottom = bottom_left + (bottom_right - bottom_left) * fx;
+                *value = top + (bottom - top) * fy;
+            }
+        });
+    out
 }
 
 pub(super) fn rasterize_mask_image(width: u32, height: u32, mask: &MaskImage) -> Vec<f32> {
@@ -376,6 +451,11 @@ pub(super) fn component_shape_margin_pixels(component: &MaskComponent, image_edg
         MaskGeometry::LuminanceRange { grow, .. } | MaskGeometry::ColorRange { grow, .. } => {
             soft_shape_margin_pixels(image_edge, *grow, 0.0) + range_filter_reach() * image_edge
         }
+        MaskGeometry::DepthRange {
+            depth: Some(depth),
+            source: Some(_),
+            ..
+        } => depth_filter_reach(depth.width().min(depth.height())) * image_edge,
         MaskGeometry::Path { grow, feather, .. } => {
             mask_grow_radius(image_edge, grow.abs())
                 + mask_feather_radius(image_edge, *feather)

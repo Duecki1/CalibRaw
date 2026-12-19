@@ -73,37 +73,27 @@ impl CalibRawApp {
             },
             AiFeature::SceneDepth => {
                 let depth_model = calibraw_ai::models::depth::MODEL;
-                let normal_model = self.ai.scene_depth_quality.model();
+                let edge = self.ai.scene_depth_quality.edge();
                 AiJobDescription {
                     label: tr("scene depth"),
                     model: tr_fmt(
-                        "{name} and {normals} (~{size} MB)",
+                        "{name} (~{size} MB)",
                         &[
                             ("name", &depth_model.name),
-                            ("normals", &normal_model.name),
                             (
                                 "size",
-                                &format!(
-                                    "{:.0}",
-                                    megabytes(
-                                        depth_model.download_bytes + normal_model.download_bytes
-                                    )
-                                ),
+                                &format!("{:.0}", megabytes(depth_model.download_bytes)),
                             ),
                         ],
                     ),
                     purpose: tr("estimate scene depth for depth masks and effects"),
                     details_id: "depth-download-details",
-                    artifact: (tr("Depth model artifacts"), ARTIFACTS_URL.to_owned()),
+                    artifact: (tr("Depth model artifact"), format!("{ARTIFACTS_URL}/da3")),
                     details: format!(
                         "{name} runs locally on the image scaled to {edge} pixels on its \
-                         longer side and produces relative depth (License: Apache-2.0). \
-                         {normals} runs on the image scaled to {normal_edge} pixels and adds \
-                         surface normals and the sky (License: MIT).",
+                         longer side and produces metric depth, sky and derived surface normals. \
+                         License: Apache-2.0.",
                         name = depth_model.name,
-                        edge = depth_model.input.edge(),
-                        normals = normal_model.name,
-                        normal_edge = normal_model.input.edge(),
                     ),
                     terms: None,
                     restore: None,

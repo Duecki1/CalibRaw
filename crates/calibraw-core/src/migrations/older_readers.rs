@@ -86,6 +86,9 @@ pub(crate) const V12_SCHEMA_VERSION: u32 = 12;
 /// Last schema without the Glow's Shape style and whose Color Mixer Hue pushes
 /// the colours ahead of a move, read by v1.6.1.
 pub(crate) const V13_SCHEMA_VERSION: u32 = 13;
+/// Last schema whose scene depth used the retired depth/normal models and
+/// legacy XY-encoded normals without a `normals_encoding` tag.
+pub(crate) const V14_SCHEMA_VERSION: u32 = 14;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -177,11 +180,14 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
         .map(|component| &component.settings)
         .chain(masks.masks.iter().map(|mask| &mask.effect_settings))
         .any(|settings| settings.styled_glow.style == GlowStyle::Shape);
+    if masks.scene_depth.is_some() {
+        return current;
+    }
     if shaped_glow
         || super::mixer_hue::uses(edits, MixerHueResponse::Local)
         || edits.lens.source == LensSource::Embedded
     {
-        return current;
+        return V14_SCHEMA_VERSION;
     }
     if edits
         .camera_match

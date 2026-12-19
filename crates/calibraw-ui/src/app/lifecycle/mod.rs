@@ -98,6 +98,7 @@ pub(in crate::app) fn masks_have_missing_range_sources(masks: &MaskStack) -> boo
                 &component.geometry,
                 MaskGeometry::LuminanceRange { source: None, .. }
                     | MaskGeometry::ColorRange { source: None, .. }
+                    | MaskGeometry::DepthRange { source: None, .. }
             )
         })
     })
@@ -118,6 +119,7 @@ fn install_missing_range_sources(masks: &mut MaskStack, source: &MaskRgbImage) {
             match &mut component.geometry {
                 MaskGeometry::LuminanceRange { source: target, .. }
                 | MaskGeometry::ColorRange { source: target, .. }
+                | MaskGeometry::DepthRange { source: target, .. }
                     if target.is_none() =>
                 {
                     *target = Some(source.clone());

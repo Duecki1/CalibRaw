@@ -269,8 +269,7 @@ from CalibRaw's GPL license; users must comply with the model terms for their us
 | Object selection | [SAM 2.1 Hiera Tiny ONNX encoder and decoder](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/sam2) | Apache-2.0 |
 | Object selection, Medium and High quality | [HQ-SAM 2 ONNX encoder and decoder](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/sam2) | Apache-2.0 |
 | Object selection, High quality: edge refinement | [CascadePSP ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/cascadepsp) | MIT |
-| Depth masks, fog and Relight | [Distill-Any-Depth Small FP32 ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/distill) | Apache-2.0 (weights); MIT (code) |
-| Depth effects: surface normals and sky | [MoGe-2 ViT-S and ViT-L ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/moge), the authors' exports | MIT (Microsoft) |
+| Depth masks, fog, Relight and depth effects | [Depth Anything 3 Metric Large ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/da3) | Apache-2.0 |
 | RAW denoise | [Greycard Fast and Best, Bayer and X-Trans](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/d602d7c85d44ec9ac598c9c689b3300fa84243b9/models/greycard) | GPL-3.0-or-later |
 | People selection: finding people | [RF-DETR-Seg Medium ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/rfdetr) | Apache-2.0 |
 | People selection: body parts | [Sapiens2 0.4B body-part segmentation ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/sapiens2) | [Sapiens2 License](https://github.com/facebookresearch/sapiens2/blob/main/LICENSE.md) |
@@ -304,6 +303,14 @@ The object-selection models for Medium and High quality are exported by
 `packaging/models/cascadepsp_export.py` from the
 [CascadePSP](https://github.com/hkchengrex/CascadePSP) release v1.0 model,
 Copyright (c) 2020 Ho Kei Cheng, Jihoon Chung.
+
+The scene-depth model is exported by `packaging/models/da3metric_large_export.py`
+and `packaging/models/attention_blocks.py` from ByteDance Seed's
+[Depth Anything 3](https://github.com/ByteDance-Seed/Depth-Anything-3)
+`DA3METRIC-LARGE` checkpoint
+([depth-anything/DA3METRIC-LARGE](https://huggingface.co/depth-anything/DA3METRIC-LARGE),
+revision `4010e39f3634a45bc60553321fb49fb760bd594e`, Apache-2.0), with large
+weights stored as float16 and per-head attention.
 
 The SkySeg model's upstream MIT notice is reproduced here:
 

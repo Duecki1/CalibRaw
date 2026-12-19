@@ -40,6 +40,7 @@
 //! `sha256sum` format.
 
 use calibraw_ai::models::denoise::{spawn_ai_denoise, AiDenoiseJob, AiDenoiseQuality};
+use calibraw_ai::models::depth::{self, SceneDepthQuality};
 use calibraw_ai::models::masks::{spawn_ai_mask, AiMaskModel, AiMaskResult, AiMaskWorkerRequest};
 use calibraw_ai::models::object::{
     spawn_object_mask, ObjectInferenceCache, ObjectMaskQuality, ObjectMaskRequest,
@@ -50,10 +51,9 @@ use calibraw_ai::models::people::{
     PeopleMaskRequest, PeopleMaskWorkerRequest, PeopleModels, PeopleSegmentation, PeopleSource,
     PeopleTarget,
 };
-use calibraw_ai::models::remove::{spawn_remove, RemoveRequest};
-use calibraw_ai::models::scene_geometry::{SceneDepthQuality, SceneGeometryModel};
+use calibraw_ai::models::remove::{self, spawn_remove, RemoveRequest};
+use calibraw_ai::models::sky;
 use calibraw_ai::models::subject::{SubjectMaskQuality, SubjectModelPrecision};
-use calibraw_ai::models::{depth, remove, sky};
 use calibraw_ai::pipeline::{
     crop_raw, load_raw_embedded_thumbnail, load_raw_file, CfaKind, ExposureParams,
     GeometryTransform, LoadedRaw, MaskImage, MaskStack, ObjectStroke, PersonPart, RemoveBrushPoint,
@@ -179,19 +179,26 @@ fn sky() {
     harness.check("sky", Tolerance::MaskIou(0.995), &output);
 }
 
-/// Distill-Any-Depth with MoGe-2 ViT-S: disparity, sky, normals and the
-/// camera fitted to MoGe-2's points.
+/// DA3Metric-Large at Low quality (504 px): disparity, sky, octahedral normals
+/// and exact metric camera.
 #[test]
-#[ignore = "needs CALIBRAW_PARITY_PHOTOS, the depth and normal models and ONNX Runtime"]
+#[ignore = "needs CALIBRAW_PARITY_PHOTOS, the depth model and ONNX Runtime"]
 fn depth_low() {
     depth_case("depth-low", SceneDepthQuality::Low);
 }
 
-/// Distill-Any-Depth with MoGe-2 ViT-L.
+/// DA3Metric-Large at Medium quality (756 px).
 #[test]
-#[ignore = "needs CALIBRAW_PARITY_PHOTOS, the depth and normal models and ONNX Runtime"]
+#[ignore = "needs CALIBRAW_PARITY_PHOTOS, the depth model and ONNX Runtime"]
 fn depth_medium() {
     depth_case("depth-medium", SceneDepthQuality::Medium);
+}
+
+/// DA3Metric-Large at High quality (1008 px).
+#[test]
+#[ignore = "needs CALIBRAW_PARITY_PHOTOS, the depth model and ONNX Runtime"]
+fn depth_high() {
+    depth_case("depth-high", SceneDepthQuality::High);
 }
 
 fn depth_case(name: &str, quality: SceneDepthQuality) {
@@ -578,27 +585,26 @@ impl Harness {
         model_path: PathBuf,
         (subject_quality, subject_precision): (SubjectMaskQuality, SubjectModelPrecision),
     ) -> Output {
-        let AiMaskResult::Probability(mask) =
-            self.ai_mask(model, model_path, subject_quality, subject_precision, None)
-        else {
+        let AiMaskResult::Probability(mask) = self.ai_mask(
+            model,
+            model_path,
+            subject_quality,
+            subject_precision,
+            SceneDepthQuality::default(),
+        ) else {
             panic!("a {} job returns a probability mask", model.noun());
         };
         Output::Mask(plane(&mask))
     }
 
-    /// The depth job with `quality`'s normal model, without a focal length,
-    /// so the field of view comes from the normal model too.
+    /// The depth job at `quality`, without EXIF focal length.
     fn depth_job(&self, quality: SceneDepthQuality) -> Output {
-        let geometry = SceneGeometryModel {
-            path: self.models.join(quality.model().cache_filename),
-            quality,
-        };
         let AiMaskResult::SceneDepth(depth) = self.ai_mask(
             AiMaskModel::Depth,
             self.models.join(depth::MODEL.cache_filename),
             Default::default(),
             Default::default(),
-            Some(geometry),
+            quality,
         ) else {
             panic!("the depth job returns scene depth");
         };
@@ -611,7 +617,7 @@ impl Harness {
         model_path: PathBuf,
         subject_quality: SubjectMaskQuality,
         subject_precision: SubjectModelPrecision,
-        scene_geometry: Option<SceneGeometryModel>,
+        scene_depth_quality: SceneDepthQuality,
     ) -> AiMaskResult {
         let scene = self.scene();
         let events = spawn_ai_mask(
@@ -619,7 +625,7 @@ impl Harness {
                 model,
                 subject_quality,
                 subject_precision,
-                scene_geometry,
+                scene_depth_quality,
                 focal_length_35mm: None,
                 model_path,
                 downloads: self.downloads(),

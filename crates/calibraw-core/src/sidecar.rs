@@ -5,9 +5,9 @@ use crate::pipeline::remove::RemovePatchSidecarCache;
 use crate::pipeline::{
     lensfun_catalog, CardSwitch, DisparityMap, ExposureParams, GeometryTransform, LensCorrection,
     LensfunCorrections, LensfunLens, LoadedRaw, ManualLensCorrection, MaskGeometry, MaskImage,
-    MaskKind, MaskStack, RemoveEditState, SceneCamera, SceneDepth, SceneNormals, SubjectRefinement,
-    WhiteBalance, MAX_LOCAL_MASKS, MAX_MASK_COMPONENTS, MAX_PATH_POINTS,
-    REMOVE_MAX_PATCHES_PER_STROKE, REMOVE_MAX_STROKES,
+    MaskKind, MaskStack, RemoveEditState, SceneCamera, SceneDepth, SceneNormalEncoding,
+    SceneNormals, SubjectRefinement, WhiteBalance, MAX_LOCAL_MASKS, MAX_MASK_COMPONENTS,
+    MAX_PATH_POINTS, REMOVE_MAX_PATCHES_PER_STROKE, REMOVE_MAX_STROKES,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -50,8 +50,10 @@ pub use size_limits::*;
 // Schema 13 stores per-photo Camera Match white-balance gains.
 // Schema 14 adds the Glow's Shape style and keeps mixer Hue from pushing the colours ahead of a
 // move (`migrations::mixer_hue`).
+// Schema 15 adds octahedral `SceneNormals` (`normals_encoding`) and marks older scene-depth
+// sidecars as needing an AI update (`migrations::scene_depth_model`).
 // Edits use the oldest schema that holds them (`migrations::older_readers`).
-pub const SIDECAR_SCHEMA_VERSION: u32 = 14;
+pub const SIDECAR_SCHEMA_VERSION: u32 = 15;
 /// Mixed into a developed thumbnail's saved fingerprint. Changing it renders
 /// every edited thumbnail again, so a rendering change that is slight at
 /// thumbnail size, or limited to some photos, keeps it and decides per photo
@@ -543,9 +545,17 @@ struct SidecarSceneDepth {
     /// The 16-bit disparity.
     disparity_asset: usize,
     sky_asset: usize,
-    /// The normals' x and y components.
+    /// The normals' two 8-bit channels.
     normal_assets: [usize; 2],
+    /// How `normal_assets` pack unit normals; absent in schemas 5 to 14
+    /// (legacy XY encoding).
+    #[serde(default, skip_serializing_if = "is_legacy_normal_encoding")]
+    normals_encoding: SceneNormalEncoding,
     camera: SceneCamera,
+}
+
+fn is_legacy_normal_encoding(encoding: &SceneNormalEncoding) -> bool {
+    *encoding == SceneNormalEncoding::LegacyXy
 }
 
 struct MaskAssets {
@@ -744,6 +754,7 @@ fn decode_versioned_document(
         | migrations::older_readers::V11_SCHEMA_VERSION
         | migrations::older_readers::V12_SCHEMA_VERSION
         | migrations::older_readers::V13_SCHEMA_VERSION
+        | migrations::older_readers::V14_SCHEMA_VERSION
         | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
         version if version > SIDECAR_SCHEMA_VERSION => Err(SidecarError::Unsupported(format!(
             "sidecar schema {version} is newer than supported schema {SIDECAR_SCHEMA_VERSION}"
@@ -792,6 +803,8 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
     )?
     .or(legacy_depth);
     Arc::make_mut(&mut document.edits.masks).set_scene_depth(scene_depth);
+    let depth_model_migrated =
+        migrations::scene_depth_model::migrate(&mut document.edits, header.schema_version);
     restore_remove_assets(
         &mut document.edits,
         &document.remove_assets,
@@ -832,7 +845,10 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
         editing_time_ms: document.editing_time_ms,
         start,
         edited,
-        migrated: depth_migrated || edits_migrated || profile_tone_curve_migrated,
+        migrated: depth_migrated
+            || depth_model_migrated
+            || edits_migrated
+            || profile_tone_curve_migrated,
     })
 }
 

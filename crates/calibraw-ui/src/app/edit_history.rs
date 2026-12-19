@@ -925,6 +925,10 @@ impl CalibRawApp {
                     | MaskGeometry::ColorRange {
                         source: Some(source),
                         ..
+                    }
+                    | MaskGeometry::DepthRange {
+                        source: Some(source),
+                        ..
                     } => Some(source.clone()),
                     _ => None,
                 })

@@ -27,7 +27,9 @@ use super::{
     gpu_working_set_limit_bytes, texture_size, EffectResource, GpuBudgetReservation, RenderTier,
 };
 use anyhow::Result;
-use calibraw_core::pipeline::{DisparityMap, MaskImage, SceneCamera, SceneDepth};
+use calibraw_core::pipeline::{
+    DisparityMap, MaskImage, SceneCamera, SceneDepth, SceneNormalEncoding,
+};
 use camera::SceneCameraUniform;
 use std::sync::{Arc, Mutex};
 
@@ -85,21 +87,30 @@ pub(super) struct SceneBakeUniforms {
     pub(super) ground_horizon: [f32; 4],
     /// The lens blur's fit, copied from the buffer after B7 (`focus_fit`).
     pub(super) focus_fit: [f32; 4],
+    /// Bit 0 of `flags[0]`: `scene_normals_tex` uses octahedral encoding.
+    pub(super) flags: [u32; 4],
 }
 
 /// The working size for `depth` on a pipeline whose whole image is
-/// `full_width` × `full_height`: the full image's aspect, its longer edge the
-/// least of [`working_long_edge`], the depth's and the image's own.
+/// `full_width` × `full_height`: the full image's aspect, its longer edge
+/// [`working_long_edge`] capped at the image's own size. Keeping the bake at
+/// working resolution even when DA3Metric-Large ran at Low (504 px) or Medium
+/// (756 px) preserves `bake_coverage`'s 1540-texel band constants and
+/// sub-pixel photo-guided matting. Legacy XY depth maps keep capping at the
+/// disparity's own size so older sidecars and fixtures render bit-identically.
 pub(super) fn scene_working_size(
     depth: &SceneDepth,
     full_width: u32,
     full_height: u32,
 ) -> [u32; 2] {
-    let disparity = depth.disparity();
-    let long = working_long_edge()
-        .min(disparity.width().max(disparity.height()))
-        .min(full_width.max(full_height))
-        .max(1);
+    let mut long = working_long_edge().min(full_width.max(full_height));
+    // migration: remove in v2.0.0 — legacy sidecars (schemas <= 14) capped the
+    // scene bake at the disparity's own size.
+    if depth.normals().encoding() == SceneNormalEncoding::LegacyXy {
+        let disparity = depth.disparity();
+        long = long.min(disparity.width().max(disparity.height()));
+    }
+    let long = long.max(1);
     let (full_width, full_height) = (full_width.max(1), full_height.max(1));
     let short = |short_edge: u32, long_edge: u32| {
         ((long as f64 * f64::from(short_edge) / f64::from(long_edge)).round() as u32).clamp(1, long)
@@ -344,6 +355,7 @@ impl SceneBake {
         state.baked = false;
         let inputs = SceneBakeInputs::upload(device, queue, depth, self.size)?;
         let (ground_plane, ground_horizon) = ground::scene_ground(depth);
+        let octahedral = u32::from(depth.normals().encoding() == SceneNormalEncoding::Octahedral);
         let uniforms = SceneBakeUniforms {
             size: [
                 self.size[0],
@@ -361,6 +373,7 @@ impl SceneBake {
             ground_plane,
             ground_horizon,
             focus_fit: [0.0; 4],
+            flags: [octahedral, 0, 0, 0],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         state.inputs = Some(inputs);
@@ -457,6 +470,7 @@ pub(in crate::pipeline::gpu) fn same_depth(a: &SceneDepth, b: &SceneDepth) -> bo
     Arc::ptr_eq(a.disparity().values(), b.disparity().values())
         && Arc::ptr_eq(&a.sky().pixels, &b.sky().pixels)
         && Arc::ptr_eq(&a.normals().x().pixels, &b.normals().x().pixels)
+        && a.normals().encoding() == b.normals().encoding()
         && a.camera() == b.camera()
 }
 

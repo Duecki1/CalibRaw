@@ -30,6 +30,12 @@ pub(crate) enum CpuFallbackProfile {
     /// Where `quirks::sam_encoder_cpu_needs_unfused_graph`: no graph
     /// optimizations and no arena allocator.
     SamEncoder,
+    /// Disables graph optimizations on CPU sessions so float16 weights stay
+    /// unfolded instead of constant-folding into a full float32 copy in RAM.
+    /// For DA3Metric-Large this cuts peak CPU RAM above idle from 2.2–3.1 GiB
+    /// to 1.0–1.5 GiB across 504/756/1008 px and halves session load time,
+    /// keeping GPU sessions fully optimized.
+    UnfoldedWeights,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -159,14 +165,13 @@ fn configure_cpu_builder(
             .with_prepacking(false)
             .map_err(|error| anyhow::anyhow!("disable CPU weight prepacking: {error}"))?;
     }
-    if options.cpu_fallback_profile == CpuFallbackProfile::SamEncoder
-        && quirks::sam_encoder_cpu_needs_unfused_graph()
+    if (options.cpu_fallback_profile == CpuFallbackProfile::SamEncoder
+        && quirks::sam_encoder_cpu_needs_unfused_graph())
+        || options.cpu_fallback_profile == CpuFallbackProfile::UnfoldedWeights
     {
         builder = builder
             .with_optimization_level(GraphOptimizationLevel::Disable)
-            .map_err(|error| {
-                anyhow::anyhow!("disable Windows SAM CPU graph optimizations: {error}")
-            })?;
+            .map_err(|error| anyhow::anyhow!("disable ONNX CPU graph optimizations: {error}"))?;
     }
     Ok(builder)
 }

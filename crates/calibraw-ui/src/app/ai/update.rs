@@ -128,7 +128,8 @@ impl CalibRawApp {
             let mut changed = false;
             for component in &mut mask.components {
                 if let MaskGeometry::LuminanceRange { source: target, .. }
-                | MaskGeometry::ColorRange { source: target, .. } = &mut component.geometry
+                | MaskGeometry::ColorRange { source: target, .. }
+                | MaskGeometry::DepthRange { source: target, .. } = &mut component.geometry
                 {
                     *target = source.clone();
                     changed = true;

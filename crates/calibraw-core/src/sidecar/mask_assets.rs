@@ -164,6 +164,7 @@ pub(super) fn extract_mask_assets(edits: &mut EditState) -> Result<MaskAssets, S
                 disparity_asset,
                 sky_asset: add_image(sky)?,
                 normal_assets: [add_image(normal_x)?, add_image(normal_y)?],
+                normals_encoding: depth.normals().encoding(),
                 camera: *depth.camera(),
             })
         }
@@ -326,8 +327,8 @@ pub(super) fn restore_mask_assets(
         let pixels_usize = usize::try_from(pixels).map_err(|_| SidecarError::TooLarge(pixels))?;
         validate_image(asset.width, asset.height, pixels_usize, 1)?;
         // Disparity takes two bytes per pixel, and the scene depth derives a
-        // one-byte selection map at its size.
-        let bytes_per_pixel = if Some(index) == disparity_asset { 3 } else { 1 };
+        // two-byte selection map at its size.
+        let bytes_per_pixel = if Some(index) == disparity_asset { 4 } else { 1 };
         checked_add(&mut decoded_bytes, pixels * bytes_per_pixel)?;
         if decoded_bytes > MAX_DECODED_ASSET_BYTES {
             return invalid("compressed mask assets exceed the decoded memory safety limit");
@@ -418,9 +419,10 @@ pub(super) fn restore_mask_assets(
             if !depth.camera.is_valid() {
                 return invalid("scene camera is invalid");
             }
-            let normals = SceneNormals::new(
+            let normals = SceneNormals::with_encoding(
                 image(depth.normal_assets[0])?,
                 image(depth.normal_assets[1])?,
+                depth.normals_encoding,
             )
             .ok_or_else(|| {
                 SidecarError::Invalid("scene normal components differ in size".to_owned())

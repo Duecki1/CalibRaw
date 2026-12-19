@@ -294,27 +294,25 @@ impl CalibRawApp {
             .join(calibraw_ai::models::depth::MODEL.cache_filename)
     }
 
-    /// Depth Anything V2 Small, the depth model before Distill-Any-Depth
-    /// Small; nothing reads it any more. Removes that file and nothing else.
+    /// Removes retired depth model files that nothing reads any more:
+    /// - Depth Anything V2 Small (before Distill-Any-Depth Small),
+    ///   migration: remove in v1.7.0.
+    /// - Distill-Any-Depth Small and MoGe-2 ViT-S/ViT-L (replaced by
+    ///   DA3Metric-Large), migration: remove in v1.9.0.
     ///
-    /// migration: remove in v1.7.0. Listed in `calibraw_core`'s `migrations`.
+    /// Listed in `calibraw_core`'s `migrations`.
     pub(in crate::app) fn remove_retired_depth_model(&self) {
-        let path = self
-            .ai_model_root()
-            .join("depth_anything_v2_small_fp32.onnx");
-        if path.is_file() {
-            Self::remove_retired_app_data(path, "retired depth model");
-        }
-    }
-
-    /// The normal model depth estimated now runs with.
-    pub(in crate::app) fn scene_geometry_model(
-        &self,
-    ) -> calibraw_ai::models::scene_geometry::SceneGeometryModel {
-        let quality = self.ai.scene_depth_quality;
-        calibraw_ai::models::scene_geometry::SceneGeometryModel {
-            path: self.ai_model_root().join(quality.model().cache_filename),
-            quality,
+        let root = self.ai_model_root();
+        for filename in [
+            "depth_anything_v2_small_fp32.onnx",
+            "distill_any_depth_small_fp32.onnx",
+            "moge-2-vits-normal.onnx",
+            "moge-2-vitl-normal.onnx",
+        ] {
+            let path = root.join(filename);
+            if path.is_file() {
+                Self::remove_retired_app_data(path, "retired depth model");
+            }
         }
     }
 

@@ -441,7 +441,11 @@ fn validate_component(component: &MaskComponent) -> Result<(), SidecarError> {
                 validate_image(image.width, image.height, image.rgba.len(), 4)?;
             }
         }
-        MaskGeometry::DepthRange { depth, range } => {
+        MaskGeometry::DepthRange {
+            depth,
+            source,
+            range,
+        } => {
             finite(
                 "depth range mask",
                 &[range.near, range.far, range.near_feather, range.far_feather],
@@ -454,7 +458,10 @@ fn validate_component(component: &MaskComponent) -> Result<(), SidecarError> {
                 return invalid("depth near must not exceed depth far");
             }
             if let Some(image) = depth {
-                validate_image(image.width, image.height, image.pixels.len(), 1)?;
+                validate_image(image.width(), image.height(), image.values().len(), 1)?;
+            }
+            if let Some(image) = source {
+                validate_image(image.width, image.height, image.rgba.len(), 4)?;
             }
         }
         MaskGeometry::Person {

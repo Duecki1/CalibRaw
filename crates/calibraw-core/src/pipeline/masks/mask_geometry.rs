@@ -87,7 +87,12 @@ pub enum MaskGeometry {
         /// The stack's [`SceneDepth::selection_map`](crate::pipeline::SceneDepth::selection_map)
         /// while the stack has depth, cropped with the stack; never stored.
         #[serde(skip)]
-        depth: Option<MaskImage>,
+        depth: Option<crate::pipeline::DepthSelectionMap>,
+        /// The canonical photo rendering used to guide depth-mask edges onto
+        /// photo silhouettes at raster resolution, like Luminance and Color
+        /// range masks; never stored.
+        #[serde(skip)]
+        source: Option<MaskRgbImage>,
         #[serde(flatten)]
         range: DepthRangeSettings,
     },
@@ -252,6 +257,7 @@ impl MaskGeometry {
             },
             MaskKind::DepthRange => Self::DepthRange {
                 depth: None,
+                source: None,
                 range: DepthRangeSettings::default(),
             },
             MaskKind::Person => Self::Person {
@@ -412,10 +418,13 @@ impl MaskGeometry {
                     .map(|source| crop_rgb_image(source, u0, v0, du, dv));
                 *grow *= image_scale;
             }
-            Self::DepthRange { depth, .. } => {
+            Self::DepthRange { depth, source, .. } => {
                 *depth = depth
                     .as_ref()
-                    .map(|image| crop_mask_image(image, u0, v0, du, dv));
+                    .map(|image| crop_depth_selection_map(image, u0, v0, du, dv));
+                *source = source
+                    .as_ref()
+                    .map(|image| crop_rgb_image(image, u0, v0, du, dv));
             }
         }
     }

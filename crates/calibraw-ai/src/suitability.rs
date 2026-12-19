@@ -19,9 +19,9 @@
 //!   memory.
 
 use crate::config::{constrained_cpu_sessions, GpuIdentity, MemoryClass, CAPABILITIES};
+use crate::models::depth::SceneDepthQuality;
 use crate::models::object::ObjectMaskQuality;
 use crate::models::people::{PeopleMaskQuality, PeopleSegmentation, FOREGROUND_QUALITY};
-use crate::models::scene_geometry::SceneDepthQuality;
 use crate::models::subject::{SubjectMaskQuality, SubjectModelPrecision};
 use crate::placement::{self, CpuReason, GpuBuffers, Placement};
 use crate::registry::AiModel;
@@ -100,6 +100,7 @@ impl QualityChoice {
             Self::Object(ObjectMaskQuality::High) => "object-high",
             Self::SceneDepth(SceneDepthQuality::Low) => "scene-depth-low",
             Self::SceneDepth(SceneDepthQuality::Medium) => "scene-depth-medium",
+            Self::SceneDepth(SceneDepthQuality::High) => "scene-depth-high",
         }
     }
 
@@ -138,7 +139,7 @@ impl QualityChoice {
                 ],
             },
             Self::Object(quality) => quality.models().to_vec(),
-            Self::SceneDepth(quality) => vec![AiModel::Depth, quality.ai_model()],
+            Self::SceneDepth(_) => vec![AiModel::Depth],
         }
     }
 }
@@ -203,6 +204,7 @@ const fn references(quality: QualityChoice) -> &'static [Reference] {
         QualityChoice::Object(ObjectMaskQuality::High) => OBJECT_HIGH,
         QualityChoice::SceneDepth(SceneDepthQuality::Low) => SCENE_DEPTH_LOW,
         QualityChoice::SceneDepth(SceneDepthQuality::Medium) => SCENE_DEPTH_MEDIUM,
+        QualityChoice::SceneDepth(SceneDepthQuality::High) => SCENE_DEPTH_HIGH,
     }
 }
 
@@ -251,15 +253,17 @@ const OBJECT_HIGH: &[Reference] = &[
     reference(AiModel::CascadePsp, 1.3, 10.0, 2600),
 ];
 
-const SCENE_DEPTH_LOW: &[Reference] = &[
-    reference(AiModel::Depth, 1.5, 4.6, 1800).phone(12.0, 12.0),
-    reference(AiModel::SceneGeometryLow, 0.72, 2.2, 1800).phone(6.0, 6.0),
-];
+// DA3Metric-Large (fp16 weights, per-head attention, unfolded on CPU):
+// measured on RTX 4070 Ti WebGPU (load + run: 2.0 / 2.1 / 2.5 s) and desktop
+// CPU (load + run: 3.0 / 6.7 / 9.7 s; RAM above idle: 1015 / 1213 / 1545 MiB).
+// Phone times are estimates for 4-thread CPU until measured on-device.
+const SCENE_DEPTH_LOW: &[Reference] =
+    &[reference(AiModel::Depth, 2.0, 3.0, 1050).phone(10.0, 10.0)];
 
-const SCENE_DEPTH_MEDIUM: &[Reference] = &[
-    reference(AiModel::Depth, 1.5, 5.0, 1800),
-    reference(AiModel::SceneGeometryMedium, 3.24, 12.3, 6100),
-];
+const SCENE_DEPTH_MEDIUM: &[Reference] =
+    &[reference(AiModel::Depth, 2.1, 6.7, 1250).phone(22.0, 22.0)];
+
+const SCENE_DEPTH_HIGH: &[Reference] = &[reference(AiModel::Depth, 2.5, 9.7, 1550)];
 
 /// Shares of the RAM a use's peak may take: Good up to the first, Slow up to
 /// the second, beyond it TooHeavy. Android ends apps that hold too much
@@ -431,15 +435,20 @@ fn rate_one(
             (true, Some(phone)) => phone,
             _ => reference.desktop,
         });
-        let placement = snapshot.forecast.place(model);
+        let options = match (quality, model) {
+            (QualityChoice::SceneDepth(depth_quality), AiModel::Depth) => {
+                depth_quality.session_options()
+            }
+            _ => model.session_options(),
+        };
+        let placement = snapshot.forecast.place_with_options(model, options);
         let device = match placement {
             Placement::Gpu { buffers, .. } => {
                 on_gpu = true;
                 if shared_memory {
-                    let peak = spec
-                        .session
+                    let peak = options
                         .gpu_peak(buffers)
-                        .or(spec.session.gpu_peak(GpuBuffers::Cached));
+                        .or(options.gpu_peak(GpuBuffers::Cached));
                     ram_needed = ram_needed.max(peak.unwrap_or(0));
                 }
                 RunDevice::Gpu

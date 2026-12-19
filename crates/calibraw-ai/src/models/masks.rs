@@ -1,6 +1,5 @@
 //! The job behind generated masks: subject, sky and scene depth.
 
-use super::scene_geometry::SceneGeometryModel;
 use super::{depth, sky, subject};
 use crate::config::CAPABILITIES;
 use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobKind};
@@ -56,9 +55,8 @@ pub struct AiMaskWorkerRequest {
     pub subject_quality: subject::SubjectMaskQuality,
     /// Used by `AiMaskModel::Subject` only.
     pub subject_precision: subject::SubjectModelPrecision,
-    /// Required by `AiMaskModel::Depth`, which runs it beside the depth model
-    /// at `model_path`.
-    pub scene_geometry: Option<SceneGeometryModel>,
+    /// Used by `AiMaskModel::Depth`: inference resolution quality.
+    pub scene_depth_quality: depth::SceneDepthQuality,
     /// Used by `AiMaskModel::Depth`: the photo's 35 mm-equivalent focal
     /// length, when known.
     pub focal_length_35mm: Option<f32>,
@@ -100,14 +98,14 @@ pub fn spawn_ai_mask(
 ) -> mpsc::Receiver<AiMaskEvent> {
     spawn_job(&MASK_JOB, cancellation, move |job| {
         job.ensure_not_cancelled()?;
-        match (request.model, &request.scene_geometry) {
-            (AiMaskModel::Subject, _) => {
+        match request.model {
+            AiMaskModel::Subject => {
                 run_times::declare_quality(QualityChoice::Subject(request.subject_quality));
             }
-            (AiMaskModel::Depth, Some(geometry)) => {
-                run_times::declare_quality(QualityChoice::SceneDepth(geometry.quality));
+            AiMaskModel::Depth => {
+                run_times::declare_quality(QualityChoice::SceneDepth(request.scene_depth_quality));
             }
-            (AiMaskModel::Depth, None) | (AiMaskModel::Sky, _) => {}
+            AiMaskModel::Sky => {}
         }
         let model = match request.model {
             AiMaskModel::Subject => request.subject_quality.ai_model(request.subject_precision),
@@ -115,18 +113,6 @@ pub fn spawn_ai_mask(
             AiMaskModel::Depth => AiModel::Depth,
         };
         job.install(model.spec(), &request.model_path, request.downloads.model)?;
-        if request.model == AiMaskModel::Depth {
-            let geometry = request
-                .scene_geometry
-                .as_ref()
-                .context("scene depth needs a normal model")?;
-            job.ensure_not_cancelled()?;
-            job.install(
-                geometry.quality.ai_model().spec(),
-                &geometry.path,
-                request.downloads.model,
-            )?;
-        }
         job.ensure_not_cancelled()?;
         job.progress(AiMaskProgress::Inferencing);
         infer_ai_mask(request, || job.ensure_not_cancelled())
@@ -141,7 +127,7 @@ fn infer_ai_mask(
         model,
         subject_quality,
         subject_precision,
-        scene_geometry,
+        scene_depth_quality,
         focal_length_35mm,
         model_path,
         downloads,
@@ -173,16 +159,13 @@ fn infer_ai_mask(
     let started = std::time::Instant::now();
     let probability = |mask| MaskImage::new(width, height, mask).context("invalid mask image");
     let result = match model {
-        AiMaskModel::Depth => {
-            let geometry = scene_geometry.context("scene depth needs a normal model")?;
-            AiMaskResult::SceneDepth(depth::scene_depth(
-                &model_path,
-                &geometry,
-                &image,
-                focal_length_35mm,
-                check_cancelled,
-            )?)
-        }
+        AiMaskModel::Depth => AiMaskResult::SceneDepth(depth::scene_depth(
+            &model_path,
+            scene_depth_quality,
+            &image,
+            focal_length_35mm,
+            check_cancelled,
+        )?),
         AiMaskModel::Sky => {
             AiMaskResult::Probability(probability(sky::sky_mask(&model_path, &image)?)?)
         }

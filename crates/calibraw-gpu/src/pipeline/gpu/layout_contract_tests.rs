@@ -1018,7 +1018,8 @@ fn scene_bake_uniforms_and_buffers_match_their_wgsl_declarations() {
                 camera,
                 ground_plane,
                 ground_horizon,
-                focus_fit
+                focus_fit,
+                flags
             }),
         ),
         (

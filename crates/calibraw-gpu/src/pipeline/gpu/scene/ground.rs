@@ -194,8 +194,6 @@ fn normal_at(depth: &SceneDepth, u: f32, v: f32) -> [f32; 3] {
         })
         .clamp(-1.0, 1.0)
     };
-    let (x, y) = (component(normals.x()), component(normals.y()));
-    let z = -(1.0 - x * x - y * y).max(0.0).sqrt();
-    let length = (x * x + y * y + z * z).sqrt().max(1e-6);
-    [x / length, y / length, z / length]
+    let (a, b) = (component(normals.x()), component(normals.y()));
+    normals.decode_unit_coords(a, b)
 }

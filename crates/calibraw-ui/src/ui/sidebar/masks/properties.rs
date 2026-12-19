@@ -123,10 +123,15 @@ impl Sidebar {
                             *mask = saved
                         }
                         (
-                            MaskGeometry::DepthRange { depth, .. },
-                            MaskGeometry::DepthRange { depth: saved, .. },
+                            MaskGeometry::DepthRange { depth, source, .. },
+                            MaskGeometry::DepthRange {
+                                depth: saved,
+                                source: saved_source,
+                                ..
+                            },
                         ) => {
                             *depth = saved;
+                            *source = saved_source;
                         }
                         (
                             MaskGeometry::Object { mask, strokes, .. },
@@ -628,7 +633,7 @@ impl Sidebar {
                     sampled,
                     ..
                 } => Self::color_range_properties(ui, *sampled, *tolerance, *grow, &mut edits),
-                MaskGeometry::DepthRange { depth, range } => {
+                MaskGeometry::DepthRange { depth, range, .. } => {
                     Self::depth_range_properties(ui, depth.is_some(), *range, &mut edits);
                 }
                 MaskGeometry::Person { grow, feather, .. } => {
