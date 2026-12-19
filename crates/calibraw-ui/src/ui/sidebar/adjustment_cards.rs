@@ -259,17 +259,22 @@ pub(super) fn foldable_section(
     if reveal {
         state.set_open(true);
     }
-    let header_clicked = ui
-        .horizontal(|ui| {
-            // The chevron's place, which toggles by itself.
-            let spacing = ui.spacing().item_spacing.x;
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.spacing_mut().indent = moduwu_design::SECTION_DISCLOSURE_WIDTH;
-            state.show_toggle_button(ui, moduwu_design::section_disclosure_icon);
-            ui.spacing_mut().item_spacing.x = spacing;
-            header(ui, state.is_open())
-        })
-        .inner;
+    let mut chevron_focused = false;
+    let row = ui.horizontal(|ui| {
+        // The chevron's place, which toggles by itself. It is the keyboard's
+        // stop for the whole header, so its focus rings the row.
+        let spacing = ui.spacing().item_spacing.x;
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.spacing_mut().indent = moduwu_design::SECTION_DISCLOSURE_WIDTH;
+        let chevron = state.show_toggle_button(ui, moduwu_design::section_disclosure_icon);
+        chevron_focused = chevron.has_focus();
+        ui.spacing_mut().item_spacing.x = spacing;
+        header(ui, state.is_open())
+    });
+    if chevron_focused {
+        moduwu_design::section_focus_ring(ui, row.response.rect);
+    }
+    let header_clicked = row.inner;
     if header_clicked {
         state.toggle(ui);
     }
