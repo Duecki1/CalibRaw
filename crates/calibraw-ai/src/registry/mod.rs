@@ -266,7 +266,7 @@ const BIREFNET: ModelSpec = ModelSpec {
     feature: AiFeature::Subject,
     artifact: ModelArtifact {
         name: "BiRefNet General-Lite",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/briefnet/birefnet-lowQ-gridsample.onnx"),
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/b12d8cade706ecc856ac22b9685e26e7e37a48b5/models/briefnet/birefnet-lowQ-gridsample.onnx"),
         sha256: "7c0194fad87cc56371054c14e3cff16ee40b095dcae1183321e6c4b5bb8e21d4",
         bytes: 223_665_266,
         cache_filename: "birefnet-general-lite.onnx",
@@ -295,7 +295,7 @@ const BIREFNET_LOW: ModelSpec = ModelSpec {
     feature: AiFeature::Subject,
     artifact: ModelArtifact {
         name: "BiRefNet General-Lite 768",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/briefnet/birefnet-lite-768-gridsample.onnx"),
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/1d4cf8f8978a66d142c9564a8d0d7547f1d87051/models/briefnet/birefnet-lite-768-gridsample.onnx"),
         sha256: "f5c9e0044d82d9ce8023b2f3ce4b7879621361630da3ee6a78315f27f1238b85",
         bytes: 204_958_552,
         cache_filename: "birefnet-general-lite-768.onnx",
@@ -320,7 +320,7 @@ const BIREFNET_FP16: ModelSpec = ModelSpec {
     feature: AiFeature::Subject,
     artifact: ModelArtifact {
         name: "BiRefNet General-Lite",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/briefnet/birefnet-lowQ-gridsample-fp16.onnx"),
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/921ca44f562a5987306a1024d4db6ae77aa0fe86/models/briefnet/birefnet-lowQ-gridsample-fp16.onnx"),
         sha256: "4966ed930390ec1570f4d6be7d003f2e6a275ffa26d3a8f34c80982a56b16ff3",
         bytes: 114_115_335,
         cache_filename: "birefnet-general-lite-fp16.onnx",
@@ -342,7 +342,7 @@ const BIREFNET_LOW_FP16: ModelSpec = ModelSpec {
     feature: AiFeature::Subject,
     artifact: ModelArtifact {
         name: "BiRefNet General-Lite 768",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/briefnet/birefnet-lite-768-gridsample-fp16.onnx"),
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/921ca44f562a5987306a1024d4db6ae77aa0fe86/models/briefnet/birefnet-lite-768-gridsample-fp16.onnx"),
         sha256: "d6d1c6dc4cb451fa1e56f3cbb1035dd803e6a4fc04e5c71ca0f373d0a71f7b44",
         bytes: 104_756_493,
         cache_filename: "birefnet-general-lite-768-fp16.onnx",
@@ -363,7 +363,7 @@ const SKYSEG: ModelSpec = ModelSpec {
     artifact: ModelArtifact {
         name: "SkySeg U2Net",
         url: Some(
-            "https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/skyseg/skyseg.onnx",
+            "https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/2e3b45d63bde617ddbff6369ee997859eed25e5e/models/skyseg/skyseg.onnx",
         ),
         sha256: "ab9c34c64c3d821220a2886a4a06da4642ffa14d5b30e8d5339056a089aa1d39",
         bytes: 175_997_079,
@@ -395,7 +395,7 @@ const DEPTH: ModelSpec = ModelSpec {
     feature: AiFeature::SceneDepth,
     artifact: ModelArtifact {
         name: "DA3Metric-Large",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/da3/da3metric-large-fp16-weights-heads.onnx"),
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/e7cec353f4683b57b8e545e7a8a88bec51b2c3c8/models/da3/da3metric-large-fp16-weights-heads.onnx"),
         sha256: "47ef68ac39ea00a3771d51e2b11d9b084cdf372c4c5db504b8d9954a89c08fce",
         bytes: 673_074_648,
         cache_filename: "da3metric-large-fp16-weights.onnx",
@@ -594,7 +594,7 @@ const PERSON_DETECTOR: ModelSpec = ModelSpec {
     feature: AiFeature::People,
     artifact: ModelArtifact {
         name: "RF-DETR-Seg Medium",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/rfdetr/rfdetr-seg-medium.onnx"),
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/c5c35260ea369a190bbce39140a47db9e53bace6/models/rfdetr/rfdetr-seg-medium.onnx"),
         sha256: "7978ac93bbdb40c8eef0c7074a5296e7b2fbc7962dcd8a6eb4bcc6e141e484dd",
         bytes: 130_088_310,
         cache_filename: "rfdetr-seg-medium.onnx",
@@ -622,7 +622,7 @@ const BODY_PARTS: ModelSpec = ModelSpec {
     feature: AiFeature::People,
     artifact: ModelArtifact {
         name: "Sapiens2 0.4B body parts",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/sapiens2/sapiens2-seg-0.4b-fp16-weights-blocks.onnx"),
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/93678e607609278ef3204f8a9bdab8665ccc1cc4/models/sapiens2/sapiens2-seg-0.4b-fp16-weights-blocks.onnx"),
         sha256: "042d4e5aed8380d1e6ecafbd716370f8f5c4d1dc9bc1a73d1bed022d68ef6a5a",
         bytes: 826_237_739,
         cache_filename: "sapiens2-seg-0.4b-fp16-weights.onnx",
@@ -758,7 +758,7 @@ const FLUX_ENCODER: ModelSpec = ModelSpec {
     feature: AiFeature::Remove,
     artifact: ModelArtifact {
         name: "FLUX VAE encoder",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/flux-remove-1/vae_encoder.onnx"),
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/48c2e01b7288a63a60b62f326de017bb8d7bb6bf/models/flux-remove-1/vae_encoder.onnx"),
         sha256: "dde2ce543c578b91c35e8dfbb07839b8c4cac161d25829319ccd409fc826ce5c",
         bytes: 68_956_547,
         cache_filename: "vae_encoder.onnx",
@@ -777,7 +777,7 @@ const FLUX_TRANSFORMER: ModelSpec = ModelSpec {
     feature: AiFeature::Remove,
     artifact: ModelArtifact {
         name: "FLUX removal transformer",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/flux-remove-1/transformer.onnx"),
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/48c2e01b7288a63a60b62f326de017bb8d7bb6bf/models/flux-remove-1/transformer.onnx"),
         sha256: "6fa9b31a85ea2420f947beba4505f3b78890f02bb643f1f0860ca905661c625f",
         bytes: 4_047_548,
         cache_filename: "transformer.onnx",
@@ -806,7 +806,7 @@ const FLUX_DECODER: ModelSpec = ModelSpec {
     feature: AiFeature::Remove,
     artifact: ModelArtifact {
         name: "FLUX VAE decoder",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/flux-remove-1/vae_decoder.onnx"),
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/48c2e01b7288a63a60b62f326de017bb8d7bb6bf/models/flux-remove-1/vae_decoder.onnx"),
         sha256: "4431cd8129e1bd9636e43db0f07735648fe0f73f42fe0c75b06ffb7727e33a72",
         bytes: 99_358_749,
         cache_filename: "vae_decoder.onnx",
@@ -823,7 +823,7 @@ const FLUX_DECODER: ModelSpec = ModelSpec {
 pub(crate) const FLUX_WEIGHTS: ModelInstallSpec = ModelInstallSpec {
     artifact: ModelArtifact {
         name: "FLUX transformer weights",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/flux-remove-1/transformer.onnx.data"),
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/48c2e01b7288a63a60b62f326de017bb8d7bb6bf/models/flux-remove-1/transformer.onnx.data"),
         sha256: "f5a217f9073fee85f18f62665f33cc35e88f00a861b8717ea4f22375a3a22b02",
         bytes: 4_162_222_080,
         cache_filename: "transformer.onnx.data",
@@ -835,7 +835,7 @@ pub(crate) const FLUX_WEIGHTS: ModelInstallSpec = ModelInstallSpec {
 pub(crate) const FLUX_PROMPT: ModelInstallSpec = ModelInstallSpec {
     artifact: ModelArtifact {
         name: "FLUX removal prompt",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/main/models/flux-remove-1/remove_prompt.f32"),
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/48c2e01b7288a63a60b62f326de017bb8d7bb6bf/models/flux-remove-1/remove_prompt.f32"),
         sha256: "46ef6396bd4a9c9d6d006ebefc757c83406f85e0b58ff338ddc651ad1d8e7687",
         bytes: 15_728_640,
         cache_filename: "remove_prompt.f32",
