@@ -216,6 +216,84 @@ pub(crate) struct UiState {
     pub(crate) review_feedback: Option<crate::ui::library::ReviewFeedback>,
     /// The recent frames the performance statistics strip averages.
     pub(crate) performance_stats: crate::ui::performance_stats::PerformanceStats,
+    /// The widths the desktop's resizable panels were last dragged to.
+    pub(crate) panel_widths: PanelWidths,
+}
+
+/// A panel whose width a desktop user sets by dragging its edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResizablePanel {
+    /// The docked Develop layout's adjustment panel, on the right.
+    DevelopSidebar,
+    /// The docked Develop layout's left panel (History and Info).
+    DevelopSidePanel,
+    /// The Library's folder column.
+    LibraryFolders,
+}
+
+/// The outer widths, in points, that the user dragged each [`ResizablePanel`]
+/// to on a desktop, saved in the settings. `None` until that panel is
+/// resized. egui keeps a panel's size only for the running app
+/// (`persist_egui_memory` is off), so a saved width becomes the panel's
+/// default width at launch, clamped to the limits of the window it opens in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct PanelWidths {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    develop_sidebar: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    develop_side_panel: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    library_folders: Option<f32>,
+}
+
+impl PanelWidths {
+    /// No panel has been resized.
+    pub(crate) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub(crate) fn get(&self, panel: ResizablePanel) -> Option<f32> {
+        *self.slot(panel)
+    }
+
+    /// Records `width` for `panel`; returns whether it changed.
+    pub(crate) fn set(&mut self, panel: ResizablePanel, width: f32) -> bool {
+        let slot = self.slot_mut(panel);
+        let changed = *slot != Some(width);
+        *slot = Some(width);
+        changed
+    }
+
+    /// Drops widths a hand-edited file made unusable, which would otherwise
+    /// reach egui's clamps as NaN or a negative size.
+    pub(crate) fn sanitized(mut self) -> Self {
+        for panel in [
+            ResizablePanel::DevelopSidebar,
+            ResizablePanel::DevelopSidePanel,
+            ResizablePanel::LibraryFolders,
+        ] {
+            let slot = self.slot_mut(panel);
+            *slot = slot.filter(|width| width.is_finite() && *width > 0.0);
+        }
+        self
+    }
+
+    fn slot(&self, panel: ResizablePanel) -> &Option<f32> {
+        match panel {
+            ResizablePanel::DevelopSidebar => &self.develop_sidebar,
+            ResizablePanel::DevelopSidePanel => &self.develop_side_panel,
+            ResizablePanel::LibraryFolders => &self.library_folders,
+        }
+    }
+
+    fn slot_mut(&mut self, panel: ResizablePanel) -> &mut Option<f32> {
+        match panel {
+            ResizablePanel::DevelopSidebar => &mut self.develop_sidebar,
+            ResizablePanel::DevelopSidePanel => &mut self.develop_side_panel,
+            ResizablePanel::LibraryFolders => &mut self.library_folders,
+        }
+    }
 }
 
 /// Media-library workflows the platform finishes asynchronously: its picker,

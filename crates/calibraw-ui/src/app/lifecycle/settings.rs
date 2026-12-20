@@ -619,6 +619,30 @@ impl CalibRawApp {
         self.egui_ctx.request_repaint();
     }
 
+    /// The width `panel` was last dragged to, on a desktop. Phones and
+    /// tablets keep the default widths.
+    pub(crate) fn saved_panel_width(&self, panel: crate::app::ResizablePanel) -> Option<f32> {
+        if self.caps().is_desktop() {
+            self.ui.panel_widths.get(panel)
+        } else {
+            None
+        }
+    }
+
+    /// Saves `width`, the outer width `panel` was dragged to, on a desktop.
+    pub(crate) fn remember_panel_width(
+        &mut self,
+        panel: crate::app::ResizablePanel,
+        width: Option<f32>,
+    ) {
+        let Some(width) = width.filter(|_| self.caps().is_desktop()) else {
+            return;
+        };
+        if self.ui.panel_widths.set(panel, width) {
+            self.persist_performance_settings();
+        }
+    }
+
     /// Shows `tab` in the docked Develop layout's left panel.
     pub(crate) fn select_develop_side_panel_tab(&mut self, tab: crate::app::SidePanelTab) {
         if self.develop_ui.side_panel_tab == tab {
@@ -840,6 +864,7 @@ impl CalibRawApp {
             develop_filmstrip_open: self.develop_ui.filmstrip_open,
             develop_side_panel_open: self.develop_ui.side_panel_open,
             develop_side_panel_tab: self.develop_ui.side_panel_tab,
+            panel_widths: self.ui.panel_widths,
             ..Default::default()
         };
         let Some(settings_path) = self.preferences.performance_settings_path.as_deref() else {

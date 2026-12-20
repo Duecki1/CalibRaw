@@ -495,6 +495,7 @@ impl CalibRawApp {
                 numeric_keyboard: false,
                 review_feedback: None,
                 performance_stats: Default::default(),
+                panel_widths: performance.panel_widths,
             },
             library: if caps.has_media_library() {
                 LibraryState::new_android(

@@ -162,11 +162,48 @@ impl DockedSurfaces {
     /// `sizes` sets its size limits, and its contents run in
     /// [`docked_panel_contents`]. Flat panels show egui's separator line.
     ///
+    /// Returns what the contents returned, and the panel's outer width in
+    /// points on the frame its new size settles after a resize drag ends.
+    ///
     /// On inset surfaces egui would highlight the hovered or dragged edge
     /// along the panel's whole height, through the gap below it and past its
     /// rounded corners. Its highlight is hidden here, and the same line is
     /// drawn along the straight part of the edge only, between the corners.
     pub(crate) fn show_resizable_panel<R>(
+        self,
+        ui: &mut egui::Ui,
+        side: PanelSide,
+        id: egui::Id,
+        frame: egui::Frame,
+        sizes: impl FnOnce(egui::Panel) -> egui::Panel,
+        add_contents: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> (R, Option<f32>) {
+        // egui keeps a panel's stored size while its handle is dragged, and
+        // stores the released size on the frame after the release, when the
+        // handle's last response (read here, before the panel shows) reports
+        // it (egui 0.36.2 containers/panel.rs, `resize_drag_in_progress`).
+        let resize_id = id.with("__resize");
+        let released = ui
+            .ctx()
+            .read_response(resize_id)
+            .is_some_and(|handle| handle.drag_stopped());
+        let inner = self.show_resizable_panel_frame(ui, side, id, frame, sizes, add_contents);
+        if ui
+            .ctx()
+            .read_response(resize_id)
+            .is_some_and(|handle| handle.drag_stopped())
+        {
+            // Run the frame that stores the released size.
+            ui.ctx().request_repaint();
+        }
+        let released_width = released
+            .then(|| egui::PanelState::load(ui.ctx(), id))
+            .flatten()
+            .map(|state| state.size().x);
+        (inner, released_width)
+    }
+
+    fn show_resizable_panel_frame<R>(
         self,
         ui: &mut egui::Ui,
         side: PanelSide,

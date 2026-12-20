@@ -348,6 +348,13 @@ pub(crate) struct PerformanceSettings {
     pub develop_side_panel_open: bool,
     #[serde(deserialize_with = "lenient")]
     pub develop_side_panel_tab: crate::app::SidePanelTab,
+    /// The widths the desktop's resizable panels were dragged to. Missing in
+    /// files written before they were saved, and until a panel is resized.
+    #[serde(
+        deserialize_with = "lenient",
+        skip_serializing_if = "crate::app::PanelWidths::is_empty"
+    )]
+    pub panel_widths: crate::app::PanelWidths,
 }
 
 /// The export settings of the File, Size and Metadata groups that the format,
@@ -916,6 +923,7 @@ impl PerformanceSettings {
             develop_filmstrip_open: true,
             develop_side_panel_open: caps.is_desktop(),
             develop_side_panel_tab: crate::app::SidePanelTab::History,
+            panel_widths: crate::app::PanelWidths::default(),
         }
     }
 }
@@ -1048,6 +1056,7 @@ impl PerformanceSettings {
         }
         self.export_name_template =
             crate::export_naming::sanitize_template_setting(&self.export_name_template);
+        self.panel_widths = self.panel_widths.sanitized();
         self
     }
 }
