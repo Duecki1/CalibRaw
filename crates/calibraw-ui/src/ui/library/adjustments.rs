@@ -1,7 +1,7 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 
-use crate::app::{EditTransfer, EditTransferOrigin, ErrorKind};
+use crate::app::{EditTransfer, EditTransferOrigin, ErrorKind, PresetAmount};
 use crate::sidecar::AdjustmentPasteMode;
 
 pub(super) fn copy_adjustments(
@@ -90,7 +90,7 @@ pub(super) fn inspect_adjustment_paste(
 
 pub(super) enum LibraryTransfer {
     Paste(Box<AdjustmentClipboard>, AdjustmentPasteMode),
-    Preset(Box<crate::presets::Preset>),
+    Preset(Box<crate::presets::Preset>, PresetAmount),
     Film(crate::pipeline::FilmSource),
 }
 
@@ -101,7 +101,10 @@ impl LibraryTransfer {
                 clipboard,
                 mode: *mode,
             },
-            Self::Preset(preset) => EditTransfer::Preset(preset),
+            Self::Preset(preset, amount) => EditTransfer::Preset {
+                preset,
+                amount: *amount,
+            },
             Self::Film(film) => EditTransfer::Film(*film),
         }
     }
@@ -109,7 +112,7 @@ impl LibraryTransfer {
     fn verb(&self) -> LibraryEditVerb {
         match self {
             Self::Paste(..) => LibraryEditVerb::PastedAdjustments,
-            Self::Preset(preset) => LibraryEditVerb::AppliedPreset(preset.name().to_owned()),
+            Self::Preset(preset, _) => LibraryEditVerb::AppliedPreset(preset.name().to_owned()),
             Self::Film(film) if film.is_positive() => LibraryEditVerb::RemovedFilmNegative,
             Self::Film(_) => LibraryEditVerb::AppliedFilmNegative,
         }
@@ -141,10 +144,11 @@ pub(super) fn apply_library_preset(
     frame: &eframe::Frame,
 ) {
     if let Some(preset) = app.preset_at(path).cloned() {
+        let amount = app.preset_amount();
         start_transfer(
             app,
             assets,
-            LibraryTransfer::Preset(Box::new(preset)),
+            LibraryTransfer::Preset(Box::new(preset), amount),
             frame,
         );
     } else {

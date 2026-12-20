@@ -420,7 +420,10 @@ pub(crate) use library_adjustments::{
     EditTransfer, EditTransferOrigin, LibraryEditTransferOutcome,
 };
 pub(crate) use luts::{missing_look_lut_notice, LutState, LOOK_LUT_CARD_TITLE};
-pub(crate) use presets::{GroupDialogMode, PresetEditor, PresetEditorMode, PresetState};
+use presets::{fade_preset_edits, PresetEndpoints};
+pub(crate) use presets::{
+    GroupDialogMode, PresetAmount, PresetEditor, PresetEditorMode, PresetState,
+};
 mod full_resolution;
 mod highlight_model_fit;
 mod interaction;

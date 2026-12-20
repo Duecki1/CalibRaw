@@ -411,6 +411,8 @@ impl CalibRawApp {
                 missing_lens_profile_prompt: performance.missing_lens_profile_prompt,
                 edited_thumbnail_failure_dialog: performance.edited_thumbnail_failure_dialog,
                 new_photo_preset: performance.new_photo_preset.clone(),
+                preset_amount: PresetAmount::new(performance.preset_amount),
+                preset_amount_unsaved: false,
                 camera_match_new_photos: performance.camera_match_new_photos,
                 export_name_template: performance.export_name_template.clone(),
                 export_folder: crate::export_folders::ExportFolderSetting::new(

@@ -107,7 +107,12 @@ impl CalibRawApp {
             .filter_map(|path| {
                 let preset = self.presets.get(&path)?;
                 let mut edits = base.clone();
-                EditTransfer::Preset(preset).preview_on_open(&mut edits, &open_raw);
+                // Thumbnails show a preset at full strength, whatever the amount.
+                EditTransfer::Preset {
+                    preset,
+                    amount: PresetAmount::FULL,
+                }
+                .preview_on_open(&mut edits, &open_raw);
                 Some((path, edits))
             })
             .collect();

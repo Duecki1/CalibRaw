@@ -425,6 +425,7 @@ impl eframe::App for CalibRawApp {
         self.poll_effect_graphics();
         self.poll_edit_packages(frame);
         self.poll_frame();
+        self.poll_preset_amount();
         self.poll_export_settings();
         if caps.is_mobile() {
             self.handle_android_platform_events(ui, frame);

@@ -1,5 +1,5 @@
 //! The Presets sidebar panel, its dialogs and the "Apply preset" menus.
-use crate::app::{CalibRawApp, GroupDialogMode, PresetEditor, PresetEditorMode};
+use crate::app::{CalibRawApp, GroupDialogMode, PresetAmount, PresetEditor, PresetEditorMode};
 use crate::i18n::{tr, tr_fmt};
 use crate::platform::PlatformCaps;
 use crate::presets::DeletedGroupPresets;
@@ -156,21 +156,20 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
     let mut action = None;
     let top = ui.cursor().top();
 
-    // The applied preset's amount; its row below shows which preset it is.
-    if let Some((_, amount)) = app.applied_preset_amount() {
-        let padding = crate::ui::layout::panel_padding(ui.ctx());
-        let mut percent = amount * 100.0;
-        let changed = AdjustmentSlider::new(tr("Amount"), &mut percent, 0.0..=100.0)
-            .decimals(0)
-            .step(1.0)
-            .reset_to(100.0)
-            .show(ui);
-        ui.add_space(padding * 0.5);
-        moduwu_design::section_divider(ui);
-        ui.add_space(padding * 0.5);
-        if changed {
-            app.set_applied_preset_amount(percent / 100.0);
-        }
+    // The amount for hovering and applying presets, available before a
+    // preset is chosen. Its rows below show which preset is active.
+    let padding = crate::ui::layout::panel_padding(ui.ctx());
+    let mut percent = app.preset_amount().get() * 100.0;
+    let changed = AdjustmentSlider::new(tr("Amount"), &mut percent, 0.0..=100.0)
+        .decimals(0)
+        .step(1.0)
+        .reset_to(100.0)
+        .show(ui);
+    ui.add_space(padding * 0.5);
+    moduwu_design::section_divider(ui);
+    ui.add_space(padding * 0.5);
+    if changed {
+        app.set_preset_amount(PresetAmount::new(percent / 100.0));
     }
 
     let mut notes = Vec::new();

@@ -826,6 +826,7 @@ impl CalibRawApp {
             missing_lens_profile_prompt: self.preferences.missing_lens_profile_prompt,
             edited_thumbnail_failure_dialog: self.preferences.edited_thumbnail_failure_dialog,
             new_photo_preset: self.preferences.new_photo_preset.clone(),
+            preset_amount: self.preferences.preset_amount.get(),
             camera_match_new_photos: self.preferences.camera_match_new_photos,
             adjustment_copy_settings: self.preferences.adjustment_copy_settings,
             last_android_library_folder: self.library.android_folder().to_owned(),

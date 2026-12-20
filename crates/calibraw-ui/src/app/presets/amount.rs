@@ -1,10 +1,47 @@
-//! The amount of the preset applied last: how far its adjustments and LUT
-//! move the photo from where it was before. It lasts while the edit is what
-//! the amount produced; any other change, an undo or another photo ends it.
-//! Saved edits keep the faded settings, never the preset or its amount.
+//! The amount used for preset hover previews and applications: how far a
+//! preset's adjustments and LUT move the photo from where it was before. The
+//! last applied preset keeps its own amount while its edit is unchanged, so
+//! the panel can keep adjusting it. Saved edits keep the faded settings,
+//! never the preset or its amount.
 use super::*;
 use crate::luts::LookLut;
-use crate::pipeline::AdjustmentGroupSet;
+use crate::pipeline::{AdjustmentGroupSet, LoadedRaw};
+use crate::sidecar::EditState as SidecarEditState;
+
+/// How far a preset moves the photo from where it was: 0–1, shown as
+/// 0–100 %. Every amount in the app passes through [`Self::new`], so the
+/// range holds without further checks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PresetAmount(f32);
+
+impl PresetAmount {
+    pub(crate) const FULL: Self = Self(1.0);
+
+    /// `amount` limited to 0–1; a value that is not a number counts as full.
+    pub(crate) fn new(amount: f32) -> Self {
+        if amount.is_nan() {
+            Self::FULL
+        } else {
+            Self(amount.clamp(0.0, 1.0))
+        }
+    }
+
+    pub(crate) fn get(self) -> f32 {
+        self.0
+    }
+
+    pub(in crate::app) fn is_full(self) -> bool {
+        self.0 >= 1.0
+    }
+}
+
+/// A preset transfer's two ends: the edit it started from and the edit it
+/// gives at full strength. Any amount lies between them, so keeping both lets
+/// the amount change later.
+pub(in crate::app) struct PresetEndpoints {
+    pub(in crate::app) before: SidecarEditState,
+    pub(in crate::app) full: SidecarEditState,
+}
 
 /// The settings a preset's amount fades.
 #[derive(Clone, Debug, PartialEq)]
@@ -13,16 +50,22 @@ struct FadedSettings {
     look_lut: Option<LookLut>,
 }
 
+impl FadedSettings {
+    fn from_edit(edit: &SidecarEditState) -> Self {
+        Self {
+            exposure: edit.exposure,
+            look_lut: edit.look_lut.clone(),
+        }
+    }
+}
+
 pub(crate) struct AppliedPreset {
-    name: String,
     groups: AdjustmentGroupSet,
     fades_lut: bool,
     document_generation: u64,
     before: FadedSettings,
     applied: FadedSettings,
-    /// 0–1.
-    amount: f32,
-    /// What `amount` gave the photo.
+    /// What the amount gave the photo.
     produced: FadedSettings,
 }
 
@@ -35,20 +78,21 @@ impl CalibRawApp {
     }
 
     /// Lets the Presets panel change the amount of `preset`, which was just
-    /// applied over `before`.
-    fn begin_preset_amount(&mut self, preset: &Preset, before: FadedSettings) {
+    /// applied between `endpoints`.
+    pub(in crate::app) fn begin_preset_amount(
+        &mut self,
+        preset: &Preset,
+        endpoints: &PresetEndpoints,
+    ) {
         let selection = preset.selection();
-        let applied = self.faded_settings();
         self.presets.applied =
             (!selection.adjustment_groups.is_empty() || selection.lut).then(|| AppliedPreset {
-                name: preset.name().to_owned(),
                 groups: selection.adjustment_groups,
                 fades_lut: selection.lut,
                 document_generation: self.persistence.document_generation,
-                before,
-                produced: applied.clone(),
-                applied,
-                amount: 1.0,
+                before: FadedSettings::from_edit(&endpoints.before),
+                applied: FadedSettings::from_edit(&endpoints.full),
+                produced: self.faded_settings(),
             });
     }
 
@@ -61,30 +105,56 @@ impl CalibRawApp {
         })
     }
 
-    /// The name and amount (0–1) of the preset whose amount can still change.
-    pub(crate) fn applied_preset_amount(&self) -> Option<(&str, f32)> {
-        self.current_applied_preset()
-            .map(|applied| (applied.name.as_str(), applied.amount))
+    /// The amount used for preset hover previews and applications.
+    pub(crate) fn preset_amount(&self) -> PresetAmount {
+        self.preferences.preset_amount
     }
 
-    /// Fades the applied preset's adjustments and LUT to `amount` (0–1) of
-    /// their effect, as an edit of the photo.
-    pub(crate) fn set_applied_preset_amount(&mut self, amount: f32) {
+    /// Sets the amount for preset previews and applications. If the current
+    /// edit is still the last applied preset's result, fades that edit too.
+    /// The setting is saved once the slider is released ([`Self::poll_preset_amount`]).
+    pub(crate) fn set_preset_amount(&mut self, amount: PresetAmount) {
+        if self.preferences.preset_amount == amount {
+            return;
+        }
+        self.preferences.preset_amount = amount;
+        self.preferences.preset_amount_unsaved = true;
+        self.set_applied_preset_amount(amount);
+        if self.previewed_preset().is_some() {
+            crate::app::preview_visibility::PreviewVisibility::refresh_projection(&self.egui_ctx);
+        }
+        self.egui_ctx.request_repaint();
+    }
+
+    /// Saves a changed amount once the pointer is released, so a slider drag
+    /// is not saved every frame.
+    pub(in crate::app) fn poll_preset_amount(&mut self) {
+        if self.preferences.preset_amount_unsaved
+            && !self.egui_ctx.input(|input| input.pointer.any_down())
+        {
+            self.preferences.preset_amount_unsaved = false;
+            self.persist_performance_settings();
+        }
+    }
+
+    /// Fades the applied preset's adjustments and LUT to `amount` of their
+    /// effect, as an edit of the photo, while the edit is still what the
+    /// preset's amount produced.
+    fn set_applied_preset_amount(&mut self, amount: PresetAmount) {
         let Some(applied) = self.current_applied_preset() else {
             return;
         };
-        let amount = amount.clamp(0.0, 1.0);
         let exposure = applied.applied.exposure.faded_from(
             &applied.before.exposure,
             applied.groups,
-            amount,
+            amount.get(),
             self.develop.loaded_raw.as_deref(),
         );
         let look_lut = if applied.fades_lut {
             faded_look(
                 applied.before.look_lut.as_ref(),
                 applied.applied.look_lut.as_ref(),
-                amount,
+                amount.get(),
             )
         } else {
             self.develop.look_lut.clone()
@@ -99,24 +169,41 @@ impl CalibRawApp {
         }
         let produced = self.faded_settings();
         if let Some(applied) = self.presets.applied.as_mut() {
-            applied.amount = amount;
             applied.produced = produced;
         }
     }
+}
 
-    /// Applies `preset` through `apply`, then lets its amount change.
-    pub(super) fn apply_preset_with_amount(
-        &mut self,
-        preset: &Preset,
-        apply: impl FnOnce(&mut Self) -> Result<bool, String>,
-    ) -> Result<bool, String> {
-        let before = self.faded_settings();
-        let result = apply(self);
-        if result.is_ok() {
-            self.begin_preset_amount(preset, before);
-        }
-        result
+/// The edit `preset` gives at `amount`: its adjustments and LUT faded between
+/// `endpoints`, every other category as the full transfer left it. `raw` is
+/// the photo, when it is open, whose as-shot white balance a faded custom one
+/// needs.
+pub(in crate::app) fn fade_preset_edits(
+    preset: &Preset,
+    endpoints: &PresetEndpoints,
+    amount: PresetAmount,
+    raw: Option<&LoadedRaw>,
+) -> SidecarEditState {
+    let PresetEndpoints { before, full } = endpoints;
+    let selection = preset.selection();
+    let mut faded = full.clone();
+    if selection.adjustment_groups.is_empty() && !selection.lut {
+        return faded;
     }
+    faded.exposure = full.exposure.faded_from(
+        &before.exposure,
+        selection.adjustment_groups,
+        amount.get(),
+        raw,
+    );
+    if selection.lut {
+        faded.look_lut = faded_look(
+            before.look_lut.as_ref(),
+            full.look_lut.as_ref(),
+            amount.get(),
+        );
+    }
+    faded
 }
 
 /// The LUT of an applied preset at `amount`: the same LUT moves its amount

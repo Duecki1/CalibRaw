@@ -11,7 +11,11 @@ pub(crate) enum EditTransfer<'a> {
         clipboard: &'a AdjustmentClipboard,
         mode: AdjustmentPasteMode,
     },
-    Preset(&'a crate::presets::Preset),
+    /// A preset at `amount` of its effect.
+    Preset {
+        preset: &'a crate::presets::Preset,
+        amount: PresetAmount,
+    },
     /// How the photos are read: as they are, or as film negatives to
     /// estimate ([`FilmSource::NegativeToEstimate`]).
     Film(FilmSource),
@@ -31,7 +35,7 @@ impl EditTransfer<'_> {
     fn selection(self) -> EditSelection {
         match self {
             Self::Paste { clipboard, .. } => clipboard.selection,
-            Self::Preset(preset) => preset.selection(),
+            Self::Preset { preset, .. } => preset.selection(),
             Self::Film(_) => EditSelection {
                 raw_processing: true,
                 ..EditSelection::default()
@@ -60,7 +64,9 @@ impl EditTransfer<'_> {
         self,
         destination: &mut SidecarEditState,
         photo: TransferDestination<'_>,
-    ) -> FilmSettlement {
+    ) -> TransferApplied {
+        // A preset's amount fades its edit between these two ends.
+        let preset_start = matches!(self, Self::Preset { .. }).then(|| destination.clone());
         match self {
             Self::Paste { clipboard, mode } => crate::sidecar::transfer_edits(
                 destination,
@@ -68,7 +74,7 @@ impl EditTransfer<'_> {
                 clipboard.selection,
                 mode,
             ),
-            Self::Preset(preset) => preset.apply_to(destination),
+            Self::Preset { preset, .. } => preset.apply_to(destination),
             Self::Film(film) => {
                 // Mask sources develop the positive
                 // (`ExposureParams::source_reference`).
@@ -106,8 +112,35 @@ impl EditTransfer<'_> {
         if self.selection().camera_match && !camera_match_applies {
             destination.camera_match = crate::pipeline::camera_look::CameraMatch::Off;
         }
-        settlement
+        // Fading last leaves the other categories as the full transfer set
+        // them. A closed photo has no `raw`, so its faded custom white
+        // balance keeps the preset's (`ExposureParams::faded_from`).
+        let preset = match (self, preset_start) {
+            (Self::Preset { preset, amount }, Some(before)) => {
+                let endpoints = PresetEndpoints {
+                    before,
+                    full: destination.clone(),
+                };
+                if !amount.is_full() {
+                    let raw = match photo {
+                        TransferDestination::Open(raw) => Some(raw),
+                        TransferDestination::Closed { .. } => None,
+                    };
+                    *destination = fade_preset_edits(preset, &endpoints, amount, raw);
+                }
+                Some(endpoints)
+            }
+            _ => None,
+        };
+        TransferApplied { settlement, preset }
     }
+}
+
+/// What applying an [`EditTransfer`] left to settle or keep.
+struct TransferApplied {
+    settlement: FilmSettlement,
+    /// The ends of a preset transfer, for its amount to change afterwards.
+    preset: Option<PresetEndpoints>,
 }
 
 /// The photo an [`EditTransfer`] is applied to.
@@ -161,7 +194,10 @@ impl CalibRawApp {
         self.finish_mask_geometry_interaction();
         self.commit_edit_history_now();
         let mut merged = self.capture_sidecar_edit_state();
-        let film = transfer.apply(&mut merged, TransferDestination::Open(&raw));
+        let TransferApplied {
+            settlement: film,
+            preset: preset_endpoints,
+        } = transfer.apply(&mut merged, TransferDestination::Open(&raw));
         if film == FilmSettlement::NotFound {
             self.report_error(
                 ErrorKind::Sampling,
@@ -285,6 +321,11 @@ impl CalibRawApp {
                 edit_override,
                 origin,
             );
+        }
+        if let (EditTransfer::Preset { preset, .. }, Some(endpoints)) =
+            (transfer, &preset_endpoints)
+        {
+            self.begin_preset_amount(preset, endpoints);
         }
         Ok(needs_ai_refresh)
     }

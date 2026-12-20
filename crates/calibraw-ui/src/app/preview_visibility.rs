@@ -118,7 +118,14 @@ impl CalibRawApp {
         let mut exposure = self.develop.exposure;
         self.preview_edit_state_adjustments_on(&mut exposure);
         if let Some(preset) = self.previewed_preset() {
+            let before = exposure;
             preset.preview_adjustments_on(&mut exposure);
+            exposure = exposure.faded_from(
+                &before,
+                preset.selection().adjustment_groups,
+                self.preset_amount().get(),
+                self.develop.loaded_raw.as_deref(),
+            );
         }
         let mut exposure = exposure.applied(self.develop.lens_correction.enabled);
         exposure.point_color_visualize = (self.ui.sidebar_tab == SidebarTab::Adjustments

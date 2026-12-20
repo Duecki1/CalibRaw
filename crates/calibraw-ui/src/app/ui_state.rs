@@ -59,6 +59,10 @@ pub(crate) struct PreferencesState {
     /// Show a dialog when the library cannot render a photo's saved edits.
     pub(crate) edited_thumbnail_failure_dialog: bool,
     pub(crate) new_photo_preset: Option<PathBuf>,
+    /// Amount for preset hover previews and applications.
+    pub(crate) preset_amount: PresetAmount,
+    /// The amount changed and is not saved yet; see `poll_preset_amount`.
+    pub(crate) preset_amount_unsaved: bool,
     /// Match photos that open without a sidecar to their camera's look;
     /// `None` until the setup question is answered, which counts as off.
     pub(crate) camera_match_new_photos: Option<bool>,

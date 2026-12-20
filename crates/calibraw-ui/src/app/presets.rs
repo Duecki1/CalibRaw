@@ -7,6 +7,8 @@ mod amount;
 mod preview;
 mod thumbnails;
 use amount::AppliedPreset;
+pub(crate) use amount::PresetAmount;
+pub(super) use amount::{fade_preset_edits, PresetEndpoints};
 use preview::PresetHoverPreview;
 use thumbnails::PresetThumbnails;
 
@@ -451,11 +453,15 @@ impl CalibRawApp {
             log::warn!("the preset for new photos is missing: {}", path.display());
             return;
         };
-        if let Err(error) = self.apply_edit_transfer_to_current(
-            EditTransfer::Preset(&preset),
+        let result = self.apply_edit_transfer_to_current(
+            EditTransfer::Preset {
+                preset: &preset,
+                amount: self.preset_amount(),
+            },
             EditTransferOrigin::Develop,
             frame,
-        ) {
+        );
+        if let Err(error) = result {
             self.report_error(
                 ErrorKind::Presets,
                 tr_fmt(
@@ -498,13 +504,14 @@ impl CalibRawApp {
             return;
         }
         self.end_preset_hover_preview_for(path);
-        let result = self.apply_preset_with_amount(&preset, |app| {
-            app.apply_edit_transfer_to_current(
-                EditTransfer::Preset(&preset),
-                EditTransferOrigin::Develop,
-                frame,
-            )
-        });
+        let result = self.apply_edit_transfer_to_current(
+            EditTransfer::Preset {
+                preset: &preset,
+                amount: self.preset_amount(),
+            },
+            EditTransferOrigin::Develop,
+            frame,
+        );
         if result.is_ok() {
             self.presets.panel_preset =
                 Some((path.to_owned(), self.persistence.document_generation));

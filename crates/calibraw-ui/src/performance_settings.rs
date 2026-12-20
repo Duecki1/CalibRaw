@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 // the watermark's offset from its anchor in place of its margin; version 9
 // added the text watermark, the default kind. See `sanitized`.
 const SETTINGS_VERSION: u32 = 9;
+const DEFAULT_PRESET_AMOUNT: f32 = 1.0;
 /// The desktop decoded-RAW cache default before version 2 raised it, so that
 /// Develop can prefetch both neighbours of the open photo.
 ///
@@ -314,6 +315,14 @@ pub(crate) struct PerformanceSettings {
     pub edited_thumbnail_failure_dialog: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new_photo_preset: Option<PathBuf>,
+    /// Amount for preset hover previews and applications, 0–1 (limited when
+    /// loaded). Missing in files written before it existed, which therefore
+    /// use 100%.
+    #[serde(
+        default = "default_preset_amount",
+        deserialize_with = "readable_preset_amount"
+    )]
+    pub preset_amount: f32,
     /// Match photos that open without a sidecar to their camera's look. On
     /// unless set to false; missing until the setup question is answered, so
     /// existing users are asked once.
@@ -638,6 +647,23 @@ where
     }))
 }
 
+fn default_preset_amount() -> f32 {
+    DEFAULT_PRESET_AMOUNT
+}
+
+/// Decodes the preset amount without discarding the rest of a settings file
+/// when this one value is unreadable.
+fn readable_preset_amount<'de, D>(deserializer: D) -> Result<f32, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(f32::deserialize(value).unwrap_or_else(|error| {
+        log::warn!("ignoring an unreadable setting: {error}");
+        DEFAULT_PRESET_AMOUNT
+    }))
+}
+
 mod export_format_serde {
     use super::ExportFormat;
     use serde::{Deserialize, Deserializer, Serializer};
@@ -879,6 +905,7 @@ impl PerformanceSettings {
             missing_lens_profile_prompt: true,
             edited_thumbnail_failure_dialog: true,
             new_photo_preset: None,
+            preset_amount: DEFAULT_PRESET_AMOUNT,
             camera_match_new_photos: None,
             adjustment_copy_settings: crate::sidecar::AdjustmentCopySettings::default(),
             last_android_library_folder: String::new(),
