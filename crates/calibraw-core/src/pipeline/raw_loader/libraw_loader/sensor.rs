@@ -99,42 +99,91 @@ pub(super) unsafe fn copy_active_pixels(request: ActivePixelCopy<'_>) -> Result<
         .context("reserve oriented RAW pixel buffer")?;
     pixels.resize(output_len, 0);
 
+    let raw_total_bytes = raw_height
+        .checked_mul(pitch)
+        .ok_or_else(|| anyhow!("RAW buffer size overflow"))?;
+    let _ = raw_total_bytes;
+    let pitch_u16 = pitch / std::mem::size_of::<u16>();
+
     if flip == 0 {
         for y in 0..height {
             let raw_y = crop_y + y;
-            let row_offset = raw_y
-                .checked_mul(pitch)
-                .ok_or_else(|| anyhow!("RAW row pointer offset overflow"))?;
-            // SAFETY: `raw_y` < `raw_height` and `crop_x + width` <= `raw_width`
-            // (checked above), so the row slice lies inside the buffer the
-            // caller guarantees; the pitch is u16-aligned.
-            let row_ptr = (raw_image as *const u8).add(row_offset) as *const u16;
+            // SAFETY: `raw_y` < `raw_height`, `pitch` is u16-aligned and
+            // `crop_x + width` <= `raw_width` (checked above), so the row slice
+            // lies inside the buffer the caller guarantees.
+            let row_ptr = raw_image.add(raw_y * pitch_u16);
             let source = std::slice::from_raw_parts(row_ptr.add(crop_x), width);
             let destination = &mut pixels[y * out_width..(y + 1) * out_width];
             destination.copy_from_slice(source);
         }
-    } else {
+    } else if flip == 3 {
         let raw_image_addr = raw_image as usize;
-        pixels.par_chunks_mut(out_width).enumerate().try_for_each(
-            |(y, destination)| -> Result<()> {
-                for (x, output) in destination.iter_mut().enumerate() {
-                    let (src_x, src_y) = oriented_source_pos(x, y, width, height, flip);
-                    let raw_x = crop_x + src_x;
-                    let raw_y = crop_y + src_y;
-                    let row_offset = raw_y
-                        .checked_mul(pitch)
-                        .ok_or_else(|| anyhow!("RAW row pointer offset overflow"))?;
-                    // SAFETY: `oriented_source_pos` stays inside the crop, which
-                    // lies inside the buffer (checked above); the buffer is only
-                    // read, so sharing it across threads is sound.
-                    let row_ptr =
-                        unsafe { (raw_image_addr as *const u8).add(row_offset) as *const u16 };
-                    // SAFETY: as above; `raw_x` < `raw_width`.
-                    *output = unsafe { *row_ptr.add(raw_x) };
+        pixels
+            .par_chunks_mut(out_width)
+            .enumerate()
+            .for_each(|(y, destination)| {
+                let raw_y = crop_y + (height - 1 - y);
+                // SAFETY: `raw_y` < `raw_height` and `crop_x + width` <= `raw_width`
+                // (checked above); the buffer is read-only across threads.
+                let source = unsafe {
+                    let row_ptr = (raw_image_addr as *const u16).add(raw_y * pitch_u16);
+                    std::slice::from_raw_parts(row_ptr.add(crop_x), width)
+                };
+                for (dst, &src) in destination.iter_mut().zip(source.iter().rev()) {
+                    *dst = src;
                 }
-                Ok(())
-            },
-        )?;
+            });
+    } else {
+        // `flip` is 5 or 6 (90° rotation): transpose in cache-friendly 32x32
+        // tiles so each source row read serves 32 consecutive photosites from
+        // one cache line instead of striding across rows on every pixel.
+        const TILE: usize = 32;
+        let raw_image_addr = raw_image as usize;
+        pixels
+            .par_chunks_mut(out_width * TILE)
+            .enumerate()
+            .for_each(|(band_index, band)| {
+                let y0 = band_index * TILE;
+                let y_len = band.len() / out_width;
+                let base_ptr = raw_image_addr as *const u16;
+                for x0 in (0..out_width).step_by(TILE) {
+                    let x_len = (out_width - x0).min(TILE);
+                    if flip == 5 {
+                        // `oriented_source_pos(x, y, w, h, 5) = (w - 1 - y, x)`.
+                        // Decreasing `src_x` across `dy` stays contiguous in the source row.
+                        let src_x_high = crop_x + (width - 1 - y0);
+                        for dx in 0..x_len {
+                            let raw_y = crop_y + x0 + dx;
+                            // SAFETY: `raw_y < raw_height` and
+                            // `src_x_high - (y_len - 1) >= crop_x`, `src_x_high < raw_width`.
+                            let row_ptr = unsafe { base_ptr.add(raw_y * pitch_u16) };
+                            let dst_col = x0 + dx;
+                            for dy in 0..y_len {
+                                // SAFETY: `src_x_high - dy` lies in `crop_x..crop_x + width`.
+                                band[dy * out_width + dst_col] =
+                                    unsafe { *row_ptr.add(src_x_high - dy) };
+                            }
+                        }
+                    } else {
+                        // `oriented_source_pos(x, y, w, h, 6) = (y, h - 1 - x)`.
+                        // Increasing `src_x` across `dy` stays contiguous in the source row.
+                        let src_x_low = crop_x + y0;
+                        for dx in 0..x_len {
+                            let raw_y = crop_y + (height - 1 - (x0 + dx));
+                            // SAFETY: `raw_y < raw_height` and
+                            // `src_x_low + y_len <= crop_x + width <= raw_width`.
+                            let src_slice = unsafe {
+                                let row_ptr = base_ptr.add(raw_y * pitch_u16);
+                                std::slice::from_raw_parts(row_ptr.add(src_x_low), y_len)
+                            };
+                            let dst_col = x0 + dx;
+                            for (dy, &sample) in src_slice.iter().enumerate() {
+                                band[dy * out_width + dst_col] = sample;
+                            }
+                        }
+                    }
+                }
+            });
     }
 
     let cfa_period = cfa_kind.period() as usize;
@@ -449,36 +498,121 @@ pub(super) fn white_levels(maximum: u32, linear_max: [u32; 4], black_levels: [f3
     out
 }
 
-/// Rejects black/white levels that cannot describe `raw_pixels`.
+/// Resolves white levels, validates sensor levels, and finds sensor saturation
+/// above the white level in a single pass over `raw_pixels`.
 ///
-/// LibRaw reads Canon CR3 levels from a ColorData block whose layout it identifies by length. For
-/// a camera newer than its tables (the EOS R6 Mark III), it reads unrelated fields and reports a
-/// white level of about 150 for 14-bit data, so the whole image clips to white. A valid white level
-/// lies above every black level, and saturated photosites read at it, not above it, so more than
-/// half of the mosaic above the white level means the metadata, not the image, is wrong. The
-/// error lets the caller decode the file through another backend.
-pub(super) fn validate_sensor_levels(
-    white_levels: [f32; 4],
+/// Combines:
+/// - Lowering nominal white levels when the sensor saturates as a pile-up in
+///   the top quarter of the nominal range (e.g. 12-bit Olympus ORFs whose
+///   container ceiling is 4095 while the sensor clips at 3972).
+/// - Rejecting invalid metadata where white is not above black or more than
+///   half of the mosaic lies above white (e.g. cameras newer than LibRaw's
+///   tables).
+/// - Finding saturation above `linear_max` up to `maximum`, so linear
+///   highlight headroom is not treated as clipped.
+pub(super) fn resolve_sensor_levels(
+    nominal_white_levels: [f32; 4],
     black_levels: [f32; 4],
+    maximum: u32,
     raw_pixels: &[u16],
-) -> Result<()> {
-    let white = white_levels.iter().copied().fold(0.0f32, f32::max);
+) -> Result<([f32; 4], SensorSaturation)> {
+    const MIN_RANGE_FRACTION: f32 = 0.75;
+
+    let nominal_white = nominal_white_levels.iter().copied().fold(0.0f32, f32::max);
     let black = black_levels.iter().copied().fold(0.0f32, f32::max);
+    anyhow::ensure!(
+        nominal_white > black + 1.0,
+        "LibRaw white level {nominal_white_levels:?} is not above black level {black_levels:?}"
+    );
+    if raw_pixels.is_empty() {
+        return Ok((nominal_white_levels, SensorSaturation::AT_WHITE));
+    }
+
+    let nominal_top = (nominal_white as usize).min(usize::from(u16::MAX));
+    let ceiling = usize::try_from(maximum)
+        .unwrap_or(usize::MAX)
+        .min(usize::from(u16::MAX));
+    // Keep exact per-code counts up through `max(nominal_top, ceiling)`, plus
+    // one overflow bin when that bound is below `u16::MAX`.
+    let exact_max = nominal_top.max(ceiling);
+    let hist_top = exact_max.saturating_add(1).min(usize::from(u16::MAX));
+    let histogram = code_histogram(raw_pixels, hist_top);
+
+    let total = raw_pixels.len() as u64;
+    let min_bin = min_saturation_bin(total);
+
+    // 1. Saturation-adjusted white levels (below nominal white).
+    let range = nominal_white - black;
+    let window = ((range / 1024.0) as usize).max(2);
+    let at_or_above_nominal: u64 = histogram[nominal_top..]
+        .iter()
+        .map(|&count| u64::from(count))
+        .sum();
+    let white_levels = if at_or_above_nominal >= min_bin {
+        nominal_white_levels
+    } else if let Some(candidate) = (0..nominal_top)
+        .rev()
+        .find(|&code| u64::from(histogram[code]) >= min_bin)
+    {
+        if (candidate as f32) >= black + MIN_RANGE_FRACTION * range
+            && is_saturation_pile_up(&histogram, candidate, window, total)
+        {
+            let saturation = candidate as f32;
+            nominal_white_levels.map(|white| white.min(saturation))
+        } else {
+            nominal_white_levels
+        }
+    } else {
+        nominal_white_levels
+    };
+
+    // 2. Validate resolved sensor levels against the mosaic.
+    let white = white_levels.iter().copied().fold(0.0f32, f32::max);
     anyhow::ensure!(
         white > black + 1.0,
         "LibRaw white level {white_levels:?} is not above black level {black_levels:?}"
     );
-    let above_white = raw_pixels
-        .par_iter()
-        .filter(|&&value| f32::from(value) > white)
-        .count();
+    let first_above = (white.floor() as usize).saturating_add(1);
+    let above_white: u64 = if first_above < histogram.len() {
+        histogram[first_above..]
+            .iter()
+            .map(|&count| u64::from(count))
+            .sum()
+    } else {
+        0
+    };
     anyhow::ensure!(
-        above_white <= raw_pixels.len() / 2,
+        above_white <= (raw_pixels.len() / 2) as u64,
         "{above_white} of {} RAW samples lie above LibRaw's white level {white_levels:?} \
          (black {black_levels:?}); the camera is likely newer than LibRaw's metadata tables",
         raw_pixels.len()
     );
-    Ok(())
+
+    // 3. Sensor saturation above the white level up to LibRaw's `maximum`.
+    let first_code = white as usize + 1;
+    let saturation = if ceiling < first_code {
+        SensorSaturation::AT_WHITE
+    } else {
+        let sat_window = (((white - black) / 1024.0) as usize).max(2);
+        let candidate = (first_code..=ceiling)
+            .rev()
+            .find(|&code| u64::from(histogram[code]) >= min_bin);
+        match candidate {
+            Some(candidate) if is_saturation_pile_up(&histogram, candidate, sat_window, total) => {
+                let level = (0..4)
+                    .map(|channel| {
+                        let channel_black = black_levels[channel];
+                        (candidate as f32 - channel_black)
+                            / (white_levels[channel] - channel_black).max(1.0)
+                    })
+                    .fold(f32::INFINITY, f32::min);
+                SensorSaturation::new(level)
+            }
+            _ => SensorSaturation::AT_WHITE,
+        }
+    };
+
+    Ok((white_levels, saturation))
 }
 
 /// Width of the band below a saturation candidate, in multiples of the top window.
@@ -486,127 +620,36 @@ const PILE_UP_BELOW_WINDOWS: usize = 16;
 /// Minimum per-code density ratio between the top window and the band below it.
 const PILE_UP_RATIO: u64 = 8;
 
-/// Lowers nominal white levels to the sensor saturation observed in the mosaic.
-///
-/// LibRaw's `maximum` is often the container bit-depth ceiling (for example 4095 for 12-bit
-/// Olympus ORFs) while the sensor saturates measurably lower (3972 on the XZ-1). Saturated
-/// photosites then normalise below the highlight-reconstruction threshold, so clipped greens are
-/// never repaired and the WB multipliers push red and blue above them, which renders as magenta.
-///
-/// Saturation is recognised as a pile-up ([`is_saturation_pile_up`]). Like LibRaw's
-/// `adjust_maximum` (threshold 0.75), the detected level must still lie in the top quarter of the
-/// nominal range. Each channel's level is only ever lowered, to at most the detected code, so
-/// channels sharing the nominal white keep equal levels and white balance is unchanged.
-pub(super) fn saturation_adjusted_white_levels(
-    white_levels: [f32; 4],
-    black_levels: [f32; 4],
-    raw_pixels: &[u16],
-) -> [f32; 4] {
-    const MIN_RANGE_FRACTION: f32 = 0.75;
-
-    let nominal_white = white_levels.iter().copied().fold(0.0f32, f32::max);
-    let black = black_levels.iter().copied().fold(0.0f32, f32::max);
-    if raw_pixels.is_empty() || !nominal_white.is_finite() || nominal_white <= black + 1.0 {
-        return white_levels;
-    }
-    let top_code = (nominal_white as usize).min(usize::from(u16::MAX));
-    let range = nominal_white - black;
-    let window = ((range / 1024.0) as usize).max(2);
-
-    // Values above the nominal white are counted in the top bin; they never become candidates.
-    let histogram = code_histogram(raw_pixels, top_code);
-
-    // Skip isolated hot pixels: the candidate is the highest code holding a meaningful count.
-    // Data that reaches the nominal white already agrees with the metadata.
-    let total = raw_pixels.len() as u64;
-    let min_bin = min_saturation_bin(total);
-    if histogram[top_code] >= min_bin {
-        return white_levels;
-    }
-    let Some(candidate) = (0..top_code).rev().find(|&code| histogram[code] >= min_bin) else {
-        return white_levels;
-    };
-    if (candidate as f32) < black + MIN_RANGE_FRACTION * range
-        || !is_saturation_pile_up(&histogram, candidate, window, total)
-    {
-        return white_levels;
-    }
-
-    let saturation = candidate as f32;
-    white_levels.map(|white| white.min(saturation))
-}
-
-/// Finds where the mosaic saturates above its white level.
-///
-/// [`white_levels`] prefers LibRaw's `linear_max` to its `maximum`, and `linear_max` can be a
-/// conservative limit the sensor responds linearly beyond: an EOS RP CR3 at ISO 500 has a white
-/// level of 14558, yet its histogram runs smoothly past it to a pile-up at 16383. Highlight
-/// reconstruction would treat the 0.2 EV in between as clipped and inpaint coloured specular
-/// highlights, such as neon reflections, with chroma from elsewhere in the photo.
-///
-/// Saturation above the white level is the same pile-up that [`saturation_adjusted_white_levels`]
-/// looks for below it, searched up to LibRaw's `maximum`, the highest code its metadata allows.
-/// The level is the lowest over the channels, so no channel's saturated samples escape
-/// reconstruction.
-pub(super) fn sensor_saturation(
-    white_levels: [f32; 4],
-    black_levels: [f32; 4],
-    maximum: u32,
-    raw_pixels: &[u16],
-) -> SensorSaturation {
-    let nominal_white = white_levels.iter().copied().fold(0.0f32, f32::max);
-    let black = black_levels.iter().copied().fold(0.0f32, f32::max);
-    if raw_pixels.is_empty() || !nominal_white.is_finite() || nominal_white <= black + 1.0 {
-        return SensorSaturation::AT_WHITE;
-    }
-    let first_code = nominal_white as usize + 1;
-    let ceiling = usize::try_from(maximum)
-        .unwrap_or(usize::MAX)
-        .min(usize::from(u16::MAX));
-    if ceiling < first_code {
-        return SensorSaturation::AT_WHITE;
-    }
-    let window = (((nominal_white - black) / 1024.0) as usize).max(2);
-
-    // Values above `maximum` are counted in the extra top bin; they never become candidates.
-    let histogram = code_histogram(raw_pixels, ceiling + 1);
-    let total = raw_pixels.len() as u64;
-    let min_bin = min_saturation_bin(total);
-    let Some(candidate) = (first_code..=ceiling)
-        .rev()
-        .find(|&code| histogram[code] >= min_bin)
-    else {
-        return SensorSaturation::AT_WHITE;
-    };
-    if !is_saturation_pile_up(&histogram, candidate, window, total) {
-        return SensorSaturation::AT_WHITE;
-    }
-
-    let level = (0..4)
-        .map(|channel| {
-            let channel_black = black_levels[channel];
-            (candidate as f32 - channel_black) / (white_levels[channel] - channel_black).max(1.0)
-        })
-        .fold(f32::INFINITY, f32::min);
-    SensorSaturation::new(level)
-}
-
 /// Sample counts per code of `raw_pixels`; values above `top_code` are counted in its bin.
-fn code_histogram(raw_pixels: &[u16], top_code: usize) -> Vec<u64> {
+/// `MAX_SENSOR_PIXELS` is well under `u32::MAX`, so per-code counts never overflow `u32`.
+fn code_histogram(raw_pixels: &[u16], top_code: usize) -> Vec<u32> {
+    let len = top_code + 1;
     raw_pixels
-        .par_chunks(1 << 20)
-        .map(|chunk| {
-            let mut bins = vec![0u64; top_code + 1];
-            for &value in chunk {
-                bins[usize::from(value).min(top_code)] += 1;
-            }
-            bins
-        })
-        .reduce_with(|mut sum, part| {
-            sum.iter_mut().zip(part).for_each(|(a, b)| *a += b);
-            sum
-        })
-        .unwrap_or_else(|| vec![0; top_code + 1])
+        .par_chunks(1 << 18)
+        .fold(
+            || vec![0u32; len],
+            |mut bins, chunk| {
+                if top_code >= usize::from(u16::MAX) {
+                    for &value in chunk {
+                        bins[usize::from(value)] += 1;
+                    }
+                } else {
+                    for &value in chunk {
+                        bins[usize::from(value).min(top_code)] += 1;
+                    }
+                }
+                bins
+            },
+        )
+        .reduce(
+            || vec![0u32; len],
+            |mut sum, part| {
+                for (a, b) in sum.iter_mut().zip(part) {
+                    *a += b;
+                }
+                sum
+            },
+        )
 }
 
 /// The count a code needs to be a saturation candidate rather than isolated hot pixels.
@@ -616,14 +659,18 @@ fn min_saturation_bin(total: u64) -> u64 {
 
 /// Whether the `window` codes ending at `candidate` are a saturation pile-up: they hold far more
 /// samples per code than the band directly below, which a natural highlight tail never does.
-fn is_saturation_pile_up(histogram: &[u64], candidate: usize, window: usize, total: u64) -> bool {
+fn is_saturation_pile_up(histogram: &[u32], candidate: usize, window: usize, total: u64) -> bool {
     if candidate < window * (PILE_UP_BELOW_WINDOWS + 1) || candidate >= histogram.len() {
         return false;
     }
     let top_start = candidate + 1 - window;
-    let top: u64 = histogram[top_start..=candidate].iter().sum();
+    let top: u64 = histogram[top_start..=candidate]
+        .iter()
+        .map(|&count| u64::from(count))
+        .sum();
     let below: u64 = histogram[top_start - window * PILE_UP_BELOW_WINDOWS..top_start]
         .iter()
+        .map(|&count| u64::from(count))
         .sum();
     let below_per_window = below.div_ceil(PILE_UP_BELOW_WINDOWS as u64).max(1);
     let min_pile_up = (total / 100_000).max(64);

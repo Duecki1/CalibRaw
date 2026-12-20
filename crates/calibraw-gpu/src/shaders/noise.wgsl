@@ -41,12 +41,25 @@ fn nr_rgb_variance(signal_rgb: vec3<f32>) -> vec3<f32> {
     );
 }
 
-fn nr_component_variance(rgb: vec3<f32>) -> vec2<f32> {
+fn nr_signal_variance(rgb: vec3<f32>) -> f32 {
     let variance = nr_rgb_variance(rgb);
-    let squared_weights = NR_SIGNAL_WEIGHTS * NR_SIGNAL_WEIGHTS;
-    let signal_variance = max(dot(variance, squared_weights), 1e-10);
-    let opponent_variance = nr_opponent_variance(rgb);
-    return vec2<f32>(signal_variance, max(max(opponent_variance.x, opponent_variance.y), 1e-10));
+    return max(dot(variance, NR_SIGNAL_WEIGHTS * NR_SIGNAL_WEIGHTS), 1e-10);
+}
+
+// Signal variance in `.x` and opponent variances in `.yz`, computed from one
+// `nr_rgb_variance` evaluation instead of three. Notice `signal_variance` and
+// `opp_variance.y` share identical weights `(0.0625, 0.25, 0.0625)`.
+fn nr_signal_and_opponent_variance(rgb: vec3<f32>) -> vec3<f32> {
+    let variance = nr_rgb_variance(rgb);
+    let rb = 0.25 * (variance.r + variance.b);
+    let signal_variance = max(0.25 * (rb + variance.g), 1e-10);
+    let opp_x_variance = max(rb, 1e-10);
+    return vec3<f32>(signal_variance, opp_x_variance, signal_variance);
+}
+
+fn nr_component_variance(rgb: vec3<f32>) -> vec2<f32> {
+    let v = nr_signal_and_opponent_variance(rgb);
+    return vec2<f32>(v.x, max(max(v.y, v.z), 1e-10));
 }
 
 fn nr_opponent_variance(rgb: vec3<f32>) -> vec2<f32> {
@@ -73,6 +86,20 @@ fn nr_signal_range_weight(
     let signal_variance = center_variance.x + sample_variance.x;
     let signal_distance = signal_delta * signal_delta
         / max(signal_variance * signal_sigma * signal_sigma, 1e-10);
+    return spatial * exp(-0.5 * signal_distance);
+}
+
+fn nr_signal_range_weight_fast(
+    center_signal: f32,
+    center_signal_var: f32,
+    sample_signal: f32,
+    sample_signal_var: f32,
+    sigma_sq: f32,
+    spatial: f32,
+) -> f32 {
+    let signal_delta = sample_signal - center_signal;
+    let signal_distance = signal_delta * signal_delta
+        / max((center_signal_var + sample_signal_var) * sigma_sq, 1e-10);
     return spatial * exp(-0.5 * signal_distance);
 }
 

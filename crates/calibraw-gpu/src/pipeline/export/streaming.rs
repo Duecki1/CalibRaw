@@ -481,7 +481,15 @@ where
                 .copied()
                 .find(|next| core_rect(*next).intersect(region).is_some());
             let params = tile_inputs.upload(tile, global_index, next, &mut tile_scratch)?;
-            tile_inputs.load_scene(tile, global_index, next, &params, raw_stage_store.as_ref())?;
+            let raw_needed = tile_pipeline.export_raw_needed_scene(&params, part);
+            tile_inputs.load_scene_bounded(
+                tile,
+                global_index,
+                next,
+                &params,
+                raw_stage_store.as_ref(),
+                raw_needed,
+            )?;
             clock.time("final passes", || {
                 tile_pipeline.dispatch_export_region_from_scene(queue, device, &params, Some(part));
             });
@@ -715,9 +723,25 @@ impl ExportTileInputs<'_> {
                 tile.core_width,
                 tile.core_height,
             );
+            let needed_scene = Some(if let Some(store) = raw_stage_store.as_ref() {
+                let region = store.owned_region(tile);
+                [
+                    region.origin[0],
+                    region.origin[1],
+                    region.extent[0],
+                    region.extent[1],
+                ]
+            } else {
+                [
+                    tile.local_core_x,
+                    tile.local_core_y,
+                    tile.core_width,
+                    tile.core_height,
+                ]
+            });
             clock
                 .time("tone prepass passes", || {
-                    tile_pipeline.accumulate_export_tone_tile_with_remove(
+                    tile_pipeline.accumulate_export_tone_tile_for_region_with_remove(
                         queue,
                         device,
                         &tone_params,
@@ -728,6 +752,7 @@ impl ExportTileInputs<'_> {
                             [tile.global_origin_x as f32, tile.global_origin_y as f32],
                             [tile.padded_width as f32, tile.padded_height as f32],
                         ),
+                        needed_scene,
                     )
                 })
                 .with_context(|| format!("apply Remove to tone-analysis tile {}", index + 1))?;
@@ -878,6 +903,18 @@ impl ExportTileInputs<'_> {
         params: &GpuParams,
         store: Option<&RawStageStore<'_>>,
     ) -> Result<()> {
+        self.load_scene_bounded(tile, index, next, params, store, None)
+    }
+
+    fn load_scene_bounded(
+        &self,
+        tile: ExportTile,
+        index: usize,
+        next: Option<ExportTile>,
+        params: &GpuParams,
+        store: Option<&RawStageStore<'_>>,
+        needed_scene: Option<[u32; 4]>,
+    ) -> Result<()> {
         match store {
             Some(store) => self
                 .clock
@@ -888,11 +925,10 @@ impl ExportTileInputs<'_> {
             None => self
                 .clock
                 .time("RAW stage", || {
-                    self.pipeline.dispatch_stage_with_remove(
+                    self.pipeline.dispatch_raw_stage_for_region_with_remove(
                         self.queue,
                         self.device,
                         params,
-                        ProcessingStage::Raw,
                         RemoveSceneContext::new(
                             self.remove,
                             self.raw,
@@ -900,6 +936,7 @@ impl ExportTileInputs<'_> {
                             [tile.global_origin_x as f32, tile.global_origin_y as f32],
                             [tile.padded_width as f32, tile.padded_height as f32],
                         ),
+                        needed_scene,
                     )
                 })
                 .with_context(|| format!("apply Remove to export tile {}", index + 1)),

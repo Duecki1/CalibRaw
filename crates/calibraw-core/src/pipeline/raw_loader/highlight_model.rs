@@ -160,6 +160,16 @@ const fn other_channels(channel: usize) -> [usize; 2] {
     }
 }
 
+fn lcm_small(a: usize, b: usize) -> usize {
+    let (mut x, mut y) = (a.max(1), b.max(1));
+    while y != 0 {
+        let r = x % y;
+        x = y;
+        y = r;
+    }
+    (a.max(1) / x).saturating_mul(b.max(1))
+}
+
 /// The samples a model is measured from: the full source's sensor data.
 #[derive(Clone, Copy)]
 enum HighlightSamples<'a> {
@@ -363,19 +373,34 @@ impl HighlightStatistics {
 }
 
 impl LoadedRaw {
-    fn highlight_sensor_value(&self, index: usize, black_point: f32, pixels: &[u16]) -> f32 {
-        let channel = usize::from(self.color_indices[index].min(3));
+    #[inline]
+    fn highlight_sensor_value_xy(
+        &self,
+        x: usize,
+        y: usize,
+        index: usize,
+        black_point: f32,
+        pixels: &[u16],
+    ) -> (usize, f32) {
+        let channel = usize::from((*self.color_indices.at(x, y)).min(3));
+        let color = match channel {
+            0 => 0,
+            2 => 2,
+            _ => 1,
+        };
         let raw = f32::from(pixels[index]);
-        let metadata_black = self.black_levels_per_pixel[index];
+        let metadata_black = *self.black_levels_per_pixel.at(x, y);
         let white = self.white_levels[channel].max(metadata_black + 1.0);
         let sensor_range = (white - metadata_black).max(1.0);
-        let black_offset = black_point.clamp(-0.25, 0.25) * sensor_range;
+        let black_offset = black_point * sensor_range;
         let calibrated_black = (metadata_black + black_offset).clamp(0.0, white - 1.0);
-        ((raw - calibrated_black) / (white - calibrated_black)).clamp(0.0, 4.0)
+        let value = ((raw - calibrated_black) / (white - calibrated_black)).clamp(0.0, 4.0);
+        (color, value)
     }
 
-    fn logical_color(&self, index: usize) -> usize {
-        match self.color_indices[index].min(3) {
+    #[inline]
+    fn logical_color_xy(&self, x: usize, y: usize) -> usize {
+        match (*self.color_indices.at(x, y)).min(3) {
             0 => 0,
             2 => 2,
             _ => 1,
@@ -383,21 +408,25 @@ impl LoadedRaw {
     }
 
     /// Calls `visit` with the colour (0 red, 1 green, 2 blue) and the normalized value at
-    /// `black_point` of each of `samples` at pixel `index`: one for a mosaic, three for a raster.
+    /// `black_point` of each of `samples` at pixel `(x, y)`: one for a mosaic, three for a raster.
     /// A camera-linear raster's black is 0 and its white 1, which leaves no room to move its
     /// black, as `binned_apply_black_point` (highlights.wgsl) finds for such levels.
+    #[inline]
     fn visit_highlight_samples(
         &self,
         samples: HighlightSamples<'_>,
+        x: usize,
+        y: usize,
         index: usize,
         black_point: f32,
         mut visit: impl FnMut(usize, f32),
     ) {
         match samples {
-            HighlightSamples::Mosaic(pixels) => visit(
-                self.logical_color(index),
-                self.highlight_sensor_value(index, black_point, pixels),
-            ),
+            HighlightSamples::Mosaic(pixels) => {
+                let (color, value) =
+                    self.highlight_sensor_value_xy(x, y, index, black_point, pixels);
+                visit(color, value);
+            }
             HighlightSamples::Raster(rgb) => {
                 for (color, value) in rgb[index * 3..index * 3 + 3].iter().enumerate() {
                     visit(color, value.clamp(0.0, 4.0));
@@ -418,6 +447,7 @@ impl LoadedRaw {
         if width == 0 || height == 0 || !samples.covers(width.saturating_mul(height)) {
             return None;
         }
+        let black_point = black_point.clamp(-0.25, 0.25);
         let cells = HighlightModel::grid_for([self.width, self.height]);
         let [cells_x, cells_y] = cells.map(|count| count as usize);
         let detection = SensorSaturation::CLIP_DETECTION * clip_threshold;
@@ -429,19 +459,106 @@ impl LoadedRaw {
                 // The pixel rows y with y * cells_y / height == cell_row.
                 let start = (cell_row * height).div_ceil(cells_y);
                 let end = ((cell_row + 1) * height).div_ceil(cells_y);
-                for y in start..end {
-                    for (x, cell) in column_cell.iter().enumerate() {
-                        let cell = &mut row[*cell];
-                        self.visit_highlight_samples(
-                            samples,
-                            y * width + x,
-                            black_point,
-                            |color, value| {
-                                cell.sum[color] += value;
-                                cell.count[color] += 1;
-                                cell.clipped[color] += u32::from(value >= detection);
-                            },
-                        );
+                match samples {
+                    HighlightSamples::Mosaic(pixels) => {
+                        let mut lut = [(0usize, 0.0f32, 1.0f32); 64];
+                        for y in start..end {
+                            let row_pixels = &pixels[y * width..(y + 1) * width];
+                            let color_pat = self.color_indices.row_pattern(y);
+                            let black_pat = self.black_levels_per_pixel.row_pattern(y);
+                            let clen = color_pat.len();
+                            let blen = black_pat.len();
+                            // Precompute per-column `(color, calibrated_black, range)` once per row
+                            // for small repeating patterns (Bayer 2, X-Trans 6, repeating blacks).
+                            let period = lcm_small(clen, blen);
+                            if period <= lut.len() {
+                                for (p, entry) in lut[..period].iter_mut().enumerate() {
+                                    let ch = usize::from(color_pat[p % clen].min(3));
+                                    let color = match ch {
+                                        0 => 0,
+                                        2 => 2,
+                                        _ => 1,
+                                    };
+                                    let meta_black = black_pat[p % blen];
+                                    let white = self.white_levels[ch].max(meta_black + 1.0);
+                                    let sensor_range = (white - meta_black).max(1.0);
+                                    let cal_black = (meta_black + black_point * sensor_range)
+                                        .clamp(0.0, white - 1.0);
+                                    *entry = (color, cal_black, white - cal_black);
+                                }
+                                if period == 2 {
+                                    let [e0, e1] = [lut[0], lut[1]];
+                                    for (x, (&sample, &cell_index)) in
+                                        row_pixels.iter().zip(column_cell.iter()).enumerate()
+                                    {
+                                        let (color, cal_black, range) =
+                                            if (x & 1) == 0 { e0 } else { e1 };
+                                        let value = ((f32::from(sample) - cal_black) / range)
+                                            .clamp(0.0, 4.0);
+                                        let cell = &mut row[cell_index];
+                                        cell.sum[color] += value;
+                                        cell.count[color] += 1;
+                                        cell.clipped[color] += u32::from(value >= detection);
+                                    }
+                                } else {
+                                    let mut phase = 0usize;
+                                    for (&sample, &cell_index) in
+                                        row_pixels.iter().zip(column_cell.iter())
+                                    {
+                                        let (color, cal_black, range) = lut[phase];
+                                        phase += 1;
+                                        if phase == period {
+                                            phase = 0;
+                                        }
+                                        let value = ((f32::from(sample) - cal_black) / range)
+                                            .clamp(0.0, 4.0);
+                                        let cell = &mut row[cell_index];
+                                        cell.sum[color] += value;
+                                        cell.count[color] += 1;
+                                        cell.clipped[color] += u32::from(value >= detection);
+                                    }
+                                }
+                            } else {
+                                for (x, (&sample, &cell_index)) in
+                                    row_pixels.iter().zip(column_cell.iter()).enumerate()
+                                {
+                                    let ch = usize::from(color_pat[x % clen].min(3));
+                                    let color = match ch {
+                                        0 => 0,
+                                        2 => 2,
+                                        _ => 1,
+                                    };
+                                    let meta_black = black_pat[x % blen];
+                                    let white = self.white_levels[ch].max(meta_black + 1.0);
+                                    let sensor_range = (white - meta_black).max(1.0);
+                                    let cal_black = (meta_black + black_point * sensor_range)
+                                        .clamp(0.0, white - 1.0);
+                                    let value = ((f32::from(sample) - cal_black)
+                                        / (white - cal_black))
+                                        .clamp(0.0, 4.0);
+                                    let cell = &mut row[cell_index];
+                                    cell.sum[color] += value;
+                                    cell.count[color] += 1;
+                                    cell.clipped[color] += u32::from(value >= detection);
+                                }
+                            }
+                        }
+                    }
+                    HighlightSamples::Raster(rgb) => {
+                        for y in start..end {
+                            let row_rgb = &rgb[y * width * 3..(y + 1) * width * 3];
+                            for (pixel, &cell_index) in
+                                row_rgb.chunks_exact(3).zip(column_cell.iter())
+                            {
+                                let cell = &mut row[cell_index];
+                                for (color, &sample) in pixel.iter().enumerate() {
+                                    let value = sample.clamp(0.0, 4.0);
+                                    cell.sum[color] += value;
+                                    cell.count[color] += 1;
+                                    cell.clipped[color] += u32::from(value >= detection);
+                                }
+                            }
+                        }
                     }
                 }
                 row

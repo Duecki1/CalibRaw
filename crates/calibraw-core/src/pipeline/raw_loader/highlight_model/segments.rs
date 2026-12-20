@@ -214,8 +214,9 @@ impl LoadedRaw {
                 let left = usize::from(
                     matches!(samples, HighlightSamples::Mosaic(_))
                         && self.cfa_kind == CfaKind::Bayer
-                        && self.logical_color(top * width) != 1,
+                        && self.logical_color_xy(0, top) != 1,
                 );
+                let black_point = black_point.clamp(-0.25, 0.25);
                 let cell_row = (top + 1) * cells_y / height * cells_x;
                 let roots = (0..blocks_x)
                     .map(|block_column| {
@@ -226,10 +227,13 @@ impl LoadedRaw {
                         let mut sum = [0.0f32; 3];
                         let mut count = [0u32; 3];
                         for y in top..top + BLOCK_EDGE {
+                            let row_start = y * width;
                             for x in first..first + BLOCK_EDGE {
                                 self.visit_highlight_samples(
                                     samples,
-                                    y * width + x,
+                                    x,
+                                    y,
+                                    row_start + x,
                                     black_point,
                                     |color, value| {
                                         sum[color] += value;

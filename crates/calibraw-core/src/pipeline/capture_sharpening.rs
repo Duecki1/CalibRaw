@@ -248,34 +248,30 @@ struct NormalizedMosaic<'a> {
 }
 
 impl NormalizedMosaic<'_> {
-    fn index(&self, row: usize, col: usize, dy: isize, dx: isize) -> usize {
+    #[inline]
+    fn coords(&self, row: usize, col: usize, dy: isize, dx: isize) -> (usize, usize) {
         let y = (self.y0 + row).wrapping_add_signed(dy);
         let x = (self.x0 + col).wrapping_add_signed(dx);
-        y * self.width + x
+        (x, y)
     }
 
     /// The sample `(dy, dx)` from area pixel `(row, col)`.
+    #[inline]
     fn at(&self, row: usize, col: usize, dy: isize, dx: isize) -> f32 {
-        let index = self.index(row, col, dy, dx);
+        let (x, y) = self.coords(row, col, dy, dx);
+        let index = y * self.width + x;
         let raw = self.raw;
-        let channel = raw.color_indices.get(index).copied().unwrap_or(1).min(3) as usize;
-        let black = raw
-            .black_levels_per_pixel
-            .get(index)
-            .copied()
-            .unwrap_or(0.0);
+        let channel = (*raw.color_indices.at(x, y)).min(3) as usize;
+        let black = *raw.black_levels_per_pixel.at(x, y);
         let white = raw.white_levels[channel].max(black + 1.0);
         (f32::from(raw.raw_pixels[index]) - black) / (white - black)
     }
 
     /// Whether area pixel `(row, col)` is green.
+    #[inline]
     fn is_green(&self, row: usize, col: usize, dy: isize, dx: isize) -> bool {
-        let channel = self
-            .raw
-            .color_indices
-            .get(self.index(row, col, dy, dx))
-            .copied()
-            .unwrap_or(0);
+        let (x, y) = self.coords(row, col, dy, dx);
+        let channel = *self.raw.color_indices.at(x, y);
         channel == 1 || channel == 3
     }
 }
@@ -345,8 +341,8 @@ fn bayer_ratio(m: &NormalizedMosaic<'_>, width: usize, height: usize) -> f32 {
 /// pattern of [`xtrans_ratio`] is laid out from there.
 fn xtrans_start(m: &NormalizedMosaic<'_>) -> (usize, usize) {
     let color = |row: usize, col: usize| {
-        let channel = m.raw.color_indices.get(m.index(row, col, 0, 0)).copied();
-        match channel.unwrap_or(0) {
+        let (x, y) = m.coords(row, col, 0, 0);
+        match *m.raw.color_indices.at(x, y) {
             3 => 1,
             channel => channel,
         }

@@ -1277,7 +1277,10 @@ impl RawGpuPipeline {
             self.indices.tone_reduce_pass_index,
         );
         self.ensure_output_inputs(&mut encoder, params);
-        let image_in_tex2 = self.encode_creative_input(&mut encoder, params);
+        let scene_bounds = self
+            .local_rect_from_global(params, params.camera.tone_histogram_bounds)
+            .and_then(|core| self.export_scene_bounds_for_core(params, core));
+        let image_in_tex2 = self.encode_creative_input_bounded(&mut encoder, params, scene_bounds);
         self.dispatch_styled_glow(
             &mut encoder,
             MAP_ACCUMULATE,

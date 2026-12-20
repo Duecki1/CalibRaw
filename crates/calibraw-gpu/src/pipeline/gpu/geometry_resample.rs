@@ -79,6 +79,7 @@ impl<'a> GeometryFootprint<'a> {
         map: GeometryInverseMap<'a>,
         window: [u32; 4],
         wait: GpuWait<'_>,
+        pipeline_cache: Option<&PersistentGpuPipelineCache>,
     ) -> Result<Self> {
         let [_, _, width, height] = window;
         let [raster_width, raster_height] = map.output_size();
@@ -93,7 +94,8 @@ impl<'a> GeometryFootprint<'a> {
                 && height > 0,
             "export geometry window lies outside its raster"
         );
-        let cells = FootprintPass::new(device, &map, window)?.run(device, queue, wait)?;
+        let cells =
+            FootprintPass::new(device, &map, window, pipeline_cache)?.run(device, queue, wait)?;
         Ok(Self { map, window, cells })
     }
 
@@ -162,6 +164,7 @@ impl GeometrySource<'_> {
 
 /// Resamples the window `footprint` describes from `source` on the GPU into `bands`, which
 /// hands `row` each row of the window, top to bottom. Readbacks wait as `wait` allows.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn resample_geometry<B: ResampledBands>(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -169,9 +172,16 @@ pub(crate) fn resample_geometry<B: ResampledBands>(
     source: GeometrySource<'_>,
     bands: &mut B,
     mut wait: GpuWait<'_>,
+    pipeline_cache: Option<&PersistentGpuPipelineCache>,
     mut row: impl FnMut(B::Row) -> Result<()>,
 ) -> Result<()> {
-    let resampler = Resampler::new(device, footprint, source, bands.band_buffer())?;
+    let resampler = Resampler::new(
+        device,
+        footprint,
+        source,
+        bands.band_buffer(),
+        pipeline_cache,
+    )?;
     let mut pending: Option<B::Pending> = None;
     for band in 0..footprint.cells.rows {
         let [first_row, rows] = resampler.render_band(device, queue, band, wait.reborrow())?;
@@ -486,6 +496,7 @@ impl Passes {
         label: &str,
         entries: &[(wgpu::BindGroupLayoutEntry, &wgpu::Buffer)],
         entry_points: [&str; N],
+        pipeline_cache: Option<&PersistentGpuPipelineCache>,
     ) -> (wgpu::BindGroup, [wgpu::ComputePipeline; N]) {
         let layout_entries: Vec<_> = [buffer_entry(0), storage_buffer_entry(1, true)]
             .into_iter()
@@ -516,9 +527,12 @@ impl Passes {
                 &pipeline_layout,
                 &self.module,
                 entry_point,
-                None,
+                pipeline_cache.map(PersistentGpuPipelineCache::raw),
             )
         });
+        if let Some(cache) = pipeline_cache {
+            cache.note_compiled();
+        }
         (bind_group, pipelines)
     }
 
@@ -585,7 +599,12 @@ struct FootprintPass {
 }
 
 impl FootprintPass {
-    fn new(device: &wgpu::Device, map: &GeometryInverseMap<'_>, window: [u32; 4]) -> Result<Self> {
+    fn new(
+        device: &wgpu::Device,
+        map: &GeometryInverseMap<'_>,
+        window: [u32; 4],
+        pipeline_cache: Option<&PersistentGpuPipelineCache>,
+    ) -> Result<Self> {
         let [_, _, width, height] = window;
         let cell_bytes =
             u64::from(width.div_ceil(CELL_EDGE)) * u64::from(height.div_ceil(CELL_EDGE)) * 16;
@@ -615,6 +634,7 @@ impl FootprintPass {
             "calibraw export geometry footprints",
             &[(storage_buffer_entry(3, false), &cell_bounds)],
             ["geometry_footprint"],
+            pipeline_cache,
         );
         scopes.finish("create the export geometry footprint pass")?;
         Ok(Self {
@@ -742,6 +762,7 @@ impl<'a> Resampler<'a> {
         footprint: &'a GeometryFootprint<'a>,
         source: GeometrySource<'a>,
         band: &wgpu::Buffer,
+        pipeline_cache: Option<&PersistentGpuPipelineCache>,
     ) -> Result<Self> {
         anyhow::ensure!(
             source.pixels.len() as u64 * 4 == source.bytes(),
@@ -796,6 +817,7 @@ impl<'a> Resampler<'a> {
                 (storage_buffer_entry(5, false), band),
             ],
             ["geometry_accumulate", "geometry_resolve"],
+            pipeline_cache,
         );
         scopes.finish("create the export geometry resampler")?;
         Ok(Self {

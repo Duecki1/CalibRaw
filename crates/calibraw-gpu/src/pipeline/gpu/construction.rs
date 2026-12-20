@@ -206,7 +206,11 @@ impl RawGpuPipeline {
             geometry.work_format,
             geometry.tone_format,
         );
-        let dispatch_bands = DispatchBands::new(device)?;
+        let region_rows = match quality {
+            ProcessingQuality::High => raw.height.div_ceil(WORKGROUP_EDGE),
+            ProcessingQuality::Preview => 0,
+        };
+        let dispatch_bands = DispatchBands::new(device, region_rows)?;
         let groups = create_bind_groups(
             device,
             &layouts,
@@ -246,6 +250,7 @@ impl RawGpuPipeline {
         )?;
         let AssembledPasses {
             passes,
+            color_denoise_scale_8_to_scene_pass,
             post_blur_glow_passes,
             post_blur_pixelate_blocks_pass,
             post_blur_render_pass,
@@ -263,6 +268,7 @@ impl RawGpuPipeline {
             &surfaces.scene_view,
             &surfaces.tex1_view,
             &surfaces.tex2_view,
+            pipeline_cache.as_deref(),
         )?;
 
         let pipeline = Self {
@@ -301,6 +307,7 @@ impl RawGpuPipeline {
             uploaded_profile: Mutex::new(Arc::clone(&params.profile_color)),
             effect_inputs,
             indices,
+            color_denoise_scale_8_to_scene_pass,
             post_blur_glow_passes,
             post_blur_pixelate_blocks_pass,
             post_blur_render_pass,

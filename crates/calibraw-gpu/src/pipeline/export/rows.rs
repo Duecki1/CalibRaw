@@ -146,24 +146,55 @@ pub(super) fn encode_output_row(
         .try_reserve_exact(bytes)
         .context("reserve encoded export row")?;
 
-    for rgb in row.chunks_exact(3) {
-        anyhow::ensure!(
-            rgb.iter().all(|value| value.is_finite()),
-            "export contains NaN or infinity"
-        );
-        if row_format == ExportRowFormat::RgbF32Le {
+    if row_format == ExportRowFormat::RgbF32Le {
+        for rgb in row.chunks_exact(3) {
+            anyhow::ensure!(
+                rgb.iter().all(|value| value.is_finite()),
+                "export contains NaN or infinity"
+            );
             for value in rgb {
                 encoded.extend_from_slice(&value.to_le_bytes());
             }
-            continue;
         }
+        return Ok(encoded);
+    }
 
-        let transform = transform.context("integer export requires an output color transform")?;
-        push_device_pixel(
-            &mut encoded,
-            transform.transform_rgb([rgb[0], rgb[1], rgb[2]]),
-            row_format,
-        );
+    let transform = transform.context("integer export requires an output color transform")?;
+    match row_format {
+        ExportRowFormat::Rgb8 => {
+            for rgb in row.chunks_exact(3) {
+                anyhow::ensure!(
+                    rgb[0].is_finite() && rgb[1].is_finite() && rgb[2].is_finite(),
+                    "export contains NaN or infinity"
+                );
+                let [r, g, b] = transform.transform_rgb_u8([rgb[0], rgb[1], rgb[2]]);
+                encoded.extend_from_slice(&[r, g, b]);
+            }
+        }
+        ExportRowFormat::Rgba8 => {
+            for rgb in row.chunks_exact(3) {
+                anyhow::ensure!(
+                    rgb[0].is_finite() && rgb[1].is_finite() && rgb[2].is_finite(),
+                    "export contains NaN or infinity"
+                );
+                let [r, g, b] = transform.transform_rgb_u8([rgb[0], rgb[1], rgb[2]]);
+                encoded.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+        ExportRowFormat::Rgba16Be | ExportRowFormat::Rgb16Le => {
+            for rgb in row.chunks_exact(3) {
+                anyhow::ensure!(
+                    rgb[0].is_finite() && rgb[1].is_finite() && rgb[2].is_finite(),
+                    "export contains NaN or infinity"
+                );
+                push_device_pixel(
+                    &mut encoded,
+                    transform.transform_rgb([rgb[0], rgb[1], rgb[2]]),
+                    row_format,
+                );
+            }
+        }
+        ExportRowFormat::RgbF32Le => unreachable!(),
     }
     Ok(encoded)
 }

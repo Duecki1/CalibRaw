@@ -243,16 +243,30 @@ impl ChannelSamples for MosaicSamples<'_> {
         planes.clear();
         let mut green = GreenSpread::default();
         for y in 0..REGION {
+            let src_y = y0 + y;
+            let row_start = src_y * width + x0;
+            let color_pat = raw.color_indices.row_pattern(src_y);
+            let black_pat = raw.black_levels_per_pixel.row_pattern(src_y);
+            let color_len = color_pat.len();
+            let black_len = black_pat.len();
+            let color_pow2 = color_len.is_power_of_two();
+            let black_pow2 = black_len.is_power_of_two();
             for x in 0..REGION {
-                let index = (y0 + y) * width + x0 + x;
-                let cfa = raw.color_indices.get(index).copied().unwrap_or(1).min(3) as usize;
-                let black = raw
-                    .black_levels_per_pixel
-                    .get(index)
-                    .copied()
-                    .unwrap_or(0.0);
+                let src_x = x0 + x;
+                let cfa_idx = if color_pow2 {
+                    src_x & (color_len - 1)
+                } else {
+                    src_x % color_len
+                };
+                let black_idx = if black_pow2 {
+                    src_x & (black_len - 1)
+                } else {
+                    src_x % black_len
+                };
+                let cfa = color_pat[cfa_idx].min(3) as usize;
+                let black = black_pat[black_idx];
                 let white = raw.white_levels[cfa].max(black + 1.0);
-                let sample = f32::from(raw.raw_pixels[index]);
+                let sample = f32::from(raw.raw_pixels[row_start + x]);
                 if sample >= black + (white - black) * CLIP_SHARE {
                     return false;
                 }

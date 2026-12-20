@@ -308,6 +308,9 @@ pub struct ProgramEdits<'a> {
     pub masks: &'a MaskStack,
     pub geometry: GeometryTransform,
     pub look: Option<&'a ResolvedLook>,
+    /// Full-frame processing dimensions when `raw` is already a small sample
+    /// region of the target preview proxy. `None` uses `[raw.width, raw.height]`.
+    pub full_dimensions: Option<[u32; 2]>,
 }
 
 /// The programs [`compile_programs_for_edits`] compiles into.
@@ -342,6 +345,7 @@ pub fn compile_programs_for_edits(
         masks,
         geometry,
         look,
+        full_dimensions,
     } = edits;
     let spec = TileSpec {
         core_edge: 64,
@@ -352,14 +356,15 @@ pub fn compile_programs_for_edits(
         .first()
         .context("cannot compile the programs of an empty RAW image")?;
     let tile_raw = extract_padded_tile(raw, tile);
+    let [full_width, full_height] = full_dimensions.unwrap_or([raw.width, raw.height]);
     let params = GpuParams::new_for_tile(
         exposure,
         masks,
         &tile_raw,
         tile.global_origin_x,
         tile.global_origin_y,
-        raw.width,
-        raw.height,
+        full_width,
+        full_height,
     )
     .with_vignette_geometry(geometry)
     .with_look_lut(look);

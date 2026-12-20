@@ -775,45 +775,129 @@ fn styled_glow_spread_add(spread: ptr<function, StyledGlowSpread>, weight: vec3<
 // the octaves nearest its deviation, the near levels and then the map's mips
 // wider than the widest near level.
 fn styled_glow_spread_at(pos: vec2<i32>, layer: u32, params: MaskEffectParams) -> StyledGlowSpread {
+    let finest = mask_effect_lane(params, STYLED_GLOW_FINEST_LANE);
+    let widest = mask_effect_lane(params, STYLED_GLOW_REACH_LANE);
+    let slope = styled_glow_profile_slope(params);
+    let total = styled_glow_profile_below(widest, finest, widest, slope);
+    if total <= 0.0 {
+        return StyledGlowSpread(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
+    }
+    let inv_total = 1.0 / total;
     let near_levels = textureNumLevels(styled_glow_near_tex);
     let map_levels = select(0u, textureNumLevels(styled_glow_map_tex), styled_glow_map_ready());
-    let near_top = styled_glow_near_deviation(near_levels);
+    let log2_short_edge = log2(Common::processing_short_edge());
+    let map_grid = vec2<f32>(textureDimensions(styled_glow_map_tex));
+    let log2_map_short = log2(min(map_grid.x, map_grid.y));
+    let near_top_texels = f32(1u << (2u * near_levels));
+    let near_top = 0.5 * log2(0.25 * (near_top_texels - 1.0) + near_top_texels / 3.0) - log2_short_edge;
     let shift = styled_glow_profile_shift(params);
-    // The levels in order of deviation: near 1 to near_levels, then the map's
-    // mips above near_top. `next` is the deviation of the level after the
-    // current one, or unbounded.
-    var spread = StyledGlowSpread(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
-    var lower = -STYLED_GLOW_UNBOUNDED;
+    let no_dispersion = all(shift == vec3<f32>(0.0));
+
     var mip = 0u;
-    while mip < map_levels && styled_glow_map_deviation(mip) <= near_top {
+    var mip_dev = STYLED_GLOW_UNBOUNDED;
+    while mip < map_levels {
+        let cells = f32(1u << (2u * mip));
+        let dev = 0.5 * log2(1.0 / 12.0 + 0.25 * (cells - 1.0) + cells / 3.0) - log2_map_short;
+        if dev > near_top {
+            mip_dev = dev;
+            break;
+        }
         mip = mip + 1u;
     }
-    for (var level = 1u; level <= near_levels; level = level + 1u) {
-        let deviation = styled_glow_near_deviation(level);
-        var next = STYLED_GLOW_UNBOUNDED;
-        if level < near_levels {
-            next = styled_glow_near_deviation(level + 1u);
-        } else if mip < map_levels {
-            next = styled_glow_map_deviation(mip);
+
+    if no_dispersion {
+        var spread_all = vec3<f32>(0.0);
+        var cdf_lower = 0.0;
+        var cur_dev = 0.5 * log2(0.25 * 3.0 + 4.0 / 3.0) - log2_short_edge;
+        for (var level = 1u; level <= near_levels; level = level + 1u) {
+            var next_dev = STYLED_GLOW_UNBOUNDED;
+            if level < near_levels {
+                let next_texels = f32(1u << (2u * (level + 1u)));
+                next_dev = 0.5 * log2(0.25 * (next_texels - 1.0) + next_texels / 3.0) - log2_short_edge;
+            } else if mip < map_levels {
+                next_dev = mip_dev;
+            }
+            let cdf_upper = select(
+                styled_glow_profile_below(0.5 * (cur_dev + next_dev), finest, widest, slope),
+                total,
+                next_dev >= STYLED_GLOW_UNBOUNDED,
+            );
+            let weight = max(cdf_upper - cdf_lower, 0.0) * inv_total;
+            if weight > 1e-5 {
+                spread_all += weight * styled_glow_near_at(pos, layer, level);
+            }
+            cdf_lower = cdf_upper;
+            cur_dev = next_dev;
         }
-        let upper = select(0.5 * (deviation + next), STYLED_GLOW_UNBOUNDED, next >= STYLED_GLOW_UNBOUNDED);
-        let weight = styled_glow_profile_mass(lower, upper, shift, params);
+        for (; mip < map_levels; mip = mip + 1u) {
+            var next_dev = STYLED_GLOW_UNBOUNDED;
+            if mip + 1u < map_levels {
+                let next_cells = f32(1u << (2u * (mip + 1u)));
+                next_dev = 0.5 * log2(1.0 / 12.0 + 0.25 * (next_cells - 1.0) + next_cells / 3.0) - log2_map_short;
+            }
+            let cdf_upper = select(
+                styled_glow_profile_below(0.5 * (mip_dev + next_dev), finest, widest, slope),
+                total,
+                next_dev >= STYLED_GLOW_UNBOUNDED,
+            );
+            let weight = max(cdf_upper - cdf_lower, 0.0) * inv_total;
+            if weight > 1e-5 {
+                spread_all += weight * styled_glow_map_at(pos, layer, mip);
+            }
+            cdf_lower = cdf_upper;
+            mip_dev = next_dev;
+        }
+        return StyledGlowSpread(spread_all, spread_all, spread_all);
+    }
+
+    var spread = StyledGlowSpread(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
+    var cdf_lower = vec3<f32>(0.0);
+    var cur_dev = 0.5 * log2(0.25 * 3.0 + 4.0 / 3.0) - log2_short_edge;
+    for (var level = 1u; level <= near_levels; level = level + 1u) {
+        var next_dev = STYLED_GLOW_UNBOUNDED;
+        if level < near_levels {
+            let next_texels = f32(1u << (2u * (level + 1u)));
+            next_dev = 0.5 * log2(0.25 * (next_texels - 1.0) + next_texels / 3.0) - log2_short_edge;
+        } else if mip < map_levels {
+            next_dev = mip_dev;
+        }
+        var cdf_upper = vec3<f32>(total);
+        if next_dev < STYLED_GLOW_UNBOUNDED {
+            let upper = 0.5 * (cur_dev + next_dev);
+            cdf_upper = vec3<f32>(
+                styled_glow_profile_below(upper - shift.r, finest, widest, slope),
+                styled_glow_profile_below(upper - shift.g, finest, widest, slope),
+                styled_glow_profile_below(upper - shift.b, finest, widest, slope),
+            );
+        }
+        let weight = max(cdf_upper - cdf_lower, vec3<f32>(0.0)) * inv_total;
         if any(weight > vec3<f32>(1e-5)) {
             styled_glow_spread_add(&spread, weight, styled_glow_near_at(pos, layer, level));
         }
-        lower = upper;
+        cdf_lower = cdf_upper;
+        cur_dev = next_dev;
     }
     for (; mip < map_levels; mip = mip + 1u) {
-        let deviation = styled_glow_map_deviation(mip);
-        var upper = STYLED_GLOW_UNBOUNDED;
+        var next_dev = STYLED_GLOW_UNBOUNDED;
         if mip + 1u < map_levels {
-            upper = 0.5 * (deviation + styled_glow_map_deviation(mip + 1u));
+            let next_cells = f32(1u << (2u * (mip + 1u)));
+            next_dev = 0.5 * log2(1.0 / 12.0 + 0.25 * (next_cells - 1.0) + next_cells / 3.0) - log2_map_short;
         }
-        let weight = styled_glow_profile_mass(lower, upper, shift, params);
+        var cdf_upper = vec3<f32>(total);
+        if next_dev < STYLED_GLOW_UNBOUNDED {
+            let upper = 0.5 * (mip_dev + next_dev);
+            cdf_upper = vec3<f32>(
+                styled_glow_profile_below(upper - shift.r, finest, widest, slope),
+                styled_glow_profile_below(upper - shift.g, finest, widest, slope),
+                styled_glow_profile_below(upper - shift.b, finest, widest, slope),
+            );
+        }
+        let weight = max(cdf_upper - cdf_lower, vec3<f32>(0.0)) * inv_total;
         if any(weight > vec3<f32>(1e-5)) {
             styled_glow_spread_add(&spread, weight, styled_glow_map_at(pos, layer, mip));
         }
-        lower = upper;
+        cdf_lower = cdf_upper;
+        mip_dev = next_dev;
     }
     return spread;
 }
@@ -1228,7 +1312,6 @@ fn apply_styled_glow(pos: vec2<i32>, rgb: vec3<f32>) -> vec3<f32> {
             }
             continue;
         }
-        let source = styled_glow_source(input, pos, index, params);
         // Each channel spread by its primary's kernel, and the luminance
         // each kernel spreads.
         var colour: vec3<f32>;
@@ -1252,12 +1335,14 @@ fn apply_styled_glow(pos: vec2<i32>, rgb: vec3<f32>) -> vec3<f32> {
                 result += strength * tint * colour;
             }
         } else if style == STYLED_GLOW_DIFFUSION {
+            let source = styled_glow_source(input, pos, index, params);
             if core {
                 result += styled_glow_core(strength * tint * colour, params) - strength * source;
             } else {
                 result += strength * (tint * colour - source);
             }
         } else {
+            let source = styled_glow_source(input, pos, index, params);
             let halo = max(luminance - vec3<f32>(dot(source, Common::LUMA)), vec3<f32>(0.0));
             if core {
                 result += styled_glow_core(strength * halo * tint, params);

@@ -30,12 +30,12 @@
 //! compiled on a worker; a full-quality render compiles it first
 //! ([`Readiness`]).
 
-use super::shader_manager::ShaderManager;
+use super::builder::ShaderLibrary;
 use super::shaders;
-use super::{CfaKind, MaskData, PersistentGpuPipelineCache};
+use super::{MaskData, PersistentGpuPipelineCache};
 use crate::gpu_errors::GpuErrorScopes;
 use crate::pipeline::{EffectPass, MaskEffect};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use naga_oil::compose::ShaderDefValue;
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
@@ -210,61 +210,41 @@ enum Selection {
 }
 
 /// The creative effects modules of the effect sets met so far, shared by the
-/// programs of one template.
+/// programs of one template. Shares its WGSL composer (`ShaderLibrary`) with
+/// the template's entry shaders so composable modules are only parsed once.
 pub(super) struct EffectModules {
-    device: wgpu::Device,
-    work_format: wgpu::TextureFormat,
-    cfa_kind: CfaKind,
-    state: Mutex<ModuleState>,
-}
-
-#[derive(Default)]
-struct ModuleState {
-    /// Composes the modules; built for the first set and kept, as registering
-    /// the modules it imports costs more than composing one set.
-    manager: Option<ShaderManager>,
-    modules: HashMap<EffectSet, wgpu::ShaderModule>,
+    library: Arc<ShaderLibrary>,
+    modules: Mutex<HashMap<EffectSet, wgpu::ShaderModule>>,
 }
 
 impl EffectModules {
-    pub(super) fn new(
-        device: &wgpu::Device,
-        work_format: wgpu::TextureFormat,
-        cfa_kind: CfaKind,
-    ) -> Arc<Self> {
+    pub(super) fn new(library: Arc<ShaderLibrary>) -> Arc<Self> {
         Arc::new(Self {
-            device: device.clone(),
-            work_format,
-            cfa_kind,
-            state: Mutex::default(),
+            library,
+            modules: Mutex::default(),
         })
     }
 
     /// The creative effects module with the effects of `set`.
     fn module(&self, set: EffectSet) -> Result<wgpu::ShaderModule> {
-        // A panic while composing leaves the cache as it was.
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(module) = state.modules.get(&set) {
-            return Ok(module.clone());
+        if let Some(module) = self
+            .modules
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&set)
+            .cloned()
+        {
+            return Ok(module);
         }
-        let ModuleState { manager, modules } = &mut *state;
-        let manager = match manager {
-            Some(manager) => manager,
-            None => manager.insert(
-                ShaderManager::new(self.work_format, self.cfa_kind)
-                    .context("initialize the WGSL composer for an effect set")?,
-            ),
-        };
         let source = shaders::CREATIVE_EFFECTS_ENTRY.source;
-        let module = manager.create_shader_module_with_defs(
-            &self.device,
+        let module = self.library.create_module_with_defs(
             "calibraw creative effects of an effect set",
             &source.module_text(),
             source.file_name,
             set.shader_defs(),
         )?;
-        modules.insert(set, module.clone());
-        Ok(module)
+        let mut modules = self.modules.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(modules.entry(set).or_insert(module).clone())
     }
 }
 

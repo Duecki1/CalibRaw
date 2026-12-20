@@ -15,44 +15,39 @@ fn capture_detail_scale() -> f32 {
 
 fn capture_sharpen_blur_ev(
     pos: vec2<i32>,
+    center_ev: f32,
     radius_pixels: f32,
     step: i32,
 ) -> f32 {
-    let center_ev = Common::log_luminance(adjustment_base_at(pos));
     let sigma_samples = clamp(
         radius_pixels / max(f32(step), 1.0),
         Common::effects_uniforms.capture_scale_sigma.z,
         Common::effects_uniforms.capture_scale_sigma.w
     );
-    var weighted_sum = 0.0;
-    var weight_sum = 0.0;
+    let inv_two_sigma_sq = -0.5 / (sigma_samples * sigma_samples);
+    let w1 = exp(inv_two_sigma_sq);
+    let w2 = exp(4.0 * inv_two_sigma_sq);
+    var weighted_sum = center_ev;
+    var weight_sum = 1.0;
 
     for (var dy = -2; dy <= 2; dy = dy + 1) {
+        let ay = abs(dy);
+        let wy = select(select(1.0, w1, ay == 1), w2, ay == 2);
+        let py = pos.y + dy * step;
         for (var dx = -2; dx <= 2; dx = dx + 1) {
+            if dx == 0 && dy == 0 { continue; }
+            let ax = abs(dx);
+            let wx = select(select(1.0, w1, ax == 1), w2, ax == 2);
             let sample_ev = Common::log_luminance(
-                adjustment_base_at(pos + vec2<i32>(dx * step, dy * step)),
+                adjustment_base_at(vec2<i32>(pos.x + dx * step, py)),
             );
-            let distance_squared = f32(dx * dx + dy * dy);
-            let spatial = exp(-0.5 * distance_squared / (sigma_samples * sigma_samples));
             let delta = sample_ev - center_ev;
-            let range = exp(-3.4 * delta * delta);
-            let weight = spatial * range;
+            let weight = (wx * wy) * exp2((-3.4 * 1.44269504) * delta * delta);
             weighted_sum = weighted_sum + sample_ev * weight;
             weight_sum = weight_sum + weight;
         }
     }
     return weighted_sum / max(weight_sum, 1e-6);
-}
-
-fn capture_sharpen_edge_strength(
-    pos: vec2<i32>,
-    step: i32,
-) -> f32 {
-    let left = Common::log_luminance(adjustment_base_at(pos + vec2<i32>(-step, 0)));
-    let right = Common::log_luminance(adjustment_base_at(pos + vec2<i32>(step, 0)));
-    let up = Common::log_luminance(adjustment_base_at(pos + vec2<i32>(0, -step)));
-    let down = Common::log_luminance(adjustment_base_at(pos + vec2<i32>(0, step)));
-    return length(vec2<f32>(right - left, down - up));
 }
 
 fn capture_local_ev_bounds(pos: vec2<i32>) -> vec2<f32> {
@@ -68,14 +63,13 @@ fn capture_local_ev_bounds(pos: vec2<i32>) -> vec2<f32> {
     return vec2<f32>(low, high);
 }
 
-fn capture_impulse_coherence(
-    pos: vec2<i32>,
+fn capture_impulse_coherence_from_cross(
     center_ev: f32,
+    left: f32,
+    right: f32,
+    up: f32,
+    down: f32,
 ) -> f32 {
-    let left = Common::log_luminance(adjustment_base_at(pos + vec2<i32>(-1, 0)));
-    let right = Common::log_luminance(adjustment_base_at(pos + vec2<i32>(1, 0)));
-    let up = Common::log_luminance(adjustment_base_at(pos + vec2<i32>(0, -1)));
-    let down = Common::log_luminance(adjustment_base_at(pos + vec2<i32>(0, 1)));
     let horizontal = min(abs(center_ev - left), abs(center_ev - right));
     let vertical = min(abs(center_ev - up), abs(center_ev - down));
     let support = min(horizontal, vertical);
@@ -148,7 +142,8 @@ fn capture_sharpening_response(
     let step = clamp(i32(round(max(radius_pixels * 0.48, 1.0))), 1, 3);
 
     let center_ev = Common::log_luminance(rgb);
-    let base_ev = capture_sharpen_blur_ev(pos, radius_pixels, step);
+    let base_center_ev = Common::log_luminance(adjustment_base_at(pos));
+    let base_ev = capture_sharpen_blur_ev(pos, base_center_ev, radius_pixels, step);
     let acutance_ev = center_ev - base_ev;
 
     let micro_left = Common::log_luminance(adjustment_base_at(pos + vec2<i32>(-1, 0)));
@@ -165,7 +160,7 @@ fn capture_sharpening_response(
         Common::effects_uniforms.capture_thresholds.y,
         detail
     ) * mix(1.0, 2.3, shadow_noise);
-    let edge_strength = capture_sharpen_edge_strength(pos, 1);
+    let edge_strength = length(vec2<f32>(micro_right - micro_left, micro_down - micro_up));
     let edge_noise_relief = smoothstep(
         Common::effects_uniforms.capture_thresholds.z,
         Common::effects_uniforms.capture_thresholds.w,
@@ -176,7 +171,11 @@ fn capture_sharpening_response(
         * mix(1.0, 0.12, edge_noise_relief);
     let detail_threshold = max(fixed_threshold, sensor_threshold);
     let thresholded = DetailUtils::soft_detail_threshold(selected_band, detail_threshold);
-    let coherence = mix(1.0, capture_impulse_coherence(pos, center_ev), 0.72 + 0.20 * detail);
+    let coherence = mix(
+        1.0,
+        capture_impulse_coherence_from_cross(center_ev, micro_left, micro_right, micro_up, micro_down),
+        0.72 + 0.20 * detail,
+    );
 
     var edge_mask = 1.0;
     if masking > 1e-6 {
@@ -277,6 +276,11 @@ fn apply_capture_sharpening_ev(
     rgb: vec3<f32>,
     sharpen_ev: f32,
 ) -> vec3<f32> {
+    // `bounds` includes `pos` itself, so `bounds.x <= center_ev <= bounds.y`.
+    // Any gain within ±0.018 EV is guaranteed inside `[bounds.x - 0.018, bounds.y + 0.018]`.
+    if abs(sharpen_ev) <= 0.018 {
+        return max(rgb * exp2(sharpen_ev), vec3<f32>(0.0));
+    }
     let center_ev = Common::log_luminance(rgb);
     let bounds = capture_local_ev_bounds(pos);
     let target_ev = clamp(center_ev + sharpen_ev, bounds.x - 0.018, bounds.y + 0.018);

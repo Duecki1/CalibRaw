@@ -5,14 +5,7 @@
 @group(0) @binding(11) var color_denoise_read: texture_2d<f32>;
 @group(0) @binding(10) var color_denoise_write: texture_storage_2d<rgba16float /* CALIBRAW_WORK_FORMAT */, write>;
 
-// The scene white balanced, the units of the noise model and of the
-// opponents' neutral axis. Only a linear DNG's scene changes
-// (`Common::scene_neutral_gains`); the result is unbalanced again on output.
-fn color_denoise_at(pos: vec2<i32>) -> vec3<f32> {
-    let maximum = vec2<i32>(i32(Common::camera_uniforms.width) - 1, i32(Common::camera_uniforms.height) - 1);
-    return textureLoad(color_denoise_read, clamp(pos, vec2<i32>(0), maximum), 0).rgb
-        * Common::scene_neutral_gains();
-}
+const LOG2_E: f32 = 1.44269504;
 
 fn color_denoise_kernel_weight(index: i32, compact: bool) -> f32 {
     let absolute = abs(index);
@@ -41,59 +34,83 @@ fn color_denoise_enabled(scale: i32) -> bool {
 }
 
 fn color_denoise_apply(pos: vec2<i32>, radius: i32, scale: i32) -> vec3<f32> {
-    let center = color_denoise_at(pos);
-    if !color_denoise_enabled(scale) { return center / Common::scene_neutral_gains(); }
+    let maximum = vec2<i32>(
+        i32(Common::camera_uniforms.width) - 1,
+        i32(Common::camera_uniforms.height) - 1,
+    );
+    let center_raw = textureLoad(color_denoise_read, clamp(pos, vec2<i32>(0), maximum), 0).rgb;
+    if !color_denoise_enabled(scale) { return center_raw; }
 
-    let center_signal = Noise::nr_signal(center);
-    let center_variance = Noise::nr_component_variance(center);
+    let neutral_gains = Common::scene_neutral_gains();
+    let center = center_raw * neutral_gains;
+    let center_rb = 0.25 * (center.r + center.b);
+    let center_g_half = 0.5 * center.g;
+    let center_signal = center_rb + center_g_half;
+    let center_opponents = vec2<f32>(0.5 * (center.r - center.b), center_rb - center_g_half);
+    let center_var = Noise::nr_signal_and_opponent_variance(center);
+    let center_signal_var = center_var.x;
+    let center_opp_x_var = center_var.y;
+    let center_opponent_variance = center_var.yz;
+
     let detail = clamp(Common::camera_uniforms.noise_options.y, 0.0, 1.0);
     let requested = clamp(Common::camera_uniforms.chroma_denoise, 0.0, 1.0);
     let guide_variance_scale = exp2(-f32(scale));
     let signal_guide_sigma = mix(10.0, 5.5, detail);
+    let signal_var_scale = guide_variance_scale * signal_guide_sigma * signal_guide_sigma;
+    let inv_signal_var_scale = 1.0 / signal_var_scale;
+    let sig_var_floor = 1e-10 * inv_signal_var_scale;
+    let inv_guide_var_scale = 1.0 / guide_variance_scale;
+    let opp_var_floor = 1e-10 * inv_guide_var_scale;
+    let inv_opp_var_floor = 1.0 / opp_var_floor;
     let opponent_noise_deadzone = mix(12.0, 6.0, detail);
     let opponent_edge_slope = mix(0.28, 0.52, detail);
-    let center_opponents = Noise::nr_opponents(center);
-    let center_opponent_variance = Noise::nr_opponent_variance(center);
+    let neg_half_log2e = -0.5 * LOG2_E;
     let compact = scale >= 4;
     let extent = select(2, 1, compact);
     var opponent_sum = vec2<f32>(0.0);
     var weight_sum = 0.0;
 
     for (var y = -extent; y <= extent; y = y + 1) {
+        let ay = abs(y);
+        let wy = select(
+            select(select(1.0, 4.0, ay == 1), 6.0, ay == 0),
+            select(1.0, 2.0, ay == 0),
+            compact,
+        );
+        let sy = clamp(pos.y + y * radius, 0, maximum.y);
         for (var x = -extent; x <= extent; x = x + 1) {
-            let sample = color_denoise_at(pos + vec2<i32>(x, y) * radius);
-            let sample_signal = Noise::nr_signal(sample);
-            let sample_variance = Noise::nr_component_variance(sample);
-            let signal_delta = sample_signal - center_signal;
-            let signal_variance = center_variance.x + sample_variance.x;
-            let signal_distance = signal_delta * signal_delta
-                / max(
-                    signal_variance
-                        * guide_variance_scale
-                        * signal_guide_sigma
-                        * signal_guide_sigma,
-                    1e-10,
-                );
-            let sample_opponents = Noise::nr_opponents(sample);
-            let opponent_delta = sample_opponents - center_opponents;
-            let opponent_variance =
-                center_opponent_variance + Noise::nr_opponent_variance(sample);
-            let normalized_opponent_distance = dot(
-                opponent_delta * opponent_delta
-                    / max(
-                        opponent_variance * guide_variance_scale,
-                        vec2<f32>(1e-10),
-                    ),
-                vec2<f32>(1.0),
+            let ax = abs(x);
+            let wx = select(
+                select(select(1.0, 4.0, ax == 1), 6.0, ax == 0),
+                select(1.0, 2.0, ax == 0),
+                compact,
             );
-            let opponent_distance = max(
-                normalized_opponent_distance - opponent_noise_deadzone,
-                0.0,
-            ) * opponent_edge_slope;
-            let spatial = color_denoise_kernel_weight(x, compact)
-                * color_denoise_kernel_weight(y, compact);
-            let weight =
-                spatial * exp(-0.5 * (signal_distance + opponent_distance));
+            let spatial = wx * wy;
+            if x == 0 && y == 0 {
+                opponent_sum += center_opponents * spatial;
+                weight_sum += spatial;
+                continue;
+            }
+            let sx = clamp(pos.x + x * radius, 0, maximum.x);
+            let sample = textureLoad(color_denoise_read, vec2<i32>(sx, sy), 0).rgb * neutral_gains;
+            let sample_rb = 0.25 * (sample.r + sample.b);
+            let sample_g_half = 0.5 * sample.g;
+            let sample_signal = sample_rb + sample_g_half;
+            let sample_opponents = vec2<f32>(0.5 * (sample.r - sample.b), sample_rb - sample_g_half);
+            let sample_var = Noise::nr_signal_and_opponent_variance(sample);
+            // `sample_var.z == sample_var.x` and `center_var.z == center_var.x`,
+            // so `signal_distance` and `opp_ratio.y` share one reciprocal.
+            let sum_sig = center_signal_var + sample_var.x;
+            let inv_sum_sig = 1.0 / max(sum_sig, sig_var_floor);
+            let inv_sum_opp_y = select(inv_sum_sig, inv_opp_var_floor, sum_sig < opp_var_floor);
+            let inv_sum_opp_x = 1.0 / max(center_opp_x_var + sample_var.y, opp_var_floor);
+            let signal_delta = sample_signal - center_signal;
+            let signal_distance = (signal_delta * signal_delta * inv_signal_var_scale) * inv_sum_sig;
+            let opponent_delta = sample_opponents - center_opponents;
+            let opp_ratio_sum = (opponent_delta.x * opponent_delta.x * inv_sum_opp_x
+                + opponent_delta.y * opponent_delta.y * inv_sum_opp_y) * inv_guide_var_scale;
+            let opponent_distance = max(opp_ratio_sum - opponent_noise_deadzone, 0.0) * opponent_edge_slope;
+            let weight = spatial * exp2(neg_half_log2e * (signal_distance + opponent_distance));
             opponent_sum += sample_opponents * weight;
             weight_sum += weight;
         }
@@ -101,9 +118,7 @@ fn color_denoise_apply(pos: vec2<i32>, radius: i32, scale: i32) -> vec3<f32> {
 
     let low_opponents = opponent_sum / max(weight_sum, 1e-6);
     let opponent_detail = center_opponents - low_opponents;
-    let opponent_sigma = sqrt(
-        Noise::nr_opponent_variance(center) * guide_variance_scale,
-    );
+    let opponent_sigma = sqrt(center_opponent_variance * guide_variance_scale);
 
     let threshold_strength = mix(3.1, 1.35, detail)
         * color_denoise_scale_gain(scale)
@@ -127,8 +142,7 @@ fn color_denoise_apply(pos: vec2<i32>, radius: i32, scale: i32) -> vec3<f32> {
         max(feature_retention, saturated_feature),
     );
     let filtered_opponents = low_opponents + opponent_detail * retained;
-    return Noise::nr_from_signal_opponents(center_signal, filtered_opponents)
-        / Common::scene_neutral_gains();
+    return Noise::nr_from_signal_opponents(center_signal, filtered_opponents) / neutral_gains;
 }
 
 @compute @workgroup_size(8, 8, 1)

@@ -595,10 +595,14 @@ fn sample_natural_cubic(points: &[[f32; 2]], second: &[f64], x: f32) -> f32 {
 /// whitening bright saturated light; the distance compression never raises
 /// the largest channel, so the colour stays within white. Mirrors
 /// `apply_output_encoding` in profile.wgsl so exports match the preview.
-pub(super) fn display_linear_rec2020_to_srgb(rgb: [f32; 3]) -> [f32; 3] {
+pub(super) fn display_linear_rec2020_to_linear_srgb(rgb: [f32; 3]) -> [f32; 3] {
     static SRGB_REACH: LazyLock<[f32; 3]> = LazyLock::new(|| gamut_reach(rec2020_to_linear_srgb));
     let within_white = compress_display_brightness(rec2020_to_linear_srgb(rgb), rgb_fits_display);
-    compress_gamut_distances(within_white, *SRGB_REACH).map(srgb_encode)
+    compress_gamut_distances(within_white, *SRGB_REACH)
+}
+
+pub(super) fn display_linear_rec2020_to_srgb(rgb: [f32; 3]) -> [f32; 3] {
+    display_linear_rec2020_to_linear_srgb(rgb).map(srgb_encode)
 }
 
 /// Channel distances from the achromatic axis up to this are kept exactly by

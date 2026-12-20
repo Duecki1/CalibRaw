@@ -118,28 +118,59 @@ fn capture_read_at(pos: vec2<i32>) -> vec4<f32> {
     return textureLoad(capture_read, Common::clamp_pos(pos), 0);
 }
 
-// Whether `offset` is one of the 21 pixels darktable's mask reads: the 5x5
-// square without its corners.
-fn capture_in_mask_window(offset: vec2<i32>) -> bool {
-    return !(abs(offset.x) == 2 && abs(offset.y) == 2);
-}
+// Shared tile for capture_prepare (workgroup_size(8, 8) + 2px apron = 12x12 = 144).
+// Avoids 21x redundant raw_sensor_at calls per pixel.
+var<workgroup> capture_prep_y: array<f32, 144>;
+var<workgroup> capture_prep_bad: array<u32, 144>;
+
+// Precomputed 1D Gaussian weights for CAPTURE_MASK_SIGMA = 2.0, offsets 0..=6:
+// exp(-0.5 * d^2 / 4.0).
+const CAPTURE_MASK_W0: f32 = 1.0;
+const CAPTURE_MASK_W1: f32 = 0.8824969;
+const CAPTURE_MASK_W2: f32 = 0.60653066;
+const CAPTURE_MASK_W3: f32 = 0.32465247;
+const CAPTURE_MASK_W4: f32 = 0.13533528;
+const CAPTURE_MASK_W5: f32 = 0.043936934;
+const CAPTURE_MASK_W6: f32 = 0.011108997;
+const CAPTURE_MASK_INV_WSUM: f32 = 1.0
+    / (CAPTURE_MASK_W0
+        + 2.0 * (CAPTURE_MASK_W1 + CAPTURE_MASK_W2 + CAPTURE_MASK_W3
+            + CAPTURE_MASK_W4 + CAPTURE_MASK_W5 + CAPTURE_MASK_W6));
 
 @compute @workgroup_size(8, 8, 1)
-fn capture_prepare(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+fn capture_prepare(
+    @builtin(global_invocation_id) dispatch_gid: vec3<u32>,
+    @builtin(local_invocation_id) local_id: vec3<u32>,
+    @builtin(local_invocation_index) local_index: u32,
+) {
     let gid = Common::dispatch_id(dispatch_gid);
+    let wg_origin = vec2<i32>(gid.xy - local_id.xy) - vec2<i32>(2, 2);
+    for (var idx = local_index; idx < 144u; idx = idx + 64u) {
+        let lx = i32(idx % 12u);
+        let ly = i32(idx / 12u);
+        let p = wg_origin + vec2<i32>(lx, ly);
+        let y = capture_scene_luminance_at(p);
+        capture_prep_y[idx] = y;
+        capture_prep_bad[idx] = select(0u, 1u, y < CAPTURE_YMIN || capture_clipped(p));
+    }
+    workgroupBarrier();
+
     if gid.x >= Common::camera_uniforms.width || gid.y >= Common::camera_uniforms.height { return; }
     let pos = vec2<i32>(i32(gid.x), i32(gid.y));
+    let cx = i32(local_id.x) + 2;
+    let cy = i32(local_id.y) + 2;
 
-    let center = capture_scene_luminance_at(pos);
+    let center = capture_prep_y[cy * 12 + cx];
     var valid = capture_edge_distance(pos) >= 2;
     var sum = 0.0;
     var sum_sq = 0.0;
     for (var dy = -2; dy <= 2; dy = dy + 1) {
-        for (var dx = -2; dx <= 2; dx = dx + 1) {
-            let offset = vec2<i32>(dx, dy);
-            if !capture_in_mask_window(offset) { continue; }
-            let y = capture_scene_luminance_at(pos + offset);
-            if y < CAPTURE_YMIN || capture_clipped(pos + offset) {
+        let row_base = (cy + dy) * 12 + cx;
+        let dx_limit = select(2, 1, abs(dy) == 2);
+        for (var dx = -dx_limit; dx <= dx_limit; dx = dx + 1) {
+            let tidx = row_base + dx;
+            let y = capture_prep_y[tidx];
+            if capture_prep_bad[tidx] != 0u {
                 valid = false;
             }
             // Relative to the centre, as darktable computes it since 5.6.
@@ -165,26 +196,21 @@ fn capture_prepare(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     textureStore(capture_write, pos, vec4<f32>(center, mask, 0.0, 0.0));
 }
 
-fn capture_mask_weight(offset: i32) -> f32 {
-    let distance = f32(offset);
-    return exp(-0.5 * distance * distance / (CAPTURE_MASK_SIGMA * CAPTURE_MASK_SIGMA));
-}
-
 @compute @workgroup_size(8, 8, 1)
 fn capture_mask_horizontal(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     let gid = Common::dispatch_id(dispatch_gid);
     if gid.x >= Common::camera_uniforms.width || gid.y >= Common::camera_uniforms.height { return; }
     let pos = vec2<i32>(i32(gid.x), i32(gid.y));
 
-    var sum = 0.0;
-    var weight_sum = 0.0;
-    for (var dx = -CAPTURE_MASK_TAPS; dx <= CAPTURE_MASK_TAPS; dx = dx + 1) {
-        let weight = capture_mask_weight(dx);
-        sum = sum + weight * capture_read_at(pos + vec2<i32>(dx, 0)).y;
-        weight_sum = weight_sum + weight;
-    }
     let center = capture_read_at(pos);
-    textureStore(capture_write, pos, vec4<f32>(center.x, center.y, sum / weight_sum, 0.0));
+    let sum = CAPTURE_MASK_W0 * center.y
+        + CAPTURE_MASK_W1 * (capture_read_at(pos + vec2<i32>(-1, 0)).y + capture_read_at(pos + vec2<i32>(1, 0)).y)
+        + CAPTURE_MASK_W2 * (capture_read_at(pos + vec2<i32>(-2, 0)).y + capture_read_at(pos + vec2<i32>(2, 0)).y)
+        + CAPTURE_MASK_W3 * (capture_read_at(pos + vec2<i32>(-3, 0)).y + capture_read_at(pos + vec2<i32>(3, 0)).y)
+        + CAPTURE_MASK_W4 * (capture_read_at(pos + vec2<i32>(-4, 0)).y + capture_read_at(pos + vec2<i32>(4, 0)).y)
+        + CAPTURE_MASK_W5 * (capture_read_at(pos + vec2<i32>(-5, 0)).y + capture_read_at(pos + vec2<i32>(5, 0)).y)
+        + CAPTURE_MASK_W6 * (capture_read_at(pos + vec2<i32>(-6, 0)).y + capture_read_at(pos + vec2<i32>(6, 0)).y);
+    textureStore(capture_write, pos, vec4<f32>(center.x, center.y, sum * CAPTURE_MASK_INV_WSUM, 0.0));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -193,16 +219,16 @@ fn capture_mask_vertical(@builtin(global_invocation_id) dispatch_gid: vec3<u32>)
     if gid.x >= Common::camera_uniforms.width || gid.y >= Common::camera_uniforms.height { return; }
     let pos = vec2<i32>(i32(gid.x), i32(gid.y));
 
-    var sum = 0.0;
-    var weight_sum = 0.0;
-    for (var dy = -CAPTURE_MASK_TAPS; dy <= CAPTURE_MASK_TAPS; dy = dy + 1) {
-        let weight = capture_mask_weight(dy);
-        sum = sum + weight * capture_read_at(pos + vec2<i32>(0, dy)).z;
-        weight_sum = weight_sum + weight;
-    }
     let center = capture_read_at(pos);
+    let sum = CAPTURE_MASK_W0 * center.z
+        + CAPTURE_MASK_W1 * (capture_read_at(pos + vec2<i32>(0, -1)).z + capture_read_at(pos + vec2<i32>(0, 1)).z)
+        + CAPTURE_MASK_W2 * (capture_read_at(pos + vec2<i32>(0, -2)).z + capture_read_at(pos + vec2<i32>(0, 2)).z)
+        + CAPTURE_MASK_W3 * (capture_read_at(pos + vec2<i32>(0, -3)).z + capture_read_at(pos + vec2<i32>(0, 3)).z)
+        + CAPTURE_MASK_W4 * (capture_read_at(pos + vec2<i32>(0, -4)).z + capture_read_at(pos + vec2<i32>(0, 4)).z)
+        + CAPTURE_MASK_W5 * (capture_read_at(pos + vec2<i32>(0, -5)).z + capture_read_at(pos + vec2<i32>(0, 5)).z)
+        + CAPTURE_MASK_W6 * (capture_read_at(pos + vec2<i32>(0, -6)).z + capture_read_at(pos + vec2<i32>(0, 6)).z);
     let unblurred = center.y;
-    let blurred = sum / weight_sum;
+    let blurred = sum * CAPTURE_MASK_INV_WSUM;
     // Where the blur lowered the mask much, the unblurred value counts.
     let keep = 1.0 / (1.0 + exp(5.0 - 10.0 * (unblurred - blurred)));
     let mask = clamp(keep * unblurred + (1.0 - keep) * blurred, 0.0, 1.0);
@@ -217,47 +243,229 @@ fn capture_sigma_at(pos: vec2<i32>) -> f32 {
     return Common::camera_uniforms.capture_sharpening.x * 0.125 * max(edge, 0.0);
 }
 
-// The read texture's `channel` blurred around `pos` by darktable's kernel of
-// `sigma`: a Gaussian over the pixels within 2.5 (sigma below
-// CAPTURE_SMALL_SIGMA) or 4.5 pixels, normalized over them.
-fn capture_blur(pos: vec2<i32>, sigma: f32, channel: u32) -> f32 {
+// Direct 2D circular Gaussian blur of `capture_read`'s `z` (channel 2) or `w`
+// (channel 3) for the outer 12 pixels of the full image where `sigma` tapers
+// toward the edge (so the blur is non-stationary and cannot be separated).
+fn capture_blur_direct_z(pos: vec2<i32>, sigma: f32) -> f32 {
     let s = max(sigma, 1e-7);
-    let small = s < CAPTURE_SMALL_SIGMA;
-    let reach = select(4, 2, small);
-    let range_sq = select(20.25, 6.25, small);
-    var gauss: array<f32, 5>;
-    for (var d = 0; d < 5; d = d + 1) {
-        gauss[d] = exp(-f32(d * d) / (2.0 * s * s));
-    }
-    var sum = 0.0;
-    var weight_sum = 0.0;
-    for (var dy = -reach; dy <= reach; dy = dy + 1) {
-        for (var dx = -reach; dx <= reach; dx = dx + 1) {
-            if f32(dx * dx + dy * dy) > range_sq { continue; }
-            let weight = gauss[abs(dx)] * gauss[abs(dy)];
-            sum = sum + weight * capture_read_at(pos + vec2<i32>(dx, dy))[channel];
-            weight_sum = weight_sum + weight;
+    let inv = -1.0 / (2.0 * s * s);
+    let g1 = exp(inv);
+    let g2 = exp(4.0 * inv);
+    if s < CAPTURE_SMALL_SIGMA {
+        var sum = 0.0;
+        for (var dy = -2; dy <= 2; dy = dy + 1) {
+            let ay = abs(dy);
+            let wy = select(select(1.0, g1, ay == 1), g2, ay == 2);
+            let r = select(2, 1, ay == 2);
+            var row = capture_read_at(pos + vec2<i32>(0, dy)).z
+                + g1 * (capture_read_at(pos + vec2<i32>(-1, dy)).z + capture_read_at(pos + vec2<i32>(1, dy)).z);
+            if r == 2 {
+                row = row + g2 * (capture_read_at(pos + vec2<i32>(-2, dy)).z + capture_read_at(pos + vec2<i32>(2, dy)).z);
+            }
+            sum = sum + wy * row;
         }
+        let w5 = 1.0 + 2.0 * (g1 + g2);
+        let w3 = 1.0 + 2.0 * g1;
+        return sum / ((1.0 + 2.0 * g1) * w5 + 2.0 * g2 * w3);
     }
-    return sum / weight_sum;
+    let g3 = exp(9.0 * inv);
+    let g4 = exp(16.0 * inv);
+    var sum = 0.0;
+    for (var dy = -4; dy <= 4; dy = dy + 1) {
+        let ay = abs(dy);
+        let wy = select(select(select(select(1.0, g1, ay == 1), g2, ay == 2), g3, ay == 3), g4, ay == 4);
+        var row = capture_read_at(pos + vec2<i32>(0, dy)).z
+            + g1 * (capture_read_at(pos + vec2<i32>(-1, dy)).z + capture_read_at(pos + vec2<i32>(1, dy)).z)
+            + g2 * (capture_read_at(pos + vec2<i32>(-2, dy)).z + capture_read_at(pos + vec2<i32>(2, dy)).z);
+        if ay <= 3 {
+            row = row + g3 * (capture_read_at(pos + vec2<i32>(-3, dy)).z + capture_read_at(pos + vec2<i32>(3, dy)).z);
+        }
+        if ay <= 2 {
+            row = row + g4 * (capture_read_at(pos + vec2<i32>(-4, dy)).z + capture_read_at(pos + vec2<i32>(4, dy)).z);
+        }
+        sum = sum + wy * row;
+    }
+    let w9 = 1.0 + 2.0 * (g1 + g2 + g3 + g4);
+    let w7 = 1.0 + 2.0 * (g1 + g2 + g3);
+    let w5 = 1.0 + 2.0 * (g1 + g2);
+    return sum / ((1.0 + 2.0 * (g1 + g2)) * w9 + 2.0 * g3 * w7 + 2.0 * g4 * w5);
 }
 
+fn capture_blur_direct_w(pos: vec2<i32>, sigma: f32) -> f32 {
+    let s = max(sigma, 1e-7);
+    let inv = -1.0 / (2.0 * s * s);
+    let g1 = exp(inv);
+    let g2 = exp(4.0 * inv);
+    if s < CAPTURE_SMALL_SIGMA {
+        var sum = 0.0;
+        for (var dy = -2; dy <= 2; dy = dy + 1) {
+            let ay = abs(dy);
+            let wy = select(select(1.0, g1, ay == 1), g2, ay == 2);
+            let r = select(2, 1, ay == 2);
+            var row = capture_read_at(pos + vec2<i32>(0, dy)).w
+                + g1 * (capture_read_at(pos + vec2<i32>(-1, dy)).w + capture_read_at(pos + vec2<i32>(1, dy)).w);
+            if r == 2 {
+                row = row + g2 * (capture_read_at(pos + vec2<i32>(-2, dy)).w + capture_read_at(pos + vec2<i32>(2, dy)).w);
+            }
+            sum = sum + wy * row;
+        }
+        let w5 = 1.0 + 2.0 * (g1 + g2);
+        let w3 = 1.0 + 2.0 * g1;
+        return sum / ((1.0 + 2.0 * g1) * w5 + 2.0 * g2 * w3);
+    }
+    let g3 = exp(9.0 * inv);
+    let g4 = exp(16.0 * inv);
+    var sum = 0.0;
+    for (var dy = -4; dy <= 4; dy = dy + 1) {
+        let ay = abs(dy);
+        let wy = select(select(select(select(1.0, g1, ay == 1), g2, ay == 2), g3, ay == 3), g4, ay == 4);
+        var row = capture_read_at(pos + vec2<i32>(0, dy)).w
+            + g1 * (capture_read_at(pos + vec2<i32>(-1, dy)).w + capture_read_at(pos + vec2<i32>(1, dy)).w)
+            + g2 * (capture_read_at(pos + vec2<i32>(-2, dy)).w + capture_read_at(pos + vec2<i32>(2, dy)).w);
+        if ay <= 3 {
+            row = row + g3 * (capture_read_at(pos + vec2<i32>(-3, dy)).w + capture_read_at(pos + vec2<i32>(3, dy)).w);
+        }
+        if ay <= 2 {
+            row = row + g4 * (capture_read_at(pos + vec2<i32>(-4, dy)).w + capture_read_at(pos + vec2<i32>(4, dy)).w);
+        }
+        sum = sum + wy * row;
+    }
+    let w9 = 1.0 + 2.0 * (g1 + g2 + g3 + g4);
+    let w7 = 1.0 + 2.0 * (g1 + g2 + g3);
+    let w5 = 1.0 + 2.0 * (g1 + g2);
+    return sum / ((1.0 + 2.0 * (g1 + g2)) * w9 + 2.0 * g3 * w7 + 2.0 * g4 * w5);
+}
+
+fn capture_horiz_at(pos: vec2<i32>) -> f32 {
+    return textureLoad(capture_scene, Common::clamp_pos(pos), 0).x;
+}
+
+// Separable horizontal pass of the interior Gaussian blur for `estimate` (`.z`).
 @compute @workgroup_size(8, 8, 1)
-fn capture_divide(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+fn capture_divide_h(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     let gid = Common::dispatch_id(dispatch_gid);
     if gid.x >= Common::camera_uniforms.width || gid.y >= Common::camera_uniforms.height { return; }
     let pos = vec2<i32>(i32(gid.x), i32(gid.y));
 
+    let s = max(Common::camera_uniforms.capture_sharpening.x, 1e-7);
+    let inv = -1.0 / (2.0 * s * s);
+    let g1 = exp(inv);
+    let g2 = exp(4.0 * inv);
+    var sum = capture_read_at(pos).z
+        + g1 * (capture_read_at(pos + vec2<i32>(-1, 0)).z + capture_read_at(pos + vec2<i32>(1, 0)).z)
+        + g2 * (capture_read_at(pos + vec2<i32>(-2, 0)).z + capture_read_at(pos + vec2<i32>(2, 0)).z);
+    var w_1d = 1.0 + 2.0 * (g1 + g2);
+    if s >= CAPTURE_SMALL_SIGMA {
+        let g3 = exp(9.0 * inv);
+        let g4 = exp(16.0 * inv);
+        sum = sum
+            + g3 * (capture_read_at(pos + vec2<i32>(-3, 0)).z + capture_read_at(pos + vec2<i32>(3, 0)).z)
+            + g4 * (capture_read_at(pos + vec2<i32>(-4, 0)).z + capture_read_at(pos + vec2<i32>(4, 0)).z);
+        w_1d = w_1d + 2.0 * (g3 + g4);
+    }
+    textureStore(capture_write, pos, vec4<f32>(sum / w_1d, 0.0, 0.0, 0.0));
+}
+
+// Separable vertical pass of `capture_divide`: completes the exact circular
+// Gaussian (subtracting omitted corners when their weight is non-negligible,
+// and falling back to the direct 2D kernel on the outer 12 image-edge pixels
+// where sigma tapers).
+@compute @workgroup_size(8, 8, 1)
+fn capture_divide_v(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
+    if gid.x >= Common::camera_uniforms.width || gid.y >= Common::camera_uniforms.height { return; }
+    let pos = vec2<i32>(i32(gid.x), i32(gid.y));
     let center = capture_read_at(pos);
-    let blurred = capture_blur(pos, capture_sigma_at(pos), 2u);
+
+    var blurred = 0.0;
+    if capture_edge_distance(pos) < 12 {
+        blurred = capture_blur_direct_z(pos, capture_sigma_at(pos));
+    } else {
+        let s = max(Common::camera_uniforms.capture_sharpening.x, 1e-7);
+        let inv = -1.0 / (2.0 * s * s);
+        let g1 = exp(inv);
+        let g2 = exp(4.0 * inv);
+        if s < CAPTURE_SMALL_SIGMA {
+            let sum = capture_horiz_at(pos)
+                + g1 * (capture_horiz_at(pos + vec2<i32>(0, -1)) + capture_horiz_at(pos + vec2<i32>(0, 1)))
+                + g2 * (capture_horiz_at(pos + vec2<i32>(0, -2)) + capture_horiz_at(pos + vec2<i32>(0, 2)));
+            let w5 = 1.0 + 2.0 * (g1 + g2);
+            if s >= 0.45 {
+                let w3 = 1.0 + 2.0 * g1;
+                let corners = capture_read_at(pos + vec2<i32>(-2, -2)).z
+                    + capture_read_at(pos + vec2<i32>(2, -2)).z
+                    + capture_read_at(pos + vec2<i32>(-2, 2)).z
+                    + capture_read_at(pos + vec2<i32>(2, 2)).z;
+                let weight_sum = (1.0 + 2.0 * g1) * w5 + 2.0 * g2 * w3;
+                blurred = (sum * w5 - (g2 * g2) * corners) / weight_sum;
+            } else {
+                blurred = sum / w5;
+            }
+        } else {
+            let g3 = exp(9.0 * inv);
+            let g4 = exp(16.0 * inv);
+            let sum = capture_horiz_at(pos)
+                + g1 * (capture_horiz_at(pos + vec2<i32>(0, -1)) + capture_horiz_at(pos + vec2<i32>(0, 1)))
+                + g2 * (capture_horiz_at(pos + vec2<i32>(0, -2)) + capture_horiz_at(pos + vec2<i32>(0, 2)))
+                + g3 * (capture_horiz_at(pos + vec2<i32>(0, -3)) + capture_horiz_at(pos + vec2<i32>(0, 3)))
+                + g4 * (capture_horiz_at(pos + vec2<i32>(0, -4)) + capture_horiz_at(pos + vec2<i32>(0, 4)));
+            let w9 = 1.0 + 2.0 * (g1 + g2 + g3 + g4);
+            if s >= 0.85 {
+                let c34 = capture_read_at(pos + vec2<i32>(-4, -3)).z
+                    + capture_read_at(pos + vec2<i32>(4, -3)).z
+                    + capture_read_at(pos + vec2<i32>(-4, 3)).z
+                    + capture_read_at(pos + vec2<i32>(4, 3)).z
+                    + capture_read_at(pos + vec2<i32>(-3, -4)).z
+                    + capture_read_at(pos + vec2<i32>(3, -4)).z
+                    + capture_read_at(pos + vec2<i32>(-3, 4)).z
+                    + capture_read_at(pos + vec2<i32>(3, 4)).z;
+                let c44 = capture_read_at(pos + vec2<i32>(-4, -4)).z
+                    + capture_read_at(pos + vec2<i32>(4, -4)).z
+                    + capture_read_at(pos + vec2<i32>(-4, 4)).z
+                    + capture_read_at(pos + vec2<i32>(4, 4)).z;
+                let w7 = 1.0 + 2.0 * (g1 + g2 + g3);
+                let w5 = 1.0 + 2.0 * (g1 + g2);
+                let weight_sum = (1.0 + 2.0 * (g1 + g2)) * w9 + 2.0 * g3 * w7 + 2.0 * g4 * w5;
+                blurred = (sum * w9 - (g3 * g4) * c34 - (g4 * g4) * c44) / weight_sum;
+            } else {
+                blurred = sum / w9;
+            }
+        }
+    }
     // Too dark to divide by: a neutral ratio, so that the blur of the ratios
     // does not darken the estimates of the brighter pixels around it.
     let ratio = select(1.0, center.x / blurred, blurred >= CAPTURE_YMIN);
     textureStore(capture_write, pos, vec4<f32>(center.x, center.y, center.z, ratio));
 }
 
+// Separable horizontal pass of the interior Gaussian blur for `ratio` (`.w`).
 @compute @workgroup_size(8, 8, 1)
-fn capture_multiply(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+fn capture_multiply_h(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
+    if gid.x >= Common::camera_uniforms.width || gid.y >= Common::camera_uniforms.height { return; }
+    let pos = vec2<i32>(i32(gid.x), i32(gid.y));
+
+    let s = max(Common::camera_uniforms.capture_sharpening.x, 1e-7);
+    let inv = -1.0 / (2.0 * s * s);
+    let g1 = exp(inv);
+    let g2 = exp(4.0 * inv);
+    var sum = capture_read_at(pos).w
+        + g1 * (capture_read_at(pos + vec2<i32>(-1, 0)).w + capture_read_at(pos + vec2<i32>(1, 0)).w)
+        + g2 * (capture_read_at(pos + vec2<i32>(-2, 0)).w + capture_read_at(pos + vec2<i32>(2, 0)).w);
+    var w_1d = 1.0 + 2.0 * (g1 + g2);
+    if s >= CAPTURE_SMALL_SIGMA {
+        let g3 = exp(9.0 * inv);
+        let g4 = exp(16.0 * inv);
+        sum = sum
+            + g3 * (capture_read_at(pos + vec2<i32>(-3, 0)).w + capture_read_at(pos + vec2<i32>(3, 0)).w)
+            + g4 * (capture_read_at(pos + vec2<i32>(-4, 0)).w + capture_read_at(pos + vec2<i32>(4, 0)).w);
+        w_1d = w_1d + 2.0 * (g3 + g4);
+    }
+    textureStore(capture_write, pos, vec4<f32>(sum / w_1d, 0.0, 0.0, 0.0));
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn capture_multiply_v(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     let gid = Common::dispatch_id(dispatch_gid);
     if gid.x >= Common::camera_uniforms.width || gid.y >= Common::camera_uniforms.height { return; }
     let pos = vec2<i32>(i32(gid.x), i32(gid.y));
@@ -265,7 +473,62 @@ fn capture_multiply(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     let center = capture_read_at(pos);
     var estimate = center.z;
     if center.y > 0.0 {
-        estimate = estimate * capture_blur(pos, capture_sigma_at(pos), 3u);
+        var blurred = 0.0;
+        if capture_edge_distance(pos) < 12 {
+            blurred = capture_blur_direct_w(pos, capture_sigma_at(pos));
+        } else {
+            let s = max(Common::camera_uniforms.capture_sharpening.x, 1e-7);
+            let inv = -1.0 / (2.0 * s * s);
+            let g1 = exp(inv);
+            let g2 = exp(4.0 * inv);
+            if s < CAPTURE_SMALL_SIGMA {
+                let sum = capture_horiz_at(pos)
+                    + g1 * (capture_horiz_at(pos + vec2<i32>(0, -1)) + capture_horiz_at(pos + vec2<i32>(0, 1)))
+                    + g2 * (capture_horiz_at(pos + vec2<i32>(0, -2)) + capture_horiz_at(pos + vec2<i32>(0, 2)));
+                let w5 = 1.0 + 2.0 * (g1 + g2);
+                if s >= 0.45 {
+                    let w3 = 1.0 + 2.0 * g1;
+                    let corners = capture_read_at(pos + vec2<i32>(-2, -2)).w
+                        + capture_read_at(pos + vec2<i32>(2, -2)).w
+                        + capture_read_at(pos + vec2<i32>(-2, 2)).w
+                        + capture_read_at(pos + vec2<i32>(2, 2)).w;
+                    let weight_sum = (1.0 + 2.0 * g1) * w5 + 2.0 * g2 * w3;
+                    blurred = (sum * w5 - (g2 * g2) * corners) / weight_sum;
+                } else {
+                    blurred = sum / w5;
+                }
+            } else {
+                let g3 = exp(9.0 * inv);
+                let g4 = exp(16.0 * inv);
+                let sum = capture_horiz_at(pos)
+                    + g1 * (capture_horiz_at(pos + vec2<i32>(0, -1)) + capture_horiz_at(pos + vec2<i32>(0, 1)))
+                    + g2 * (capture_horiz_at(pos + vec2<i32>(0, -2)) + capture_horiz_at(pos + vec2<i32>(0, 2)))
+                    + g3 * (capture_horiz_at(pos + vec2<i32>(0, -3)) + capture_horiz_at(pos + vec2<i32>(0, 3)))
+                    + g4 * (capture_horiz_at(pos + vec2<i32>(0, -4)) + capture_horiz_at(pos + vec2<i32>(0, 4)));
+                let w9 = 1.0 + 2.0 * (g1 + g2 + g3 + g4);
+                if s >= 0.85 {
+                    let c34 = capture_read_at(pos + vec2<i32>(-4, -3)).w
+                        + capture_read_at(pos + vec2<i32>(4, -3)).w
+                        + capture_read_at(pos + vec2<i32>(-4, 3)).w
+                        + capture_read_at(pos + vec2<i32>(4, 3)).w
+                        + capture_read_at(pos + vec2<i32>(-3, -4)).w
+                        + capture_read_at(pos + vec2<i32>(3, -4)).w
+                        + capture_read_at(pos + vec2<i32>(-3, 4)).w
+                        + capture_read_at(pos + vec2<i32>(3, 4)).w;
+                    let c44 = capture_read_at(pos + vec2<i32>(-4, -4)).w
+                        + capture_read_at(pos + vec2<i32>(4, -4)).w
+                        + capture_read_at(pos + vec2<i32>(-4, 4)).w
+                        + capture_read_at(pos + vec2<i32>(4, 4)).w;
+                    let w7 = 1.0 + 2.0 * (g1 + g2 + g3);
+                    let w5 = 1.0 + 2.0 * (g1 + g2);
+                    let weight_sum = (1.0 + 2.0 * (g1 + g2)) * w9 + 2.0 * g3 * w7 + 2.0 * g4 * w5;
+                    blurred = (sum * w9 - (g3 * g4) * c34 - (g4 * g4) * c44) / weight_sum;
+                } else {
+                    blurred = sum / w9;
+                }
+            }
+        }
+        estimate = estimate * blurred;
     }
     textureStore(capture_write, pos, vec4<f32>(center.x, center.y, estimate, center.z));
 }

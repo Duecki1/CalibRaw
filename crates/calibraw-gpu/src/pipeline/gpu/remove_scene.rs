@@ -265,6 +265,7 @@ pub(super) fn create_remove_composite_program(
     scene_view: &wgpu::TextureView,
     patch_view: &wgpu::TextureView,
     output_view: &wgpu::TextureView,
+    pipeline_cache: Option<&PersistentGpuPipelineCache>,
 ) -> Result<(wgpu::ComputePipeline, wgpu::BindGroup, wgpu::Buffer)> {
     let layout = create_bind_group_layout(
         device,
@@ -313,7 +314,10 @@ pub(super) fn create_remove_composite_program(
         &pipeline_layout,
         &module,
         "composite_remove_patch",
-        None,
+        pipeline_cache.map(PersistentGpuPipelineCache::raw),
     );
+    if let Some(cache) = pipeline_cache {
+        cache.note_compiled();
+    }
     Ok((pipeline, bind_group, params_buffer))
 }

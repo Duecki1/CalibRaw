@@ -129,6 +129,7 @@ impl<'a> OutputFinish<'a> {
         device: &wgpu::Device,
         footprint: &GeometryFootprint<'_>,
         spec: OutputFinishSpec<'a>,
+        pipeline_cache: Option<&PersistentGpuPipelineCache>,
     ) -> Result<Self> {
         let [width, band_rows] = footprint.band_size();
         anyhow::ensure!(
@@ -288,8 +289,11 @@ impl<'a> OutputFinish<'a> {
             &pipeline_layout,
             &module,
             "finish_rows",
-            None,
+            pipeline_cache.map(PersistentGpuPipelineCache::raw),
         );
+        if let Some(cache) = pipeline_cache {
+            cache.note_compiled();
+        }
         scopes.finish("create the export output finishing pass")?;
         Ok(Self {
             spec,

@@ -214,13 +214,33 @@ impl PassWork {
     }
 }
 
-/// The first rows a band can start at, one uniform per workgroup row, bound
-/// with a dynamic offset as `dispatch_band` (common.wgsl).
+/// Horizontal step (in pixels, 4 workgroups of 8) between precomputed X-origin
+/// slabs in [`DispatchBands`] for bounded export tile dispatches.
+const REGION_X_STEP: u32 = 32;
+/// Number of non-zero X-origin slabs (covering origins 32..=512 px).
+const REGION_X_SLABS: u32 = 16;
+
+/// Sub-rectangle of a 2D image pass to dispatch, in workgroup coordinates.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DispatchRect {
+    /// 0 for `origin.x = 0`, or `1..=REGION_X_SLABS` for `origin.x = x_slab * 32`.
+    x_slab: u32,
+    columns: u32,
+    row_start: u32,
+    rows: u32,
+}
+
+/// The first rows (and optional X-origin slabs for export tiles) a band can
+/// start at, one uniform per band entry, bound with a dynamic offset as
+/// `dispatch_band` (common.wgsl). Immutable after creation so concurrent
+/// submissions and overlapping export tiles never race on it.
 pub(super) struct DispatchBands {
     buffer: wgpu::Buffer,
     /// Bytes between two entries.
     stride: u32,
     entries: u32,
+    /// Rows per non-zero X-origin slab (0 when bounded X slabs are not allocated).
+    region_rows: u32,
     _reservation: GpuBudgetReservation,
 }
 
@@ -228,7 +248,9 @@ impl DispatchBands {
     /// Cover every supported 2D texture grid, including effect maps larger
     /// than the source image and padded pyramid levels. Bind groups retain
     /// this buffer, so its capacity cannot grow when an effect is enabled.
-    pub(super) fn new(device: &wgpu::Device) -> anyhow::Result<Self> {
+    /// `region_rows` reserves immutable X-origin slabs (for export tiles) up
+    /// to that many workgroup rows; pass 0 for previews.
+    pub(super) fn new(device: &wgpu::Device, region_rows: u32) -> anyhow::Result<Self> {
         let stride = device
             .limits()
             .min_uniform_buffer_offset_alignment
@@ -238,15 +260,31 @@ impl DispatchBands {
             .max_texture_dimension_2d
             .div_ceil(WORKGROUP_ROWS)
             .max(1);
+        let region_rows = region_rows.min(entries);
+        let total_entries = u64::from(entries) + u64::from(REGION_X_SLABS) * u64::from(region_rows);
         let reservation = GpuBudgetReservation::acquire_bytes(
             device,
             "dispatch band origins",
-            u64::from(stride) * u64::from(entries),
+            u64::from(stride) * total_entries,
         )?;
-        let mut bytes = vec![0u8; stride as usize * entries as usize];
-        for (entry, band) in bytes.chunks_exact_mut(stride as usize).enumerate() {
-            let origin = [0u32, entry as u32 * WORKGROUP_ROWS, 0, 0];
-            band[..BAND_BYTES as usize].copy_from_slice(bytemuck::cast_slice(&origin));
+        let mut bytes = vec![0u8; stride as usize * total_entries as usize];
+        for row in 0..entries as usize {
+            let origin = [0u32, row as u32 * WORKGROUP_ROWS, 0, 0];
+            let offset = row * stride as usize;
+            bytes[offset..offset + BAND_BYTES as usize]
+                .copy_from_slice(bytemuck::cast_slice(&origin));
+        }
+        if region_rows > 0 {
+            for slab in 1..=REGION_X_SLABS {
+                let origin_x = slab * REGION_X_STEP;
+                let base_entry = entries as usize + (slab - 1) as usize * region_rows as usize;
+                for row in 0..region_rows as usize {
+                    let origin = [origin_x, row as u32 * WORKGROUP_ROWS, 0, 0];
+                    let offset = (base_entry + row) * stride as usize;
+                    bytes[offset..offset + BAND_BYTES as usize]
+                        .copy_from_slice(bytemuck::cast_slice(&origin));
+                }
+            }
         }
         let buffer = super::resources::create_initialized_buffer(
             device,
@@ -258,6 +296,7 @@ impl DispatchBands {
             buffer,
             stride,
             entries,
+            region_rows,
             _reservation: reservation,
         })
     }
@@ -273,9 +312,45 @@ impl DispatchBands {
         }
     }
 
-    /// The dynamic offset of the band that starts at workgroup row `row`.
-    fn offset(&self, row: u32) -> Option<u32> {
-        (row < self.entries).then(|| row * self.stride)
+    /// Computes a [`DispatchRect`] covering tile-local pixel rectangle
+    /// `[rx, ry, rw, rh]` inside a `width`×`height` image.
+    pub(super) fn rect_for(
+        &self,
+        [rx, ry, rw, rh]: [u32; 4],
+        width: u32,
+        height: u32,
+    ) -> DispatchRect {
+        let x_start = rx.min(width);
+        let x_end = rx.saturating_add(rw).min(width);
+        let y_start = ry.min(height);
+        let y_end = ry.saturating_add(rh).min(height);
+        let y0_wg = y_start / WORKGROUP_ROWS;
+        let y1_wg = y_end.div_ceil(WORKGROUP_ROWS);
+        let x_slab = if self.region_rows > 0 && y1_wg <= self.region_rows {
+            (x_start / REGION_X_STEP).min(REGION_X_SLABS)
+        } else {
+            0
+        };
+        let origin_x = x_slab * REGION_X_STEP;
+        let columns = x_end.saturating_sub(origin_x).div_ceil(WORKGROUP_ROWS);
+        DispatchRect {
+            x_slab,
+            columns,
+            row_start: y0_wg,
+            rows: y1_wg.saturating_sub(y0_wg),
+        }
+    }
+
+    /// The dynamic offset of the band starting at workgroup row `row` in `x_slab`.
+    fn offset(&self, row: u32, x_slab: u32) -> Option<u32> {
+        if x_slab == 0 {
+            (row < self.entries).then(|| row * self.stride)
+        } else if x_slab <= REGION_X_SLABS && row < self.region_rows {
+            let entry = self.entries + (x_slab - 1) * self.region_rows + row;
+            Some(entry * self.stride)
+        } else {
+            None
+        }
     }
 }
 
@@ -310,6 +385,8 @@ pub(super) struct PassDispatch<'a> {
     pub(super) workgroups: [u32; 3],
     /// The band origins bound in group 1.
     pub(super) bands: &'a DispatchBands,
+    /// Optional sub-rectangle to dispatch for banded 2D passes.
+    pub(super) region: Option<DispatchRect>,
     pub(super) work: PassWork,
     /// Which program of the entry point `pipeline` is; 0 for its only one.
     pub(super) variant: u64,
@@ -537,7 +614,15 @@ impl<'a> WorkEncoder<'a> {
     /// when it is encoded, so a pass measured while its first bands ran
     /// takes the rest in bands of the right size.
     pub(super) fn dispatch(&mut self, pass: PassDispatch<'_>) {
-        let [columns, rows, layers] = pass.workgroups;
+        let [mut columns, mut rows, layers] = pass.workgroups;
+        let (x_slab, row_start) = match pass.region {
+            Some(rect) if pass.work.banded => {
+                columns = rect.columns;
+                rows = rect.rows;
+                (rect.x_slab, rect.row_start)
+            }
+            _ => (0, 0),
+        };
         if columns == 0 || rows == 0 || layers == 0 {
             return;
         }
@@ -546,8 +631,9 @@ impl<'a> WorkEncoder<'a> {
         let row_workgroups = u64::from(columns) * u64::from(layers);
         let banded = pass.work.banded && !matches!(self.target, Target::Discard);
 
-        let mut row = 0;
-        while row < rows {
+        let row_end = row_start + rows;
+        let mut row = row_start;
+        while row < row_end {
             if crate::gpu_errors::device_was_lost() {
                 return;
             }
@@ -556,9 +642,9 @@ impl<'a> WorkEncoder<'a> {
             // missing origin: that would bypass both execution bounds.
             let offset = pass
                 .bands
-                .offset(row)
+                .offset(row, x_slab)
                 .expect("dispatch band table covers every supported 2D texture row");
-            let left = rows - row;
+            let left = row_end - row;
             let cost = costs().per_workgroup(key);
             let estimate = |band_rows: u32| {
                 cost.map(|nanoseconds| {
@@ -586,7 +672,7 @@ impl<'a> WorkEncoder<'a> {
                 band = band.min(u32::try_from(limit).unwrap_or(u32::MAX));
             }
             let band_estimate = estimate(band);
-            let whole_pass = row == 0 && band == rows;
+            let whole_pass = row == row_start && band == rows;
             // A band is a chunk of its own; whole passes share a chunk until
             // it reaches the target.
             // A driver-bounded band on a worker must also bound the queue

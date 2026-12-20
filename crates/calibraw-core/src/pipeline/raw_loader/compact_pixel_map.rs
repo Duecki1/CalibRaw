@@ -64,6 +64,7 @@ impl<T> CompactPixelMap<T> {
         &self.values
     }
 
+    #[inline]
     fn storage_index(&self, index: usize) -> usize {
         // Dense maps and uniform black levels are common in the full-resolution
         // processing loops. Neither needs the divisions used for a CFA tile.
@@ -76,8 +77,56 @@ impl<T> CompactPixelMap<T> {
         let width = self.width.max(1) as usize;
         let x = index % width;
         let y = index / width;
-        (y % self.storage_height.max(1) as usize) * self.storage_width.max(1) as usize
-            + (x % self.storage_width.max(1) as usize)
+        self.storage_coord_index(x, y)
+    }
+
+    #[inline]
+    fn storage_coord_index(&self, x: usize, y: usize) -> usize {
+        if self.values.len() == 1 {
+            return 0;
+        }
+        let sw = self.storage_width.max(1) as usize;
+        let sh = self.storage_height.max(1) as usize;
+        if sw == self.width as usize && sh == self.height as usize {
+            return y * sw + x;
+        }
+        let sy = if sh.is_power_of_two() {
+            y & (sh - 1)
+        } else {
+            y % sh
+        };
+        let sx = if sw.is_power_of_two() {
+            x & (sw - 1)
+        } else {
+            x % sw
+        };
+        sy * sw + sx
+    }
+
+    /// The value at `(x, y)` without converting through a flat pixel index.
+    #[inline]
+    pub fn at(&self, x: usize, y: usize) -> &T {
+        debug_assert!(x < self.width as usize && y < self.height as usize);
+        &self.values[self.storage_coord_index(x, y)]
+    }
+
+    /// The repeating slice of values for row `y`: column `x` reads
+    /// `pattern[x % pattern.len()]` (or `pattern[x & (len - 1)]` for power-of-two
+    /// lengths such as a 2x2 Bayer pattern).
+    #[inline]
+    pub fn row_pattern(&self, y: usize) -> &[T] {
+        if self.values.len() == 1 {
+            return &self.values;
+        }
+        let sw = self.storage_width.max(1) as usize;
+        let sh = self.storage_height.max(1) as usize;
+        let sy = if sh.is_power_of_two() {
+            y & (sh - 1)
+        } else {
+            y % sh
+        };
+        let start = sy * sw;
+        &self.values[start..start + sw]
     }
 
     pub fn get(&self, index: usize) -> Option<&T> {

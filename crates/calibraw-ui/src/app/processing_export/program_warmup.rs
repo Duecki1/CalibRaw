@@ -164,6 +164,7 @@ impl WarmupJob {
                 masks: &masks,
                 geometry,
                 look: look.as_ref(),
+                full_dimensions: None,
             },
         );
         calibraw_core::diagnostics::record(match result {

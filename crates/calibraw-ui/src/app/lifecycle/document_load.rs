@@ -1351,10 +1351,29 @@ fn compile_preview_programs_ahead(ahead: PreviewProgramsAhead<'_>) {
                     mask_count,
                 ),
             };
-            let proxy = if original.width.max(original.height) <= spec.max_edge {
-                original
+            let (proxy, full_dimensions) = if original.width.max(original.height) <= spec.max_edge {
+                (original, None)
             } else {
-                Arc::new(build_proxy(&original, spec))
+                // Only a 64 px tile is needed to compile the edit's programs;
+                // binning a matching corner region gives the same binned layout
+                // without binning the entire photo a second time beside open.
+                let max_edge = spec.max_edge.max(1);
+                let scale = f64::from(max_edge) / f64::from(original.width.max(original.height));
+                let full_w = (f64::from(original.width) * scale).round().max(1.0) as u32;
+                let full_h = (f64::from(original.height) * scale).round().max(1.0) as u32;
+                let region_w =
+                    ((64.0 / scale).ceil() as u32).clamp(65.min(original.width), original.width);
+                let region_h =
+                    ((64.0 / scale).ceil() as u32).clamp(65.min(original.height), original.height);
+                let sample = crate::pipeline::build_region_proxy(
+                    &original,
+                    0,
+                    0,
+                    region_w,
+                    region_h,
+                    ProxySpec { max_edge: 64 },
+                );
+                (Arc::new(sample), Some([full_w, full_h]))
             };
             let target = match (&retained, &shared) {
                 (Some(template), _) => crate::pipeline::EditPrograms::Template(template),
@@ -1372,6 +1391,7 @@ fn compile_preview_programs_ahead(ahead: PreviewProgramsAhead<'_>) {
                     masks: &masks,
                     geometry,
                     look: None,
+                    full_dimensions,
                 },
             );
             calibraw_core::diagnostics::record(match result {

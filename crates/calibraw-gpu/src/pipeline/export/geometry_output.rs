@@ -7,6 +7,7 @@
 //! the region's pixels are those a whole development would give.
 
 use super::*;
+use crate::pipeline::PersistentGpuPipelineCache;
 
 /// Rows resampled ahead of the encoder: two of the resampler's bands, about 7 MB of linear rows
 /// or 2.4 MB of finished 8-bit rows for a 4,688 px wide output.
@@ -28,6 +29,9 @@ pub(super) fn render_geometry_output<W: Write + Send>(
         window.raster_width,
         window.raster_height,
     );
+    let pipeline_cache = context
+        .program_prewarm
+        .and_then(|prewarm| prewarm.load_pipeline_cache(context.device));
     let mut watch_gpu = export_gpu_watcher(context.events, context.cancellation);
     let footprint = GeometryFootprint::find(
         context.device,
@@ -35,6 +39,7 @@ pub(super) fn render_geometry_output<W: Write + Send>(
         map,
         [window.left, window.top, window.width, window.height],
         GpuWait::Watched(&mut watch_gpu),
+        pipeline_cache.as_deref(),
     )?;
     let region = footprint.source_region();
     let linear = match region {
@@ -94,15 +99,23 @@ pub(super) fn render_geometry_output<W: Write + Send>(
         sharpen_strength,
         watermark.as_ref(),
         protection.as_ref(),
+        pipeline_cache.as_deref(),
     );
     let (encoding, finishing) = match gpu_finish {
         Some(mut finish) => {
-            let writing =
-                resample_and_encode(context, &footprint, source, &mut finish, wait, |row| {
+            let writing = resample_and_encode(
+                context,
+                &footprint,
+                source,
+                &mut finish,
+                wait,
+                pipeline_cache.as_deref(),
+                |row| {
                     output
                         .write_all(&row_format.unpack_finished(row))
                         .context("write output row")
-                })?;
+                },
+            )?;
             (writing, "finished on the GPU, written")
         }
         None => {
@@ -112,15 +125,25 @@ pub(super) fn render_geometry_output<W: Write + Send>(
                     .with_protection(protection);
             let output_transform = request.color.transform.as_ref();
             let mut rows = LinearRows::new(context.device, &footprint)?;
-            let encoding =
-                resample_and_encode(context, &footprint, source, &mut rows, wait, |row| {
-                    output_sharpen.push_row(row, output_transform, row_format, output)
-                })?;
+            let encoding = resample_and_encode(
+                context,
+                &footprint,
+                source,
+                &mut rows,
+                wait,
+                pipeline_cache.as_deref(),
+                |row| output_sharpen.push_row(row, output_transform, row_format, output),
+            )?;
             let started = Instant::now();
             output_sharpen.finish(output_transform, row_format, output)?;
             (encoding + started.elapsed(), "sharpened and encoded")
         }
     };
+    if let Some(cache) = &pipeline_cache {
+        if let Err(error) = cache.persist_if_changed() {
+            log::warn!("could not save the GPU pipeline cache: {error:#}");
+        }
+    }
     calibraw_core::diagnostics::record(format!(
         "Export geometry and output finishing finished in {:.3}s ({:.3}s with rows {finishing} on their own thread): {}x{}",
         finalize_started.elapsed().as_secs_f64(),
@@ -135,6 +158,7 @@ pub(super) fn render_geometry_output<W: Write + Send>(
 /// `None`, with the reason recorded, when the CPU finishes them: other output spaces have no
 /// GPU encoding, a float master is neither sharpened nor encoded, and a device without room
 /// for the pass still exports.
+#[allow(clippy::too_many_arguments)]
 fn gpu_output_finish<'a>(
     device: &wgpu::Device,
     request: &ExportRequest<'_>,
@@ -143,6 +167,7 @@ fn gpu_output_finish<'a>(
     sharpen_strength: f32,
     watermark: Option<&'a PreparedWatermark>,
     protection: Option<&'a GraphicsProtection>,
+    pipeline_cache: Option<&PersistentGpuPipelineCache>,
 ) -> Option<OutputFinish<'a>> {
     let samples = row_format.finished_samples()?;
     if !request.color.is_srgb() {
@@ -159,7 +184,7 @@ fn gpu_output_finish<'a>(
         watermark: watermark.map(|watermark| watermark as &dyn FinishOverlay),
         protection: protection.map(|protection| protection as &dyn FinishProtection),
     };
-    OutputFinish::new(device, footprint, spec)
+    OutputFinish::new(device, footprint, spec, pipeline_cache)
         .inspect_err(|error| {
             calibraw_core::diagnostics::record(format!(
                 "Export rows are finished on the CPU: the GPU pass could not be set up: {error:#}"
@@ -177,6 +202,7 @@ fn resample_and_encode<B: ResampledBands>(
     source: GeometrySource<'_>,
     bands: &mut B,
     wait: GpuWait<'_>,
+    pipeline_cache: Option<&PersistentGpuPipelineCache>,
     mut encode: impl FnMut(B::Row) -> Result<()> + Send,
 ) -> Result<Duration>
 where
@@ -194,6 +220,7 @@ where
                 source,
                 bands,
                 wait,
+                pipeline_cache,
                 |row| {
                     ensure_export_not_cancelled(context.cancellation)?;
                     rows.send(row)

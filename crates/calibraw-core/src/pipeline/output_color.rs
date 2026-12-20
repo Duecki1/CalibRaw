@@ -8,11 +8,12 @@
 //! sample rounding.
 
 use super::color_profile::{
-    compress_display_brightness, compress_gamut_distances, display_linear_rec2020_to_srgb,
-    gamut_reach, rgb_fits_display,
+    compress_display_brightness, compress_gamut_distances, display_linear_rec2020_to_linear_srgb,
+    display_linear_rec2020_to_srgb, gamut_reach, rgb_fits_display,
 };
 use crate::color_math::{rec2020_to_linear_srgb, srgb_decode, srgb_encode};
 use crate::matrix::{transform, Matrix3};
+use std::sync::LazyLock;
 
 /// The ICC profile connection space white (ICC.1, the PCS illuminant field),
 /// D50 rounded to four decimals as every ICC profile records it.
@@ -250,6 +251,29 @@ impl OutputTransform {
         if self.space == OutputColorSpace::Srgb && !self.developed {
             return display_linear_rec2020_to_srgb(rgb);
         }
+        self.transform_linear_output(rgb)
+            .map(|value| self.transfer.encode(value))
+    }
+
+    /// 8-bit encoded output RGB for display-linear Rec.2020 `rgb`.
+    ///
+    /// For sRGB (`IEC 61966-2-1`), avoids per-sample `powf` via a bit-exact
+    /// monotonic threshold table covering all `f32` values in `[0, 1]`.
+    #[inline]
+    pub fn transform_rgb_u8(&self, rgb: [f32; 3]) -> [u8; 3] {
+        if self.space == OutputColorSpace::Srgb {
+            let linear = if !self.developed {
+                display_linear_rec2020_to_linear_srgb(rgb)
+            } else {
+                self.transform_linear_output(rgb)
+            };
+            return linear.map(srgb_linear_to_u8);
+        }
+        self.transform_rgb(rgb)
+            .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
+    }
+
+    fn transform_linear_output(&self, rgb: [f32; 3]) -> [f32; 3] {
         let srgb = rec2020_to_linear_srgb(rgb);
         let to_output = |value| {
             if self.space == OutputColorSpace::Srgb {
@@ -263,12 +287,11 @@ impl OutputTransform {
                 compress_display_brightness(srgb, |color| rgb_fits_display(to_output(color)));
             compress_gamut_distances(to_output(within_white), self.reach)
         };
-        let mapped = if self.developed {
+        if self.developed {
             map_developed_rgb(to_output(srgb), compress)
         } else {
             compress()
-        };
-        mapped.map(|value| self.transfer.encode(value))
+        }
     }
 
     /// Encoded output RGB in `[0, 1]` for `srgb`, an sRGB-encoded colour in
@@ -413,4 +436,53 @@ fn invert64(m: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
     let determinant =
         m[0][0] * adjugate[0][0] + m[0][1] * adjugate[1][0] + m[0][2] * adjugate[2][0];
     (determinant.abs() > 1e-12).then(|| adjugate.map(|row| row.map(|value| value / determinant)))
+}
+
+struct Srgb8Table {
+    base: [u8; 4096],
+    threshold: [f32; 256],
+}
+
+/// Exact 8-bit sRGB encoding of `linear` in `[0, 1]`, bit-identical to
+/// `(srgb_encode(linear).clamp(0.0, 1.0) * 255.0).round() as u8` without
+/// per-sample `powf`.
+///
+/// The steepest slope of `255 * srgb_encode(x)` on `[0, 1]` is `255 * 12.92`
+/// near 0, so over a bucket of width `1 / 4096` the encoded value rises by at
+/// most `0.804 < 1.0`. Every bucket therefore spans at most one integer
+/// transition, resolved by comparing `linear` against the exact `f32` threshold
+/// for `base -> base + 1`.
+#[inline]
+fn srgb_linear_to_u8(linear: f32) -> u8 {
+    static TABLE: LazyLock<Srgb8Table> = LazyLock::new(|| {
+        let exact = |x: f32| (srgb_encode(x).clamp(0.0, 1.0) * 255.0).round() as u8;
+        let base = std::array::from_fn(|i| exact(i as f32 / 4096.0));
+        let mut threshold = [f32::INFINITY; 256];
+        for (code, slot) in threshold.iter_mut().enumerate().take(255) {
+            let target = (code + 1) as u8;
+            let mut lo = 0.0f32.to_bits();
+            let mut hi = 1.0f32.to_bits();
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if exact(f32::from_bits(mid)) >= target {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            *slot = f32::from_bits(lo);
+        }
+        Srgb8Table { base, threshold }
+    });
+    if linear.is_nan() || linear <= 0.0 {
+        return 0;
+    }
+    if linear >= 1.0 {
+        return 255;
+    }
+    let table = &*TABLE;
+    // Multiplying a normal f32 by 4096.0 (2^12) is exact, so `index / 4096 <= linear`.
+    let index = ((linear * 4096.0) as usize).min(4095);
+    let base = table.base[index];
+    base + u8::from(linear >= table.threshold[usize::from(base)])
 }

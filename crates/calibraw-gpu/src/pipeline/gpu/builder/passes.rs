@@ -38,19 +38,23 @@ pub(in crate::pipeline::gpu) const XTRANS_SMOOTHING_PASS: usize = 10;
 /// The capture deconvolution passes (capture_deconvolution.wgsl) in plan
 /// order; `encode_capture_deconvolution` repeats the divide and multiply
 /// passes once per iteration.
-pub(in crate::pipeline::gpu) const CAPTURE_DECONVOLUTION_ENTRIES: [&str; 7] = [
+pub(in crate::pipeline::gpu) const CAPTURE_DECONVOLUTION_ENTRIES: [&str; 9] = [
     "capture_prepare",
     "capture_mask_horizontal",
     "capture_mask_vertical",
-    "capture_divide",
-    "capture_multiply",
+    "capture_divide_h",
+    "capture_divide_v",
+    "capture_multiply_h",
+    "capture_multiply_v",
     "capture_apply",
     "capture_store",
 ];
 pub(in crate::pipeline::gpu) const CAPTURE_PREPARE_PASS: usize = 0;
-pub(in crate::pipeline::gpu) const CAPTURE_DIVIDE_PASS: usize = 3;
-pub(in crate::pipeline::gpu) const CAPTURE_MULTIPLY_PASS: usize = 4;
-pub(in crate::pipeline::gpu) const CAPTURE_APPLY_PASS: usize = 5;
+pub(in crate::pipeline::gpu) const CAPTURE_DIVIDE_H_PASS: usize = 3;
+pub(in crate::pipeline::gpu) const CAPTURE_DIVIDE_V_PASS: usize = 4;
+pub(in crate::pipeline::gpu) const CAPTURE_MULTIPLY_H_PASS: usize = 5;
+pub(in crate::pipeline::gpu) const CAPTURE_MULTIPLY_V_PASS: usize = 6;
+pub(in crate::pipeline::gpu) const CAPTURE_APPLY_PASS: usize = 7;
 
 /// Where every program sits in the pass list. Program templates share
 /// compiled programs by position, so bind group layouts, pass assembly and
@@ -72,7 +76,6 @@ pub(in crate::pipeline::gpu) struct StageIndices {
     pub(in crate::pipeline::gpu) demosaic_dual_end_index: usize,
     pub(in crate::pipeline::gpu) demosaic_finish_index: usize,
     pub(in crate::pipeline::gpu) color_denoise_start_index: usize,
-    pub(in crate::pipeline::gpu) color_denoise_end_index: usize,
     pub(in crate::pipeline::gpu) tone_prepare_pass_index: usize,
     /// The horizontal tone-guide blur; the vertical one follows.
     pub(in crate::pipeline::gpu) tone_blur_pass_index: usize,
@@ -227,7 +230,6 @@ impl StageIndices {
             demosaic_dual_end_index: demosaic_finish_index,
             demosaic_finish_index,
             color_denoise_start_index,
-            color_denoise_end_index: tone_prepare_pass_index,
             tone_prepare_pass_index,
             tone_blur_pass_index,
             tone_reduce_pass_index,
@@ -302,6 +304,9 @@ fn ensure_planned(passes: &[Pass], planned: usize, what: &str) -> Result<()> {
 
 pub(in crate::pipeline::gpu) struct AssembledPasses {
     pub(in crate::pipeline::gpu) passes: Vec<Pass>,
+    /// `color_denoise_scale_8` writing directly back to `scene` (instead of
+    /// `tex2`), so `Balanced` colour denoise skips the disabled scales 16 and 32.
+    pub(in crate::pipeline::gpu) color_denoise_scale_8_to_scene_pass: Pass,
     pub(in crate::pipeline::gpu) post_blur_glow_passes: Vec<Pass>,
     pub(in crate::pipeline::gpu) post_blur_pixelate_blocks_pass: Pass,
     pub(in crate::pipeline::gpu) post_blur_render_pass: Pass,
@@ -320,7 +325,7 @@ struct PassAssembler<'a> {
     bgl_effects: &'a wgpu::BindGroupLayout,
     /// The modules of the programs compiled per effect set
     /// (`effect_programs`), shared by the programs assembled here.
-    effect_modules: Arc<EffectModules>,
+    effect_modules: Option<Arc<EffectModules>>,
     /// Whether the Bayer finish passes read the stored RCD reference
     /// ([`stores_rcd_reference`]).
     stores_rcd_reference: bool,
@@ -330,7 +335,7 @@ struct PassAssembler<'a> {
 impl PassAssembler<'_> {
     fn make_pass(
         &mut self,
-        shader: Option<&wgpu::ShaderModule>,
+        shader: Option<&Arc<LazyShaderModule>>,
         entry: &str,
         bgl: &wgpu::BindGroupLayout,
         bindings: impl Into<PassBindings>,
@@ -342,6 +347,10 @@ impl PassAssembler<'_> {
             template.pipelines[program_index].clone()
         } else {
             let shader = shader.expect("shader module exists without a program template");
+            let effect_modules = self
+                .effect_modules
+                .as_ref()
+                .expect("effect modules exist without a program template");
             let layouts = [
                 bgl.clone(),
                 self.bgl_scene_tone.clone(),
@@ -349,13 +358,13 @@ impl PassAssembler<'_> {
             ];
             Arc::new(ComputeProgram {
                 device: self.device.clone(),
-                shader: shader.clone(),
+                shader: Arc::clone(shader),
                 effects: EffectPrograms::for_entry(
                     self.device,
                     layouts.clone(),
                     entry,
                     self.pipeline_cache.cloned(),
-                    &self.effect_modules,
+                    effect_modules,
                 ),
                 layouts,
                 work: PassWork::for_entry(self.device, entry),
@@ -407,7 +416,10 @@ pub(in crate::pipeline::gpu) fn assemble_passes(
         pipeline_cache,
         bgl_scene_tone: &layouts.bgl_scene_tone,
         bgl_effects: &layouts.bgl_effects,
-        effect_modules: EffectModules::new(device, work_format, cfa_kind),
+        effect_modules: shaders
+            .library
+            .as_ref()
+            .map(|lib| EffectModules::new(Arc::clone(lib))),
         stores_rcd_reference: stores_rcd_reference(work_format),
         next_program_index: 0,
     };
@@ -941,7 +953,9 @@ pub(in crate::pipeline::gpu) fn assemble_passes(
     for (index, entry) in CAPTURE_DECONVOLUTION_ENTRIES.into_iter().enumerate() {
         let layout = match index {
             CAPTURE_PREPARE_PASS => &layouts.bgl_capture_prepare,
-            CAPTURE_APPLY_PASS => &layouts.bgl_capture_apply,
+            CAPTURE_DIVIDE_V_PASS | CAPTURE_MULTIPLY_V_PASS | CAPTURE_APPLY_PASS => {
+                &layouts.bgl_capture_apply
+            }
             // The others read one work texture into another, like a colour
             // denoise scale.
             _ => &layouts.bgl_color_denoise,
@@ -954,6 +968,17 @@ pub(in crate::pipeline::gpu) fn assemble_passes(
             image_workgroups,
         ));
     }
+
+    // Scale 8 reads `tex1` (not `scene`), so Balanced quality can write its
+    // output straight back to `scene` using scale 32's bind group (`tex1 -> scene`)
+    // and skip the disabled scales 16 and 32 completely.
+    let color_denoise_scale_8_to_scene_pass = Pass {
+        pipeline: passes[indices.color_denoise_start_index + 3]
+            .pipeline
+            .clone(),
+        bindings: groups.bg_color_denoise[5].clone().into(),
+        workgroups: image_workgroups,
+    };
 
     // These variants reuse the programs above with bind groups that read tex2:
     // the mask-blurred scene, or whatever else last wrote there.
@@ -998,6 +1023,7 @@ pub(in crate::pipeline::gpu) fn assemble_passes(
 
     Ok(AssembledPasses {
         passes,
+        color_denoise_scale_8_to_scene_pass,
         post_blur_glow_passes,
         post_blur_pixelate_blocks_pass,
         post_blur_render_pass,

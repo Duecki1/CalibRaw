@@ -46,7 +46,10 @@ fn finish_apply_sensor_denoise(pos: vec2<i32>, rgb: vec3<f32>) -> vec3<f32> {
     if signal_strength <= 1e-6 { return rgb; }
 
     let center_signal = Noise::nr_signal(rgb);
-    let center_variance = Noise::nr_component_variance(rgb);
+    let center_signal_var = Noise::nr_signal_variance(rgb);
+    let detail = clamp(Common::camera_uniforms.noise_options.y, 0.0, 1.0);
+    let signal_sigma = mix(3.4, 1.7, detail);
+    let sigma_sq = signal_sigma * signal_sigma;
     var signal_sum = center_signal;
     var signal_weights = 1.0;
 
@@ -54,35 +57,40 @@ fn finish_apply_sensor_denoise(pos: vec2<i32>, rgb: vec3<f32>) -> vec3<f32> {
     for (var scale = 0; scale < 5; scale = scale + 1) {
         if scale >= scale_count { break; }
         let radius = Noise::nr_scale_radius(scale);
+        let radius_weight = 1.0 / (1.0 + 0.55 * f32(radius * radius));
+        let diag_weight = 0.72 * radius_weight;
         for (var direction_index = 0; direction_index < 8; direction_index = direction_index + 1) {
             let direction = Noise::NR_DIRECTIONS[direction_index];
             let sample = finish_reference_at(pos + direction * radius);
-            let spatial = Noise::nr_scale_spatial_weight(radius, direction);
+            let spatial = select(radius_weight, diag_weight, direction_index >= 4);
             let sample_signal = Noise::nr_signal(sample);
-            let sample_variance = Noise::nr_component_variance(sample);
-            let range_weight = Noise::nr_signal_range_weight(
+            let sample_signal_var = Noise::nr_signal_variance(sample);
+            let range_weight = Noise::nr_signal_range_weight_fast(
                 center_signal,
-                center_variance,
+                center_signal_var,
                 sample_signal,
-                sample_variance,
+                sample_signal_var,
+                sigma_sq,
                 spatial,
             );
             signal_sum += sample_signal * range_weight;
             signal_weights += range_weight;
         }
         if scale == 1 {
+            // Every knight offset has distance_squared = 1^2 + 2^2 = 5.
+            let knight_spatial = 1.0 / (1.0 + 0.55 * 5.0);
             for (var direction_index = 0; direction_index < 8; direction_index = direction_index + 1) {
                 let offset = Noise::NR_KNIGHT_DIRECTIONS[direction_index];
                 let sample = finish_reference_at(pos + offset);
-                let spatial = Noise::nr_offset_spatial_weight(offset);
                 let sample_signal = Noise::nr_signal(sample);
-                let sample_variance = Noise::nr_component_variance(sample);
-                let range_weight = Noise::nr_signal_range_weight(
+                let sample_signal_var = Noise::nr_signal_variance(sample);
+                let range_weight = Noise::nr_signal_range_weight_fast(
                     center_signal,
-                    center_variance,
+                    center_signal_var,
                     sample_signal,
-                    sample_variance,
-                    spatial,
+                    sample_signal_var,
+                    sigma_sq,
+                    knight_spatial,
                 );
                 signal_sum += sample_signal * range_weight;
                 signal_weights += range_weight;

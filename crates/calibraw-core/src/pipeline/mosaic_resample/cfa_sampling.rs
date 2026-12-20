@@ -34,11 +34,12 @@ pub(super) enum CfaFootprint {
 impl CfaFootprint {
     /// The samples of CFA colour `sample.channel` of `raw` around source
     /// position `sample.position`: samples of that colour only.
-    pub(super) fn locate(raw: &LoadedRaw, sample: CfaSample) -> Self {
+    #[inline]
+    pub(super) fn locate(raw: &LoadedRaw, sample: CfaSample, bayer_repeats_2: bool) -> Self {
         let [x, y] = sample.position;
         let finite = x.is_finite() && y.is_finite();
         let interpolated = match raw.cfa_kind {
-            CfaKind::Bayer if finite => bayer_phase_bilinear(raw, sample),
+            CfaKind::Bayer if finite => bayer_phase_bilinear(raw, sample, bayer_repeats_2),
             CfaKind::XTrans if finite => xtrans_same_color_weighted(raw, x, y, sample.channel),
             _ => None,
         };
@@ -103,10 +104,10 @@ fn xtrans_same_color_weighted(
             if sample_x < 0 || sample_x > max_x {
                 continue;
             }
-            let index = sample_y as usize * raw.width as usize + sample_x as usize;
-            if raw.color_indices[index] != channel {
+            if *raw.color_indices.at(sample_x as usize, sample_y as usize) != channel {
                 continue;
             }
+            let index = sample_y as usize * raw.width as usize + sample_x as usize;
             let dx = sample_x as f32 - x;
             let dy = sample_y as f32 - y;
             let distance_squared = dx * dx + dy * dy;
@@ -148,7 +149,12 @@ fn xtrans_same_color_weighted(
     })
 }
 
-fn bayer_phase_bilinear(raw: &LoadedRaw, sample: CfaSample) -> Option<CfaFootprint> {
+#[inline]
+fn bayer_phase_bilinear(
+    raw: &LoadedRaw,
+    sample: CfaSample,
+    bayer_repeats_2: bool,
+) -> Option<CfaFootprint> {
     let CfaSample {
         position: [x, y],
         channel,
@@ -162,21 +168,18 @@ fn bayer_phase_bilinear(raw: &LoadedRaw, sample: CfaSample) -> Option<CfaFootpri
         (y1 * raw.width + x0) as usize,
         (y1 * raw.width + x1) as usize,
     ];
-    // The four samples share both parities (`bayer_axis_samples` steps by two), so where the
-    // colour pattern repeats every two pixels, as a Bayer pattern does, they share one colour and
-    // the first stands for all. Any other layout is checked sample by sample.
-    let pattern_repeats_every_two =
-        raw.color_indices.storage_width() <= 2 && raw.color_indices.storage_height() <= 2;
-    let checked = if pattern_repeats_every_two {
-        &indices[..1]
-    } else {
-        &indices[..]
-    };
-    if checked
-        .iter()
-        .any(|&index| raw.color_indices.get(index).copied() != Some(channel))
-    {
-        return None;
+    // For a 2x2 repeating Bayer layout, `(x0, y0)`..`(x1, y1)` share both
+    // parities with `(output_x, output_y)` (since `bayer_axis_samples` steps by
+    // two from `output & 1`), so all four samples are guaranteed to have
+    // `channel`. Any other layout is checked sample by sample.
+    if !bayer_repeats_2 {
+        let coords = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)];
+        if coords
+            .iter()
+            .any(|&(cx, cy)| *raw.color_indices.at(cx as usize, cy as usize) != channel)
+        {
+            return None;
+        }
     }
     Some(CfaFootprint::Bilinear {
         indices,
@@ -221,7 +224,7 @@ fn nearest_matching_sample(raw: &LoadedRaw, x: f32, y: f32, channel: u8) -> usiz
     let center_x = x.round().clamp(0.0, max_x as f32) as i32;
     let center_y = y.round().clamp(0.0, max_y as f32) as i32;
     let center = center_y as usize * raw.width as usize + center_x as usize;
-    if raw.color_indices[center] == channel {
+    if *raw.color_indices.at(center_x as usize, center_y as usize) == channel {
         return center;
     }
 
@@ -240,10 +243,10 @@ fn nearest_matching_sample(raw: &LoadedRaw, x: f32, y: f32, channel: u8) -> usiz
                 }
                 let sample_x = (center_x + dx).clamp(0, max_x);
                 let sample_y = (center_y + dy).clamp(0, max_y);
-                let index = sample_y as usize * raw.width as usize + sample_x as usize;
-                if raw.color_indices[index] != channel {
+                if *raw.color_indices.at(sample_x as usize, sample_y as usize) != channel {
                     continue;
                 }
+                let index = sample_y as usize * raw.width as usize + sample_x as usize;
                 let distance = (sample_x as f32 - x).powi(2) + (sample_y as f32 - y).powi(2);
                 if distance < best_distance {
                     best = index;

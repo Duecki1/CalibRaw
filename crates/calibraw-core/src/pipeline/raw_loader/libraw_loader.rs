@@ -884,11 +884,12 @@ fn loaded_raw_from_context(
         decoder_color,
     );
     let profile_color = color_source.resolve(dcp_profile, profile_source)?;
-    let white_levels =
-        saturation_adjusted_white_levels(nominal_white_levels, black_levels, &raw_pixels);
-    validate_sensor_levels(white_levels, black_levels, &raw_pixels)?;
-    let sensor_saturation =
-        sensor_saturation(white_levels, black_levels, color.maximum, &raw_pixels);
+    let (white_levels, sensor_saturation) = resolve_sensor_levels(
+        nominal_white_levels,
+        black_levels,
+        color.maximum,
+        &raw_pixels,
+    )?;
     let noise_profile = NoiseProfile::estimate(
         width,
         height,

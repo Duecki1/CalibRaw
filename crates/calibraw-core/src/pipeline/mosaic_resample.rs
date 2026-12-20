@@ -92,27 +92,9 @@ pub(crate) fn resample_mosaic(
         .then(|| vec![0.0f32; raw.black_levels_per_pixel.len()]);
 
     let warp_started = std::time::Instant::now();
-    // The source samples of the corrected sample at `local_index` of `batch`.
-    let locate = |batch: RowBatch, coordinates: &[f32], local_index: usize| {
-        let local_y = local_index / width;
-        let x = local_index % width;
-        let y = batch.y + local_y;
-        let output_index = y * width + x;
-        let cfa_index = raw.color_indices[output_index];
-        let channel = rgb_channel(cfa_index);
-        let coordinate_index = local_y * width * 6 + x * 6 + channel * 2;
-        CfaFootprint::locate(
-            raw,
-            CfaSample {
-                position: [
-                    coordinates[coordinate_index],
-                    coordinates[coordinate_index + 1],
-                ],
-                channel: cfa_index,
-                output: [x, y],
-            },
-        )
-    };
+    let bayer_repeats_2 = raw.cfa_kind == super::CfaKind::Bayer
+        && raw.color_indices.storage_width() <= 2
+        && raw.color_indices.storage_height() <= 2;
     let batch_len = ROW_BATCH * width.max(1);
     if let Some(output_black_map) = black_levels_per_pixel.as_mut() {
         for_each_coordinate_batch(
@@ -122,12 +104,40 @@ pub(crate) fn resample_mosaic(
             &fill,
             [width, height],
             |(samples, blacks), batch, coordinates| {
-                for (local_index, (sample, black)) in
-                    samples.iter_mut().zip(blacks.iter_mut()).enumerate()
-                {
-                    let footprint = locate(batch, coordinates, local_index);
-                    *sample = stored_sample(footprint.value(raw));
-                    *black = footprint.black_level(raw);
+                for local_y in 0..batch.rows {
+                    let y = batch.y + local_y;
+                    let y_f32 = y as f32;
+                    let row_start = y * width;
+                    let local_start = local_y * width;
+                    let coord_row = &coordinates[local_start * 6..(local_start + width) * 6];
+                    let color_pat = raw.color_indices.row_pattern(y);
+                    let clen = color_pat.len();
+                    let cpow2 = clen.is_power_of_two();
+                    let sample_row = &mut samples[local_start..local_start + width];
+                    let black_row = &mut blacks[local_start..local_start + width];
+                    for x in 0..width {
+                        let cfa_index = color_pat[if cpow2 { x & (clen - 1) } else { x % clen }];
+                        let channel = rgb_channel(cfa_index);
+                        let ci = x * 6 + channel * 2;
+                        let sx = coord_row[ci];
+                        let sy = coord_row[ci + 1];
+                        if sx == x as f32 && sy == y_f32 {
+                            sample_row[x] = raw.raw_pixels[row_start + x];
+                            black_row[x] = *raw.black_levels_per_pixel.at(x, y);
+                        } else {
+                            let footprint = CfaFootprint::locate(
+                                raw,
+                                CfaSample {
+                                    position: [sx, sy],
+                                    channel: cfa_index,
+                                    output: [x, y],
+                                },
+                                bayer_repeats_2,
+                            );
+                            sample_row[x] = stored_sample(footprint.value(raw));
+                            black_row[x] = footprint.black_level(raw);
+                        }
+                    }
                 }
             },
         );
@@ -138,8 +148,37 @@ pub(crate) fn resample_mosaic(
             &fill,
             [width, height],
             |samples, batch, coordinates| {
-                for (local_index, sample) in samples.iter_mut().enumerate() {
-                    *sample = stored_sample(locate(batch, coordinates, local_index).value(raw));
+                for local_y in 0..batch.rows {
+                    let y = batch.y + local_y;
+                    let y_f32 = y as f32;
+                    let row_start = y * width;
+                    let local_start = local_y * width;
+                    let coord_row = &coordinates[local_start * 6..(local_start + width) * 6];
+                    let color_pat = raw.color_indices.row_pattern(y);
+                    let clen = color_pat.len();
+                    let cpow2 = clen.is_power_of_two();
+                    let sample_row = &mut samples[local_start..local_start + width];
+                    for x in 0..width {
+                        let cfa_index = color_pat[if cpow2 { x & (clen - 1) } else { x % clen }];
+                        let channel = rgb_channel(cfa_index);
+                        let ci = x * 6 + channel * 2;
+                        let sx = coord_row[ci];
+                        let sy = coord_row[ci + 1];
+                        if sx == x as f32 && sy == y_f32 {
+                            sample_row[x] = raw.raw_pixels[row_start + x];
+                        } else {
+                            let footprint = CfaFootprint::locate(
+                                raw,
+                                CfaSample {
+                                    position: [sx, sy],
+                                    channel: cfa_index,
+                                    output: [x, y],
+                                },
+                                bayer_repeats_2,
+                            );
+                            sample_row[x] = stored_sample(footprint.value(raw));
+                        }
+                    }
                 }
             },
         );

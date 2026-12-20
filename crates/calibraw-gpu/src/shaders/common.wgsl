@@ -283,7 +283,8 @@ struct EffectsUniforms {
 // invocation through `dispatch_id`, so a pass computes the same texels
 // whatever its bands.
 struct DispatchBand {
-    // x, z and w are reserved.
+    // origin.xy is the band's top-left invocation (a multiple of the workgroup
+    // size); z and w are reserved.
     origin: vec4<u32>,
 }
 
@@ -292,13 +293,13 @@ struct DispatchBand {
 // The invocation in the pass's whole dispatch of `id`, a band's
 // `global_invocation_id`.
 fn dispatch_id(id: vec3<u32>) -> vec3<u32> {
-    return vec3<u32>(id.x, id.y + dispatch_band.origin.y, id.z);
+    return vec3<u32>(id.x + dispatch_band.origin.x, id.y + dispatch_band.origin.y, id.z);
 }
 
 // The workgroup in the pass's whole dispatch of `group`, a band's
 // `workgroup_id`, for workgroups `group_height` invocations high.
 fn dispatch_group(group: vec3<u32>, group_height: u32) -> vec3<u32> {
-    return vec3<u32>(group.x, group.y + dispatch_band.origin.y / group_height, group.z);
+    return vec3<u32>(group.x + dispatch_band.origin.x / 8u, group.y + dispatch_band.origin.y / group_height, group.z);
 }
 
 // Shaders compare instead of using `switch`. Adreno's compiler (measured on

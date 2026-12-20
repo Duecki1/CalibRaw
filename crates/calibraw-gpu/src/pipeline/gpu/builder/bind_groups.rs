@@ -30,7 +30,7 @@ pub(in crate::pipeline::gpu) struct BindGroups {
     pub(in crate::pipeline::gpu) bg_chromatic_aberration_fringes: wgpu::BindGroup,
     /// The capture deconvolution passes, in `CAPTURE_DECONVOLUTION_ENTRIES`
     /// order.
-    pub(in crate::pipeline::gpu) bg_capture_deconvolution: [wgpu::BindGroup; 7],
+    pub(in crate::pipeline::gpu) bg_capture_deconvolution: [wgpu::BindGroup; 9],
     pub(in crate::pipeline::gpu) bg_tone_prepare: wgpu::BindGroup,
     pub(in crate::pipeline::gpu) bg_tone_horizontal: wgpu::BindGroup,
     pub(in crate::pipeline::gpu) bg_tone_vertical: wgpu::BindGroup,
@@ -514,8 +514,38 @@ pub(in crate::pipeline::gpu) fn create_bind_groups(
         ),
         make_color_denoise_bind_group("bg capture mask horizontal", tex1_view, tex2_view),
         make_color_denoise_bind_group("bg capture mask vertical", tex2_view, tex1_view),
-        make_color_denoise_bind_group("bg capture divide", tex1_view, tex2_view),
-        make_color_denoise_bind_group("bg capture multiply", tex2_view, tex1_view),
+        make_color_denoise_bind_group(
+            "bg capture divide horizontal",
+            tex1_view,
+            display_linear_view,
+        ),
+        create_bind_group(
+            device,
+            "bg capture divide vertical",
+            &layouts.bgl_capture_apply,
+            &[
+                buffer_binding(0, camera_uniforms_buffer),
+                texture_binding(10, tex2_view),
+                texture_binding(11, tex1_view),
+                texture_binding(12, display_linear_view),
+            ],
+        ),
+        make_color_denoise_bind_group(
+            "bg capture multiply horizontal",
+            tex2_view,
+            display_linear_view,
+        ),
+        create_bind_group(
+            device,
+            "bg capture multiply vertical",
+            &layouts.bgl_capture_apply,
+            &[
+                buffer_binding(0, camera_uniforms_buffer),
+                texture_binding(10, tex1_view),
+                texture_binding(11, tex2_view),
+                texture_binding(12, display_linear_view),
+            ],
+        ),
         create_bind_group(
             device,
             "bg capture deconvolution apply",

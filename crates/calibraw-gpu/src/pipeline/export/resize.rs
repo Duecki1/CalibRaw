@@ -10,6 +10,28 @@ struct OutputSampleWeight {
     pub(super) weight: f32,
 }
 
+/// Precomputed Rec.2020 luminance and `log2(luminance)` for one row, computed
+/// in parallel across each batch so each row's `log2` runs once instead of 9
+/// times across its own and neighbouring rows' output-sharpening passes.
+struct RowLumaEv {
+    luma: Vec<f32>,
+    ev: Vec<f32>,
+}
+
+impl RowLumaEv {
+    fn from_rgb(rgb: &[f32]) -> Self {
+        let pixels = rgb.len() / 3;
+        let mut luma = Vec::with_capacity(pixels);
+        let mut ev = Vec::with_capacity(pixels);
+        for pixel in rgb.chunks_exact(3) {
+            let y = rec2020_luminance(pixel);
+            luma.push(y);
+            ev.push(y.log2());
+        }
+        Self { luma, ev }
+    }
+}
+
 pub(super) struct FinalSizeOutputSharpen {
     pub(super) width: u32,
     pub(super) strength: f32,
@@ -142,35 +164,65 @@ impl FinalSizeOutputSharpen {
         row_format: ExportRowFormat,
         output: &mut W,
     ) -> Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
         // Only a small band is retained. Rayon preserves indexed row order;
         // compression and writes stay sequential, with identical pixel math.
         let first_row = self.encoded_rows;
-        let encoded: Result<Vec<Vec<u8>>> = self
-            .pending
-            .par_iter()
-            .enumerate()
-            .map(|(index, [top, center, bottom])| {
-                let mut row = if self.passthrough {
-                    Cow::Borrowed(center.as_slice())
-                } else {
-                    let mut sharpened =
-                        output_sharpen_linear_row(top, center, bottom, self.strength)?;
+        let encoded: Result<Vec<Vec<u8>>> = if self.passthrough {
+            self.pending
+                .par_iter()
+                .enumerate()
+                .map(|(index, [_, center, _])| {
+                    let mut row = Cow::Borrowed(center.as_slice());
+                    if let Some(watermark) = &self.watermark {
+                        watermark.blend_row(first_row + index as u32, row.to_mut());
+                    }
+                    encode_output_row(&row, output_transform, row_format)
+                })
+                .collect()
+        } else {
+            // `pending` holds consecutive triplets `[row[i-1], row[i], row[i+1]]`,
+            // so `pending.len() + 2` unique rows cover the whole batch; compute
+            // each row's luminance and `log2` once in parallel across cores.
+            let n = self.pending.len();
+            let mut unique_rows: Vec<&[f32]> = Vec::with_capacity(n + 2);
+            unique_rows.push(self.pending[0][0].as_slice());
+            for [_, center, _] in &self.pending {
+                unique_rows.push(center.as_slice());
+            }
+            unique_rows.push(self.pending[n - 1][2].as_slice());
+            let luma_ev: Vec<RowLumaEv> = unique_rows
+                .par_iter()
+                .map(|rgb| RowLumaEv::from_rgb(rgb))
+                .collect();
+            self.pending
+                .par_iter()
+                .enumerate()
+                .map(|(index, [_, center, _])| {
+                    let mut sharpened = output_sharpen_linear_row(
+                        &luma_ev[index],
+                        center.as_slice(),
+                        &luma_ev[index + 1],
+                        &luma_ev[index + 2],
+                        self.strength,
+                    )?;
                     if let Some(protection) = &self.protection {
                         protect_sharpened_row(
                             protection,
                             first_row + index as u32,
-                            center,
+                            center.as_slice(),
                             &mut sharpened,
                         );
                     }
-                    Cow::Owned(sharpened)
-                };
-                if let Some(watermark) = &self.watermark {
-                    watermark.blend_row(first_row + index as u32, row.to_mut());
-                }
-                encode_output_row(&row, output_transform, row_format)
-            })
-            .collect();
+                    if let Some(watermark) = &self.watermark {
+                        watermark.blend_row(first_row + index as u32, &mut sharpened);
+                    }
+                    encode_output_row(&sharpened, output_transform, row_format)
+                })
+                .collect()
+        };
         for row in encoded? {
             output
                 .write_all(&row)
@@ -212,68 +264,78 @@ fn rec2020_luminance(pixel: &[f32]) -> f32 {
     (pixel[0] * 0.2627 + pixel[1] * 0.6780 + pixel[2] * 0.0593).max(1e-8)
 }
 
-/// Sharpens row `center` of display-linear RGB with the rows above and below it, which repeat
-/// it at the image's edges. `finish_rows` in output_finish.wgsl mirrors it for the rows of an
-/// sRGB export finished on the GPU.
-pub(super) fn output_sharpen_linear_row(
-    top: &[f32],
-    center: &[f32],
-    bottom: &[f32],
+/// Sharpens row `center_rgb` of display-linear RGB with the precomputed
+/// luminance and `log2` luminance of the rows above, at, and below it.
+/// `finish_rows` in output_finish.wgsl mirrors it for the rows of an sRGB
+/// export finished on the GPU.
+fn output_sharpen_linear_row(
+    top: &RowLumaEv,
+    center_rgb: &[f32],
+    center: &RowLumaEv,
+    bottom: &RowLumaEv,
     strength: f32,
 ) -> Result<Vec<f32>> {
     anyhow::ensure!(
-        top.len() == center.len() && center.len() == bottom.len() && center.len().is_multiple_of(3),
+        top.luma.len() == center.luma.len()
+            && center.luma.len() == bottom.luma.len()
+            && center_rgb.len() == center.luma.len() * 3,
         "output sharpen rows have incompatible lengths"
     );
-    let pixels = center.len() / 3;
+    let pixels = center.luma.len();
     let mut sharpened = Vec::new();
     sharpened
-        .try_reserve_exact(center.len())
+        .try_reserve_exact(center_rgb.len())
         .context("reserve final-size sharpen row")?;
-    sharpened.resize(center.len(), 0.0);
+    sharpened.resize(center_rgb.len(), 0.0);
+
+    let center_luma = &center.luma;
+    let center_ev_row = &center.ev;
+    let top_luma = &top.luma;
+    let top_ev = &top.ev;
+    let bottom_luma = &bottom.luma;
+    let bottom_ev = &bottom.ev;
+    let max_x = pixels.saturating_sub(1);
 
     for x in 0..pixels {
         let x_left = x.saturating_sub(1);
-        let x_right = (x + 1).min(pixels.saturating_sub(1));
-        let center_start = x * 3;
-        let left_start = x_left * 3;
-        let right_start = x_right * 3;
-        let c = rec2020_luminance(&center[center_start..center_start + 3]);
-        let l = rec2020_luminance(&center[left_start..left_start + 3]);
-        let r = rec2020_luminance(&center[right_start..right_start + 3]);
-        let u = rec2020_luminance(&top[center_start..center_start + 3]);
-        let d = rec2020_luminance(&bottom[center_start..center_start + 3]);
-        let center_ev = c.log2();
+        let x_right = (x + 1).min(max_x);
+        let c = center_luma[x];
+        let l = center_luma[x_left];
+        let r = center_luma[x_right];
+        let u = top_luma[x];
+        let d = bottom_luma[x];
+        let center_ev = center_ev_row[x];
 
-        let mut weighted = c * 4.0;
-        let mut weight_sum = 4.0;
-        for neighbour in [l, r, u, d] {
-            let delta = neighbour.log2() - center_ev;
-            let weight = (-4.2 * delta * delta).exp();
-            weighted += neighbour * weight;
-            weight_sum += weight;
-        }
+        let dl = center_ev_row[x_left] - center_ev;
+        let dr = center_ev_row[x_right] - center_ev;
+        let du = top_ev[x] - center_ev;
+        let dd = bottom_ev[x] - center_ev;
+
+        let wl = (-4.2 * dl * dl).exp();
+        let wr = (-4.2 * dr * dr).exp();
+        let wu = (-4.2 * du * du).exp();
+        let wd = (-4.2 * dd * dd).exp();
+        let weighted = c * 4.0 + l * wl + r * wr + u * wu + d * wd;
+        let weight_sum = 4.0 + wl + wr + wu + wd;
         let base = (weighted / weight_sum.max(1e-6)).max(1e-8);
         let detail_ev = center_ev - base.log2();
 
         let shadow = (1.0 - ((center_ev + 7.5) / 4.5).clamp(0.0, 1.0)).clamp(0.0, 1.0);
         let threshold = 0.0065 + 0.012 * shadow;
         let thresholded = detail_ev.signum() * (detail_ev.abs() - threshold).max(0.0);
-        let edge = [l, r, u, d]
-            .into_iter()
-            .map(|value| (value.log2() - center_ev).abs())
-            .fold(0.0f32, f32::max);
+        let edge = dl.abs().max(dr.abs()).max(du.abs()).max(dd.abs());
         let edge_select = (0.30 + 0.70 * ((edge - 0.008) / 0.16).clamp(0.0, 1.0)).clamp(0.0, 1.0);
         let delta_ev = (thresholded * strength * edge_select).clamp(-0.16, 0.18);
-        let proposed = c * 2.0f32.powf(delta_ev);
+        let proposed = c * delta_ev.exp2();
 
         let local_min = c.min(l).min(r).min(u).min(d);
         let local_max = c.max(l).max(r).max(u).max(d);
         let target_luma = proposed.clamp(local_min * 0.985, local_max * 1.015);
         let gain = (target_luma / c).clamp(0.78, 1.28);
-        for channel in 0..3 {
-            sharpened[center_start + channel] = (center[center_start + channel] * gain).max(0.0);
-        }
+        let center_start = x * 3;
+        sharpened[center_start] = (center_rgb[center_start] * gain).max(0.0);
+        sharpened[center_start + 1] = (center_rgb[center_start + 1] * gain).max(0.0);
+        sharpened[center_start + 2] = (center_rgb[center_start + 2] * gain).max(0.0);
     }
     Ok(sharpened)
 }
@@ -283,6 +345,7 @@ pub(super) struct LinearLightResizer {
     source_height: u32,
     output_width: u32,
     output_height: u32,
+    identity: bool,
     horizontal: Vec<Vec<SampleWeight>>,
     vertical_by_source: Vec<Vec<OutputSampleWeight>>,
     output_last_source: Vec<u32>,
@@ -307,20 +370,32 @@ impl LinearLightResizer {
             source_width > 0 && source_height > 0,
             "source image is empty"
         );
-        let vertical = build_lanczos_contributions(source_height, output_height)?;
-        let (vertical_by_source, output_last_source) =
-            invert_vertical_contributions(source_height, &vertical)?;
-        let mut pending_rows = Vec::new();
-        pending_rows
-            .try_reserve_exact(output_height as usize)
-            .context("reserve vertical resize row slots")?;
-        pending_rows.resize_with(output_height as usize, || None);
+        let identity = source_width == output_width && source_height == output_height;
+        let (horizontal, vertical_by_source, output_last_source, pending_rows) = if identity {
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        } else {
+            let vertical = build_lanczos_contributions(source_height, output_height)?;
+            let (vertical_by_source, output_last_source) =
+                invert_vertical_contributions(source_height, &vertical)?;
+            let mut pending_rows = Vec::new();
+            pending_rows
+                .try_reserve_exact(output_height as usize)
+                .context("reserve vertical resize row slots")?;
+            pending_rows.resize_with(output_height as usize, || None);
+            (
+                build_lanczos_contributions(source_width, output_width)?,
+                vertical_by_source,
+                output_last_source,
+                pending_rows,
+            )
+        };
         Ok(Self {
             source_width,
             source_height,
             output_width,
             output_height,
-            horizontal: build_lanczos_contributions(source_width, output_width)?,
+            identity,
+            horizontal,
             vertical_by_source,
             output_last_source,
             pending_rows,
@@ -369,6 +444,17 @@ impl LinearLightResizer {
             source.len() == checked_rgb_len(self.source_width, 1)?,
             "source row length does not match export width"
         );
+        if self.identity {
+            self.output_sharpen.push_row(
+                source.to_vec(),
+                output_transform,
+                self.row_format,
+                output,
+            )?;
+            self.next_source_row += 1;
+            self.next_output_row += 1;
+            return Ok(());
+        }
         let horizontal = resize_horizontal_row(source, &self.horizontal)?;
         let contribution_count = self
             .vertical_by_source
@@ -420,12 +506,14 @@ impl LinearLightResizer {
             self.next_source_row,
             self.source_height
         );
-        self.write_ready_rows_through(
-            self.source_height - 1,
-            self.output_height - 1,
-            output_transform,
-            output,
-        )?;
+        if !self.identity {
+            self.write_ready_rows_through(
+                self.source_height - 1,
+                self.output_height - 1,
+                output_transform,
+                output,
+            )?;
+        }
         self.output_sharpen
             .finish(output_transform, self.row_format, output)?;
         anyhow::ensure!(
