@@ -99,97 +99,107 @@ pub(super) unsafe fn copy_active_pixels(request: ActivePixelCopy<'_>) -> Result<
         .context("reserve oriented RAW pixel buffer")?;
     pixels.resize(output_len, 0);
 
-    let raw_total_bytes = raw_height
+    // Verify the full decoded buffer span once so `raw_y * pitch_u16` cannot
+    // overflow for any `raw_y < raw_height` (`pitch` is u16-aligned above).
+    raw_height
         .checked_mul(pitch)
         .ok_or_else(|| anyhow!("RAW buffer size overflow"))?;
-    let _ = raw_total_bytes;
     let pitch_u16 = pitch / std::mem::size_of::<u16>();
 
-    if flip == 0 {
-        for y in 0..height {
-            let raw_y = crop_y + y;
-            // SAFETY: `raw_y` < `raw_height`, `pitch` is u16-aligned and
-            // `crop_x + width` <= `raw_width` (checked above), so the row slice
-            // lies inside the buffer the caller guarantees.
-            let row_ptr = raw_image.add(raw_y * pitch_u16);
-            let source = std::slice::from_raw_parts(row_ptr.add(crop_x), width);
-            let destination = &mut pixels[y * out_width..(y + 1) * out_width];
-            destination.copy_from_slice(source);
+    // Matches `oriented_source_pos` and `(out_width, out_height)` above:
+    // flips 3, 5 and 6 rotate, and 0 or any other value keeps identity.
+    match flip {
+        3 => {
+            let raw_image_addr = raw_image as usize;
+            pixels
+                .par_chunks_mut(out_width)
+                .enumerate()
+                .for_each(|(y, destination)| {
+                    let raw_y = crop_y + (height - 1 - y);
+                    // SAFETY: `raw_y < raw_height`, `raw_height * pitch` did not
+                    // overflow, `pitch` is u16-aligned, and `crop_x + width <= raw_width`
+                    // (all checked above); the buffer is read-only across threads.
+                    let source = unsafe {
+                        let row_ptr = (raw_image_addr as *const u16).add(raw_y * pitch_u16);
+                        std::slice::from_raw_parts(row_ptr.add(crop_x), width)
+                    };
+                    for (dst, &src) in destination.iter_mut().zip(source.iter().rev()) {
+                        *dst = src;
+                    }
+                });
         }
-    } else if flip == 3 {
-        let raw_image_addr = raw_image as usize;
-        pixels
-            .par_chunks_mut(out_width)
-            .enumerate()
-            .for_each(|(y, destination)| {
-                let raw_y = crop_y + (height - 1 - y);
-                // SAFETY: `raw_y` < `raw_height` and `crop_x + width` <= `raw_width`
-                // (checked above); the buffer is read-only across threads.
-                let source = unsafe {
-                    let row_ptr = (raw_image_addr as *const u16).add(raw_y * pitch_u16);
-                    std::slice::from_raw_parts(row_ptr.add(crop_x), width)
-                };
-                for (dst, &src) in destination.iter_mut().zip(source.iter().rev()) {
-                    *dst = src;
-                }
-            });
-    } else {
-        // `flip` is 5 or 6 (90° rotation): transpose in cache-friendly 32x32
-        // tiles so each source row read serves 32 consecutive photosites from
-        // one cache line instead of striding across rows on every pixel.
-        const TILE: usize = 32;
-        let raw_image_addr = raw_image as usize;
-        pixels
-            .par_chunks_mut(out_width * TILE)
-            .enumerate()
-            .for_each(|(band_index, band)| {
-                let y0 = band_index * TILE;
-                let y_len = band.len() / out_width;
-                let base_ptr = raw_image_addr as *const u16;
-                for x0 in (0..out_width).step_by(TILE) {
-                    let x_len = (out_width - x0).min(TILE);
-                    if flip == 5 {
-                        // `oriented_source_pos(x, y, w, h, 5) = (w - 1 - y, x)`.
-                        // Decreasing `src_x` across `dy` stays contiguous in the source row.
-                        let src_x_high = crop_x + (width - 1 - y0);
-                        for dx in 0..x_len {
-                            let raw_y = crop_y + x0 + dx;
-                            // SAFETY: `raw_y < raw_height` and
-                            // `src_x_high - (y_len - 1) >= crop_x`, `src_x_high < raw_width`.
-                            let row_ptr = unsafe { base_ptr.add(raw_y * pitch_u16) };
-                            let dst_col = x0 + dx;
-                            for dy in 0..y_len {
-                                // SAFETY: `src_x_high - dy` lies in `crop_x..crop_x + width`.
-                                band[dy * out_width + dst_col] =
-                                    unsafe { *row_ptr.add(src_x_high - dy) };
+        5 | 6 => {
+            // 90° rotation: transpose in cache-friendly 32x32 tiles so each
+            // source row read serves 32 consecutive photosites from one cache
+            // line instead of striding across rows on every pixel.
+            const TILE: usize = 32;
+            let raw_image_addr = raw_image as usize;
+            pixels
+                .par_chunks_mut(out_width * TILE)
+                .enumerate()
+                .for_each(|(band_index, band)| {
+                    let y0 = band_index * TILE;
+                    let y_len = band.len() / out_width;
+                    let base_ptr = raw_image_addr as *const u16;
+                    for x0 in (0..out_width).step_by(TILE) {
+                        let x_len = (out_width - x0).min(TILE);
+                        if flip == 5 {
+                            // `oriented_source_pos(x, y, w, h, 5) = (w - 1 - y, x)`.
+                            // Decreasing `src_x` across `dy` stays contiguous in the source row.
+                            let src_x_high = crop_x + (width - 1 - y0);
+                            for dx in 0..x_len {
+                                let raw_y = crop_y + x0 + dx;
+                                // SAFETY: `raw_y < raw_height`, `raw_height * pitch` did not
+                                // overflow, `src_x_high - (y_len - 1) >= crop_x`, and
+                                // `src_x_high < raw_width` (checked above).
+                                let row_ptr = unsafe { base_ptr.add(raw_y * pitch_u16) };
+                                let dst_col = x0 + dx;
+                                for dy in 0..y_len {
+                                    // SAFETY: `src_x_high - dy` lies in `crop_x..crop_x + width`.
+                                    band[dy * out_width + dst_col] =
+                                        unsafe { *row_ptr.add(src_x_high - dy) };
+                                }
                             }
-                        }
-                    } else {
-                        // `oriented_source_pos(x, y, w, h, 6) = (y, h - 1 - x)`.
-                        // Increasing `src_x` across `dy` stays contiguous in the source row.
-                        let src_x_low = crop_x + y0;
-                        for dx in 0..x_len {
-                            let raw_y = crop_y + (height - 1 - (x0 + dx));
-                            // SAFETY: `raw_y < raw_height` and
-                            // `src_x_low + y_len <= crop_x + width <= raw_width`.
-                            let src_slice = unsafe {
-                                let row_ptr = base_ptr.add(raw_y * pitch_u16);
-                                std::slice::from_raw_parts(row_ptr.add(src_x_low), y_len)
-                            };
-                            let dst_col = x0 + dx;
-                            for (dy, &sample) in src_slice.iter().enumerate() {
-                                band[dy * out_width + dst_col] = sample;
+                        } else {
+                            // `oriented_source_pos(x, y, w, h, 6) = (y, h - 1 - x)`.
+                            // Increasing `src_x` across `dy` stays contiguous in the source row.
+                            let src_x_low = crop_x + y0;
+                            for dx in 0..x_len {
+                                let raw_y = crop_y + (height - 1 - (x0 + dx));
+                                // SAFETY: `raw_y < raw_height`, `raw_height * pitch` did not
+                                // overflow, and `src_x_low + y_len <= crop_x + width <= raw_width`.
+                                let src_slice = unsafe {
+                                    let row_ptr = base_ptr.add(raw_y * pitch_u16);
+                                    std::slice::from_raw_parts(row_ptr.add(src_x_low), y_len)
+                                };
+                                let dst_col = x0 + dx;
+                                for (dy, &sample) in src_slice.iter().enumerate() {
+                                    band[dy * out_width + dst_col] = sample;
+                                }
                             }
                         }
                     }
-                }
-            });
+                });
+        }
+        _ => {
+            for y in 0..height {
+                let raw_y = crop_y + y;
+                // SAFETY: `raw_y < raw_height`, `raw_height * pitch` did not
+                // overflow, `pitch` is u16-aligned, and `crop_x + width <= raw_width`
+                // (checked above), so the row slice lies inside the buffer the
+                // caller guarantees.
+                let row_ptr = raw_image.add(raw_y * pitch_u16);
+                let source = std::slice::from_raw_parts(row_ptr.add(crop_x), width);
+                let destination = &mut pixels[y * out_width..(y + 1) * out_width];
+                destination.copy_from_slice(source);
+            }
+        }
     }
 
     let cfa_period = cfa_kind.period() as usize;
     let (black_rows, black_cols) = black_pattern_dimensions(cblack).unwrap_or((1, 1));
-    let source_period_x = lcm_usize(cfa_period, black_cols).max(1);
-    let source_period_y = lcm_usize(cfa_period, black_rows).max(1);
+    let source_period_x = crate::pipeline::lcm_usize(cfa_period, black_cols).max(1);
+    let source_period_y = crate::pipeline::lcm_usize(cfa_period, black_rows).max(1);
     let (period_width, period_height) = if matches!(flip, 5 | 6) {
         (
             source_period_y.min(out_width),
@@ -428,21 +438,6 @@ pub(super) fn black_levels(black: u32, cblack: &[u32]) -> [f32; 4] {
         *value += cblack.get(index).copied().unwrap_or(0) as f32;
     }
     out
-}
-
-fn gcd_usize(mut a: usize, mut b: usize) -> usize {
-    while b != 0 {
-        let remainder = a % b;
-        a = b;
-        b = remainder;
-    }
-    a.max(1)
-}
-
-fn lcm_usize(a: usize, b: usize) -> usize {
-    a.checked_div(gcd_usize(a.max(1), b.max(1)))
-        .and_then(|value| value.checked_mul(b.max(1)))
-        .unwrap_or(usize::MAX)
 }
 
 pub(super) fn effective_black_level(

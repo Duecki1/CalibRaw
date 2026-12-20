@@ -7,15 +7,6 @@
 
 const LOG2_E: f32 = 1.44269504;
 
-fn color_denoise_kernel_weight(index: i32, compact: bool) -> f32 {
-    let absolute = abs(index);
-    if compact {
-        if absolute == 0 { return 2.0; }
-        return 1.0;
-    }
-    return Common::binomial5_weight(index);
-}
-
 fn color_denoise_scale_gain(scale: i32) -> f32 {
     if scale == 0 { return 1.80; }
     if scale == 1 { return 1.35; }

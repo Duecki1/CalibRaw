@@ -826,7 +826,11 @@ impl super::RawGpuPipeline {
         bake: &SceneBake,
     ) {
         bake.begin_accumulation(encoder);
-        self.encode_pass(encoder, self.indices.scene_bake_accumulation_pass_index);
+        self.encode_pass(
+            encoder,
+            self.indices.scene_bake_accumulation_pass_index,
+            None,
+        );
     }
 
     pub(super) fn encode_scene_bake(&self, encoder: &mut super::WorkEncoder<'_>, bake: &SceneBake) {

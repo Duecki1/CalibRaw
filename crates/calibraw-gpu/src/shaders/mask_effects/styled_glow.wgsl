@@ -678,15 +678,6 @@ fn styled_glow_map_at_uv(uv: vec2<f32>, layer: u32, mip: u32) -> vec3<f32> {
     return low_row * taps.low_weight.y + high_row * taps.high_weight.y;
 }
 
-// log2 of the deviation of near level `level`, in shorter edges: the 1 3 3 1
-// filters of the levels before it (variance 3/4 of a parent texel each) and
-// the B-spline read (1/3 of a texel).
-fn styled_glow_near_deviation(level: u32) -> f32 {
-    let texels = f32(1u << (2u * level));
-    let variance = 0.25 * (texels - 1.0) + texels / 3.0;
-    return 0.5 * log2(variance) - log2(Common::processing_short_edge());
-}
-
 // log2 of the deviation of map mip `mip`, in shorter edges: the cell's box
 // (1/12 of a cell), the levels' filters and the B-spline read.
 fn styled_glow_map_deviation(mip: u32) -> f32 {
@@ -707,17 +698,6 @@ fn styled_glow_profile_below(u: f32, finest: f32, widest: f32, slope: f32) -> f3
 fn styled_glow_profile_slope(params: MaskEffectParams) -> f32 {
     let style = mask_effect_lane(params, STYLED_GLOW_STYLE_LANE);
     return select(0.0, STYLED_GLOW_DIFFUSION_SLOPE, style == STYLED_GLOW_DIFFUSION);
-}
-
-// The share of the profile between log2 deviations `lower` and `upper`, for
-// the kernel of each primary, whose profile Dispersion moves by `shift`
-// octaves (`styled_glow_profile_shift`).
-fn styled_glow_profile_mass(lower: f32, upper: f32, shift: vec3<f32>, params: MaskEffectParams) -> vec3<f32> {
-    return vec3<f32>(
-        styled_glow_profile_share(lower, upper, shift.r, params),
-        styled_glow_profile_share(lower, upper, shift.g, params),
-        styled_glow_profile_share(lower, upper, shift.b, params),
-    );
 }
 
 // The share of one primary's profile, moved by `shift` octaves, between log2

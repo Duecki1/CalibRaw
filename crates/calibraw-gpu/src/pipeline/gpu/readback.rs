@@ -832,7 +832,7 @@ impl RawGpuPipeline {
         let render = |label| {
             let mut encoder = self.work(device, queue, label);
             let image_in_tex2 = self.output_image_in_tex2.load(Ordering::Acquire);
-            self.encode_render_pass(&mut encoder, image_in_tex2);
+            self.encode_render_pass(&mut encoder, image_in_tex2, None);
             encoder.submit(None);
         };
         render("calibraw point color sample");
@@ -990,7 +990,7 @@ impl RawGpuPipeline {
         }
         self.upload_params(queue, params);
         let mut encoder = self.work(device, queue, "calibraw camera scene readback encoder");
-        self.encode_raw_stage(&mut encoder, params);
+        self.encode_raw_stage(&mut encoder, params, None);
         encoder.submit(None);
         self.read_scene_texture_blocking(device, queue, GpuWait::Limited)
     }

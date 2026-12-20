@@ -2305,6 +2305,10 @@ impl super::Instance {
                 super::Workarounds::FORCE_FILL_BUFFER_WITH_SIZE_GREATER_4096_ALIGNED_OFFSET_16,
                 phd_capabilities.properties.vendor_id == db::nvidia::VENDOR,
             );
+            workarounds.set(
+                super::Workarounds::ISOLATE_DESCRIPTOR_POOLS_PER_LAYOUT,
+                phd_capabilities.is_driver(vk::DriverId::ARM_PROPRIETARY),
+            );
         };
 
         if let Some(driver) = phd_capabilities.driver {
@@ -2968,6 +2972,8 @@ impl super::Adapter {
             } else {
                 0
             },
+            self.workarounds
+                .contains(super::Workarounds::ISOLATE_DESCRIPTOR_POOLS_PER_LAYOUT),
         );
 
         let device = super::Device {

@@ -1307,16 +1307,19 @@ impl RawGpuPipeline {
         }
         self.dispatch_pass(
             encoder,
-            &pass.pipeline.entry,
-            pass.pipeline.get(),
-            &dispatch.bind_group,
-            [
-                texels[0].div_ceil(WORKGROUP_EDGE),
-                texels[1].div_ceil(WORKGROUP_EDGE),
-                layers.max(1),
-            ],
-            pass.pipeline.work,
-            0,
+            DispatchCall {
+                label: &pass.pipeline.entry,
+                pipeline: pass.pipeline.get(),
+                bind_group: &dispatch.bind_group,
+                workgroups: [
+                    texels[0].div_ceil(WORKGROUP_EDGE),
+                    texels[1].div_ceil(WORKGROUP_EDGE),
+                    layers.max(1),
+                ],
+                work: pass.pipeline.work,
+                variant: 0,
+                region: None,
+            },
         );
     }
 
@@ -1366,7 +1369,7 @@ impl RawGpuPipeline {
             self.indices.tone_reduce_pass_index,
         );
         self.ensure_output_inputs(&mut encoder, params);
-        let image_in_tex2 = self.encode_scene_adjustments(&mut encoder, params);
+        let image_in_tex2 = self.encode_scene_adjustments(&mut encoder, params, None);
         self.encode_blur_stage_input(&mut encoder, image_in_tex2);
         let layers = defocus_layers(params);
         for dispatch in &groups.map_accumulate {

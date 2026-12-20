@@ -461,6 +461,17 @@ bitflags::bitflags!(
         /// As such, we need to make sure all calls to vkCmdFillBuffer are aligned to 16 bytes
         /// if they cover a range of 4096 bytes or more.
         const FORCE_FILL_BUFFER_WITH_SIZE_GREATER_4096_ALIGNED_OFFSET_16 = 0x4;
+        /// Arm's proprietary Mali Vulkan driver (`libGLES_mali.so`) leaves a raw
+        /// `hal::descriptor_set_layout*` inside freed `gfx::descriptor_set` slots
+        /// on a `VkDescriptorPool`'s free list after `vkFreeDescriptorSets` drops
+        /// the pool's reference on `vulkan::descriptor_set_layout`. Sharing a
+        /// `VkDescriptorPool` across different `VkDescriptorSetLayout`s causes a
+        /// use-after-free in `gfx::descriptor_set::is_compatible_with_layout` on
+        /// a subsequent `vkAllocateDescriptorSets` after one layout is destroyed
+        /// (`SEGV_MTESERR` under ARM MTE on Pixel 8 Pro / Android 17).
+        /// Isolate descriptor pool buckets per `VkDescriptorSetLayout` so every
+        /// pool that allocated from a layout is destroyed before the layout is.
+        const ISOLATE_DESCRIPTOR_POOLS_PER_LAYOUT = 0x8;
     }
 );
 

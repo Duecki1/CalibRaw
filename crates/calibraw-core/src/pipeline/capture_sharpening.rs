@@ -39,24 +39,34 @@ const AMOUNT_PER_ITERATION: f32 = 5.0;
 /// Largest iteration count, at Amount 150.
 pub const MAX_CAPTURE_ITERATIONS: u32 = 30;
 /// Sigmas below this blur with darktable's 5x5 kernel, others with its 9x9
-/// one (`CAPTURE_SMALL`).
-const SMALL_KERNEL_SIGMA: f32 = 0.66;
+/// one (`CAPTURE_SMALL_SIGMA` in capture_deconvolution.wgsl).
+pub const CAPTURE_SMALL_KERNEL_SIGMA: f32 = 0.66;
+/// Pixels `capture_prepare` reads around a pixel for its 21-pixel contrast
+/// window and clipping dilation (`capture_deconvolution.wgsl`).
+pub const CAPTURE_PREPARE_REACH: u32 = 2;
+/// Pixels each axis of the mask's Gaussian blur reads on each side
+/// (`CAPTURE_MASK_TAPS` in capture_deconvolution.wgsl, 3 sigma at sigma 2).
+pub const CAPTURE_MASK_BLUR_REACH: u32 = 6;
+/// Pixels `capture_edge_mask` reads around a pixel for its central log-luminance
+/// gradient when Masking is active (`capture_deconvolution.wgsl`).
+pub const CAPTURE_EDGE_MASK_REACH: u32 = 1;
 /// Pixels the mask reads around a pixel: the 21 pixels of the contrast
-/// measure and of the clipping dilation (2), then the mask's Gaussian blur
-/// of sigma 2 to 3 sigma (6).
-const MASK_SUPPORT: u32 = 8;
+/// measure and of the clipping dilation, then the mask's Gaussian blur.
+const MASK_SUPPORT: u32 = CAPTURE_PREPARE_REACH + CAPTURE_MASK_BLUR_REACH;
 /// Pixels past a tile core the deconvolution reads at most: the mask, then
 /// each iteration's two blurs of the 9x9 kernel.
 pub const CAPTURE_DECONVOLUTION_MAX_SUPPORT: u32 =
-    MASK_SUPPORT + MAX_CAPTURE_ITERATIONS * 2 * kernel_radius(MAX_CAPTURE_RADIUS);
+    MASK_SUPPORT + MAX_CAPTURE_ITERATIONS * 2 * capture_kernel_radius(MAX_CAPTURE_RADIUS);
 
 /// The Detail value at which the contrast threshold is the photo's own
 /// ([`auto_contrast_threshold`]); Detail 100 sharpens every contrast.
 const NEUTRAL_DETAIL: f32 = 25.0;
 
-/// Pixels the blur kernel of `sigma` reaches from its centre.
-const fn kernel_radius(sigma: f32) -> u32 {
-    if sigma < SMALL_KERNEL_SIGMA {
+/// Pixels the blur kernel of `sigma` reaches from its centre
+/// (`capture_deconvolution.wgsl`: 5x5 below [`CAPTURE_SMALL_KERNEL_SIGMA`],
+/// 9x9 at or above it).
+pub const fn capture_kernel_radius(sigma: f32) -> u32 {
+    if sigma < CAPTURE_SMALL_KERNEL_SIGMA {
         2
     } else {
         4
@@ -165,7 +175,7 @@ pub fn capture_deconvolution_support(exposure: &ExposureParams) -> u32 {
         return 0;
     };
     let sigma = chosen_sigma(exposure).unwrap_or(MAX_CAPTURE_RADIUS);
-    MASK_SUPPORT + passes(iterations) * 2 * kernel_radius(sigma)
+    MASK_SUPPORT + passes(iterations) * 2 * capture_kernel_radius(sigma)
 }
 
 fn finite_or(value: f32, fallback: f32) -> f32 {

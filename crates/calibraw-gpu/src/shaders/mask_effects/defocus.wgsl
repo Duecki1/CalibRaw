@@ -846,7 +846,7 @@ fn gather_defocus(
 ) {
     let gid = Common::dispatch_id(dispatch_gid) + vec3<u32>(defocus_pass.gather_origin, 0u);
     // Workgroups are 8 invocations high and wide.
-    let group = Common::dispatch_group(dispatch_group, 8u)
+    let group = Common::dispatch_group(dispatch_group, vec2<u32>(8u, 8u))
         + vec3<u32>(defocus_pass.gather_origin / 8u, 0u);
     let bin = defocus_pass.bin;
     let local = bin < DEFOCUS_LOCAL_BINS;

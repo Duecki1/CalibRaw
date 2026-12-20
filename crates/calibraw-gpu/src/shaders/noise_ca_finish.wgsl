@@ -65,7 +65,7 @@ fn finish_apply_sensor_denoise(pos: vec2<i32>, rgb: vec3<f32>) -> vec3<f32> {
             let spatial = select(radius_weight, diag_weight, direction_index >= 4);
             let sample_signal = Noise::nr_signal(sample);
             let sample_signal_var = Noise::nr_signal_variance(sample);
-            let range_weight = Noise::nr_signal_range_weight_fast(
+            let range_weight = Noise::nr_signal_range_weight(
                 center_signal,
                 center_signal_var,
                 sample_signal,
@@ -84,7 +84,7 @@ fn finish_apply_sensor_denoise(pos: vec2<i32>, rgb: vec3<f32>) -> vec3<f32> {
                 let sample = finish_reference_at(pos + offset);
                 let sample_signal = Noise::nr_signal(sample);
                 let sample_signal_var = Noise::nr_signal_variance(sample);
-                let range_weight = Noise::nr_signal_range_weight_fast(
+                let range_weight = Noise::nr_signal_range_weight(
                     center_signal,
                     center_signal_var,
                     sample_signal,

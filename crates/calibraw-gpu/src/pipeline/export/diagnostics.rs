@@ -85,7 +85,7 @@ impl ExportProbe {
             plan.tile_count(),
             self.raw_only()
         ));
-        inputs.load_scene(tile, index, None, &params, store)?;
+        inputs.load_scene(tile, index, None, &params, store, None)?;
         let core = [
             tile.local_core_x,
             tile.local_core_y,

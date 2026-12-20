@@ -28,11 +28,19 @@ use super::{
     SCENE_SHADOW_LIGHTS, TONE_HISTOGRAM_BIN_COUNT, TONE_STATS_SIZE_BYTES, TREATMENT_MONOCHROME,
     WIDE_MIXER_HUE,
 };
-use super::{DETAIL_PYRAMID_LEVELS, DETAIL_PYRAMID_TEXTURE_LEVELS};
+use super::{
+    DETAIL_PYRAMID_LEVELS, DETAIL_PYRAMID_TEXTURE_LEVELS, RCD_CHROMA_FROM_GREEN_REACH,
+    RCD_DIRECTIONAL_REACH, RCD_GREEN_FROM_DIRECTIONAL_REACH, RCD_OUTPUT_FREQ_CHROMA_REACH,
+    RCD_OUTPUT_GUARD_REACH, RCD_REFERENCE_FROM_CHROMA_REACH, SENSOR_DENOISE_REACH_BALANCED,
+    SENSOR_DENOISE_REACH_FAST, SENSOR_DENOISE_REACH_HIGH,
+};
 use crate::pipeline::{effect_lanes::options, MaskEffect, ReachGroup, OPTION_COUNT};
 use calibraw_core::pipeline::{
-    CA_WINDOW_RADIUS, DETAIL_CLARITY_SUPPORT, DETAIL_TEXTURE_SUPPORT, HAZE_BOX_SUPPORT,
-    HAZE_GUIDE_SUPPORT, MAX_LATERAL_SHIFT, MAX_RESOLUTION_SCALE, TONE_GUIDE_RADIUS_CELLS,
+    capture_kernel_radius, color_denoise_active_scales, color_denoise_support, DenoiseQuality,
+    CAPTURE_EDGE_MASK_REACH, CAPTURE_MASK_BLUR_REACH, CAPTURE_PREPARE_REACH,
+    CAPTURE_SMALL_KERNEL_SIGMA, CA_WINDOW_RADIUS, COLOR_DENOISE_SCALE_REACH,
+    DETAIL_CLARITY_SUPPORT, DETAIL_TEXTURE_SUPPORT, HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT,
+    MAX_LATERAL_SHIFT, MAX_RESOLUTION_SCALE, TONE_GUIDE_RADIUS_CELLS,
 };
 use naga::proc::Layouter;
 use std::collections::BTreeSet;
@@ -128,6 +136,19 @@ pub(super) fn u32_constant(module: &naga::Module, name: &str) -> Option<u32> {
                     u32::try_from(value).expect("constant is not negative")
                 }
                 ref other => panic!("{name} is not a u32 literal: {other:?}"),
+            }
+        })
+    })
+}
+
+/// The value of an `f32` constant declared in `module`, by undecorated name.
+fn f32_constant(module: &naga::Module, name: &str) -> Option<f32> {
+    module.constants.iter().find_map(|(_, constant)| {
+        (constant.name.as_deref().map(undecorated) == Some(name)).then(|| {
+            match module.global_expressions[constant.init] {
+                naga::Expression::Literal(naga::Literal::F32(value)) => value,
+                naga::Expression::Literal(naga::Literal::AbstractFloat(value)) => value as f32,
+                ref other => panic!("{name} is not an f32 literal: {other:?}"),
             }
         })
     })
@@ -718,6 +739,111 @@ fn tone_guide_taps_cover_the_largest_scaled_radius() {
     let modules = production_modules();
     let taps = shared_u32_constant(&modules, "TONE_GUIDE_MAX_RADIUS_CELLS");
     assert!(TONE_GUIDE_RADIUS_CELLS * MAX_RESOLUTION_SCALE <= taps);
+}
+
+/// Bounded export dispatch footprints in `gpu.rs` and `tiles.rs` match the
+/// sampling radii declared in `capture_deconvolution.wgsl`,
+/// `color_denoise.wgsl`, `pass1.wgsl`..`pass4.wgsl` and `noise.wgsl`.
+#[test]
+fn bounded_dispatch_footprints_match_the_shaders() {
+    let modules = production_modules();
+    let (_, capture) = modules
+        .iter()
+        .find(|(name, _)| name.starts_with(shaders::CAPTURE_DECONVOLUTION_ENTRY.label))
+        .expect("capture deconvolution module");
+    assert_eq!(
+        u32_constant(capture, "CAPTURE_MASK_TAPS"),
+        Some(CAPTURE_MASK_BLUR_REACH)
+    );
+    assert_eq!(
+        f32_constant(capture, "CAPTURE_SMALL_SIGMA"),
+        Some(CAPTURE_SMALL_KERNEL_SIGMA)
+    );
+    assert_eq!(capture_kernel_radius(0.5), 2);
+    assert_eq!(capture_kernel_radius(CAPTURE_SMALL_KERNEL_SIGMA), 4);
+    let capture_src = shaders::CAPTURE_DECONVOLUTION_ENTRY.source.module_text();
+    assert!(
+        capture_src.contains(&format!(
+            "for (var dy = -{r}; dy <= {r};",
+            r = CAPTURE_PREPARE_REACH
+        )),
+        "capture_prepare window must match CAPTURE_PREPARE_REACH"
+    );
+    assert!(
+        capture_src.contains(&format!(
+            "pos + vec2<i32>({r}, 0)",
+            r = CAPTURE_EDGE_MASK_REACH
+        )),
+        "capture_edge_mask gradient must match CAPTURE_EDGE_MASK_REACH"
+    );
+
+    let color_denoise_src = shaders::COLOR_DENOISE_ENTRY.source.module_text();
+    assert!(
+        color_denoise_src.contains("let compact = scale >= 4;")
+            && color_denoise_src.contains("let extent = select(2, 1, compact);"),
+        "color_denoise.wgsl compact extent rule changed; update COLOR_DENOISE_SCALE_REACH"
+    );
+    for (scale, &reach) in COLOR_DENOISE_SCALE_REACH.iter().enumerate() {
+        let radius = 1u32 << scale;
+        let extent = if scale >= 4 { 1 } else { 2 };
+        assert_eq!(reach, radius * extent, "scale {scale} reach");
+        assert!(
+            color_denoise_src.contains(&format!("color_denoise_apply(pos, {radius}, {scale})")),
+            "color_denoise.wgsl missing expected scale {scale} radius {radius}"
+        );
+    }
+    assert_eq!(color_denoise_active_scales(DenoiseQuality::Fast), 1);
+    assert_eq!(color_denoise_active_scales(DenoiseQuality::Balanced), 4);
+    assert_eq!(color_denoise_active_scales(DenoiseQuality::High), 6);
+    assert_eq!(color_denoise_support(DenoiseQuality::Fast), 2);
+    assert_eq!(color_denoise_support(DenoiseQuality::Balanced), 30);
+    assert_eq!(color_denoise_support(DenoiseQuality::High), 78);
+
+    // Bayer RCD per-pass sampling radii and sensor luminance denoise reach.
+    let pass1_src = shaders::BAYER_RCD_P1_ENTRY.source.module_text();
+    let pass2_src = shaders::BAYER_RCD_P2_ENTRY.source.module_text();
+    let pass3_src = shaders::BAYER_RCD_P3_ENTRY.source.module_text();
+    let pass4_src = shaders::BAYER_RCD_P4_ENTRY.source.module_text();
+    assert!(
+        pass1_src.contains("for (var dy = -1; dy <= 1;") && pass1_src.contains("vec2<i32>(0, 3)"),
+        "pass1.wgsl reach changed; update RCD_DIRECTIONAL_REACH ({RCD_DIRECTIONAL_REACH})"
+    );
+    assert_eq!(RCD_DIRECTIONAL_REACH, 1 + 3);
+    assert!(
+        pass2_src.contains("pos + 2 * axis") && pass2_src.contains("pos - 2 * axis"),
+        "pass2.wgsl tex1_read reach changed; update RCD_GREEN_FROM_DIRECTIONAL_REACH ({RCD_GREEN_FROM_DIRECTIONAL_REACH})"
+    );
+    assert_eq!(RCD_GREEN_FROM_DIRECTIONAL_REACH, 2);
+    assert!(
+        pass3_src.contains("vec2<i32>( 2,  2)") && pass3_src.contains("rcd_green_at(se2)"),
+        "pass3.wgsl tex2_read reach changed; update RCD_CHROMA_FROM_GREEN_REACH ({RCD_CHROMA_FROM_GREEN_REACH})"
+    );
+    assert_eq!(RCD_CHROMA_FROM_GREEN_REACH, 2);
+    assert!(
+        pass4_src.contains("let e3 = pos + vec2<i32>( 3, 0);")
+            && pass4_src.contains("textureLoad(tex3_read, e3, 0)"),
+        "pass4.wgsl tex3_read reach changed; update RCD_REFERENCE_FROM_CHROMA_REACH ({RCD_REFERENCE_FROM_CHROMA_REACH})"
+    );
+    assert_eq!(RCD_REFERENCE_FROM_CHROMA_REACH, 3);
+    assert!(
+        pass4_src.contains(&format!(
+            "for (var dy = -{r}; dy <= {r};",
+            r = RCD_OUTPUT_FREQ_CHROMA_REACH
+        )) && pass4_src.contains(&format!(
+            "reference_at(pos + vec2<i32>(0, -{r}))",
+            r = RCD_OUTPUT_GUARD_REACH
+        )),
+        "pass4.wgsl output reach changed; update RCD_OUTPUT_*_REACH"
+    );
+    let noise_src = include_str!("../../shaders/noise.wgsl");
+    assert!(
+        noise_src.contains(&format!(
+            "if scale_index <= 0 {{ return {SENSOR_DENOISE_REACH_FAST}; }}"
+        )) && noise_src.contains(&format!(
+            "if scale_index == 1 {{ return {SENSOR_DENOISE_REACH_BALANCED}; }}"
+        )) && noise_src.contains(&format!("return {SENSOR_DENOISE_REACH_HIGH};")),
+        "noise.wgsl scale radii changed; update SENSOR_DENOISE_REACH_*"
+    );
 }
 
 /// The registry's lanes and options reach the shaders as constants

@@ -160,15 +160,7 @@ const fn other_channels(channel: usize) -> [usize; 2] {
     }
 }
 
-fn lcm_small(a: usize, b: usize) -> usize {
-    let (mut x, mut y) = (a.max(1), b.max(1));
-    while y != 0 {
-        let r = x % y;
-        x = y;
-        y = r;
-    }
-    (a.max(1) / x).saturating_mul(b.max(1))
-}
+use crate::pipeline::{cfa_rgb_channel, lcm_usize};
 
 /// The samples a model is measured from: the full source's sensor data.
 #[derive(Clone, Copy)]
@@ -382,12 +374,9 @@ impl LoadedRaw {
         black_point: f32,
         pixels: &[u16],
     ) -> (usize, f32) {
-        let channel = usize::from((*self.color_indices.at(x, y)).min(3));
-        let color = match channel {
-            0 => 0,
-            2 => 2,
-            _ => 1,
-        };
+        let raw_ch = (*self.color_indices.at(x, y)).min(3);
+        let channel = usize::from(raw_ch);
+        let color = cfa_rgb_channel(raw_ch);
         let raw = f32::from(pixels[index]);
         let metadata_black = *self.black_levels_per_pixel.at(x, y);
         let white = self.white_levels[channel].max(metadata_black + 1.0);
@@ -400,11 +389,7 @@ impl LoadedRaw {
 
     #[inline]
     fn logical_color_xy(&self, x: usize, y: usize) -> usize {
-        match (*self.color_indices.at(x, y)).min(3) {
-            0 => 0,
-            2 => 2,
-            _ => 1,
-        }
+        cfa_rgb_channel((*self.color_indices.at(x, y)).min(3))
     }
 
     /// Calls `visit` with the colour (0 red, 1 green, 2 blue) and the normalized value at
@@ -470,15 +455,12 @@ impl LoadedRaw {
                             let blen = black_pat.len();
                             // Precompute per-column `(color, calibrated_black, range)` once per row
                             // for small repeating patterns (Bayer 2, X-Trans 6, repeating blacks).
-                            let period = lcm_small(clen, blen);
+                            let period = lcm_usize(clen, blen);
                             if period <= lut.len() {
                                 for (p, entry) in lut[..period].iter_mut().enumerate() {
-                                    let ch = usize::from(color_pat[p % clen].min(3));
-                                    let color = match ch {
-                                        0 => 0,
-                                        2 => 2,
-                                        _ => 1,
-                                    };
+                                    let raw_ch = color_pat[p % clen].min(3);
+                                    let ch = usize::from(raw_ch);
+                                    let color = cfa_rgb_channel(raw_ch);
                                     let meta_black = black_pat[p % blen];
                                     let white = self.white_levels[ch].max(meta_black + 1.0);
                                     let sensor_range = (white - meta_black).max(1.0);
@@ -522,12 +504,9 @@ impl LoadedRaw {
                                 for (x, (&sample, &cell_index)) in
                                     row_pixels.iter().zip(column_cell.iter()).enumerate()
                                 {
-                                    let ch = usize::from(color_pat[x % clen].min(3));
-                                    let color = match ch {
-                                        0 => 0,
-                                        2 => 2,
-                                        _ => 1,
-                                    };
+                                    let raw_ch = color_pat[x % clen].min(3);
+                                    let ch = usize::from(raw_ch);
+                                    let color = cfa_rgb_channel(raw_ch);
                                     let meta_black = black_pat[x % blen];
                                     let white = self.white_levels[ch].max(meta_black + 1.0);
                                     let sensor_range = (white - meta_black).max(1.0);

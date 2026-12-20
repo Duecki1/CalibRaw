@@ -248,7 +248,11 @@ impl RawGpuPipeline {
         encoder.submit(None);
 
         let mut encoder = self.work(device, queue, "export diagnostic scene preparation");
-        self.encode_pass(&mut encoder, self.indices.adjustment_prepare_pass_index);
+        self.encode_pass(
+            &mut encoder,
+            self.indices.adjustment_prepare_pass_index,
+            None,
+        );
         encoder.submit(None);
         self.capture_export_texture(
             device,
@@ -260,7 +264,7 @@ impl RawGpuPipeline {
         )?;
 
         let mut encoder = self.work(device, queue, "export diagnostic tone response");
-        self.encode_pass(&mut encoder, self.indices.adjustment_tone_pass_index);
+        self.encode_pass(&mut encoder, self.indices.adjustment_tone_pass_index, None);
         encoder.submit(None);
         self.capture_export_texture(device, queue, directory, core, "tone-output", &self._tex2)?;
 

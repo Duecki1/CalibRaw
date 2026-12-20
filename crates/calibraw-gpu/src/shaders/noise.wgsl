@@ -57,39 +57,7 @@ fn nr_signal_and_opponent_variance(rgb: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(signal_variance, opp_x_variance, signal_variance);
 }
 
-fn nr_component_variance(rgb: vec3<f32>) -> vec2<f32> {
-    let v = nr_signal_and_opponent_variance(rgb);
-    return vec2<f32>(v.x, max(max(v.y, v.z), 1e-10));
-}
-
-fn nr_opponent_variance(rgb: vec3<f32>) -> vec2<f32> {
-    let variance = nr_rgb_variance(rgb);
-    return max(
-        vec2<f32>(
-            0.25 * (variance.r + variance.b),
-            0.0625 * variance.r + 0.25 * variance.g + 0.0625 * variance.b,
-        ),
-        vec2<f32>(1e-10),
-    );
-}
-
 fn nr_signal_range_weight(
-    center_signal: f32,
-    center_variance: vec2<f32>,
-    sample_signal: f32,
-    sample_variance: vec2<f32>,
-    spatial: f32,
-) -> f32 {
-    let detail = clamp(Common::camera_uniforms.noise_options.y, 0.0, 1.0);
-    let signal_sigma = mix(3.4, 1.7, detail);
-    let signal_delta = sample_signal - center_signal;
-    let signal_variance = center_variance.x + sample_variance.x;
-    let signal_distance = signal_delta * signal_delta
-        / max(signal_variance * signal_sigma * signal_sigma, 1e-10);
-    return spatial * exp(-0.5 * signal_distance);
-}
-
-fn nr_signal_range_weight_fast(
     center_signal: f32,
     center_signal_var: f32,
     sample_signal: f32,
@@ -116,17 +84,6 @@ fn nr_scale_count() -> i32 {
     if quality < 0.5 { return 1; }
     if quality < 1.5 { return 2; }
     return 5;
-}
-
-fn nr_scale_spatial_weight(radius: i32, direction: vec2<i32>) -> f32 {
-    let diagonal = select(1.0, 0.72, abs(direction.x) + abs(direction.y) == 2);
-    let radius_weight = 1.0 / (1.0 + 0.55 * f32(radius * radius));
-    return diagonal * radius_weight;
-}
-
-fn nr_offset_spatial_weight(offset: vec2<i32>) -> f32 {
-    let distance_squared = f32(offset.x * offset.x + offset.y * offset.y);
-    return 1.0 / (1.0 + 0.55 * distance_squared);
 }
 
 fn nr_finish_signal(

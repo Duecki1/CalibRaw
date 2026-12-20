@@ -2,14 +2,13 @@
 //! proxies.
 
 use crate::pipeline::{
-    AiDenoisedImage, BinnedClipping, BinnedSensor, CfaKind, LoadedRaw, SensorSaturation,
+    cfa_rgb_channel, lcm_usize, AiDenoisedImage, BinnedClipping, BinnedSensor, CfaKind,
+    CompactPixelMap, LoadedRaw, SensorSaturation,
 };
 use rayon::prelude::*;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The colour a CFA channel records: the second Bayer green is green.
-const CFA_CHANNEL_COLOR: [u8; 4] = [0, 1, 2, 1];
 /// The colour index of green.
 const GREEN: u8 = 1;
 
@@ -370,8 +369,7 @@ impl Binning<'_> {
         };
 
         if let Some(green_scale) = self.guidance {
-            let standard_bayer = self.raw.color_indices.storage_width() <= 2
-                && self.raw.color_indices.storage_height() <= 2;
+            let standard_bayer = is_standard_bayer_checkerboard(&self.raw.color_indices);
             let mut prev = SensorRow::default();
             let mut curr = SensorRow::default();
             let mut next = SensorRow::default();
@@ -457,14 +455,15 @@ impl SensorRow {
         let mut lut_color = [0u8; 64];
         let mut lut_black = [0.0f32; 64];
         let mut lut_range = [1.0f32; 64];
-        let period = lcm_small(clen, blen);
+        let period = lcm_usize(clen, blen);
         let use_lut = period <= 64;
         if use_lut {
             for p in 0..period {
-                let ch = usize::from(color_pat[p % clen].min(3));
+                let raw_ch = color_pat[p % clen].min(3);
+                let ch = usize::from(raw_ch);
                 let black = black_pat[p % blen];
                 let white = raw.white_levels[ch].max(black + 1.0);
-                lut_color[p] = CFA_CHANNEL_COLOR[ch];
+                lut_color[p] = cfa_rgb_channel(raw_ch) as u8;
                 lut_black[p] = black;
                 lut_range[p] = white - black;
             }
@@ -478,9 +477,8 @@ impl SensorRow {
             }
         } else {
             for x in start_col..end_col {
-                let ch =
-                    usize::from(color_pat[if cpow2 { x & (clen - 1) } else { x % clen }].min(3));
-                self.colors.push(CFA_CHANNEL_COLOR[ch]);
+                let raw_ch = color_pat[if cpow2 { x & (clen - 1) } else { x % clen }].min(3);
+                self.colors.push(cfa_rgb_channel(raw_ch) as u8);
             }
         }
 
@@ -537,14 +535,22 @@ impl SensorRow {
     }
 }
 
-fn lcm_small(a: usize, b: usize) -> usize {
-    let (mut x, mut y) = (a.max(1), b.max(1));
-    while y != 0 {
-        let r = x % y;
-        x = y;
-        y = r;
+/// Whether `color_indices` is a 2×2 Bayer checkerboard where green occupies one
+/// diagonal and non-green colours occupy the other, so every interior non-green
+/// photosite has green neighbours on all four orthogonal sides and occurs on
+/// every second column with the same colour across each row.
+fn is_standard_bayer_checkerboard(color_indices: &CompactPixelMap<u8>) -> bool {
+    if color_indices.storage_width() != 2 || color_indices.storage_height() != 2 {
+        return false;
     }
-    (a.max(1) / x).saturating_mul(b.max(1))
+    let row0 = color_indices.row_pattern(0);
+    let row1 = color_indices.row_pattern(1);
+    let c00 = cfa_rgb_channel(row0[0]) as u8;
+    let c10 = cfa_rgb_channel(row0[1]) as u8;
+    let c01 = cfa_rgb_channel(row1[0]) as u8;
+    let c11 = cfa_rgb_channel(row1[1]) as u8;
+    (c00 == GREEN && c11 == GREEN && c10 != GREEN && c01 != GREEN)
+        || (c10 == GREEN && c01 == GREEN && c00 != GREEN && c11 != GREEN)
 }
 
 /// Turns the values of `row` in `columns` into what each photosite adds to
@@ -601,7 +607,9 @@ fn guide_by_green(
                             } else if dv < dh {
                                 0.5 * (u + d)
                             } else {
-                                0.25 * (l + r + u + d)
+                                // Grouping `(l + r) + (u + d)` matches
+                                // `0.5 * (0.5 * (l + r) + 0.5 * (u + d))` in `guide_single_pixel`.
+                                0.25 * ((l + r) + (u + d))
                             };
                             values[x] -= scale * green;
                             x += 2;

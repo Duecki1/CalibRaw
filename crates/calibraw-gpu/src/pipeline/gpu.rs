@@ -2,13 +2,17 @@ use super::basicadj::sigmoid_contrast_from_percent;
 use super::gpu_cache::PersistentGpuPipelineCache;
 use super::sigmoid::{coefficients as sigmoid_coefficients, SigmoidCoefficients};
 use crate::pipeline::{
-    canonical_remove_scene_to_pipeline_scene, effect_params, export_mask_atlas_edge_limit,
-    mask_atlas_edge, AiDenoisedImage, BinnedSensor, CameraProfile, CfaKind, ExposureParams,
-    FilmSource, FilmStock, GeometryMapping, GeometryTransform, HighlightModel,
+    canonical_remove_scene_to_pipeline_scene, capture_kernel_radius, color_denoise_active_scales,
+    color_denoise_support, effect_params, export_mask_atlas_edge_limit, mask_atlas_edge,
+    AiDenoisedImage, BinnedSensor, CameraProfile, CfaKind, DenoiseQuality, EffectReach,
+    ExposureParams, FilmSource, FilmStock, GeometryMapping, GeometryTransform, HighlightModel,
     HighlightReconstructionMethod, LateralChannel, LensGeometryMap, LoadedRaw, LocalMask,
     MaskEffect, MaskStack, PixelLayout, PointColor, PointCurve, ProcessingStage, ProfileColor,
     ProfileToneCurve, RawThumbnail, RemoveEditState, RemovePatch, SceneDepth, SigmoidParams,
-    GLOBAL_TEMPERATURE_LIMIT, GLOBAL_TINT_OFFSET_LIMIT, MAX_EFFECT_COMPONENTS, MAX_LOCAL_MASKS,
+    CAPTURE_EDGE_MASK_REACH, CAPTURE_MASK_BLUR_REACH, CAPTURE_PREPARE_REACH,
+    CAPTURE_SHARPEN_SUPPORT, CA_WINDOW_RADIUS, CHROMATIC_ABERRATION_SUPPORT,
+    COLOR_DENOISE_SCALE_REACH, COLOR_MIXER_SUPPORT, GLOBAL_TEMPERATURE_LIMIT,
+    GLOBAL_TINT_OFFSET_LIMIT, HAZE_GUIDE_SUPPORT, MAX_EFFECT_COMPONENTS, MAX_LOCAL_MASKS,
     MAX_POINT_COLORS, MAX_POINT_CURVE_POINTS,
 };
 use anyhow::{anyhow, Context, Result};
@@ -332,6 +336,52 @@ impl From<InputBoundPass> for PassBindings {
     fn from(pass: InputBoundPass) -> Self {
         Self::Inputs(pass)
     }
+}
+
+/// Per-pass backward sampling radii of the Bayer RCD chain
+/// (`pass1.wgsl`..`pass4.wgsl`) and sensor luminance denoise (`noise.wgsl`,
+/// `noise_ca_finish.wgsl`), verified against the shaders by `layout_contract_tests`.
+pub(super) const RCD_DIRECTIONAL_REACH: u32 = 4; // pass1.wgsl: `raw_cfa_at` at ±4
+pub(super) const RCD_GREEN_FROM_DIRECTIONAL_REACH: u32 = 2; // pass2.wgsl: `tex1_read` at ±2
+pub(super) const RCD_CHROMA_FROM_GREEN_REACH: u32 = 2; // pass3.wgsl: `tex2_read` at ±2
+pub(super) const RCD_REFERENCE_FROM_CHROMA_REACH: u32 = 3; // pass4.wgsl: `tex3_read` at ±3
+pub(super) const RCD_OUTPUT_GUARD_REACH: u32 = 1; // pass4.wgsl: false-colour cross ±1
+pub(super) const RCD_OUTPUT_FREQ_CHROMA_REACH: u32 = 6; // pass4.wgsl: `frequency_chroma_at` ±6
+pub(super) const SENSOR_DENOISE_REACH_FAST: u32 = 1; // noise.wgsl: scale 0 (radius 1)
+pub(super) const SENSOR_DENOISE_REACH_BALANCED: u32 = 2; // noise.wgsl: scale 1 (radius 2 + knight ±2,±1)
+pub(super) const SENSOR_DENOISE_REACH_HIGH: u32 = 16; // noise.wgsl: scale 4 (radius 16)
+
+fn denoise_quality_from_uniform(value: f32) -> DenoiseQuality {
+    if value < 0.5 {
+        DenoiseQuality::Fast
+    } else if value < 1.5 {
+        DenoiseQuality::Balanced
+    } else {
+        DenoiseQuality::High
+    }
+}
+
+/// Parameters for a single compute dispatch through [`RawGpuPipeline::dispatch_pass`].
+struct DispatchCall<'a> {
+    label: &'a str,
+    pipeline: &'a wgpu::ComputePipeline,
+    bind_group: &'a wgpu::BindGroup,
+    workgroups: [u32; 3],
+    work: PassWork,
+    variant: u64,
+    region: Option<DispatchRect>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ScenePixelRects {
+    tone: [u32; 4],
+    prepare: [u32; 4],
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ExportSceneRects {
+    creative: [u32; 4],
+    scene: Option<ScenePixelRects>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1158,9 +1208,9 @@ impl RawGpuPipeline {
         let mut encoder = self.work(device, queue, "calibraw complete recompute encoder");
         let timing = stage_timing::begin(device, || self.timed_stage_name("Recompute"));
         encoder.clear_buffer(&self.tone_histogram_buffer, 0, None);
-        self.encode_raw_stage(&mut encoder, params);
+        self.encode_raw_stage(&mut encoder, params, None);
         self.encode_tone_stage(&mut encoder, params);
-        self.encode_output_stage(&mut encoder, params, OutputStart::Scene);
+        self.encode_output_stage(&mut encoder, params, OutputStart::Scene, None);
         encoder.submit(timing);
     }
 
@@ -1183,7 +1233,7 @@ impl RawGpuPipeline {
                 let timing =
                     stage_timing::begin(device, || self.timed_stage_name(&format!("{stage:?}")));
                 if stage == ProcessingStage::Raw {
-                    self.encode_raw_stage(&mut encoder, params);
+                    self.encode_raw_stage(&mut encoder, params, None);
                 } else {
                     encoder.clear_buffer(&self.tone_histogram_buffer, 0, None);
                     self.encode_tone_stage(&mut encoder, params);
@@ -1203,7 +1253,7 @@ impl RawGpuPipeline {
                 }
                 let timing =
                     stage_timing::begin(device, || self.timed_stage_name(start.timing_label()));
-                let textures = self.encode_output_stage(&mut encoder, params, start);
+                let textures = self.encode_output_stage(&mut encoder, params, start, None);
                 // After encoding, which rebuilt the maps this pipeline owns.
                 let inputs = inputs.with_map_builds(self.shared_map_builds());
                 self.lock_output_resume().record(inputs, start, textures);
@@ -1511,7 +1561,7 @@ impl RawGpuPipeline {
             encoder.clear_buffer(&resources.cells, 0, None);
         }
         let passes = self.indices.full_image_map_passes(map);
-        self.encode_pass(encoder, passes.accumulate);
+        self.encode_pass(encoder, passes.accumulate, None);
         self.encode_pass_range(encoder, passes.resolve.start, passes.resolve.end);
         self.full_image_map_current(map)
             .store(true, Ordering::Release);
@@ -1630,7 +1680,7 @@ impl RawGpuPipeline {
         let _uploaded = self.upload_params(queue, params);
         let mut encoder = self.work(device, queue, ProcessingStage::Raw.label());
         let timing = stage_timing::begin(device, || self.timed_stage_name("Raw"));
-        self.encode_raw_stage_bounded(&mut encoder, params, Some(needed_scene));
+        self.encode_raw_stage(&mut encoder, params, Some(needed_scene));
         encoder.submit(timing);
         self.upload_remove_scene_patches(queue, device, remove)?;
         Ok(())
@@ -1777,7 +1827,7 @@ impl RawGpuPipeline {
         self.upload_params(queue, params);
         let mut encoder = self.work(device, queue, "calibraw Remove-aware export tone tile");
         let timing = stage_timing::begin(device, || self.timed_stage_name("Export tone"));
-        self.encode_pass(&mut encoder, self.indices.tone_prepare_pass_index);
+        self.encode_pass(&mut encoder, self.indices.tone_prepare_pass_index, None);
         // Each tile adds its core to the shared full-image maps. Without a
         // receiver a map stays empty and the tiles skip reading it all again.
         for map in FullImageMap::ALL {
@@ -1786,6 +1836,7 @@ impl RawGpuPipeline {
                 self.encode_pass(
                     &mut encoder,
                     self.indices.full_image_map_passes(map).accumulate,
+                    None,
                 );
             }
         }
@@ -1803,7 +1854,7 @@ impl RawGpuPipeline {
         self.tone_build.bump();
         let mut encoder = self.work(device, queue, "calibraw export tone histogram reduction");
         let timing = stage_timing::begin(device, || self.timed_stage_name("Export tone reduce"));
-        self.encode_pass(&mut encoder, self.indices.tone_reduce_pass_index);
+        self.encode_pass(&mut encoder, self.indices.tone_reduce_pass_index, None);
         // Tiles accumulated a map only if an effect reads it, which allocated
         // its grid.
         let allocated =
@@ -1935,15 +1986,11 @@ impl RawGpuPipeline {
                 self.indices.tone_reduce_pass_index,
             );
         }
-        self.encode_output_stage_bounded(&mut encoder, params, OutputStart::Scene, bounds);
+        self.encode_output_stage(&mut encoder, params, OutputStart::Scene, bounds);
         encoder.submit(timing);
     }
 
-    fn encode_raw_stage(&self, encoder: &mut WorkEncoder<'_>, params: &GpuParams) {
-        self.encode_raw_stage_bounded(encoder, params, None);
-    }
-
-    fn encode_raw_stage_bounded(
+    fn encode_raw_stage(
         &self,
         encoder: &mut WorkEncoder<'_>,
         params: &GpuParams,
@@ -1964,7 +2011,7 @@ impl RawGpuPipeline {
             if monochrome || !params.needs_chromatic_aberration_passes() {
                 r
             } else {
-                self.expand_local_rect(r, calibraw_core::pipeline::CHROMATIC_ABERRATION_SUPPORT)
+                self.expand_local_rect(r, CHROMATIC_ABERRATION_SUPPORT)
             }
         });
 
@@ -1973,8 +2020,8 @@ impl RawGpuPipeline {
                 // Highlight reconstruction writes highlight work A, which the
                 // raster finish program then reads.
                 self.ai_scene_intact.store(false, Ordering::Release);
-                self.encode_pass(encoder, self.indices.raster_highlight_pass_index);
-                self.encode_bound_pass_bounded(
+                self.encode_pass(encoder, self.indices.raster_highlight_pass_index, None);
+                self.encode_bound_pass(
                     encoder,
                     &self.highlight_finish_pass,
                     "camera raster finish",
@@ -1982,16 +2029,16 @@ impl RawGpuPipeline {
                         .map(|r| self.dispatch_bands.rect_for(r, self.width, self.height)),
                 );
             } else {
-                self.encode_pass_bounded(
+                self.encode_pass(
                     encoder,
                     self.indices.raster_finish_pass_index,
                     needed_after_demosaic
                         .map(|r| self.dispatch_bands.rect_for(r, self.width, self.height)),
                 );
             }
-            self.encode_chromatic_aberration_bounded(encoder, params, needed_after_ca);
-            self.encode_color_denoise_bounded(encoder, params, needed_after_cd);
-            self.encode_capture_deconvolution_bounded(encoder, params, needed_scene);
+            self.encode_chromatic_aberration(encoder, params, needed_after_ca);
+            self.encode_color_denoise(encoder, params, needed_after_cd);
+            self.encode_capture_deconvolution(encoder, params, needed_scene);
             return;
         }
         if self.has_ai_scene && params.uses_ai_denoise() {
@@ -2002,24 +2049,24 @@ impl RawGpuPipeline {
                 // the binned finish: the profiled luminance denoise on the way
                 // into the scene, a plain copy at zero. It only reads
                 // highlight work A, which stays intact for the next render.
-                self.encode_bound_pass_bounded(
+                self.encode_bound_pass(
                     encoder,
                     &self.highlight_finish_pass,
                     "AI scene finish",
                     needed_after_demosaic
                         .map(|r| self.dispatch_bands.rect_for(r, self.width, self.height)),
                 );
-                self.encode_chromatic_aberration_bounded(encoder, params, needed_after_ca);
-                self.encode_color_denoise_bounded(encoder, params, needed_after_cd);
-                self.encode_capture_deconvolution_bounded(encoder, params, needed_scene);
+                self.encode_chromatic_aberration(encoder, params, needed_after_ca);
+                self.encode_color_denoise(encoder, params, needed_after_cd);
+                self.encode_capture_deconvolution(encoder, params, needed_scene);
             }
             return;
         }
         // Highlight reconstruction and demosaicing write highlight work A.
         self.ai_scene_intact.store(false, Ordering::Release);
         if self.layout == PixelLayout::Binned {
-            self.encode_pass(encoder, self.indices.binned_highlight_pass_index);
-            self.encode_bound_pass_bounded(
+            self.encode_pass(encoder, self.indices.binned_highlight_pass_index, None);
+            self.encode_bound_pass(
                 encoder,
                 &self.highlight_finish_pass,
                 "binned finish",
@@ -2029,8 +2076,8 @@ impl RawGpuPipeline {
         } else if monochrome {
             // The sensor's photosites go to highlight work A as camera RGB
             // with R = G = B, which the binned finish takes into the scene.
-            self.encode_pass(encoder, self.indices.demosaic_start_index);
-            self.encode_bound_pass_bounded(
+            self.encode_pass(encoder, self.indices.demosaic_start_index, None);
+            self.encode_bound_pass(
                 encoder,
                 &self.highlight_finish_pass,
                 "monochrome finish",
@@ -2038,19 +2085,19 @@ impl RawGpuPipeline {
                     .map(|r| self.dispatch_bands.rect_for(r, self.width, self.height)),
             );
         } else {
-            self.encode_demosaic_bounded(encoder, params, needed_after_demosaic);
+            self.encode_demosaic(encoder, params, needed_after_demosaic);
         }
         // A grey scene has no colour to align or denoise: shifting red and
         // blue would tint its edges.
         if !monochrome {
-            self.encode_chromatic_aberration_bounded(encoder, params, needed_after_ca);
-            self.encode_color_denoise_bounded(encoder, params, needed_after_cd);
+            self.encode_chromatic_aberration(encoder, params, needed_after_ca);
+            self.encode_color_denoise(encoder, params, needed_after_cd);
         }
-        self.encode_capture_deconvolution_bounded(encoder, params, needed_scene);
+        self.encode_capture_deconvolution(encoder, params, needed_scene);
     }
 
     /// Reconstructs a mosaic's highlights and demosaics it into the scene.
-    fn encode_demosaic_bounded(
+    fn encode_demosaic(
         &self,
         encoder: &mut WorkEncoder<'_>,
         params: &GpuParams,
@@ -2059,19 +2106,16 @@ impl RawGpuPipeline {
         if let Some(r_out) = finish_rect.filter(|_| {
             matches!(self.cfa_kind, CfaKind::Bayer) && !params.needs_dual_demosaic_passes()
         }) {
-            let mode_pad: u32 = if params.camera.demosaic_mode >= 0.5 {
-                6
+            let mode_pad = if params.camera.demosaic_mode >= 0.5 {
+                RCD_OUTPUT_FREQ_CHROMA_REACH
             } else {
-                1
+                RCD_OUTPUT_GUARD_REACH
             };
-            let denoise_pad: u32 = if params.camera.noise_options[0] > 1e-6 {
-                let quality = params.camera.noise_options[2];
-                if quality < 0.5 {
-                    1
-                } else if quality < 1.5 {
-                    2
-                } else {
-                    16
+            let denoise_pad = if params.camera.noise_options[0] > 1e-6 {
+                match denoise_quality_from_uniform(params.camera.noise_options[2]) {
+                    DenoiseQuality::Fast => SENSOR_DENOISE_REACH_FAST,
+                    DenoiseQuality::Balanced => SENSOR_DENOISE_REACH_BALANCED,
+                    DenoiseQuality::High => SENSOR_DENOISE_REACH_HIGH,
                 }
             } else {
                 0
@@ -2079,33 +2123,45 @@ impl RawGpuPipeline {
             let r_ref = self.expand_local_rect(r_out, mode_pad.max(denoise_pad));
             let rect = |r: [u32; 4]| Some(self.dispatch_bands.rect_for(r, self.width, self.height));
             let d = self.indices.demosaic_start_index;
-            // Backward footprint: output -> reference (+ref_pad) -> chroma (+3)
-            // -> green (+2) -> directional (+2) -> highlight (+4; also covers
-            // green +4, chroma +3, reference PPG +3).
-            self.encode_pass_bounded(
+            // Cumulative backward footprints from the RCD reference pass
+            // (`pass1.wgsl`..`pass4.wgsl`); `pad_highlight` also covers direct
+            // `raw_cfa_at` reads in green (+4), chroma (+3) and reference PPG (+3).
+            let pad_chroma = RCD_REFERENCE_FROM_CHROMA_REACH;
+            let pad_green = pad_chroma + RCD_CHROMA_FROM_GREEN_REACH;
+            let pad_directional = pad_green + RCD_GREEN_FROM_DIRECTIONAL_REACH;
+            let pad_highlight = pad_directional + RCD_DIRECTIONAL_REACH;
+            self.encode_pass(
                 encoder,
                 self.indices.highlight_pass_index,
-                rect(self.expand_local_rect(r_ref, 11)),
+                rect(self.expand_local_rect(r_ref, pad_highlight)),
             );
-            self.encode_pass_bounded(encoder, d, rect(self.expand_local_rect(r_ref, 7)));
-            self.encode_pass_bounded(encoder, d + 1, rect(self.expand_local_rect(r_ref, 5)));
-            self.encode_pass_bounded(encoder, d + 2, rect(self.expand_local_rect(r_ref, 3)));
+            self.encode_pass(
+                encoder,
+                d,
+                rect(self.expand_local_rect(r_ref, pad_directional)),
+            );
+            self.encode_pass(
+                encoder,
+                d + 1,
+                rect(self.expand_local_rect(r_ref, pad_green)),
+            );
+            self.encode_pass(
+                encoder,
+                d + 2,
+                rect(self.expand_local_rect(r_ref, pad_chroma)),
+            );
             if stores_rcd_reference(self.scene_format) {
-                self.encode_pass_bounded(
-                    encoder,
-                    self.indices.rcd_reference_pass_index,
-                    rect(r_ref),
-                );
+                self.encode_pass(encoder, self.indices.rcd_reference_pass_index, rect(r_ref));
             }
         } else {
-            self.encode_pass(encoder, self.indices.highlight_pass_index);
+            self.encode_pass(encoder, self.indices.highlight_pass_index, None);
             self.encode_pass_range(
                 encoder,
                 self.indices.demosaic_start_index,
                 self.indices.demosaic_dual_start_index,
             );
             if matches!(self.cfa_kind, CfaKind::Bayer) && stores_rcd_reference(self.scene_format) {
-                self.encode_pass(encoder, self.indices.rcd_reference_pass_index);
+                self.encode_pass(encoder, self.indices.rcd_reference_pass_index, None);
             }
             if params.needs_dual_demosaic_passes() {
                 self.encode_pass_range(
@@ -2122,21 +2178,23 @@ impl RawGpuPipeline {
             return;
         }
         let region = finish_rect.map(|r| self.dispatch_bands.rect_for(r, self.width, self.height));
-        self.dispatch_pass_bounded(
+        self.dispatch_pass(
             encoder,
-            "calibraw demosaic finish",
-            finish.pipeline.for_demosaic_params(&params.camera),
-            &self.pass_bind_group(finish),
-            finish.workgroups,
-            finish.pipeline.work,
-            variant as u64,
-            region,
+            DispatchCall {
+                label: "calibraw demosaic finish",
+                pipeline: finish.pipeline.for_demosaic_params(&params.camera),
+                bind_group: &self.pass_bind_group(finish),
+                workgroups: finish.workgroups,
+                work: finish.pipeline.work,
+                variant: variant as u64,
+                region,
+            },
         );
     }
 
     /// Moves red and blue onto green and removes colour fringes in the scene
     /// when Chromatic Aberration is on.
-    fn encode_chromatic_aberration_bounded(
+    fn encode_chromatic_aberration(
         &self,
         encoder: &mut WorkEncoder<'_>,
         params: &GpuParams,
@@ -2145,19 +2203,19 @@ impl RawGpuPipeline {
         if params.needs_chromatic_aberration_passes() {
             let prepare_rect = needed_after_ca.map(|r| {
                 self.dispatch_bands.rect_for(
-                    self.expand_local_rect(r, calibraw_core::pipeline::CA_WINDOW_RADIUS),
+                    self.expand_local_rect(r, CA_WINDOW_RADIUS),
                     self.width,
                     self.height,
                 )
             });
             let fringe_rect =
                 needed_after_ca.map(|r| self.dispatch_bands.rect_for(r, self.width, self.height));
-            self.encode_pass_bounded(
+            self.encode_pass(
                 encoder,
                 self.indices.chromatic_aberration_prepare_pass_index,
                 prepare_rect,
             );
-            self.encode_pass_bounded(
+            self.encode_pass(
                 encoder,
                 self.indices.chromatic_aberration_fringe_pass_index,
                 fringe_rect,
@@ -2169,7 +2227,7 @@ impl RawGpuPipeline {
     /// capture sharpening deconvolves (capture_deconvolution.wgsl): the mask,
     /// the separable divide/multiply iterations, then the result stored back
     /// into the scene.
-    fn encode_capture_deconvolution_bounded(
+    fn encode_capture_deconvolution(
         &self,
         encoder: &mut WorkEncoder<'_>,
         params: &GpuParams,
@@ -2180,13 +2238,9 @@ impl RawGpuPipeline {
             return;
         }
         let start = self.indices.capture_deconvolution_start_index;
-        let kr: u32 = if params.camera.capture_sharpening[0] < 0.66 {
-            2
-        } else {
-            4
-        };
-        let mask_pad: u32 = if params.camera.capture_sharpening[2] > 1e-6 {
-            1
+        let kr = capture_kernel_radius(params.camera.capture_sharpening[0]);
+        let mask_pad = if params.camera.capture_sharpening[2] > 1e-6 {
+            CAPTURE_EDGE_MASK_REACH
         } else {
             0
         };
@@ -2194,43 +2248,43 @@ impl RawGpuPipeline {
         let r_mask_v = r_after_apply.map(|r| self.expand_local_rect(r, 2 * kr * iterations));
         let rect = |r: [u32; 4]| self.dispatch_bands.rect_for(r, self.width, self.height);
 
-        self.encode_pass_bounded(
+        self.encode_pass(
             encoder,
             start + CAPTURE_PREPARE_PASS,
-            r_mask_v.map(|r| rect(self.expand_local_rect(r, 6))),
+            r_mask_v.map(|r| rect(self.expand_local_rect(r, CAPTURE_MASK_BLUR_REACH))),
         );
-        self.encode_pass_bounded(
+        self.encode_pass(
             encoder,
             start + CAPTURE_PREPARE_PASS + 1,
-            r_mask_v.map(|r| rect(self.expand_local_rect_xy(r, 0, 6))),
+            r_mask_v.map(|r| rect(self.expand_local_rect_xy(r, 0, CAPTURE_MASK_BLUR_REACH))),
         );
-        self.encode_pass_bounded(
+        self.encode_pass(
             encoder,
             start + CAPTURE_PREPARE_PASS + 2,
             r_mask_v.map(rect),
         );
         for iter in 0..iterations {
             let rem = iterations - 1 - iter;
-            self.encode_pass_bounded(
+            self.encode_pass(
                 encoder,
                 start + CAPTURE_DIVIDE_H_PASS,
                 r_after_apply.map(|r| {
                     rect(self.expand_local_rect_xy(r, kr * (2 * rem + 1), kr * (2 * rem + 2)))
                 }),
             );
-            self.encode_pass_bounded(
+            self.encode_pass(
                 encoder,
                 start + CAPTURE_DIVIDE_V_PASS,
                 r_after_apply.map(|r| rect(self.expand_local_rect(r, kr * (2 * rem + 1)))),
             );
-            self.encode_pass_bounded(
+            self.encode_pass(
                 encoder,
                 start + CAPTURE_MULTIPLY_H_PASS,
                 r_after_apply.map(|r| {
                     rect(self.expand_local_rect_xy(r, kr * (2 * rem), kr * (2 * rem + 1)))
                 }),
             );
-            self.encode_pass_bounded(
+            self.encode_pass(
                 encoder,
                 start + CAPTURE_MULTIPLY_V_PASS,
                 r_after_apply.map(|r| rect(self.expand_local_rect(r, kr * (2 * rem)))),
@@ -2240,7 +2294,7 @@ impl RawGpuPipeline {
         for pass_index in
             (start + CAPTURE_APPLY_PASS)..(start + CAPTURE_DECONVOLUTION_ENTRIES.len())
         {
-            self.encode_pass_bounded(encoder, pass_index, apply_rect);
+            self.encode_pass(encoder, pass_index, apply_rect);
         }
     }
 
@@ -2250,7 +2304,7 @@ impl RawGpuPipeline {
     /// - Balanced: scales 1, 2, 4, and scale 8 bound directly back to `scene`
     ///   (skipping the disabled scales 16 and 32 completely).
     /// - High: all 6 scales.
-    fn encode_color_denoise_bounded(
+    fn encode_color_denoise(
         &self,
         encoder: &mut WorkEncoder<'_>,
         params: &GpuParams,
@@ -2260,9 +2314,13 @@ impl RawGpuPipeline {
             return;
         }
         let start = self.indices.color_denoise_start_index;
-        let quality = params.camera.noise_options[2];
-        let rect_pad = |pad: u32| {
+        let quality = denoise_quality_from_uniform(params.camera.noise_options[2]);
+        let active = color_denoise_active_scales(quality);
+        // Output of scale `scale` must cover the cumulative reach of all later
+        // active scales (`COLOR_DENOISE_SCALE_REACH[scale + 1..active]`).
+        let rect_after_scale = |scale: usize| {
             needed_after_cd.map(|r| {
+                let pad: u32 = COLOR_DENOISE_SCALE_REACH[scale + 1..active].iter().sum();
                 self.dispatch_bands.rect_for(
                     self.expand_local_rect(r, pad),
                     self.width,
@@ -2270,26 +2328,28 @@ impl RawGpuPipeline {
                 )
             })
         };
-        if quality < 0.5 {
-            self.encode_pass_bounded(encoder, start, rect_pad(0));
-            self.encode_pass_bounded(encoder, start + 5, rect_pad(0));
-        } else if quality < 1.5 {
-            self.encode_pass_bounded(encoder, start, rect_pad(28));
-            self.encode_pass_bounded(encoder, start + 1, rect_pad(24));
-            self.encode_pass_bounded(encoder, start + 2, rect_pad(16));
-            self.encode_bound_pass_bounded(
-                encoder,
-                &self.color_denoise_scale_8_to_scene_pass,
-                "color_denoise_scale_8",
-                rect_pad(0),
-            );
-        } else {
-            self.encode_pass_bounded(encoder, start, rect_pad(76));
-            self.encode_pass_bounded(encoder, start + 1, rect_pad(72));
-            self.encode_pass_bounded(encoder, start + 2, rect_pad(64));
-            self.encode_pass_bounded(encoder, start + 3, rect_pad(48));
-            self.encode_pass_bounded(encoder, start + 4, rect_pad(32));
-            self.encode_pass_bounded(encoder, start + 5, rect_pad(0));
+        match quality {
+            DenoiseQuality::Fast => {
+                let region = rect_after_scale(0);
+                self.encode_pass(encoder, start, region);
+                self.encode_pass(encoder, start + 5, region);
+            }
+            DenoiseQuality::Balanced => {
+                for scale in 0..3 {
+                    self.encode_pass(encoder, start + scale, rect_after_scale(scale));
+                }
+                self.encode_bound_pass(
+                    encoder,
+                    &self.color_denoise_scale_8_to_scene_pass,
+                    "color_denoise_scale_8",
+                    rect_after_scale(3),
+                );
+            }
+            DenoiseQuality::High => {
+                for scale in 0..COLOR_DENOISE_SCALE_REACH.len() {
+                    self.encode_pass(encoder, start + scale, rect_after_scale(scale));
+                }
+            }
         }
     }
 
@@ -2297,15 +2357,6 @@ impl RawGpuPipeline {
     /// before it are left as the last render made them. Returns where each
     /// part's input is afterwards.
     fn encode_output_stage(
-        &self,
-        encoder: &mut WorkEncoder<'_>,
-        params: &GpuParams,
-        start: OutputStart,
-    ) -> OutputTextures {
-        self.encode_output_stage_bounded(encoder, params, start, None)
-    }
-
-    fn encode_output_stage_bounded(
         &self,
         encoder: &mut WorkEncoder<'_>,
         params: &GpuParams,
@@ -2333,11 +2384,9 @@ impl RawGpuPipeline {
                 }
                 let creative_input_in_tex2 = match start {
                     OutputStart::Creative { input_in_tex2 } => input_in_tex2,
-                    _ => {
-                        self.encode_creative_input_bounded(encoder, params, bounds.map(|b| b.scene))
-                    }
+                    _ => self.encode_creative_input(encoder, params, bounds.map(|b| b.scene)),
                 };
-                self.encode_creative_part_bounded(
+                self.encode_creative_part(
                     encoder,
                     params,
                     creative_input_in_tex2,
@@ -2347,11 +2396,7 @@ impl RawGpuPipeline {
         };
         self.output_image_in_tex2
             .store(textures.view_input_in_tex2, Ordering::Release);
-        self.encode_render_pass_bounded(
-            encoder,
-            textures.view_input_in_tex2,
-            bounds.map(|b| b.view),
-        );
+        self.encode_render_pass(encoder, textures.view_input_in_tex2, bounds.map(|b| b.view));
         textures
     }
 
@@ -2360,7 +2405,7 @@ impl RawGpuPipeline {
     /// Pixelate's blocks and the creative pass. Each pass
     /// that transforms the image reads it from one work texture and writes
     /// the other; the Glow passes write the other and display_linear.
-    fn encode_creative_part_bounded(
+    fn encode_creative_part(
         &self,
         encoder: &mut WorkEncoder<'_>,
         params: &GpuParams,
@@ -2379,10 +2424,11 @@ impl RawGpuPipeline {
                             encoder,
                             pass,
                             &format!("post-Blur Glow pass {}", index + 1),
+                            None,
                         );
                     }
                 } else {
-                    self.encode_pass(encoder, self.indices.glow_prepare_pass_index);
+                    self.encode_pass(encoder, self.indices.glow_prepare_pass_index, None);
                     self.encode_pass_range(
                         encoder,
                         self.indices.glow_blur_start_index,
@@ -2396,14 +2442,15 @@ impl RawGpuPipeline {
                         encoder,
                         &self.post_blur_pixelate_blocks_pass,
                         "post-Blur Pixelate block pass",
+                        None,
                     );
                 } else {
-                    self.encode_pass(encoder, self.indices.pixelate_blocks_pass_index);
+                    self.encode_pass(encoder, self.indices.pixelate_blocks_pass_index, None);
                 }
             }
             if params.needs_creative_pass() {
                 // It writes the other work texture, so the creative input stays.
-                self.encode_effects_pass_bounded(
+                self.encode_effects_pass(
                     encoder,
                     self.indices.adjustment_creative_pass_index,
                     &mut image_in_tex2,
@@ -2431,14 +2478,13 @@ impl RawGpuPipeline {
     /// adjustments, and with intermediate passes the scene effects and the
     /// blurs. Returns whether the image ends in the second work
     /// texture rather than the first.
-    fn encode_creative_input_bounded(
+    fn encode_creative_input(
         &self,
         encoder: &mut WorkEncoder<'_>,
         params: &GpuParams,
         scene_bounds: Option<SceneAdjustmentBounds>,
     ) -> bool {
-        let mut image_in_tex2 =
-            self.encode_scene_adjustments_bounded(encoder, params, scene_bounds);
+        let mut image_in_tex2 = self.encode_scene_adjustments(encoder, params, scene_bounds);
         if !params.needs_intermediate_adjustment_passes() {
             return image_in_tex2;
         }
@@ -2454,18 +2500,14 @@ impl RawGpuPipeline {
                     self.indices.mask_blur_end_index,
                 );
             } else {
-                self.encode_pass(encoder, self.indices.mask_blur_start_index);
+                self.encode_pass(encoder, self.indices.mask_blur_start_index, None);
             }
             image_in_tex2 = true;
         }
         image_in_tex2
     }
 
-    fn encode_scene_adjustments(&self, encoder: &mut WorkEncoder<'_>, params: &GpuParams) -> bool {
-        self.encode_scene_adjustments_bounded(encoder, params, None)
-    }
-
-    fn encode_scene_adjustments_bounded(
+    fn encode_scene_adjustments(
         &self,
         encoder: &mut WorkEncoder<'_>,
         params: &GpuParams,
@@ -2483,7 +2525,7 @@ impl RawGpuPipeline {
                     None
                 }
             });
-            self.encode_pass_bounded(encoder, index, rect);
+            self.encode_pass(encoder, index, rect);
         })
     }
 
@@ -2491,25 +2533,25 @@ impl RawGpuPipeline {
     /// and Lens Blur's passes read it.
     fn encode_blur_stage_input(&self, encoder: &mut WorkEncoder<'_>, image_in_tex2: bool) {
         if image_in_tex2 {
-            self.encode_pass(encoder, self.indices.adjustment_effects_copy_pass_index);
+            self.encode_pass(
+                encoder,
+                self.indices.adjustment_effects_copy_pass_index,
+                None,
+            );
         }
     }
 
     /// Encodes the display transform from the work texture holding the image.
-    fn encode_render_pass(&self, encoder: &mut WorkEncoder<'_>, image_in_tex2: bool) {
-        self.encode_render_pass_bounded(encoder, image_in_tex2, None);
-    }
-
-    fn encode_render_pass_bounded(
+    fn encode_render_pass(
         &self,
         encoder: &mut WorkEncoder<'_>,
         image_in_tex2: bool,
         region: Option<DispatchRect>,
     ) {
         if image_in_tex2 {
-            self.encode_pass_bounded(encoder, self.indices.adjustment_render_pass_index, region);
+            self.encode_pass(encoder, self.indices.adjustment_render_pass_index, region);
         } else {
-            self.encode_bound_pass_bounded(
+            self.encode_bound_pass(
                 encoder,
                 &self.post_blur_render_pass,
                 "post-Blur render pass",
@@ -2520,7 +2562,7 @@ impl RawGpuPipeline {
 
     /// Encodes the pass of effects at `index` from the work texture holding the
     /// image into the other.
-    fn encode_effects_pass_bounded(
+    fn encode_effects_pass(
         &self,
         encoder: &mut WorkEncoder<'_>,
         index: usize,
@@ -2533,7 +2575,7 @@ impl RawGpuPipeline {
         } else {
             InputBoundPass::EffectsFromTex1
         };
-        self.dispatch_program_bounded(
+        self.dispatch_program(
             encoder,
             pass,
             &pass.pipeline.entry,
@@ -2543,25 +2585,17 @@ impl RawGpuPipeline {
         *image_in_tex2 = !*image_in_tex2;
     }
 
-    fn encode_pass(&self, encoder: &mut WorkEncoder<'_>, index: usize) {
-        self.encode_pass_bounded(encoder, index, None);
-    }
-
-    fn encode_pass_bounded(
+    fn encode_pass(
         &self,
         encoder: &mut WorkEncoder<'_>,
         index: usize,
         region: Option<DispatchRect>,
     ) {
         let pass = &self.passes[index];
-        self.encode_bound_pass_bounded(encoder, pass, &pass.pipeline.entry, region);
+        self.encode_bound_pass(encoder, pass, &pass.pipeline.entry, region);
     }
 
-    fn encode_bound_pass(&self, encoder: &mut WorkEncoder<'_>, pass_record: &Pass, label: &str) {
-        self.encode_bound_pass_bounded(encoder, pass_record, label, None);
-    }
-
-    fn encode_bound_pass_bounded(
+    fn encode_bound_pass(
         &self,
         encoder: &mut WorkEncoder<'_>,
         pass_record: &Pass,
@@ -2569,12 +2603,12 @@ impl RawGpuPipeline {
         region: Option<DispatchRect>,
     ) {
         let bind_group = self.pass_bind_group(pass_record);
-        self.dispatch_program_bounded(encoder, pass_record, label, &bind_group, region);
+        self.dispatch_program(encoder, pass_record, label, &bind_group, region);
     }
 
     /// Encodes `pass` over `bind_group` with the program for the effects
     /// last uploaded ([`Self::effect_program`]).
-    fn dispatch_program_bounded(
+    fn dispatch_program(
         &self,
         encoder: &mut WorkEncoder<'_>,
         pass: &Pass,
@@ -2596,64 +2630,39 @@ impl RawGpuPipeline {
         let variant = effect_program
             .as_ref()
             .map_or(0, |(_, held)| 1 + u64::from(held.bits()));
-        self.dispatch_pass_bounded(
+        self.dispatch_pass(
             encoder,
-            label,
-            effect_program
-                .as_ref()
-                .map_or_else(|| pass.pipeline.get(), |(program, _)| program),
-            bind_group,
-            pass.workgroups,
-            pass.pipeline.work,
-            variant,
-            region,
+            DispatchCall {
+                label,
+                pipeline: effect_program
+                    .as_ref()
+                    .map_or_else(|| pass.pipeline.get(), |(program, _)| program),
+                bind_group,
+                workgroups: pass.workgroups,
+                work: pass.pipeline.work,
+                variant,
+                region,
+            },
         );
     }
 
     /// Encodes one pass of this pipeline: `bind_group` in group 0, the
     /// scene-tone uniforms with the dispatch band in 1, the effects uniforms
     /// in 2.
-    #[allow(clippy::too_many_arguments)]
-    fn dispatch_pass(
-        &self,
-        encoder: &mut WorkEncoder<'_>,
-        label: &str,
-        pipeline: &wgpu::ComputePipeline,
-        bind_group: &wgpu::BindGroup,
-        workgroups: [u32; 3],
-        work: PassWork,
-        variant: u64,
-    ) {
-        self.dispatch_pass_bounded(
-            encoder, label, pipeline, bind_group, workgroups, work, variant, None,
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn dispatch_pass_bounded(
-        &self,
-        encoder: &mut WorkEncoder<'_>,
-        label: &str,
-        pipeline: &wgpu::ComputePipeline,
-        bind_group: &wgpu::BindGroup,
-        workgroups: [u32; 3],
-        work: PassWork,
-        variant: u64,
-        region: Option<DispatchRect>,
-    ) {
+    fn dispatch_pass(&self, encoder: &mut WorkEncoder<'_>, call: DispatchCall<'_>) {
         encoder.dispatch(PassDispatch {
-            label,
-            pipeline,
+            label: call.label,
+            pipeline: call.pipeline,
             bind_groups: [
-                bind_group,
+                call.bind_group,
                 &self.scene_tone_bind_group,
                 &self.effects_bind_group,
             ],
-            workgroups,
+            workgroups: call.workgroups,
             bands: &self.dispatch_bands,
-            region,
-            work,
-            variant,
+            region: call.region,
+            work: call.work,
+            variant: call.variant,
         });
     }
 
@@ -2694,19 +2703,15 @@ impl RawGpuPipeline {
         if iterations == 0 {
             return needed_after;
         }
-        let kr: u32 = if params.camera.capture_sharpening[0] < 0.66 {
-            2
-        } else {
-            4
-        };
-        let mask_pad: u32 = if params.camera.capture_sharpening[2] > 1e-6 {
-            1
+        let kr = capture_kernel_radius(params.camera.capture_sharpening[0]);
+        let mask_pad = if params.camera.capture_sharpening[2] > 1e-6 {
+            CAPTURE_EDGE_MASK_REACH
         } else {
             0
         };
-        // `mask_pad` (capture_apply gradient) + `2 * kr * iterations` (RL) +
-        // 6 (mask blur) + 2 (capture_prepare 21-px diamond).
-        self.expand_local_rect(needed_after, mask_pad + 2 * kr * iterations + 8)
+        let total =
+            mask_pad + 2 * kr * iterations + CAPTURE_MASK_BLUR_REACH + CAPTURE_PREPARE_REACH;
+        self.expand_local_rect(needed_after, total)
     }
 
     fn raw_rect_before_color_denoise(
@@ -2717,15 +2722,50 @@ impl RawGpuPipeline {
         if params.camera.chroma_denoise <= 1e-6 {
             return needed_after;
         }
-        let quality = params.camera.noise_options[2];
-        let pad = if quality < 0.5 {
-            2
-        } else if quality < 1.5 {
-            30
-        } else {
-            78
-        };
-        self.expand_local_rect(needed_after, pad)
+        let quality = denoise_quality_from_uniform(params.camera.noise_options[2]);
+        self.expand_local_rect(needed_after, color_denoise_support(quality))
+    }
+
+    /// Maximum pixel radius around a creative-pass pixel that active effects
+    /// read from the creative input (`EffectReach`), or `None` when an
+    /// unbounded intermediate pass (Blur, SceneEffects, Glow diffusion,
+    /// Pixelate blocks) runs over the whole tile.
+    fn creative_input_pad(params: &GpuParams) -> Option<u32> {
+        if params.needs_blur_passes()
+            || params.needs_scene_effects_pass()
+            || params.needs_glow_passes()
+            || params.needs_pixelate_block_pass()
+        {
+            return None;
+        }
+        if !params.needs_intermediate_adjustment_passes() {
+            return Some(0);
+        }
+        let mut pad = 0u32;
+        for slot in params.mask_slots().iter().filter(|slot| slot.is_active()) {
+            let Some(effect) = slot.active_effect() else {
+                continue;
+            };
+            match effect.reach() {
+                EffectReach::Pixel | EffectReach::CaptureSharpening(_) => {}
+                EffectReach::Creative(pixels) | EffectReach::Glow(pixels) => pad = pad.max(pixels),
+                EffectReach::SceneEffects(_)
+                | EffectReach::MaskBlur(_)
+                | EffectReach::FocusBlur(_) => return None,
+            }
+        }
+        Some(pad)
+    }
+
+    /// Tile-local pixel rectangles needed by the output stage to render `local_part`.
+    fn export_scene_rects(&self, params: &GpuParams, local_part: [u32; 4]) -> ExportSceneRects {
+        let creative = self.expand_local_rect(local_part, COLOR_MIXER_SUPPORT);
+        let scene = Self::creative_input_pad(params).map(|creative_pad| {
+            let tone = self.expand_local_rect(creative, creative_pad);
+            let prepare = self.expand_local_rect(tone, CAPTURE_SHARPEN_SUPPORT);
+            ScenePixelRects { tone, prepare }
+        });
+        ExportSceneRects { creative, scene }
     }
 
     /// Tile-local `scene_texture` rect needed to render export `region` when
@@ -2735,46 +2775,20 @@ impl RawGpuPipeline {
         params: &GpuParams,
         region: crate::pipeline::NativeRect,
     ) -> Option<[u32; 4]> {
-        if params.needs_export_tone_prepass()
-            || params.needs_blur_passes()
-            || params.needs_scene_effects_pass()
-            || params.needs_glow_passes()
-            || params.needs_pixelate_block_pass()
-        {
+        if params.needs_export_tone_prepass() {
             return None;
         }
-        const VIEW_NEIGHBOR_PAD: u32 = 4;
-        const CAPTURE_SHARPEN_PAD: u32 = 6;
-        const STYLED_GLOW_NEAR_PAD: u32 = 96;
-
         let local_part = self.local_rect_from_global(
             params,
             [region.x, region.y, region.right(), region.bottom()],
         )?;
-        let creative_px = self.expand_local_rect(local_part, VIEW_NEIGHBOR_PAD);
-        if !params.needs_intermediate_adjustment_passes() {
-            Some(self.expand_local_rect(creative_px, CAPTURE_SHARPEN_PAD))
-        } else if params.styled_glow_slots() > 0
-            && params.mask_slots().iter().all(|slot| {
-                !slot.is_active()
-                    || matches!(
-                        slot.active_effect(),
-                        None | Some(
-                            MaskEffect::Adjustment
-                                | MaskEffect::StyledGlow
-                                | MaskEffect::Vignette
-                                | MaskEffect::Grain
-                                | MaskEffect::Text
-                                | MaskEffect::Image
-                        )
-                    )
-            })
-        {
-            let tone_px = self.expand_local_rect(creative_px, STYLED_GLOW_NEAR_PAD);
-            Some(self.expand_local_rect(tone_px, CAPTURE_SHARPEN_PAD))
+        let scene = self.export_scene_rects(params, local_part).scene?;
+        let haze_pad = if params.needs_haze() {
+            HAZE_GUIDE_SUPPORT
         } else {
-            None
-        }
+            0
+        };
+        Some(self.expand_local_rect(scene.prepare, haze_pad))
     }
 
     fn export_scene_bounds_for_core(
@@ -2785,13 +2799,11 @@ impl RawGpuPipeline {
         if params.needs_blur_passes() || params.needs_scene_effects_pass() {
             return None;
         }
-        // `CAPTURE_SHARPEN_SUPPORT = 6` in tiles.rs: max 5x5 legacy sharpen radius.
-        const CAPTURE_SHARPEN_PAD: u32 = 6;
         let tone = self
             .dispatch_bands
             .rect_for(local_core, self.width, self.height);
         let prepare = self.dispatch_bands.rect_for(
-            self.expand_local_rect(local_core, CAPTURE_SHARPEN_PAD),
+            self.expand_local_rect(local_core, CAPTURE_SHARPEN_SUPPORT),
             self.width,
             self.height,
         );
@@ -2802,74 +2814,28 @@ impl RawGpuPipeline {
     }
 
     fn export_output_bounds(&self, params: &GpuParams, local_part: [u32; 4]) -> ExportOutputBounds {
-        // `COLOR_MIXER_SUPPORT = 4`, `CAPTURE_SHARPEN_SUPPORT = 6`, `GLOW_SUPPORT = 96` in tiles.rs.
-        const VIEW_NEIGHBOR_PAD: u32 = 4;
-        const CAPTURE_SHARPEN_PAD: u32 = 6;
-        const STYLED_GLOW_NEAR_PAD: u32 = 96;
-
         let view = self
             .dispatch_bands
             .rect_for(local_part, self.width, self.height);
-        let creative_px = self.expand_local_rect(local_part, VIEW_NEIGHBOR_PAD);
+        let rects = self.export_scene_rects(params, local_part);
         let creative = self
             .dispatch_bands
-            .rect_for(creative_px, self.width, self.height);
-        let scene = if params.needs_blur_passes()
-            || params.needs_scene_effects_pass()
-            || params.needs_glow_passes()
-            || params.needs_pixelate_block_pass()
-        {
-            SceneAdjustmentBounds {
+            .rect_for(rects.creative, self.width, self.height);
+        let scene = match rects.scene {
+            Some(scene) => SceneAdjustmentBounds {
+                prepare: Some(
+                    self.dispatch_bands
+                        .rect_for(scene.prepare, self.width, self.height),
+                ),
+                tone: Some(
+                    self.dispatch_bands
+                        .rect_for(scene.tone, self.width, self.height),
+                ),
+            },
+            None => SceneAdjustmentBounds {
                 prepare: None,
                 tone: None,
-            }
-        } else if !params.needs_intermediate_adjustment_passes() {
-            let tone = creative;
-            let prepare = self.dispatch_bands.rect_for(
-                self.expand_local_rect(creative_px, CAPTURE_SHARPEN_PAD),
-                self.width,
-                self.height,
-            );
-            SceneAdjustmentBounds {
-                prepare: Some(prepare),
-                tone: Some(tone),
-            }
-        } else if params.styled_glow_slots() > 0
-            && params.mask_slots().iter().all(|slot| {
-                !slot.is_active()
-                    || matches!(
-                        slot.active_effect(),
-                        None | Some(
-                            MaskEffect::Adjustment
-                                | MaskEffect::StyledGlow
-                                | MaskEffect::Vignette
-                                | MaskEffect::Grain
-                                | MaskEffect::Text
-                                | MaskEffect::Image
-                        )
-                    )
-            })
-        {
-            // Only StyledGlow reads `creative_input` neighbours (within its 4-level
-            // near pyramid, bounded by `GLOW_SUPPORT = 96`).
-            let tone_px = self.expand_local_rect(creative_px, STYLED_GLOW_NEAR_PAD);
-            let tone = self
-                .dispatch_bands
-                .rect_for(tone_px, self.width, self.height);
-            let prepare = self.dispatch_bands.rect_for(
-                self.expand_local_rect(tone_px, CAPTURE_SHARPEN_PAD),
-                self.width,
-                self.height,
-            );
-            SceneAdjustmentBounds {
-                prepare: Some(prepare),
-                tone: Some(tone),
-            }
-        } else {
-            SceneAdjustmentBounds {
-                prepare: None,
-                tone: None,
-            }
+            },
         };
         ExportOutputBounds {
             view,
@@ -2938,7 +2904,7 @@ impl RawGpuPipeline {
 
     fn encode_pass_range(&self, encoder: &mut WorkEncoder<'_>, start: usize, end: usize) {
         for index in start..end {
-            self.encode_pass(encoder, index);
+            self.encode_pass(encoder, index, None);
         }
     }
 }

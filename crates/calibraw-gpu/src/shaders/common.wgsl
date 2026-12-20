@@ -297,9 +297,13 @@ fn dispatch_id(id: vec3<u32>) -> vec3<u32> {
 }
 
 // The workgroup in the pass's whole dispatch of `group`, a band's
-// `workgroup_id`, for workgroups `group_height` invocations high.
-fn dispatch_group(group: vec3<u32>, group_height: u32) -> vec3<u32> {
-    return vec3<u32>(group.x + dispatch_band.origin.x / 8u, group.y + dispatch_band.origin.y / group_height, group.z);
+// `workgroup_id`, for workgroups of `group_size` invocations.
+fn dispatch_group(group: vec3<u32>, group_size: vec2<u32>) -> vec3<u32> {
+    return vec3<u32>(
+        group.x + dispatch_band.origin.x / group_size.x,
+        group.y + dispatch_band.origin.y / group_size.y,
+        group.z,
+    );
 }
 
 // Shaders compare instead of using `switch`. Adreno's compiler (measured on

@@ -101,14 +101,14 @@ impl RawGpuPipeline {
     /// RAW stage does, for compiling their programs: the encoder is never
     /// submitted, and the caller forgets what the stages mark as built.
     fn encode_every_stage(&self, encoder: &mut WorkEncoder<'_>, params: &GpuParams) {
-        self.encode_raw_stage(encoder, params);
+        self.encode_raw_stage(encoder, params, None);
         self.encode_pass_range(
             encoder,
             self.indices.tone_prepare_pass_index,
             self.indices.tone_stage_end,
         );
         self.encode_tone_full_image_maps(encoder, params);
-        self.encode_output_stage(encoder, params, OutputStart::Scene);
+        self.encode_output_stage(encoder, params, OutputStart::Scene, None);
     }
 
     fn new_internal(build: RawGpuPipelineBuild<'_>) -> Result<Self> {

@@ -324,6 +324,14 @@ impl DispatchBands {
         let x_end = rx.saturating_add(rw).min(width);
         let y_start = ry.min(height);
         let y_end = ry.saturating_add(rh).min(height);
+        if x_start >= x_end || y_start >= y_end {
+            return DispatchRect {
+                x_slab: 0,
+                columns: 0,
+                row_start: 0,
+                rows: 0,
+            };
+        }
         let y0_wg = y_start / WORKGROUP_ROWS;
         let y1_wg = y_end.div_ceil(WORKGROUP_ROWS);
         let x_slab = if self.region_rows > 0 && y1_wg <= self.region_rows {
@@ -332,6 +340,7 @@ impl DispatchBands {
             0
         };
         let origin_x = x_slab * REGION_X_STEP;
+        // Banded image passes use 8×8 workgroups (`WORKGROUP_ROWS` wide and high).
         let columns = x_end.saturating_sub(origin_x).div_ceil(WORKGROUP_ROWS);
         DispatchRect {
             x_slab,

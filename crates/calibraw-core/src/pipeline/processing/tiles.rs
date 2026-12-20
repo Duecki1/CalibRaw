@@ -4,9 +4,35 @@ use super::*;
 use crate::pipeline::ReachGroup;
 
 pub(super) const DEMOSAIC_CHAIN_SUPPORT: u32 = 32;
-const COLOR_DENOISE_SUPPORT_FAST: u32 = 2;
-const COLOR_DENOISE_SUPPORT_BALANCED: u32 = 2 * (1 + 2 + 4 + 8);
-const COLOR_DENOISE_SUPPORT_HIGH: u32 = COLOR_DENOISE_SUPPORT_BALANCED + 16 + 32;
+/// Per-scale sampling reach of the six à-trous passes in `color_denoise.wgsl`:
+/// scales 0..=3 sample `[-2..=2] * radius` (`extent = 2` at radii 1, 2, 4, 8)
+/// and scales 4..=5 use the compact kernel `[-1..=1] * radius` (`extent = 1`
+/// at radii 16, 32). `layout_contract_tests` verifies this against the shader.
+pub const COLOR_DENOISE_SCALE_REACH: [u32; 6] = [2, 4, 8, 16, 16, 32];
+
+/// Number of active scales `color_denoise_enabled` (`color_denoise.wgsl`) runs
+/// for `quality`: 1 for Fast, 4 for Balanced, all 6 for High.
+pub const fn color_denoise_active_scales(quality: DenoiseQuality) -> usize {
+    match quality {
+        DenoiseQuality::Fast => 1,
+        DenoiseQuality::Balanced => 4,
+        DenoiseQuality::High => COLOR_DENOISE_SCALE_REACH.len(),
+    }
+}
+
+/// Cumulative pixel reach of the active colour-denoise scales for `quality`.
+pub const fn color_denoise_support(quality: DenoiseQuality) -> u32 {
+    let active = color_denoise_active_scales(quality);
+    let mut sum = 0;
+    let mut i = 0;
+    while i < active {
+        sum += COLOR_DENOISE_SCALE_REACH[i];
+        i += 1;
+    }
+    sum
+}
+
+const COLOR_DENOISE_SUPPORT_HIGH: u32 = color_denoise_support(DenoiseQuality::High);
 /// Native pixels around a pixel that Chromatic Aberration's fringe window
 /// reads (`CA_WINDOW_RADIUS` in chromatic_aberration.wgsl).
 pub const CA_WINDOW_RADIUS: u32 = 7;
@@ -34,7 +60,7 @@ pub(super) const TONE_GUIDE_SUPPORT: u32 =
     (TONE_GUIDE_RADIUS_CELLS * MAX_RESOLUTION_SCALE + 1) * TONE_GUIDE_CELL_SIZE;
 // Legacy capture sharpening and Sharpen effects (detail_capture.wgsl): a 5×5
 // blur at a step of at most 3, in the scene tone pass before the scene effects.
-pub(crate) const CAPTURE_SHARPEN_SUPPORT: u32 = 6;
+pub const CAPTURE_SHARPEN_SUPPORT: u32 = 6;
 /// Pixels past a tile core that the haze grid's box means read in the export
 /// tone prepass (`HAZE_BOX_MAX` - 1 in haze_analysis.wgsl).
 pub const HAZE_BOX_SUPPORT: u32 = 1;
@@ -75,7 +101,7 @@ const _: () =
 // Maximum footprint of the Glowing Area's diffusion, the Glow's near pyramid and
 // the legacy highlight Glow and Halation. These sample the same local_effects
 // input, so their support is not cumulative.
-pub(crate) const GLOW_SUPPORT: u32 = 96;
+pub const GLOW_SUPPORT: u32 = 96;
 /// Native pixels reserved for neighbourhood reads in the view transform.
 pub const COLOR_MIXER_SUPPORT: u32 = 4;
 const EXPORT_CUMULATIVE_SUPPORT: u32 = HIGHLIGHT_RECONSTRUCTION_SUPPORT
@@ -148,11 +174,7 @@ pub fn required_export_tile_halo(
     }
 
     if exposure.chroma_denoise > 1e-6 {
-        support += match exposure.denoise_quality {
-            DenoiseQuality::Fast => COLOR_DENOISE_SUPPORT_FAST,
-            DenoiseQuality::Balanced => COLOR_DENOISE_SUPPORT_BALANCED,
-            DenoiseQuality::High => COLOR_DENOISE_SUPPORT_HIGH,
-        };
+        support += color_denoise_support(exposure.denoise_quality);
     }
 
     // Capture sharpening by deconvolution ends the RAW stage.

@@ -364,7 +364,7 @@ where
                     tile.core_width,
                     tile.core_height,
                 );
-            tile_inputs.load_scene(tile, index, next, &params, raw_stage_store.as_ref())?;
+            tile_inputs.load_scene(tile, index, next, &params, raw_stage_store.as_ref(), None)?;
             clock.time("Lens Blur map passes", || {
                 tile_pipeline.accumulate_export_defocus_tile(queue, device, &params);
             });
@@ -407,7 +407,7 @@ where
                     tile.core_width,
                     tile.core_height,
                 );
-            tile_inputs.load_scene(tile, index, next, &params, raw_stage_store.as_ref())?;
+            tile_inputs.load_scene(tile, index, next, &params, raw_stage_store.as_ref(), None)?;
             clock.time("Glow map passes", || {
                 tile_pipeline.accumulate_export_styled_glow_tile(queue, device, &params);
             });
@@ -482,7 +482,7 @@ where
                 .find(|next| core_rect(*next).intersect(region).is_some());
             let params = tile_inputs.upload(tile, global_index, next, &mut tile_scratch)?;
             let raw_needed = tile_pipeline.export_raw_needed_scene(&params, part);
-            tile_inputs.load_scene_bounded(
+            tile_inputs.load_scene(
                 tile,
                 global_index,
                 next,
@@ -896,17 +896,6 @@ impl ExportTileInputs<'_> {
     /// with Remove. `next` is the tile this pass loads after it, whose kept
     /// scene a staged store starts reading.
     pub(super) fn load_scene(
-        &self,
-        tile: ExportTile,
-        index: usize,
-        next: Option<ExportTile>,
-        params: &GpuParams,
-        store: Option<&RawStageStore<'_>>,
-    ) -> Result<()> {
-        self.load_scene_bounded(tile, index, next, params, store, None)
-    }
-
-    fn load_scene_bounded(
         &self,
         tile: ExportTile,
         index: usize,

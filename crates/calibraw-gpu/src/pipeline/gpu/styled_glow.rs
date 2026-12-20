@@ -1211,16 +1211,19 @@ impl RawGpuPipeline {
         }
         self.dispatch_pass(
             encoder,
-            &pass.pipeline.entry,
-            pass.pipeline.get(),
-            &dispatch.bind_group,
-            [
-                dispatch.texels[0].div_ceil(WORKGROUP_EDGE),
-                dispatch.texels[1].div_ceil(WORKGROUP_EDGE),
-                1,
-            ],
-            pass.pipeline.work,
-            0,
+            DispatchCall {
+                label: &pass.pipeline.entry,
+                pipeline: pass.pipeline.get(),
+                bind_group: &dispatch.bind_group,
+                workgroups: [
+                    dispatch.texels[0].div_ceil(WORKGROUP_EDGE),
+                    dispatch.texels[1].div_ceil(WORKGROUP_EDGE),
+                    1,
+                ],
+                work: pass.pipeline.work,
+                variant: 0,
+                region: None,
+            },
         );
     }
 
@@ -1280,7 +1283,7 @@ impl RawGpuPipeline {
         let scene_bounds = self
             .local_rect_from_global(params, params.camera.tone_histogram_bounds)
             .and_then(|core| self.export_scene_bounds_for_core(params, core));
-        let image_in_tex2 = self.encode_creative_input_bounded(&mut encoder, params, scene_bounds);
+        let image_in_tex2 = self.encode_creative_input(&mut encoder, params, scene_bounds);
         self.dispatch_styled_glow(
             &mut encoder,
             MAP_ACCUMULATE,

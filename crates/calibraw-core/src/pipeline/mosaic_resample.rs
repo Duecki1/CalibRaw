@@ -54,15 +54,7 @@ pub(crate) fn for_each_coordinate_batch<T: Send>(
     );
 }
 
-/// The R, G or B source position (0, 1 or 2) that CFA colour `cfa_index`
-/// takes: both greens follow green.
-pub(crate) fn rgb_channel(cfa_index: u8) -> usize {
-    match cfa_index {
-        0 => 0,
-        2 => 2,
-        _ => 1,
-    }
-}
+use super::cfa_rgb_channel;
 
 /// Resamples each CFA colour of `raw`'s mosaic at the source positions `fill`
 /// gives ([`for_each_coordinate_batch`]), interpolating only samples of that
@@ -117,7 +109,7 @@ pub(crate) fn resample_mosaic(
                     let black_row = &mut blacks[local_start..local_start + width];
                     for x in 0..width {
                         let cfa_index = color_pat[if cpow2 { x & (clen - 1) } else { x % clen }];
-                        let channel = rgb_channel(cfa_index);
+                        let channel = cfa_rgb_channel(cfa_index);
                         let ci = x * 6 + channel * 2;
                         let sx = coord_row[ci];
                         let sy = coord_row[ci + 1];
@@ -160,7 +152,7 @@ pub(crate) fn resample_mosaic(
                     let sample_row = &mut samples[local_start..local_start + width];
                     for x in 0..width {
                         let cfa_index = color_pat[if cpow2 { x & (clen - 1) } else { x % clen }];
-                        let channel = rgb_channel(cfa_index);
+                        let channel = cfa_rgb_channel(cfa_index);
                         let ci = x * 6 + channel * 2;
                         let sx = coord_row[ci];
                         let sy = coord_row[ci + 1];

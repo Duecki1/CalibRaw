@@ -4,6 +4,7 @@ use ash::vk;
 use hashbrown::{HashMap, HashSet};
 
 const POOL_MIN_SETS: u32 = 64;
+const ISOLATED_POOL_MIN_SETS: u32 = 4;
 const POOL_MAX_SETS: u32 = 512;
 
 /// The dynamic counts are tracked separately since dynamic textures/buffers
@@ -50,6 +51,7 @@ impl DescriptorSet {
 struct BucketKey {
     counts: DescriptorCounts,
     update_after_bind: bool,
+    layout: Option<vk::DescriptorSetLayout>,
 }
 
 struct Pool {
@@ -75,9 +77,10 @@ impl Bucket {
         device: &ash::Device,
         key: &BucketKey,
         capacity_hint: u32,
+        min_sets: u32,
     ) -> Result<(usize, &mut Pool), crate::DeviceError> {
         let index = self.pools.len();
-        let pool = create_descriptor_pool(device, key, capacity_hint)?;
+        let pool = create_descriptor_pool(device, key, capacity_hint, min_sets)?;
         self.available_sets += pool.capacity;
         self.pools.push(pool);
         Ok((index, self.pools.last_mut().unwrap()))
@@ -88,25 +91,27 @@ pub struct DescriptorAllocator {
     buckets: HashMap<BucketKey, Bucket>,
     max_update_after_bind_descriptors_in_all_pools: u32,
     update_after_bind_descriptors_in_all_pools: u32,
-}
-
-impl super::BindGroupLayout {
-    fn bucket_key(&self) -> BucketKey {
-        let update_after_bind = self.contains_binding_arrays;
-        let counts = self.desc_count.clone();
-        BucketKey {
-            counts,
-            update_after_bind,
-        }
-    }
+    isolate_pools_per_layout: bool,
 }
 
 impl DescriptorAllocator {
-    pub fn new(max_update_after_bind_descriptors_in_all_pools: u32) -> Self {
+    pub fn new(
+        max_update_after_bind_descriptors_in_all_pools: u32,
+        isolate_pools_per_layout: bool,
+    ) -> Self {
         DescriptorAllocator {
             buckets: HashMap::default(),
             max_update_after_bind_descriptors_in_all_pools,
             update_after_bind_descriptors_in_all_pools: 0,
+            isolate_pools_per_layout,
+        }
+    }
+
+    fn bucket_key(&self, layout: &super::BindGroupLayout) -> BucketKey {
+        BucketKey {
+            counts: layout.desc_count.clone(),
+            update_after_bind: layout.contains_binding_arrays,
+            layout: self.isolate_pools_per_layout.then_some(layout.raw),
         }
     }
 
@@ -115,14 +120,17 @@ impl DescriptorAllocator {
         device: &ash::Device,
         layout: &super::BindGroupLayout,
     ) -> Result<(), crate::DeviceError> {
-        let key = layout.bucket_key();
+        let key = self.bucket_key(layout);
+        let isolate = self.isolate_pools_per_layout;
         let bucket = match self.buckets.entry(key) {
             hashbrown::hash_map::Entry::Occupied(occupied_entry) => occupied_entry.into_mut(),
             hashbrown::hash_map::Entry::Vacant(vacant_entry) => {
                 let mut bucket = Bucket::default();
-                // Create at least 1 pool upfront instead of doing this when
-                // creating the first bind group.
-                bucket.create_pool(device, vacant_entry.key(), POOL_MIN_SETS)?;
+                if !isolate {
+                    // Create at least 1 pool upfront instead of doing this when
+                    // creating the first bind group.
+                    bucket.create_pool(device, vacant_entry.key(), POOL_MIN_SETS, POOL_MIN_SETS)?;
+                }
                 vacant_entry.insert(bucket)
             }
         };
@@ -133,7 +141,7 @@ impl DescriptorAllocator {
     }
 
     pub fn unregister_layout(&mut self, device: &ash::Device, layout: &super::BindGroupLayout) {
-        let key = layout.bucket_key();
+        let key = self.bucket_key(layout);
         let bucket = self.buckets.get_mut(&key).unwrap();
 
         assert!(bucket.layouts.remove(&layout.raw));
@@ -167,7 +175,12 @@ impl DescriptorAllocator {
             return Err(crate::DeviceError::OutOfMemory);
         }
 
-        let key = layout.bucket_key();
+        let key = self.bucket_key(layout);
+        let min_sets = if self.isolate_pools_per_layout {
+            ISOLATED_POOL_MIN_SETS
+        } else {
+            POOL_MIN_SETS
+        };
         let bucket = self.buckets.get_mut(&key).unwrap();
 
         // Prefer smaller/older/fuller pools for new allocations to prevent
@@ -183,7 +196,7 @@ impl DescriptorAllocator {
             pool
         } else {
             let capacity_hint = bucket.allocated_sets;
-            bucket.create_pool(device, &key, capacity_hint)?
+            bucket.create_pool(device, &key, capacity_hint, min_sets)?
         };
 
         let vk_info = vk::DescriptorSetAllocateInfo::default()
@@ -277,6 +290,7 @@ fn create_descriptor_pool(
     device: &ash::Device,
     key: &BucketKey,
     capacity_hint: u32,
+    min_sets: u32,
 ) -> Result<Pool, crate::DeviceError> {
     let counts = &key.counts;
 
@@ -299,7 +313,7 @@ fn create_descriptor_pool(
 
     // bounded doubling growth strategy
     let mut capacity = capacity_hint
-        .clamp(POOL_MIN_SETS, POOL_MAX_SETS)
+        .clamp(min_sets, POOL_MAX_SETS)
         .next_power_of_two();
 
     // Lower capacity to avoid overflowing `count * capacity` calculations

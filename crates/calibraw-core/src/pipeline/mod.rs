@@ -58,9 +58,11 @@ pub use basicadj::{
 };
 pub use calibration::{Calibration, PrimaryCalibration, CALIBRATION_LIMIT};
 pub use capture_sharpening::{
-    auto_contrast_threshold, capture_deconvolution_support, measure_capture_radius,
-    CaptureDeconvolution, CAPTURE_DECONVOLUTION_MAX_SUPPORT, FALLBACK_CAPTURE_RADIUS,
-    MAX_CAPTURE_ITERATIONS, MAX_CAPTURE_RADIUS, MIN_CAPTURE_RADIUS,
+    auto_contrast_threshold, capture_deconvolution_support, capture_kernel_radius,
+    measure_capture_radius, CaptureDeconvolution, CAPTURE_DECONVOLUTION_MAX_SUPPORT,
+    CAPTURE_EDGE_MASK_REACH, CAPTURE_MASK_BLUR_REACH, CAPTURE_PREPARE_REACH,
+    CAPTURE_SMALL_KERNEL_SIGMA, FALLBACK_CAPTURE_RADIUS, MAX_CAPTURE_ITERATIONS,
+    MAX_CAPTURE_RADIUS, MIN_CAPTURE_RADIUS,
 };
 pub use chromatic_aberration::{LateralChannel, LateralChromaticAberration, MAX_LATERAL_SHIFT};
 pub use color_profile::{
@@ -114,13 +116,14 @@ pub use output_color::{
 };
 pub use point_color::{PointColor, PointColorRange, PointColors, MAX_POINT_COLORS};
 pub use processing::{
-    affected_stage, build_proxy, build_region_proxy, build_region_proxy_until, crop_raw,
-    downscale_display_rgba8, extract_padded_tile, extract_padded_tile_into,
-    required_export_tile_halo, ExportTile, ProcessingStage, ProxySpec, TilePlan, TileSpec,
-    ToneGuide, CA_WINDOW_RADIUS, CHROMATIC_ABERRATION_SUPPORT, COLOR_MIXER_SUPPORT,
-    DETAIL_CLARITY_SUPPORT, DETAIL_TEXTURE_SUPPORT, EXPORT_TILE_HALO, HAZE_BOX_SUPPORT,
-    HAZE_GUIDE_SUPPORT, MAX_RESOLUTION_SCALE, MIN_EXPORT_TILE_HALO, TONE_GUIDE_CELL_SIZE,
-    TONE_GUIDE_RADIUS_CELLS,
+    affected_stage, build_proxy, build_region_proxy, build_region_proxy_until,
+    color_denoise_active_scales, color_denoise_support, crop_raw, downscale_display_rgba8,
+    extract_padded_tile, extract_padded_tile_into, required_export_tile_halo, ExportTile,
+    ProcessingStage, ProxySpec, TilePlan, TileSpec, ToneGuide, CAPTURE_SHARPEN_SUPPORT,
+    CA_WINDOW_RADIUS, CHROMATIC_ABERRATION_SUPPORT, COLOR_DENOISE_SCALE_REACH, COLOR_MIXER_SUPPORT,
+    DETAIL_CLARITY_SUPPORT, DETAIL_TEXTURE_SUPPORT, EXPORT_TILE_HALO, GLOW_SUPPORT,
+    HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT, MAX_RESOLUTION_SCALE, MIN_EXPORT_TILE_HALO,
+    TONE_GUIDE_CELL_SIZE, TONE_GUIDE_RADIUS_CELLS,
 };
 pub use raw_loader::{
     decodes_as_raster, is_supported_raw_path, is_unsupported_raw_error,
@@ -157,3 +160,27 @@ pub use source_format::{
     SUPPORTED_RENDERED_EXTENSIONS,
 };
 pub use white_balance_presets::WhiteBalancePreset;
+
+/// The logical RGB channel (0 red, 1 green, 2 blue) recorded by CFA index
+/// `cfa_index`: both Bayer greens map to green.
+#[inline]
+pub(crate) const fn cfa_rgb_channel(cfa_index: u8) -> usize {
+    match cfa_index {
+        0 => 0,
+        2 => 2,
+        _ => 1,
+    }
+}
+
+/// Least common multiple of two positive pattern lengths, clamping zero to 1
+/// and saturating to `usize::MAX` on overflow.
+pub(crate) fn lcm_usize(a: usize, b: usize) -> usize {
+    let (a, b) = (a.max(1), b.max(1));
+    let (mut x, mut y) = (a, b);
+    while y != 0 {
+        let remainder = x % y;
+        x = y;
+        y = remainder;
+    }
+    (a / x).saturating_mul(b)
+}
