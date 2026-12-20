@@ -16,7 +16,8 @@ use crate::ui::components::adjustment_slider::{
 use crate::ui::components::color_grading::color_grading_editor;
 use crate::ui::components::hsl_mixer::{color_mixer_body, ColorMixerSettings};
 use crate::ui::components::tone_curve_editor::{
-    tone_curve_channel_editor, CurveOverlay, ToneCurveChannels,
+    paste_tone_curve, tone_curve_channel_editor, tone_curve_clipboard_items, CurveOverlay,
+    ToneCurveChannels,
 };
 use crate::ui::guide::{anchors, explain, Anchor, Explainer};
 use eframe::egui::{self, Ui};

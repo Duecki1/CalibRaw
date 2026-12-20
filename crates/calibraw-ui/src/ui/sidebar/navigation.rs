@@ -495,6 +495,7 @@ impl Sidebar {
                         &mut app.develop.exposure,
                         &mut app.develop_ui.tone_curve_tab,
                         &mut app.develop_ui.tone_curve_overlay.vertical,
+                        &mut app.develop_ui.copied_tone_curve,
                         false,
                     );
                 }
@@ -582,6 +583,7 @@ impl Sidebar {
                             &mut app.develop.exposure,
                             &mut app.develop_ui.tone_curve_tab,
                             &mut app.develop_ui.tone_curve_overlay.sidebar,
+                            &mut app.develop_ui.copied_tone_curve,
                             true,
                         );
                     }

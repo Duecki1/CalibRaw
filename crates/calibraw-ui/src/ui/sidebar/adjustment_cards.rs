@@ -25,13 +25,18 @@ impl CardActionLayout {
     }
 }
 
-#[derive(Clone, Copy)]
-struct CardHeaderControls {
+struct CardHeaderControls<'m> {
     /// The card's switch and edits.
     state: CardState,
     /// Takes part in closing other cards when one opens ([`single_open_cards`]).
     single_open: bool,
+    /// The rows of the card's ⋯ menu, which the header offers while the card
+    /// is open; `None` for a card without one.
+    menu: Option<CardMenu<'m>>,
 }
+
+/// Adds the rows of a card's ⋯ menu.
+pub(super) type CardMenu<'m> = &'m mut dyn FnMut(&mut Ui);
 
 /// A section's switch and whether it has edits, which its header shows.
 #[derive(Clone, Copy)]
@@ -303,10 +308,11 @@ impl Sidebar {
         name: &'static str,
         open: bool,
         state: CardState,
+        menu: Option<CardMenu<'_>>,
     ) -> (CardAction, bool) {
         let mut action = CardAction::None;
         let row = moduwu_design::section_header_row(ui, name, state.edited(), |ui| {
-            let card_actions = Self::card_actions(ui, name, open, state);
+            let card_actions = Self::card_actions(ui, name, open, state, menu);
             action = card_actions.action;
             card_actions.button_rects().to_vec()
         });
@@ -317,13 +323,15 @@ impl Sidebar {
     }
 
     /// The header buttons of the card named `name`, right to left: the
-    /// switch ([`CardState::shows_switch`] given whether it is `open`), then
-    /// reset while there is something to reset.
+    /// switch ([`CardState::shows_switch`] given whether it is `open`), the
+    /// ⋯ menu while it is open and has one, then reset while there is
+    /// something to reset.
     fn card_actions(
         ui: &mut Ui,
         name: &'static str,
         open: bool,
         state: CardState,
+        menu: Option<CardMenu<'_>>,
     ) -> CardActionLayout {
         let mut action = CardAction::None;
         let switch = state
@@ -332,6 +340,14 @@ impl Sidebar {
         if switch.as_ref().is_some_and(egui::Response::clicked) {
             action = CardAction::Toggle;
         }
+        let menu = menu.filter(|_| open).map(|menu| {
+            moduwu_design::section_menu_button(
+                ui,
+                moduwu_design::Icon::More,
+                tr("More actions"),
+                menu,
+            )
+        });
         let reset = moduwu_design::section_reset_button(
             ui,
             state.offers_reset(),
@@ -342,7 +358,7 @@ impl Sidebar {
         }
         let mut buttons = [egui::Rect::NOTHING; 3];
         let mut button_count = 0;
-        for rect in [switch, reset]
+        for rect in [switch, menu, reset]
             .into_iter()
             .flatten()
             .map(|response| response.rect)
@@ -391,6 +407,33 @@ impl Sidebar {
         state: CardState,
         contents: impl FnOnce(&mut Ui),
     ) -> CardAction {
+        Self::adjustment_card_with_menu(
+            ui,
+            title,
+            name,
+            default_open,
+            foldable,
+            state,
+            None,
+            contents,
+        )
+    }
+
+    /// [`Self::adjustment_card_named`] whose header has a ⋯ menu with the
+    /// rows `menu` adds, if it is given. The header is drawn before
+    /// `contents`, so the menu cannot borrow what they edit: it records what
+    /// was chosen for the caller to apply afterwards.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn adjustment_card_with_menu(
+        ui: &mut Ui,
+        title: &'static str,
+        name: &'static str,
+        default_open: bool,
+        foldable: bool,
+        state: CardState,
+        menu: Option<CardMenu<'_>>,
+        contents: impl FnOnce(&mut Ui),
+    ) -> CardAction {
         Self::adjustment_card_controls(
             ui,
             title,
@@ -400,6 +443,7 @@ impl Sidebar {
             CardHeaderControls {
                 state,
                 single_open: true,
+                menu,
             },
             contents,
         )
@@ -421,10 +465,14 @@ impl Sidebar {
         name: &'static str,
         default_open: bool,
         foldable: bool,
-        header_controls: CardHeaderControls,
+        header_controls: CardHeaderControls<'_>,
         contents: impl FnOnce(&mut Ui),
     ) -> CardAction {
-        let CardHeaderControls { state, single_open } = header_controls;
+        let CardHeaderControls {
+            state,
+            single_open,
+            menu,
+        } = header_controls;
         let reveal = ui
             .ctx()
             .data_mut(|data| data.remove_temp::<bool>(card_reveal_id(title)))
@@ -446,14 +494,17 @@ impl Sidebar {
                         single_open.then(|| card_reveal_id(title)),
                         |ui, open| {
                             let tapped;
-                            (action, tapped) = Self::card_header_row(ui, title, name, open, state);
+                            (action, tapped) =
+                                Self::card_header_row(ui, title, name, open, state, menu);
                             tapped
                         },
                         body,
                     );
                 } else {
                     action = ui
-                        .horizontal(|ui| Self::card_header_row(ui, title, name, true, state).0)
+                        .horizontal(|ui| {
+                            Self::card_header_row(ui, title, name, true, state, menu).0
+                        })
                         .inner;
                     body(ui);
                 }

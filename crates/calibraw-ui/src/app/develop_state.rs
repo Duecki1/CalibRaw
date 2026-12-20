@@ -870,6 +870,10 @@ pub(crate) struct DevelopUiState {
     /// The edit file being exported or imported.
     pub(crate) edit_packages: crate::app::EditPackageState,
     pub(crate) tone_curve_tab: ToneCurveTab,
+    /// The curve Copy in the Tone Curve card's ⋯ menu took, which Paste puts
+    /// on any channel of the photo's or a mask's curves. It belongs to the
+    /// session, not to a photo, so it stays while other photos open.
+    pub(crate) copied_tone_curve: Option<crate::pipeline::PointCurve>,
     pub(crate) color_grade_tab: ColorGradeTab,
     pub(crate) hsl_mixer_color: HslMixerColor,
     pub(crate) point_color: crate::ui::components::point_color::PointColorUiState,

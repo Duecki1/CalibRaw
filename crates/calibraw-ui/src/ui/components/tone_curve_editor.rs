@@ -1,6 +1,6 @@
 use crate::app::ToneCurveTab;
 use crate::i18n::tr;
-use crate::pipeline::{PointCurve, MAX_POINT_CURVE_POINTS};
+use crate::pipeline::{ExposureParams, LocalAdjustments, PointCurve, MAX_POINT_CURVE_POINTS};
 use crate::ui::theme::{CHANNEL_BLUE, CHANNEL_GREEN, CHANNEL_RED};
 use eframe::egui::{self, Color32, Pos2, Sense, Stroke, StrokeKind, Ui};
 
@@ -459,6 +459,38 @@ pub(crate) struct ToneCurveChannels<'a> {
     pub blue: &'a mut PointCurve,
 }
 
+impl<'a> ToneCurveChannels<'a> {
+    /// The photo's curves.
+    pub(crate) fn of_photo(exposure: &'a mut ExposureParams) -> Self {
+        Self {
+            rgb: &mut exposure.tone_curve,
+            red: &mut exposure.tone_curve_red,
+            green: &mut exposure.tone_curve_green,
+            blue: &mut exposure.tone_curve_blue,
+        }
+    }
+
+    /// A mask's curves.
+    pub(crate) fn of_mask(adjustments: &'a mut LocalAdjustments) -> Self {
+        Self {
+            rgb: &mut adjustments.tone_curve,
+            red: &mut adjustments.tone_curve_red,
+            green: &mut adjustments.tone_curve_green,
+            blue: &mut adjustments.tone_curve_blue,
+        }
+    }
+
+    /// The curve of the channel `tab` shows.
+    pub(crate) fn channel(&mut self, tab: ToneCurveTab) -> &mut PointCurve {
+        match tab {
+            ToneCurveTab::Rgb => self.rgb,
+            ToneCurveTab::Red => self.red,
+            ToneCurveTab::Green => self.green,
+            ToneCurveTab::Blue => self.blue,
+        }
+    }
+}
+
 pub(crate) fn tone_curve_channel_editor(
     ui: &mut Ui,
     mut curves: ToneCurveChannels<'_>,
@@ -472,12 +504,7 @@ pub(crate) fn tone_curve_channel_editor(
     // Touch has no hover: until the shown curve has a point of its own, the
     // panel states the gestures under the channel row, where it covers
     // neither the photo nor the curve over it.
-    let shown_points = match *selected_tab {
-        ToneCurveTab::Rgb => curves.rgb.len,
-        ToneCurveTab::Red => curves.red.len,
-        ToneCurveTab::Green => curves.green.len,
-        ToneCurveTab::Blue => curves.blue.len,
-    };
+    let shown_points = curves.channel(*selected_tab).len;
     let gesture_hint = |ui: &mut Ui| {
         if touch && shown_points <= 2 {
             ui.label(
@@ -575,9 +602,51 @@ fn reset_button(
 ) -> bool {
     let clicked = moduwu_design::reset_button(ui, tr("Reset the selected tone curve")).clicked();
     if clicked {
-        reset_selected_tone_curve(curves, selected_tab);
+        curves.channel(selected_tab).reset();
     }
     clicked
+}
+
+/// The Copy and Paste rows of the Tone Curve card's ⋯ menu, which act on
+/// the channel shown. Copy puts `shown`, that channel's curve, in `copied`,
+/// the session's copied curve: it outlives the photo and the mask, so a curve
+/// moves between channels, between the photo's and a mask's curves, and to
+/// other photos. The menu is a popup on desktop layouts and a sheet on touch
+/// ones ([`moduwu_design::dropdown_menu`]). Returns whether Paste was chosen,
+/// which the card applies with [`paste_tone_curve`] once its body is drawn,
+/// as the header is drawn before the body that holds the curves.
+pub(crate) fn tone_curve_clipboard_items(
+    ui: &mut Ui,
+    shown: PointCurve,
+    copied: &mut Option<PointCurve>,
+) -> bool {
+    let copy = moduwu_design::MenuItem::new(tr("Copy curve")).icon(moduwu_design::Icon::Copy);
+    if ui.add(copy).clicked() {
+        *copied = Some(shown);
+        ui.close();
+    }
+    let paste = moduwu_design::MenuItem::new(tr("Paste curve")).icon(moduwu_design::Icon::Paste);
+    let pasted = ui
+        .add_enabled(copied.is_some(), paste)
+        .on_disabled_hover_text(tr("Copy a curve first"))
+        .clicked();
+    if pasted {
+        ui.close();
+    }
+    pasted
+}
+
+/// Puts `copied` on the curve of channel `tab`. Returns whether it changed.
+pub(crate) fn paste_tone_curve(
+    mut curves: ToneCurveChannels<'_>,
+    tab: ToneCurveTab,
+    mut copied: PointCurve,
+) -> bool {
+    copied.sanitize();
+    let curve = curves.channel(tab);
+    let changed = *curve != copied;
+    *curve = copied;
+    changed
 }
 
 /// Switches the curve between the panel and the preview.
@@ -610,15 +679,6 @@ fn selected_tone_curve(
         ToneCurveTab::Red => (curves.red, CHANNEL_RED),
         ToneCurveTab::Green => (curves.green, CHANNEL_GREEN),
         ToneCurveTab::Blue => (curves.blue, CHANNEL_BLUE),
-    }
-}
-
-fn reset_selected_tone_curve(curves: &mut ToneCurveChannels<'_>, selected_tab: ToneCurveTab) {
-    match selected_tab {
-        ToneCurveTab::Rgb => curves.rgb.reset(),
-        ToneCurveTab::Red => curves.red.reset(),
-        ToneCurveTab::Green => curves.green.reset(),
-        ToneCurveTab::Blue => curves.blue.reset(),
     }
 }
 

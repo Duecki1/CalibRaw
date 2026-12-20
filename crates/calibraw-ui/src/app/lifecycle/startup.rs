@@ -220,6 +220,7 @@ impl CalibRawApp {
                 effect_graphics: Default::default(),
                 edit_packages: Default::default(),
                 tone_curve_tab: ToneCurveTab::default(),
+                copied_tone_curve: None,
                 color_grade_tab: ColorGradeTab::default(),
                 hsl_mixer_color: HslMixerColor::default(),
                 point_color: Default::default(),

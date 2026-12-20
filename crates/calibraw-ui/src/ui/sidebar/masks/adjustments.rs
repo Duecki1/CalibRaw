@@ -7,6 +7,8 @@ pub(super) struct LocalAdjustmentTabs<'a> {
     pub(super) tone_curve: &'a mut ToneCurveTab,
     /// The tone curve is drawn over the preview, for the layout shown.
     pub(super) curve_overlay: &'a mut bool,
+    /// The session's copied tone curve, shared with the global curve.
+    pub(super) copied_tone_curve: &'a mut Option<crate::pipeline::PointCurve>,
     pub(super) color_grade: &'a mut ColorGradeTab,
     pub(super) hsl_mixer_color: &'a mut HslMixerColor,
     pub(super) point_color: &'a mut PointColorUiState,
@@ -24,6 +26,7 @@ impl<'a> LocalAdjustmentTabs<'a> {
             } else {
                 &mut overlay.sidebar
             },
+            copied_tone_curve: &mut develop_ui.copied_tone_curve,
             color_grade: &mut develop_ui.color_grade_tab,
             hsl_mixer_color: &mut develop_ui.hsl_mixer_color,
             point_color: &mut develop_ui.mask_point_color,
@@ -96,7 +99,7 @@ impl Sidebar {
         title: &'static str,
         default_open: bool,
         foldable: bool,
-        tabs: LocalAdjustmentTabs<'_>,
+        mut tabs: LocalAdjustmentTabs<'_>,
     ) -> LocalAdjustmentResponse {
         let group = match section {
             MaskSection::Light => AdjustmentGroup::Light,
@@ -135,8 +138,27 @@ impl Sidebar {
         } else {
             super::super::adjustment_cards::card_title_text(title)
         };
-        let action =
-            Self::adjustment_card_named(ui, title, name, default_open, foldable, state, |ui| {
+        // The Tone Curve card's menu copies and pastes the shown channel's
+        // curve (`tone_curve_clipboard_items`). It works on a copy of the
+        // copied curve, as the card's body borrows `tabs`.
+        let curve_tab = *tabs.tone_curve;
+        let shown_curve = *ToneCurveChannels::of_mask(adjustments).channel(curve_tab);
+        let mut copied_curve = *tabs.copied_tone_curve;
+        let mut paste_curve = false;
+        let mut curve_menu = |ui: &mut Ui| {
+            paste_curve |= tone_curve_clipboard_items(ui, shown_curve, &mut copied_curve);
+        };
+        let menu: Option<super::super::adjustment_cards::CardMenu<'_>> =
+            (section == MaskSection::ToneCurve).then_some(&mut curve_menu);
+        let action = Self::adjustment_card_with_menu(
+            ui,
+            title,
+            name,
+            default_open,
+            foldable,
+            state,
+            menu,
+            |ui| {
                 ui.push_id(mask_index, |ui| {
                     if section == MaskSection::Effects {
                         response =
@@ -147,11 +169,18 @@ impl Sidebar {
                             adjustments,
                             section,
                             monochrome,
-                            tabs,
+                            &mut tabs,
                         );
                     }
                 });
-            });
+            },
+        );
+        *tabs.copied_tone_curve = copied_curve;
+        if let Some(copied) = copied_curve.filter(|_| paste_curve) {
+            response.changed |=
+                paste_tone_curve(ToneCurveChannels::of_mask(adjustments), curve_tab, copied);
+            adjustments.sanitize_tone_curves();
+        }
         match action {
             super::super::adjustment_cards::CardAction::None => {}
             super::super::adjustment_cards::CardAction::Toggle => {
@@ -172,7 +201,7 @@ impl Sidebar {
         adjustment: &mut crate::pipeline::LocalAdjustments,
         section: MaskSection,
         monochrome: bool,
-        tabs: LocalAdjustmentTabs<'_>,
+        tabs: &mut LocalAdjustmentTabs<'_>,
     ) -> bool {
         match section {
             // The Effects card also adds effects (`show_local_mask_effects`).
@@ -292,12 +321,7 @@ impl Sidebar {
         moduwu_design::section_separator(ui);
         let curve_changed = tone_curve_channel_editor(
             ui,
-            ToneCurveChannels {
-                rgb: &mut adjustment.tone_curve,
-                red: &mut adjustment.tone_curve_red,
-                green: &mut adjustment.tone_curve_green,
-                blue: &mut adjustment.tone_curve_blue,
-            },
+            ToneCurveChannels::of_mask(adjustment),
             selected_tab,
             32.0,
             CurveOverlay {

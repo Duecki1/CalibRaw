@@ -2,7 +2,8 @@ use super::*;
 use crate::app::LensMode;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{
-    effect_params, CardSwitch, SharpenMethod, Treatment, MAX_CAPTURE_RADIUS, MIN_CAPTURE_RADIUS,
+    effect_params, CardSwitch, PointCurve, SharpenMethod, Treatment, MAX_CAPTURE_RADIUS,
+    MIN_CAPTURE_RADIUS,
 };
 
 const LENS_CARD_TITLE: &str = "Lens Corrections";
@@ -337,21 +338,30 @@ impl Sidebar {
         changed
     }
 
+    /// `copied`: the session's copied curve, which the card's ⋯ menu takes
+    /// from the shown channel and pastes on it
+    /// ([`tone_curve_clipboard_items`]).
     pub(super) fn show_tone_curve(
         ui: &mut Ui,
         exposure: &mut ExposureParams,
         selected_tab: &mut ToneCurveTab,
         overlay: &mut bool,
+        copied: &mut Option<PointCurve>,
         foldable: bool,
     ) -> bool {
         let mut changed = false;
         let card = adjustment_cards::PhotoCard::group(AdjustmentGroup::ToneCurve);
-        let action = Self::adjustment_card(
+        let tab = *selected_tab;
+        let shown = *ToneCurveChannels::of_photo(exposure).channel(tab);
+        let mut paste = false;
+        let action = Self::adjustment_card_with_menu(
             ui,
             "Tone Curve",
+            adjustment_cards::card_title_text("Tone Curve"),
             false,
             foldable,
             card.state(exposure),
+            Some(&mut |ui| paste |= tone_curve_clipboard_items(ui, shown, copied)),
             |ui| {
                 changed |= AdjustmentSlider::new(
                     tr("Brightness"),
@@ -364,12 +374,7 @@ impl Sidebar {
                 moduwu_design::section_separator(ui);
                 changed |= tone_curve_channel_editor(
                     ui,
-                    ToneCurveChannels {
-                        rgb: &mut exposure.tone_curve,
-                        red: &mut exposure.tone_curve_red,
-                        green: &mut exposure.tone_curve_green,
-                        blue: &mut exposure.tone_curve_blue,
-                    },
+                    ToneCurveChannels::of_photo(exposure),
                     selected_tab,
                     4.0,
                     CurveOverlay {
@@ -379,6 +384,9 @@ impl Sidebar {
                 );
             },
         );
+        if let Some(copied) = copied.filter(|_| paste) {
+            changed |= paste_tone_curve(ToneCurveChannels::of_photo(exposure), tab, copied);
+        }
         changed |= card.apply(action, exposure);
         changed
     }
