@@ -469,6 +469,7 @@ impl CalibRawApp {
                 installed_editors: None,
                 installed_editors_receiver: None,
                 active_tab: AppTab::default(),
+                tab_transition: crate::ui::tab_transition::TabTransition::default(),
                 tab_before_settings: AppTab::default(),
                 sidebar_tab: SidebarTab::default(),
                 desktop_picker_receiver: None,

@@ -165,6 +165,8 @@ pub(crate) struct UnsupportedFileDialog {
 
 pub(crate) struct UiState {
     pub(crate) active_tab: AppTab,
+    /// The last tab fading out over the active one.
+    pub(in crate::app) tab_transition: crate::ui::tab_transition::TabTransition,
     /// The tab Settings returns to when its button is pressed again.
     pub(crate) tab_before_settings: AppTab,
     pub(crate) sidebar_tab: SidebarTab,

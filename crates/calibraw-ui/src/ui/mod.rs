@@ -25,6 +25,7 @@ pub(crate) mod sheet_reveal;
 pub(crate) mod side_panel;
 pub(crate) mod sidebar;
 pub(crate) mod swipe;
+pub(crate) mod tab_transition;
 pub(crate) mod theme;
 pub(crate) mod top_bar;
 

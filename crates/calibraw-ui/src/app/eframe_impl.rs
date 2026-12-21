@@ -475,6 +475,7 @@ impl eframe::App for CalibRawApp {
                 == crate::ui::layout::DevelopArrangement::Overlay;
         super::canvas_gesture::begin_frame(ui.ctx(), overlay_develop);
         photo_flight::begin_frame(ui.ctx(), self.ui.active_tab == AppTab::Develop);
+        self.ui.tab_transition.begin_frame(ui.ctx(), laid_out_tab);
         self.settle_awaiting_draw(ui.ctx(), overlay_develop);
         self.refresh_status();
         let surfaces = crate::ui::layout::DockedSurfaces::of(ui.ctx());
@@ -752,6 +753,9 @@ impl eframe::App for CalibRawApp {
         }
         crate::ui::library::show_review_feedback(ui.ctx(), &mut self.ui.review_feedback);
         let shown_progress = self.show_dialogs(ui.ctx(), frame);
+        if self.ui.active_tab == laid_out_tab {
+            self.ui.tab_transition.end_frame(ui.ctx());
+        }
         self.sync_persistence(ui.ctx(), frame);
         if caps.tasks_run_in_service {
             self.sync_task_service(ui.ctx(), shown_progress);

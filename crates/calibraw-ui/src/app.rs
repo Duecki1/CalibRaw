@@ -331,6 +331,7 @@ impl CalibRawApp {
         self.preview
             .retired_textures
             .release(&mut render_state.renderer.write());
+        self.ui.tab_transition.preview_textures_released();
     }
 
     /// Registers `pipeline`'s output for display; its texture is retired when

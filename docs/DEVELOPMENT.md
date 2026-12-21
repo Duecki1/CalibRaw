@@ -563,6 +563,12 @@ canvases, mask cards, and colour controls in their existing components.
   (`ui::theme::apply_motion`), as the UI review does. An animation with a length
   of its own passes it through `ui::guide::motion::seconds`, and one that
   repaints by itself asks `motion::enabled`. Spinners and progress stay.
+- Between the Library, Develop and Settings, what the last tab showed fades out
+  over the new one (`ui::tab_transition`), which draws at rest and takes input
+  from the first frame. It compares the tab each frame is laid out for, so a
+  new way to change tabs needs nothing of its own. The fading picture is the
+  shapes of the last frame: paint callbacks do not fade, so a view that adds one
+  has to be left out of it.
 - A photo opened from the Library flies from its tile to its place in Develop
   (`ui::photo_flight`), and its thumbnail stays there until the render has faded
   in. The Library launches the flight with the tile; the canvas passes the
