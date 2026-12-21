@@ -2511,5 +2511,10 @@
   "the edit file reader stopped unexpectedly": "la lecture du fichier de retouche s’est arrêtée de façon inattendue",
   "the edit file writer stopped unexpectedly": "l’écriture du fichier de retouche s’est arrêtée de façon inattendue",
   "the mask export stopped unexpectedly": "l’export des masques s’est arrêté de façon inattendue",
-  "{name} is no longer in the library, so the edit was not imported.": "{name} n’est plus dans la bibliothèque, la retouche n’a donc pas été importée."
+  "{name} is no longer in the library, so the edit was not imported.": "{name} n’est plus dans la bibliothèque, la retouche n’a donc pas été importée.",
+  "View": "Affichage",
+  "Reset": "Réinitialiser",
+  "Reset all masks": "Réinitialiser tous les masques",
+  "View options": "Options d’affichage",
+  "Edit history": "Historique des modifications"
 }

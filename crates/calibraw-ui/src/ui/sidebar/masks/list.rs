@@ -242,7 +242,7 @@ impl Sidebar {
         let column = egui::Rangef::new(left, left + width);
         let (mut start, mut end) = (inner.top(), inner.bottom());
         for reserved in [
-            Self::histogram_overlay_placement(app, canvas),
+            Self::histogram_overlay_placement(ctx, app, canvas),
             Some(filmstrip_toggle),
         ]
         .into_iter()

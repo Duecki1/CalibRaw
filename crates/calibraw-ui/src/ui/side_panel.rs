@@ -99,7 +99,7 @@ fn show_header(ui: &mut Ui, app: &mut CalibRawApp) {
 /// changed, with what the value was and became when it changed one. Resting
 /// the pointer on a state shows it on the preview; a click returns the edit
 /// to it.
-fn show_history(ui: &mut Ui, app: &mut CalibRawApp) {
+pub(crate) fn show_history(ui: &mut Ui, app: &mut CalibRawApp) {
     if app.develop.loaded_raw.is_none() {
         ui.weak(tr("Open a photo to see its edit history."));
         return;

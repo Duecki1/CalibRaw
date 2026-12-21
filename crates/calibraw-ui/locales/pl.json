@@ -2509,5 +2509,10 @@
   "the edit file reader stopped unexpectedly": "odczyt pliku edycji nieoczekiwanie się zatrzymał",
   "the edit file writer stopped unexpectedly": "zapis pliku edycji nieoczekiwanie się zatrzymał",
   "the mask export stopped unexpectedly": "eksport masek nieoczekiwanie się zatrzymał",
-  "{name} is no longer in the library, so the edit was not imported.": "{name} nie ma już w bibliotece, więc edycji nie zaimportowano."
+  "{name} is no longer in the library, so the edit was not imported.": "{name} nie ma już w bibliotece, więc edycji nie zaimportowano.",
+  "View": "Widok",
+  "Reset": "Resetuj",
+  "Reset all masks": "Resetuj wszystkie maski",
+  "View options": "Opcje widoku",
+  "Edit history": "Historia edycji"
 }

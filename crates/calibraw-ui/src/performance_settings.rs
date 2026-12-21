@@ -812,7 +812,7 @@ impl PerformanceSettings {
     /// The settings a first launch starts with on a device with `caps`.
     pub(crate) fn default_for(caps: PlatformCaps) -> Self {
         Self {
-            develop_histogram_open: caps.is_desktop(),
+            develop_histogram_open: true,
             mask_list_placement: MaskListPlacement::default(),
             mask_list_collapsed: caps.is_mobile(),
             mask_list_corner: MaskListCorner::default(),

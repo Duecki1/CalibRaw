@@ -103,23 +103,111 @@ impl Sidebar {
 
     /// Whether the panel's ⋯ menu has anything to hold.
     pub(crate) fn panel_has_actions(app: &CalibRawApp) -> bool {
+        !matches!(app.ui.sidebar_tab, SidebarTab::Info | SidebarTab::History)
+    }
+
+    /// Whether the current tool has non-reset actions (Presets, Masks, Export).
+    pub(crate) fn has_tool_extra_actions(app: &CalibRawApp) -> bool {
+        matches!(
+            app.ui.sidebar_tab,
+            SidebarTab::Masks | SidebarTab::Presets | SidebarTab::Export
+        )
+    }
+
+    /// Tool-specific actions other than resets: Presets group/import, Mask
+    /// export, and Export's Edit Replay and mask export. Returns whether any
+    /// row was added.
+    pub(crate) fn show_tool_extra_actions(
+        ui: &mut Ui,
+        app: &mut CalibRawApp,
+        frame: &eframe::Frame,
+    ) -> bool {
+        use egui_phosphor::bold as icons;
+        let item =
+            |ui: &mut Ui, enabled: bool, icon: moduwu_design::Glyph<'static>, label: &str| {
+                let clicked = ui
+                    .add_enabled(enabled, moduwu_design::MenuItem::new(label).icon(icon))
+                    .clicked();
+                if clicked {
+                    ui.close();
+                }
+                clicked
+            };
         match app.ui.sidebar_tab {
+            SidebarTab::Masks => {
+                if item(
+                    ui,
+                    !app.masks.stack.masks.is_empty() && app.can_export(),
+                    moduwu_design::Icon::Export.into(),
+                    tr("Export masks…"),
+                ) {
+                    app.export_masks(None);
+                }
+                true
+            }
+            SidebarTab::Presets => {
+                if item(
+                    ui,
+                    app.presets.is_available(),
+                    icons::FOLDER_PLUS.into(),
+                    tr("New group"),
+                ) {
+                    app.open_group_dialog(crate::app::GroupDialogMode::Create);
+                }
+                if app.caps().has_folders()
+                    && item(
+                        ui,
+                        app.presets.is_available(),
+                        icons::DOWNLOAD_SIMPLE.into(),
+                        tr("Import presets"),
+                    )
+                {
+                    app.choose_preset_files_to_import();
+                }
+                true
+            }
+            SidebarTab::Export => {
+                // Media-library platforms show Replay beside Export.
+                if app.caps().has_folders()
+                    && item(
+                        ui,
+                        app.can_export(),
+                        moduwu_design::Icon::Film.into(),
+                        tr("Create Edit Replay…"),
+                    )
+                {
+                    app.create_edit_replay(frame);
+                }
+                if item(
+                    ui,
+                    !app.masks.stack.masks.is_empty() && app.can_export(),
+                    moduwu_design::Icon::Export.into(),
+                    tr("Export masks…"),
+                ) {
+                    app.export_masks(None);
+                }
+                true
+            }
             SidebarTab::Adjustments
             | SidebarTab::Crop
             | SidebarTab::Inpainting
-            | SidebarTab::Masks => true,
-            SidebarTab::Presets | SidebarTab::Export => true,
-            SidebarTab::Info => false,
+            | SidebarTab::Info
+            | SidebarTab::History => false,
         }
     }
 
-    /// The current panel's actions: its reset or clear, its import, in Edit
-    /// and Masks whether the histogram shows, and its tutorial. The panel's
-    /// ⋯ menu holds them, and in Portrait the top bar's. An action closes the
-    /// menu.
-    pub(crate) fn show_panel_actions(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
-        use egui_phosphor::bold as icons;
-        // The icons show where the menu is a sheet.
+    /// Whether the current tool offers reset or clear actions.
+    fn has_tool_reset_actions(app: &CalibRawApp) -> bool {
+        matches!(
+            app.ui.sidebar_tab,
+            SidebarTab::Adjustments | SidebarTab::Crop | SidebarTab::Inpainting | SidebarTab::Masks
+        )
+    }
+
+    /// The current tool's reset or clear actions. In Masks, groups the
+    /// component, mask, local adjustment and full resets into one Reset
+    /// submenu so the parent menu stays concise.
+    fn show_tool_reset_actions(ui: &mut Ui, app: &mut CalibRawApp) {
         let item =
             |ui: &mut Ui, enabled: bool, icon: moduwu_design::Glyph<'static>, label: &str| {
                 let clicked = ui
@@ -171,111 +259,102 @@ impl Sidebar {
                 }
             }
             SidebarTab::Masks => {
-                // The selected mask's resets, which its header rows held.
-                if let Some((mask_index, component_index)) = app.masks.stack.ensure_selection() {
-                    use super::adjustment_cards::CardAction;
-                    let component = tr_fmt("Reset {title}", &[("title", &tr("Component"))]);
-                    if item(ui, true, moduwu_design::Icon::Reset.into(), &component) {
-                        let mask = &mut app.masks.stack.masks[mask_index];
-                        let changed = Self::reset_submask(mask, component_index, CardAction::Reset);
-                        Self::apply_mask_geometry_change(ui, app, mask_index, changed);
-                    }
-                    let mask_label = tr_fmt("Reset {title}", &[("title", &tr("Mask"))]);
-                    if item(ui, true, moduwu_design::Icon::Reset.into(), &mask_label) {
-                        let mask = &mut app.masks.stack.masks[mask_index];
-                        let changed = Self::reset_mask_group(mask, CardAction::Reset);
-                        Self::apply_mask_geometry_change(ui, app, mask_index, changed);
-                    }
-                    if item(
-                        ui,
-                        true,
-                        moduwu_design::Icon::Reset.into(),
-                        tr("Reset local adjustments"),
-                    ) {
-                        app.masks.stack.masks[mask_index].adjustments.reset();
-                        app.mark_mask_adjustments_dirty();
-                    }
-                    ui.separator();
-                }
-                if item(
+                moduwu_design::submenu(
                     ui,
-                    !app.masks.stack.masks.is_empty() && app.can_export(),
-                    moduwu_design::Icon::Export.into(),
-                    tr("Export masks…"),
-                ) {
-                    app.export_masks(None);
-                }
-                if item(
-                    ui,
-                    true,
-                    moduwu_design::Icon::Reset.into(),
-                    tr("Reset all masks and clear the subject mask cache"),
-                ) {
-                    app.reset_masks();
-                }
+                    moduwu_design::MenuItem::new(tr("Reset")).icon(moduwu_design::Icon::Reset),
+                    |ui| {
+                        if let Some((mask_index, component_index)) =
+                            app.masks.stack.ensure_selection()
+                        {
+                            use super::adjustment_cards::CardAction;
+                            let component = tr_fmt("Reset {title}", &[("title", &tr("Component"))]);
+                            if item(ui, true, moduwu_design::Icon::Reset.into(), &component) {
+                                let mask = &mut app.masks.stack.masks[mask_index];
+                                let changed =
+                                    Self::reset_submask(mask, component_index, CardAction::Reset);
+                                Self::apply_mask_geometry_change(ui, app, mask_index, changed);
+                            }
+                            let mask_label = tr_fmt("Reset {title}", &[("title", &tr("Mask"))]);
+                            if item(ui, true, moduwu_design::Icon::Reset.into(), &mask_label) {
+                                let mask = &mut app.masks.stack.masks[mask_index];
+                                let changed = Self::reset_mask_group(mask, CardAction::Reset);
+                                Self::apply_mask_geometry_change(ui, app, mask_index, changed);
+                            }
+                            if item(
+                                ui,
+                                true,
+                                moduwu_design::Icon::Reset.into(),
+                                tr("Reset local adjustments"),
+                            ) {
+                                app.masks.stack.masks[mask_index].adjustments.reset();
+                                app.mark_mask_adjustments_dirty();
+                            }
+                            ui.separator();
+                        }
+                        if ui
+                            .add(
+                                moduwu_design::MenuItem::new(tr("Reset all masks"))
+                                    .icon(moduwu_design::Icon::Reset)
+                                    .destructive(),
+                            )
+                            .on_hover_text(tr("Reset all masks and clear the subject mask cache"))
+                            .clicked()
+                        {
+                            app.reset_masks();
+                            ui.close();
+                        }
+                    },
+                );
             }
-            SidebarTab::Presets => {
-                if item(
-                    ui,
-                    app.presets.is_available(),
-                    icons::FOLDER_PLUS.into(),
-                    tr("New group"),
-                ) {
-                    app.open_group_dialog(crate::app::GroupDialogMode::Create);
-                }
-                if app.caps().has_folders()
-                    && item(
-                        ui,
-                        app.presets.is_available(),
-                        icons::DOWNLOAD_SIMPLE.into(),
-                        tr("Import presets"),
-                    )
-                {
-                    app.choose_preset_files_to_import();
-                }
-            }
-            SidebarTab::Export => {
-                // Media-library platforms show Replay beside Export.
-                if app.caps().has_folders()
-                    && item(
-                        ui,
-                        app.can_export(),
-                        moduwu_design::Icon::Film.into(),
-                        tr("Create Edit Replay…"),
-                    )
-                {
-                    app.create_edit_replay(frame);
-                }
-                if item(
-                    ui,
-                    !app.masks.stack.masks.is_empty() && app.can_export(),
-                    moduwu_design::Icon::Export.into(),
-                    tr("Export masks…"),
-                ) {
-                    app.export_masks(None);
-                }
-                crate::ui::library::show_current_photo_adjustment_actions(ui, app, frame);
-            }
-            SidebarTab::Info => {}
+            SidebarTab::Presets | SidebarTab::Export | SidebarTab::Info | SidebarTab::History => {}
         }
-        if Self::tab_shows_histogram(app.ui.sidebar_tab) {
+    }
+
+    /// Edit transfer actions (Copy, Copy some, Paste, Export/Import edit),
+    /// followed by the current tool's resets when `include_tool_resets` is
+    /// set (Portrait's Edits submenu).
+    pub(crate) fn show_edits_menu_items(
+        ui: &mut Ui,
+        app: &mut CalibRawApp,
+        frame: &eframe::Frame,
+        include_tool_resets: bool,
+    ) {
+        crate::ui::library::show_current_photo_adjustment_actions(ui, app, frame);
+        if include_tool_resets && Self::has_tool_reset_actions(app) {
             ui.separator();
-            crate::ui::library::show_current_photo_adjustment_actions(ui, app, frame);
-            ui.separator();
-            if moduwu_design::menu_checkbox_item(
-                ui,
-                &mut app.develop_ui.histogram_open,
-                tr("Histogram"),
-            )
-            .changed()
-            {
-                app.persist_performance_settings();
-            }
+            Self::show_tool_reset_actions(ui, app);
         }
+    }
+
+    /// The docked panel's ⋯ menu: the current tool's actions and resets, an
+    /// Edits submenu for copying/pasting/importing/exporting edits, and its
+    /// tutorial. An action closes the menu.
+    pub(crate) fn show_panel_actions(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
+        use egui_phosphor::bold as icons;
+        let mut had_section = Self::show_tool_extra_actions(ui, app, frame);
+        if Self::has_tool_reset_actions(app) {
+            if had_section {
+                ui.separator();
+            }
+            Self::show_tool_reset_actions(ui, app);
+            had_section = true;
+        }
+        if had_section {
+            ui.separator();
+        }
+        moduwu_design::submenu(
+            ui,
+            moduwu_design::MenuItem::new(tr("Edits")).icon(icons::COPY),
+            |ui| Self::show_edits_menu_items(ui, app, frame, false),
+        );
         if app.tutorial_available() {
             ui.separator();
-            if item(ui, true, icons::QUESTION.into(), tr("Show tutorial")) {
+            if ui
+                .add(moduwu_design::MenuItem::new(tr("Show tutorial")).icon(icons::QUESTION))
+                .clicked()
+            {
                 app.show_tutorial();
+                ui.close();
             }
         }
     }
@@ -366,6 +445,9 @@ impl Sidebar {
                                     }
                                     SidebarTab::Export => Self::show_export(ui, app, frame),
                                     SidebarTab::Info => Self::show_info(ui, app),
+                                    SidebarTab::History => {
+                                        crate::ui::side_panel::show_history(ui, app)
+                                    }
                                 }
                                 ui.add_space(moduwu_design::SPACE_SM);
                             },

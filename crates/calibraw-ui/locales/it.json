@@ -2511,5 +2511,10 @@
   "the edit file reader stopped unexpectedly": "la lettura del file di modifica si è interrotta inaspettatamente",
   "the edit file writer stopped unexpectedly": "la scrittura del file di modifica si è interrotta inaspettatamente",
   "the mask export stopped unexpectedly": "l'esportazione delle maschere si è interrotta inaspettatamente",
-  "{name} is no longer in the library, so the edit was not imported.": "{name} non è più nella libreria, quindi la modifica non è stata importata."
+  "{name} is no longer in the library, so the edit was not imported.": "{name} non è più nella libreria, quindi la modifica non è stata importata.",
+  "View": "Vista",
+  "Reset": "Ripristina",
+  "Reset all masks": "Ripristina tutte le maschere",
+  "View options": "Opzioni vista",
+  "Edit history": "Cronologia modifiche"
 }

@@ -2511,5 +2511,10 @@
   "the edit file reader stopped unexpectedly": "編集ファイルの読み取りが予期せず停止しました",
   "the edit file writer stopped unexpectedly": "編集ファイルの書き込みが予期せず停止しました",
   "the mask export stopped unexpectedly": "マスクの書き出しが予期せず停止しました",
-  "{name} is no longer in the library, so the edit was not imported.": "{name}はライブラリにないため、編集は読み込まれませんでした。"
+  "{name} is no longer in the library, so the edit was not imported.": "{name}はライブラリにないため、編集は読み込まれませんでした。",
+  "View": "表示",
+  "Reset": "リセット",
+  "Reset all masks": "すべてのマスクをリセット",
+  "View options": "表示オプション",
+  "Edit history": "編集履歴"
 }

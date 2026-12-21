@@ -33,6 +33,7 @@ pub(crate) enum SidebarTab {
     Inpainting,
     Export,
     Info,
+    History,
 }
 
 impl SidebarTab {
@@ -65,6 +66,7 @@ impl SidebarTab {
             Self::Inpainting => tr("Retouch"),
             Self::Export => tr("Export"),
             Self::Info => tr("Photo info"),
+            Self::History => tr("History"),
         }
     }
 
@@ -78,6 +80,7 @@ impl SidebarTab {
             Self::Inpainting => tr("Retouch"),
             Self::Export => tr("Export"),
             Self::Info => tr("Info"),
+            Self::History => tr("History"),
         }
     }
 
@@ -90,6 +93,7 @@ impl SidebarTab {
             Self::Inpainting => tr("Remove unwanted objects"),
             Self::Export => tr("Export"),
             Self::Info => tr("Image information"),
+            Self::History => tr("Edit history"),
         }
     }
 
@@ -102,7 +106,7 @@ impl SidebarTab {
             Self::Crop => Some(ShortcutAction::CropTool),
             Self::Masks => Some(ShortcutAction::MasksTool),
             Self::Inpainting => Some(ShortcutAction::RetouchTool),
-            Self::Export | Self::Info => None,
+            Self::Export | Self::Info | Self::History => None,
         }
     }
 
@@ -116,6 +120,7 @@ impl SidebarTab {
             Self::Inpainting => Icon::Retouch,
             Self::Export => Icon::Export,
             Self::Info => Icon::Info,
+            Self::History => Icon::Undo,
         }
     }
 }

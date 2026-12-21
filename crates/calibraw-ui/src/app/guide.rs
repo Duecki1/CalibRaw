@@ -227,7 +227,7 @@ impl CalibRawApp {
                 SidebarTab::Masks => Some(Tour::MaskEdit),
                 SidebarTab::Inpainting => Some(Tour::Retouch),
                 SidebarTab::Export => Some(Tour::Export),
-                SidebarTab::Info => None,
+                SidebarTab::Info | SidebarTab::History => None,
             },
             AppTab::Settings => None,
         }

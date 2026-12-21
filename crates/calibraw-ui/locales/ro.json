@@ -2511,5 +2511,10 @@
   "the edit file reader stopped unexpectedly": "citirea fișierului de editare s-a oprit neașteptat",
   "the edit file writer stopped unexpectedly": "scrierea fișierului de editare s-a oprit neașteptat",
   "the mask export stopped unexpectedly": "exportul măștilor s-a oprit neașteptat",
-  "{name} is no longer in the library, so the edit was not imported.": "{name} nu mai este în bibliotecă, așa că editarea nu a fost importată."
+  "{name} is no longer in the library, so the edit was not imported.": "{name} nu mai este în bibliotecă, așa că editarea nu a fost importată.",
+  "View": "Vizualizare",
+  "Reset": "Resetează",
+  "Reset all masks": "Resetează toate măștile",
+  "View options": "Opțiuni de vizualizare",
+  "Edit history": "Istoric editări"
 }

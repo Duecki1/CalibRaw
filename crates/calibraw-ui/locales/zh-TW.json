@@ -2511,5 +2511,10 @@
   "the edit file reader stopped unexpectedly": "編輯檔案讀取意外停止",
   "the edit file writer stopped unexpectedly": "編輯檔案寫入意外停止",
   "the mask export stopped unexpectedly": "遮色片匯出意外停止",
-  "{name} is no longer in the library, so the edit was not imported.": "{name} 已不在圖庫中，因此未匯入編輯。"
+  "{name} is no longer in the library, so the edit was not imported.": "{name} 已不在圖庫中，因此未匯入編輯。",
+  "View": "檢視",
+  "Reset": "重設",
+  "Reset all masks": "重設所有遮色片",
+  "View options": "檢視選項",
+  "Edit history": "編輯紀錄"
 }

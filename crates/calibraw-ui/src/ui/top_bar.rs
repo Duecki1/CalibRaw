@@ -189,10 +189,11 @@ impl TopBar {
         };
         let tabs_width = tabs_width(ui, &tabs.map(|(_, label)| label), minimum);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Settings stays anchored at the far right across every tab so it
+            // never jumps when switching between Library and Develop.
+            Self::show_settings_button(ui, app);
             if app.ui.active_tab == AppTab::Develop {
                 Self::show_develop_controls(ui, app, toolbar_width);
-            } else {
-                Self::show_settings_button(ui, app);
             }
 
             app.show_background_tasks(ui);
@@ -392,20 +393,22 @@ impl TopBar {
         });
     }
 
-    /// The Portrait top bar's ⋯ menu, a sheet named after the open photo:
-    /// its save status with Save now, its rating and flag, Info, zoom,
-    /// Compare, Full screen, the current tool's actions and Settings. The button shows as selected
-    /// while Info shows in the tool sheet.
+    /// The Portrait top bar's ⋯ menu, a compact sheet named after the open
+    /// photo: its rating and flag, Photo info, History, grouped View and
+    /// Edits submenus, any tool-specific actions, the tutorial and Settings.
+    /// The button shows as selected while Info or History shows in the tool
+    /// sheet.
     fn show_portrait_menu(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         use crate::app::SidebarTab;
         use crate::ui::sidebar::Sidebar;
         use egui_phosphor::bold as icons;
 
-        let info_shown = app.develop_ui.sidebar_open && app.ui.sidebar_tab == SidebarTab::Info;
+        let sheet_shown = app.develop_ui.sidebar_open
+            && matches!(app.ui.sidebar_tab, SidebarTab::Info | SidebarTab::History);
         let response = moduwu_design::ghost_icon_toggle_button(
             ui,
             moduwu_design::Icon::More,
-            info_shown,
+            sheet_shown,
             Self::icon_edge(ui),
             tr("More actions"),
         );
@@ -413,7 +416,6 @@ impl TopBar {
             if app.develop.loaded_raw.is_some() || app.develop.original_raw.is_some() {
                 moduwu_design::menu_title(ui, &Sidebar::open_photo_name(app));
             }
-            Self::save_menu_item(ui, app);
             crate::ui::library::show_current_photo_review_row(ui, app);
             ui.separator();
             if ui
@@ -428,7 +430,124 @@ impl TopBar {
                 }
                 ui.close();
             }
+            if ui
+                .add(
+                    moduwu_design::MenuItem::new(tr("History"))
+                        .icon(crate::ui::icons::UiIcon::History.glyph()),
+                )
+                .clicked()
+            {
+                if app.ui.sidebar_tab == SidebarTab::History {
+                    app.develop_ui.sidebar_open = true;
+                } else {
+                    app.dispatch_action(AppAction::SelectSidebarTab(SidebarTab::History));
+                }
+                ui.close();
+            }
+            moduwu_design::submenu(
+                ui,
+                moduwu_design::MenuItem::new(tr("View")).icon(icons::EYE),
+                |ui| Self::show_view_menu_items(ui, app, true),
+            );
+            moduwu_design::submenu(
+                ui,
+                moduwu_design::MenuItem::new(tr("Edits")).icon(icons::COPY),
+                |ui| Sidebar::show_edits_menu_items(ui, app, frame, true),
+            );
+            if Sidebar::has_tool_extra_actions(app) {
+                ui.separator();
+                Sidebar::show_tool_extra_actions(ui, app, frame);
+            }
+            if app.tutorial_available() {
+                ui.separator();
+                if ui
+                    .add(moduwu_design::MenuItem::new(tr("Show tutorial")).icon(icons::QUESTION))
+                    .clicked()
+                {
+                    app.show_tutorial();
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui
+                .add(moduwu_design::MenuItem::new(tr("Settings")).icon(moduwu_design::Icon::Gear))
+                .clicked()
+            {
+                app.activate_tab(AppTab::Settings);
+                ui.close();
+            }
+        });
+    }
+
+    /// View options shared between the Desktop top bar's View menu and
+    /// Portrait's View submenu: Histogram, Histogram over the photo, Shadow
+    /// and Highlight clipping, Preview background, and on Portrait (`portrait`)
+    /// also Zoom and Full screen.
+    fn show_view_menu_items(ui: &mut Ui, app: &mut CalibRawApp, portrait: bool) {
+        use egui_phosphor::bold as icons;
+
+        if moduwu_design::menu_checkbox_item(
+            ui,
+            &mut app.develop_ui.histogram_open,
+            tr("Histogram"),
+        )
+        .changed()
+        {
+            app.persist_performance_settings();
+        }
+        if app.develop_ui.histogram_open
+            && moduwu_design::menu_checkbox_item(
+                ui,
+                &mut app.develop_ui.histogram_overlay,
+                tr("Histogram over the photo"),
+            )
+            .changed()
+        {
+            app.persist_performance_settings();
+        }
+        ui.separator();
+        moduwu_design::menu_checkbox_item(
+            ui,
+            &mut app.preview.clipping.shadows,
+            tr("Shadow clipping"),
+        );
+        moduwu_design::menu_checkbox_item(
+            ui,
+            &mut app.preview.clipping.highlights,
+            tr("Highlight clipping"),
+        );
+        ui.separator();
+        let backdrop = app.preferences.preview_backdrop;
+        let picked_backdrop = moduwu_design::submenu(
+            ui,
+            moduwu_design::MenuItem::new(tr("Preview background"))
+                .icon(icons::SWATCHES)
+                .value(backdrop.label()),
+            |ui| {
+                let mut picked = None;
+                for choice in crate::appearance::PreviewBackdrop::ALL {
+                    if ui
+                        .add(
+                            moduwu_design::MenuItem::new(choice.label())
+                                .selected(choice == backdrop),
+                        )
+                        .clicked()
+                    {
+                        picked = Some(choice);
+                        ui.close();
+                    }
+                }
+                picked
+            },
+        )
+        .inner
+        .flatten();
+        if let Some(choice) = picked_backdrop {
+            app.set_preview_backdrop(choice);
+        }
+        if portrait {
             if app.develop.loaded_raw.is_some() {
+                ui.separator();
                 let (zoom, native_zoom) = (app.preview.zoom, app.preview.native_zoom);
                 let picked = ui
                     .add_enabled_ui(app.preview.gpu_pipeline.is_some(), |ui| {
@@ -447,16 +566,7 @@ impl TopBar {
                     apply_zoom_request(app, request);
                 }
             }
-            if app.preview.gpu_pipeline.is_some() {
-                let layout = app.preferences.compare_layout.label();
-                moduwu_design::submenu(
-                    ui,
-                    moduwu_design::MenuItem::new(tr("Compare"))
-                        .icon(moduwu_design::Icon::Compare)
-                        .value(layout),
-                    |ui| crate::ui::compare::compare_menu_rows(ui, app),
-                );
-            }
+            ui.separator();
             if ui
                 .add(
                     moduwu_design::MenuItem::new(tr("Full screen"))
@@ -467,40 +577,6 @@ impl TopBar {
                 app.set_full_screen(true);
                 ui.close();
             }
-            if Sidebar::panel_has_actions(app) {
-                ui.separator();
-                Sidebar::show_panel_actions(ui, app, frame);
-            }
-            ui.separator();
-            if ui
-                .add(moduwu_design::MenuItem::new(tr("Settings")).icon(moduwu_design::Icon::Gear))
-                .clicked()
-            {
-                app.activate_tab(AppTab::Settings);
-                ui.close();
-            }
-        });
-    }
-
-    /// Save now, as a menu row reading the open photo's save state
-    /// ([`CalibRawApp::save_status`]); nothing while it cannot be saved.
-    fn save_menu_item(ui: &mut Ui, app: &mut CalibRawApp) {
-        let status = match app.save_status() {
-            SaveStatus::Unavailable => return,
-            SaveStatus::Pending => tr("Edited"),
-            SaveStatus::Saving => tr("Saving…"),
-            SaveStatus::Saved => tr("Saved"),
-            SaveStatus::Failed => tr("Not saved"),
-        };
-        let item = moduwu_design::MenuItem::new(tr("Save edits now"))
-            .icon(egui_phosphor::bold::FLOPPY_DISK)
-            .value(status);
-        if ui
-            .add_enabled(app.action_enabled(AppAction::SaveEdits), item)
-            .clicked()
-        {
-            app.dispatch_action(AppAction::SaveEdits);
-            ui.close();
         }
     }
 
@@ -702,19 +778,18 @@ impl TopBar {
         }
     }
 
-    /// The Develop controls at the right of a right-to-left toolbar row,
-    /// rightmost first: the panel toggles, Settings, Export, zoom, the rating
-    /// where the row is wide, Compare, Redo, Undo and the save status.
-    /// `toolbar_width` chooses how much of each fits; a narrower row keeps
-    /// the rating in the photo's Info popover.
+    /// The Develop controls to the left of Settings in a right-to-left
+    /// toolbar row, rightmost first: the panel and window controls (editing
+    /// sidebar, History, Full screen), a divider, Export, View options
+    /// (histogram, clipping, preview background), zoom, the rating where the
+    /// row is wide, Compare, Redo, Undo and the save status.
     fn show_develop_controls(ui: &mut Ui, app: &mut CalibRawApp, toolbar_width: f32) {
-        // One rhythm: every control sits one item spacing from its
-        // neighbour, so no gap in the row reads larger than the next.
         Self::show_sidebar_toggle(ui, app);
-        Self::show_side_panel_buttons(ui, app);
+        Self::show_history_panel_button(ui, app);
         Self::show_full_screen_button(ui, app);
-        Self::show_settings_button(ui, app);
+        Self::show_toolbar_divider(ui);
         Self::show_export_button(ui, app, true);
+        Self::show_view_menu(ui, app);
         // A media-library photo opens without a path, so ask for the document.
         // While one opens, the zoom and the rating keep their places, so the
         // controls left of them stay where they are.
@@ -730,6 +805,30 @@ impl TopBar {
         Self::show_compare_toggle(ui, app, toolbar_width >= TOOLBAR_COMPACT_COMPARE_WIDTH);
         Self::show_history_controls(ui, app, app.caps().is_desktop());
         Self::show_save_status(ui, app);
+    }
+
+    /// A subtle vertical rule separating window/panel chrome from photo
+    /// actions in the Develop top bar.
+    fn show_toolbar_divider(ui: &mut Ui) {
+        let height = Self::icon_edge(ui).y;
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, height), egui::Sense::hover());
+        let stroke = egui::Stroke::new(1.0, moduwu_design::divider_color(ui.visuals()));
+        ui.painter()
+            .vline(rect.center().x, rect.y_range().shrink(6.0), stroke);
+    }
+
+    /// View options in the Develop top bar: Histogram, Histogram over the
+    /// photo, Shadow and Highlight clipping, and Preview background.
+    fn show_view_menu(ui: &mut Ui, app: &mut CalibRawApp) {
+        let active = app.preview.clipping.shadows || app.preview.clipping.highlights;
+        let response = moduwu_design::ghost_icon_toggle_button(
+            ui,
+            egui_phosphor::bold::EYE,
+            active,
+            Self::icon_edge(ui),
+            tr("View options"),
+        );
+        moduwu_design::dropdown_menu(&response, |ui| Self::show_view_menu_items(ui, app, false));
     }
 
     /// The edge of the top bar's icon buttons: 34 pt, 30 at compact density.
@@ -775,48 +874,34 @@ impl TopBar {
         }
     }
 
-    /// History and Info: each shows its tab in the left panel, or hides the
-    /// panel when it shows that tab already, quiet like the editing panel's
-    /// toggle beside them. Neither shows where the panel gives way to the
-    /// photo, whose title still opens Info.
-    fn show_side_panel_buttons(ui: &mut Ui, app: &mut CalibRawApp) {
+    /// Shows or hides the left History & Info panel on the History tab.
+    /// Photo info stays accessible by clicking the photo title (and through
+    /// the left panel's History | Info switch or its shortcut).
+    fn show_history_panel_button(ui: &mut Ui, app: &mut CalibRawApp) {
         use crate::app::{ShortcutAction, SidePanelTab};
         if !crate::ui::layout::develop_side_panel_fits(ui.ctx()) {
             return;
         }
-        // Right to left: Info, then History before it.
-        let buttons = [
-            (
-                SidePanelTab::Info,
-                moduwu_design::Glyph::from(moduwu_design::Icon::Info),
-                ShortcutAction::ShowInfo,
-                [tr("Show photo info"), tr("Hide photo info")],
-            ),
-            (
-                SidePanelTab::History,
-                crate::ui::icons::UiIcon::History.glyph(),
-                ShortcutAction::ShowHistory,
-                [tr("Show history"), tr("Hide history")],
-            ),
-        ];
-        for (tab, glyph, shortcut, [show, hide]) in buttons {
-            let showing = app.develop_ui.side_panel_open && app.develop_ui.side_panel_tab == tab;
-            let tip = if showing { hide } else { show };
-            let tip = match app.preferences.shortcuts.label(shortcut) {
-                Some(keys) => format!("{tip} ({keys})"),
-                None => tip.to_owned(),
-            };
-            if moduwu_design::ghost_icon_toggle_button(
-                ui,
-                glyph,
-                showing,
-                Self::icon_edge(ui),
-                &tip,
-            )
-            .clicked()
-            {
-                app.toggle_develop_side_panel(tab);
-            }
+        let showing = app.develop_ui.side_panel_open;
+        let tip = if showing {
+            tr("Hide history")
+        } else {
+            tr("Show history")
+        };
+        let tip = match app.preferences.shortcuts.label(ShortcutAction::ShowHistory) {
+            Some(keys) => format!("{tip} ({keys})"),
+            None => tip.to_owned(),
+        };
+        if moduwu_design::ghost_icon_toggle_button(
+            ui,
+            crate::ui::icons::UiIcon::History.glyph(),
+            showing,
+            Self::icon_edge(ui),
+            &tip,
+        )
+        .clicked()
+        {
+            app.toggle_develop_side_panel(SidePanelTab::History);
         }
     }
 

@@ -113,33 +113,42 @@ pub(crate) fn photo_actions_menu(
     }
 
     ui.separator();
-    if let Some(adjustment_action) = adjustment_actions_menu(ui, app, assets, enabled) {
-        action = Some(adjustment_action);
-    }
-    if let Some(preset) = apply_preset_menu(ui, app, enabled) {
-        action = Some(LibraryAction::ApplyPreset(assets.to_vec(), preset));
-    }
-    let film = ui.add_enabled_ui(enabled, |ui| {
-        moduwu_design::submenu(
-            ui,
-            MenuItem::new(tr("Film negative")).icon(bold::FILM_STRIP),
-            film_menu,
-        )
+    let edits = ui.add_enabled_ui(enabled, |ui| {
+        moduwu_design::submenu(ui, MenuItem::new(tr("Edits")).icon(bold::COPY), |ui| {
+            let mut chosen = None;
+            if let Some(adjustment_action) = adjustment_actions_menu(ui, app, assets, enabled) {
+                chosen = Some(adjustment_action);
+            }
+            if let Some(preset) = apply_preset_menu(ui, app, enabled) {
+                chosen = Some(LibraryAction::ApplyPreset(assets.to_vec(), preset));
+            }
+            let film = ui.add_enabled_ui(enabled, |ui| {
+                moduwu_design::submenu(
+                    ui,
+                    MenuItem::new(tr("Film negative")).icon(bold::FILM_STRIP),
+                    film_menu,
+                )
+            });
+            if let Some(Some(film)) = film.inner.inner {
+                chosen = Some(LibraryAction::SetFilm(assets.to_vec(), film));
+            }
+            ui.separator();
+            if menu_row(
+                ui,
+                enabled,
+                MenuItem::new(tr("Reset adjustments")).icon(bold::ARROW_COUNTER_CLOCKWISE),
+            )
+            .clicked()
+            {
+                chosen = Some(LibraryAction::ResetAdjustments(assets.to_vec()));
+            }
+            chosen
+        })
     });
-    if let Some(Some(film)) = film.inner.inner {
-        action = Some(LibraryAction::SetFilm(assets.to_vec(), film));
-    }
-    if menu_row(
-        ui,
-        enabled,
-        MenuItem::new(tr("Reset adjustments")).icon(bold::ARROW_COUNTER_CLOCKWISE),
-    )
-    .clicked()
-    {
-        action = Some(LibraryAction::ResetAdjustments(assets.to_vec()));
+    if let Some(Some(chosen)) = edits.inner.inner {
+        action = Some(chosen);
     }
 
-    ui.separator();
     // Only Duplicate works on photos outside folders, so it needs no submenu.
     if app.caps().has_folders() {
         let file = ui.add_enabled_ui(enabled, |ui| {
@@ -155,14 +164,16 @@ pub(crate) fn photo_actions_menu(
     } else if menu_row(ui, enabled, duplicate_item()).clicked() {
         action = Some(LibraryAction::Duplicate(assets.to_vec()));
     }
-    if menu_row(
-        ui,
-        enabled && single.is_some(),
-        MenuItem::new(tr("Rename…")).icon(bold::PENCIL_SIMPLE),
-    )
-    .clicked()
-    {
-        action = single.cloned().map(LibraryAction::Rename);
+    if let Some(asset) = single {
+        if menu_row(
+            ui,
+            enabled,
+            MenuItem::new(tr("Rename…")).icon(bold::PENCIL_SIMPLE),
+        )
+        .clicked()
+        {
+            action = Some(LibraryAction::Rename(asset.clone()));
+        }
     }
 
     ui.separator();
@@ -188,53 +199,56 @@ fn adjustment_actions_menu(
         [asset] => Some(asset),
         _ => None,
     };
-    if menu_row(
-        ui,
-        enabled && single.is_some(),
-        MenuItem::new(tr("Copy edits")).icon(BarAction::CopyAdjustments.icon().glyph()),
-    )
-    .clicked()
-    {
-        return single.cloned().map(LibraryAction::CopyAdjustments);
+    if let Some(asset) = single {
+        if menu_row(
+            ui,
+            enabled,
+            MenuItem::new(tr("Copy edits")).icon(BarAction::CopyAdjustments.icon().glyph()),
+        )
+        .clicked()
+        {
+            return Some(LibraryAction::CopyAdjustments(asset.clone()));
+        }
+        if menu_row(
+            ui,
+            enabled,
+            MenuItem::new(tr("Copy some edits…")).icon(bold::LIST_CHECKS),
+        )
+        .clicked()
+        {
+            return Some(LibraryAction::ChooseAdjustmentsToCopy(asset.clone()));
+        }
     }
-    if menu_row(
-        ui,
-        enabled && single.is_some(),
-        MenuItem::new(tr("Copy some edits…")).icon(bold::LIST_CHECKS),
-    )
-    .clicked()
-    {
-        return single.cloned().map(LibraryAction::ChooseAdjustmentsToCopy);
-    }
-    if menu_row(
-        ui,
-        enabled && app.library.has_copied_adjustments(),
-        MenuItem::new(tr("Paste edits")).icon(BarAction::PasteAdjustments.icon().glyph()),
-    )
-    .on_disabled_hover_text(tr("Copy adjustments from an image first"))
-    .clicked()
+    if app.library.has_copied_adjustments()
+        && menu_row(
+            ui,
+            enabled,
+            MenuItem::new(tr("Paste edits")).icon(BarAction::PasteAdjustments.icon().glyph()),
+        )
+        .clicked()
     {
         return Some(LibraryAction::PasteAdjustments(assets.to_vec()));
     }
-    if app.caps().edit_files {
-        let edit_files = enabled && single.is_some() && !app.develop_ui.edit_packages.busy();
+    if let Some(asset) =
+        single.filter(|_| app.caps().edit_files && !app.develop_ui.edit_packages.busy())
+    {
         if menu_row(
             ui,
-            edit_files,
+            enabled,
             MenuItem::new(tr("Export edit…")).icon(bold::FILE_ARROW_UP),
         )
         .clicked()
         {
-            return single.cloned().map(LibraryAction::ExportEdit);
+            return Some(LibraryAction::ExportEdit(asset.clone()));
         }
         if menu_row(
             ui,
-            edit_files,
+            enabled,
             MenuItem::new(tr("Import edit…")).icon(bold::FILE_ARROW_DOWN),
         )
         .clicked()
         {
-            return single.cloned().map(LibraryAction::ImportEdit);
+            return Some(LibraryAction::ImportEdit(asset.clone()));
         }
     }
     None
@@ -336,15 +350,9 @@ fn file_menu(
     if menu_row(ui, enabled, MenuItem::new(tr("Cut")).icon(bold::SCISSORS)).clicked() {
         action = Some(LibraryAction::Cut(assets.to_vec()));
     }
-    if let Some(anchor) = anchor {
-        let clipboard = app.library.image_clipboard.as_ref();
-        let label =
-            clipboard.map_or_else(|| tr("Paste here").to_owned(), ImageClipboard::paste_label);
-        let item = MenuItem::new(label).icon(bold::CLIPBOARD);
-        if menu_row(ui, enabled && clipboard.is_some(), item)
-            .on_disabled_hover_text(tr("Copy or cut photos first"))
-            .clicked()
-        {
+    if let (Some(anchor), Some(clipboard)) = (anchor, app.library.image_clipboard.as_ref()) {
+        let item = MenuItem::new(clipboard.paste_label()).icon(bold::CLIPBOARD);
+        if menu_row(ui, enabled, item).clicked() {
             action = Some(LibraryAction::PasteIntoAssetFolder(anchor.clone()));
         }
     }
@@ -355,13 +363,17 @@ fn file_menu(
         action = Some(LibraryAction::Duplicate(assets.to_vec()));
     }
     if app.caps().is_desktop() {
-        let revealable = match assets {
-            [asset] => asset.desktop_path().is_some().then_some(asset),
-            _ => None,
-        };
-        let item = MenuItem::new(tr("Show in File Manager")).icon(bold::FOLDER_OPEN);
-        if menu_row(ui, enabled && revealable.is_some(), item).clicked() {
-            action = revealable.cloned().map(LibraryAction::RevealFile);
+        if let [asset] = assets {
+            if asset.desktop_path().is_some()
+                && menu_row(
+                    ui,
+                    enabled,
+                    MenuItem::new(tr("Show in File Manager")).icon(bold::FOLDER_OPEN),
+                )
+                .clicked()
+            {
+                action = Some(LibraryAction::RevealFile(asset.clone()));
+            }
         }
     }
     action
@@ -473,15 +485,17 @@ pub(crate) fn apply_library_action(
 /// An "Apply preset" submenu listing every preset. Returns the chosen preset.
 fn apply_preset_menu(ui: &mut Ui, app: &CalibRawApp, enabled: bool) -> Option<PathBuf> {
     let presets = crate::ui::presets::PresetList::from_app(app);
-    ui.add_enabled_ui(enabled && !presets.is_empty(), |ui| {
-        let menu = moduwu_design::submenu(
+    if presets.is_empty() {
+        return None;
+    }
+    ui.add_enabled_ui(enabled, |ui| {
+        moduwu_design::submenu(
             ui,
             MenuItem::new(tr("Apply preset")).icon(bold::PALETTE),
             |ui| presets.show_menu(ui),
-        );
-        menu.response
-            .on_disabled_hover_text(tr("Create a preset in the editor's Presets tab first"));
-        menu.inner.flatten()
+        )
+        .inner
+        .flatten()
     })
     .inner
 }
@@ -644,7 +658,7 @@ enum BarAction {
 impl BarAction {
     /// The actions for `count` selected photos, in the order they give up
     /// their buttons last to first.
-    fn available(count: usize, caps: PlatformCaps) -> Vec<Self> {
+    fn available(count: usize, caps: PlatformCaps, can_paste_adjustments: bool) -> Vec<Self> {
         let mut actions = vec![Self::Export];
         if count >= 2 {
             actions.extend([
@@ -656,7 +670,9 @@ impl BarAction {
         if count == 1 {
             actions.push(Self::CopyAdjustments);
         }
-        actions.push(Self::PasteAdjustments);
+        if can_paste_adjustments {
+            actions.push(Self::PasteAdjustments);
+        }
         // Copying and cutting work on photos in folders.
         if caps.has_folders() {
             actions.push(Self::Copy);
@@ -685,10 +701,6 @@ impl BarAction {
             Self::PasteAdjustments => tr("Paste edits"),
             Self::Copy => tr("Copy"),
         }
-    }
-
-    fn enabled(self, can_paste_adjustments: bool) -> bool {
-        self != Self::PasteAdjustments || can_paste_adjustments
     }
 
     fn action(self, assets: &[LibraryAsset]) -> Option<LibraryAction> {
@@ -767,16 +779,10 @@ fn selection_bar_action_button(
     enabled: bool,
     labeled: bool,
 ) -> egui::Response {
-    let response = ui
-        .add_enabled_ui(enabled, |ui| {
-            selection_bar_button(ui, action.icon(), action.label(), labeled)
-        })
-        .inner;
-    if action == BarAction::PasteAdjustments {
-        response.on_disabled_hover_text(tr("Copy adjustments from an image first"))
-    } else {
-        response
-    }
+    ui.add_enabled_ui(enabled, |ui| {
+        selection_bar_button(ui, action.icon(), action.label(), labeled)
+    })
+    .inner
 }
 
 /// The review the selected photos share, field by field; a field they
@@ -819,9 +825,9 @@ pub(super) fn show_library_selection_action_bar(
     // A phone keeps the count, Select all, Share, ⋯ and ✕; rating, flag and
     // the other actions wait in ⋯, which holds them all.
     let phone = caps.is_mobile() && compact;
-    let actions = BarAction::available(count, caps);
-    let action_enabled = library_actions_enabled(app) && count > 0;
     let can_paste_adjustments = app.library.has_copied_adjustments();
+    let actions = BarAction::available(count, caps, can_paste_adjustments);
+    let action_enabled = library_actions_enabled(app) && count > 0;
     let inner_margin = moduwu_design::SPACE_SM;
     let mut select_all = false;
     let mut clear_selection = false;
@@ -914,9 +920,7 @@ pub(super) fn show_library_selection_action_bar(
                             }
                         }
                         for bar_action in inline {
-                            let enabled =
-                                action_enabled && bar_action.enabled(can_paste_adjustments);
-                            if selection_bar_action_button(ui, *bar_action, enabled, labeled)
+                            if selection_bar_action_button(ui, *bar_action, action_enabled, labeled)
                                 .clicked()
                             {
                                 *library_action = bar_action.action(&selected);

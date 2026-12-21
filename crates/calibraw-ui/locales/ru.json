@@ -2511,5 +2511,10 @@
   "the edit file reader stopped unexpectedly": "чтение файла коррекций неожиданно остановилось",
   "the edit file writer stopped unexpectedly": "запись файла коррекций неожиданно остановилась",
   "the mask export stopped unexpectedly": "экспорт масок неожиданно остановился",
-  "{name} is no longer in the library, so the edit was not imported.": "{name} больше нет в библиотеке, поэтому коррекции не импортированы."
+  "{name} is no longer in the library, so the edit was not imported.": "{name} больше нет в библиотеке, поэтому коррекции не импортированы.",
+  "View": "Вид",
+  "Reset": "Сбросить",
+  "Reset all masks": "Сбросить все маски",
+  "View options": "Параметры вида",
+  "Edit history": "История изменений"
 }

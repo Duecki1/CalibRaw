@@ -321,7 +321,8 @@ impl CalibRawApp {
             | SidebarTab::Presets
             | SidebarTab::Crop
             | SidebarTab::Export
-            | SidebarTab::Info => AiFeatureSet::EMPTY,
+            | SidebarTab::Info
+            | SidebarTab::History => AiFeatureSet::EMPTY,
         }
     }
 

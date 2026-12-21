@@ -2504,5 +2504,10 @@
   "the edit file reader stopped unexpectedly": "the edit file reader stopped unexpectedly",
   "the edit file writer stopped unexpectedly": "the edit file writer stopped unexpectedly",
   "the mask export stopped unexpectedly": "the mask export stopped unexpectedly",
-  "{name} is no longer in the library, so the edit was not imported.": "{name} is no longer in the library, so the edit was not imported."
+  "{name} is no longer in the library, so the edit was not imported.": "{name} is no longer in the library, so the edit was not imported.",
+  "View": "View",
+  "Reset": "Reset",
+  "Reset all masks": "Reset all masks",
+  "View options": "View options",
+  "Edit history": "Edit history"
 }

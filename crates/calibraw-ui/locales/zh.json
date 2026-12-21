@@ -2511,5 +2511,10 @@
   "the edit file reader stopped unexpectedly": "编辑文件读取意外停止",
   "the edit file writer stopped unexpectedly": "编辑文件写入意外停止",
   "the mask export stopped unexpectedly": "蒙版导出意外停止",
-  "{name} is no longer in the library, so the edit was not imported.": "{name} 已不在图库中，因此未导入编辑。"
+  "{name} is no longer in the library, so the edit was not imported.": "{name} 已不在图库中，因此未导入编辑。",
+  "View": "视图",
+  "Reset": "重置",
+  "Reset all masks": "重置所有蒙版",
+  "View options": "视图选项",
+  "Edit history": "编辑历史"
 }

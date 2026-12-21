@@ -2511,5 +2511,10 @@
   "the edit file reader stopped unexpectedly": "düzenleme dosyası okuyucusu beklenmedik şekilde durdu",
   "the edit file writer stopped unexpectedly": "düzenleme dosyası yazıcısı beklenmedik şekilde durdu",
   "the mask export stopped unexpectedly": "maske dışa aktarma beklenmedik şekilde durdu",
-  "{name} is no longer in the library, so the edit was not imported.": "{name} artık kitaplıkta değil, bu yüzden düzenleme içe aktarılmadı."
+  "{name} is no longer in the library, so the edit was not imported.": "{name} artık kitaplıkta değil, bu yüzden düzenleme içe aktarılmadı.",
+  "View": "Görünüm",
+  "Reset": "Sıfırla",
+  "Reset all masks": "Tüm maskeleri sıfırla",
+  "View options": "Görünüm seçenekleri",
+  "Edit history": "Düzenleme geçmişi"
 }

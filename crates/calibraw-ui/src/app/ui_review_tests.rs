@@ -804,9 +804,15 @@ impl Case {
                 Setup::LibrarySelecting => caps.has_media_library(),
                 Setup::SettingsPage(SettingsPage::Keyboard) => caps.is_desktop(),
                 Setup::SettingsPage(_) | Setup::SettingsSearch => true,
-                Setup::PortraitMenu | Setup::CompareOn | Setup::MaskCurve | Setup::MaskBrush => {
+                Setup::PortraitMenu => {
                     caps.is_mobile()
+                        && crate::ui::layout::DevelopArrangement::of(
+                            caps,
+                            egui::vec2(size[0] as f32, size[1] as f32),
+                            1.0,
+                        ) == crate::ui::layout::DevelopArrangement::Overlay
                 }
+                Setup::CompareOn | Setup::MaskCurve | Setup::MaskBrush => caps.is_mobile(),
                 // Only an upright touch layout has the rail; a sideways phone or
                 // tablet keeps the brush settings in its side sheet.
                 Setup::MaskBrushRail => caps.is_mobile() && size[0] < size[1],

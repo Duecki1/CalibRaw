@@ -9,9 +9,12 @@ use eframe::egui::{self, Ui};
 const CURVES_RISE: f32 = 0.2;
 
 impl Sidebar {
-    /// Whether `tab` shows the histogram: Edit and Masks.
+    /// Whether `tab` shows the histogram: Edit, Presets and Masks.
     pub(super) fn tab_shows_histogram(tab: SidebarTab) -> bool {
-        matches!(tab, SidebarTab::Adjustments | SidebarTab::Masks)
+        matches!(
+            tab,
+            SidebarTab::Adjustments | SidebarTab::Presets | SidebarTab::Masks
+        )
     }
 
     /// The channel the histogram is limited to (0 red, 1 green, 2 blue,
@@ -273,8 +276,10 @@ impl Sidebar {
 
     /// Where the histogram overlay shows over the top left of the preview
     /// `canvas` this frame, while it is switched on and the canvas has room
-    /// for it.
+    /// for it. Keeps clear of any control placed in the upper right (such as
+    /// Compare in Portrait Masks).
     pub(in crate::ui::sidebar) fn histogram_overlay_placement(
+        ctx: &egui::Context,
         app: &CalibRawApp,
         canvas: egui::Rect,
     ) -> Option<egui::Rect> {
@@ -286,7 +291,17 @@ impl Sidebar {
         {
             return None;
         }
-        let size = egui::vec2((canvas.width() - 16.0).clamp(100.0, 220.0), 64.0);
+        let mut max_width = (canvas.width() - 16.0).min(220.0);
+        if let Some(control) = crate::ui::preview::photo_control(ctx)
+            .filter(|control| control.center().y < canvas.center().y)
+        {
+            let room = control.left() - canvas.left() - 16.0;
+            if room < 100.0 {
+                return None;
+            }
+            max_width = max_width.min(room);
+        }
+        let size = egui::vec2(max_width.max(100.0), 64.0);
         Some(egui::Rect::from_min_size(
             canvas.left_top() + egui::vec2(8.0, 8.0),
             size,
@@ -302,7 +317,7 @@ impl Sidebar {
     ) {
         let placed = egui::Id::new("develop-histogram-overlay-rect");
         ctx.data_mut(|data| data.remove::<egui::Rect>(placed));
-        let Some(rect) = Self::histogram_overlay_placement(app, canvas) else {
+        let Some(rect) = Self::histogram_overlay_placement(ctx, app, canvas) else {
             return;
         };
         // On Portrait the whole plot opens its menu, as its corners are too

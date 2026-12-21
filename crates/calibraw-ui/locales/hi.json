@@ -2511,5 +2511,10 @@
   "the edit file reader stopped unexpectedly": "संपादन फ़ाइल का रीडर अचानक रुक गया",
   "the edit file writer stopped unexpectedly": "संपादन फ़ाइल का राइटर अचानक रुक गया",
   "the mask export stopped unexpectedly": "मास्क निर्यात अचानक रुक गया",
-  "{name} is no longer in the library, so the edit was not imported.": "{name} अब लाइब्रेरी में नहीं है, इसलिए संपादन आयात नहीं हुआ।"
+  "{name} is no longer in the library, so the edit was not imported.": "{name} अब लाइब्रेरी में नहीं है, इसलिए संपादन आयात नहीं हुआ।",
+  "View": "दृश्य",
+  "Reset": "रीसेट करें",
+  "Reset all masks": "सभी मास्क रीसेट करें",
+  "View options": "दृश्य विकल्प",
+  "Edit history": "संपादन इतिहास"
 }

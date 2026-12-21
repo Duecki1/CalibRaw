@@ -2505,5 +2505,10 @@
   "the edit file reader stopped unexpectedly": "편집 파일 읽기가 예기치 않게 중지되었습니다",
   "the edit file writer stopped unexpectedly": "편집 파일 쓰기가 예기치 않게 중지되었습니다",
   "the mask export stopped unexpectedly": "마스크 내보내기가 예기치 않게 중지되었습니다",
-  "{name} is no longer in the library, so the edit was not imported.": "{name}이(가) 더 이상 라이브러리에 없어 편집을 가져오지 않았습니다."
+  "{name} is no longer in the library, so the edit was not imported.": "{name}이(가) 더 이상 라이브러리에 없어 편집을 가져오지 않았습니다.",
+  "View": "보기",
+  "Reset": "재설정",
+  "Reset all masks": "모든 마스크 재설정",
+  "View options": "보기 옵션",
+  "Edit history": "편집 기록"
 }

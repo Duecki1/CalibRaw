@@ -2511,5 +2511,10 @@
   "the edit file reader stopped unexpectedly": "læsningen af redigeringsfilen stoppede uventet",
   "the edit file writer stopped unexpectedly": "skrivningen af redigeringsfilen stoppede uventet",
   "the mask export stopped unexpectedly": "eksporten af masker stoppede uventet",
-  "{name} is no longer in the library, so the edit was not imported.": "{name} er ikke længere i biblioteket, så redigeringen blev ikke importeret."
+  "{name} is no longer in the library, so the edit was not imported.": "{name} er ikke længere i biblioteket, så redigeringen blev ikke importeret.",
+  "View": "Visning",
+  "Reset": "Nulstil",
+  "Reset all masks": "Nulstil alle masker",
+  "View options": "Visningsindstillinger",
+  "Edit history": "Redigeringshistorik"
 }

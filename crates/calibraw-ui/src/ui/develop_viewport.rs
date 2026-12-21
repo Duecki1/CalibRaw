@@ -516,7 +516,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
 fn photo_is_touched(context: &egui::Context, app: &CalibRawApp) -> bool {
     !matches!(
         app.ui.sidebar_tab,
-        SidebarTab::Adjustments | SidebarTab::Presets | SidebarTab::Info
+        SidebarTab::Adjustments | SidebarTab::Presets | SidebarTab::Info | SidebarTab::History
     ) || app.develop_ui.area_picker.is_some()
         || app.develop_ui.point_color.picker_active
         || !app

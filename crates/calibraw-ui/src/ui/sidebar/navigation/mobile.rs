@@ -373,7 +373,8 @@ impl Sidebar {
             | SidebarTab::Crop
             | SidebarTab::Inpainting
             | SidebarTab::Export
-            | SidebarTab::Info => {}
+            | SidebarTab::Info
+            | SidebarTab::History => {}
         }
     }
 
@@ -387,7 +388,8 @@ impl Sidebar {
             | SidebarTab::Crop
             | SidebarTab::Inpainting
             | SidebarTab::Export
-            | SidebarTab::Info => false,
+            | SidebarTab::Info
+            | SidebarTab::History => false,
         }
     }
 
@@ -443,7 +445,8 @@ impl Sidebar {
             | SidebarTab::Crop
             | SidebarTab::Inpainting
             | SidebarTab::Export
-            | SidebarTab::Info => None,
+            | SidebarTab::Info
+            | SidebarTab::History => None,
         }
     }
 
