@@ -301,9 +301,10 @@ impl CalibRawApp {
     }
 
     /// Features whose models may stay loaded between jobs: those whose tools
-    /// are on screen. Every other model unloads as soon as its job ends.
+    /// are on screen, none while the window is away. Every other model unloads
+    /// as soon as its job ends.
     fn warm_ai_features(&self) -> AiFeatureSet {
-        if self.ui.active_tab != AppTab::Develop {
+        if self.ui.active_tab != AppTab::Develop || self.window_away() {
             return AiFeatureSet::EMPTY;
         }
         match self.ui.sidebar_tab {

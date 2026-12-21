@@ -23,6 +23,57 @@ pub(crate) enum ProgressCancel {
     Unavailable,
 }
 
+/// What the first [`ProgressDialog`] of a frame shows. The notification of a
+/// running task repeats it (`app::task_service`), so every task with a dialog
+/// has one.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ShownProgress {
+    pub(crate) title: String,
+    pub(crate) phase: String,
+    pub(crate) fraction: Option<f32>,
+    pub(crate) cancel: ProgressCancel,
+    pub(crate) data_sync: bool,
+}
+
+impl ShownProgress {
+    fn id() -> egui::Id {
+        egui::Id::new("shown-progress-dialog")
+    }
+
+    fn cancel_id() -> egui::Id {
+        egui::Id::new("progress-dialog-cancel-request")
+    }
+
+    /// The dialog this frame showed, once all of its dialogs were drawn.
+    pub(crate) fn take(ctx: &egui::Context) -> Option<Self> {
+        ctx.data_mut(|data| {
+            // Meant for a dialog of this frame alone.
+            data.remove::<bool>(Self::cancel_id());
+            let shown = data.get_temp(Self::id());
+            data.remove::<Self>(Self::id());
+            shown
+        })
+    }
+
+    /// Has the next dialog that offers Cancel answer as if it was chosen.
+    pub(crate) fn request_cancel(ctx: &egui::Context) {
+        ctx.data_mut(|data| data.insert_temp(Self::cancel_id(), true));
+    }
+
+    fn take_cancel_request(ctx: &egui::Context) -> bool {
+        ctx.data_mut(|data| data.remove_temp(Self::cancel_id()))
+            .unwrap_or(false)
+    }
+
+    fn note(self, ctx: &egui::Context) {
+        ctx.data_mut(|data| {
+            if data.get_temp::<Self>(Self::id()).is_none() {
+                data.insert_temp(Self::id(), self);
+            }
+        });
+    }
+}
+
 /// A blocking progress dialog. It becomes a bottom sheet on phones, as every
 /// [`moduwu_design::Dialog`] does.
 pub(crate) struct ProgressDialog<'a> {
@@ -76,12 +127,13 @@ impl ProgressDialog<'_> {
             crate::ui::progress_tips::show(ui, tip);
         };
         let dialog = moduwu_design::Dialog::new(id, title);
-        let mut chosen = false;
+        let mut chosen =
+            cancel == ProgressCancel::Offered && ShownProgress::take_cancel_request(ctx);
         if cancel == ProgressCancel::Unavailable {
             dialog.show(ctx, body);
         } else {
             dialog.show_with_footer(ctx, body, |ui| {
-                chosen = ui
+                chosen |= ui
                     .add_enabled_ui(!stopping, |ui| {
                         moduwu_design::secondary_button(ui, tr("Cancel"))
                     })
@@ -99,6 +151,18 @@ impl ProgressDialog<'_> {
                 }
             });
         }
+        ShownProgress {
+            title: title.to_owned(),
+            phase: progress.phase.clone(),
+            fraction: measure(&progress.value).0,
+            cancel: if chosen {
+                ProgressCancel::Stopping
+            } else {
+                cancel
+            },
+            data_sync: progress.data_sync,
+        }
+        .note(ctx);
         // The bar eases and the tips take turns between progress events.
         ctx.request_repaint_after(Duration::from_millis(50));
         chosen

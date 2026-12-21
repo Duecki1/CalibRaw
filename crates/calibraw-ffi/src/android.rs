@@ -269,14 +269,10 @@ pub fn request_repaint() {
 }
 
 /// Connects the running UI. Java callbacks queue their results and then call
-/// `request_repaint`, so the UI thread polls them on its next frame. Clears
-/// task-notification state left by a previous activity.
+/// `request_repaint`, so the UI thread polls them on its next frame.
 pub fn attach_ui(request_repaint: impl Fn() + Send + Sync + 'static) {
     if let Ok(mut installed) = REPAINT_NOTIFIER.lock() {
         *installed = Some(std::sync::Arc::new(request_repaint));
-    }
-    if let Ok(mut notification) = TASK_NOTIFICATION_STATE.lock() {
-        *notification = None;
     }
 }
 

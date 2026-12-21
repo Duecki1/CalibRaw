@@ -131,17 +131,25 @@ impl CalibRawApp {
         self.cancel_foreground_operation();
     }
 
-    /// A task the person must keep the app open for, where the platform
-    /// stops background work; input waits until it finishes. On such a
-    /// platform every background process runs in the foreground, so exports,
-    /// merges and foreground operations alike hold the UI.
+    /// A long task holds the UI in a dialog where tasks run in a service, so
+    /// input waits until it finishes: exports, merges and foreground
+    /// operations alike. The person may leave the app meanwhile.
     pub(crate) fn android_foreground_task_active(&self) -> bool {
-        self.caps().tasks_need_foreground
+        self.caps().tasks_run_in_service
             && (self.foreground_operation_active()
                 || self.ai.library_mask_refresh.is_some()
                 || self.export_task_active()
                 || self.library.merge_running()
                 || self.adjusting_photos())
+    }
+
+    /// Whether Back leaves the app rather than going back in it: a running
+    /// task holds the UI, and goes on without the window.
+    pub(in crate::app) fn back_leaves_task_running(&self) -> bool {
+        self.android_foreground_task_active()
+            && !self.adjusting_photos()
+            && !self.ui.error_dialogs.is_open()
+            && !self.ui.guide.slides_open()
     }
 }
 

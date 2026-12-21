@@ -698,7 +698,7 @@ pub(crate) fn main() -> eframe::Result {
             if !unsafe { calibraw_ios_attach_view(handle.ui_view.as_ptr()) } {
                 return Err("iOS window has no connected application scene".into());
             }
-            Ok(crate::app::create_app(cc, platform))
+            Ok(crate::app::create_app(cc, platform, |app| Box::new(app)))
         }),
     )
 }

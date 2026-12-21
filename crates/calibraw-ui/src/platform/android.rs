@@ -5,7 +5,7 @@ use super::service::{
     GpuLossRecovery, ImportProgress, ImportedLibraryDocument, LibraryDocument, LibraryFolder,
     LinkFolderResult, LinkedFolder, ListedSidecar, PhotoFolderAccess, PickedDocument, PickedFolder,
     PickerResult, Platform, PublishFolder, PublishedExport, ReplayVideoEncoder, StagedFilesResult,
-    TaskNotification,
+    TaskNotification, TaskOutcome,
 };
 use super::{GamepadButton, GamepadInput, GamepadStick, PlatformCaps};
 use crate::pipeline::RawThumbnail;
@@ -19,7 +19,11 @@ use calibraw_core::pipeline::RawDisplayMetadata;
 use calibraw_ffi::AndroidApp;
 use eframe::egui::{plugin::Plugin, Context, RawInput, ViewportId};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+
+mod background;
+use background::Session;
 
 /// The Android activity's entry point, called by `android-activity`.
 #[unsafe(no_mangle)]
@@ -67,7 +71,8 @@ pub fn android_main(android_app: AndroidApp) {
         app: android_app.clone(),
         awaiting_frame: None,
     };
-    let platform = AndroidPlatform::new(android_app);
+    let task_running = Arc::new(AtomicBool::new(false));
+    let platform = AndroidPlatform::new(android_app, Arc::clone(&task_running));
     let result = eframe::run_native(
         "CalibRaw",
         options,
@@ -75,7 +80,18 @@ pub fn android_main(android_app: AndroidApp) {
             // On the context rather than in an App, so the unsupported-GPU
             // screen answers too.
             cc.egui_ctx.add_plugin(frame_report);
-            Ok(crate::app::create_app(cc, platform))
+            let render_state = cc
+                .wgpu_render_state
+                .as_ref()
+                .ok_or("eframe is not running with the wgpu backend")?;
+            Ok(crate::app::create_app(cc, platform, |app| {
+                Box::new(Session::start(
+                    app,
+                    &cc.egui_ctx,
+                    render_state,
+                    task_running,
+                ))
+            }))
         }),
     );
     if let Err(error) = result {
@@ -108,6 +124,10 @@ impl Plugin for PresentedFrameReport {
 
     // Runs before each pass; a frame may have several passes.
     fn input_hook(&mut self, ctx: &Context, _input: &mut RawInput) {
+        // A frame while paused (`background`) presents nothing.
+        if !calibraw_ffi::in_front() {
+            return;
+        }
         let frame = ctx.cumulative_frame_nr_for(ViewportId::ROOT);
         if self.awaiting_frame.is_some_and(|awaited| frame > awaited) {
             self.awaiting_frame = None;
@@ -129,14 +149,15 @@ pub(crate) fn main() -> eframe::Result {
     Ok(())
 }
 
-pub(crate) struct AndroidPlatform {
+struct AndroidPlatform {
     app: AndroidApp,
+    task_running: Arc<AtomicBool>,
 }
 
 impl AndroidPlatform {
-    pub(crate) fn new(app: AndroidApp) -> Arc<Self> {
+    fn new(app: AndroidApp, task_running: Arc<AtomicBool>) -> Arc<Self> {
         winit::platform::android::set_gamepad_handler(queue_gamepad_input);
-        Arc::new(Self { app })
+        Arc::new(Self { app, task_running })
     }
 }
 
@@ -275,20 +296,40 @@ impl Platform for AndroidPlatform {
         calibraw_ffi::set_clipboard_text(&self.app, text)
     }
 
-    fn update_task_notification(&self, notification: TaskNotification<'_>) -> Result<(), String> {
-        calibraw_ffi::update_background_task_notification(
+    fn is_visible(&self) -> bool {
+        calibraw_ffi::visible()
+    }
+
+    fn show_task(&self, notification: TaskNotification<'_>) -> Result<(), String> {
+        self.task_running.store(true, Ordering::Release);
+        calibraw_ffi::show_task(
             &self.app,
-            notification.title,
-            notification.phase,
-            notification.detail,
-            notification.progress_percent,
-            notification.indeterminate,
-            notification.queued_count,
+            calibraw_ffi::TaskProgress {
+                title: notification.title,
+                text: notification.text,
+                percent: notification.percent,
+                cancel_label: notification.can_cancel.then(|| crate::i18n::tr("Cancel")),
+                started_at: notification.started_at,
+                interrupted_title: &notification.interrupted.title,
+                interrupted_text: &notification.interrupted.text,
+                time_limit_text: notification.time_limit_text,
+                data_sync: notification.data_sync,
+            },
         )
     }
 
-    fn clear_task_notification(&self) -> Result<(), String> {
-        calibraw_ffi::clear_background_task_notification(&self.app)
+    fn finish_task(&self, outcome: Option<TaskOutcome>) -> Result<(), String> {
+        self.task_running.store(false, Ordering::Release);
+        calibraw_ffi::finish_task(
+            &self.app,
+            outcome
+                .as_ref()
+                .map(|outcome| (outcome.title.as_str(), outcome.text.as_str())),
+        )
+    }
+
+    fn take_task_cancel_request(&self) -> bool {
+        calibraw_ffi::take_task_cancel_request()
     }
 
     fn performance_settings_path(&self) -> Result<Option<PathBuf>, String> {

@@ -140,6 +140,7 @@ pub(crate) fn model_download_progress(progress: ModelDownloadProgress) -> Foregr
         tr_fmt("Downloading {model}", &[("model", &progress.label)]),
     )
     .with_detail(megabytes_detail(progress))
+    .for_data_sync()
 }
 
 /// "downloaded / total MB".

@@ -243,10 +243,10 @@ job records the value it started with.
 
 | Resource | Allowed threads |
 |---|---|
-| `CalibRawApp` state, egui UI state | the eframe UI thread only |
-| `egui::Context` | any thread, for `request_repaint` only |
+| `CalibRawApp` state, egui UI state | the eframe UI thread only; on Android also the `calibraw-background` thread while the window is away, one of the two at a time ([Running without a window](#running-without-a-window-android)) |
+| `egui::Context` | any thread, for `request_repaint` only; frames run where the app state is used |
 | `wgpu::Device` / `wgpu::Queue` | any thread; cloned into workers |
-| egui-wgpu renderer (texture registration and release) | UI thread, through `frame.wgpu_render_state()`. `PreviewPipeline` owns a registration; dropping it queues the texture in `TextureRetirement`, which the UI thread releases at the start of the next frame, after the current frame can no longer paint it |
+| egui-wgpu renderer (texture registration and release) | UI thread, through `frame.wgpu_render_state()`. `PreviewPipeline` owns a registration; dropping it queues the texture in `TextureRetirement`, which the UI thread releases at the start of the next frame, after the current frame can no longer paint it. "UI thread" here and below includes the `calibraw-background` thread |
 | JNI environment | the calling thread; `with_activity` attaches it for the call's duration. Java→Rust callbacks run on Java threads and only enqueue results and request a repaint |
 | gilrs (desktop game controllers) | the `calibraw-gamepads` thread that opened it; it only queues input and wakes the UI |
 | ONNX Runtime sessions | one process-wide slot in `calibraw-ai::slot`, locked by the running job, holding the sessions of one load unit (a single model, or SAM's encoder and decoder); every AI job runs on its own `jobs::spawn_job` thread |
@@ -297,6 +297,7 @@ not ready (`effect_programs_ready`).
 | Heap purge (Android, Linux glibc) | one `calibraw-heap-purge` thread in `calibraw_core::system_memory`; requests made while a purge is queued or running are served by one more | none; a purge takes up to a few hundred milliseconds | none; it only returns pages the allocator already freed | a thread that cannot start leaves memory with the allocator; an Android without `M_PURGE` changes nothing |
 | Library ratings and flags | one `calibraw-review-writer` thread per library, started by the first change; saves run in the order they were made | none; a later change to a photo queues behind the earlier one, and the grid shows a saved review only once its photo has no save waiting | the open photo changes through its document: on Android its review is saved with the edits, on desktop with its editing time | each save reports the review its sidecar then holds; failures show the error dialog; library photo actions, opening a photo and exit wait up to two seconds for queued saves, as a media-library save rewrites the whole sidecar. With XMP set to read and write, a save writes the photo's XMP sidecar before its CalibRaw sidecar: on desktop under `SIDECAR_SAVE_LOCK`; on Android in the same job, the open photo's in the edit save that carries its changed review (`SidecarSaveRequest::review_changed`, carried again by its next saves after one fails: `PersistenceState::review_xmp_unsaved`), under `XMP_SAVES`, as photos that differ only in extension share a basename XMP sidecar |
 | Linked folder tree | one `calibraw-library-folders` thread at a time, beside the photo scan; started by a refresh, not by selecting a folder within the tree; a refresh during a walk walks again after it | none; bounded by the folder limits | its folders carry the linked folder walked and are shown only while it is; switching linked folders abandons the walk | logged; the photo scan reaches the same folder and shows the error dialog |
+| Frames while paused (Android, `platform/android/background.rs`) | one `calibraw-background` thread per activity; it runs the app's frames while a long task runs and the activity is paused, and waits otherwise | joined and stopped in `WindowApp::on_exit` | single activity lifetime | a panic ends the process, as on the thread that draws |
 | Linked folder AI results | one thread per finished AI job, polled through `AndroidState::companion_publishes` | none | copies to the photo the job finished for | error dialog; the result stays usable until the photo closes |
 | Library thumbnails | shared work queue for a worker pool | `AtomicU64` generation; workers exit when it changes | generation bump on folder change | each item's result, success or error, is sent with its generation; older generations are ignored |
 | Edited thumbnails (`ui/library/thumbnails/developed.rs`) | `calibraw-edited-thumbnail` threads, started once every thumbnail of the folder has loaded: one where memory is constrained, elsewhere up to `MAX_RENDERED_THUMBNAIL_WORKERS` within the worker setting. Each renders the saved edits of one photo whose thumbnail does not show them (`ThumbnailEdits::Rendering`) at the thumbnail's size, without lens correction, on the editor's device with the shared preview programs (`app/saved_edits.rs`), and keeps the result as its developed thumbnail. The progress bar under the library's title in its header counts them once the previews are done | `AtomicBool`, checked before decoding and before rendering; set by a rescan and when the library gives way to another tab | the result is shown only while its generation is current and the tile still waits for it; a sidecar that changed while it rendered sends the photo back to the queue | the tile shows the error on hover; failures are collected and shown in one error dialog once no photo is waiting |
@@ -341,10 +342,14 @@ GPU readbacks wait on one-slot channels.
 | serialized-read gate (HDD mode) | `calibraw_core::serialized_reads` | thumbnail, display-metadata and RAW loads, only while HDD mode is on | one photo file read at a time; decoding stays outside; a leaf lock, re-entered inline on the holding thread |
 | `TextureRetirement` | `PreviewState` | any thread dropping a `PreviewPipeline`; drained by the UI thread | short pushes and one drain per frame |
 | `XMP_SAVES` | `calibraw_ffi::android::xmp` | the rating saver and the edit save of library photos | one XMP sidecar read, changed and written back at a time, as a basename sidecar is shared by photos that differ only in extension; a leaf lock held across the storage calls, which do not call back into native code |
+| `SESSION` (Android) | `platform/android/background.rs` | the thread opening a window; the one on which the app exits | the running app, which outlives its activity while a task runs; held until an exiting app has saved, so that a window opened meanwhile starts a new app after it |
+| session state (Android) | each `Session` | the thread running a frame, for the whole frame | the app, its GPU device and egui renderer; taken after `SESSION`, never before it |
+| session wake-up count (Android) | each `Session` | the Java UI thread through `in_front`'s listener, a closing window, the `calibraw-background` thread | a leaf lock, held to count or wait |
 | FFI result queues, `REPAINT_NOTIFIER` | `calibraw_ffi::android` | Java callback threads push; the UI thread pops | short critical sections; no JNI call while held |
 
-Apart from the serialized-read gate, only these nestings exist, each in a fixed
-order: the reference-preview serial lock is taken before the decode gate; a
+Apart from the serialized-read gate and the session state, which a frame holds
+while it takes any other lock, only these nestings exist, each in a fixed
+order: `SESSION` is taken before the session state; the reference-preview serial lock is taken before the decode gate; a
 thumbnail worker takes an `ExtractionPermits` permit while holding the decode
 gate for reading; a lens correction takes the Lensfun lock while holding its
 entry's lens-correction slot; and a decode that owns a decoded-RAW cache entry takes the decode
@@ -354,6 +359,39 @@ table. The serialized-read gate may be taken while holding any of them, but none
 of them is taken while holding it. Poisoned locks are recovered
 (`PoisonError::into_inner`) where the protected data stays valid, and reported
 as errors where it may not.
+
+### Running without a window (Android)
+
+A long task goes on while CalibRaw stays open in the background (Home,
+app-switching, screen off), and stops cleanly if the activity is destroyed
+(for example, swiped out of Recents). Two parts make that work:
+
+- `TaskService.java`, a foreground service, keeps the process alive while the
+  app is in the background. Android ranks its memory far above that of a cached
+  app, does not freeze it, and keeps its partial wake lock working in Doze. On
+  Android 15+, the service requests `mediaProcessing` for local work (exports,
+  merges, AI inference) and `dataSync` only while downloading a model (and as
+  the Android 10–14 fallback before `mediaProcessing` existed). Android stops
+  it after six hours in the background per day (`onTimeout`).
+- `platform/android/background.rs` wraps `CalibRawApp` in a `Session` owned by
+  eframe's `WindowApp`. While the activity is paused (`onPause`..`onResume`)
+  and a task runs, the `calibraw-background` thread runs `CalibRawApp::ui`
+  without drawing so worker results are applied, saved and followed by the next
+  job by the same code that does it in front. When the activity is destroyed,
+  `WindowApp::on_exit` joins the background thread and runs
+  `CalibRawApp::on_exit`.
+
+`app/task_service.rs` is the task's side. The task is whatever blocking
+`ProgressDialog` a frame shows (`ShownProgress`), so a new kind of long task
+needs no code for the service, and Cancel in the notification is the dialog's
+Cancel. Once the activity is no longer visible (`onStop`), the app gives up
+what only a visible app needs: optional GPU textures, idle AI sessions, warm
+models and, while an export or a merge runs, the open photo's previews, which
+rebuild on return.
+
+A task that needs the person (the AI consent dialog) stops the service with a
+notification that says so. If Android ends the process nevertheless, the
+restarted service announces the interrupted task; it does not resume it.
 
 ### Shutdown
 
@@ -369,9 +407,9 @@ notice and its optional restart; the native event thread never waits for a
 dialog, because Java lifecycle callbacks wait for that thread to poll.
 
 `eframe::App::on_exit` empties the warm AI feature set (models unload once
-their job releases them), stops Discord presence, clears the Android task
-notification, persists performance settings and flushes the pending sidecar
-synchronously. Worker threads are detached. Once the window has closed, the
+their job releases them), stops Discord presence, persists performance settings
+and flushes the pending sidecar synchronously, and at last ends the Android task
+service, as the process may end with it. Worker threads are detached. Once the window has closed, the
 desktop program ends without running exit handlers
 (`platform/desktop/entry.rs`): they would tear down the GPU driver and
 Lensfun under threads still inside them.
@@ -577,12 +615,12 @@ production `ShaderManager` composes.
 ## Platform boundaries
 
 - Android: `calibraw-ffi` exposes content-URI storage, document pickers,
-  MediaStore publishing, background-task notifications and the MediaCodec replay
+  MediaStore publishing, the service long tasks run in and the MediaCodec replay
   encoder. Java classes live in `android/app/src/main/java/de/duecki/calibraw`.
 - `calibraw-ui/src/platform/` decides platform differences once. Everything
   else compiles on every target and branches at run time:
   - `PlatformCaps` (`form_factor`, `storage`, `memory`,
-    `tasks_need_foreground`, `configurable_ai_runtime`, `video_encoder`,
+    `tasks_run_in_service`, `configurable_ai_runtime`, `video_encoder`,
     `can_restart`, `linked_folders`, `edited_thumbnails`) is what views and handlers read. Views take it, or
     `app.caps()`, and return actions; leaf widgets without the app use
     `PlatformCaps::CURRENT`. Data that already names its kind is matched
@@ -590,7 +628,7 @@ production `ShaderManager` composes.
   - `Platform` (`Arc<dyn Platform>`, in `CalibRawApp::platform` and
     `LibraryState`) is the service behind actions: the Android bridge's
     pickers, media library, sidecars, thumbnails, publishing, clipboard,
-    notifications, system bars and replay encoder, and the desktop's settings
+    task service, system bars and replay encoder, and the desktop's settings
     and cache folders and GPU-loss restart. Its default methods answer
     "unavailable" or do nothing, so a backend implements only what it has;
     `release_free_memory` defaults to the heap purge every backend shares,

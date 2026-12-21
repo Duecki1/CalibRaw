@@ -6,7 +6,6 @@ use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::CardSwitch;
 
 mod ai_denoise;
-mod task_view;
 
 use crate::services::ai_denoise::{install_ai_denoise, AiDenoiseStatus};
 use ai_denoise::export_needs_ai_denoise;
@@ -451,22 +450,44 @@ impl CalibRawApp {
         let Some(mime_type) = self.export.share_mime_type.take() else {
             return;
         };
-        if published.uri.is_empty() {
+        self.share_published(FinishedShare {
+            uris: vec![published.uri.clone()],
+            location: published.location.clone(),
+            mime_type,
+        });
+    }
+
+    /// Opens the share sheet for published files, once the app is in front.
+    pub(in crate::app) fn share_published(&mut self, share: FinishedShare) {
+        if self.window_away() {
+            self.task_service.share_when_back = Some(share);
+            return;
+        }
+        let FinishedShare {
+            uris,
+            location,
+            mime_type,
+        } = share;
+        if uris.iter().any(String::is_empty) {
             self.report_error(
                 ErrorKind::Share,
                 tr_fmt(
                     "Exported to {location}, but Android did not provide a link to share it.",
-                    &[("location", &published.location)],
+                    &[("location", &location)],
                 ),
             );
             return;
         }
-        if let Err(error) = self.platform.share_export(&published.uri, mime_type) {
+        let shared = match uris.as_slice() {
+            [uri] => self.platform.share_export(uri, mime_type),
+            uris => self.platform.share_exports(uris, mime_type),
+        };
+        if let Err(error) = shared {
             self.report_error(
                 ErrorKind::Share,
                 tr_fmt(
                     "Exported to {location}, but sharing failed: {error}",
-                    &[("location", &published.location), ("error", &error)],
+                    &[("location", &location), ("error", &error)],
                 ),
             );
         }

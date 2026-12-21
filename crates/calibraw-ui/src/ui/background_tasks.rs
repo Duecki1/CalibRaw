@@ -3,9 +3,9 @@
 //! dropdown that lists every task with its progress and a cancel button, and
 //! ends with a tip.
 //!
-//! Where the platform requires the app in the foreground while tasks run, the
-//! app shows a blocking progress dialog instead (`app::background_tasks`), so
-//! this indicator stays hidden there.
+//! Where the platform runs long tasks in a service, the app shows a blocking
+//! progress dialog instead (`app::background_tasks`), so this indicator stays
+//! hidden there.
 
 use eframe::egui::{self, Ui};
 

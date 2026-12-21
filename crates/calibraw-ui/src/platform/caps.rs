@@ -10,9 +10,10 @@ pub(crate) struct PlatformCaps {
     pub(crate) form_factor: FormFactor,
     pub(crate) storage: StorageKind,
     pub(crate) memory: MemoryClass,
-    /// Long tasks stop when the app leaves the foreground, so they hold the
-    /// UI and show a system notification while they run.
-    pub(crate) tasks_need_foreground: bool,
+    /// Long tasks go on in a service while the app is not in front, with a
+    /// notification of their progress (`app::task_service`). In the app they
+    /// hold the UI in a dialog.
+    pub(crate) tasks_run_in_service: bool,
     /// The person chooses the ONNX Runtime (automatic download or a manual
     /// library). Elsewhere the runtime is built into the app.
     pub(crate) configurable_ai_runtime: bool,
@@ -98,7 +99,7 @@ impl PlatformCaps {
         form_factor: FormFactor::Desktop,
         storage: StorageKind::Folders,
         memory: MemoryClass::Standard,
-        tasks_need_foreground: false,
+        tasks_run_in_service: false,
         configurable_ai_runtime: true,
         gpu_ai: GpuAi::Setting,
         video_encoder: VideoEncoder::Ffmpeg,
@@ -114,7 +115,7 @@ impl PlatformCaps {
         form_factor: FormFactor::Mobile,
         storage: StorageKind::MediaLibrary,
         memory: MemoryClass::Constrained,
-        tasks_need_foreground: true,
+        tasks_run_in_service: true,
         configurable_ai_runtime: false,
         gpu_ai: GpuAi::Experimental,
         video_encoder: VideoEncoder::Platform,
@@ -131,7 +132,7 @@ impl PlatformCaps {
         form_factor: FormFactor::Mobile,
         storage: StorageKind::MediaLibrary,
         memory: MemoryClass::Constrained,
-        tasks_need_foreground: false,
+        tasks_run_in_service: false,
         configurable_ai_runtime: false,
         gpu_ai: GpuAi::Unavailable,
         video_encoder: VideoEncoder::Platform,

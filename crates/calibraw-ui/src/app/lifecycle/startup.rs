@@ -515,6 +515,7 @@ impl CalibRawApp {
             discord_presence,
             gamepad: Default::default(),
             egui_ctx: ctx.clone(),
+            task_service: TaskServiceState::default(),
             adjustment_job: None,
             foreground_operation: None,
             android: AndroidState {

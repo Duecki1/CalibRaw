@@ -94,6 +94,7 @@ mod persistence_state;
 mod preview_state;
 mod progress_tips;
 mod setup;
+mod task_service;
 mod text_clipboard;
 mod ui_state;
 mod watermark;
@@ -130,6 +131,7 @@ pub(crate) use mask_tool::{BrushStrokeSamples, MaskPointerEdit, MaskToolAction};
 pub(crate) use persistence_state::*;
 pub(crate) use preview_state::*;
 pub(crate) use setup::{SetupFlow, SetupSection, SetupStep};
+use task_service::{FinishedShare, TaskServiceState};
 pub(crate) use ui_state::*;
 pub(crate) use watermark::{
     WatermarkAction, WatermarkKind, WatermarkState, WatermarkText, WatermarkView,
@@ -154,6 +156,7 @@ pub struct CalibRawApp {
     discord_presence: DiscordPresence,
     gamepad: gamepad::GamepadKeys,
     egui_ctx: egui::Context,
+    task_service: TaskServiceState,
     adjustment_job: Option<library_adjustments::AdjustmentJob>,
     foreground_operation: Option<ForegroundOperation>,
     pub(crate) android: AndroidState,

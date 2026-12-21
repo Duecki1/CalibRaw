@@ -1,8 +1,8 @@
 //! Work that runs while the app stays usable: exports, Edit Replays, HDR
 //! merges and focus stacks. Views follow them through the toolbar indicator
-//! or, where the platform requires the app in the foreground while they run,
-//! through a blocking progress dialog; results arrive as a status notice or,
-//! for failures, the shared error dialog.
+//! or, where the platform runs long tasks in a service, through a blocking
+//! progress dialog; results arrive as a status notice or, for failures, the
+//! shared error dialog.
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
@@ -22,10 +22,10 @@ impl CalibRawApp {
     }
 
     /// The toolbar indicator. Shows nothing while no task runs, and nothing
-    /// at all where the tasks hold the app in the foreground: there they
-    /// show in [`Self::show_background_task_dialog`] instead.
+    /// at all where tasks run in a service: there they show in
+    /// [`Self::show_background_task_dialog`] instead.
     pub(crate) fn show_background_tasks(&mut self, ui: &mut egui::Ui) {
-        if self.caps().tasks_need_foreground {
+        if self.caps().tasks_run_in_service {
             return;
         }
         let tasks = self.background_tasks();
@@ -38,12 +38,12 @@ impl CalibRawApp {
         }
     }
 
-    /// Where the platform requires the app in the foreground while exports
-    /// and merges run, their progress shows as a blocking dialog; the input
-    /// blocker of `android_foreground_task_active` covers the rest of the
-    /// app. Returns without a task.
+    /// Where the platform runs long tasks in a service, exports and merges
+    /// show their progress as a blocking dialog; the input blocker of
+    /// `android_foreground_task_active` covers the rest of the app. Returns
+    /// without a task.
     pub(crate) fn show_background_task_dialog(&mut self, ctx: &egui::Context) {
-        if !self.caps().tasks_need_foreground {
+        if !self.caps().tasks_run_in_service {
             return;
         }
         let Some(task) = self.background_tasks().into_iter().next() else {

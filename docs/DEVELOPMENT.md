@@ -615,8 +615,9 @@ canvases, mask cards, and colour controls in their existing components.
   merges, focus stacks, panoramas) reports through the toolbar task indicator
   (`ui/background_tasks.rs`), not a dialog. Work that edits the open document,
   such as AI masks and denoise, keeps its blocking progress dialog.
-  Where the platform needs the app in the foreground (Android), exports and
-  merges show that dialog too. Every blocking progress dialog is a
+  Where long tasks run in a service (Android), exports and merges show that
+  dialog too, and the notification mirrors it: title, phase, share and Cancel,
+  so word them to be read outside the app. Every blocking progress dialog is a
   `ui::progress_dialog::ProgressDialog`, and progress in panels and
   dropdowns uses its `progress_rows` (phase, percent and
   `moduwu_design::progress_bar`). The dialogs and the task indicator's
@@ -1205,5 +1206,19 @@ releases the grant. Photos other apps send always go to `.library`, and the
 library switches to it to show them.
 
 
-Long-running operations require the app to remain open. Android 13 and newer
-may request notification permission for progress updates.
+Exports, merges, AI jobs and model downloads go on while the app stays open in
+the background, in a foreground service with a progress notification
+([Running without a window](ARCHITECTURE.md#running-without-a-window-android)).
+Android 13 and newer ask once for the notification permission; without it the
+tasks still run, but show nothing outside the app. To check a change to a long
+task on a device, start it and
+
+- press Home: the notification counts on, and a second one says how it went;
+- swipe the app out of the recent apps: the service stops and announces that
+  the task was interrupted;
+- cancel it from the notification;
+- open the app after it finished: previews are back and the edit is saved.
+
+`adb shell dumpsys activity services de.duecki.calibraw` shows the service, and
+`adb shell dumpsys activity processes de.duecki.calibraw` the priority Android
+gives the process.

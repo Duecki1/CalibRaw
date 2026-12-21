@@ -570,6 +570,7 @@ impl CalibRawApp {
         if !self.preview.quality_dirty
             || self.develop.running_load.is_some()
             || self.lens_correction_busy()
+            || self.task_service.previews_dropped
         {
             return;
         }

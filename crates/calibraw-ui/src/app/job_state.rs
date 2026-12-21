@@ -33,6 +33,8 @@ pub(crate) struct ForegroundProgress {
     pub(crate) value: ForegroundProgressValue,
     pub(crate) phase: String,
     pub(crate) detail: Option<String>,
+    /// True while transferring data over the network (e.g. downloading a model).
+    pub(crate) data_sync: bool,
 }
 
 impl ForegroundProgress {
@@ -41,6 +43,7 @@ impl ForegroundProgress {
             value: ForegroundProgressValue::Indeterminate,
             phase: phase.into(),
             detail: None,
+            data_sync: false,
         }
     }
 
@@ -58,6 +61,7 @@ impl ForegroundProgress {
             },
             phase: phase.into(),
             detail: None,
+            data_sync: false,
         }
     }
 
@@ -66,11 +70,17 @@ impl ForegroundProgress {
             value: ForegroundProgressValue::Fraction { fraction },
             phase: phase.into(),
             detail: None,
+            data_sync: false,
         }
     }
 
     pub(crate) fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    pub(crate) fn for_data_sync(mut self) -> Self {
+        self.data_sync = true;
         self
     }
 }

@@ -53,7 +53,7 @@ pub(crate) use service::{
     ExportPublishResult, ImportProgress, ImportedLibraryDocument, LibraryDocument, LibraryFolder,
     LinkFolderResult, LinkedFolder, ListedSidecar, OpenRequest, PhotoFolderAccess, PickedFolder,
     PickerResult, Platform, PublishFolder, PublishedExport, ReplayVideoEncoder, StagedFilesResult,
-    TaskNotification,
+    TaskNotification, TaskOutcome,
 };
 
 #[cfg(target_os = "android")]

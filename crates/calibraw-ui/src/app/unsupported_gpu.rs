@@ -13,9 +13,11 @@ const TITLE: &str = "Unsupported graphics driver";
 
 /// The app for a new window: the editor, or the unsupported-driver notice when
 /// eframe could only start on an adapter outside the processing backends.
+/// `run_editor` makes what eframe runs of the started editor.
 pub(crate) fn create_app(
     cc: &eframe::CreationContext<'_>,
     platform: Arc<dyn Platform>,
+    run_editor: impl FnOnce(CalibRawApp) -> Box<dyn eframe::App>,
 ) -> Box<dyn eframe::App> {
     let unsupported = cc
         .wgpu_render_state
@@ -28,7 +30,7 @@ pub(crate) fn create_app(
             platform.caps().is_desktop(),
             &info,
         )),
-        None => Box::new(CalibRawApp::new(cc, platform)),
+        None => run_editor(CalibRawApp::new(cc, platform)),
     }
 }
 

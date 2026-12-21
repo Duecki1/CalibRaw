@@ -835,7 +835,7 @@ impl Case {
                 | Setup::MasksCollapsed
                 | Setup::EditHistory
                 | Setup::SidePanelInfo => caps.is_desktop(),
-                Setup::ExportProgress => caps.tasks_need_foreground,
+                Setup::ExportProgress => caps.tasks_run_in_service,
                 Setup::ExportFrame
                 | Setup::ExportWatermark
                 | Setup::MasksEmpty

@@ -2,6 +2,7 @@ use super::*;
 use crate::app::ResizablePanel;
 use crate::i18n::{tr, tr_fmt};
 use crate::ui::layout::PanelSide;
+use crate::ui::progress_dialog::ShownProgress;
 use crate::ui::{photo_contents, photo_flight};
 
 fn set_develop_sidebar_panel_width(ctx: &egui::Context, panel_id: egui::Id, width: f32) {
@@ -38,7 +39,7 @@ fn dragged_develop_sidebar_width(
 }
 
 impl CalibRawApp {
-    fn release_optional_gpu_memory(&mut self) {
+    pub(super) fn release_optional_gpu_memory(&mut self) {
         self.discard_auxiliary_previews();
         self.preview.drop_detail_rebuild();
         self.preview.detail_pending_stage = None;
@@ -50,6 +51,14 @@ impl CalibRawApp {
         self.masks.thumbnail_group_textures.clear();
         self.masks.thumbnail_component_textures.clear();
         self.masks.thumbnail_component_mask = None;
+    }
+
+    /// Writes what is still unsaved: settings, the open photo's edits and
+    /// ratings.
+    pub(super) fn persist_on_exit(&mut self) {
+        self.persist_performance_settings();
+        self.flush_sidecar_on_exit();
+        self.finish_library_review_saves_on_exit();
     }
 
     fn stop_ai_after_gpu_failure(&mut self) {
@@ -240,9 +249,6 @@ impl CalibRawApp {
         self.poll_library_review_saves();
         self.poll_adjustment_job(frame);
         self.resume_pending_ai_denoise();
-        if caps.tasks_need_foreground {
-            self.sync_android_export_notification();
-        }
     }
 
     /// Edit-history, save, image-navigation and review shortcuts. The
@@ -346,8 +352,13 @@ impl CalibRawApp {
         }
     }
 
-    /// Shows the application dialogs, in stacking order.
-    fn show_dialogs(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    /// Shows the application dialogs, in stacking order, and returns the
+    /// progress dialog this frame shows, if one.
+    fn show_dialogs(
+        &mut self,
+        ctx: &egui::Context,
+        frame: &mut eframe::Frame,
+    ) -> Option<ShownProgress> {
         crate::ui::onboarding::show(ctx, self);
         self.show_unsupported_file_dialog(ctx);
         self.show_version_check_consent_dialog(ctx);
@@ -379,6 +390,7 @@ impl CalibRawApp {
         self.end_progress_tips();
         // Over the views and behind any dialog above.
         self.show_guide(ctx);
+        ShownProgress::take(ctx)
     }
 
     /// Records edit history and saves sidecars and developed thumbnails.
@@ -404,6 +416,9 @@ impl eframe::App for CalibRawApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let caps = self.caps();
+        if caps.tasks_run_in_service {
+            self.begin_task_service_frame(ui.ctx());
+        }
         self.sync_shell();
         if caps.can_restart {
             self.handle_gpu_device_loss(ui.ctx());
@@ -736,14 +751,17 @@ impl eframe::App for CalibRawApp {
             show_raw_drop_overlay(ui, self.library.folder());
         }
         crate::ui::library::show_review_feedback(ui.ctx(), &mut self.ui.review_feedback);
-        self.show_dialogs(ui.ctx(), frame);
+        let shown_progress = self.show_dialogs(ui.ctx(), frame);
         self.sync_persistence(ui.ctx(), frame);
+        if caps.tasks_run_in_service {
+            self.sync_task_service(ui.ctx(), shown_progress);
+        }
         self.copy_to_system_clipboard(ui.ctx());
         crate::ui::keyboard_focus::end_frame(ui.ctx());
         // The only place the system back-press routing is published: after
         // every view and handler has run, so it reflects this frame's state.
-        let handles_back =
-            self.handles_back_navigation() || moduwu_design::menu_sheet_open(ui.ctx());
+        let handles_back = (self.handles_back_navigation() && !self.back_leaves_task_running())
+            || moduwu_design::menu_sheet_open(ui.ctx());
         self.platform.set_back_navigation_active(handles_back);
     }
 
@@ -763,14 +781,11 @@ impl eframe::App for CalibRawApp {
         calibraw_ai::set_warm_ai_features(calibraw_ai::AiFeatureSet::EMPTY);
         calibraw_ai::end_gpu_job_records();
         self.discord_presence.shutdown();
-        if let Err(error) = self.platform.clear_task_notification() {
-            log::warn!("{error}");
-        }
         self.platform.detach_ui();
-        self.persist_performance_settings();
-        self.flush_sidecar_on_exit();
-        self.finish_library_review_saves_on_exit();
+        self.persist_on_exit();
         calibraw_core::diagnostics::mark_clean_exit();
+        // Last, as Android may end the process with the task's service.
+        self.end_task_service_on_exit();
     }
 }
 

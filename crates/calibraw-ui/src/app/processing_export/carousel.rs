@@ -367,29 +367,11 @@ impl CalibRawApp {
         let Some(mime_type) = self.export.share_mime_type.take() else {
             return;
         };
-        if published.iter().any(|slide| slide.uri.is_empty()) {
-            self.report_error(
-                ErrorKind::Share,
-                tr_fmt(
-                    "Exported to {location}, but Android did not provide a link to share it.",
-                    &[("location", &location)],
-                ),
-            );
-            return;
-        }
-        let uris = published
-            .iter()
-            .map(|slide| slide.uri.clone())
-            .collect::<Vec<_>>();
-        if let Err(error) = self.platform.share_exports(&uris, mime_type) {
-            self.report_error(
-                ErrorKind::Share,
-                tr_fmt(
-                    "Exported to {location}, but sharing failed: {error}",
-                    &[("location", &location), ("error", &error)],
-                ),
-            );
-        }
+        self.share_published(FinishedShare {
+            uris: published.iter().map(|slide| slide.uri.clone()).collect(),
+            location: location.to_owned(),
+            mime_type,
+        });
     }
 
     /// Drops the slides not published yet. Those already published stay in the gallery, and the

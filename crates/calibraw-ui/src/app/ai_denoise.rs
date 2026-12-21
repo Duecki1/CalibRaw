@@ -298,7 +298,8 @@ impl CalibRawApp {
                         Some("bytes".to_owned()),
                         tr("Downloading verified Greycard model package"),
                     )
-                    .with_detail(megabytes_detail(progress));
+                    .with_detail(megabytes_detail(progress))
+                    .for_data_sync();
                 }
                 AiJobUpdate::Progress(AiDenoiseProgress::Phase {
                     phase,

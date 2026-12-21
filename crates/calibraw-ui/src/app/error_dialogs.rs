@@ -153,6 +153,13 @@ impl ErrorDialogQueue {
         !self.dialogs.is_empty()
     }
 
+    /// The title and message of the visible dialog.
+    pub(crate) fn current(&self) -> Option<(&'static str, &str)> {
+        self.dialogs
+            .front()
+            .map(|dialog| (dialog.kind.title(), dialog.message.as_str()))
+    }
+
     /// Closes the visible dialog and shows the next one, if any.
     pub(crate) fn dismiss_current(&mut self) {
         self.dismiss_current_at(Instant::now());

@@ -115,9 +115,9 @@ public final class CalibRawActivity extends NativeActivity {
                 GpuLossRestartActivity.EXTRA_RESTARTED_AFTER_GPU_LOSS, false)) {
             restartedAfterGpuLoss = true;
         }
-        super.onCreate(savedInstanceState);
         // NativeActivity may start Rust during creation, so install this bridge first.
         taskNotificationController = new TaskNotificationController(this);
+        super.onCreate(savedInstanceState);
         storageManager = new StorageManager(this, new StorageManager.Callbacks() {
             @Override
             public void onFilePicked(
@@ -232,13 +232,38 @@ public final class CalibRawActivity extends NativeActivity {
         storageManager.openExternalDocuments(intent);
     }
 
+    @Override
+    protected void onStart() {
+        nativeOnVisibleChanged(true);
+        super.onStart();
+    }
+
     // Sync may have changed a linked folder while another app was in front.
     @Override
     protected void onResume() {
+        // Before Rust may draw again: work without a window ends here (onPause).
+        nativeOnInFrontChanged(true);
+        taskNotificationController.onInFrontChanged(true);
         super.onResume();
         if (storageManager != null) {
             storageManager.checkLinkedFolderForChanges();
         }
+    }
+
+    // super.onPause returns once Rust's event loop has seen the pause (android-activity's
+    // set_activity_state) and draws no more frames, so a running task may advance without the
+    // window from here on.
+    @Override
+    protected void onPause() {
+        super.onPause();
+        taskNotificationController.onInFrontChanged(false);
+        nativeOnInFrontChanged(false);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        nativeOnVisibleChanged(false);
     }
 
     @Override
@@ -526,6 +551,9 @@ public final class CalibRawActivity extends NativeActivity {
     private static native void nativeOnFolderLinked(String key, String error);
     private static native void nativeOnLibraryChanged();
     private static native void nativeOnRedrawNeeded();
+    private static native void nativeOnInFrontChanged(boolean inFront);
+    private static native void nativeOnVisibleChanged(boolean visible);
+    private static native void nativeOnTaskCancelRequested();
     private static native void nativeOnCameraProfileFolderImportStarted(String displayName);
     private static native void nativeOnCameraProfileFolderPicked(
             String cachedPath, String displayName, int profileCount, String error);
@@ -618,31 +646,38 @@ public final class CalibRawActivity extends NativeActivity {
         }
     }
 
-    public void updateBackgroundTaskNotification(
+    // Reports the long task that runs, for its notification and the service that keeps it
+    // running while the app is not in front. See TaskService.Progress.
+    public void showTask(
             String title,
-            String phase,
-            String detail,
-            int progressPercent,
-            int indeterminateFlag,
-            int queuedCount) {
-        TaskNotificationController controller = taskNotificationController;
-        if (controller == null) {
-            return;
-        }
-        controller.update(
+            String text,
+            int percent,
+            String cancelLabel,
+            long startedAt,
+            String interruptedTitle,
+            String interruptedText,
+            String timeLimitText,
+            boolean dataSync) {
+        taskNotificationController.show(new TaskService.Progress(
                 title,
-                phase,
-                detail,
-                progressPercent,
-                indeterminateFlag != 0,
-                queuedCount);
+                text,
+                percent,
+                cancelLabel,
+                startedAt,
+                interruptedTitle,
+                interruptedText,
+                timeLimitText,
+                dataSync));
     }
 
-    public void clearBackgroundTaskNotification() {
-        TaskNotificationController controller = taskNotificationController;
-        if (controller != null) {
-            controller.clear();
-        }
+    // Ends the task's notification; a non-empty title announces how it went.
+    public void finishTask(String title, String text) {
+        taskNotificationController.finish(title, text);
+    }
+
+    // Asks Rust to stop the running task, as its progress dialog's Cancel does.
+    static void cancelTask() {
+        nativeOnTaskCancelRequested();
     }
 
     public void copyTextToClipboard(String label, String text) {
@@ -862,10 +897,7 @@ public final class CalibRawActivity extends NativeActivity {
     public void onRequestPermissionsResult(
             int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (taskNotificationController != null) {
-            taskNotificationController.onRequestPermissionsResult(
-                    requestCode, permissions, grantResults);
-        }
+        taskNotificationController.onRequestPermissionsResult(requestCode, grantResults);
         exportPublisher.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
@@ -875,9 +907,7 @@ public final class CalibRawActivity extends NativeActivity {
         if (hardwareKeyboard != null) {
             hardwareKeyboard.stopListening();
         }
-        if (taskNotificationController != null) {
-            taskNotificationController.clear();
-        }
+        // NativeActivity.onDestroy runs CalibRawApp.on_exit, which ends TaskService.
         super.onDestroy();
     }
 }

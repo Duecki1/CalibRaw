@@ -271,11 +271,32 @@ pub(crate) struct ImportedLibraryDocument {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TaskNotification<'a> {
     pub(crate) title: &'a str,
-    pub(crate) phase: &'a str,
-    pub(crate) detail: Option<&'a str>,
-    pub(crate) progress_percent: i32,
-    pub(crate) indeterminate: bool,
-    pub(crate) queued_count: usize,
+    pub(crate) text: &'a str,
+    /// 0 to 100; `None` while it cannot be measured.
+    pub(crate) percent: Option<u8>,
+    /// Whether the notification offers Cancel
+    /// ([`Platform::take_task_cancel_request`]).
+    pub(crate) can_cancel: bool,
+    pub(crate) started_at: std::time::SystemTime,
+    /// What to announce if the system ends the app during the task.
+    pub(crate) interrupted: &'a TaskOutcome,
+    /// What to announce, under the task's title, when the system lets the
+    /// task run no longer in the background.
+    pub(crate) time_limit_text: &'a str,
+    /// Whether the task is transferring data over the network (e.g. downloading
+    /// an AI model) rather than processing local media.
+    pub(crate) data_sync: bool,
+}
+
+/// How a long task went, for the notification that announces it.
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "read only by the Android backend")
+)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TaskOutcome {
+    pub(crate) title: String,
+    pub(crate) text: String,
 }
 
 /// Encodes replay frames into a video file through the platform's codec.
@@ -406,11 +427,27 @@ pub(crate) trait Platform: Send + Sync {
     fn set_clipboard_text(&self, _text: &str) -> Result<(), String> {
         Ok(())
     }
-    fn update_task_notification(&self, _notification: TaskNotification<'_>) -> Result<(), String> {
+    /// Whether the app's window is visible on screen (even behind a
+    /// translucent system dialog). While it is not, the app frees optional
+    /// memory and announces finished tasks in a notification
+    /// (`PlatformCaps::tasks_run_in_service`).
+    fn is_visible(&self) -> bool {
+        true
+    }
+    /// Shows the running long task in the system's notifications and keeps
+    /// it running, and the app with it, while the app is not in front.
+    fn show_task(&self, _notification: TaskNotification<'_>) -> Result<(), String> {
         Ok(())
     }
-    fn clear_task_notification(&self) -> Result<(), String> {
+    /// Ends what [`Self::show_task`] showed; `outcome` announces how the
+    /// task went. Does nothing while no task is shown.
+    fn finish_task(&self, _outcome: Option<TaskOutcome>) -> Result<(), String> {
         Ok(())
+    }
+    /// Whether the running task was cancelled from its notification since
+    /// the last call.
+    fn take_task_cancel_request(&self) -> bool {
+        false
     }
     /// A notice and optional restart after the application saved its state.
     /// Android must never wait for the notice on its native event thread:
