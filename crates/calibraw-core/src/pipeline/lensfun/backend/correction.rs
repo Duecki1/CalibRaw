@@ -113,18 +113,22 @@ pub(super) fn build_lens_geometry_map(
     Ok(Some(Arc::new(map)))
 }
 
+/// Applies the coordinate corrections (`coordinates`) and the vignetting
+/// correction (`vignetting`) of a lens selection, which may come from
+/// different profiles of the same lens. Each tuple holds the modifier and the
+/// flags it enabled.
 pub(super) fn correct_mosaic(
     raw: &LoadedRaw,
-    modifier: &Modifier,
-    flags: c_int,
+    coordinates: Option<(&Modifier, c_int)>,
+    vignetting: Option<(&Modifier, c_int)>,
     lens_geometry: Option<Arc<LensGeometryMap>>,
 ) -> Result<LoadedRaw> {
     if raw.is_pre_demosaiced_raster() {
-        return correct_raster(raw, modifier, flags, lens_geometry);
+        return correct_raster(raw, coordinates, vignetting, lens_geometry);
     }
-    let coordinate_enabled =
-        flags & (LF_MODIFY_DISTORTION | LF_MODIFY_GEOMETRY | LF_MODIFY_TCA | LF_MODIFY_SCALE) != 0;
-    let mut corrected = if coordinate_enabled {
+    let mut corrected = if let Some((modifier, _)) = coordinates.filter(|(_, flags)| {
+        flags & (LF_MODIFY_DISTORTION | LF_MODIFY_GEOMETRY | LF_MODIFY_TCA | LF_MODIFY_SCALE) != 0
+    }) {
         let width = raw.width;
         let mut resampled = resample_mosaic(
             raw,
@@ -141,14 +145,16 @@ pub(super) fn correct_mosaic(
     } else {
         raw.clone()
     };
-    if flags & LF_MODIFY_VIGNETTING != 0 {
-        let vignette_started = std::time::Instant::now();
-        corrected.lens_shading =
-            Some(build_lens_shading_map(raw, modifier)?.after(raw.lens_shading.as_ref()));
-        crate::diagnostics::record(format!(
-            "Lensfun vignette gain map prepared in {:.3}s",
-            vignette_started.elapsed().as_secs_f64()
-        ));
+    if let Some((modifier, flags)) = vignetting {
+        if flags & LF_MODIFY_VIGNETTING != 0 {
+            let vignette_started = std::time::Instant::now();
+            corrected.lens_shading =
+                Some(build_lens_shading_map(raw, modifier)?.after(raw.lens_shading.as_ref()));
+            crate::diagnostics::record(format!(
+                "Lensfun vignette gain map prepared in {:.3}s",
+                vignette_started.elapsed().as_secs_f64()
+            ));
+        }
     }
     corrected.lens_geometry = lens_geometry;
     Ok(corrected)
@@ -156,8 +162,8 @@ pub(super) fn correct_mosaic(
 
 fn correct_raster(
     raw: &LoadedRaw,
-    modifier: &Modifier,
-    flags: c_int,
+    coordinates: Option<(&Modifier, c_int)>,
+    vignetting: Option<(&Modifier, c_int)>,
     lens_geometry: Option<Arc<LensGeometryMap>>,
 ) -> Result<LoadedRaw> {
     let width = raw.width as usize;
@@ -176,24 +182,36 @@ fn correct_raster(
         ));
     }
 
-    let vignette_enabled = flags & LF_MODIFY_VIGNETTING != 0;
-    let coordinate_enabled = flags & LF_MODIFY_TCA != 0;
+    let vignette_enabled = vignetting.is_some_and(|(_, flags)| flags & LF_MODIFY_VIGNETTING != 0);
+    let coordinate_modifier = coordinates
+        .filter(|(_, flags)| flags & LF_MODIFY_TCA != 0)
+        .map(|(modifier, _)| modifier);
+    let coordinate_enabled = coordinate_modifier.is_some();
     // A camera-linear raster takes its vignetting as a shading map after
     // highlight reconstruction, as a mosaic does, so brightened corners are
     // not taken for clipped samples. Rendered photos take it in their pixels.
     let shading_map = vignette_enabled && raw.is_camera_linear_raster();
     let mut shaded = source.to_vec();
     if vignette_enabled && !shading_map {
-        apply_raster_vignette(raw, modifier, &mut shaded)?;
+        // `vignette_enabled` implies a vignetting modifier is present.
+        if let Some((modifier, _)) = vignetting {
+            apply_raster_vignette(raw, modifier, &mut shaded)?;
+        }
     }
 
-    let output = if coordinate_enabled {
+    let output = if let Some(coordinate_modifier) = coordinate_modifier {
         let mut output = vec![0.0f32; expected];
         let image_width = raw.width;
         for_each_coordinate_batch(
             output.par_chunks_mut(ROW_BATCH * width.max(1) * 3),
             |batch, coordinates| {
-                fill_source_coordinates(modifier, image_width, batch.y, batch.rows, coordinates)
+                fill_source_coordinates(
+                    coordinate_modifier,
+                    image_width,
+                    batch.y,
+                    batch.rows,
+                    coordinates,
+                )
             },
             [width, height],
             |pixels, batch, coordinates| {
@@ -227,8 +245,11 @@ fn correct_raster(
     let mut corrected = raw.clone();
     corrected.scene_linear_raster = Some(Arc::from(output));
     if shading_map {
-        corrected.lens_shading =
-            Some(build_lens_shading_map(raw, modifier)?.after(raw.lens_shading.as_ref()));
+        // `shading_map` implies a vignetting modifier is present.
+        if let Some((modifier, _)) = vignetting {
+            corrected.lens_shading =
+                Some(build_lens_shading_map(raw, modifier)?.after(raw.lens_shading.as_ref()));
+        }
     }
     corrected.lens_geometry = lens_geometry;
     corrected.ai_denoised = Arc::new(std::sync::RwLock::new(None));
