@@ -362,6 +362,7 @@ pub(super) fn show_ai_mask_refresh_progress(
     crate::ui::progress_dialog::ProgressDialog {
         id: "library-ai-mask-refresh-progress",
         title: tr("Regenerating AI results"),
+        tiles: None,
         progress: &progress,
         cancel: crate::ui::progress_dialog::ProgressCancel::Offered,
         warning: warning.as_deref(),

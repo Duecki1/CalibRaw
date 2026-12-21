@@ -384,6 +384,7 @@ fn show_photo_import_progress(
     crate::ui::progress_dialog::ProgressDialog {
         id: "library-photo-import-progress",
         title: tr("Importing photos"),
+        tiles: None,
         progress: &progress,
         cancel: crate::ui::progress_dialog::ProgressCancel::Unavailable,
         warning: None,

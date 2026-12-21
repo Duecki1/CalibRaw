@@ -379,6 +379,7 @@ impl CalibRawApp {
             crate::ui::progress_dialog::ProgressDialog {
                 id: "library-adjustment-progress",
                 title: tr("Adjustments"),
+                tiles: None,
                 progress: &ForegroundProgress::indeterminate(tr("Saving edits…")),
                 cancel: crate::ui::progress_dialog::ProgressCancel::Unavailable,
                 warning: None,

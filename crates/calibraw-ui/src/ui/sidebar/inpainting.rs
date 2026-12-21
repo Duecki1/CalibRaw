@@ -405,7 +405,7 @@ impl Sidebar {
             {
                 ui.add_space(moduwu_design::SPACE_SM);
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    crate::ui::components::spinner::spinner(ui);
                     ui.label(egui::RichText::new(&status.phase).small());
                 });
             }

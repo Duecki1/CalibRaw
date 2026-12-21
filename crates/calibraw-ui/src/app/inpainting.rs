@@ -485,6 +485,7 @@ impl CalibRawApp {
         if (crate::ui::progress_dialog::ProgressDialog {
             id: "remove-operation-progress",
             title: tr("Applying Remove"),
+            tiles: None,
             progress: &progress,
             cancel: crate::ui::progress_dialog::ProgressCancel::Offered,
             warning: None,

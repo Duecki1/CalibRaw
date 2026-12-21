@@ -653,6 +653,7 @@ impl LibraryState {
             detail,
             progress: None,
             steps: None,
+            tiles: None,
             cancelling: task.cancelled.load(Ordering::Relaxed),
         })
     }

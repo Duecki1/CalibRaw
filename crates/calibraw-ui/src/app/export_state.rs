@@ -1,6 +1,7 @@
 //! Export, batch export and library AI-refresh jobs.
 
 use super::*;
+use crate::ui::tile_map::TileMap;
 
 /// A preset and a LUT applied to every photo of a batch export on top of the
 /// photo's own edit. Sidecars are left unchanged.
@@ -269,6 +270,8 @@ pub(super) enum LibraryBatchExportEvent {
     },
     /// See [`ExportItemEvent::Planned`].
     Planned(ExportSteps),
+    /// See [`ExportEvent::TileLayout`].
+    TileLayout(ExportTileLayout),
     /// See [`ExportEvent::Step`].
     Step(ExportStepProgress),
     /// See [`ExportItemEvent::Denoising`].
@@ -485,6 +488,9 @@ pub(crate) struct ExportTask {
     /// The steps of the export rendering now and how many are done; `None`
     /// until its worker plans them, and between a batch's images.
     pub(super) steps: Option<ExportSteps>,
+    /// The photo rendering now, filling in tile by tile. It stays while a
+    /// batch prepares its next photo; `None` for a replay or masks.
+    pub(super) tiles: Option<TileMap>,
     pub(super) cancelling: bool,
     /// Where a replay is published; single and carousel exports carry theirs
     /// in their `ExportDestination`.

@@ -10,6 +10,7 @@
 use eframe::egui::{self, Ui};
 
 use crate::i18n::{tr, tr_fmt};
+use crate::ui::tile_map::TileMap;
 
 /// A task the indicator can show and cancel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +22,6 @@ pub(crate) enum BackgroundTaskId {
 }
 
 /// What the indicator shows for one task.
-#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BackgroundTaskView {
     pub(crate) id: BackgroundTaskId,
     /// Short, for the chip: "Exporting 3 / 12".
@@ -32,6 +32,8 @@ pub(crate) struct BackgroundTaskView {
     pub(crate) progress: Option<f32>,
     /// How many of the task's steps are done, below the bar: "Steps 1/4".
     pub(crate) steps: Option<String>,
+    /// The photo filling in as its tiles are done, for an export of tiles.
+    pub(crate) tiles: Option<TileMap>,
     pub(crate) cancelling: bool,
 }
 
@@ -52,7 +54,7 @@ pub(crate) fn show_indicator(
     }
     // Right-to-left toolbars place the spinner before the chip.
     let chip = moduwu_design::secondary_button(ui, label);
-    ui.spinner();
+    crate::ui::components::spinner::spinner(ui);
     let mut cancel = None;
     moduwu_design::dropdown_menu(&chip, |ui| {
         // The tip wraps at this width rather than widening the menu.
@@ -95,6 +97,10 @@ fn task_row(ui: &mut Ui, task: &BackgroundTaskView) -> bool {
     } else {
         task.detail.as_str()
     };
+    if let Some(tiles) = &task.tiles {
+        tiles.show(ui, task.cancelling);
+        ui.add_space(moduwu_design::SPACE_SM);
+    }
     crate::ui::progress_dialog::progress_rows(
         ui,
         detail,

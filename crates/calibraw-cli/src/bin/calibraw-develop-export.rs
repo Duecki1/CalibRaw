@@ -271,6 +271,7 @@ impl ExportHarness<'_> {
         let mut finished = None;
         while let Ok(event) = receiver.recv() {
             match event {
+                ExportEvent::TileLayout(_) => {}
                 ExportEvent::Progress {
                     completed_tiles,
                     total_tiles,

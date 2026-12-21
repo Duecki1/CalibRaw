@@ -36,6 +36,8 @@ use crate::pipeline::{
 };
 use crate::platform::PlatformCaps;
 use crate::sidecar::{PhotoFlag, PhotoReview};
+use crate::ui::photo_flight::Thumbnail;
+use crate::ui::tile_map::{TileMap, TileStage};
 use eframe::egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
 use std::process::Command;
 
@@ -283,8 +285,8 @@ enum Setup {
     EditHistory,
     /// The left panel on its Info tab.
     SidePanelInfo,
-    /// Phones: an export halfway through its tiles, in the blocking progress
-    /// dialog.
+    /// An export halfway through its tiles, in the blocking progress dialog
+    /// or, in a landscape desktop window, the opened toolbar indicator.
     ExportProgress,
     /// The export frame on, in its Sides style, around the preview.
     ExportFrame,
@@ -835,7 +837,7 @@ impl Case {
                 | Setup::MasksCollapsed
                 | Setup::EditHistory
                 | Setup::SidePanelInfo => caps.is_desktop(),
-                Setup::ExportProgress => caps.tasks_run_in_service,
+                Setup::ExportProgress => caps.tasks_run_in_service || size[0] >= size[1],
                 Setup::ExportFrame
                 | Setup::ExportWatermark
                 | Setup::MasksEmpty
@@ -1148,7 +1150,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
             );
             let mut open: Option<(Document, egui::TextureId)> = None;
             let mut frame = eframe::Frame::_new_kittest();
-            let mut frame_number = 0;
+            let mut frame_number = 0u32;
             for case in &CASES {
                 let name = format!("{prefix}{}.png", case.name);
                 if !filenames.contains(&name) {
@@ -1496,23 +1498,30 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             steps.begin(ExportStage::Tiles);
                             steps
                         });
+                        let tiles = app.develop.loaded_raw.as_deref().map(|raw| {
+                            let mut tiles = TileMap::new(Some(review_thumbnail(&context, raw)));
+                            tiles.set_layout(&review_tile_layout(raw));
+                            tiles.set_stage(TileStage::Rendering { completed: 14 });
+                            tiles
+                        });
                         // No worker: the task stays where it is set.
                         app.export.task = Some(ExportTask {
                             kind: ExportTaskKind::Single,
                             cancellation: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                             receiver: None,
                             output: None,
-                            progress: 0.5,
+                            progress: 14.0 / 24.0,
                             phase: crate::i18n::tr_fmt(
                                 "Rendering tile {completed_tiles}/{total_tiles}",
-                                &[("completed_tiles", &35), ("total_tiles", &63)],
+                                &[("completed_tiles", &14), ("total_tiles", &24)],
                             ),
                             completed: 0,
                             total: 1,
-                            completed_tiles: 35,
-                            total_tiles: 63,
+                            completed_tiles: 14,
+                            total_tiles: 24,
                             step: None,
                             steps,
+                            tiles,
                             cancelling: false,
                             publish_folder: None,
                         });
@@ -1588,7 +1597,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let settle_frames = match case.setup {
                     Setup::MaskPicker if !docked => SETTLE_FRAMES + 5,
                     Setup::PortraitMenu | Setup::MaskPicker => SETTLE_FRAMES + 2,
-                    Setup::PanelMenu | Setup::MaskMenu => SETTLE_FRAMES + 3,
+                    Setup::PanelMenu | Setup::MaskMenu | Setup::ExportProgress => SETTLE_FRAMES + 3,
                     Setup::MaskCurve | Setup::LightRays | Setup::Graphic(_) | Setup::GlowShape => {
                         SETTLE_FRAMES + 5
                     }
@@ -1654,7 +1663,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // the frame before.
                 let menu_case = matches!(case.setup, Setup::PanelMenu | Setup::MaskMenu);
                 // So do the tutorial and popup cases.
-                let reads_labels = menu_case || case.guide != Guide::None;
+                let opens_indicator =
+                    case.setup == Setup::ExportProgress && !caps.tasks_run_in_service;
+                let reads_labels = menu_case || opens_indicator || case.guide != Guide::None;
                 // The panel's header holds its ⋯, and a tutorial is about the
                 // panel, so the panel shows; an earlier case may have hidden
                 // it, and later ones find it as it was.
@@ -1677,6 +1688,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let mut drag_start = None;
                 let mut thumbnail_before_drag = None;
                 let mut rail_size_before = None;
+                // Waiting for workers takes any number of frames, ten a second:
+                // from a whole second on, what turns or blinks with the time
+                // is the same in every run.
+                frame_number = frame_number.next_multiple_of(10);
                 for settle_frame in 0..settle_frames {
                     // The ⋯ button ends the Portrait top bar, inside its
                     // margin; it has settled after two frames. The pointer
@@ -1846,7 +1861,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 })
                                 .unwrap_or_else(|| panic!("{name}: a mask's row or card")),
                         ),
-                        (Setup::PanelMenu | Setup::MaskMenu, 4) => vec![egui::Event::PointerGone],
+                        (Setup::ExportProgress, 3) if opens_indicator => {
+                            let chip = format!("{} · 58%", tr("Exporting"));
+                            tap(labelled_widget(accessible.as_ref(), &chip, screen, false)
+                                .unwrap_or_else(|| panic!("{name}: the indicator {chip}")))
+                        }
+                        (Setup::PanelMenu | Setup::MaskMenu | Setup::ExportProgress, 4) => {
+                            vec![egui::Event::PointerGone]
+                        }
                         (Setup::MaskPicker, 3) if docked => vec![egui::Event::PointerGone],
                         _ => guide_events(case.guide, settle_frame, accessible.as_ref(), screen)
                             .unwrap_or_else(|label| panic!("{name}: a control labelled {label}")),
@@ -2336,6 +2358,50 @@ fn wait_for_library(
         );
         run_frame(app);
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The tiles of an export of `raw`: 24 of them for the landscape scene.
+fn review_tile_layout(raw: &LoadedRaw) -> ExportTileLayout {
+    const EDGE: u32 = 128;
+    let tiles = (0..raw.height)
+        .step_by(EDGE as usize)
+        .flat_map(|y| (0..raw.width).step_by(EDGE as usize).map(move |x| [x, y]))
+        .map(|[x, y]| NativeRect {
+            x,
+            y,
+            width: EDGE.min(raw.width - x),
+            height: EDGE.min(raw.height - y),
+        })
+        .collect();
+    ExportTileLayout {
+        source_size: [raw.width, raw.height],
+        geometry: GeometryTransform::default(),
+        tiles,
+        region: NativeRect {
+            x: 0,
+            y: 0,
+            width: raw.width,
+            height: raw.height,
+        },
+    }
+}
+
+/// The Library's thumbnail of the scene of `raw`.
+fn review_thumbnail(context: &egui::Context, raw: &LoadedRaw) -> Thumbnail {
+    let size = [raw.width, raw.height];
+    let extent = size.map(|edge| edge as usize);
+    let rgb: Vec<u8> = scene_rgb(extent[0], extent[1], 0.0)
+        .into_iter()
+        .map(|linear| (linear.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8)
+        .collect();
+    Thumbnail {
+        texture: context.load_texture(
+            "review-thumbnail",
+            egui::ColorImage::from_rgb(extent, &rgb),
+            egui::TextureOptions::LINEAR,
+        ),
+        size,
     }
 }
 

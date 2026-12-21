@@ -4,6 +4,9 @@ use super::batch::batch_export_overall_fraction;
 use super::preview::DETAIL_ZOOM_START;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::CardSwitch;
+use crate::ui::library::LibraryLocator;
+use crate::ui::photo_flight::Thumbnail;
+use crate::ui::tile_map::{TileMap, TileStage};
 
 mod ai_denoise;
 
@@ -36,19 +39,48 @@ impl ExportTask {
             total_tiles: 0,
             step: None,
             steps: None,
+            tiles: None,
             cancelling: false,
             publish_folder: None,
         }
     }
 
-    fn start_item(&mut self, receiver: mpsc::Receiver<ExportItemEvent>, output: ExportItemOutput) {
-        self.receiver = Some(ExportTaskReceiver::Tiled(receiver));
-        self.output = Some(output);
+    /// Starts over for the next photo of the task, which `picture` shows.
+    pub(super) fn begin_photo(&mut self, picture: Option<Thumbnail>) {
         self.completed_tiles = 0;
         self.total_tiles = 0;
         self.step = None;
         self.steps = None;
+        self.tiles = Some(TileMap::new(picture));
+    }
+
+    /// Exports the photo of a media-library batch that has loaded.
+    fn start_item(&mut self, receiver: mpsc::Receiver<ExportItemEvent>, output: ExportItemOutput) {
+        self.receiver = Some(ExportTaskReceiver::Tiled(receiver));
+        self.output = Some(output);
         self.phase = tr("Preparing tiled export…").to_owned();
+    }
+
+    /// Places the tiles the export planned.
+    pub(super) fn place_tiles(&mut self, layout: &ExportTileLayout) {
+        if let Some(tiles) = self.tiles.as_mut() {
+            tiles.set_layout(layout);
+        }
+    }
+
+    /// Notes that `completed` of the `total` final tiles are done.
+    pub(super) fn show_final_tiles(&mut self, completed: usize, total: usize) {
+        self.step = None;
+        self.begin_stage(ExportStage::Tiles);
+        self.completed_tiles = completed;
+        self.total_tiles = total;
+        self.show_tile_stage(TileStage::Rendering { completed });
+    }
+
+    fn show_tile_stage(&mut self, stage: TileStage) {
+        if let Some(tiles) = self.tiles.as_mut() {
+            tiles.set_stage(stage);
+        }
     }
 
     /// Notes that `stage` of the rendering export began.
@@ -77,6 +109,7 @@ impl ExportTask {
             return;
         }
         self.step = Some(progress);
+        self.show_tile_stage(tile_stage(progress));
         self.begin_stage(ExportStage::Step(progress.step));
         self.phase = export_step_phase(progress);
         if self.kind == ExportTaskKind::Single {
@@ -221,6 +254,23 @@ pub(in crate::app) fn spawn_export_item(
         )))));
     }
     receiver
+}
+
+/// What the tile map shows while `progress`'s step runs.
+fn tile_stage(progress: ExportStepProgress) -> TileStage {
+    let ExportStepProgress {
+        step,
+        completed,
+        total,
+    } = progress;
+    match step {
+        ExportStep::ToneAnalysis | ExportStep::LensBlurMap | ExportStep::GlowMap => {
+            TileStage::Analyzing { completed }
+        }
+        ExportStep::Finalizing => TileStage::Writing {
+            written: (total > 0).then(|| completed as f32 / total as f32),
+        },
+    }
 }
 
 /// The export phase while `progress`'s step runs.
@@ -725,19 +775,34 @@ impl CalibRawApp {
         let output = request.output.clone();
         let receiver = spawn_export_item(request, Arc::clone(&cancellation));
         if kind == ExportTaskKind::Single {
-            self.export.task = Some(ExportTask::new(
+            let mut task = ExportTask::new(
                 kind,
                 cancellation,
                 Some(ExportTaskReceiver::Tiled(receiver)),
                 Some(output),
                 1,
-            ));
+            );
+            task.begin_photo(self.open_photo_thumbnail());
+            self.export.task = Some(task);
         } else if let Some(task) = self.export.task.as_mut() {
             task.start_item(receiver, output);
         }
         self.ui.notice = None;
         self.egui_ctx.request_repaint();
         Ok(())
+    }
+
+    /// The Library's thumbnail of the open photo, where the Library shows it.
+    fn open_photo_thumbnail(&mut self) -> Option<Thumbnail> {
+        let photo = match self.persistence.sidecar_target.clone()? {
+            crate::sidecar::SidecarTarget::Desktop { raw_path } => {
+                LibraryLocator::Desktop(raw_path)
+            }
+            crate::sidecar::SidecarTarget::Android { raw_uri, .. } => {
+                LibraryLocator::Android { uri: raw_uri }
+            }
+        };
+        self.library.photo_thumbnail(&photo, &self.egui_ctx)
     }
 
     pub(crate) fn cancel_export_task(&mut self) -> bool {
@@ -801,10 +866,7 @@ impl CalibRawApp {
                         .as_ref()
                         .is_some_and(|batch| batch.current.is_some());
                     if let Some(task) = self.export.task.as_mut() {
-                        task.step = None;
-                        task.begin_stage(ExportStage::Tiles);
-                        task.completed_tiles = completed_tiles;
-                        task.total_tiles = total_tiles;
+                        task.show_final_tiles(completed_tiles, total_tiles);
                         let tile_fraction = if total_tiles == 0 {
                             0.0
                         } else {
@@ -834,6 +896,11 @@ impl CalibRawApp {
                                 ],
                             )
                         };
+                    }
+                }
+                ExportItemEvent::Render(ExportEvent::TileLayout(layout)) => {
+                    if let Some(task) = self.export.task.as_mut() {
+                        task.place_tiles(&layout);
                     }
                 }
                 ExportItemEvent::Render(ExportEvent::Step(progress)) => {

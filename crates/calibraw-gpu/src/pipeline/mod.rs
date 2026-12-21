@@ -20,10 +20,10 @@ pub use export::{
     render_remove_scene_crop_resized, spawn_tiled_export, Carousel, CarouselLayout,
     DevelopedCropJob, EditPrograms, ExportBitDepth, ExportEvent, ExportFiles, ExportFormat,
     ExportFrame, ExportMetadata, ExportPlan, ExportResizeMode, ExportSettings, ExportStep,
-    ExportStepProgress, ExportTarget, ExportWatermark, FrameColor, FramePlacement, FrameShape,
-    FrameSides, MaskPngJob, OutputLayout, OutputRatio, ProgramEdits, ResizedRemoveSceneCrop,
-    StillExportJob, TiledExportJob, WatermarkAnchor, WatermarkContent, WatermarkOpacity,
-    WatermarkPlacement, WatermarkShape, MAX_EXPORT_EDGE, MAX_EXPORT_PIXELS,
+    ExportStepProgress, ExportTarget, ExportTileLayout, ExportWatermark, FrameColor,
+    FramePlacement, FrameShape, FrameSides, MaskPngJob, OutputLayout, OutputRatio, ProgramEdits,
+    ResizedRemoveSceneCrop, StillExportJob, TiledExportJob, WatermarkAnchor, WatermarkContent,
+    WatermarkOpacity, WatermarkPlacement, WatermarkShape, MAX_EXPORT_EDGE, MAX_EXPORT_PIXELS,
 };
 pub(crate) use gpu::{
     gpu_working_set_is_limited, resample_geometry, scale_with_mobile_export_tile, ExportTileShape,

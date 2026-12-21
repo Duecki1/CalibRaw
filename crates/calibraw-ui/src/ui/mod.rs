@@ -27,6 +27,7 @@ pub(crate) mod sidebar;
 pub(crate) mod swipe;
 pub(crate) mod tab_transition;
 pub(crate) mod theme;
+pub(crate) mod tile_map;
 pub(crate) mod top_bar;
 
 use crate::i18n::{tr, tr_fmt};

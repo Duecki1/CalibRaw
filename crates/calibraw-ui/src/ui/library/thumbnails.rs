@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::photo_flight::Thumbnail;
 
 mod developed;
 mod loaders;
@@ -75,6 +76,19 @@ impl LibraryState {
                     .is_some_and(|size| size != [resident.width, resident.height]);
             }
         }
+    }
+
+    /// The thumbnail of `photo` with its saved crop, where the library has it.
+    pub(crate) fn photo_thumbnail(
+        &mut self,
+        photo: &LibraryLocator,
+        context: &egui::Context,
+    ) -> Option<Thumbnail> {
+        let (texture, size, _) = match photo {
+            LibraryLocator::Desktop(path) => self.desktop_loading_thumbnail_for_path(path, context),
+            LibraryLocator::Android { uri } => self.android_loading_thumbnail_for_uri(uri, context),
+        }?;
+        Some(Thumbnail { texture, size })
     }
 
     pub(crate) fn install_developed_thumbnail(

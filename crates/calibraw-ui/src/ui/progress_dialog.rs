@@ -10,6 +10,7 @@ use eframe::egui::{self, Ui};
 use crate::app::{ForegroundProgress, ForegroundProgressValue};
 use crate::i18n::tr;
 use crate::ui::progress_tips::ProgressTipView;
+use crate::ui::tile_map::TileMap;
 
 /// Whether a [`ProgressDialog`] offers Cancel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +80,8 @@ impl ShownProgress {
 pub(crate) struct ProgressDialog<'a> {
     pub(crate) id: &'a str,
     pub(crate) title: &'a str,
+    /// The photo filling in as its tiles are done, above the progress.
+    pub(crate) tiles: Option<&'a TileMap>,
     pub(crate) progress: &'a ForegroundProgress,
     pub(crate) cancel: ProgressCancel,
     /// A problem the task met and carries on past, such as photos that
@@ -93,6 +96,7 @@ impl ProgressDialog<'_> {
         let Self {
             id,
             title,
+            tiles,
             progress,
             cancel,
             warning,
@@ -101,6 +105,10 @@ impl ProgressDialog<'_> {
         let stopping = cancel == ProgressCancel::Stopping;
         let body = |ui: &mut Ui| {
             let (fraction, units) = measure(&progress.value);
+            if let Some(tiles) = tiles {
+                tiles.show(ui, stopping);
+                ui.add_space(moduwu_design::SPACE_MD);
+            }
             progress_rows(ui, &progress.phase, fraction, title, stopping);
             let detail = if stopping {
                 Some(tr("Stopping at the next safe point…"))

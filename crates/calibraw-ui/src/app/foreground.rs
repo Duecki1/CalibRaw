@@ -95,6 +95,7 @@ impl CalibRawApp {
         if (ProgressDialog {
             id: "foreground-operation-progress",
             title: kind.title(),
+            tiles: None,
             progress: &progress,
             cancel,
             warning: None,

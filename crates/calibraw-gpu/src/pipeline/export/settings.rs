@@ -261,6 +261,10 @@ impl ExportMetadata {
 
 #[derive(Debug)]
 pub enum ExportEvent {
+    /// Where the photo's tiles lie. Sent once, before the first step or tile.
+    TileLayout(ExportTileLayout),
+    /// `completed_tiles` of the final tiles are done: the first ones of
+    /// [`ExportTileLayout::final_tiles`].
     Progress {
         completed_tiles: usize,
         total_tiles: usize,
@@ -273,6 +277,36 @@ pub enum ExportEvent {
     WaitingForGpu { waited: Duration },
     /// The finished file, or a carousel's first slide.
     Finished(Result<PathBuf, String>),
+}
+
+/// The tiles of an export. Every pass renders them in this order, so a count
+/// of completed tiles also tells which ones they are: the prepasses count
+/// `tiles`, the final pass [`Self::final_tiles`].
+#[derive(Clone, Debug)]
+pub struct ExportTileLayout {
+    /// Width and height of the source, in pixels.
+    pub source_size: [u32; 2],
+    /// How the source is placed in the exported photo.
+    pub geometry: GeometryTransform,
+    /// The core of every tile, in source pixels.
+    pub tiles: Vec<NativeRect>,
+    /// The part of the source the export reads, in source pixels.
+    pub region: NativeRect,
+}
+
+impl ExportTileLayout {
+    /// The tiles the final pass renders: those that meet the region.
+    pub fn final_tiles(&self) -> impl Iterator<Item = NativeRect> + '_ {
+        self.tiles
+            .iter()
+            .copied()
+            .filter(|tile| self.is_final(*tile))
+    }
+
+    /// Whether the final pass renders `tile`.
+    pub fn is_final(&self, tile: NativeRect) -> bool {
+        tile.intersect(self.region).is_some()
+    }
 }
 
 /// A step of a tiled export other than rendering its final tiles

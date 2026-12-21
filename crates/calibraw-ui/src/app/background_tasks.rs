@@ -63,6 +63,7 @@ impl CalibRawApp {
         if (ProgressDialog {
             id: dialog_id,
             title: &task.title,
+            tiles: task.tiles.as_ref(),
             progress: &progress,
             cancel,
             warning: None,
@@ -156,6 +157,7 @@ fn export_task_view(task: &ExportTask) -> BackgroundTaskView {
         detail: task.phase.clone(),
         progress: measurable.then_some(task.progress.clamp(0.0, 1.0)),
         steps: task.steps_text(),
+        tiles: task.tiles.clone(),
         cancelling: task.cancelling,
     }
 }

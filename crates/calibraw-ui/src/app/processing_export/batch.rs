@@ -6,6 +6,7 @@ use crate::pipeline::FilmSettlement;
 
 use super::export::{ai_denoise_phase, run_export_item};
 use crate::platform::ExportPublishResult;
+use crate::ui::library::LibraryLocator;
 
 pub(in crate::app) fn batch_export_overall_fraction(
     completed: usize,
@@ -118,8 +119,14 @@ fn spawn_desktop_library_batch_export(
                                 completed_tiles,
                                 total_tiles,
                             },
-                            // Steps change only the phase, which the export's
-                            // own repaint tick shows, so they request no repaint.
+                            // The layout and steps change only the phase and the
+                            // tile map, which the export's own repaint tick shows,
+                            // so they request no repaint.
+                            ExportItemEvent::Render(ExportEvent::TileLayout(layout)) => {
+                                let _ =
+                                    worker_sender.send(LibraryBatchExportEvent::TileLayout(layout));
+                                return;
+                            }
                             ExportItemEvent::Render(ExportEvent::Step(progress)) => {
                                 let _ = worker_sender.send(LibraryBatchExportEvent::Step(progress));
                                 return;
@@ -593,13 +600,18 @@ impl CalibRawApp {
                 return;
             };
 
+            let picture = self.library.photo_thumbnail(
+                &LibraryLocator::Android {
+                    uri: target.uri.clone(),
+                },
+                &self.egui_ctx,
+            );
             if let Some(task) = self.export.task.as_mut() {
                 task.phase = tr_fmt(
                     "Opening {display_name}…",
                     &[("display_name", &target.display_name())],
                 );
-                task.completed_tiles = 0;
-                task.total_tiles = 0;
+                task.begin_photo(picture);
             }
             let display_name = target.display_name().to_owned();
             match self
@@ -1152,14 +1164,15 @@ impl CalibRawApp {
         for event in events {
             match event {
                 LibraryBatchExportEvent::Started { job } => {
+                    let picture = self.library.photo_thumbnail(
+                        &LibraryLocator::Desktop(job.source.clone()),
+                        &self.egui_ctx,
+                    );
                     if let Some(batch) = self.export.batch.as_mut() {
                         batch.current = Some(LibraryBatchExportJob::File(job));
                     }
                     if let Some(task) = self.export.task.as_mut() {
-                        task.completed_tiles = 0;
-                        task.total_tiles = 0;
-                        task.step = None;
-                        task.steps = None;
+                        task.begin_photo(picture);
                         task.phase = tr("Rendering image…").to_owned();
                     }
                     self.update_library_batch_export_progress();
@@ -1174,13 +1187,15 @@ impl CalibRawApp {
                     total_tiles,
                 } => {
                     if let Some(task) = self.export.task.as_mut() {
-                        task.completed_tiles = completed_tiles;
-                        task.total_tiles = total_tiles;
-                        task.step = None;
-                        task.begin_stage(ExportStage::Tiles);
+                        task.show_final_tiles(completed_tiles, total_tiles);
                         task.phase = tr("Rendering image…").to_owned();
                     }
                     self.update_library_batch_export_progress();
+                }
+                LibraryBatchExportEvent::TileLayout(layout) => {
+                    if let Some(task) = self.export.task.as_mut() {
+                        task.place_tiles(&layout);
+                    }
                 }
                 LibraryBatchExportEvent::Step(progress) => {
                     if let Some(task) = self.export.task.as_mut() {

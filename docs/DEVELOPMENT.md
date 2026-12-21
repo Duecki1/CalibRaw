@@ -563,6 +563,8 @@ canvases, mask cards, and colour controls in their existing components.
   (`ui::theme::apply_motion`), as the UI review does. An animation with a length
   of its own passes it through `ui::guide::motion::seconds`, and one that
   repaints by itself asks `motion::enabled`. Spinners and progress stay.
+  Beside running work use `components::spinner`, not egui's `ui.spinner()`,
+  which repaints the window at the display's full rate.
 - Between the Library, Develop and Settings, what the last tab showed fades out
   over the new one (`ui::tab_transition`), which draws at rest and takes input
   from the first frame. It compares the tab each frame is laid out for, so a
@@ -626,9 +628,14 @@ canvases, mask cards, and colour controls in their existing components.
   so word them to be read outside the app. Every blocking progress dialog is a
   `ui::progress_dialog::ProgressDialog`, and progress in panels and
   dropdowns uses its `progress_rows` (phase, percent and
-  `moduwu_design::progress_bar`). The dialogs and the task indicator's
-  dropdown end with a tip (`ui/progress_tips.rs`, taking turns every few
-  seconds, `app/progress_tips.rs`); panels show none. A tip states something
+  `moduwu_design::progress_bar`). An export of tiles also shows the photo
+  filling in above them (`ui/tile_map.rs`): the Library's thumbnail, lit from
+  the layout the export sends once (`ExportEvent::TileLayout`) and the tile
+  counts it reports anyway. It must stay free for the export: no readback, no
+  message per tile and no repaints of its own. The dialogs and the task
+  indicator's dropdown end with a tip (`ui/progress_tips.rs`, taking turns
+  every few seconds, `app/progress_tips.rs`); panels show none. A
+  tip states something
   true on every device it shows on, giving a wording per device where taps,
   clicks or the place of a control differ. It names a feature by its label
   in the app and adds its translations in the same change.

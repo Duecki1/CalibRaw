@@ -181,11 +181,13 @@ where
         raw.prime_highlight_model(exposure);
     }
     let plan = TilePlan::new(raw.width, raw.height, tile_spec);
-    let total_tiles = plan
-        .tiles
-        .iter()
-        .filter(|tile| core_rect(**tile).intersect(region).is_some())
-        .count();
+    let layout = ExportTileLayout {
+        source_size: [raw.width, raw.height],
+        geometry,
+        tiles: plan.tiles.iter().copied().map(core_rect).collect(),
+        region,
+    };
+    let total_tiles = layout.final_tiles().count();
     calibraw_core::diagnostics::record(format!(
         "Tiled export plan: source={}x{} region={}x{}+{}+{} requested_output={}x{} tiles={} final_tiles={} core={} halo={} linear_row_stream=f32",
         raw.width,
@@ -201,6 +203,7 @@ where
         tile_spec.core_edge,
         tile_spec.halo,
     ));
+    let _ = events.send(ExportEvent::TileLayout(layout));
     let first = *plan
         .tiles
         .first()

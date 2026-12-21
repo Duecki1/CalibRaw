@@ -31,6 +31,7 @@ fn test_export_task() -> ExportTask {
         total_tiles: 10,
         step: None,
         steps: None,
+        tiles: None,
         cancelling: false,
         publish_folder: None,
     }
