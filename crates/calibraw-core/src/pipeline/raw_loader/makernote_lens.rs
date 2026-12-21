@@ -1,7 +1,7 @@
 //! Lens names that a camera's maker note records only as an ID, looked up in
-//! Rawler's lens table. Pentax bodies write no EXIF lens name at all, and OM
-//! Digital bodies name newer versions of lenses that Lensfun files under the
-//! earlier version's name.
+//! Rawler's lens table. Pentax bodies and Nikon's F-mount bodies write no
+//! EXIF lens name at all, and OM Digital bodies name newer versions of lenses
+//! that Lensfun files under the earlier version's name.
 
 use super::LoadedRaw;
 use rawler::lens::{get_lenses, LensDescription};
@@ -9,6 +9,7 @@ use rawler::lens::{get_lenses, LensDescription};
 /// Rawler's mount names for the lenses these IDs identify.
 const PENTAX_MOUNT: &str = "k-mount";
 const MFT_MOUNT: &str = "MFT-mount";
+const NIKON_F_MOUNT: &str = "F-mount";
 
 /// Records `lens` as the maker note's lens, and as the lens itself when the
 /// EXIF data names none, so the Info panel and exports show it too.
@@ -23,8 +24,8 @@ pub(super) fn record(raw: &mut LoadedRaw, lens: Option<&LensDescription>) {
     raw.makernote_lens_model.clone_from(&lens.lens_name);
 }
 
-/// The lens a LibRaw maker-note `LensID` names, read as Pentax or Olympus
-/// encodes it by `camera_make`. Other makers' IDs are not looked up.
+/// The lens a LibRaw maker-note `LensID` names, read as Pentax, Olympus or
+/// Nikon encodes it by `camera_make`. Other makers' IDs are not looked up.
 pub(super) fn from_libraw_id(
     camera_make: &str,
     lens_id: u64,
@@ -54,9 +55,41 @@ pub(super) fn from_libraw_id(
             }),
             focal_length,
         )
+    } else if make.contains("nikon") {
+        nikon_f(lens_id, focal_length)
     } else {
         None
     }
+}
+
+/// The F-mount lens of a Nikon composite lens ID. LibRaw packs the maker
+/// note's LensIDNumber, LensFStops, MinFocalLength, MaxFocalLength,
+/// MaxApertureAtMinFocal, MaxApertureAtMaxFocal, MCUVersion and LensType into
+/// `LensID`, first byte highest (`LibRaw::processNikonLensData` in
+/// `src/metadata/nikon.cpp`), with the LensType bit of an FT-1 adapter
+/// cleared. Rawler keys its table by the same eight bytes in that order
+/// (`NefLensDataF::composite_id`), and marks lenses that share an ID with a
+/// suffix: `… 02.1`, `… 02.2`. For a Z-mount lens, which its body names in
+/// the EXIF data, LibRaw stores a 16-bit ID instead.
+fn nikon_f(lens_id: u64, focal_length: f32) -> Option<&'static LensDescription> {
+    if lens_id <= 0xffff {
+        return None;
+    }
+    let id = lens_id
+        .to_be_bytes()
+        .map(|byte| format!("{byte:02X}"))
+        .join(" ");
+    unique_name(
+        get_lenses().iter().filter(|lens| {
+            lens.mount == NIKON_F_MOUNT
+                && lens
+                    .identifiers
+                    .nikon_id
+                    .as_deref()
+                    .is_some_and(|key| key.split('.').next() == Some(id.as_str()))
+        }),
+        focal_length,
+    )
 }
 
 /// The lens a Pentax DNG names in its `DNGPrivateData`: Pentax writes its

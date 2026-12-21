@@ -82,6 +82,11 @@ struct LensQuery<'a> {
     make: &'a str,
     model: &'a str,
     focal_length: f32,
+    /// The lens maker when the name comes from a Nikon lens ID
+    /// ([`nikon_id_lens_make`]): a profile that is not the name itself must
+    /// then be by this maker and name the same optics
+    /// ([`ProfileNames::agrees_with_table`]).
+    table_make: Option<&'a str>,
 }
 
 /// Whether an automatic match may use Lensfun's camera-filtered name search or
@@ -103,10 +108,12 @@ pub(super) fn find_auto_lens(
     catalog: &[LensfunLens],
     scope: AutoMatchScope,
 ) -> Option<LensfunLens> {
+    let table_make = nikon_id_lens_make(raw);
     let exif = LensQuery {
         make: &raw.lens_make,
         model: &raw.lens_model,
         focal_length: raw.focal_length,
+        table_make,
     };
     if let Some(found) = find_named_lens(database, camera, &exif, catalog, scope) {
         return Some(found);
@@ -117,6 +124,7 @@ pub(super) fn find_auto_lens(
             make: "",
             model: makernote,
             focal_length: raw.focal_length,
+            table_make,
         };
         if let Some(found) = find_named_lens(database, camera, &query, catalog, scope) {
             return Some(found);
@@ -131,6 +139,18 @@ pub(super) fn find_auto_lens(
         return built_in_lens(database, camera, &exif, catalog);
     }
     None
+}
+
+/// The lens maker of a Nikon body whose maker note's lens ID names the lens
+/// (`raw_loader::makernote_lens`). Rawler's table names an F-mount lens in
+/// ExifTool's words, such as `Tokina AT-X 287 AF (AF 28-70mm f/2.8)`, which
+/// Lensfun's loose search and the ranking take for another maker's lens or
+/// another focal range: on a D5600, more than 30 of the 358 profiles the
+/// table's 518 names found.
+fn nikon_id_lens_make(raw: &LoadedRaw) -> Option<&str> {
+    (!raw.makernote_lens_model.trim().is_empty()
+        && raw.camera_make.to_ascii_lowercase().contains("nikon"))
+    .then_some(raw.lens_make.as_str())
 }
 
 /// Whether `camera` is the RAW's body rather than a loose match to another of
@@ -231,16 +251,23 @@ fn find_named_lens(
         }
     }
 
+    let agrees = |found: &LensfunLens| names.agrees_with_table(raw, found);
     if scope == AutoMatchScope::Compatible
         && camera.is_some()
         && candidates.len() == 1
         && profile_supports_capture(database, camera, raw, &candidates[0])
     {
-        return candidates.into_iter().next();
+        // A table name's lone hit can be another lens; the whole catalog may
+        // still hold its own.
+        if agrees(&candidates[0]) {
+            return candidates.into_iter().next();
+        }
+        return optics_match(database, camera, raw, &names, catalog).filter(agrees);
     }
 
     ranked_match(database, camera, raw, &names, candidates)
-        .or_else(|| optics_match(database, camera, raw, &names, catalog))
+        .filter(agrees)
+        .or_else(|| optics_match(database, camera, raw, &names, catalog).filter(agrees))
 }
 
 /// Every model name of each profile, by the name `lens_name` shows. Lensfun
@@ -285,6 +312,22 @@ impl ProfileNames {
             );
         }
         models
+    }
+
+    /// Whether `found` may stand for the lens `raw` names: always for an EXIF
+    /// name, and for a name from Rawler's table ([`LensQuery::table_make`])
+    /// when `found` is by that maker and one of its names has the same focal
+    /// range and aperture.
+    fn agrees_with_table(&self, raw: &LensQuery<'_>, found: &LensfunLens) -> bool {
+        let Some(make) = raw.table_make else {
+            return true;
+        };
+        maker_is_compatible(make, raw.model, &found.maker)
+            && lens_optics(raw.model).is_some_and(|optics| {
+                self.models(found)
+                    .into_iter()
+                    .any(|model| lens_optics(model) == Some(optics))
+            })
     }
 }
 
