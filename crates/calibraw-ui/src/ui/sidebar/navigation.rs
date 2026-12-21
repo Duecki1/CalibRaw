@@ -114,14 +114,9 @@ impl Sidebar {
         )
     }
 
-    /// Tool-specific actions other than resets: Presets group/import, Mask
-    /// export, and Export's Edit Replay and mask export. Returns whether any
-    /// row was added.
-    pub(crate) fn show_tool_extra_actions(
-        ui: &mut Ui,
-        app: &mut CalibRawApp,
-        frame: &eframe::Frame,
-    ) -> bool {
+    /// Tool-specific actions other than resets: Presets group/import, and mask
+    /// export in Masks and Export. Returns whether any row was added.
+    pub(crate) fn show_tool_extra_actions(ui: &mut Ui, app: &mut CalibRawApp) -> bool {
         use egui_phosphor::bold as icons;
         let item =
             |ui: &mut Ui, enabled: bool, icon: moduwu_design::Glyph<'static>, label: &str| {
@@ -167,17 +162,6 @@ impl Sidebar {
                 true
             }
             SidebarTab::Export => {
-                // Media-library platforms show Replay beside Export.
-                if app.caps().has_folders()
-                    && item(
-                        ui,
-                        app.can_export(),
-                        moduwu_design::Icon::Film.into(),
-                        tr("Create Edit Replay…"),
-                    )
-                {
-                    app.create_edit_replay(frame);
-                }
                 if item(
                     ui,
                     !app.masks.stack.masks.is_empty() && app.can_export(),
@@ -331,7 +315,7 @@ impl Sidebar {
     /// tutorial. An action closes the menu.
     pub(crate) fn show_panel_actions(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         use egui_phosphor::bold as icons;
-        let mut had_section = Self::show_tool_extra_actions(ui, app, frame);
+        let mut had_section = Self::show_tool_extra_actions(ui, app);
         if Self::has_tool_reset_actions(app) {
             if had_section {
                 ui.separator();
@@ -375,7 +359,7 @@ impl Sidebar {
             ui.spacing_mut().scroll = moduwu_design::solid_scroll_style(ui);
 
             if app.ui.sidebar_tab == SidebarTab::Export {
-                let height = moduwu_design::labelled_icon_button_height(ui.ctx());
+                let height = Self::export_action_height(ui, app);
                 crate::ui::layout::pinned_panel_row(ui, "develop-export-action", height, |ui| {
                     Self::show_export_action(ui, app, frame)
                 });

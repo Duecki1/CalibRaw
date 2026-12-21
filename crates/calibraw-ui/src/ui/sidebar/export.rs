@@ -466,6 +466,17 @@ fn export_metadata_card(ui: &mut Ui, settings: &mut crate::pipeline::ExportSetti
 }
 
 impl Sidebar {
+    /// How tall [`Self::show_export_action`] is: one row where the replay sits
+    /// beside Export, two where it sits above.
+    pub(super) fn export_action_height(ui: &Ui, app: &CalibRawApp) -> f32 {
+        let row = moduwu_design::labelled_icon_button_height(ui.ctx());
+        if app.caps().has_media_library() {
+            row
+        } else {
+            row * 2.0 + ui.spacing().item_spacing.y
+        }
+    }
+
     pub(super) fn show_export_action(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         let carousel = app.carousel_view();
         let export_enabled = app.can_export() && app.export_file_size().exportable();
@@ -535,6 +546,25 @@ impl Sidebar {
             })
             .inner
         } else {
+            // The replay has a row of its own above Export.
+            let replay_label = tr("Export edit as Replay…");
+            let replay = ui
+                .add_enabled_ui(app.can_export(), |ui| {
+                    let width = ui.available_width().max(1.0);
+                    moduwu_design::labelled_icon_button(
+                        ui,
+                        moduwu_design::ButtonKind::Secondary,
+                        Some(moduwu_design::Icon::Film),
+                        replay_label,
+                        Some(width),
+                    )
+                })
+                .inner
+                // A narrow panel truncates the label.
+                .on_hover_text(replay_label);
+            if replay.clicked() {
+                app.create_edit_replay(frame);
+            }
             ui.add_enabled_ui(export_enabled, |ui| {
                 let width = ui.available_width().max(1.0);
                 moduwu_design::primary_button(ui, export_label, width)
@@ -683,8 +713,6 @@ impl Sidebar {
                 }
 
                 ui.add_space(moduwu_design::SPACE_SM);
-                // The edit replay is in the panel's ⋯ menu, and beside Export
-                // where photos are published.
                 if app.edit_in_support() != crate::platform::EditInSupport::Unavailable {
                     Self::show_edit_in_action(ui, app, _frame);
                 }

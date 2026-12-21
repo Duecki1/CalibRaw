@@ -109,7 +109,7 @@ pub(crate) const PROGRESS_TIPS: [ProgressTip; 23] = [
     did_you_know(TipText::Storage {
         media_library:
             "Replay, beside Export, turns your edit into a short video of how it came together.",
-        folders: "Create Edit Replay, in the Export panel's ⋯ menu, turns your edit into a short video of how it came together.",
+        folders: "Export edit as Replay, above Export, turns your edit into a short video of how it came together.",
     }),
     did_you_know(TipText::Any(
         "Add an effect inside a mask to apply it only there, such as Glow on the sky.",

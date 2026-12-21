@@ -456,7 +456,7 @@ impl TopBar {
             );
             if Sidebar::has_tool_extra_actions(app) {
                 ui.separator();
-                Sidebar::show_tool_extra_actions(ui, app, frame);
+                Sidebar::show_tool_extra_actions(ui, app);
             }
             if app.tutorial_available() {
                 ui.separator();
