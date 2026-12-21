@@ -437,12 +437,25 @@ pub(crate) struct LensCorrectionState {
     pub catalog: LensfunCatalog,
     pub selected_maker: String,
     pub selected_model: String,
+    /// A brand chosen in the Lens Corrections card whose lens is not picked
+    /// yet ([`Self::choose_maker`]). It is no part of the edit.
+    browsed: Option<BrowsedMaker>,
     /// What is applied: the selected profile, or instead of it hand-set or
     /// built-in corrections.
     pub source: LensSource,
     /// Whether the photo carries a built-in lens correction
     /// (`LoadedRaw::embedded_lens_warp`).
     pub built_in_available: bool,
+}
+
+/// A brand whose lenses the Lens Corrections card lists while the selected
+/// profile, of another brand or none, stays the photo's.
+#[derive(Clone, Debug)]
+struct BrowsedMaker {
+    maker: String,
+    /// The selected maker and model when the brand was chosen. The brand is
+    /// forgotten once they change otherwise: by an undo, a paste or a preset.
+    selected: (String, String),
 }
 
 /// The modes of the Lens Corrections card's selector.
@@ -504,6 +517,7 @@ impl LensCorrectionState {
                 .as_ref()
                 .map(|lens| lens.model.clone())
                 .unwrap_or_default(),
+            browsed: None,
             catalog,
             source,
             built_in_available,
@@ -599,6 +613,66 @@ impl LensCorrectionState {
             model: self.selected_model.clone(),
             corrections: self.corrections,
         })
+    }
+
+    /// The brand the card shows and lists the lenses of: the one being
+    /// browsed, otherwise the selected profile's.
+    pub(crate) fn shown_maker(&self) -> &str {
+        self.browsed_maker().unwrap_or(&self.selected_maker)
+    }
+
+    /// The lens the card shows: the selected profile's, or none while
+    /// another brand is browsed.
+    pub(crate) fn shown_model(&self) -> &str {
+        if self.browsed_maker().is_some() {
+            ""
+        } else {
+            &self.selected_model
+        }
+    }
+
+    fn browsed_maker(&self) -> Option<&str> {
+        self.browsed
+            .as_ref()
+            .filter(|browsed| {
+                browsed.selected.0 == self.selected_maker
+                    && browsed.selected.1 == self.selected_model
+            })
+            .map(|browsed| browsed.maker.as_str())
+    }
+
+    /// Shows `maker`'s lenses in the card and returns whether the selected
+    /// profile changed. A brand names no profile, and its first lens need not
+    /// fit the camera, so the selected profile stays until a lens is chosen
+    /// ([`Self::choose_model`]); only the brand of the automatic match
+    /// selects that match.
+    pub(crate) fn choose_maker(&mut self, maker: String) -> bool {
+        self.browsed = None;
+        if maker.eq_ignore_ascii_case(&self.selected_maker) {
+            return false;
+        }
+        let automatic = self
+            .catalog
+            .auto_match
+            .as_ref()
+            .filter(|lens| lens.maker.eq_ignore_ascii_case(&maker));
+        if let Some(lens) = automatic {
+            self.selected_maker.clone_from(&lens.maker);
+            self.selected_model.clone_from(&lens.model);
+            return true;
+        }
+        self.browsed = Some(BrowsedMaker {
+            maker,
+            selected: (self.selected_maker.clone(), self.selected_model.clone()),
+        });
+        false
+    }
+
+    /// Selects the lens `model` of the shown brand.
+    pub(crate) fn choose_model(&mut self, model: String) {
+        self.selected_maker = self.shown_maker().to_owned();
+        self.selected_model = model;
+        self.browsed = None;
     }
 
     pub(crate) fn makers(&self) -> Vec<String> {
