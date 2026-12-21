@@ -3,8 +3,8 @@ pub use replay::ReplayVideoEncoder;
 
 use android_activity::AndroidApp;
 use jni::{
-    errors::LogContextErrorAndDefault,
-    objects::{JClass, JIntArray, JObject, JString},
+    errors::{LogContextErrorAndDefault, ThrowRuntimeExAndDefault},
+    objects::{JByteArray, JByteBuffer, JClass, JIntArray, JObject, JString},
     refs::Global,
     EnvUnowned, JValue, JavaVM,
 };

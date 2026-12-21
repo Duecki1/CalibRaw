@@ -1,6 +1,6 @@
 //! Desktop replay encoding through an FFmpeg child process (H.264, MP4).
 
-use super::REPLAY_FPS;
+use super::video::REPLAY_FPS;
 use crate::i18n::{tr, tr_fmt};
 use std::ffi::OsString;
 use std::io::Write as _;
@@ -68,11 +68,14 @@ impl ReplayFrameWriter {
         })
     }
 
-    pub(super) fn write_frame(&mut self, rgb: &[u8]) -> Result<(), String> {
-        self.stdin
+    /// `rgb` as the next `count` frames.
+    pub(super) fn write_frames(&mut self, rgb: &[u8], count: u32) -> Result<(), String> {
+        let stdin = self
+            .stdin
             .as_mut()
-            .ok_or_else(|| tr("FFmpeg video input pipe is closed").to_owned())?
-            .write_all(rgb)
+            .ok_or_else(|| tr("FFmpeg video input pipe is closed").to_owned())?;
+        (0..count)
+            .try_for_each(|_| stdin.write_all(rgb))
             .map_err(|error| {
                 tr_fmt(
                     "Could not send replay frame to FFmpeg: {error}",
@@ -108,19 +111,16 @@ impl ReplayFrameWriter {
             Err(tr_fmt("FFmpeg failed: {detail}", &[("detail", &detail)]))
         }
     }
+}
 
-    pub(super) fn cancel(&mut self) {
+/// Stops an encoder that was not finished.
+impl Drop for ReplayFrameWriter {
+    fn drop(&mut self) {
         self.stdin.take();
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
-    }
-}
-
-impl Drop for ReplayFrameWriter {
-    fn drop(&mut self) {
-        self.cancel();
     }
 }
 

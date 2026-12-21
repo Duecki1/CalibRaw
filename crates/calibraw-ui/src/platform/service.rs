@@ -301,8 +301,9 @@ pub(crate) struct TaskOutcome {
 
 /// Encodes replay frames into a video file through the platform's codec.
 pub(crate) trait ReplayVideoEncoder: Send {
-    /// One NV12 frame of the size the encoder was started with.
-    fn write_frame(&mut self, yuv: &[u8]) -> Result<(), String>;
+    /// One planar YUV 4:2:0 frame (Y, U, V) of the size the encoder was
+    /// started with, as the next `count` frames.
+    fn write_frames(&mut self, yuv: &[u8], count: u32) -> Result<(), String>;
     fn finish(self: Box<Self>) -> Result<(), String>;
 }
 

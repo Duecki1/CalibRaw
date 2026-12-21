@@ -2,6 +2,7 @@ use super::{
     reflect_index, CompactPixelMap, DemosaicMode, DenoiseQuality, ExposureParams, FilmSource,
     HighlightReconstructionMethod, LoadedRaw, MaskEffect, MaskStack, SharpenMethod, WhiteBalance,
 };
+use crate::luts::ResolvedLook;
 use rayon::prelude::*;
 
 mod ai_denoised_regions;
@@ -47,6 +48,24 @@ pub fn affected_stage(before: &ExposureParams, after: &ExposureParams) -> Option
     } else {
         Some(ProcessingStage::Output)
     }
+}
+
+/// The first stage a look changed from `before` to `after` reaches: tone
+/// analysis measures the scene with a camera look's exposure and balance, and
+/// the table is applied to the output. `None` when both render alike.
+pub fn affected_look_stage(
+    before: Option<&ResolvedLook>,
+    after: Option<&ResolvedLook>,
+) -> Option<ProcessingStage> {
+    if before == after {
+        return None;
+    }
+    let scene = |look: Option<&ResolvedLook>| look.map(ResolvedLook::scene).unwrap_or_default();
+    Some(if scene(before) == scene(after) {
+        ProcessingStage::Output
+    } else {
+        ProcessingStage::Tone
+    })
 }
 
 /// The settings that make the RAW reconstruction stage run again when they change.

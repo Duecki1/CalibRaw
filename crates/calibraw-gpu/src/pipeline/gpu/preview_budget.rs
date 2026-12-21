@@ -3,7 +3,8 @@
 //! navigation graph and an export tile, so each preview graph's edge is
 //! bounded against a share of it with the same accounting that admits the
 //! allocation (`build_gpu_resource_plan`); and a caller can ask what a graph
-//! of any size reserves before building one.
+//! of any size reserves, or how large one may be for a worker that renders the
+//! whole photo beside the previews, before building one.
 
 use super::resources::{
     build_gpu_resource_plan, gpu_working_set_limit_bytes, holds_clipping_texture,
@@ -127,6 +128,30 @@ fn mobile_export_tile_budget(limit: u64, available: Option<u64>) -> u64 {
             .min(available / MOBILE_EXPORT_AVAILABLE_MEMORY_DIVISOR)
             .max(MOBILE_EXPORT_HEADROOM_BYTES)
     })
+}
+
+/// The largest worker graph where the backend reports no GPU memory.
+const UNREPORTED_WORKER_GRAPH_BYTES: u64 = 1536 * 1024 * 1024;
+/// Share of the adapter's free memory, as a divisor, a worker's graph may
+/// take on a computer: half.
+const WORKER_GRAPH_FREE_DIVISOR: u64 = 2;
+
+/// The GPU bytes a graph of the whole photo may reserve that a worker renders
+/// on `device` beside the open previews. A phone or tablet gives it what the
+/// previews leave for an export tile ([`mobile_export_tile_budget`]): exports
+/// and the work that needs such a graph never run together. A computer gives
+/// it half of the memory its adapter reports free.
+pub fn worker_graph_budget_bytes(device: &wgpu::Device) -> u64 {
+    match gpu_working_set_limit_bytes() {
+        u64::MAX => crate::memory::adapter_memory(device)
+            .map_or(UNREPORTED_WORKER_GRAPH_BYTES, |memory| {
+                memory.available() / WORKER_GRAPH_FREE_DIVISOR
+            }),
+        limit => mobile_export_tile_budget(
+            limit,
+            calibraw_core::system_memory::available_memory_bytes(),
+        ),
+    }
 }
 
 /// `bytes`, sized for the 384 MiB floor, scaled with `limit`.
@@ -298,6 +323,22 @@ impl RawGpuPipeline {
         .map_or(u64::MAX, |plan| plan.admitted_gpu_bytes)
     }
 
+    /// The longest edge up to `requested` a proxy of the whole of `raw` may
+    /// have for a worker to render it on `device`
+    /// ([`worker_graph_budget_bytes`]) with `mask_layers` mask layers.
+    pub fn worker_graph_edge(
+        device: &wgpu::Device,
+        raw: &LoadedRaw,
+        requested: u32,
+        mask_layers: usize,
+    ) -> u32 {
+        let budget = worker_graph_budget_bytes(device);
+        let requested = requested.min(device.limits().max_texture_dimension_2d);
+        largest_fitting_edge(raw.width, raw.height, requested, |[width, height]| {
+            Self::preview_admitted_bytes(width, height, raw.cfa_kind, mask_layers) <= budget
+        })
+    }
+
     /// The longest edge up to `requested` whose graph reserves at most
     /// `resident_bytes`.
     fn bounded_preview_edge_within(
@@ -308,34 +349,44 @@ impl RawGpuPipeline {
         shape: PreviewResourceShape,
         resident_bytes: u64,
     ) -> u32 {
-        let mut low = 1;
-        let mut high = requested.min(width.max(height)).max(1);
-        while low < high {
-            let edge = low + (high - low).div_ceil(2);
-            let fits = mobile_preview_resource_plan(width, height, edge, cfa_kind, shape)
-                .is_ok_and(|plan| plan.persistent_gpu_bytes <= resident_bytes);
-            if fits {
-                low = edge;
-            } else {
-                high = edge - 1;
-            }
-        }
-        low
+        largest_fitting_edge(width, height, requested, |extent| {
+            mobile_preview_resource_plan(extent, cfa_kind, shape)
+                .is_ok_and(|plan| plan.persistent_gpu_bytes <= resident_bytes)
+        })
     }
 }
 
-fn mobile_preview_resource_plan(
+/// The longest edge up to `requested`, and to that of a `width` by `height`
+/// source, at which the source's reduced extent `fits`; 1 when none does.
+fn largest_fitting_edge(
     width: u32,
     height: u32,
-    edge: u32,
+    requested: u32,
+    fits: impl Fn([u32; 2]) -> bool,
+) -> u32 {
+    let longest = width.max(height).max(1);
+    let extent = |edge: u32| {
+        let scale = f64::from(edge) / f64::from(longest);
+        [width, height].map(|size| (f64::from(size) * scale).ceil().max(1.0) as u32)
+    };
+    let mut low = 1;
+    let mut high = requested.clamp(1, longest);
+    while low < high {
+        let edge = low + (high - low).div_ceil(2);
+        if fits(extent(edge)) {
+            low = edge;
+        } else {
+            high = edge - 1;
+        }
+    }
+    low
+}
+
+fn mobile_preview_resource_plan(
+    [width, height]: [u32; 2],
     cfa_kind: CfaKind,
     shape: PreviewResourceShape,
 ) -> Result<GpuResourcePlan> {
-    let scale = (f64::from(edge) / f64::from(width.max(height).max(1))).min(1.0);
-    let (width, height) = (
-        (f64::from(width) * scale).ceil().max(1.0) as u32,
-        (f64::from(height) * scale).ceil().max(1.0) as u32,
-    );
     // The edge `compute_derived_geometry` picks on Android when the image
     // sizes the atlas.
     let mask_atlas_edge = shape

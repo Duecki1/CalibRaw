@@ -2,9 +2,11 @@
 //! to the canvas, transitions, stage titles and the brand outro. Frames are
 //! tightly packed 8-bit sRGB `rgb24` rows.
 
-use image::{imageops::FilterType, ImageBuffer, Rgb};
+use image::{imageops::FilterType, ImageBuffer, Rgba};
+use rayon::prelude::*;
 
 use crate::i18n::tr_fmt;
+use crate::pipeline::{downscale_display_rgba8, RawThumbnail};
 
 pub(super) const BRAND_TITLE: &str = "CalibRaw";
 /// Video text stays English: the bitmap font has only the letters it uses.
@@ -12,12 +14,8 @@ const BRAND_SUBTITLE: &str = "A fast, GPU-accelerated open source RAW editor.";
 
 const BRAND_ICON_PNG: &[u8] = include_bytes!("../../../../../packaging/icons/calibraw-256.png");
 
-/// A developed edit state at replay resolution.
-pub(super) struct RenderedStill {
-    pub(super) width: u32,
-    pub(super) height: u32,
-    pub(super) rgb: Vec<u8>,
-}
+/// Pixels composed at a time on one thread.
+const PARALLEL_PIXELS: usize = 64 * 1024;
 
 pub(super) fn even_dimension(value: u32) -> u32 {
     let value = value.max(2);
@@ -42,13 +40,11 @@ pub(super) fn replay_canvas_dimensions(width: u32, height: u32) -> (u32, u32) {
     (even_dimension(output_width), even_dimension(output_height))
 }
 
-/// Where [`fit_to_canvas`] places a still of `width` × `height`:
+/// Where a photo of `width` × `height` goes on the canvas:
 /// `[x, y, width, height]` in canvas pixels, centred and as large as fits.
 pub(super) fn fitted_rect(
-    width: u32,
-    height: u32,
-    canvas_width: u32,
-    canvas_height: u32,
+    [width, height]: [u32; 2],
+    [canvas_width, canvas_height]: [u32; 2],
 ) -> [u32; 4] {
     let scale = (canvas_width as f64 / width.max(1) as f64)
         .min(canvas_height as f64 / height.max(1) as f64);
@@ -66,29 +62,37 @@ pub(super) fn fitted_rect(
     ]
 }
 
+/// The canvas with `still` resampled into `photo_rect` ([`fitted_rect`]).
 pub(super) fn fit_to_canvas(
-    still: &RenderedStill,
-    canvas_width: u32,
-    canvas_height: u32,
+    still: &RawThumbnail,
+    photo_rect: [u32; 4],
+    [canvas_width, canvas_height]: [u32; 2],
 ) -> Vec<u8> {
-    let source = ImageBuffer::<Rgb<u8>, &[u8]>::from_raw(still.width, still.height, &still.rgb)
-        .expect("rendered replay still has a valid RGB byte count");
-    let [x0, y0, width, height] =
-        fitted_rect(still.width, still.height, canvas_width, canvas_height);
+    let [x0, y0, width, height] = photo_rect;
     let resized;
-    let pixels: &[u8] = if width == still.width && height == still.height {
-        &still.rgb
+    let pixels = if [width, height] == [still.width, still.height] {
+        &still.rgba
+    } else if width <= still.width && height <= still.height {
+        resized =
+            downscale_display_rgba8(&still.rgba, [still.width, still.height], [width, height]);
+        &resized
     } else {
-        resized = image::imageops::resize(&source, width, height, FilterType::Lanczos3);
-        resized.as_raw()
+        // A photo smaller than the video is enlarged.
+        let source =
+            ImageBuffer::<Rgba<u8>, _>::from_raw(still.width, still.height, still.rgba.as_slice())
+                .expect("a rendered still has the byte count of its size");
+        resized = image::imageops::resize(&source, width, height, FilterType::Lanczos3).into_raw();
+        &resized
     };
     let mut canvas = vec![18u8; canvas_width as usize * canvas_height as usize * 3];
-    for y in 0..height {
-        let source_start = y as usize * width as usize * 3;
-        let destination_start = ((y + y0) as usize * canvas_width as usize + x0 as usize) * 3;
-        let bytes = width as usize * 3;
-        canvas[destination_start..destination_start + bytes]
-            .copy_from_slice(&pixels[source_start..source_start + bytes]);
+    let photo_rows = canvas
+        .chunks_exact_mut(canvas_width as usize * 3)
+        .skip(y0 as usize);
+    for (row, source) in photo_rows.zip(pixels.chunks_exact(width as usize * 4)) {
+        let row = &mut row[x0 as usize * 3..][..width as usize * 3];
+        for (pixel, source) in row.chunks_exact_mut(3).zip(source.chunks_exact(4)) {
+            pixel.copy_from_slice(&source[..3]);
+        }
     }
     canvas
 }
@@ -98,14 +102,26 @@ pub(super) fn smootherstep(t: f32) -> f32 {
     t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 }
 
+/// `value`, a blend of 8-bit channels and so within 0 to 255, rounded to the
+/// nearest level. `f32::round` is a library call on x86-64, which keeps the
+/// loops below from being vectorized.
+fn to_level(value: f32) -> u8 {
+    (value + 0.5) as i32 as u8
+}
+
 pub(super) fn crossfade(a: &[u8], b: &[u8], amount: f32, output: &mut [u8]) {
+    const CHUNK: usize = PARALLEL_PIXELS * 3;
     let amount = amount.clamp(0.0, 1.0);
     let inverse = 1.0 - amount;
-    for ((out, left), right) in output.iter_mut().zip(a.iter()).zip(b.iter()) {
-        *out = (f32::from(*left) * inverse + f32::from(*right) * amount)
-            .round()
-            .clamp(0.0, 255.0) as u8;
-    }
+    output
+        .par_chunks_mut(CHUNK)
+        .zip(a.par_chunks(CHUNK))
+        .zip(b.par_chunks(CHUNK))
+        .for_each(|((output, a), b)| {
+            for ((out, left), right) in output.iter_mut().zip(a).zip(b) {
+                *out = to_level(f32::from(*left) * inverse + f32::from(*right) * amount);
+            }
+        });
 }
 
 /// The colour the editor shows a selected mask's area in.
@@ -121,43 +137,44 @@ const MASK_HIGHLIGHT_DIM: f32 = 0.4;
 /// `amount` from 0 (unchanged) to 1.
 pub(super) fn highlight_mask(frame: &mut [u8], coverage: &[u8], amount: f32) {
     let amount = amount.clamp(0.0, 1.0);
-    for (pixel, &covered) in frame.chunks_exact_mut(3).zip(coverage) {
-        let covered = f32::from(covered) / 255.0;
-        let dim = 1.0 - MASK_HIGHLIGHT_DIM * amount * (1.0 - covered);
-        let tint = MASK_HIGHLIGHT_ALPHA * amount * covered;
-        for (channel, highlight) in pixel.iter_mut().zip(MASK_HIGHLIGHT_RGB) {
-            let value = f32::from(*channel) * dim;
-            *channel = (value + (highlight - value) * tint)
-                .round()
-                .clamp(0.0, 255.0) as u8;
-        }
-    }
+    frame
+        .par_chunks_mut(PARALLEL_PIXELS * 3)
+        .zip(coverage.par_chunks(PARALLEL_PIXELS))
+        .for_each(|(frame, coverage)| {
+            for (pixel, &covered) in frame.chunks_exact_mut(3).zip(coverage) {
+                let covered = f32::from(covered) / 255.0;
+                let dim = 1.0 - MASK_HIGHLIGHT_DIM * amount * (1.0 - covered);
+                let tint = MASK_HIGHLIGHT_ALPHA * amount * covered;
+                for (channel, highlight) in pixel.iter_mut().zip(MASK_HIGHLIGHT_RGB) {
+                    let value = f32::from(*channel) * dim;
+                    *channel = to_level(value + (highlight - value) * tint);
+                }
+            }
+        });
 }
 
+/// `original` left of `divider`, a share of the width, and `final_edit` right
+/// of it, with a light line between them.
 pub(super) fn split_frame(
     original: &[u8],
     final_edit: &[u8],
     width: u32,
-    height: u32,
     divider: f32,
     output: &mut [u8],
 ) {
     let split_x = (divider.clamp(0.0, 1.0) * width as f32).round() as u32;
-    for y in 0..height {
-        for x in 0..width {
-            let index = (y as usize * width as usize + x as usize) * 3;
-            let source = if x < split_x { original } else { final_edit };
-            output[index..index + 3].copy_from_slice(&source[index..index + 3]);
-        }
-    }
     let divider_width = (width / 480).clamp(2, 5);
     let start = split_x.saturating_sub(divider_width / 2);
     let end = split_x.saturating_add(divider_width.div_ceil(2)).min(width);
-    for y in 0..height {
-        for x in start..end {
-            let index = (y as usize * width as usize + x as usize) * 3;
-            output[index..index + 3].copy_from_slice(&[238, 238, 238]);
-        }
+    let [row, split, start, end] = [width, split_x, start, end].map(|x| x as usize * 3);
+    for ((output, original), final_edit) in output
+        .chunks_exact_mut(row)
+        .zip(original.chunks_exact(row))
+        .zip(final_edit.chunks_exact(row))
+    {
+        output[..split].copy_from_slice(&original[..split]);
+        output[split..].copy_from_slice(&final_edit[split..]);
+        output[start..end].fill(238);
     }
 }
 
@@ -312,7 +329,10 @@ pub(super) fn brand_outro_frame(width: u32, height: u32) -> Result<Vec<u8>, Stri
         })?
         .into_rgb8();
     let short_edge = width.min(height);
-    let icon_side = ((short_edge as f32 * 0.18).round() as u32).clamp(96, 256);
+    // A very wide or tall crop makes a frame narrower than the smallest icon.
+    let icon_side = ((short_edge as f32 * 0.18).round() as u32)
+        .clamp(96, 256)
+        .min(short_edge);
     let icon = image::imageops::resize(&icon, icon_side, icon_side, FilterType::Lanczos3);
 
     let brand_scale =

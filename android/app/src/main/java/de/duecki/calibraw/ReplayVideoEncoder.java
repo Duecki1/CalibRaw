@@ -114,10 +114,17 @@ final class ReplayVideoEncoder implements AutoCloseable {
         return ((long) width << 32) | (height & 0xffff_ffffL);
     }
 
-    void writeFrame(byte[] yuv) throws Exception {
+    /** Encodes one planar frame (Y, U, V) as the next {@code count} frames. */
+    void writeFrames(byte[] yuv, int count) throws Exception {
         if (yuv.length != width * height * 3 / 2) {
             throw new IllegalArgumentException("Invalid replay frame length");
         }
+        for (int frame = 0; frame < count; frame++) {
+            writeFrame(yuv);
+        }
+    }
+
+    private void writeFrame(byte[] yuv) throws Exception {
         int index = awaitInput();
         Image image = codec.getInputImage(index);
         if (image == null) {
@@ -137,25 +144,13 @@ final class ReplayVideoEncoder implements AutoCloseable {
     }
 
     private static void copyPlane(byte[] data, int offset, int width, int height, Image.Plane plane) {
-        copyPlane(data, offset, width, height, plane.getBuffer(), plane.getRowStride(), plane.getPixelStride());
+        ByteBuffer buffer = plane.getBuffer();
+        nativeCopyPlane(data, offset, width, height,
+                buffer, buffer.position(), plane.getRowStride(), plane.getPixelStride());
     }
 
-    static void copyPlane(byte[] data, int offset, int width, int height,
-            ByteBuffer buffer, int stride, int pixelStride) {
-        int base = buffer.position();
-        for (int row = 0; row < height; row++) {
-            int source = offset + row * width;
-            int destination = base + row * stride;
-            if (pixelStride == 1) {
-                buffer.position(destination);
-                buffer.put(data, source, width);
-            } else {
-                for (int col = 0; col < width; col++) {
-                    buffer.put(destination + col * pixelStride, data[source + col]);
-                }
-            }
-        }
-    }
+    private static native void nativeCopyPlane(byte[] samples, int offset, int width, int height,
+            ByteBuffer buffer, int position, int rowStride, int pixelStride);
 
     private int awaitInput() throws Exception {
         long deadline = SystemClock.elapsedRealtime() + STALL_TIMEOUT_MS;

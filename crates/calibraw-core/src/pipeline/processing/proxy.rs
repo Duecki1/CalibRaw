@@ -1,9 +1,9 @@
 //! Reduced and cropped proxies of a RAW for previews and regions.
 
-use super::binning::{bin_mosaic, BinnedMosaic};
+use super::binning::{bin_mosaic, min_binning_radius, BinnedMosaic};
 use super::*;
 use crate::pipeline::{
-    AiDenoisedImage, BinnedClipping, BinnedSensor, RasterClipping, SensorSaturation,
+    AiDenoisedImage, BinnedClipping, BinnedSensor, PixelLayout, RasterClipping, SensorSaturation,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
@@ -436,6 +436,18 @@ fn crop_mosaic(raw: &LoadedRaw, region: [u32; 4]) -> LoadedRaw {
 
 pub fn build_proxy(raw: &LoadedRaw, spec: ProxySpec) -> LoadedRaw {
     build_region_proxy(raw, 0, 0, raw.width, raw.height, spec)
+}
+
+/// The long edge of the proxy of `raw` ([`build_proxy`]) that holds all the
+/// detail a proxy can; a larger one is only softer per pixel, until it is the
+/// whole photo. Binning a mosaic averages photosites this far apart however
+/// little it reduces ([`min_binning_radius`]).
+pub fn proxy_detail_edge(raw: &LoadedRaw) -> u32 {
+    let edge = raw.width.max(raw.height);
+    match raw.pixel_layout() {
+        PixelLayout::Mosaic => (f64::from(edge) / min_binning_radius(raw.cfa_kind)) as u32,
+        PixelLayout::Raster | PixelLayout::Binned => edge,
+    }
 }
 
 /// A proxy of `region` of `raw`'s mosaic binned to `output` pixels

@@ -39,7 +39,7 @@ impl ReplayDetail {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct ReplayRenderState {
     pub(super) exposure: ExposureParams,
     pub(super) geometry: GeometryTransform,
@@ -56,6 +56,16 @@ impl ReplayRenderState {
             masks: MaskStack::default(),
             remove: RemoveEditState::default(),
             look: None,
+        }
+    }
+
+    pub(super) fn final_edit(request: &ReplayRequest) -> Self {
+        Self {
+            exposure: request.final_exposure,
+            geometry: request.final_geometry.sanitized(),
+            masks: request.final_masks.clone(),
+            remove: request.final_remove.clone(),
+            look: request.final_look.clone(),
         }
     }
 }

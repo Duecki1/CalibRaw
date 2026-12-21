@@ -85,7 +85,9 @@ use output_parts::{
 pub(crate) use preview_budget::{
     gpu_working_set_is_limited, scale_with_mobile_export_tile, ExportTileShape,
 };
-pub use preview_budget::{preview_mask_layer_capacity, MobilePreviewRole, PreviewResourceShape};
+pub use preview_budget::{
+    preview_mask_layer_capacity, worker_graph_budget_bytes, MobilePreviewRole, PreviewResourceShape,
+};
 use program_compile::{compile_demands, ProgramDemand};
 pub(crate) use readback::NonFiniteReadback;
 use readback::*;

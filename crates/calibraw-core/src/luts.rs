@@ -120,7 +120,23 @@ pub struct ResolvedLook {
     pub balance: crate::pipeline::camera_look::CameraBalance,
 }
 
+/// Equal looks apply the same loaded table alike. Another load of the same file
+/// compares unequal, which costs one more render; comparing the tables would
+/// cost the editor time on every frame.
+impl PartialEq for ResolvedLook {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.lut, &other.lut)
+            && self.amount == other.amount
+            && self.scene() == other.scene()
+    }
+}
+
 impl ResolvedLook {
+    /// The scene corrections applied before tone analysis.
+    pub(crate) fn scene(&self) -> (f32, crate::pipeline::camera_look::CameraBalance) {
+        (self.exposure_ev, self.balance)
+    }
+
     /// An edit's own LUT at `amount`.
     pub fn creative(lut: Arc<CubeLut>, amount: f32) -> Self {
         Self {

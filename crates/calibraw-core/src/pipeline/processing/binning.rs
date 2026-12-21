@@ -184,7 +184,7 @@ pub(super) fn bin_mosaic(
 /// spacing of same-coloured photosites along an axis, so that every colour
 /// has samples on both sides of a pixel's centre. Every 2×2 Bayer and 3×3
 /// X-Trans window holds all three colours.
-fn min_binning_radius(cfa_kind: CfaKind) -> f64 {
+pub(super) fn min_binning_radius(cfa_kind: CfaKind) -> f64 {
     match cfa_kind {
         CfaKind::Bayer => 2.0,
         CfaKind::XTrans => 3.0,

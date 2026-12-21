@@ -182,47 +182,14 @@ impl CalibRawApp {
         masks: &MaskStack,
         raw: &LoadedRaw,
     ) -> Result<(), String> {
-        let edge = pipeline.mask_atlas_edge();
-        for layer in 0..masks.masks.len().min(MAX_LOCAL_MASKS) {
-            let layer_started = std::time::Instant::now();
-            let bytes = masks.rasterize_layer_region_f16(
-                layer,
-                [edge, edge],
-                [0, 0, raw.width, raw.height],
-                [raw.width, raw.height],
-                raw.lens_geometry.as_deref(),
-            );
-            let raster_elapsed = layer_started.elapsed();
-            pipeline
-                .update_mask_layer(queue, layer, &bytes)
-                .map_err(|error| {
-                    tr_fmt(
-                        "Could not update preview mask: {error}",
-                        &[("error", &format!("{error:#}"))],
-                    )
-                })?;
-            calibraw_core::diagnostics::record(format!(
-                "Preview mask layer {} rasterized/uploaded in {:.3}s (raster {:.3}s)",
-                layer + 1,
-                layer_started.elapsed().as_secs_f64(),
-                raster_elapsed.as_secs_f64()
-            ));
-        }
         pipeline
-            .update_full_image_mask_layers(
-                queue,
-                masks,
-                raw.width,
-                raw.height,
-                raw.lens_geometry.as_deref(),
-            )
+            .upload_whole_image_masks(queue, masks, raw)
             .map_err(|error| {
                 tr_fmt(
-                    "Could not update the effect mask: {error}",
+                    "Could not update preview mask: {error}",
                     &[("error", &format!("{error:#}"))],
                 )
-            })?;
-        Ok(())
+            })
     }
 
     pub(in crate::app) fn upload_detail_masks(

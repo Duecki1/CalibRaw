@@ -116,10 +116,10 @@ pub use output_color::{
 };
 pub use point_color::{PointColor, PointColorRange, PointColors, MAX_POINT_COLORS};
 pub use processing::{
-    affected_stage, build_proxy, build_region_proxy, build_region_proxy_until,
+    affected_look_stage, affected_stage, build_proxy, build_region_proxy, build_region_proxy_until,
     color_denoise_active_scales, color_denoise_support, crop_raw, downscale_display_rgba8,
-    extract_padded_tile, extract_padded_tile_into, required_export_tile_halo, ExportTile,
-    ProcessingStage, ProxySpec, TilePlan, TileSpec, ToneGuide, CAPTURE_SHARPEN_SUPPORT,
+    extract_padded_tile, extract_padded_tile_into, proxy_detail_edge, required_export_tile_halo,
+    ExportTile, ProcessingStage, ProxySpec, TilePlan, TileSpec, ToneGuide, CAPTURE_SHARPEN_SUPPORT,
     CA_WINDOW_RADIUS, CHROMATIC_ABERRATION_SUPPORT, COLOR_DENOISE_SCALE_REACH, COLOR_MIXER_SUPPORT,
     DETAIL_CLARITY_SUPPORT, DETAIL_TEXTURE_SUPPORT, EXPORT_TILE_HALO, GLOW_SUPPORT,
     HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT, MAX_RESOLUTION_SCALE, MIN_EXPORT_TILE_HALO,

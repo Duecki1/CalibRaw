@@ -117,6 +117,7 @@ fn rust_value_descriptor(ty: &str) -> std::result::Result<String, String> {
         "JObject" | "jobject" => "Ljava/lang/Object;",
         "JClass" | "jclass" => "Ljava/lang/Class;",
         "JThrowable" => "Ljava/lang/Throwable;",
+        "JByteBuffer" => "Ljava/nio/ByteBuffer;",
         "JByteArray" | "jbyteArray" => "[B",
         "JIntArray" | "jintArray" => "[I",
         "JLongArray" | "jlongArray" => "[J",

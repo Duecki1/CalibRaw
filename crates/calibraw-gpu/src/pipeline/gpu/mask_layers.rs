@@ -83,6 +83,42 @@ impl RawGpuPipeline {
         Ok(())
     }
 
+    /// Rasterizes every mask of `masks` over the whole of `raw`, which this
+    /// pipeline renders, and uploads them.
+    pub fn upload_whole_image_masks(
+        &self,
+        queue: &wgpu::Queue,
+        masks: &MaskStack,
+        raw: &LoadedRaw,
+    ) -> Result<()> {
+        let edge = self.mask_atlas_edge;
+        for layer in 0..masks.masks.len().min(MAX_LOCAL_MASKS) {
+            let started = Instant::now();
+            let values = masks.rasterize_layer_region_f16(
+                layer,
+                [edge, edge],
+                [0, 0, raw.width, raw.height],
+                [raw.width, raw.height],
+                raw.lens_geometry.as_deref(),
+            );
+            let rasterized = started.elapsed();
+            self.update_mask_layer(queue, layer, &values)?;
+            calibraw_core::diagnostics::record(format!(
+                "Preview mask layer {} rasterized/uploaded in {:.3}s (raster {:.3}s)",
+                layer + 1,
+                started.elapsed().as_secs_f64(),
+                rasterized.as_secs_f64()
+            ));
+        }
+        self.update_full_image_mask_layers(
+            queue,
+            masks,
+            raw.width,
+            raw.height,
+            raw.lens_geometry.as_deref(),
+        )
+    }
+
     pub fn update_full_image_mask_layers(
         &self,
         queue: &wgpu::Queue,

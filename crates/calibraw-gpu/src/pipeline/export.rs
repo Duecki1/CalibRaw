@@ -63,11 +63,13 @@ use tiff::*;
 
 mod rows;
 mod settings;
+mod still;
 mod streaming;
 mod watermark;
 mod worker;
 use rows::*;
 pub use settings::*;
+pub use still::*;
 use streaming::*;
 use watermark::PreparedWatermark;
 pub use watermark::{

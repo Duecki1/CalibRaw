@@ -1065,8 +1065,8 @@ impl Platform for AndroidPlatform {
 struct MediaCodecEncoder(calibraw_ffi::ReplayVideoEncoder);
 
 impl ReplayVideoEncoder for MediaCodecEncoder {
-    fn write_frame(&mut self, yuv: &[u8]) -> Result<(), String> {
-        self.0.write_frame(yuv)
+    fn write_frames(&mut self, yuv: &[u8], count: u32) -> Result<(), String> {
+        self.0.write_frames(yuv, count)
     }
 
     fn finish(self: Box<Self>) -> Result<(), String> {

@@ -16,14 +16,14 @@ pub use raw_merge::{MergeOptions, MergedImage, SourceDenoiser};
 
 pub use export::{
     compile_export_programs, compile_programs_for_edits, export_mask_pngs,
-    render_developed_linear_crop, render_remove_scene_crop, render_remove_scene_crop_resized,
-    spawn_tiled_export, Carousel, CarouselLayout, DevelopedCropJob, EditPrograms, ExportBitDepth,
-    ExportEvent, ExportFiles, ExportFormat, ExportFrame, ExportMetadata, ExportPlan,
-    ExportResizeMode, ExportSettings, ExportStep, ExportStepProgress, ExportTarget,
-    ExportWatermark, FrameColor, FramePlacement, FrameShape, FrameSides, MaskPngJob, OutputLayout,
-    OutputRatio, ProgramEdits, ResizedRemoveSceneCrop, TiledExportJob, WatermarkAnchor,
-    WatermarkContent, WatermarkOpacity, WatermarkPlacement, WatermarkShape, MAX_EXPORT_EDGE,
-    MAX_EXPORT_PIXELS,
+    render_developed_linear_crop, render_export_still, render_remove_scene_crop,
+    render_remove_scene_crop_resized, spawn_tiled_export, Carousel, CarouselLayout,
+    DevelopedCropJob, EditPrograms, ExportBitDepth, ExportEvent, ExportFiles, ExportFormat,
+    ExportFrame, ExportMetadata, ExportPlan, ExportResizeMode, ExportSettings, ExportStep,
+    ExportStepProgress, ExportTarget, ExportWatermark, FrameColor, FramePlacement, FrameShape,
+    FrameSides, MaskPngJob, OutputLayout, OutputRatio, ProgramEdits, ResizedRemoveSceneCrop,
+    StillExportJob, TiledExportJob, WatermarkAnchor, WatermarkContent, WatermarkOpacity,
+    WatermarkPlacement, WatermarkShape, MAX_EXPORT_EDGE, MAX_EXPORT_PIXELS,
 };
 pub(crate) use gpu::{
     gpu_working_set_is_limited, resample_geometry, scale_with_mobile_export_tile, ExportTileShape,
@@ -32,10 +32,10 @@ pub(crate) use gpu::{
     SLOW_GPU_WAIT,
 };
 pub use gpu::{
-    preview_mask_layer_capacity, GpuOutputSnapshot, GpuParams, GpuProgramPrewarm, GpuWait,
-    MobilePreviewRole, PipelineOptions, PipelineSetupTimes, PreviewClippingGpu,
-    PreviewClippingProgram, PreviewHistogram, PreviewHistogramGpu, PreviewResourceShape,
-    ProcessingQuality, RawGpuPipeline, RawGpuProgramTemplate, RemoveSceneContext, RenderTier,
-    UnrenderedEffect, PREVIEWED_PROFILE_BYTES,
+    preview_mask_layer_capacity, worker_graph_budget_bytes, GpuOutputSnapshot, GpuParams,
+    GpuProgramPrewarm, GpuWait, MobilePreviewRole, PipelineOptions, PipelineSetupTimes,
+    PreviewClippingGpu, PreviewClippingProgram, PreviewHistogram, PreviewHistogramGpu,
+    PreviewResourceShape, ProcessingQuality, RawGpuPipeline, RawGpuProgramTemplate,
+    RemoveSceneContext, RenderTier, UnrenderedEffect, PREVIEWED_PROFILE_BYTES,
 };
 pub use gpu_cache::PersistentGpuPipelineCache;

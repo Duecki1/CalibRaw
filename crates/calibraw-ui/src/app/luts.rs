@@ -14,7 +14,7 @@ use crate::i18n::{tr, tr_fmt};
 use crate::luts::{
     CubeLut, LookLut, LutEntry, LutId, LutLibrary, LutLibraryError, LutStore, ResolvedLook,
 };
-use crate::pipeline::CardSwitch;
+use crate::pipeline::{affected_look_stage, CardSwitch};
 
 /// The title of the Develop card that holds the LUT, which keys its reveal
 /// and footer actions.
@@ -147,26 +147,6 @@ impl LutState {
         self.hover_table = None;
         self.hover_loading = None;
     }
-}
-
-/// Whether both render the same LUT at the same amount and exposure.
-fn same_look(left: Option<&ResolvedLook>, right: Option<&ResolvedLook>) -> bool {
-    match (left, right) {
-        (None, None) => true,
-        (Some(left), Some(right)) => {
-            Arc::ptr_eq(&left.lut, &right.lut)
-                && left.amount == right.amount
-                && left.exposure_ev == right.exposure_ev
-                && left.balance == right.balance
-        }
-        _ => false,
-    }
-}
-
-/// Scene corrections applied before tone analysis.
-fn look_scene(look: Option<&ResolvedLook>) -> (f32, crate::pipeline::camera_look::CameraBalance) {
-    look.map(|look| (look.exposure_ev, look.balance))
-        .unwrap_or_default()
 }
 
 /// The notice for a LUT the library does not hold.
@@ -488,22 +468,14 @@ impl CalibRawApp {
         }
     }
 
-    /// Brings the previews' looks up to date, rendering the Output stage
-    /// again when they changed, or from the Tone stage, which measures the
-    /// profiled scene, when a camera look's exposure changed.
+    /// Brings the previews' looks up to date, rendering again from the stage a
+    /// change reaches.
     pub(in crate::app) fn sync_preview_look(&mut self) {
         let look = self.preview_look();
-        if same_look(look.as_ref(), self.develop.target_look.as_ref()) {
-            return;
+        if let Some(stage) = affected_look_stage(self.develop.target_look.as_ref(), look.as_ref()) {
+            self.develop.target_look = look;
+            self.queue_preview_processing(stage);
         }
-        let scene_changed =
-            look_scene(look.as_ref()) != look_scene(self.develop.target_look.as_ref());
-        self.develop.target_look = look;
-        self.queue_preview_processing(if scene_changed {
-            ProcessingStage::Tone
-        } else {
-            ProcessingStage::Output
-        });
     }
 
     /// Asks for `.cube` files to add to the library. With `apply`, the first

@@ -65,14 +65,16 @@ impl ReplayVideoEncoder {
         }
     }
 
-    pub fn write_frame(&mut self, yuv: &[u8]) -> Result<(), String> {
+    /// Encodes `yuv`, a planar YUV 4:2:0 frame (Y, U, V) of the encoder's
+    /// size, as the next `count` frames.
+    pub fn write_frames(&mut self, yuv: &[u8], count: u32) -> Result<(), String> {
         with_activity(&self.app, |env, _| {
             let bytes = env.byte_array_from_slice(yuv)?;
             env.call_method(
                 &self.encoder,
-                jni::jni_str!("writeFrame"),
-                jni::jni_sig!((byte[]) -> void),
-                &[JValue::Object(&bytes)],
+                jni::jni_str!("writeFrames"),
+                jni::jni_sig!((byte[], i32) -> void),
+                &[JValue::Object(&bytes), JValue::Int(count as i32)],
             )?;
             Ok(())
         })
@@ -108,4 +110,71 @@ impl Drop for ReplayVideoEncoder {
             log::warn!("Could not release Android replay encoder: {error:#}");
         }
     }
+}
+
+/// Copies one plane of a planar frame into a plane of the codec's input image:
+/// `height` rows of `width` samples of `samples` from `offset`, to `buffer`
+/// from `position`, `row_stride` bytes between rows and `pixel_stride` between
+/// samples. Codecs interleave the chroma planes, so their samples are copied
+/// one by one, which from Java takes 5 ns each: 5 ms for a 1920 x 1080 frame.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_de_duecki_calibraw_ReplayVideoEncoder_nativeCopyPlane<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    samples: JByteArray<'local>,
+    offset: jni::sys::jint,
+    width: jni::sys::jint,
+    height: jni::sys::jint,
+    buffer: JByteBuffer<'local>,
+    position: jni::sys::jint,
+    row_stride: jni::sys::jint,
+    pixel_stride: jni::sys::jint,
+) {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<()> {
+            let invalid = || jni::errors::Error::JniCall(jni::errors::JniError::InvalidArguments);
+            let size = |value: jni::sys::jint| usize::try_from(value).map_err(|_| invalid());
+            let (offset, width, height) = (size(offset)?, size(width)?, size(height)?);
+            let (position, row_stride) = (size(position)?, size(row_stride)?);
+            let pixel_stride = size(pixel_stride)?.max(1);
+            if width == 0 || height == 0 {
+                return Ok(());
+            }
+            let capacity = env.get_direct_buffer_capacity(&buffer)?;
+            let address = env.get_direct_buffer_address(&buffer)?;
+            // SAFETY: the address and capacity are those of a live direct buffer, which `buffer`
+            // keeps alive for this call. It is an input image the codec has handed to the app,
+            // so nothing else reads or writes it until the app queues it.
+            let plane = unsafe { std::slice::from_raw_parts_mut(address, capacity) };
+            let row_span = (width - 1)
+                .checked_mul(pixel_stride)
+                .and_then(|span| span.checked_add(1))
+                .ok_or_else(invalid)?;
+            let mut row = vec![0i8; width];
+            for index in 0..height {
+                let source = index
+                    .checked_mul(width)
+                    .and_then(|bytes| offset.checked_add(bytes))
+                    .and_then(|source| jni::sys::jsize::try_from(source).ok())
+                    .ok_or_else(invalid)?;
+                samples.get_region(env, source, &mut row)?;
+                let start = index
+                    .checked_mul(row_stride)
+                    .and_then(|bytes| position.checked_add(bytes))
+                    .ok_or_else(invalid)?;
+                let end = start.checked_add(row_span).ok_or_else(invalid)?;
+                let targets = plane.get_mut(start..end).ok_or_else(invalid)?;
+                if pixel_stride == 1 {
+                    for (target, &sample) in targets.iter_mut().zip(&row) {
+                        *target = sample as u8;
+                    }
+                } else {
+                    for (target, &sample) in targets.iter_mut().step_by(pixel_stride).zip(&row) {
+                        *target = sample as u8;
+                    }
+                }
+            }
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
 }

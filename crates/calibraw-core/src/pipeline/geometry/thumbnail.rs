@@ -1,6 +1,7 @@
 //! Applying geometry edits to library thumbnails.
 
 use super::*;
+use rayon::prelude::*;
 
 pub fn transform_thumbnail_geometry(
     thumbnail: &RawThumbnail,
@@ -32,21 +33,21 @@ pub fn transform_thumbnail_geometry_with_lens(
         output_height,
     );
     let mut rgba = vec![0u8; output_width as usize * output_height as usize * 4];
-    for output_y in 0..output_height {
-        for output_x in 0..output_width {
-            let [source_x, source_y] =
-                inverse_map.source_position(output_x as f32, output_y as f32);
-            let pixel = sample_thumbnail_rgba_bilinear(
-                &thumbnail.rgba,
-                thumbnail.width,
-                thumbnail.height,
-                source_x,
-                source_y,
-            );
-            let index = (output_y as usize * output_width as usize + output_x as usize) * 4;
-            rgba[index..index + 4].copy_from_slice(&pixel);
-        }
-    }
+    rgba.par_chunks_exact_mut(output_width.max(1) as usize * 4)
+        .enumerate()
+        .for_each(|(output_y, row)| {
+            for (output_x, pixel) in row.chunks_exact_mut(4).enumerate() {
+                let [source_x, source_y] =
+                    inverse_map.source_position(output_x as f32, output_y as f32);
+                pixel.copy_from_slice(&sample_thumbnail_rgba_bilinear(
+                    &thumbnail.rgba,
+                    thumbnail.width,
+                    thumbnail.height,
+                    source_x,
+                    source_y,
+                ));
+            }
+        });
     RawThumbnail {
         width: output_width,
         height: output_height,

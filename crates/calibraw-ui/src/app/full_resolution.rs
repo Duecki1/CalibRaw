@@ -17,7 +17,7 @@
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
-use crate::pipeline::downscale_display_rgba8;
+use crate::pipeline::{downscale_display_rgba8, worker_graph_budget_bytes};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// How long nothing may change before the render starts.
@@ -25,13 +25,6 @@ const IDLE_BEFORE_RENDER: Duration = Duration::from_millis(800);
 
 /// How often the idle check looks again while the pointer is down.
 const POINTER_RECHECK: Duration = Duration::from_millis(100);
-
-/// The largest graph built where the backend reports no GPU memory.
-const UNREPORTED_MEMORY_LIMIT_BYTES: u64 = 1536 * 1024 * 1024;
-
-/// The extra render may use this fraction of the adapter's reported free
-/// memory: half.
-const REPORTED_MEMORY_SHARE_DIVISOR: u64 = 2;
 
 /// A rendered image: tightly packed RGBA8, display-encoded, in source space.
 struct FullResolutionRgba {
@@ -288,10 +281,7 @@ impl CalibRawApp {
             raw.cfa_kind,
             preview_mask_layer_capacity(masks.masks.len()),
         );
-        let allowed = calibraw_gpu::memory::adapter_memory(&render_state.device)
-            .map_or(UNREPORTED_MEMORY_LIMIT_BYTES, |memory| {
-                memory.available() / REPORTED_MEMORY_SHARE_DIVISOR
-            });
+        let allowed = worker_graph_budget_bytes(&render_state.device);
         if let Some(reason) = declined(
             raw.width.max(raw.height),
             render_state.device.limits().max_texture_dimension_2d,
