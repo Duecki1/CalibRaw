@@ -144,16 +144,18 @@ pub(super) fn apply(raw: &LoadedRaw, selection: &LensfunLens) -> Result<LoadedRa
 
 /// The modifiers of one correction, configured under the Lensfun lock. Applying
 /// them calls only `lf_modifier_apply_*`, so it runs without the lock, on as
-/// many threads as the passes use. Each part may come from a different profile:
-/// Lensfun keeps same-named profiles per sensor crop, and one may carry the
-/// geometry calibration while another carries the vignetting calibration.
+/// many threads as the passes use.
+///
+/// Lensfun keeps profiles of the same name for different sensor sizes, and each
+/// has calibrations of its own: one can hold the distortion and another the
+/// vignetting. So each part comes from the first profile, in Lensfun's
+/// preference order, that supplies it, whatever else is corrected.
 struct ConfiguredCorrection {
-    /// TCA, which resamples the mosaic coordinates.
-    coordinates: Option<(Modifier, c_int)>,
-    /// Vignetting, which acts on the mosaic colours.
-    vignetting: Option<(Modifier, c_int)>,
+    /// Lateral chromatic aberration, which resamples the pixels.
+    tca: Option<Modifier>,
+    vignetting: Option<Modifier>,
     /// Distortion and auto-scale, which become a geometry map applied later.
-    geometry: Option<(Modifier, c_int)>,
+    geometry: Option<Modifier>,
 }
 
 impl ConfiguredCorrection {
@@ -163,197 +165,168 @@ impl ConfiguredCorrection {
         if lenses.is_empty() {
             return Err(anyhow!("Lensfun has no profile for {}", selection.label()));
         }
-        let LensfunCorrections {
-            geometry: geometry_requested,
-            vignetting: vignetting_requested,
-        } = selection.corrections;
-        if !geometry_requested && !vignetting_requested {
+        let requested = selection.corrections;
+        if !requested.geometry && !requested.vignetting {
             return Err(anyhow!("no lens correction type is selected"));
         }
 
-        // Each part takes the first profile, in Lensfun's preference order,
-        // that supplies it. TCA is part of the geometry option; a monochrome
-        // sensor records no colours to separate, so it has none, as darktable
-        // treats it.
-        let mut first_error = None;
-        let coordinates =
-            if geometry_requested && raw.cfa_kind != crate::pipeline::CfaKind::Monochrome {
-                Self::first_modifier(
-                    camera,
-                    raw,
-                    &lenses,
-                    LF_MODIFY_TCA,
-                    LF_MODIFY_TCA,
-                    &mut first_error,
-                )?
-            } else {
-                None
+        // Lensfun rescales every calibration to the camera's crop factor. An
+        // unknown camera's is taken from the profile, so there one profile has
+        // to supply all parts: they would disagree on the sensor size.
+        let camera_crop = camera.and_then(camera_crop_factor).and_then(positive);
+        let candidates: Vec<(&[*const lfLens], f32)> = match camera_crop {
+            Some(crop) => vec![(lenses.as_slice(), crop)],
+            None => lenses
+                .chunks(1)
+                .map(|lens| (lens, profile_crop(lens[0])))
+                .collect(),
+        };
+        let mut partial = None;
+        for (profiles, crop) in candidates {
+            let Some(correction) = Self::from_profiles(raw, profiles, crop, requested)? else {
+                continue;
             };
-        let vignetting = if vignetting_requested {
-            Self::first_modifier(
-                camera,
-                raw,
-                &lenses,
-                LF_MODIFY_VIGNETTING,
-                LF_MODIFY_VIGNETTING,
-                &mut first_error,
-            )?
-        } else {
-            None
-        };
-        let geometry = if geometry_requested {
-            Self::first_geometry(camera, raw, &lenses, &mut first_error)?
-        } else {
-            None
-        };
-
-        if coordinates.is_none() && vignetting.is_none() && geometry.is_none() {
-            if let Some(error) = first_error {
-                return Err(error);
+            if correction.supplies(requested) {
+                return Ok(correction);
             }
-            return Err(anyhow!(
-                "the selected Lensfun profile contains no applicable data for the chosen corrections"
-            ));
+            partial.get_or_insert(correction);
         }
-        Ok(Self {
-            coordinates,
-            vignetting,
-            geometry,
+        partial.ok_or_else(|| {
+            anyhow!(
+                "the selected Lensfun profile contains no applicable data for the chosen corrections"
+            )
         })
     }
 
-    /// The first profile that enables `needed` among `requested`, with the
-    /// flags its modifier enabled.
-    fn first_modifier(
-        camera: Option<*const lfCamera>,
+    /// Takes each requested part from the first of `profiles` that supplies it,
+    /// or gives `None` when they supply nothing.
+    fn from_profiles(
         raw: &LoadedRaw,
-        lenses: &[*const lfLens],
-        requested: c_int,
-        needed: c_int,
-        first_error: &mut Option<anyhow::Error>,
-    ) -> Result<Option<(Modifier, c_int)>> {
-        for &lens in lenses {
-            match Self::modifier_for(camera, raw, lens, requested) {
-                Ok((modifier, flags)) => {
-                    if flags & needed != 0 {
-                        return Ok(Some((modifier, flags)));
-                    }
-                }
-                Err(error) => {
-                    first_error.get_or_insert(error);
+        profiles: &[*const lfLens],
+        crop: f32,
+        requested: LensfunCorrections,
+    ) -> Result<Option<Self>> {
+        let first_with = |correction: c_int| -> Result<Option<(Modifier, *const lfLens)>> {
+            for &lens in profiles {
+                let (modifier, enabled) = modifier_for(raw, lens, crop, correction)?;
+                if enabled & correction != 0 {
+                    return Ok(Some((modifier, lens)));
                 }
             }
+            Ok(None)
+        };
+        let (distortion, tca) = if requested.geometry {
+            (
+                first_with(LF_MODIFY_DISTORTION)?,
+                first_with(LF_MODIFY_TCA)?,
+            )
+        } else {
+            (None, None)
+        };
+        let vignetting = if requested.vignetting {
+            first_with(LF_MODIFY_VIGNETTING)?
+        } else {
+            None
+        };
+        // A lens with TCA data alone is still scaled, to hide the edges that
+        // correction moves inward.
+        let geometry = match distortion.as_ref().or(tca.as_ref()) {
+            Some((_, lens)) => geometry_modifier(raw, *lens, crop)?,
+            None => None,
+        };
+        if geometry.is_none() && vignetting.is_none() {
+            return Ok(None);
         }
-        Ok(None)
+        Ok(Some(Self {
+            // A monochrome sensor records no colours to separate, so it has no
+            // TCA, as darktable treats it.
+            tca: tca
+                .filter(|_| !raw.is_monochrome_sensor())
+                .map(|(modifier, _)| modifier),
+            vignetting: vignetting.map(|(modifier, _)| modifier),
+            geometry,
+        }))
     }
 
-    fn first_geometry(
-        camera: Option<*const lfCamera>,
-        raw: &LoadedRaw,
-        lenses: &[*const lfLens],
-        first_error: &mut Option<anyhow::Error>,
-    ) -> Result<Option<(Modifier, c_int)>> {
-        for &lens in lenses {
-            match Self::geometry_for(camera, raw, lens) {
-                Ok(entry) => {
-                    if entry.1 & (LF_MODIFY_DISTORTION | LF_MODIFY_GEOMETRY | LF_MODIFY_SCALE) != 0
-                    {
-                        return Ok(Some(entry));
-                    }
-                }
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
-            }
-        }
-        Ok(None)
-    }
-
-    /// A distortion modifier for `lens`, with auto-scale when the profile has
-    /// a calibration the probe can measure.
-    fn geometry_for(
-        camera: Option<*const lfCamera>,
-        raw: &LoadedRaw,
-        lens: *const lfLens,
-    ) -> Result<(Modifier, c_int)> {
-        let (modifier, mut flags) = Self::modifier_for(camera, raw, lens, LF_MODIFY_DISTORTION)?;
-        let (scale_probe_modifier, scale_probe_flags) =
-            Self::modifier_for(camera, raw, lens, LF_MODIFY_TCA | LF_MODIFY_DISTORTION)?;
-        if scale_probe_flags & (LF_MODIFY_DISTORTION | LF_MODIFY_GEOMETRY | LF_MODIFY_TCA) != 0 {
-            let scale = unsafe { lf_modifier_get_auto_scale(scale_probe_modifier.0, 0) };
-            if scale.is_finite() && scale > 0.0 {
-                flags = unsafe { lf_modifier_enable_scaling(modifier.0, scale) };
-            }
-        }
-        Ok((modifier, flags))
-    }
-
-    /// A modifier for `lens` that enables `requested_flags`. The crop comes
-    /// from the camera, so a calibration measured on another sensor size is
-    /// rescaled to this camera's field.
-    fn modifier_for(
-        camera: Option<*const lfCamera>,
-        raw: &LoadedRaw,
-        lens: *const lfLens,
-        requested_flags: c_int,
-    ) -> Result<(Modifier, c_int)> {
-        let lens_fields =
-            lens_fields(lens).ok_or_else(|| anyhow!("Lensfun returned a null lens profile"))?;
-        let crop = camera
-            .and_then(camera_crop_factor)
-            .and_then(positive)
-            .or_else(|| positive(lens_fields.crop_factor))
-            .unwrap_or(1.0);
-        let focal = positive(raw.focal_length).unwrap_or_else(|| {
-            let min = lens_fields.min_focal;
-            let max = lens_fields.max_focal;
-            if min.is_finite() && max.is_finite() && min > 0.0 && max >= min {
-                0.5 * (min + max)
-            } else {
-                min.max(1.0)
-            }
-        });
-        let width = c_int::try_from(raw.width).context("RAW width does not fit Lensfun")?;
-        let height = c_int::try_from(raw.height).context("RAW height does not fit Lensfun")?;
-        let aperture = positive(raw.aperture).unwrap_or(8.0);
-        let distance = positive(raw.focus_distance).unwrap_or(1000.0);
-        initialize_modifier(
-            lens,
-            ModifierConfig {
-                crop,
-                dimensions: [width, height],
-                focal,
-                aperture,
-                distance,
-                requested_flags,
-            },
-        )
+    /// Whether every `requested` correction has data. A profile with TCA data
+    /// has a geometry part too ([`Self::from_profiles`]).
+    fn supplies(&self, requested: LensfunCorrections) -> bool {
+        (!requested.geometry || self.geometry.is_some())
+            && (!requested.vignetting || self.vignetting.is_some())
     }
 
     fn apply(&self, raw: &LoadedRaw) -> Result<LoadedRaw> {
-        let lens_geometry = match &self.geometry {
-            Some((modifier, flags)) => build_lens_geometry_map(raw, modifier, *flags)?,
-            None => None,
-        };
-        let coordinates = self
-            .coordinates
+        let lens_geometry = self
+            .geometry
             .as_ref()
-            .map(|(modifier, flags)| (modifier, *flags));
-        let vignetting = self
-            .vignetting
-            .as_ref()
-            .map(|(modifier, flags)| (modifier, *flags));
-        let coordinate_flags = coordinates.map_or(0, |(_, flags)| flags);
-        let vignetting_flags = vignetting.map_or(0, |(_, flags)| flags);
-        if coordinate_flags
-            & (LF_MODIFY_TCA | LF_MODIFY_DISTORTION | LF_MODIFY_GEOMETRY | LF_MODIFY_SCALE)
-            == 0
-            && vignetting_flags & LF_MODIFY_VIGNETTING == 0
-        {
+            .map(|modifier| build_lens_geometry_map(raw, modifier))
+            .transpose()?;
+        if self.tca.is_none() && self.vignetting.is_none() {
             let mut corrected = raw.clone();
             corrected.lens_geometry = lens_geometry;
             return Ok(corrected);
         }
-        correct_mosaic(raw, coordinates, vignetting, lens_geometry)
+        correct_mosaic(
+            raw,
+            self.tca.as_ref(),
+            self.vignetting.as_ref(),
+            lens_geometry,
+        )
     }
+}
+
+/// The crop factor `lens`'s profile was measured at.
+fn profile_crop(lens: *const lfLens) -> f32 {
+    lens_fields(lens)
+        .and_then(|fields| positive(fields.crop_factor))
+        .unwrap_or(1.0)
+}
+
+/// The distortion correction of `lens`, scaled up until no empty edges show
+/// after it and the profile's TCA correction; `None` when it changes nothing.
+fn geometry_modifier(raw: &LoadedRaw, lens: *const lfLens, crop: f32) -> Result<Option<Modifier>> {
+    let (modifier, mut enabled) = modifier_for(raw, lens, crop, LF_MODIFY_DISTORTION)?;
+    let (scale_probe, _) = modifier_for(raw, lens, crop, LF_MODIFY_TCA | LF_MODIFY_DISTORTION)?;
+    // SAFETY: both modifiers are live and used by this thread alone.
+    let scale = unsafe { lf_modifier_get_auto_scale(scale_probe.0, 0) };
+    if scale.is_finite() && scale > 0.0 {
+        enabled = unsafe { lf_modifier_enable_scaling(modifier.0, scale) };
+    }
+    let changes = LF_MODIFY_DISTORTION | LF_MODIFY_GEOMETRY | LF_MODIFY_SCALE;
+    Ok((enabled & changes != 0).then_some(modifier))
+}
+
+/// A modifier of `lens` for the capture `raw`, on a sensor of the crop factor
+/// `crop`, with the corrections in `requested_flags`, and the flags of those
+/// the profile supplies.
+fn modifier_for(
+    raw: &LoadedRaw,
+    lens: *const lfLens,
+    crop: f32,
+    requested_flags: c_int,
+) -> Result<(Modifier, c_int)> {
+    let lens_fields =
+        lens_fields(lens).ok_or_else(|| anyhow!("Lensfun returned a null lens profile"))?;
+    let focal = positive(raw.focal_length).unwrap_or_else(|| {
+        let min = lens_fields.min_focal;
+        let max = lens_fields.max_focal;
+        if min.is_finite() && max.is_finite() && min > 0.0 && max >= min {
+            0.5 * (min + max)
+        } else {
+            min.max(1.0)
+        }
+    });
+    let width = c_int::try_from(raw.width).context("RAW width does not fit Lensfun")?;
+    let height = c_int::try_from(raw.height).context("RAW height does not fit Lensfun")?;
+    initialize_modifier(
+        lens,
+        ModifierConfig {
+            crop,
+            dimensions: [width, height],
+            focal,
+            aperture: positive(raw.aperture).unwrap_or(8.0),
+            distance: positive(raw.focus_distance).unwrap_or(1000.0),
+            requested_flags,
+        },
+    )
 }
