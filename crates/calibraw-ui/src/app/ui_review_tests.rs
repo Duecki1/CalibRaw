@@ -1262,11 +1262,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // events, until the capture.
                 let mut ai_progress_sender = None;
                 let original_exposure = app.develop.exposure;
-                let original_lens = app.develop.lens_correction.clone();
-                // The Brand case opens the Lens Corrections card and scrolls
-                // the panel to it, which the later cases must not see.
-                let memory_before_lens = (case.setup == Setup::LensBrand)
-                    .then(|| context.memory(|memory| memory.clone()));
+                // The Brand case replaces the lens state, opens its card and
+                // scrolls the panel, which the later cases must not see.
+                let before_lens_brand = (case.setup == Setup::LensBrand).then(|| {
+                    (
+                        app.develop.lens_correction.clone(),
+                        context.memory(Clone::clone),
+                    )
+                });
                 match case.setup {
                     Setup::Adjustment(AdjustmentSection::ColorMixer) => {
                         app.develop_ui.reveal_color_mixer_card = true;
@@ -2147,8 +2150,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 if original_color_raw.is_some() {
                     app.develop.loaded_raw = original_color_raw;
                 }
-                if let Some(memory) = memory_before_lens {
-                    app.develop.lens_correction = original_lens;
+                if let Some((lens_correction, memory)) = before_lens_brand {
+                    app.develop.lens_correction = lens_correction;
                     context.memory_mut(|current| *current = memory);
                 }
                 app.develop_ui.side_panel_tab = crate::app::SidePanelTab::History;

@@ -1,6 +1,7 @@
 //! Matching the camera and lens of a RAW against the Lensfun database.
 
 use super::*;
+use rawler::lens::{get_lenses, LensDescription};
 use std::collections::HashMap;
 
 pub(super) fn find_camera(database: &Database, make: &str, model: &str) -> Option<*const lfCamera> {
@@ -82,10 +83,9 @@ struct LensQuery<'a> {
     make: &'a str,
     model: &'a str,
     focal_length: f32,
-    /// The lens maker when the name comes from a Nikon lens ID
-    /// ([`nikon_id_lens_make`]): a profile that is not the name itself must
-    /// then be by this maker and name the same optics
-    /// ([`ProfileNames::agrees_with_table`]).
+    /// The lens maker when a Nikon lens ID names the lens
+    /// ([`nikon_id_lens`]): a profile that is not the name itself then has to
+    /// agree with it ([`ProfileNames::agrees_with_table`]).
     table_make: Option<&'a str>,
 }
 
@@ -98,9 +98,10 @@ pub(super) enum AutoMatchScope {
     All,
 }
 
-/// Picks the profile for the RAW's lens: by its EXIF name, then by the name
-/// its maker note's lens ID gives, then, for a camera with a built-in lens
-/// that names none, by the camera. `catalog` lists the profiles to consider.
+/// Picks the profile for the RAW's lens: by its EXIF name, which a Nikon lens
+/// ID replaces ([`nikon_id_lens`]), then by the full name its maker note's
+/// lens ID gives, then, for a camera with a built-in lens that names none, by
+/// the camera. `catalog` lists the profiles to consider.
 pub(super) fn find_auto_lens(
     database: &Database,
     camera: Option<*const lfCamera>,
@@ -108,18 +109,22 @@ pub(super) fn find_auto_lens(
     catalog: &[LensfunLens],
     scope: AutoMatchScope,
 ) -> Option<LensfunLens> {
-    let table_make = nikon_id_lens_make(raw);
-    let exif = LensQuery {
-        make: &raw.lens_make,
-        model: &raw.lens_model,
+    let table_lens = nikon_id_lens(raw);
+    let (make, model) = table_lens.map_or((&raw.lens_make, &raw.lens_model), |lens| {
+        (&lens.lens_make, &lens.lens_model)
+    });
+    let table_make = table_lens.map(|lens| lens.lens_make.as_str());
+    let named = LensQuery {
+        make,
+        model,
         focal_length: raw.focal_length,
         table_make,
     };
-    if let Some(found) = find_named_lens(database, camera, &exif, catalog, scope) {
+    if let Some(found) = find_named_lens(database, camera, &named, catalog, scope) {
         return Some(found);
     }
     let makernote = raw.makernote_lens_model.trim();
-    if !makernote.is_empty() && makernote != raw.lens_model.trim() {
+    if !makernote.is_empty() && makernote != model.trim() {
         let query = LensQuery {
             make: "",
             model: makernote,
@@ -136,21 +141,22 @@ pub(super) fn find_auto_lens(
         && makernote.is_empty()
         && is_own_body(camera, raw)
     {
-        return built_in_lens(database, camera, &exif, catalog);
+        return built_in_lens(database, camera, &named, catalog);
     }
     None
 }
 
-/// The lens maker of a Nikon body whose maker note's lens ID names the lens
-/// (`raw_loader::makernote_lens`). Rawler's table names an F-mount lens in
-/// ExifTool's words, such as `Tokina AT-X 287 AF (AF 28-70mm f/2.8)`, which
-/// Lensfun's loose search and the ranking take for another maker's lens or
-/// another focal range: on a D5600, more than 30 of the 358 profiles the
-/// table's 518 names found.
-fn nikon_id_lens_make(raw: &LoadedRaw) -> Option<&str> {
-    (!raw.makernote_lens_model.trim().is_empty()
-        && raw.camera_make.to_ascii_lowercase().contains("nikon"))
-    .then_some(raw.lens_make.as_str())
+/// The entry of Rawler's table for the F-mount lens a Nikon body's maker note
+/// identifies (`raw_loader::makernote_lens`). Its name replaces the EXIF one:
+/// DSLRs such as the D5600 write none, and a Z 9 names an adapted lens only by
+/// its optics, as `35mm f/2D`, which fits lenses of any maker and version.
+fn nikon_id_lens(raw: &LoadedRaw) -> Option<&'static LensDescription> {
+    if !raw.camera_make.to_ascii_lowercase().contains("nikon") {
+        return None;
+    }
+    get_lenses().iter().find(|lens| {
+        lens.identifiers.nikon_id.is_some() && lens.lens_name == raw.makernote_lens_model
+    })
 }
 
 /// Whether `camera` is the RAW's body rather than a loose match to another of
@@ -251,22 +257,17 @@ fn find_named_lens(
         }
     }
 
-    let agrees = |found: &LensfunLens| names.agrees_with_table(raw, found);
-    if scope == AutoMatchScope::Compatible
+    let best = if scope == AutoMatchScope::Compatible
         && camera.is_some()
         && candidates.len() == 1
         && profile_supports_capture(database, camera, raw, &candidates[0])
     {
-        // A table name's lone hit can be another lens; the whole catalog may
-        // still hold its own.
-        if agrees(&candidates[0]) {
-            return candidates.into_iter().next();
-        }
-        return optics_match(database, camera, raw, &names, catalog).filter(agrees);
-    }
-
-    ranked_match(database, camera, raw, &names, candidates)
-        .filter(agrees)
+        candidates.into_iter().next()
+    } else {
+        ranked_match(database, camera, raw, &names, candidates)
+    };
+    let agrees = |found: &LensfunLens| names.agrees_with_table(raw, found);
+    best.filter(agrees)
         .or_else(|| optics_match(database, camera, raw, &names, catalog).filter(agrees))
 }
 
@@ -314,19 +315,25 @@ impl ProfileNames {
         models
     }
 
-    /// Whether `found` may stand for the lens `raw` names: always for an EXIF
-    /// name, and for a name from Rawler's table ([`LensQuery::table_make`])
-    /// when `found` is by that maker and one of its names has the same focal
-    /// range and aperture.
+    /// Whether `found` can be the lens `raw` names: always, unless the name is
+    /// from Rawler's table ([`LensQuery::table_make`]). That one is in
+    /// ExifTool's words, such as `Tokina AT-X 287 AF (AF 28-70mm f/2.8)`,
+    /// which the loose search and the ranking take for lenses of other makers,
+    /// optics or types, so all three have to agree.
     fn agrees_with_table(&self, raw: &LensQuery<'_>, found: &LensfunLens) -> bool {
         let Some(make) = raw.table_make else {
             return true;
         };
+        let Some(optics) = lens_optics(raw.model) else {
+            return false;
+        };
+        let letter = nikon_type_letter(raw.model);
         maker_is_compatible(make, raw.model, &found.maker)
-            && lens_optics(raw.model).is_some_and(|optics| {
-                self.models(found)
-                    .into_iter()
-                    .any(|model| lens_optics(model) == Some(optics))
+            && self.models(found).into_iter().any(|model| {
+                lens_optics(model) == Some(optics)
+                    && nikon_type_letter(model)
+                        .zip(letter)
+                        .is_none_or(|(found, wanted)| found == wanted)
             })
     }
 }
@@ -545,6 +552,26 @@ fn lens_optics(model: &str) -> Option<LensOptics> {
         focal: focal?,
         aperture: aperture?,
     })
+}
+
+/// The lens type Nikon writes after the aperture: `d`, `g` or `e`, as in
+/// `28mm f/1.4E`. Lenses of the same focal range and aperture but another type
+/// are different lenses: G lenses have no aperture ring, and E lenses an
+/// electromagnetic diaphragm
+/// (<https://www.nikonusa.com/en/learn-and-explore/a/tips-and-techniques/which-nikkor-lens-type-is-right-for-your-dslr.html>).
+/// Older lenses have none, and names may leave it out.
+fn nikon_type_letter(model: &str) -> Option<char> {
+    let model = model.to_ascii_lowercase();
+    let (_, aperture) = model.split_once("f/")?;
+    let mut suffix = aperture
+        .trim_start_matches(|character: char| {
+            character.is_ascii_digit() || matches!(character, '.' | '-')
+        })
+        .chars();
+    let letter = suffix
+        .next()
+        .filter(|letter| matches!(letter, 'd' | 'g' | 'e'))?;
+    (!suffix.next().is_some_and(char::is_alphanumeric)).then_some(letter)
 }
 
 /// A decimal number or a `low-high` range starting at `start`, and the index
