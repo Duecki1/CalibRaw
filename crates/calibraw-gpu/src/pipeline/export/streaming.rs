@@ -1,7 +1,7 @@
 //! Rendering tiles and streaming them to the encoder in row bands.
 
 use super::*;
-use crate::pipeline::ExportTile;
+use crate::pipeline::{ExportTile, PendingSceneReadback, TileImage};
 use std::cell::RefCell;
 
 /// Renders the output of `request` and writes its encoded rows to `output`: each file's rows, or
@@ -121,6 +121,23 @@ fn core_rect(tile: ExportTile) -> NativeRect {
     }
 }
 
+/// `rect` with `reach` pixels more on every side, from the photo's first pixel on.
+fn widened(rect: NativeRect, reach: u32) -> NativeRect {
+    let axis = |start: u32, extent: u32| {
+        let first = start.saturating_sub(reach);
+        let end = start.saturating_add(extent).saturating_add(reach);
+        (first, end - first)
+    };
+    let (x, width) = axis(rect.x, rect.width);
+    let (y, height) = axis(rect.y, rect.height);
+    NativeRect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
 /// Develops the photo of `request` and hands `band_sink` the rows of `region` (source
 /// pixels), top to bottom, one band of tiles at a time. The prepasses cover the whole photo,
 /// as its tone statistics and effect maps do; only the final tiles whose core meets `region`
@@ -234,12 +251,39 @@ where
         raw.height,
     ))
     .with_look_lut(look);
-    let pipeline_started = Instant::now();
     let export_mask_edge = export_tile_mask_atlas_edge(
         masks,
         [raw.width, raw.height],
         [first.padded_width, first.padded_height],
     );
+    let probe = super::diagnostics::ExportProbe::requested()?;
+    let tone_prepass = probe.is_some() || first_params.needs_export_tone_prepass();
+    let available = calibraw_core::system_memory::available_memory_bytes();
+    // Reading a tile's image back and uploading it again is cheaper than the passes behind it,
+    // most of all for an edit with a full-image map, whose tiles are rendered up to four times.
+    // A GPU with its own memory keeps the images only for such an edit and only in RAM: running
+    // its RAW stage again can be faster than a disk.
+    let limited = crate::pipeline::gpu_working_set_is_limited();
+    let keep_images =
+        tone_prepass && (limited || (first_params.has_export_map_prepass() && available.is_some()));
+    let image_staging =
+        (limited || crate::memory::uses_system_memory(device)).then_some(staging_output);
+    // The masks start while the pipeline is created, with the memory the RAW-stage scene does
+    // not need.
+    let mask_plan = tile_mask_plan(&plan, masks, &first_params, region, export_mask_edge);
+    let scene_bytes = keep_images
+        .then(|| TileStore::bytes(&plan, LARGEST_SCENE_TEXEL_BYTES))
+        .flatten()
+        .unwrap_or(0);
+    let mask_budget = MaskBudget::new(memory, scene_bytes, available, &mask_plan);
+    let mask_ahead = RefCell::new(MaskAhead::start(
+        masks,
+        raw.lens_geometry.as_ref(),
+        [raw.width, raw.height],
+        mask_plan,
+        mask_budget.bytes(),
+    ));
+    let pipeline_started = Instant::now();
     let tile_pipeline = RawGpuPipeline::new_reusing(
         device,
         queue,
@@ -282,8 +326,6 @@ where
         .context("upload full-image masks")?;
 
     let clock = ExportClock::default();
-    let mask_ahead = RefCell::new(MaskAhead::default());
-    let probe = super::diagnostics::ExportProbe::requested()?;
     let tile_inputs = ExportTileInputs {
         pipeline: &tile_pipeline,
         device,
@@ -303,23 +345,19 @@ where
         return probe.run(&tile_inputs, &plan, &mut tile_scratch, None);
     }
     let mut watch_gpu = export_gpu_watcher(events, cancellation);
-    let raw_stage_store = if probe.is_some() || first_params.needs_export_tone_prepass() {
+    let raw_stage_store = if tone_prepass {
         if let Some(timing) = &gpu_timing {
             timing.phase("tone prepass");
         }
-        let available = calibraw_core::system_memory::available_memory_bytes();
-        let reuse_scene = crate::pipeline::gpu_working_set_is_limited()
-            || (first_params.has_export_map_prepass()
-                && available.is_some()
-                && crate::memory::uses_system_memory(device));
-        let store = reuse_scene
+        let store = keep_images
             .then(|| {
-                RawStageStore::new(
+                TileStore::new(
                     &plan,
-                    tile_pipeline.scene_texel_bytes(),
+                    &tile_pipeline,
+                    (StoredImage::RawStage, TileImage::Scene),
                     memory,
                     available,
-                    staging_output,
+                    image_staging,
                 )
             })
             .flatten();
@@ -360,7 +398,7 @@ where
             trace_export_tile("Lens Blur map", index, &plan, tile);
             let next = plan.tiles.get(index + 1).copied();
             let params = tile_inputs
-                .upload(tile, index, next, &mut tile_scratch)?
+                .upload(tile, index, next.map(|_| index + 1), &mut tile_scratch)?
                 .with_global_tone_histogram_bounds(
                     tile.core_x,
                     tile.core_y,
@@ -388,7 +426,11 @@ where
     // A Glow whose spread reaches past the export halo reads the whole image
     // (styled_glow.rs): every tile adds its core to the Glow's full-image map
     // before any tile renders. A single tile too, as its padding takes it past
-    // the image's edges.
+    // the image's edges. Each tile's creative input is rendered for it, which
+    // the final tiles then start from where the RAW-stage scene is kept too:
+    // the depth effects after it read that one.
+    let creative_reads = RawGpuPipeline::creative_input_reads(&first_params);
+    let mut creative_input_store = None;
     if tile_pipeline
         .begin_export_styled_glow(queue, device, &first_params)
         .context("prepare the Glow's full-image map")?
@@ -398,12 +440,32 @@ where
         }
         let glow_started = Instant::now();
         report_export_step(events, ExportStep::GlowMap, 0, plan.tile_count());
+        let mut kept = StoreFill::new(
+            raw_stage_store
+                .as_ref()
+                .filter(|_| probe.is_none())
+                .and_then(|_| {
+                    TileStore::new(
+                        &plan,
+                        &tile_pipeline,
+                        (
+                            StoredImage::CreativeInput,
+                            tile_pipeline.creative_input_image(&first_params),
+                        ),
+                        memory,
+                        calibraw_core::system_memory::available_memory_bytes(),
+                        image_staging,
+                    )
+                }),
+        );
+        // The pixels the final tiles read of it.
+        let read_later = widened(region, creative_reads.image);
         for (index, tile) in plan.tiles.iter().copied().enumerate() {
             ensure_export_not_cancelled(cancellation)?;
             trace_export_tile("Glow map", index, &plan, tile);
             let next = plan.tiles.get(index + 1).copied();
             let params = tile_inputs
-                .upload(tile, index, next, &mut tile_scratch)?
+                .upload(tile, index, next.map(|_| index + 1), &mut tile_scratch)?
                 .with_global_tone_histogram_bounds(
                     tile.core_x,
                     tile.core_y,
@@ -411,11 +473,22 @@ where
                     tile.core_height,
                 );
             tile_inputs.load_scene(tile, index, next, &params, raw_stage_store.as_ref(), None)?;
+            let keep = core_rect(tile).intersect(read_later).is_some();
+            let kept_region = kept.region(tile).filter(|_| keep);
             clock.time("Glow map passes", || {
-                tile_pipeline.accumulate_export_styled_glow_tile(queue, device, &params);
+                tile_pipeline.accumulate_export_styled_glow_tile(
+                    queue,
+                    device,
+                    &params,
+                    kept_region.map(TileRegion::rect),
+                );
             });
+            if keep {
+                kept.keep_tile(&tile_inputs, tile, index, &mut watch_gpu)?;
+            }
             report_export_step(events, ExportStep::GlowMap, index + 1, plan.tile_count());
         }
+        creative_input_store = kept.finish(&tile_inputs, &mut watch_gpu)?;
         tile_pipeline.finish_export_styled_glow(queue, device, &first_params);
         calibraw_core::diagnostics::record(format!(
             "Glow full-image map prepass queued in {:.3}s across {} tiles",
@@ -479,23 +552,53 @@ where
                 continue;
             };
             trace_export_tile("final", global_index, &plan, tile);
-            let next = plan.tiles[global_index + 1..]
-                .iter()
-                .copied()
-                .find(|next| core_rect(*next).intersect(region).is_some());
-            let params = tile_inputs.upload(tile, global_index, next, &mut tile_scratch)?;
-            let raw_needed = tile_pipeline.export_raw_needed_scene(&params, part);
-            tile_inputs.load_scene(
+            let next = (global_index + 1..plan.tiles.len()).find_map(|next| {
+                let part = core_rect(plan.tiles[next]).intersect(region)?;
+                Some((next, plan.tiles[next], part))
+            });
+            let params = tile_inputs.upload(
                 tile,
                 global_index,
-                next,
-                &params,
-                raw_stage_store.as_ref(),
-                raw_needed,
+                next.map(|(index, ..)| index),
+                &mut tile_scratch,
             )?;
-            clock.time("final passes", || {
-                tile_pipeline.dispatch_export_region_from_scene(queue, device, &params, Some(part));
-            });
+            if let (Some(scene), Some(creative_input)) = (&raw_stage_store, &creative_input_store) {
+                let next = next.map(|(_, tile, part)| (tile, part));
+                for (store, reach) in [
+                    (scene, creative_reads.scene),
+                    (creative_input, creative_reads.image),
+                ] {
+                    let around = |(tile, part)| (tile, TileRegion::around(tile, part, reach));
+                    tile_inputs.load_kept(
+                        store,
+                        global_index,
+                        around((tile, part)),
+                        next.map(around),
+                    )?;
+                }
+                clock.time("final passes", || {
+                    tile_pipeline
+                        .dispatch_export_region_from_creative_input(queue, device, &params, part);
+                });
+            } else {
+                let raw_needed = tile_pipeline.export_raw_needed_scene(&params, part);
+                tile_inputs.load_scene(
+                    tile,
+                    global_index,
+                    next.map(|(_, tile, _)| tile),
+                    &params,
+                    raw_stage_store.as_ref(),
+                    raw_needed,
+                )?;
+                clock.time("final passes", || {
+                    tile_pipeline.dispatch_export_region_from_scene(
+                        queue,
+                        device,
+                        &params,
+                        Some(part),
+                    );
+                });
+            }
             // An export must not lack an effect whose resources did not fit.
             tile_pipeline
                 .ensure_effects_rendered()
@@ -668,11 +771,11 @@ impl ExportTileInputs<'_> {
         &self,
         plan: &TilePlan,
         tile_scratch: &mut LoadedRaw,
-        mut raw_stage_store: Option<RawStageStore<'m>>,
+        raw_stage_store: Option<TileStore<'m>>,
         events: &mpsc::Sender<ExportEvent>,
         cancellation: &AtomicBool,
         watch_gpu: &mut impl FnMut(Duration) -> bool,
-    ) -> Result<Option<RawStageStore<'m>>> {
+    ) -> Result<Option<TileStore<'m>>> {
         let Self {
             pipeline: tile_pipeline,
             device,
@@ -692,7 +795,7 @@ impl ExportTileInputs<'_> {
                 "Export recomputes the RAW stage after the tone prepass",
             );
         }
-        let mut pending_scene = None;
+        let mut kept = StoreFill::new(raw_stage_store);
         tile_pipeline.begin_export_tone_analysis(queue, device);
         let total_tiles = plan.tile_count();
         report_export_step(events, ExportStep::ToneAnalysis, 0, total_tiles);
@@ -726,22 +829,13 @@ impl ExportTileInputs<'_> {
                 tile.core_width,
                 tile.core_height,
             );
-            let needed_scene = Some(if let Some(store) = raw_stage_store.as_ref() {
-                let region = store.owned_region(tile);
-                [
-                    region.origin[0],
-                    region.origin[1],
-                    region.extent[0],
-                    region.extent[1],
-                ]
-            } else {
-                [
-                    tile.local_core_x,
-                    tile.local_core_y,
-                    tile.core_width,
-                    tile.core_height,
-                ]
-            });
+            let core = [
+                tile.local_core_x,
+                tile.local_core_y,
+                tile.core_width,
+                tile.core_height,
+            ];
+            let needed_scene = kept.region(tile).map_or(core, TileRegion::rect);
             clock
                 .time("tone prepass passes", || {
                     tile_pipeline.accumulate_export_tone_tile_for_region_with_remove(
@@ -755,62 +849,14 @@ impl ExportTileInputs<'_> {
                             [tile.global_origin_x as f32, tile.global_origin_y as f32],
                             [tile.padded_width as f32, tile.padded_height as f32],
                         ),
-                        needed_scene,
+                        Some(needed_scene),
                     )
                 })
                 .with_context(|| format!("apply Remove to tone-analysis tile {}", index + 1))?;
-            if let Some(store) = &mut raw_stage_store {
-                let region = store.owned_region(tile);
-                let readback = tile_pipeline
-                    .begin_scene_region_readback(device, queue, region.origin, region.extent)
-                    .with_context(|| format!("queue RAW-stage readback of tile {}", index + 1))?;
-                // The previous tile's texels are read while this tile renders.
-                if let Some((previous, previous_index, readback)) =
-                    pending_scene.replace((tile, index, readback))
-                {
-                    let stored = clock.time("kept scene readback", || {
-                        store_raw_stage_tile(
-                            store,
-                            device,
-                            watch_gpu,
-                            previous,
-                            previous_index,
-                            readback,
-                        )
-                    })?;
-                    if !stored {
-                        raw_stage_store = None;
-                        pending_scene = None;
-                    }
-                }
-            }
+            kept.keep_tile(self, tile, index, watch_gpu)?;
             report_export_step(events, ExportStep::ToneAnalysis, index + 1, total_tiles);
         }
-        if let (Some(store), Some((tile, index, readback))) =
-            (&mut raw_stage_store, pending_scene.take())
-        {
-            let stored = clock.time("kept scene readback", || {
-                store_raw_stage_tile(store, device, watch_gpu, tile, index, readback)
-            })?;
-            if !stored {
-                raw_stage_store = None;
-            }
-        }
-        if let Some(store) = &mut raw_stage_store {
-            match clock.time("kept scene write wait", || store.finish_writes()) {
-                Ok(Some(writing)) => calibraw_core::diagnostics::record(format!(
-                    "Export RAW-stage scene written in {:.3}s on its own thread",
-                    writing.as_secs_f64()
-                )),
-                Ok(None) => {}
-                Err(error) => {
-                    calibraw_core::diagnostics::record(format!(
-                        "Export RAW-stage scene could not be staged ({error}); later tiles compute the RAW stage again"
-                    ));
-                    raw_stage_store = None;
-                }
-            }
-        }
+        let raw_stage_store = kept.finish(self, watch_gpu)?;
         tile_pipeline.finish_export_tone_analysis(queue, device);
         calibraw_core::diagnostics::record(format!(
             "Exact full-resolution tone-analysis prepass queued in {:.3}s across {} tiles",
@@ -824,19 +870,23 @@ impl ExportTileInputs<'_> {
 
     /// Uploads the RAW pixels (unless the RAW-stage scene is kept) and masks
     /// of `tile`, the `index`th, through `scratch` and returns its parameters.
-    /// `next` is the tile this pass uploads after it, whose masks start
-    /// rasterizing now.
+    /// `next` is the number of the tile this pass uploads after it, whose
+    /// masks are made ready now.
     pub(super) fn upload(
         &self,
         tile: ExportTile,
         index: usize,
-        next: Option<ExportTile>,
+        next: Option<usize>,
         scratch: &mut LoadedRaw,
     ) -> Result<GpuParams> {
         let (raw, masks) = (self.raw, self.masks);
-        // The tile is extracted either way: its parameters come from it.
+        // Its parameters come from the tile either way, its pixels only feed the RAW stage.
         self.clock.time("tile extraction", || {
-            extract_padded_tile_into(raw, tile, scratch);
+            if self.raw_stage_kept {
+                move_padded_tile(raw, tile, scratch);
+            } else {
+                extract_padded_tile_into(raw, tile, scratch);
+            }
         });
         if !self.raw_stage_kept {
             self.clock
@@ -845,7 +895,12 @@ impl ExportTileInputs<'_> {
                 })
                 .with_context(|| format!("upload export tile {}", index + 1))?;
         }
-        let (mask_region, mask_extent) = self.mask_region(tile);
+        let (mask_region, mask_extent) = tile_mask_region(
+            masks,
+            tile,
+            [raw.width, raw.height],
+            self.pipeline.mask_atlas_edge(),
+        );
         let params = GpuParams::new_for_tile(
             self.exposure,
             masks,
@@ -871,27 +926,11 @@ impl ExportTileInputs<'_> {
                 clock: self.clock,
             },
             &params,
+            index,
             (mask_region, mask_extent),
-            next.map(|next| self.mask_region(next)),
+            next,
         )?;
         Ok(params)
-    }
-
-    /// The mask region `tile` reads and its extent in the mask atlas.
-    fn mask_region(&self, tile: ExportTile) -> TileMaskRegion {
-        let region = tile_mask_source_region(
-            self.masks,
-            tile.global_origin_x,
-            tile.global_origin_y,
-            tile.padded_width,
-            tile.padded_height,
-            self.raw.width,
-            self.raw.height,
-        );
-        (
-            region,
-            mask_region_texture_extent(region, self.pipeline.mask_atlas_edge()),
-        )
     }
 
     /// Puts the RAW-stage scene of `tile`, the `index`th, in the pipeline:
@@ -904,16 +943,14 @@ impl ExportTileInputs<'_> {
         index: usize,
         next: Option<ExportTile>,
         params: &GpuParams,
-        store: Option<&RawStageStore<'_>>,
+        store: Option<&TileStore<'_>>,
         needed_scene: Option<[u32; 4]>,
     ) -> Result<()> {
         match store {
-            Some(store) => self
-                .clock
-                .time("kept scene upload", || {
-                    store.write_tile(self.pipeline, self.queue, tile, next)
-                })
-                .with_context(|| format!("upload the RAW-stage scene of tile {}", index + 1)),
+            Some(store) => {
+                let whole = |tile| (tile, TileRegion::whole(tile));
+                self.load_kept(store, index, whole(tile), next.map(whole))
+            }
             None => self
                 .clock
                 .time("RAW stage", || {
@@ -933,6 +970,136 @@ impl ExportTileInputs<'_> {
                 })
                 .with_context(|| format!("apply Remove to export tile {}", index + 1)),
         }
+    }
+
+    /// Puts what `store` kept of a region of a tile, the `index`th, in the
+    /// pipeline. `next` is the region this pass loads after it, which a
+    /// staged store starts reading.
+    fn load_kept(
+        &self,
+        store: &TileStore<'_>,
+        index: usize,
+        region: (ExportTile, TileRegion),
+        next: Option<(ExportTile, TileRegion)>,
+    ) -> Result<()> {
+        let [.., upload] = store.stored().clock_names();
+        self.clock
+            .time(upload, || {
+                store.write_tile(self.pipeline, self.queue, region, next)
+            })
+            .with_context(|| {
+                format!(
+                    "upload the {} of tile {}",
+                    store.stored().label(),
+                    index + 1
+                )
+            })
+    }
+}
+
+/// Fills a store with the tiles one pass renders. A tile's texels are read back while the next
+/// one renders. Where they cannot be stored (the staging file's storage is full, say) the store
+/// is dropped, and the export goes on without it ([`StoredImage::without`]).
+struct StoreFill<'a> {
+    store: Option<TileStore<'a>>,
+    pending: Option<(ExportTile, usize, PendingSceneReadback)>,
+}
+
+impl<'a> StoreFill<'a> {
+    fn new(store: Option<TileStore<'a>>) -> Self {
+        Self {
+            store,
+            pending: None,
+        }
+    }
+
+    /// The part of `tile` [`Self::keep_tile`] reads back.
+    fn region(&self, tile: ExportTile) -> Option<TileRegion> {
+        self.store.as_ref().map(|store| store.owned_region(tile))
+    }
+
+    /// Starts reading back `tile`, the `index`th, whose passes were just submitted, and stores
+    /// the one before it.
+    fn keep_tile(
+        &mut self,
+        inputs: &ExportTileInputs<'_>,
+        tile: ExportTile,
+        index: usize,
+        watch_gpu: &mut impl FnMut(Duration) -> bool,
+    ) -> Result<()> {
+        let Some(store) = &self.store else {
+            return Ok(());
+        };
+        let region = store.owned_region(tile);
+        let readback = inputs
+            .pipeline
+            .begin_tile_image_readback(
+                inputs.device,
+                inputs.queue,
+                store.image(),
+                region.origin,
+                region.extent,
+            )
+            .with_context(|| {
+                format!(
+                    "queue {} readback of tile {}",
+                    store.stored().label(),
+                    index + 1
+                )
+            })?;
+        let previous = self.pending.replace((tile, index, readback));
+        self.store_tile(inputs, previous, watch_gpu)
+    }
+
+    /// Stores the last tile and waits until every one is written.
+    fn finish(
+        mut self,
+        inputs: &ExportTileInputs<'_>,
+        watch_gpu: &mut impl FnMut(Duration) -> bool,
+    ) -> Result<Option<TileStore<'a>>> {
+        let last = self.pending.take();
+        self.store_tile(inputs, last, watch_gpu)?;
+        let Some(mut store) = self.store else {
+            return Ok(None);
+        };
+        let label = store.stored().label();
+        let [_, wait, _] = store.stored().clock_names();
+        match inputs.clock.time(wait, || store.finish_writes()) {
+            Ok(Some(writing)) => calibraw_core::diagnostics::record(format!(
+                "Export {label} written in {:.3}s on its own thread",
+                writing.as_secs_f64()
+            )),
+            Ok(None) => {}
+            Err(error) => {
+                calibraw_core::diagnostics::record(format!(
+                    "Export {label} could not be staged ({error}); {}",
+                    store.stored().without()
+                ));
+                return Ok(None);
+            }
+        }
+        Ok(Some(store))
+    }
+
+    /// Stores the texels `readback` reads of a tile.
+    fn store_tile(
+        &mut self,
+        inputs: &ExportTileInputs<'_>,
+        readback: Option<(ExportTile, usize, PendingSceneReadback)>,
+        watch_gpu: &mut impl FnMut(Duration) -> bool,
+    ) -> Result<()> {
+        let (Some(store), Some((tile, index, readback))) = (&mut self.store, readback) else {
+            return Ok(());
+        };
+        let [clock_name, ..] = store.stored().clock_names();
+        let stored = inputs.clock.time(clock_name, || {
+            store_tile_image(store, inputs.device, watch_gpu, tile, index, readback)
+        })?;
+        if !stored {
+            self.store = None;
+            self.pending = None;
+        }
+        Ok(())
     }
 }
 
@@ -954,19 +1121,19 @@ fn trace_export_tile(
     ));
 }
 
-/// Stores the RAW-stage texels of tile `index`, which `readback` reads. Returns whether they
-/// were stored: when the staging file cannot be written (its storage is full, say) the export
-/// drops the store and computes the RAW stage again for every later tile.
-fn store_raw_stage_tile(
-    store: &mut RawStageStore<'_>,
+/// Stores the texels of tile `index`, which `readback` reads. Returns whether they were stored,
+/// which they are not when the staging file cannot be written.
+fn store_tile_image(
+    store: &mut TileStore<'_>,
     device: &wgpu::Device,
     watch_gpu: &mut impl FnMut(Duration) -> bool,
     tile: crate::pipeline::ExportTile,
     index: usize,
-    readback: crate::pipeline::PendingSceneReadback,
+    readback: PendingSceneReadback,
 ) -> Result<bool> {
     // The first tile's scene is summarized for the diagnostics: an export that
     // comes out black shows there whether the RAW stage already left nothing.
+    let label = store.stored().label();
     let rgba32 = store.texel_bytes() == 16;
     let mut summary = ValueSummary::default();
     let stored = readback
@@ -982,18 +1149,17 @@ fn store_raw_stage_tile(
             }
             store.store_tile(tile, &rows)
         })
-        .with_context(|| format!("read the RAW-stage scene of tile {}", index + 1))?;
+        .with_context(|| format!("read the {label} of tile {}", index + 1))?;
     if let Err(error) = stored {
         calibraw_core::diagnostics::record(format!(
-            "Export RAW-stage scene of tile {} could not be staged ({error:#}); later tiles compute the RAW stage again",
-            index + 1
+            "Export {label} of tile {} could not be staged ({error:#}); {}",
+            index + 1,
+            store.stored().without()
         ));
         return Ok(false);
     }
     if index == 0 && rgba32 {
-        calibraw_core::diagnostics::record(format!(
-            "Export RAW-stage scene of tile 1: RGB {summary}"
-        ));
+        calibraw_core::diagnostics::record(format!("Export {label} of tile 1: RGB {summary}"));
     }
     Ok(true)
 }
@@ -1135,6 +1301,9 @@ pub(super) fn export_tile_mask_atlas_edge(
     )
 }
 
+/// Bytes of a texel of the largest scene texture format, RGBA32F.
+const LARGEST_SCENE_TEXEL_BYTES: u32 = 16;
+
 /// Largest edge of an export tile with its halo, which bounds the GPU memory
 /// of one tile: a 1024 px core with a 768 px halo, or a larger core with a
 /// smaller halo.
@@ -1226,6 +1395,57 @@ pub(super) fn tile_mask_source_region(
     let y1 = (i64::from(tile_origin_y) + i64::from(tile_height) + margin)
         .clamp(y0 + 1, i64::from(full_height));
     [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32]
+}
+
+/// The mask region `tile` of a `full`-sized photo reads and its extent in a mask atlas of `edge`
+/// pixels.
+fn tile_mask_region(
+    masks: &MaskStack,
+    tile: ExportTile,
+    full: [u32; 2],
+    edge: u32,
+) -> TileMaskRegion {
+    let region = tile_mask_source_region(
+        masks,
+        tile.global_origin_x,
+        tile.global_origin_y,
+        tile.padded_width,
+        tile.padded_height,
+        full[0],
+        full[1],
+    );
+    (region, mask_region_texture_extent(region, edge))
+}
+
+/// The masks an export of `region` of the photo reads: every tile's in each map prepass
+/// `params` runs, and those of the final tiles again.
+fn tile_mask_plan(
+    plan: &TilePlan,
+    masks: &MaskStack,
+    params: &GpuParams,
+    region: NativeRect,
+    atlas_edge: u32,
+) -> TileMaskPlan {
+    let (defocus_map, glow_map) = params.export_map_prepasses();
+    let prepasses = u32::from(defocus_map) + u32::from(glow_map);
+    TileMaskPlan {
+        layers: (0..masks.masks.len().min(MAX_LOCAL_MASKS))
+            .filter(|layer| params.reads_mask_layer(*layer))
+            .collect(),
+        regions: plan
+            .tiles
+            .iter()
+            .map(|tile| {
+                let full = [plan.full_width, plan.full_height];
+                tile_mask_region(masks, *tile, full, atlas_edge)
+            })
+            .collect(),
+        reads: plan
+            .tiles
+            .iter()
+            .map(|tile| prepasses + u32::from(core_rect(*tile).intersect(region).is_some()))
+            .collect(),
+    }
 }
 
 /// Rasterizes `region` of the masks a render of `params` reads

@@ -640,6 +640,16 @@ impl SceneBake {
     }
 }
 
+/// The pixels whose effects read the lights of the scene bake in a render.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LightRead {
+    Nothing,
+    /// Every pixel of the pipeline's image.
+    Image,
+    /// Those of a rectangle `[x, y, width, height]` of it.
+    Pixels([u32; 4]),
+}
+
 impl super::RawGpuPipeline {
     /// Whether this pipeline's last uploaded parameters render the whole
     /// image in one tile, so it can fill a bake's working image itself.
@@ -750,13 +760,15 @@ impl super::RawGpuPipeline {
         }
     }
 
-    /// Brings the bake up to date before effects read it. A pipeline that
-    /// renders the whole image first accumulates its scene if the working
-    /// image is outdated; others bake only what their bake's owner filled.
+    /// Brings the bake up to date before effects read it, its lights where
+    /// they read `lights`. A pipeline that renders the whole image first
+    /// accumulates its scene if the working image is outdated; others bake
+    /// only what their bake's owner filled.
     pub(super) fn ensure_scene_bake(
         &self,
         encoder: &mut super::WorkEncoder<'_>,
         params: &super::GpuParams,
+        lights: LightRead,
     ) {
         if !params.needs_scene_bake() {
             return;
@@ -768,7 +780,7 @@ impl super::RawGpuPipeline {
             self.accumulate_scene_working_image(encoder, &bake);
         }
         self.encode_scene_bake(encoder, &bake);
-        if params.needs_light_bake() {
+        if params.needs_light_bake() && lights != LightRead::Nothing {
             let device = self.effect_inputs.device();
             match self.effect_inputs.scene_programs() {
                 Ok(programs) => {
@@ -781,7 +793,7 @@ impl super::RawGpuPipeline {
                         .prepared_lights_tier()
                         .filter(|_| params.needs_air_light())
                     {
-                        let region = self.air_light_region(tier);
+                        let region = self.air_light_region(tier, lights);
                         self.note_effect_allocation(
                             EffectResource::AirLight,
                             encoder.untracked(|encoder| {
@@ -800,19 +812,24 @@ impl super::RawGpuPipeline {
         }
     }
 
-    /// The air light grid this pipeline needs: the texels its pixels read.
-    fn air_light_region(&self, quality: RenderTier) -> SceneAirLightRegion {
+    /// The air light grid this pipeline needs: the texels the pixels of
+    /// `lights` read.
+    fn air_light_region(&self, quality: RenderTier, lights: LightRead) -> SceneAirLightRegion {
         let uploaded = self
             .uploaded_stage_uniforms
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let camera = &uploaded.camera;
+        let [x, y, width, height] = match lights {
+            LightRead::Pixels(rect) => rect,
+            LightRead::Nothing | LightRead::Image => [0, 0, camera.width, camera.height],
+        };
         SceneAirLightRegion::covering(
             [
-                camera.tile_origin_x.max(0) as u32,
-                camera.tile_origin_y.max(0) as u32,
+                camera.tile_origin_x.saturating_add_unsigned(x).max(0) as u32,
+                camera.tile_origin_y.saturating_add_unsigned(y).max(0) as u32,
             ],
-            [camera.width, camera.height],
+            [width, height],
             [camera.full_width, camera.full_height],
             quality,
         )
@@ -852,7 +869,7 @@ impl super::RawGpuPipeline {
         if !params.needs_scene_bake() {
             return;
         }
-        full_frame.ensure_scene_bake(encoder, params);
+        full_frame.ensure_scene_bake(encoder, params, LightRead::Image);
         if let Some(bake) = full_frame.effect_inputs.scene_bake() {
             self.effect_inputs.share_scene_bake(&bake);
         }

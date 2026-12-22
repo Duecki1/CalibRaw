@@ -143,6 +143,7 @@ impl DepthRangeSettings {
     /// 0 or 1 selects to the end of the track, and its fade comes in as the end
     /// moves inwards, reaching full strength once all of it is on the track, so
     /// moving an end off the track changes nothing suddenly.
+    #[inline]
     pub fn weight(&self, depth: f32) -> f32 {
         let near = self.near.clamp(0.0, 1.0);
         let far = self.far.clamp(near, 1.0);

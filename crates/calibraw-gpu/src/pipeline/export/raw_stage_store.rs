@@ -1,16 +1,21 @@
-//! The scene the RAW stage (highlight reconstruction, demosaic, chromatic aberration, colour
-//! denoise, capture sharpening and Remove) leaves for every tile of an export, kept from the
-//! tone prepass so the final pass does not run that stage again.
+//! Images the tiles of an export leave in one pass, kept so that later passes start from them
+//! ([`StoredImage`]):
+//!
+//! - the scene the RAW stage (highlight reconstruction, demosaic, chromatic aberration, colour
+//!   denoise, capture sharpening and Remove) leaves, kept from the tone prepass so no later pass
+//!   runs that stage again;
+//! - the creative pass's input (tone, detail, scene effects and the blurs, Lens Blur among them),
+//!   kept from the Glow map prepass, which renders every tile's, so the final tiles start there.
 //!
 //! Each tile stores its core, and on the photo's edges the halo past them, into one canvas of
 //! the photo and a halo around it. A final tile then reads its padded region from the canvas.
 //! Where a tile reads its halo, the canvas holds what the tile owning that pixel computed rather
 //! than what the tile itself would have computed. The two agree wherever a core pixel's result
-//! depends on them: a halo pixel is computed exactly once the tile holds the raw samples within
-//! the RAW stage's supports around it, and `required_export_tile_halo` reserves those supports
-//! on top of the later stages'. Past the canvas (the overhang of the last row and column of
-//! tiles) the scene texture keeps the previous tile's texels, which lie farther than the halo
-//! from the core.
+//! depends on them: a halo pixel is computed exactly once the tile holds the pixels within the
+//! supports of the stages before the stored image around it, and `required_export_tile_halo`
+//! reserves those supports on top of the later stages'. Past the canvas (the overhang of the last
+//! row and column of tiles) the texture keeps the previous tile's texels, which lie farther than
+//! the halo from the core.
 //!
 //! The canvas is held in memory while the export's share of RAM has room for it, and otherwise
 //! in a staging file beside the output: running the RAW stage again for every tile of every
@@ -23,14 +28,58 @@
 //! prepass, during which the paced prepass submitted no GPU work.
 
 use super::*;
-use crate::pipeline::{ExportTile, SceneRows};
+use crate::pipeline::{ExportTile, SceneRows, TileImage};
 use std::cell::RefCell;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// The RAW stage's scene of an export's tiles, in the scene texture's format.
-pub(super) struct RawStageStore<'a> {
+/// What a [`TileStore`] keeps of every tile.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StoredImage {
+    RawStage,
+    CreativeInput,
+}
+
+impl StoredImage {
+    /// Its name in the diagnostics file.
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::RawStage => "RAW-stage scene",
+            Self::CreativeInput => "creative input",
+        }
+    }
+
+    /// What the export does without the store, in the same place.
+    pub(super) const fn without(self) -> &'static str {
+        match self {
+            Self::RawStage => "later tiles compute the RAW stage again",
+            Self::CreativeInput => "the final tiles render from the RAW-stage scene",
+        }
+    }
+
+    /// The export clock's names for reading a tile back, waiting for the writes and uploading.
+    pub(super) const fn clock_names(self) -> [&'static str; 3] {
+        match self {
+            Self::RawStage => [
+                "kept scene readback",
+                "kept scene write wait",
+                "kept scene upload",
+            ],
+            Self::CreativeInput => [
+                "kept creative input readback",
+                "kept creative input write wait",
+                "kept creative input upload",
+            ],
+        }
+    }
+}
+
+/// One image of an export's tiles, in its texture's format.
+pub(super) struct TileStore<'a> {
+    stored: StoredImage,
+    /// Where the pipeline holds that image of a tile.
+    image: TileImage,
     texels: Canvas<'a>,
     /// Canvas pixel `(x, y)` is photo pixel `(x - halo, y - halo)`.
     width: u32,
@@ -49,8 +98,8 @@ enum Canvas<'a> {
     // Fields drop in order: the write and the read end and the file is closed before the
     // staged file is removed.
     File {
-        /// Writes the tiles the tone prepass stores; `None` once their writes are finished
-        /// ([`RawStageStore::finish_writes`]) or where no thread could be started, which then
+        /// Writes the tiles the filling pass stores; `None` once their writes are finished
+        /// ([`TileStore::finish_writes`]) or where no thread could be started, which then
         /// writes on the caller's.
         writer: Option<SceneWriter>,
         /// The read of the tile expected next, started when the previous tile was uploaded.
@@ -60,7 +109,7 @@ enum Canvas<'a> {
     },
 }
 
-/// Rows of the canvas file that hold a tile's padded region.
+/// Rows of the canvas file that hold a region of a tile.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FileRegion {
     /// Offset of the region's first texel.
@@ -220,12 +269,14 @@ impl Drop for SceneWriter {
     }
 }
 
-/// Share of the memory the system has available at export start, as a divisor, the store may
-/// take. With the export tile's sixteenth (`MOBILE_EXPORT_AVAILABLE_MEMORY_DIVISOR`) it leaves
-/// the output raster and the previews room within about a quarter of it. The store's pages are
-/// touched one tile at a time during the tone prepass, so a store admitted from total RAM alone
-/// grows towards its full size near the prepass's end: a Redmi 24094RAD4G (PowerVR BXM-8-256)
-/// export with such a store ended without an error 21 tiles into a 24-tile tone prepass.
+/// Share of the memory the system has available, as a divisor, a store may take: of what is
+/// available at export start for the RAW-stage scene, and once the prepasses before it hold
+/// theirs for the creative input. The first, with the export tile's sixteenth
+/// (`MOBILE_EXPORT_AVAILABLE_MEMORY_DIVISOR`) and the packed masks' (`mask_ahead`), stays within a
+/// quarter of it, which leaves the output raster and the previews room. A store's pages are
+/// touched one tile at a time, so one admitted from total RAM alone grows towards its full size
+/// near the end of the pass that fills it: a Redmi 24094RAD4G (PowerVR BXM-8-256) export with
+/// such a store ended without an error 21 tiles into a 24-tile tone prepass.
 const AVAILABLE_MEMORY_DIVISOR: u64 = 8;
 
 /// A region of a tile: its origin in the tile's padded pixels and its extent.
@@ -235,31 +286,73 @@ pub(super) struct TileRegion {
     pub(super) extent: [u32; 2],
 }
 
-impl<'a> RawStageStore<'a> {
-    /// A store for the tiles of `plan` with `texel_bytes` per texel: in memory if `memory` has
-    /// room for it, it takes at most its share of the memory the system has available now
-    /// ([`AVAILABLE_MEMORY_DIVISOR`]; unchecked where the platform does not report it) and the
-    /// allocation succeeds, and otherwise in a staging file of `output`. `None` when neither
-    /// can be had.
+impl TileRegion {
+    /// All of `tile`'s padded pixels.
+    pub(super) fn whole(tile: ExportTile) -> Self {
+        Self {
+            origin: [0, 0],
+            extent: [tile.padded_width, tile.padded_height],
+        }
+    }
+
+    /// The pixels of `tile` within `reach` of `part`, a part of its core in photo pixels.
+    pub(super) fn around(tile: ExportTile, part: NativeRect, reach: u32) -> Self {
+        let axis = |local: u32, extent: u32, padded: u32| {
+            let start = local.saturating_sub(reach);
+            let end = local
+                .saturating_add(extent)
+                .saturating_add(reach)
+                .min(padded);
+            (start, end - start)
+        };
+        let (x, width) = axis(
+            tile.local_core_x + (part.x - tile.core_x),
+            part.width,
+            tile.padded_width,
+        );
+        let (y, height) = axis(
+            tile.local_core_y + (part.y - tile.core_y),
+            part.height,
+            tile.padded_height,
+        );
+        Self {
+            origin: [x, y],
+            extent: [width, height],
+        }
+    }
+
+    /// Its `[x, y, width, height]` in the tile's padded pixels.
+    pub(super) fn rect(self) -> [u32; 4] {
+        let ([x, y], [width, height]) = (self.origin, self.extent);
+        [x, y, width, height]
+    }
+}
+
+impl<'a> TileStore<'a> {
+    /// A store of `stored` for the tiles of `plan`, which `pipeline` holds in `image`: in memory
+    /// if `memory` has room for it, it takes at most its share of the memory the system has
+    /// `available` now ([`AVAILABLE_MEMORY_DIVISOR`]; unchecked where the platform does not
+    /// report it) and the allocation succeeds, and otherwise in a staging file of `staging`, if
+    /// given. `None` when neither can be had.
     pub(super) fn new(
         plan: &TilePlan,
-        texel_bytes: u32,
+        pipeline: &RawGpuPipeline,
+        (stored, image): (StoredImage, TileImage),
         memory: &'a IntermediateMemory,
         available: Option<u64>,
-        output: ExportOutput<'_>,
+        staging: Option<ExportOutput<'_>>,
     ) -> Option<Self> {
         const MIB: f64 = 1024.0 * 1024.0;
+        let label = stored.label();
+        let texel_bytes = pipeline.tile_image_texel_bytes(image);
         let halo = plan.spec.halo;
-        let width = plan.full_width.checked_add(halo.checked_mul(2)?)?;
-        let height = plan.full_height.checked_add(halo.checked_mul(2)?)?;
-        let bytes = u64::from(width)
-            .checked_mul(u64::from(height))?
-            .checked_mul(u64::from(texel_bytes))?;
+        let [width, height] = Self::canvas_size(plan)?;
+        let bytes = Self::bytes(plan, texel_bytes)?;
         let megabytes = bytes as f64 / MIB;
         let fits_available = match available {
             Some(available) if bytes > available / AVAILABLE_MEMORY_DIVISOR => {
                 calibraw_core::diagnostics::record(format!(
-                    "Export RAW-stage scene ({megabytes:.1} MiB) exceeds 1/{AVAILABLE_MEMORY_DIVISOR} of the {:.0} MiB of system memory available",
+                    "Export {label} ({megabytes:.1} MiB) exceeds 1/{AVAILABLE_MEMORY_DIVISOR} of the {:.0} MiB of system memory available",
                     available as f64 / MIB,
                 ));
                 false
@@ -279,26 +372,28 @@ impl<'a> RawStageStore<'a> {
         let texels = match held {
             Some(held) => {
                 calibraw_core::diagnostics::record(format!(
-                    "Export RAW-stage scene ({megabytes:.1} MiB) held in memory"
+                    "Export {label} ({megabytes:.1} MiB) held in memory"
                 ));
                 held
             }
-            None => match staged_canvas(output, bytes) {
+            None => match staged_canvas(staging?, bytes) {
                 Ok(staged) => {
                     calibraw_core::diagnostics::record(format!(
-                        "Export RAW-stage scene ({megabytes:.1} MiB) staged beside the output"
+                        "Export {label} ({megabytes:.1} MiB) staged beside the output"
                     ));
                     staged
                 }
                 Err(error) => {
                     calibraw_core::diagnostics::record(format!(
-                        "Export RAW-stage scene ({megabytes:.1} MiB) could not be staged: {error:#}"
+                        "Export {label} ({megabytes:.1} MiB) could not be staged: {error:#}"
                     ));
                     return None;
                 }
             },
         };
         Some(Self {
+            stored,
+            image,
             texels,
             width,
             height,
@@ -308,7 +403,32 @@ impl<'a> RawStageStore<'a> {
         })
     }
 
-    /// Bytes of one stored texel, in the scene texture's format.
+    /// The pixels of the canvas for the tiles of `plan`.
+    fn canvas_size(plan: &TilePlan) -> Option<[u32; 2]> {
+        let margins = plan.spec.halo.checked_mul(2)?;
+        Some([
+            plan.full_width.checked_add(margins)?,
+            plan.full_height.checked_add(margins)?,
+        ])
+    }
+
+    /// The bytes a store for the tiles of `plan` holds with `texel_bytes` per texel.
+    pub(super) fn bytes(plan: &TilePlan, texel_bytes: u32) -> Option<u64> {
+        let [width, height] = Self::canvas_size(plan)?;
+        u64::from(width)
+            .checked_mul(u64::from(height))?
+            .checked_mul(u64::from(texel_bytes))
+    }
+
+    pub(super) fn stored(&self) -> StoredImage {
+        self.stored
+    }
+
+    pub(super) fn image(&self) -> TileImage {
+        self.image
+    }
+
+    /// Bytes of one stored texel, in its texture's format.
     pub(super) fn texel_bytes(&self) -> u32 {
         self.texel_bytes
     }
@@ -381,23 +501,24 @@ impl<'a> RawStageStore<'a> {
         }
     }
 
-    /// Writes `tile`'s padded region, as far as the canvas reaches, into the scene texture of
-    /// `pipeline`. `next` is the tile expected to be written after it: a staged canvas starts
+    /// Writes a tile's region, as far as the canvas reaches, into the image's texture of
+    /// `pipeline`. `next` is what is expected to be written after it: a staged canvas starts
     /// reading its texels now, beside this tile's GPU work.
     pub(super) fn write_tile(
         &self,
         pipeline: &RawGpuPipeline,
         queue: &wgpu::Queue,
-        tile: ExportTile,
-        next: Option<ExportTile>,
+        (tile, region): (ExportTile, TileRegion),
+        next: Option<(ExportTile, TileRegion)>,
     ) -> Result<()> {
-        let ([x, y], extent) = self.padded_region(tile);
+        let ([x, y], extent) = self.canvas_region(tile, region);
         match &self.texels {
-            Canvas::Memory { texels, .. } => pipeline.write_scene_region(
+            Canvas::Memory { texels, .. } => pipeline.write_tile_image(
                 queue,
+                self.image,
                 &texels[self.texel_offset(x, y)..],
                 self.width * self.texel_bytes,
-                [0, 0],
+                region.origin,
                 extent,
             ),
             Canvas::File {
@@ -405,44 +526,46 @@ impl<'a> RawStageStore<'a> {
                 file,
                 ..
             } => {
-                let region = self.file_region(tile);
+                let rows = self.file_region(tile, region);
                 let texels = match pending.borrow_mut().take() {
-                    Some(read) if read.region == region => read.finish(),
+                    Some(read) if read.region == rows => read.finish(),
                     // A read of another tile ends here, as it is dropped.
                     _ => {
                         let mut texels = Vec::new();
-                        region.read(file, &mut texels).map(|()| texels)
+                        rows.read(file, &mut texels).map(|()| texels)
                     }
                 }
-                .context("read the staged export RAW-stage scene")?;
-                pipeline.write_scene_region(
+                .with_context(|| format!("read the staged export {}", self.stored.label()))?;
+                pipeline.write_tile_image(
                     queue,
+                    self.image,
                     &texels,
                     extent[0] * self.texel_bytes,
-                    [0, 0],
+                    region.origin,
                     extent,
                 )?;
-                // `write_scene_region` copied the texels, so their buffer takes the next read.
-                *pending.borrow_mut() =
-                    next.and_then(|next| RegionRead::start(file, self.file_region(next), texels));
+                // `write_tile_image` copied the texels, so their buffer takes the next read.
+                *pending.borrow_mut() = next.and_then(|(tile, region)| {
+                    RegionRead::start(file, self.file_region(tile, region), texels)
+                });
                 Ok(())
             }
         }
     }
 
-    /// The canvas position and extent of `tile`'s padded region, as far as the canvas reaches.
-    fn padded_region(&self, tile: ExportTile) -> ([u32; 2], [u32; 2]) {
-        let [x, y] = self.canvas_position(tile, [0, 0]);
+    /// The canvas position and extent of `region` of `tile`, as far as the canvas reaches.
+    fn canvas_region(&self, tile: ExportTile, region: TileRegion) -> ([u32; 2], [u32; 2]) {
+        let [x, y] = self.canvas_position(tile, region.origin);
         let extent = [
-            tile.padded_width.min(self.width - x),
-            tile.padded_height.min(self.height - y),
+            region.extent[0].min(self.width - x),
+            region.extent[1].min(self.height - y),
         ];
         ([x, y], extent)
     }
 
-    /// Where a staged canvas holds `tile`'s padded region.
-    fn file_region(&self, tile: ExportTile) -> FileRegion {
-        let ([x, y], [width, height]) = self.padded_region(tile);
+    /// Where a staged canvas holds `region` of `tile`.
+    fn file_region(&self, tile: ExportTile, region: TileRegion) -> FileRegion {
+        let ([x, y], [width, height]) = self.canvas_region(tile, region);
         FileRegion {
             offset: self.texel_offset(x, y) as u64,
             stride: u64::from(self.width) * u64::from(self.texel_bytes),

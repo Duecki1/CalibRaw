@@ -31,7 +31,7 @@ use std::{
 };
 
 const TIFF_TAG_PLANAR_CONFIGURATION: u16 = 284;
-const TIFF_COMPRESSION_LOSSLESS_JPEG: usize = 7;
+pub(super) const TIFF_COMPRESSION_LOSSLESS_JPEG: usize = 7;
 const MAX_RAWLER_THUMBNAIL_FALLBACK_EDGE: usize = 2048;
 
 /// Whether a lossless-JPEG strip or tile declares a non-zero restart interval
@@ -39,7 +39,7 @@ const MAX_RAWLER_THUMBNAIL_FALLBACK_EDGE: usize = 2048;
 /// without resetting the predictors and returns drifting samples instead of an
 /// error (Samsung Galaxy S24 LinearRaw DNGs restart every 16 rows). Only the
 /// header segments before SOS are read; malformed headers are left to Rawler.
-fn ljpeg_has_restart_interval(stream: &[u8]) -> bool {
+pub(super) fn ljpeg_has_restart_interval(stream: &[u8]) -> bool {
     if !stream.starts_with(&[0xFF, 0xD8]) {
         return false;
     }
@@ -58,7 +58,7 @@ fn rawler_thumbnail_fallback_allowed(width: usize, height: usize) -> bool {
     width <= MAX_RAWLER_THUMBNAIL_FALLBACK_EDGE && height <= MAX_RAWLER_THUMBNAIL_FALLBACK_EDGE
 }
 
-fn guarded<T>(operation: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(super) fn guarded<T>(operation: impl FnOnce() -> Result<T>) -> Result<T> {
     catch_unwind(AssertUnwindSafe(operation))
         .map_err(|_| anyhow!("Rawler encountered malformed or unsupported RAW data"))?
 }

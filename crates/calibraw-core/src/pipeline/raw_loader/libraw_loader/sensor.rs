@@ -9,6 +9,13 @@ where
     u32::try_from(value).unwrap_or(0)
 }
 
+/// `len` samples of 0. The memory is requested zeroed, so its pages are
+/// mapped by the threads that first write them instead of being filled here.
+pub(super) fn zeroed_samples(len: usize) -> Result<Vec<u16>> {
+    bytemuck::allocation::try_zeroed_vec(len)
+        .map_err(|()| anyhow!("no memory for {len} RAW samples"))
+}
+
 type ActivePixelData = (
     u32,
     u32,
@@ -32,13 +39,13 @@ pub(super) struct ActivePixelCopy<'a> {
     pub(super) cblack: &'a [u32],
 }
 
-/// Copies the active area out of LibRaw's unpacked sensor buffer, oriented,
-/// with its CFA colour and black level per pixel.
+/// Copies the active area out of the decoded sensor buffer, oriented, with its
+/// CFA colour and black level per pixel.
 ///
 /// # Safety
 ///
-/// `raw` must be a live LibRaw context that has been unpacked, and `raw_image`
-/// its sensor buffer: `raw_height` rows of `raw_pitch` bytes (`raw_width`
+/// `raw` must be a live LibRaw context with the file opened, and `raw_image`
+/// its sensor's buffer: `raw_height` rows of `raw_pitch` bytes (`raw_width`
 /// samples when the pitch is 0), alive and unmodified during the call. The
 /// crop and pitch are checked against these dimensions here.
 pub(super) unsafe fn copy_active_pixels(request: ActivePixelCopy<'_>) -> Result<ActivePixelData> {
@@ -93,11 +100,7 @@ pub(super) unsafe fn copy_active_pixels(request: ActivePixelCopy<'_>) -> Result<
         .checked_mul(out_height)
         .ok_or_else(|| anyhow!("oriented RAW dimensions overflow"))?;
     validate_raw_dimensions(out_width as u32, out_height as u32)?;
-    let mut pixels = Vec::new();
-    pixels
-        .try_reserve_exact(output_len)
-        .context("reserve oriented RAW pixel buffer")?;
-    pixels.resize(output_len, 0);
+    let mut pixels = zeroed_samples(output_len).context("reserve oriented RAW pixel buffer")?;
 
     // Verify the full decoded buffer span once so `raw_y * pitch_u16` cannot
     // overflow for any `raw_y < raw_height` (`pitch` is u16-aligned above).
@@ -182,17 +185,22 @@ pub(super) unsafe fn copy_active_pixels(request: ActivePixelCopy<'_>) -> Result<
                 });
         }
         _ => {
-            for y in 0..height {
-                let raw_y = crop_y + y;
-                // SAFETY: `raw_y < raw_height`, `raw_height * pitch` did not
-                // overflow, `pitch` is u16-aligned, and `crop_x + width <= raw_width`
-                // (checked above), so the row slice lies inside the buffer the
-                // caller guarantees.
-                let row_ptr = raw_image.add(raw_y * pitch_u16);
-                let source = std::slice::from_raw_parts(row_ptr.add(crop_x), width);
-                let destination = &mut pixels[y * out_width..(y + 1) * out_width];
-                destination.copy_from_slice(source);
-            }
+            let raw_image_addr = raw_image as usize;
+            pixels
+                .par_chunks_mut(out_width)
+                .enumerate()
+                .for_each(|(y, destination)| {
+                    let raw_y = crop_y + y;
+                    // SAFETY: `raw_y < raw_height`, `raw_height * pitch` did not
+                    // overflow, `pitch` is u16-aligned, and `crop_x + width <= raw_width`
+                    // (checked above), so the row slice lies inside the buffer the
+                    // caller guarantees, which is read-only across threads.
+                    let source = unsafe {
+                        let row_ptr = (raw_image_addr as *const u16).add(raw_y * pitch_u16);
+                        std::slice::from_raw_parts(row_ptr.add(crop_x), width)
+                    };
+                    destination.copy_from_slice(source);
+                });
         }
     }
 
@@ -235,7 +243,7 @@ pub(super) unsafe fn copy_active_pixels(request: ActivePixelCopy<'_>) -> Result<
                 black_map.push(effective_black_level(shared_black, cblack, 0, src_x, src_y));
                 continue;
             }
-            // SAFETY: `raw` is a live, unpacked context (caller contract).
+            // SAFETY: `raw` is a live context with the file opened (caller contract).
             let libraw_color = ffi::libraw_COLOR(raw, raw_y as i32, raw_x as i32);
             if !(0..=3).contains(&libraw_color) {
                 return Err(anyhow!(

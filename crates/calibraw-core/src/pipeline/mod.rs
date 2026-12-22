@@ -35,6 +35,7 @@ pub mod remove;
 mod rendered_loader;
 mod scene_depth;
 pub use scene_depth::{DepthSelectionMap, DisparityMap, SceneCamera, SceneDepth};
+mod scratch_pool;
 mod sensor_defects;
 pub use sensor_defects::remove_hot_pixels;
 pub mod sigmoid;
@@ -118,12 +119,12 @@ pub use point_color::{PointColor, PointColorRange, PointColors, MAX_POINT_COLORS
 pub use processing::{
     affected_look_stage, affected_stage, build_proxy, build_region_proxy, build_region_proxy_until,
     color_denoise_active_scales, color_denoise_support, crop_raw, downscale_display_rgba8,
-    extract_padded_tile, extract_padded_tile_into, proxy_detail_edge, required_export_tile_halo,
-    ExportTile, ProcessingStage, ProxySpec, TilePlan, TileSpec, ToneGuide, CAPTURE_SHARPEN_SUPPORT,
-    CA_WINDOW_RADIUS, CHROMATIC_ABERRATION_SUPPORT, COLOR_DENOISE_SCALE_REACH, COLOR_MIXER_SUPPORT,
-    DETAIL_CLARITY_SUPPORT, DETAIL_TEXTURE_SUPPORT, EXPORT_TILE_HALO, GLOW_SUPPORT,
-    HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT, MAX_RESOLUTION_SCALE, MIN_EXPORT_TILE_HALO,
-    TONE_GUIDE_CELL_SIZE, TONE_GUIDE_RADIUS_CELLS,
+    extract_padded_tile, extract_padded_tile_into, move_padded_tile, proxy_detail_edge,
+    required_export_tile_halo, ExportTile, ProcessingStage, ProxySpec, TilePlan, TileSpec,
+    ToneGuide, CAPTURE_SHARPEN_SUPPORT, CA_WINDOW_RADIUS, CHROMATIC_ABERRATION_SUPPORT,
+    COLOR_DENOISE_SCALE_REACH, COLOR_MIXER_SUPPORT, DETAIL_CLARITY_SUPPORT, DETAIL_TEXTURE_SUPPORT,
+    EXPORT_TILE_HALO, GLOW_SUPPORT, HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT, MAX_RESOLUTION_SCALE,
+    MIN_EXPORT_TILE_HALO, TONE_GUIDE_CELL_SIZE, TONE_GUIDE_RADIUS_CELLS, TONE_GUIDE_SUPPORT,
 };
 pub use raw_loader::{
     decodes_as_raster, is_supported_raw_path, is_unsupported_raw_error,

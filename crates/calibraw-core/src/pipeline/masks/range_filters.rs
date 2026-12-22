@@ -10,7 +10,9 @@
 //! pixel; region rasters carry enough margin ([`range_filter_reach`]) that
 //! tile seams never see it.
 
+use super::bilinear::Bilinear;
 use super::box_filter::box_mean;
+use super::guided_filter::{guided_filter, Lanes};
 use rayon::prelude::*;
 
 /// Radius of the chroma smoothing before colour classification, applied
@@ -59,13 +61,13 @@ pub(super) fn smooth_for_classification(
         if radius == 0 {
             continue;
         }
-        let mut values: Vec<f32> = lab.iter().map(|color| color[channel]).collect();
+        let mut values: Vec<f32> = lab.par_iter().map(|color| color[channel]).collect();
         for _ in 0..passes {
             values = box_mean(&values, width, height, radius);
         }
-        for (color, value) in lab.iter_mut().zip(values) {
-            color[channel] = value;
-        }
+        lab.par_iter_mut()
+            .zip(values)
+            .for_each(|(color, value)| color[channel] = value);
     }
 }
 
@@ -83,47 +85,46 @@ pub(super) fn smooth_lightness(lightness: &mut Vec<f32>, width: usize, height: u
 /// within
 /// each window, coverage becomes the best linear function of lightness, so
 /// mask edges snap to lightness edges while isolated noise averages away.
-pub(super) fn refine_coverage(
-    coverage: &mut [f32],
-    guide: &[f32],
-    width: usize,
-    height: usize,
-    edge: f32,
-) {
+pub(super) fn refine_coverage(coverage: &mut [f32], guide: &[f32], width: usize, edge: f32) {
     let radius = raster_radius(GUIDED_RADIUS, edge);
     if radius == 0 {
         return;
     }
-    let mean_guide = box_mean(guide, width, height, radius);
-    let mean_coverage = box_mean(coverage, width, height, radius);
-    let guide_squared: Vec<f32> = guide.par_iter().map(|value| value * value).collect();
-    let mean_guide_squared = box_mean(&guide_squared, width, height, radius);
-    drop(guide_squared);
-    let product: Vec<f32> = guide
-        .par_iter()
-        .zip(coverage.par_iter())
-        .map(|(guide, coverage)| guide * coverage)
-        .collect();
-    let mean_product = box_mean(&product, width, height, radius);
-    drop(product);
-    let (slope, offset): (Vec<f32>, Vec<f32>) = (0..coverage.len())
-        .into_par_iter()
-        .map(|index| {
-            let variance = (mean_guide_squared[index] - mean_guide[index].powi(2)).max(0.0);
-            let covariance = mean_product[index] - mean_guide[index] * mean_coverage[index];
-            let slope = covariance / (variance + GUIDED_EPSILON);
-            (slope, mean_coverage[index] - slope * mean_guide[index])
-        })
-        .unzip();
-    let mean_slope = box_mean(&slope, width, height, radius);
-    let mean_offset = box_mean(&offset, width, height, radius);
-    coverage
-        .par_iter_mut()
-        .zip(guide.par_iter())
-        .enumerate()
-        .for_each(|(index, (coverage, guide))| {
-            *coverage = (mean_slope[index] * guide + mean_offset[index]).clamp(0.0, 1.0);
-        });
+    let guide_row = |y: usize| &guide[y * width..][..width];
+    guided_filter(
+        coverage,
+        width,
+        radius,
+        || {
+            |y: usize, coverage: &[f32], products: &mut [[f32; 4]]| {
+                for ((products, &guide), &coverage) in
+                    products.iter_mut().zip(guide_row(y)).zip(coverage)
+                {
+                    *products = [guide, coverage, guide * guide, guide * coverage];
+                }
+            }
+        },
+        |[guide, coverage, guide_squared, product]: &[Lanes; 4]| {
+            let slope: Lanes = std::array::from_fn(|i| {
+                let variance = (guide_squared[i] - guide[i].powi(2)).max(0.0);
+                let covariance = product[i] - guide[i] * coverage[i];
+                covariance / (variance + GUIDED_EPSILON)
+            });
+            [
+                slope,
+                std::array::from_fn(|i| coverage[i] - slope[i] * guide[i]),
+            ]
+        },
+        || {
+            |y: usize, terms: &[[f32; 2]], coverage: &mut [f32]| {
+                for ((coverage, guide), [slope, offset]) in
+                    coverage.iter_mut().zip(guide_row(y)).zip(terms)
+                {
+                    *coverage = (slope * guide + offset).clamp(0.0, 1.0);
+                }
+            }
+        },
+    );
 }
 
 /// Relative contrast floor for Depth Range RGB guided filtering: guide
@@ -150,115 +151,106 @@ pub(super) fn depth_filter_reach(depth_short_edge: u32) -> f32 {
 }
 
 /// Refines Depth Range `coverage` (0–1) with a 3-channel RGB guided filter
-/// (He, Sun & Tang, "Guided Image Filtering", 2010, §3.5) against `guide_rgb`
+/// (He, Sun & Tang, "Guided Image Filtering", 2010, §3.5) against `guide`
 /// (display-encoded sRGB in `[0, 1]`): within each window, coverage becomes
 /// the best linear function `a · I + b` of the photo's colour, so depth mask
 /// edges snap smoothly onto photo silhouettes at raster resolution without
 /// stair-steps while flat interiors and textured gradients stay untouched.
-pub(super) fn refine_depth_coverage(
+pub(super) fn refine_depth_coverage<L: Fn(usize) -> [f32; 3] + Sync>(
     coverage: &mut [f32],
-    guide_rgb: &[[f32; 3]],
+    guide: &Bilinear<3, L>,
     width: usize,
-    height: usize,
     edge: f32,
     depth_short_edge: u32,
 ) {
     let radius = raster_radius(depth_guided_radius_fraction(depth_short_edge), edge);
-    if radius == 0 || coverage.len() != guide_rgb.len() || coverage.is_empty() {
+    if radius == 0 {
         return;
     }
-    let pixels = coverage.len();
-    let r_ch: Vec<f32> = guide_rgb.iter().map(|rgb| rgb[0]).collect();
-    let g_ch: Vec<f32> = guide_rgb.iter().map(|rgb| rgb[1]).collect();
-    let b_ch: Vec<f32> = guide_rgb.iter().map(|rgb| rgb[2]).collect();
+    guided_filter(
+        coverage,
+        width,
+        radius,
+        || {
+            let mut reader = guide.reader();
+            let mut colors = vec![[0.0f32; 3]; width];
+            move |y: usize, coverage: &[f32], products: &mut [[f32; 13]]| {
+                reader.read(y, &mut colors);
+                for ((products, &[r, g, b]), &p) in products.iter_mut().zip(&colors).zip(coverage) {
+                    *products = [
+                        p,
+                        r,
+                        g,
+                        b,
+                        r * p,
+                        g * p,
+                        b * p,
+                        r * r,
+                        r * g,
+                        r * b,
+                        g * g,
+                        g * b,
+                        b * b,
+                    ];
+                }
+            }
+        },
+        fit_depth_coverage,
+        || {
+            let mut reader = guide.reader();
+            let mut colors = vec![[0.0f32; 3]; width];
+            move |y: usize, terms: &[[f32; 4]], coverage: &mut [f32]| {
+                reader.read(y, &mut colors);
+                for ((value, [r, g, b]), [ar, ag, ab, offset]) in
+                    coverage.iter_mut().zip(&colors).zip(terms)
+                {
+                    *value = (ar * r + ag * g + ab * b + offset).clamp(0.0, 1.0);
+                }
+            }
+        },
+    );
+}
 
-    let mean_p = box_mean(coverage, width, height, radius);
-    let mean_r = box_mean(&r_ch, width, height, radius);
-    let mean_g = box_mean(&g_ch, width, height, radius);
-    let mean_b = box_mean(&b_ch, width, height, radius);
+/// The terms `a` (red, green, blue) and `b` of [`refine_depth_coverage`] from a window's means:
+/// of coverage `p` and the colour channels, of each channel times `p`, and of the products of
+/// the channels.
+fn fit_depth_coverage(
+    [p, r, g, b, rp, gp, bp, rr, rg, rb, gg, gb, bb]: &[Lanes; 13],
+) -> [Lanes; 4] {
+    let mut terms = [[0.0f32; _]; 4];
+    let [out_r, out_g, out_b, out_offset] = &mut terms;
+    for i in 0..p.len() {
+        let (mr, mg, mb, mp) = (r[i], g[i], b[i], p[i]);
 
-    let prod_mean = |a: &[f32], b: &[f32]| -> Vec<f32> {
-        let product: Vec<f32> = a
-            .par_iter()
-            .zip(b.par_iter())
-            .map(|(&x, &y)| x * y)
-            .collect();
-        box_mean(&product, width, height, radius)
-    };
+        let level = (mr + mg + mb) * (1.0 / 3.0);
+        let eps = (DEPTH_GUIDED_REL_EPSILON * level).powi(2) + DEPTH_GUIDED_FLOOR_EPSILON;
 
-    let mean_rp = prod_mean(&r_ch, coverage);
-    let mean_gp = prod_mean(&g_ch, coverage);
-    let mean_bp = prod_mean(&b_ch, coverage);
+        let srr = (rr[i] - mr * mr).max(0.0) + eps;
+        let srg = rg[i] - mr * mg;
+        let srb = rb[i] - mr * mb;
+        let sgg = (gg[i] - mg * mg).max(0.0) + eps;
+        let sgb = gb[i] - mg * mb;
+        let sbb = (bb[i] - mb * mb).max(0.0) + eps;
 
-    let mean_rr = prod_mean(&r_ch, &r_ch);
-    let mean_rg = prod_mean(&r_ch, &g_ch);
-    let mean_rb = prod_mean(&r_ch, &b_ch);
-    let mean_gg = prod_mean(&g_ch, &g_ch);
-    let mean_gb = prod_mean(&g_ch, &b_ch);
-    let mean_bb = prod_mean(&b_ch, &b_ch);
+        let crp = rp[i] - mr * mp;
+        let cgp = gp[i] - mg * mp;
+        let cbp = bp[i] - mb * mp;
 
-    let mut a_r = vec![0.0f32; pixels];
-    let mut a_g = vec![0.0f32; pixels];
-    let mut a_b = vec![0.0f32; pixels];
-    let mut b_coef = vec![0.0f32; pixels];
+        let c00 = sgg * sbb - sgb * sgb;
+        let c01 = srb * sgb - srg * sbb;
+        let c02 = srg * sgb - srb * sgg;
+        let c11 = srr * sbb - srb * srb;
+        let c12 = srg * srb - srr * sgb;
+        let c22 = srr * sgg - srg * srg;
+        let det = (srr * c00 + srg * c01 + srb * c02).max(1e-12);
 
-    a_r.par_iter_mut()
-        .zip(a_g.par_iter_mut())
-        .zip(a_b.par_iter_mut())
-        .zip(b_coef.par_iter_mut())
-        .enumerate()
-        .for_each(|(i, (((ar, ag), ab), bc))| {
-            let mr = mean_r[i];
-            let mg = mean_g[i];
-            let mb = mean_b[i];
-            let mp = mean_p[i];
-
-            let level = (mr + mg + mb) * (1.0 / 3.0);
-            let eps = (DEPTH_GUIDED_REL_EPSILON * level).powi(2) + DEPTH_GUIDED_FLOOR_EPSILON;
-
-            let srr = (mean_rr[i] - mr * mr).max(0.0) + eps;
-            let srg = mean_rg[i] - mr * mg;
-            let srb = mean_rb[i] - mr * mb;
-            let sgg = (mean_gg[i] - mg * mg).max(0.0) + eps;
-            let sgb = mean_gb[i] - mg * mb;
-            let sbb = (mean_bb[i] - mb * mb).max(0.0) + eps;
-
-            let crp = mean_rp[i] - mr * mp;
-            let cgp = mean_gp[i] - mg * mp;
-            let cbp = mean_bp[i] - mb * mp;
-
-            let c00 = sgg * sbb - sgb * sgb;
-            let c01 = srb * sgb - srg * sbb;
-            let c02 = srg * sgb - srb * sgg;
-            let c11 = srr * sbb - srb * srb;
-            let c12 = srg * srb - srr * sgb;
-            let c22 = srr * sgg - srg * srg;
-            let det = (srr * c00 + srg * c01 + srb * c02).max(1e-12);
-
-            let r_val = (c00 * crp + c01 * cgp + c02 * cbp) / det;
-            let g_val = (c01 * crp + c11 * cgp + c12 * cbp) / det;
-            let b_val = (c02 * crp + c12 * cgp + c22 * cbp) / det;
-            *ar = r_val;
-            *ag = g_val;
-            *ab = b_val;
-            *bc = mp - r_val * mr - g_val * mg - b_val * mb;
-        });
-
-    drop((mean_p, mean_r, mean_g, mean_b, mean_rp, mean_gp, mean_bp));
-    drop((mean_rr, mean_rg, mean_rb, mean_gg, mean_gb, mean_bb));
-
-    let mean_ar = box_mean(&a_r, width, height, radius);
-    drop(a_r);
-    let mean_ag = box_mean(&a_g, width, height, radius);
-    drop(a_g);
-    let mean_ab = box_mean(&a_b, width, height, radius);
-    drop(a_b);
-    let mean_b_coef = box_mean(&b_coef, width, height, radius);
-    drop(b_coef);
-
-    coverage.par_iter_mut().enumerate().for_each(|(i, value)| {
-        *value =
-            (mean_ar[i] * r_ch[i] + mean_ag[i] * g_ch[i] + mean_ab[i] * b_ch[i] + mean_b_coef[i])
-                .clamp(0.0, 1.0);
-    });
+        let r_val = (c00 * crp + c01 * cgp + c02 * cbp) / det;
+        let g_val = (c01 * crp + c11 * cgp + c12 * cbp) / det;
+        let b_val = (c02 * crp + c12 * cgp + c22 * cbp) / det;
+        out_r[i] = r_val;
+        out_g[i] = g_val;
+        out_b[i] = b_val;
+        out_offset[i] = mp - r_val * mr - g_val * mg - b_val * mb;
+    }
+    terms
 }

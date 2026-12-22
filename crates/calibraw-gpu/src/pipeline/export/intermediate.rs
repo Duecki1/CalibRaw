@@ -29,6 +29,11 @@ impl IntermediateMemory {
         }
     }
 
+    /// The bytes no reservation holds.
+    pub(super) fn available(&self) -> u64 {
+        self.available.load(Ordering::Acquire)
+    }
+
     /// Takes `bytes` of the allowance until the reservation drops, if it has
     /// that much left.
     pub(super) fn reserve(&self, bytes: u64) -> Option<MemoryReservation<'_>> {
@@ -48,6 +53,12 @@ impl IntermediateMemory {
 pub(super) struct MemoryReservation<'a> {
     memory: &'a IntermediateMemory,
     bytes: u64,
+}
+
+impl MemoryReservation<'_> {
+    pub(super) fn bytes(&self) -> u64 {
+        self.bytes
+    }
 }
 
 impl Drop for MemoryReservation<'_> {

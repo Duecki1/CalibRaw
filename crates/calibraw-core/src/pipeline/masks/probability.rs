@@ -13,53 +13,51 @@ const SLIDER_EPSILON: f32 = 1e-5;
 /// [`mask_feather_radius`].
 const OUTLINE_SMOOTHING_PER_RADIUS: f32 = 0.25;
 
+/// The distance of every pixel of `binary` to the nearest one of value `target`, counting 1
+/// for a step along an axis and √2 for a diagonal one.
 pub(super) fn chamfer_distance(binary: &[u8], width: usize, height: usize, target: u8) -> Vec<f32> {
     const INF: f32 = 1.0e20;
-    const DIAGONAL: f32 = std::f32::consts::SQRT_2;
     let mut distance = binary
         .iter()
         .map(|value| if *value == target { 0.0 } else { INF })
         .collect::<Vec<_>>();
-
+    if width == 0 {
+        return distance;
+    }
     for y in 0..height {
-        for x in 0..width {
-            let index = y * width + x;
-            let mut best = distance[index];
-            if x > 0 {
-                best = best.min(distance[index - 1] + 1.0);
-            }
-            if y > 0 {
-                best = best.min(distance[index - width] + 1.0);
-                if x > 0 {
-                    best = best.min(distance[index - width - 1] + DIAGONAL);
-                }
-                if x + 1 < width {
-                    best = best.min(distance[index - width + 1] + DIAGONAL);
-                }
-            }
-            distance[index] = best;
+        let (above, row) = distance[..(y + 1) * width].split_at_mut(y * width);
+        if y > 0 {
+            step_from_row(row, &above[(y - 1) * width..]);
+        }
+        for x in 1..width {
+            row[x] = row[x].min(row[x - 1] + 1.0);
         }
     }
     for y in (0..height).rev() {
-        for x in (0..width).rev() {
-            let index = y * width + x;
-            let mut best = distance[index];
-            if x + 1 < width {
-                best = best.min(distance[index + 1] + 1.0);
-            }
-            if y + 1 < height {
-                best = best.min(distance[index + width] + 1.0);
-                if x > 0 {
-                    best = best.min(distance[index + width - 1] + DIAGONAL);
-                }
-                if x + 1 < width {
-                    best = best.min(distance[index + width + 1] + DIAGONAL);
-                }
-            }
-            distance[index] = best;
+        let (row, below) = distance[y * width..].split_at_mut(width);
+        if y + 1 < height {
+            step_from_row(row, &below[..width]);
+        }
+        for x in (1..width).rev() {
+            row[x - 1] = row[x - 1].min(row[x] + 1.0);
         }
     }
     distance
+}
+
+/// Lowers each distance of `row` to those one step from it in the `neighbour` row, straight and
+/// along both diagonals.
+fn step_from_row(row: &mut [f32], neighbour: &[f32]) {
+    const DIAGONAL: f32 = std::f32::consts::SQRT_2;
+    for (value, straight) in row.iter_mut().zip(neighbour) {
+        *value = value.min(straight + 1.0);
+    }
+    for (value, before) in row[1..].iter_mut().zip(neighbour) {
+        *value = value.min(before + DIAGONAL);
+    }
+    for (value, after) in row.iter_mut().zip(&neighbour[1..]) {
+        *value = value.min(after + DIAGONAL);
+    }
 }
 
 /// Raster pixels that a Grow of `grow` moves an edge, inwards when negative, on a

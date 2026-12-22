@@ -32,10 +32,12 @@ pub use effects::{
 };
 
 mod area;
+mod bilinear;
 mod box_filter;
 mod brush;
 mod edge_room;
 mod editing;
+mod guided_filter;
 mod layers;
 mod morphology;
 mod output;

@@ -1,6 +1,7 @@
 //! Binning of a sensor mosaic to co-sited RGB ([`BinnedSensor`]) for reduced
 //! proxies.
 
+use crate::pipeline::scratch_pool::ScratchPool;
 use crate::pipeline::{
     cfa_rgb_channel, lcm_usize, AiDenoisedImage, BinnedClipping, BinnedSensor, CfaKind,
     CompactPixelMap, LoadedRaw, SensorSaturation,
@@ -48,6 +49,128 @@ impl FlatColumnTaps {
     #[inline]
     fn column(&self, px: usize) -> &[(u32, f32)] {
         &self.taps[self.offsets[px]..self.offsets[px + 1]]
+    }
+}
+
+/// Σw and Σw² of the column taps, per output pixel and colour.
+struct RowWeights {
+    weights: Vec<[f32; 3]>,
+    squares: Vec<[f32; 3]>,
+}
+
+impl RowWeights {
+    fn new_zeroed(pixels: usize) -> Self {
+        Self {
+            weights: vec![[0.0; 3]; pixels],
+            squares: vec![[0.0; 3]; pixels],
+        }
+    }
+}
+
+/// The column taps for the rows of a 2×2 Bayer checkerboard, whose two
+/// colours alternate: every output column reads the same number of
+/// neighbouring column pairs, with a weight of 0 where it has no tap. The
+/// first photosites of the pairs have one colour and the second the other, so
+/// both sums of a column add up side by side, each in the order the taps of
+/// its colour have in [`FlatColumnTaps`]; a weight of 0 adds nothing. The
+/// weights of a row then depend only on which colour comes first.
+struct PairedColumnTaps {
+    /// The first column pair each output column reads.
+    first_pairs: Vec<u32>,
+    pairs: usize,
+    /// `pairs` weight pairs per output column.
+    weights: Vec<[f32; 2]>,
+    /// The colours of the even and the odd decoded columns of the mosaic's
+    /// even rows, then of its odd rows.
+    colors: [[usize; 2]; 2],
+    /// Σw and Σw² of the even and of the odd rows.
+    row_weights: [RowWeights; 2],
+}
+
+impl PairedColumnTaps {
+    /// `columns` count from `decoded_start`, the first of `decoded_len`
+    /// decoded columns. `None` for another CFA layout, and for a row shorter
+    /// than the filter.
+    fn new(
+        columns: &[Taps],
+        color_indices: &CompactPixelMap<u8>,
+        decoded_start: u32,
+        decoded_len: usize,
+    ) -> Option<Self> {
+        if !is_standard_bayer_checkerboard(color_indices) {
+            return None;
+        }
+        let pair_span = |taps: &Taps| Some((taps.first()?.0 / 2, taps.last()?.0 / 2));
+        let pairs = columns
+            .iter()
+            .filter_map(pair_span)
+            .map(|(first, last)| last - first + 1)
+            .max()?;
+        // Decoded rows are padded to whole pairs.
+        let last_start = (decoded_len.div_ceil(2) as u32).checked_sub(pairs)?;
+        let pairs = pairs as usize;
+        let mut first_pairs = Vec::with_capacity(columns.len());
+        let mut weights = vec![[0.0f32; 2]; columns.len() * pairs];
+        for (taps, weights) in columns.iter().zip(weights.chunks_exact_mut(pairs)) {
+            let first = pair_span(taps).map_or(0, |(first, _)| first.min(last_start));
+            for &(x, weight) in taps {
+                weights[(x / 2 - first) as usize][(x % 2) as usize] = weight;
+            }
+            first_pairs.push(first);
+        }
+        let start = decoded_start as usize % 2;
+        let colors = [0, 1].map(|y| {
+            let row = color_indices.row_pattern(y);
+            [row[start], row[start ^ 1]].map(cfa_rgb_channel)
+        });
+        let row_weights = colors.map(|[even, odd]| {
+            let mut sums = RowWeights::new_zeroed(columns.len());
+            for (px, weights) in weights.chunks_exact(pairs).enumerate() {
+                for weight in weights {
+                    for (color, weight) in [(even, weight[0]), (odd, weight[1])] {
+                        sums.weights[px][color] += weight;
+                        sums.squares[px][color] += weight * weight;
+                    }
+                }
+            }
+            sums
+        });
+        Some(Self {
+            first_pairs,
+            pairs,
+            weights,
+            colors,
+            row_weights,
+        })
+    }
+
+    /// Per output column, the sums of `add` over its column pairs of a
+    /// decoded row, for the colours `[even, odd]` of its columns.
+    fn sum_row<const N: usize>(
+        &self,
+        values: &[f32],
+        mut outputs: [&mut [[f32; 3]]; N],
+        [even, odd]: [usize; 2],
+        add: impl Fn(&mut [[f32; 2]; N], &[f32; 2], &[f32; 2]),
+    ) {
+        let (values, _) = values.as_chunks::<2>();
+        let columns = self
+            .first_pairs
+            .iter()
+            .zip(self.weights.chunks_exact(self.pairs));
+        for (px, (&first, weights)) in columns.enumerate() {
+            let first = first as usize;
+            let mut sums = [[0.0f32; 2]; N];
+            for (value, weight) in values[first..first + self.pairs].iter().zip(weights) {
+                add(&mut sums, value, weight);
+            }
+            for (output, sum) in outputs.iter_mut().zip(sums) {
+                let mut colors = [0.0f32; 3];
+                colors[even] = sum[0];
+                colors[odd] = sum[1];
+                output[px] = colors;
+            }
+        }
     }
 }
 
@@ -103,6 +226,12 @@ pub(super) fn bin_mosaic(
         *sx -= decoded.start;
     }
     let flat_column_taps = FlatColumnTaps::from_columns(&column_taps);
+    let paired_column_taps = PairedColumnTaps::new(
+        &column_taps,
+        &raw.color_indices,
+        decoded.start,
+        decoded.len(),
+    );
     let ai_image = raw.ai_denoised_image();
     let clip_level = SensorSaturation::CLIP_DETECTION * raw.sensor_saturation.level();
     let tapped_rows = row_span(y, height, scale_y, radius_y, raw.height);
@@ -113,6 +242,7 @@ pub(super) fn bin_mosaic(
         span: (span_start - decoded.start) as usize..(span_end - decoded.start) as usize,
         decoded,
         column_taps: flat_column_taps,
+        paired_column_taps,
         origin_y: y,
         scale_y,
         radius_y,
@@ -134,6 +264,7 @@ pub(super) fn bin_mosaic(
             band.push(rows);
         }
     }
+    let scratch = ScratchPool::new();
     let inverse_counts = bands
         .into_par_iter()
         .enumerate()
@@ -141,7 +272,10 @@ pub(super) fn bin_mosaic(
             if cancel.load(Ordering::Relaxed) {
                 return [0.0; 3];
             }
-            binning.bin_band((band * BAND_ROWS) as u32, &mut rows)
+            scratch.with(
+                || BandScratch::new(width as usize, binning.value_planes()),
+                |scratch| binning.bin_band((band * BAND_ROWS) as u32, &mut rows, scratch),
+            )
         })
         .reduce(
             || [0.0f64; 3],
@@ -309,6 +443,8 @@ struct Binning<'a> {
     span: Range<usize>,
     /// The taps of every output column.
     column_taps: FlatColumnTaps,
+    /// The same taps for a Bayer checkerboard.
+    paired_column_taps: Option<PairedColumnTaps>,
     origin_y: u32,
     scale_y: f64,
     radius_y: f64,
@@ -319,13 +455,23 @@ impl Binning<'_> {
     /// The planes binned: the sensor, the AI-denoised mosaic when there is
     /// one, then the two of [`BinnedClipping`] when photosites may clip.
     fn plane_count(&self) -> usize {
-        1 + usize::from(self.ai_mosaic.is_some()) + 2 * usize::from(self.clip_level.is_some())
+        self.value_planes() + 2 * usize::from(self.clip_level.is_some())
+    }
+
+    /// The binned mosaics: the sensor's and the AI-denoised one.
+    fn value_planes(&self) -> usize {
+        1 + usize::from(self.ai_mosaic.is_some())
     }
 
     /// Bins the band of output rows from `first_py` into `planes`, each
     /// plane's interleaved RGB rows of the band. Returns, per colour, the sum
     /// over the band's pixels of Σw²/(Σw)².
-    fn bin_band(&self, first_py: u32, planes: &mut [&mut [f32]]) -> [f64; 3] {
+    fn bin_band(
+        &self,
+        first_py: u32,
+        planes: &mut [&mut [f32]],
+        scratch: &mut BandScratch,
+    ) -> [f64; 3] {
         let pixels = self.column_taps.len();
         let row_len = pixels * 3;
         let row_count = planes.first().map_or(0, |rows| rows.len() / row_len);
@@ -348,20 +494,27 @@ impl Binning<'_> {
         // Stream each source row through a single L1-resident horizontal filter
         // scratch and accumulate immediately into the band's <= BAND_ROWS
         // output rows, avoiding per-row heap allocations and cache thrashing.
-        let value_planes = 1 + usize::from(self.ai_mosaic.is_some());
-        let mut band_sums: Vec<RowSums> = (0..row_count)
-            .map(|_| RowSums::new_zeroed(pixels, value_planes))
-            .collect();
-        let mut horiz = HorizRow::new(pixels, value_planes);
+        let BandScratch { sums, horiz, rows } = scratch;
+        let band_sums = &mut sums[..row_count];
+        band_sums.iter_mut().for_each(RowSums::clear);
         let mut tap_cursor = vec![0usize; row_count];
 
         let mut push_source_row = |sy: u32, row: &SensorRow| {
-            horiz.fill_from_sensor_row(row, &self.column_taps);
+            let weights = match &self.paired_column_taps {
+                Some(taps) => {
+                    horiz.fill_from_paired_row(row, taps, sy);
+                    &taps.row_weights[sy as usize % 2]
+                }
+                None => {
+                    horiz.fill_from_sensor_row(row, &self.column_taps);
+                    &horiz.weights
+                }
+            };
             for (r, taps) in row_taps.iter().enumerate() {
                 let idx = tap_cursor[r];
                 if let Some(&(ty, wy)) = taps.get(idx) {
                     if ty == sy {
-                        band_sums[r].accumulate_horiz_row(&horiz, wy);
+                        band_sums[r].accumulate_horiz_row(horiz, weights, wy);
                         tap_cursor[r] = idx + 1;
                     }
                 }
@@ -370,9 +523,7 @@ impl Binning<'_> {
 
         if let Some(green_scale) = self.guidance {
             let standard_bayer = is_standard_bayer_checkerboard(&self.raw.color_indices);
-            let mut prev = SensorRow::default();
-            let mut curr = SensorRow::default();
-            let mut next = SensorRow::default();
+            let [prev, curr, next] = rows;
             let mut has_prev = if first_row > 0 {
                 prev.decode_into(self, first_row - 1);
                 true
@@ -388,25 +539,25 @@ impl Binning<'_> {
                     false
                 };
                 guide_by_green(
-                    has_prev.then_some(&prev),
-                    &mut curr,
-                    has_next.then_some(&next),
+                    has_prev.then_some(&*prev),
+                    curr,
+                    has_next.then_some(&*next),
                     self.span.clone(),
                     green_scale,
                     standard_bayer,
                 );
-                push_source_row(sy, &curr);
+                push_source_row(sy, curr);
                 // Rotate buffers so `prev` holds `sy` (its greens untouched),
                 // `curr` holds `sy + 1`, and `next` reuses `old prev`'s memory.
-                std::mem::swap(&mut prev, &mut curr);
-                std::mem::swap(&mut curr, &mut next);
+                std::mem::swap(prev, curr);
+                std::mem::swap(curr, next);
                 has_prev = true;
             }
         } else {
-            let mut row = SensorRow::default();
+            let [row, ..] = rows;
             for sy in first_row..=last_row {
                 row.decode_into(self, sy);
-                push_source_row(sy, &row);
+                push_source_row(sy, row);
             }
         }
 
@@ -421,10 +572,32 @@ impl Binning<'_> {
     }
 }
 
+/// What [`Binning::bin_band`] works in: the sums of a band's rows, and source
+/// rows before and after the horizontal filter.
+struct BandScratch {
+    sums: Vec<RowSums>,
+    horiz: HorizRow,
+    rows: [SensorRow; 3],
+}
+
+impl BandScratch {
+    fn new(pixels: usize, value_planes: usize) -> Self {
+        Self {
+            sums: (0..BAND_ROWS)
+                .map(|_| RowSums::new_zeroed(pixels, value_planes))
+                .collect(),
+            horiz: HorizRow::new(pixels, value_planes),
+            rows: Default::default(),
+        }
+    }
+}
+
 /// A source row of a mosaic over the decoded columns ([`Binning::decoded`]):
 /// each photosite's colour, then a plane of values for each binned plane,
 /// then each photosite's normalized value where it clipped and 0 elsewhere
-/// (empty without a clip level or a clipped photosite in the row).
+/// (empty without a clip level or a clipped photosite in the row). The values
+/// of a row of odd length end with an additional 0, so that they are whole
+/// column pairs ([`PairedColumnTaps`]).
 #[derive(Default)]
 struct SensorRow {
     colors: Vec<u8>,
@@ -467,12 +640,21 @@ impl SensorRow {
                 lut_black[p] = black;
                 lut_range[p] = white - black;
             }
-            let mut phase = start_col % period;
-            for _ in 0..len {
-                self.colors.push(lut_color[phase]);
-                phase += 1;
-                if phase == period {
-                    phase = 0;
+            if period == 2 {
+                let start = start_col % 2;
+                let pair = [lut_color[start], lut_color[start ^ 1]];
+                self.colors.resize(len, pair[0]);
+                for colors in self.colors.as_chunks_mut::<2>().0 {
+                    *colors = pair;
+                }
+            } else {
+                let mut phase = start_col % period;
+                for _ in 0..len {
+                    self.colors.push(lut_color[phase]);
+                    phase += 1;
+                    if phase == period {
+                        phase = 0;
+                    }
                 }
             }
         } else {
@@ -496,9 +678,15 @@ impl SensorRow {
                 let p0 = start_col & 1;
                 let (b0, r0) = (lut_black[p0], lut_range[p0]);
                 let (b1, r1) = (lut_black[p0 ^ 1], lut_range[p0 ^ 1]);
-                for (i, &sample) in src.iter().enumerate() {
-                    let (black, range) = if (i & 1) == 0 { (b0, r0) } else { (b1, r1) };
-                    out.push((f32::from(sample) - black) / range);
+                out.resize(len, 0.0);
+                let (src, src_end) = src.as_chunks::<2>();
+                let (values, values_end) = out.as_chunks_mut::<2>();
+                for (value, sample) in values.iter_mut().zip(src) {
+                    value[0] = (f32::from(sample[0]) - b0) / r0;
+                    value[1] = (f32::from(sample[1]) - b1) / r1;
+                }
+                for (value, sample) in values_end.iter_mut().zip(src_end) {
+                    *value = (f32::from(*sample) - b0) / r0;
                 }
             } else if use_lut {
                 let mut phase = start_col % period;
@@ -520,16 +708,19 @@ impl SensorRow {
                     out.push((f32::from(sample) - black) / (white - black));
                 }
             }
+            out.resize(len.next_multiple_of(2), 0.0);
         }
         // Taken from the recorded values before guidance turns red and blue
         // into differences from green.
         self.clipped.clear();
         if let (Some(level), Some(values)) = (binning.clip_level, self.planes.first()) {
-            if values.iter().any(|&value| value >= level) {
-                self.clipped.reserve(values.len());
-                for &value in values {
-                    self.clipped.push(if value >= level { value } else { 0.0 });
-                }
+            // The whole row is compared, which is faster than stopping early.
+            if values
+                .iter()
+                .fold(false, |clipped, &value| clipped | (value >= level))
+            {
+                let clipped = |&value: &f32| if value >= level { value } else { 0.0 };
+                self.clipped.extend(values.iter().map(clipped));
             }
         }
     }
@@ -594,26 +785,7 @@ fn guide_by_green(
                     };
                     if first < inner_end {
                         let scale = green_scale[usize::from(colors[first])];
-                        let mut x = first;
-                        while x < inner_end {
-                            let l = values[x - 1];
-                            let r = values[x + 1];
-                            let u = above_vals[x];
-                            let d = below_vals[x];
-                            let dh = (l - r).abs();
-                            let dv = (u - d).abs();
-                            let green = if dh < dv {
-                                0.5 * (l + r)
-                            } else if dv < dh {
-                                0.5 * (u + d)
-                            } else {
-                                // Grouping `(l + r) + (u + d)` matches
-                                // `0.5 * (0.5 * (l + r) + 0.5 * (u + d))` in `guide_single_pixel`.
-                                0.25 * ((l + r) + (u + d))
-                            };
-                            values[x] -= scale * green;
-                            x += 2;
-                        }
+                        guide_alternate(values, above_vals, below_vals, first..inner_end, scale);
                     }
                 }
                 if columns.end == width
@@ -632,6 +804,63 @@ fn guide_by_green(
             }
             guide_single_pixel(above, below, colors, values, plane, x, green_scale);
         }
+    }
+}
+
+/// Subtracts `scale` times the green at it from every second photosite of
+/// `columns`, starting with the first, where every photosite beside one, also
+/// in the rows `above` and `below`, is green. The columns end before the row
+/// does.
+fn guide_alternate(
+    values: &mut [f32],
+    above: &[f32],
+    below: &[f32],
+    columns: Range<usize>,
+    scale: f32,
+) {
+    /// Photosites guided together: enough for the compiler to vectorize.
+    const LANES: usize = 32;
+    let guided = |value: f32, [left, right, up, down]: [f32; 4]| {
+        let horizontal_change = (left - right).abs();
+        let vertical_change = (up - down).abs();
+        let horizontal = 0.5 * (left + right);
+        let vertical = 0.5 * (up + down);
+        // Grouping `(left + right) + (up + down)` matches
+        // `0.5 * (horizontal + vertical)` in `guide_single_pixel`.
+        let both = 0.25 * ((left + right) + (up + down));
+        let one_axis = if vertical_change < horizontal_change {
+            vertical
+        } else {
+            both
+        };
+        let green = if horizontal_change < vertical_change {
+            horizontal
+        } else {
+            one_axis
+        };
+        value - scale * green
+    };
+    let mut x = columns.start;
+    while x + 2 * LANES <= columns.end {
+        let row = &values[x - 1..x + 2 * LANES];
+        let above = &above[x..x + 2 * LANES];
+        let below = &below[x..x + 2 * LANES];
+        let results: [f32; LANES] = std::array::from_fn(|lane| {
+            let at = 2 * lane;
+            guided(row[at + 1], [row[at], row[at + 2], above[at], below[at]])
+        });
+        let (pairs, _) = values[x..].as_chunks_mut::<2>();
+        for (pair, result) in pairs.iter_mut().zip(results) {
+            pair[0] = result;
+        }
+        x += 2 * LANES;
+    }
+    while x < columns.end {
+        values[x] = guided(
+            values[x],
+            [values[x - 1], values[x + 1], above[x], below[x]],
+        );
+        x += 2;
     }
 }
 
@@ -677,11 +906,11 @@ fn guide_single_pixel(
 }
 
 /// Reusable horizontal 1D triangle-filter scratch for one source row: per
-/// output pixel and colour, Σwx·v, Σwx, Σwx² and optional clipped sums.
+/// output pixel and colour, Σwx·v and optional clipped sums, and Σwx and Σwx²
+/// when they are worked out for each row.
 struct HorizRow {
     values: Vec<[f32; 3]>,
-    weights: Vec<[f32; 3]>,
-    squares: Vec<[f32; 3]>,
+    weights: RowWeights,
     clipped_weights: Vec<[f32; 3]>,
     clipped_values: Vec<[f32; 3]>,
     has_clipped: bool,
@@ -691,11 +920,44 @@ impl HorizRow {
     fn new(pixels: usize, planes: usize) -> Self {
         Self {
             values: vec![[0.0; 3]; pixels * planes],
-            weights: vec![[0.0; 3]; pixels],
-            squares: vec![[0.0; 3]; pixels],
+            weights: RowWeights::new_zeroed(pixels),
             clipped_weights: Vec::new(),
             clipped_values: Vec::new(),
             has_clipped: false,
+        }
+    }
+
+    /// Filters row `y` of a Bayer checkerboard, whose Σwx and Σwx² `taps`
+    /// already holds.
+    fn fill_from_paired_row(&mut self, row: &SensorRow, taps: &PairedColumnTaps, y: u32) {
+        let pixels = taps.first_pairs.len();
+        let colors = taps.colors[y as usize % 2];
+        for (values, output) in row.planes.iter().zip(self.values.chunks_exact_mut(pixels)) {
+            taps.sum_row(values, [output], colors, |[sum], value, weight| {
+                sum[0] += weight[0] * value[0];
+                sum[1] += weight[1] * value[1];
+            });
+        }
+        self.has_clipped = !row.clipped.is_empty();
+        if self.has_clipped {
+            self.clipped_weights.resize(pixels, [0.0; 3]);
+            self.clipped_values.resize(pixels, [0.0; 3]);
+            let outputs = [
+                self.clipped_weights.as_mut_slice(),
+                self.clipped_values.as_mut_slice(),
+            ];
+            taps.sum_row(
+                &row.clipped,
+                outputs,
+                colors,
+                |[weights, values], value, weight| {
+                    let share = value.map(|value| if value > 0.0 { 1.0 } else { 0.0 });
+                    weights[0] += weight[0] * share[0];
+                    weights[1] += weight[1] * share[1];
+                    values[0] += weight[0] * value[0];
+                    values[1] += weight[1] * value[1];
+                },
+            );
         }
     }
 
@@ -719,8 +981,8 @@ impl HorizRow {
                     sq[color] += wx * wx;
                 }
                 self.values[px] = v;
-                self.weights[px] = w;
-                self.squares[px] = sq;
+                self.weights.weights[px] = w;
+                self.weights.squares[px] = sq;
             }
             return;
         }
@@ -747,8 +1009,8 @@ impl HorizRow {
                     cv[color] += wx * row.clipped[x];
                 }
             }
-            self.weights[px] = w;
-            self.squares[px] = sq;
+            self.weights.weights[px] = w;
+            self.weights.squares[px] = sq;
             if row_clipped {
                 self.clipped_weights[px] = cw;
                 self.clipped_values[px] = cv;
@@ -783,40 +1045,33 @@ impl RowSums {
         }
     }
 
-    /// Accumulates one horizontally filtered source row with vertical weight `wy`.
-    fn accumulate_horiz_row(&mut self, hrow: &HorizRow, wy: f32) {
-        let wy2 = wy * wy;
-        for (dst, src) in self.values.iter_mut().zip(&hrow.values) {
-            dst[0] += wy * src[0];
-            dst[1] += wy * src[1];
-            dst[2] += wy * src[2];
+    fn clear(&mut self) {
+        for sums in [&mut self.values, &mut self.weights, &mut self.squares] {
+            sums.fill([0.0; 3]);
         }
-        for (dst, src) in self.weights.iter_mut().zip(&hrow.weights) {
-            dst[0] += wy * src[0];
-            dst[1] += wy * src[1];
-            dst[2] += wy * src[2];
-        }
-        for (dst, src) in self.squares.iter_mut().zip(&hrow.squares) {
-            dst[0] += wy2 * src[0];
-            dst[1] += wy2 * src[1];
-            dst[2] += wy2 * src[2];
-        }
+        self.clipped_weights.clear();
+        self.clipped_values.clear();
+    }
+
+    /// Accumulates one horizontally filtered source row, whose Σwx and Σwx²
+    /// are `weights`, with vertical weight `wy`.
+    fn accumulate_horiz_row(&mut self, hrow: &HorizRow, weights: &RowWeights, wy: f32) {
+        let add = |sums: &mut [[f32; 3]], row: &[[f32; 3]], weight: f32| {
+            for (sum, value) in sums.as_flattened_mut().iter_mut().zip(row.as_flattened()) {
+                *sum += weight * value;
+            }
+        };
+        add(&mut self.values, &hrow.values, wy);
+        add(&mut self.weights, &weights.weights, wy);
+        add(&mut self.squares, &weights.squares, wy * wy);
         if hrow.has_clipped {
             let pixels = self.weights.len();
             if self.clipped_weights.is_empty() {
                 self.clipped_weights.resize(pixels, [0.0; 3]);
                 self.clipped_values.resize(pixels, [0.0; 3]);
             }
-            for (dst, src) in self.clipped_weights.iter_mut().zip(&hrow.clipped_weights) {
-                dst[0] += wy * src[0];
-                dst[1] += wy * src[1];
-                dst[2] += wy * src[2];
-            }
-            for (dst, src) in self.clipped_values.iter_mut().zip(&hrow.clipped_values) {
-                dst[0] += wy * src[0];
-                dst[1] += wy * src[1];
-                dst[2] += wy * src[2];
-            }
+            add(&mut self.clipped_weights, &hrow.clipped_weights, wy);
+            add(&mut self.clipped_values, &hrow.clipped_values, wy);
         }
     }
 
@@ -828,48 +1083,39 @@ impl RowSums {
     /// CFA map leaves out adds nothing.
     fn write_row(&self, guidance: Option<[f32; 3]>, planes: &mut [&mut [f32]], offset: usize) {
         let pixels = self.weights.len();
-        let green_scale = guidance.unwrap_or_default();
         let green = usize::from(GREEN);
+        let mut scales = guidance.unwrap_or_default();
+        scales[green] = 0.0;
+        let row = offset..offset + pixels * 3;
+        let means = |output: &mut [f32], sums: &[[f32; 3]]| {
+            let weights = self.weights.as_flattened();
+            for ((output, sum), &weight) in output.iter_mut().zip(sums.as_flattened()).zip(weights)
+            {
+                *output = if weight > 0.0 { sum / weight } else { 0.0 };
+            }
+        };
         let value_planes = self.values.len() / pixels.max(1);
         let (value_outputs, clipping_outputs) = planes.split_at_mut(value_planes.min(planes.len()));
         if let [shares, clipped_values] = clipping_outputs {
-            for (px, weights) in self.weights.iter().enumerate() {
-                // Empty sums: no row the pixel reads clipped.
-                let clipped = self
-                    .clipped_weights
-                    .get(px)
-                    .zip(self.clipped_values.get(px));
-                for (color, &weight) in weights.iter().enumerate() {
-                    let destination = offset + px * 3 + color;
-                    let (share, value) = match clipped {
-                        Some((clipped_weights, clipped_sums)) if weight > 0.0 => (
-                            clipped_weights[color] / weight,
-                            clipped_sums[color] / weight,
-                        ),
-                        _ => (0.0, 0.0),
-                    };
-                    shares[destination] = share;
-                    clipped_values[destination] = value;
-                }
+            // Empty sums: no row the pixels read clipped.
+            if self.clipped_weights.is_empty() {
+                shares[row.clone()].fill(0.0);
+                clipped_values[row.clone()].fill(0.0);
+            } else {
+                means(&mut shares[row.clone()], &self.clipped_weights);
+                means(&mut clipped_values[row.clone()], &self.clipped_values);
             }
         }
-        for (plane, output) in value_outputs.iter_mut().enumerate() {
-            let values = &self.values[plane * pixels..(plane + 1) * pixels];
-            for (px, (sums, weights)) in values.iter().zip(&self.weights).enumerate() {
-                let mean = |color: usize| {
-                    if weights[color] > 0.0 {
-                        sums[color] / weights[color]
-                    } else {
-                        0.0
-                    }
-                };
-                for color in 0..3 {
-                    let scale = if color == green {
-                        0.0
-                    } else {
-                        green_scale[color]
-                    };
-                    output[offset + px * 3 + color] = scale * mean(green) + mean(color);
+        for (output, sums) in value_outputs
+            .iter_mut()
+            .zip(self.values.chunks_exact(pixels.max(1)))
+        {
+            let output = &mut output[row.clone()];
+            means(output, sums);
+            for pixel in output.as_chunks_mut::<3>().0 {
+                let green = pixel[green];
+                for (value, scale) in pixel.iter_mut().zip(scales) {
+                    *value += scale * green;
                 }
             }
         }

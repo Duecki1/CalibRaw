@@ -1,6 +1,6 @@
 //! Diagnostic export runs selected explicitly through a file beside the journal.
 
-use super::{ExportTileInputs, GpuParams, LoadedRaw, RawStageStore, TilePlan};
+use super::{ExportTileInputs, GpuParams, LoadedRaw, TilePlan, TileStore};
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 
@@ -63,7 +63,7 @@ impl ExportProbe {
         inputs: &ExportTileInputs<'_>,
         plan: &TilePlan,
         scratch: &mut LoadedRaw,
-        store: Option<&RawStageStore<'_>>,
+        store: Option<&TileStore<'_>>,
     ) -> Result<()> {
         let index = plan.tiles.len() - 1;
         // TilePlan is known non-empty before any export pipeline is built.

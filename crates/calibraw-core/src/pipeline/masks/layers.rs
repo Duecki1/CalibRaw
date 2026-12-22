@@ -1,6 +1,7 @@
 //! Rasterizing whole mask layers, regions and crops of a `MaskStack`.
 
 use super::*;
+use half::slice::{HalfBitsSliceExt, HalfFloatSliceExt};
 
 impl MaskStack {
     pub fn cropped_for_region(
@@ -161,10 +162,8 @@ impl MaskStack {
             image_width,
             image_height,
         );
-        let bits = coverage
-            .par_iter()
-            .map(|&value| f16::from_f32(value).to_bits())
-            .collect();
+        let mut bits = Vec::new();
+        half_bits_into(&coverage, &mut bits);
         raster_buffers::recycle(coverage);
         bits
     }
@@ -346,6 +345,19 @@ impl MaskStack {
     }
 }
 
+/// Writes `coverage` to `bits` as IEEE binary16.
+fn half_bits_into(coverage: &[f32], bits: &mut Vec<u16>) {
+    /// Values converted by one job, whole vectors at a time.
+    const JOB_VALUES: usize = 1 << 16;
+    bits.resize(coverage.len(), 0);
+    bits.par_chunks_mut(JOB_VALUES)
+        .zip(coverage.par_chunks(JOB_VALUES))
+        .for_each(|(bits, coverage)| {
+            bits.reinterpret_cast_mut::<f16>()
+                .convert_from_f32_slice(coverage);
+        });
+}
+
 /// A mask stack cropped to a region of the image ([`MaskStack::region`]).
 pub struct MaskRegion<'a> {
     masks: std::borrow::Cow<'a, MaskStack>,
@@ -391,12 +403,7 @@ impl MaskRegion<'_> {
         bits: &mut Vec<u16>,
     ) {
         let coverage = self.rasterize_layer_coverage(layer, extent, lens);
-        bits.clear();
-        bits.par_extend(
-            coverage
-                .par_iter()
-                .map(|&value| f16::from_f32(value).to_bits()),
-        );
+        half_bits_into(&coverage, bits);
         raster_buffers::recycle(coverage);
     }
 

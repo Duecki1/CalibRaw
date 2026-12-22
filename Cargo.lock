@@ -697,6 +697,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bindgen",
+ "bytemuck",
  "half",
  "harfrust",
  "image",

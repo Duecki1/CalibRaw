@@ -411,7 +411,11 @@ fn uniform(binding: u32, stages: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEnt
 }
 
 impl SceneLightPrograms {
-    pub(super) fn compile(device: &wgpu::Device, manager: &mut ShaderManager) -> Result<Self> {
+    pub(super) fn compile(
+        device: &wgpu::Device,
+        manager: &mut ShaderManager,
+        cache: Option<&wgpu::PipelineCache>,
+    ) -> Result<Self> {
         let compute = wgpu::ShaderStages::COMPUTE;
         let module = |manager: &mut ShaderManager, source: shaders::ShaderSource| {
             manager.create_shader_module(
@@ -440,7 +444,7 @@ impl SceneLightPrograms {
                     &pipeline_layout,
                     module,
                     label,
-                    None,
+                    cache,
                 ),
                 layout,
                 label,
@@ -592,7 +596,7 @@ impl SceneLightPrograms {
             multisample: wgpu::MultisampleState::default(),
             fragment: None,
             multiview_mask: None,
-            cache: None,
+            cache,
         });
         let compare = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("calibraw scene shadow compare"),

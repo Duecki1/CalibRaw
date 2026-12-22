@@ -1004,12 +1004,17 @@ pub(super) struct EffectInputs {
     /// keeps only weak references: without an owner every render compiled
     /// them again (about 45 ms each on a desktop GPU).
     scene_programs: Mutex<Option<Arc<SceneBakePrograms>>>,
+    pipeline_cache: Option<Arc<PersistentGpuPipelineCache>>,
     allocated: Mutex<Allocated>,
 }
 
 impl EffectInputs {
     /// Inputs with nothing allocated yet: passes bind the placeholders.
-    pub(super) fn new(device: &wgpu::Device, sources: InputBindingSources) -> Self {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        sources: InputBindingSources,
+        pipeline_cache: Option<Arc<PersistentGpuPipelineCache>>,
+    ) -> Self {
         let placeholder_image_lights = ImageLightInputs::new(device, 1);
         let placeholder_haze = HazeInputs::new(device, 1);
         let placeholder_contours = ContourInputs::new(device, 1);
@@ -1052,6 +1057,7 @@ impl EffectInputs {
             placeholder_air_light,
             scene_compare,
             scene_programs: Mutex::new(None),
+            pipeline_cache,
             allocated: Mutex::new(Allocated {
                 image_lights: None,
                 haze: None,
@@ -1498,7 +1504,7 @@ impl EffectInputs {
         if let Some(programs) = programs.as_ref() {
             return Ok(Arc::clone(programs));
         }
-        let shared = SceneBakePrograms::shared(&self.device)?;
+        let shared = SceneBakePrograms::shared(&self.device, self.pipeline_cache.as_deref())?;
         *programs = Some(Arc::clone(&shared));
         Ok(shared)
     }

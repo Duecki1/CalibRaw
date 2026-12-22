@@ -45,6 +45,7 @@ mod dcp_index;
 mod declared_defects;
 mod profile_color_source;
 mod sensor;
+mod sony_tiles;
 mod temperature_tint;
 mod thumbnail;
 pub(super) use camera_matrix::*;
@@ -235,14 +236,16 @@ pub(super) fn load_raw_file_with_profile_selection(
     ));
 
     let unpack_started = Instant::now();
-    crate::serialized_reads::run(|| unpack(&ctx, "unpack RAW file"))?;
+    let samples = unpack_sensor(&ctx, path)?;
     crate::diagnostics::record(format!(
-        "LibRaw sensor unpack finished in {:.3}s",
+        "{} sensor unpack finished in {:.3}s",
+        samples.decoder(),
         unpack_started.elapsed().as_secs_f64()
     ));
     let materialize_started = Instant::now();
     let mut loaded = loaded_raw_from_context(
         &ctx,
+        &samples,
         as_shot_white_xy,
         signature,
         selection.profile,
@@ -369,7 +372,6 @@ fn load_raw_file_with_selected_profile(
     profile_source: Option<PathBuf>,
 ) -> Result<LoadedRaw> {
     validate_input_file(path, MAX_RAW_FILE_BYTES, "RAW input")?;
-    // Every file read happens here; unpacking ends with the payload in memory.
     let (source_metadata, as_shot_white_xy, ctx) =
         crate::serialized_reads::run(|| -> Result<_> {
             let source_metadata = read_exif_capture_metadata_or_default(path);
@@ -379,12 +381,13 @@ fn load_raw_file_with_selected_profile(
 
             open_libraw_file(&ctx, path, "open RAW file")?;
             validate_opened_raw_geometry(&ctx)?;
-            unpack(&ctx, "unpack RAW file")?;
             Ok((source_metadata, as_shot_white_xy, ctx))
         })?;
+    let samples = unpack_sensor(&ctx, path)?;
 
     let mut loaded = loaded_raw_from_context(
         &ctx,
+        &samples,
         as_shot_white_xy,
         signature,
         dcp_profile,
@@ -653,12 +656,41 @@ fn opcode_list(color: &ffi::libraw_colordata_t, index: usize) -> &[u8] {
     unsafe { std::slice::from_raw_parts(list.data.cast::<u8>(), list.len as usize) }
 }
 
-/// Builds the `LoadedRaw` from a context that has been unpacked, with
-/// `dcp_profile`, read from `profile_source` and matched against
+/// The sensor's samples, `raw_height` rows of `raw_width`, before cropping and orientation.
+enum UnpackedSensor {
+    /// LibRaw unpacked them into its context's `raw_image`.
+    InContext,
+    /// Decoded beside LibRaw, whose context was not unpacked.
+    Decoded(Vec<u16>),
+}
+
+impl UnpackedSensor {
+    /// The decoder's name in the diagnostics.
+    fn decoder(&self) -> &'static str {
+        match self {
+            Self::InContext => "LibRaw",
+            Self::Decoded(_) => "Parallel",
+        }
+    }
+}
+
+/// Decodes the sensor of the RAW at `path`, open in `ctx`: Sony's lossless tiles on every core
+/// ([`sony_tiles`]), everything else through LibRaw.
+fn unpack_sensor(ctx: &LibRawContext, path: &Path) -> Result<UnpackedSensor> {
+    if let Some(samples) = sony_tiles::decode(ctx, path) {
+        return Ok(UnpackedSensor::Decoded(samples));
+    }
+    crate::serialized_reads::run(|| unpack(ctx, "unpack RAW file"))?;
+    Ok(UnpackedSensor::InContext)
+}
+
+/// Builds the `LoadedRaw` from an opened context and the `samples` of its
+/// sensor ([`unpack_sensor`]), with `dcp_profile`, read from `profile_source` and matched against
 /// `signature`, or the RAW's own colour data. `as_shot_white_xy` is the
 /// DNG's AsShotWhiteXY ([`read_dng_as_shot_white_xy`]).
 fn loaded_raw_from_context(
     ctx: &LibRawContext,
+    samples: &UnpackedSensor,
     as_shot_white_xy: Option<[f32; 2]>,
     signature: EmbeddedSignature,
     dcp_profile: Option<DcpProfile>,
@@ -672,14 +704,26 @@ fn loaded_raw_from_context(
     let lens = &raw.lens;
     let other = &raw.other;
 
-    if rawdata.raw_image.is_null() {
-        return Err(anyhow!(
-            "LibRaw did not expose a single-channel raw_image buffer"
-        ));
-    }
-
     let raw_width = sizes.raw_width as u32;
     let raw_height = sizes.raw_height as u32;
+    // The first sample, and the bytes from one row to the next (0: `raw_width` samples).
+    let (raw_image, raw_pitch) = match samples {
+        UnpackedSensor::InContext => {
+            anyhow::ensure!(
+                !rawdata.raw_image.is_null(),
+                "LibRaw did not expose a single-channel raw_image buffer"
+            );
+            (rawdata.raw_image.cast_const(), sizes.raw_pitch as usize)
+        }
+        UnpackedSensor::Decoded(samples) => {
+            anyhow::ensure!(
+                samples.len() as u64 == u64::from(raw_width) * u64::from(raw_height),
+                "{} decoded samples for a {raw_width}x{raw_height} sensor",
+                samples.len()
+            );
+            (samples.as_ptr(), 0)
+        }
+    };
     let crop_x = sizes.left_margin as u32;
     let crop_y = sizes.top_margin as u32;
     let width = sizes.width as u32;
@@ -774,17 +818,18 @@ fn loaded_raw_from_context(
         dimensions: [width as usize, height as usize],
         flip: sizes.flip,
     };
-    // SAFETY: a non-null `raw_image` is the buffer `libraw_unpack` allocated:
-    // `raw_height` rows of `raw_pitch` bytes (or `raw_width` samples when the
-    // pitch is 0), owned by `ctx`, which outlives the copy. `raw` belongs to it.
+    // SAFETY: `raw_image` holds `raw_height` rows of `raw_pitch` bytes (or
+    // `raw_width` samples when the pitch is 0): the buffer `libraw_unpack`
+    // allocated, owned by `ctx`, or the decoded samples, whose length was
+    // checked above. Both outlive the copy. `raw` belongs to `ctx`.
     let (width, height, mut raw_pixels, color_indices, black_levels_per_pixel) = unsafe {
         copy_active_pixels(ActivePixelCopy {
             raw: ctx.raw,
-            raw_image: rawdata.raw_image,
+            raw_image,
             raw_dimensions: [raw_width, raw_height],
             crop_origin: [crop_x, crop_y],
             dimensions: [width, height],
-            raw_pitch: sizes.raw_pitch as usize,
+            raw_pitch,
             flip: sizes.flip,
             cfa_kind,
             cdesc,
@@ -1020,7 +1065,7 @@ fn unpack(ctx: &LibRawContext, action: &str) -> Result<()> {
     const LIBRAW_UNSUPPORTED_FILE: i32 = -2;
     // LibRaw forgets the decoder when a failed unpack recycles the context, so
     // it is read first.
-    let nikon_he = decoder_is_nikon_he(ctx);
+    let nikon_he = decoder_name(ctx) == Some(c"nikon_he_load_raw()");
     // SAFETY: `ctx` is a live context with a file opened (type invariant).
     let result = unsafe { ffi::libraw_unpack(ctx.raw) };
     if result == LIBRAW_UNSUPPORTED_FILE && nikon_he {
@@ -1032,8 +1077,8 @@ fn unpack(ctx: &LibRawContext, action: &str) -> Result<()> {
     check_libraw(result, action)
 }
 
-/// Whether LibRaw picked its Nikon HE/HE* decoder for the opened file.
-fn decoder_is_nikon_he(ctx: &LibRawContext) -> bool {
+/// The name of the decoder LibRaw picked for the opened file.
+fn decoder_name(ctx: &LibRawContext) -> Option<&'static CStr> {
     let mut info = ffi::libraw_decoder_info_t {
         decoder_name: std::ptr::null(),
         decoder_flags: 0,
@@ -1042,11 +1087,11 @@ fn decoder_is_nikon_he(ctx: &LibRawContext) -> bool {
     // place for LibRaw to write the decoder's name and flags.
     let result = unsafe { ffi::libraw_get_decoder_info(ctx.raw, &mut info) };
     if result != 0 || info.decoder_name.is_null() {
-        return false;
+        return None;
     }
     // SAFETY: a non-null decoder name is a static NUL-terminated string in
     // LibRaw (src/utils/decoder_info.cpp).
-    unsafe { CStr::from_ptr(info.decoder_name) }.to_bytes() == b"nikon_he_load_raw()"
+    Some(unsafe { CStr::from_ptr(info.decoder_name) })
 }
 
 fn check_libraw(err: i32, action: &str) -> Result<()> {

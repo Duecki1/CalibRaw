@@ -19,8 +19,9 @@ use std::sync::Arc;
 /// a mosaic.
 #[derive(Clone, Debug)]
 pub struct BinnedSensor {
-    rgb: Arc<[f32]>,
-    ai_rgb: Option<Arc<[f32]>>,
+    // `Arc<Vec>`, as an `Arc<[f32]>` would copy the planes of a whole photo.
+    rgb: Arc<Vec<f32>>,
+    ai_rgb: Option<Arc<Vec<f32>>>,
     clipping: Option<BinnedClipping>,
 }
 
@@ -52,16 +53,16 @@ pub struct BinnedSensor {
 /// [`RasterClipping::Averaged`]: super::RasterClipping::Averaged
 #[derive(Clone, Debug)]
 pub struct BinnedClipping {
-    shares: Arc<[f32]>,
-    clipped_values: Arc<[f32]>,
+    shares: Arc<Vec<f32>>,
+    clipped_values: Arc<Vec<f32>>,
 }
 
 impl BinnedClipping {
     pub(crate) fn new(shares: Vec<f32>, clipped_values: Vec<f32>) -> Self {
         debug_assert_eq!(shares.len(), clipped_values.len());
         Self {
-            shares: shares.into(),
-            clipped_values: clipped_values.into(),
+            shares: Arc::new(shares),
+            clipped_values: Arc::new(clipped_values),
         }
     }
 
@@ -102,8 +103,8 @@ impl BinnedSensor {
             .as_ref()
             .is_none_or(|clipping| clipping.shares.len() == rgb.len()));
         Self {
-            rgb: rgb.into(),
-            ai_rgb: ai_rgb.map(Into::into),
+            rgb: Arc::new(rgb),
+            ai_rgb: ai_rgb.map(Arc::new),
             clipping,
         }
     }
@@ -134,7 +135,7 @@ impl BinnedSensor {
     /// The AI-denoised mosaic binned like [`Self::rgb`], which the RAW stage
     /// blends in by the AI denoise amount, as it does a mosaic's.
     pub fn ai_rgb(&self) -> Option<&[f32]> {
-        self.ai_rgb.as_deref()
+        self.ai_rgb.as_deref().map(Vec::as_slice)
     }
 
     /// Where the view's photosites clipped; `None` when none did.

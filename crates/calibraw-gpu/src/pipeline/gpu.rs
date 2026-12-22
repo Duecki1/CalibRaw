@@ -12,8 +12,9 @@ use crate::pipeline::{
     CAPTURE_EDGE_MASK_REACH, CAPTURE_MASK_BLUR_REACH, CAPTURE_PREPARE_REACH,
     CAPTURE_SHARPEN_SUPPORT, CA_WINDOW_RADIUS, CHROMATIC_ABERRATION_SUPPORT,
     COLOR_DENOISE_SCALE_REACH, COLOR_MIXER_SUPPORT, GLOBAL_TEMPERATURE_LIMIT,
-    GLOBAL_TINT_OFFSET_LIMIT, HAZE_GUIDE_SUPPORT, MAX_EFFECT_COMPONENTS, MAX_LOCAL_MASKS,
-    MAX_POINT_COLORS, MAX_POINT_CURVE_POINTS,
+    GLOBAL_TINT_OFFSET_LIMIT, HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT, MAX_EFFECT_COMPONENTS,
+    MAX_LOCAL_MASKS, MAX_POINT_COLORS, MAX_POINT_CURVE_POINTS, MAX_RESOLUTION_SCALE,
+    TONE_GUIDE_CELL_SIZE, TONE_GUIDE_SUPPORT,
 };
 use anyhow::{anyhow, Context, Result};
 use bytemuck::{Pod, Zeroable};
@@ -46,7 +47,7 @@ mod resources;
 mod scene;
 mod unrendered;
 use scene::{
-    SceneBake, SceneBakeUniforms, SceneLightKind, SceneLightSet, SceneShadowLight,
+    LightRead, SceneBake, SceneBakeUniforms, SceneLightKind, SceneLightSet, SceneShadowLight,
     SCENE_BAKE_LAYERS, SCENE_SHADOW_LIGHTS, SCENE_WORKING_LONG_EDGE_MAX,
 };
 mod defocus;
@@ -54,7 +55,8 @@ mod shader_manager;
 mod shaders;
 mod styled_glow;
 use defocus::{
-    defocus_layout_entries, DefocusRead, DEFOCUS_ENTRIES, DEFOCUS_LAYOUT_LABELS, DEFOCUS_PASSES,
+    creative_input_reach, defocus_layout_entries, DefocusRead, DEFOCUS_ENTRIES,
+    DEFOCUS_LAYOUT_LABELS, DEFOCUS_PASSES,
 };
 use styled_glow::{
     styled_glow_layout_entries, STYLED_GLOW_ENTRIES, STYLED_GLOW_LAYOUT_LABELS, STYLED_GLOW_PASSES,
@@ -79,8 +81,8 @@ pub(crate) use output_finish::{
     FinishOverlay, FinishProtection, FinishedSamples, OutputFinish, OutputFinishSpec,
 };
 use output_parts::{
-    BuildRevision, OutputInputs, OutputPart, OutputResume, OutputStart, OutputTextures,
-    SharedMapBuilds,
+    scene_part_lights, BuildRevision, OutputInputs, OutputPart, OutputResume, OutputStart,
+    OutputTextures, SharedMapBuilds,
 };
 pub(crate) use preview_budget::{
     gpu_working_set_is_limited, scale_with_mobile_export_tile, ExportTileShape,
@@ -91,7 +93,7 @@ pub use preview_budget::{
 use program_compile::{compile_demands, ProgramDemand};
 pub(crate) use readback::NonFiniteReadback;
 use readback::*;
-pub(crate) use readback::{PendingSceneReadback, SceneRows};
+pub(crate) use readback::{PendingSceneReadback, SceneRows, TileImage};
 use resources::*;
 use shader_manager::ShaderManager;
 pub use unrendered::UnrenderedEffect;
@@ -340,6 +342,16 @@ impl From<InputBoundPass> for PassBindings {
     }
 }
 
+/// Pixels past a tile's core that adding it to a [`FullImageMap`] reads: a box
+/// of the haze grid ([`HAZE_BOX_SUPPORT`]) or the contours' Sobel, a pixel
+/// apart at the reference scale (`contour_radius` in common.wgsl). The scene
+/// bake's working image and the tone histogram read the core alone.
+const FULL_IMAGE_MAP_REACH: u32 = if HAZE_BOX_SUPPORT > MAX_RESOLUTION_SCALE {
+    HAZE_BOX_SUPPORT
+} else {
+    MAX_RESOLUTION_SCALE
+};
+
 /// Per-pass backward sampling radii of the Bayer RCD chain
 /// (`pass1.wgsl`..`pass4.wgsl`) and sensor luminance denoise (`noise.wgsl`,
 /// `noise_ca_finish.wgsl`), verified against the shaders by `layout_contract_tests`.
@@ -374,29 +386,39 @@ struct DispatchCall<'a> {
     region: Option<DispatchRect>,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct ScenePixelRects {
-    tone: [u32; 4],
-    prepare: [u32; 4],
-}
-
-#[derive(Clone, Copy, Debug)]
-struct ExportSceneRects {
-    creative: [u32; 4],
-    scene: Option<ScenePixelRects>,
-}
-
-#[derive(Clone, Copy, Debug)]
+/// What the scene tone passes and the tone guide they read cover; `None` for
+/// the whole image.
+#[derive(Clone, Copy, Debug, Default)]
 struct SceneAdjustmentBounds {
+    guide: Option<DispatchRect>,
     prepare: Option<DispatchRect>,
     tone: Option<DispatchRect>,
 }
 
+/// What the passes up to the creative pass's input cover; `None` for the whole
+/// image.
+#[derive(Clone, Copy, Debug, Default)]
+struct CreativeInputBounds {
+    scene: SceneAdjustmentBounds,
+    blur: Option<DispatchRect>,
+}
+
+/// How far around the pixels an export tile returns the parts from the
+/// creative input on read the images left before them, in pixels; `u32::MAX`
+/// for the whole tile.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CreativeInputReads {
+    pub(super) image: u32,
+    pub(super) scene: u32,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct ExportOutputBounds {
+    /// Where the creative pass reads the scene bake's lights.
+    lights: LightRead,
     view: DispatchRect,
     creative: DispatchRect,
-    scene: SceneAdjustmentBounds,
+    input: CreativeInputBounds,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -1808,9 +1830,9 @@ impl RawGpuPipeline {
         self.accumulate_export_tone_tile_for_region_with_remove(queue, device, params, remove, None)
     }
 
-    /// [`Self::accumulate_export_tone_tile_with_remove`] bounded to
-    /// `needed_scene` (tile-local pixels) when no full-image scene map or bake
-    /// reads outside the tile's owned region.
+    /// [`Self::accumulate_export_tone_tile_with_remove`] whose RAW stage covers
+    /// only `needed_scene` (tile-local pixels, holding the tile's core) and what
+    /// the full-image maps read around the core.
     pub(super) fn accumulate_export_tone_tile_for_region_with_remove(
         &self,
         queue: &wgpu::Queue,
@@ -1819,11 +1841,15 @@ impl RawGpuPipeline {
         remove: RemoveSceneContext<'_>,
         needed_scene: Option<[u32; 4]>,
     ) -> Result<()> {
-        let bounded = needed_scene.filter(|_| {
-            !FullImageMap::ALL
+        let bounded = needed_scene.map(|r| {
+            if FullImageMap::ALL
                 .iter()
                 .any(|&map| params.needs_full_image_map(map))
-                && !params.needs_scene_bake()
+            {
+                self.expand_local_rect(r, FULL_IMAGE_MAP_REACH)
+            } else {
+                r
+            }
         });
         self.dispatch_raw_stage_for_region_with_remove(queue, device, params, remove, bounded)?;
         self.upload_params(queue, params);
@@ -1881,21 +1907,34 @@ impl RawGpuPipeline {
         }
     }
 
-    /// Bytes of one scene texel, in which [`Self::begin_scene_region_readback`]
-    /// reads and [`Self::write_scene_region`] writes.
-    pub fn scene_texel_bytes(&self) -> u32 {
-        self.scene_format.block_copy_size(None).unwrap_or(16)
+    /// The texture `image` lies in.
+    fn tile_image_texture(&self, image: TileImage) -> &wgpu::Texture {
+        match image {
+            TileImage::Scene => &self.scene_texture,
+            TileImage::CreativeInput { in_tex2: false } => &self._tex1,
+            TileImage::CreativeInput { in_tex2: true } => &self._tex2,
+        }
     }
 
-    /// Writes scene texels a RAW stage of this export left
-    /// ([`Self::begin_scene_region_readback`]) into the region at `origin`
-    /// (pixels of this graph) of `extent`, so that
-    /// [`Self::dispatch_export_tile_from_scene`] renders the tile without its
-    /// RAW stage. `texels` holds the region's rows, each starting
-    /// `bytes_per_row` bytes after the previous.
-    pub fn write_scene_region(
+    /// Bytes of one texel of `image`, in which
+    /// [`Self::begin_tile_image_readback`] reads and
+    /// [`Self::write_tile_image`] writes.
+    pub(crate) fn tile_image_texel_bytes(&self, image: TileImage) -> u32 {
+        self.tile_image_texture(image)
+            .format()
+            .block_copy_size(None)
+            .unwrap_or(16)
+    }
+
+    /// Writes texels an earlier pass of this export left
+    /// ([`Self::begin_tile_image_readback`]) into the region at `origin`
+    /// (pixels of this graph) of `extent`, so that the tile renders without
+    /// the passes before `image`. `texels` holds the region's rows, each
+    /// starting `bytes_per_row` bytes after the previous.
+    pub(crate) fn write_tile_image(
         &self,
         queue: &wgpu::Queue,
+        image: TileImage,
         texels: &[u8],
         bytes_per_row: u32,
         origin: [u32; 2],
@@ -1911,20 +1950,20 @@ impl RawGpuPipeline {
                 && origin[1]
                     .checked_add(height)
                     .is_some_and(|bottom| bottom <= self.height),
-            "scene region {width}x{height} at {origin:?} lies outside the {}x{} graph",
+            "{image:?} region {width}x{height} at {origin:?} lies outside the {}x{} graph",
             self.width,
             self.height
         );
         self.forget_output();
-        let row_bytes = u64::from(width) * u64::from(self.scene_texel_bytes());
+        let row_bytes = u64::from(width) * u64::from(self.tile_image_texel_bytes(image));
         let required = u64::from(bytes_per_row) * u64::from(height - 1) + row_bytes;
         anyhow::ensure!(
             u64::from(bytes_per_row) >= row_bytes && texels.len() as u64 >= required,
-            "scene region texels are shorter than {width}x{height}"
+            "{image:?} region texels are shorter than {width}x{height}"
         );
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
-                texture: &self.scene_texture,
+                texture: self.tile_image_texture(image),
                 mip_level: 0,
                 origin: wgpu::Origin3d {
                     x: origin[0],
@@ -1949,7 +1988,7 @@ impl RawGpuPipeline {
     }
 
     /// Renders the tone and output stages of an export tile whose scene the
-    /// RAW stage, or [`Self::write_scene_region`], already holds.
+    /// RAW stage, or [`Self::write_tile_image`], already holds.
     pub fn dispatch_export_tile_from_scene(
         &self,
         queue: &wgpu::Queue,
@@ -1968,27 +2007,53 @@ impl RawGpuPipeline {
         params: &GpuParams,
         region: Option<crate::pipeline::NativeRect>,
     ) {
+        self.dispatch_export_region(queue, device, params, region, OutputStart::Scene);
+    }
+
+    /// Renders `region` of an export tile from its creative input, which
+    /// [`Self::write_tile_image`] put back as far as
+    /// [`Self::creative_input_reads`] says, with the scene the RAW stage left.
+    pub(super) fn dispatch_export_region_from_creative_input(
+        &self,
+        queue: &wgpu::Queue,
+        device: &wgpu::Device,
+        params: &GpuParams,
+        region: crate::pipeline::NativeRect,
+    ) {
+        let start = OutputStart::Creative {
+            input_in_tex2: self.creative_input_in_tex2(params),
+        };
+        self.dispatch_export_region(queue, device, params, Some(region), start);
+    }
+
+    fn dispatch_export_region(
+        &self,
+        queue: &wgpu::Queue,
+        device: &wgpu::Device,
+        params: &GpuParams,
+        region: Option<crate::pipeline::NativeRect>,
+        start: OutputStart,
+    ) {
         let read = region.map_or(DefocusRead::Image, |r| {
             DefocusRead::for_export_region(params, r)
         });
         let bounds = region
             .and_then(|r| self.local_rect_from_global(params, [r.x, r.y, r.right(), r.bottom()]))
-            .map(|local_part| self.export_output_bounds(params, local_part));
+            .map(|local_part| self.export_output_bounds(params, local_part, read));
         self.upload_params(queue, params);
-        self.prepare_tiered_effects_reading(queue, params, OutputPart::Scene, read);
+        self.prepare_tiered_effects_reading(queue, params, start.part(), read);
         let mut encoder = self.work(device, queue, "calibraw Remove-aware tiled export encoder");
         let timing = stage_timing::begin(device, || self.timed_stage_name("Export tile"));
         self.forget_output();
         // A diagnostic render of the full padded tile keeps the complete pass
-        // sequence. A normal export with no tone consumer also skips its guide.
-        if region.is_none() || params.needs_export_tone_prepass() {
-            self.encode_pass_range(
-                &mut encoder,
-                self.indices.tone_prepare_pass_index,
-                self.indices.tone_reduce_pass_index,
-            );
+        // sequence. A normal export with no tone consumer also skips its guide,
+        // and only the Scene part reads it.
+        if start.part() == OutputPart::Scene
+            && (region.is_none() || params.needs_export_tone_prepass())
+        {
+            self.encode_tone_guide(&mut encoder, bounds.and_then(|b| b.input.scene.guide));
         }
-        self.encode_output_stage(&mut encoder, params, OutputStart::Scene, bounds);
+        self.encode_output_stage(&mut encoder, params, start, bounds);
         encoder.submit(timing);
     }
 
@@ -2367,7 +2432,12 @@ impl RawGpuPipeline {
     ) -> OutputTextures {
         self.output_revision
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.ensure_output_inputs(encoder, params);
+        let lights = match bounds {
+            // An effect of the Scene part would read them further out.
+            Some(bounds) if scene_part_lights(params) == LightRead::Nothing => bounds.lights,
+            _ => LightRead::Image,
+        };
+        self.ensure_output_inputs(encoder, params, lights);
         let textures = match start {
             OutputStart::View {
                 input_in_tex2,
@@ -2386,7 +2456,11 @@ impl RawGpuPipeline {
                 }
                 let creative_input_in_tex2 = match start {
                     OutputStart::Creative { input_in_tex2 } => input_in_tex2,
-                    _ => self.encode_creative_input(encoder, params, bounds.map(|b| b.scene)),
+                    _ => self.encode_creative_input(
+                        encoder,
+                        params,
+                        bounds.map(|b| b.input).unwrap_or_default(),
+                    ),
                 };
                 self.encode_creative_part(
                     encoder,
@@ -2466,14 +2540,20 @@ impl RawGpuPipeline {
         }
     }
 
-    /// The full-image maps and the scene bake the output stage reads.
-    fn ensure_output_inputs(&self, encoder: &mut WorkEncoder<'_>, params: &GpuParams) {
+    /// The full-image maps and the scene bake the output stage reads, its
+    /// lights where `lights` says.
+    fn ensure_output_inputs(
+        &self,
+        encoder: &mut WorkEncoder<'_>,
+        params: &GpuParams,
+        lights: LightRead,
+    ) {
         for map in FullImageMap::ALL {
             if params.needs_full_image_map(map) {
                 self.ensure_full_image_map(encoder, map);
             }
         }
-        self.ensure_scene_bake(encoder, params);
+        self.ensure_scene_bake(encoder, params, lights);
     }
 
     /// The output stage up to the creative pass's input: the scene
@@ -2484,9 +2564,9 @@ impl RawGpuPipeline {
         &self,
         encoder: &mut WorkEncoder<'_>,
         params: &GpuParams,
-        scene_bounds: Option<SceneAdjustmentBounds>,
+        bounds: CreativeInputBounds,
     ) -> bool {
-        let mut image_in_tex2 = self.encode_scene_adjustments(encoder, params, scene_bounds);
+        let mut image_in_tex2 = self.encode_scene_adjustments(encoder, params, bounds.scene);
         if !params.needs_intermediate_adjustment_passes() {
             return image_in_tex2;
         }
@@ -2495,40 +2575,60 @@ impl RawGpuPipeline {
             if params.defocus_slots() > 0 {
                 self.encode_defocus(encoder, params);
             }
-            if params.needs_progressive_blur_passes() {
-                self.encode_pass_range(
-                    encoder,
-                    self.indices.mask_blur_start_index,
-                    self.indices.mask_blur_end_index,
-                );
+            let start = self.indices.mask_blur_start_index;
+            let end = if params.needs_progressive_blur_passes() {
+                self.indices.mask_blur_end_index
             } else {
-                self.encode_pass(encoder, self.indices.mask_blur_start_index, None);
+                start + 1
+            };
+            for index in start..end {
+                self.encode_pass(encoder, index, bounds.blur);
             }
             image_in_tex2 = true;
         }
         image_in_tex2
     }
 
+    /// The creative pass's input of `params`, the same for every tile of an
+    /// export.
+    pub(crate) fn creative_input_image(&self, params: &GpuParams) -> TileImage {
+        TileImage::CreativeInput {
+            in_tex2: self.creative_input_in_tex2(params),
+        }
+    }
+
+    /// What [`Self::encode_creative_input`] returns for `params`.
+    fn creative_input_in_tex2(&self, params: &GpuParams) -> bool {
+        let blurred = params.needs_intermediate_adjustment_passes() && params.needs_blur_passes();
+        blurred || self.indices.visit_scene_adjustments(params, |_| {})
+    }
+
     fn encode_scene_adjustments(
         &self,
         encoder: &mut WorkEncoder<'_>,
         params: &GpuParams,
-        bounds: Option<SceneAdjustmentBounds>,
+        bounds: SceneAdjustmentBounds,
     ) -> bool {
         self.indices.visit_scene_adjustments(params, |index| {
-            let rect = bounds.and_then(|b| {
-                if index == self.indices.adjustment_prepare_pass_index {
-                    b.prepare
-                } else if index == self.indices.adjustment_tone_pass_index
-                    || index == self.indices.adjustment_local_tone_pass_index
-                {
-                    b.tone
-                } else {
-                    None
-                }
-            });
+            let rect = if index == self.indices.adjustment_prepare_pass_index {
+                bounds.prepare
+            } else if index == self.indices.adjustment_tone_pass_index
+                || index == self.indices.adjustment_local_tone_pass_index
+            {
+                bounds.tone
+            } else {
+                None
+            };
             self.encode_pass(encoder, index, rect);
         })
+    }
+
+    /// The tone guide's cells and their blur, without the statistics, over
+    /// `region` of its texels.
+    fn encode_tone_guide(&self, encoder: &mut WorkEncoder<'_>, region: Option<DispatchRect>) {
+        for index in self.indices.tone_prepare_pass_index..self.indices.tone_reduce_pass_index {
+            self.encode_pass(encoder, index, region);
+        }
     }
 
     /// Puts the image in the first work texture, where the first Blur stage
@@ -2728,46 +2828,73 @@ impl RawGpuPipeline {
         self.expand_local_rect(needed_after, color_denoise_support(quality))
     }
 
-    /// Maximum pixel radius around a creative-pass pixel that active effects
-    /// read from the creative input (`EffectReach`), or `None` when an
-    /// unbounded intermediate pass (Blur, SceneEffects, Glow diffusion,
-    /// Pixelate blocks) runs over the whole tile.
-    fn creative_input_pad(params: &GpuParams) -> Option<u32> {
-        if params.needs_blur_passes()
-            || params.needs_scene_effects_pass()
-            || params.needs_glow_passes()
-            || params.needs_pixelate_block_pass()
-        {
+    /// The part of the scene tone passes' result that `needed` pixels of the
+    /// creative pass's input read, or `None` for all of it: the scene effects
+    /// pass (its detail pyramid) and Lens Blur (its fill pyramid) run over the
+    /// whole tile. `needed` holds the reach of the Blur stages around what is
+    /// read of them, as [`DefocusRead`] gives it.
+    fn scene_tone_rect(&self, params: &GpuParams, needed: [u32; 4]) -> Option<[u32; 4]> {
+        if params.needs_scene_effects_pass() || params.defocus_slots() > 0 {
             return None;
         }
-        if !params.needs_intermediate_adjustment_passes() {
-            return Some(0);
-        }
-        let mut pad = 0u32;
-        for slot in params.mask_slots().iter().filter(|slot| slot.is_active()) {
-            let Some(effect) = slot.active_effect() else {
-                continue;
-            };
-            match effect.reach() {
-                EffectReach::Pixel | EffectReach::CaptureSharpening(_) => {}
-                EffectReach::Creative(pixels) | EffectReach::Glow(pixels) => pad = pad.max(pixels),
-                EffectReach::SceneEffects(_)
-                | EffectReach::MaskBlur(_)
-                | EffectReach::FocusBlur(_) => return None,
-            }
-        }
-        Some(pad)
+        // The focus blurs of the first Blur stage read its input around them.
+        let focus = params
+            .mask_slots()
+            .iter()
+            .filter_map(MaskData::active_effect)
+            .map(|effect| match effect.reach() {
+                EffectReach::FocusBlur(pixels) => pixels,
+                _ => 0,
+            })
+            .max()
+            .unwrap_or(0);
+        Some(self.expand_local_rect(needed, focus))
     }
 
-    /// Tile-local pixel rectangles needed by the output stage to render `local_part`.
-    fn export_scene_rects(&self, params: &GpuParams, local_part: [u32; 4]) -> ExportSceneRects {
-        let creative = self.expand_local_rect(local_part, COLOR_MIXER_SUPPORT);
-        let scene = Self::creative_input_pad(params).map(|creative_pad| {
-            let tone = self.expand_local_rect(creative, creative_pad);
-            let prepare = self.expand_local_rect(tone, CAPTURE_SHARPEN_SUPPORT);
-            ScenePixelRects { tone, prepare }
-        });
-        ExportSceneRects { creative, scene }
+    /// What the scene tone passes and the tone guide cover so that `tone`
+    /// (tile-local pixels) of the scene tone passes' result is rendered.
+    fn scene_adjustment_bounds(&self, tone: [u32; 4]) -> SceneAdjustmentBounds {
+        let rect = |r: [u32; 4]| Some(self.dispatch_bands.rect_for(r, self.width, self.height));
+        // The guide's texels are cells of a grid over the full image, which a
+        // tile's first pixel may cut; one cell more on each side covers it.
+        let cell = TONE_GUIDE_CELL_SIZE;
+        let [x, y, width, height] =
+            self.expand_local_rect(tone, TONE_GUIDE_SUPPORT + TONE_GUIDE_CELL_SIZE);
+        let [first_x, first_y] = [x / cell, y / cell];
+        let guide = [
+            first_x,
+            first_y,
+            (x + width).div_ceil(cell) + 1 - first_x,
+            (y + height).div_ceil(cell) + 1 - first_y,
+        ];
+        SceneAdjustmentBounds {
+            guide: Some(self.dispatch_bands.rect_for(
+                guide,
+                self.width.div_ceil(cell) + 1,
+                self.height.div_ceil(cell) + 1,
+            )),
+            prepare: rect(self.expand_local_rect(tone, CAPTURE_SHARPEN_SUPPORT)),
+            tone: rect(tone),
+        }
+    }
+
+    /// What the passes up to the creative pass's input cover in a render that
+    /// reads `read` of the first Blur stage's result, and without one of the
+    /// scene tone passes'.
+    fn creative_input_bounds(&self, params: &GpuParams, read: DefocusRead) -> CreativeInputBounds {
+        let Some(needed) = read.rect() else {
+            return CreativeInputBounds::default();
+        };
+        CreativeInputBounds {
+            scene: self
+                .scene_tone_rect(params, needed)
+                .map(|tone| self.scene_adjustment_bounds(tone))
+                .unwrap_or_default(),
+            blur: Some(
+                self.dispatch_bands
+                    .rect_for(needed, self.width, self.height),
+            ),
+        }
     }
 
     /// Tile-local `scene_texture` rect needed to render export `region` when
@@ -2780,69 +2907,51 @@ impl RawGpuPipeline {
         if params.needs_export_tone_prepass() {
             return None;
         }
-        let local_part = self.local_rect_from_global(
-            params,
-            [region.x, region.y, region.right(), region.bottom()],
-        )?;
-        let scene = self.export_scene_rects(params, local_part).scene?;
+        let needed = DefocusRead::for_export_region(params, region).rect()?;
+        let tone = self.scene_tone_rect(params, needed)?;
         let haze_pad = if params.needs_haze() {
             HAZE_GUIDE_SUPPORT
         } else {
             0
         };
-        Some(self.expand_local_rect(scene.prepare, haze_pad))
+        Some(self.expand_local_rect(tone, CAPTURE_SHARPEN_SUPPORT + haze_pad))
     }
 
-    fn export_scene_bounds_for_core(
+    /// What the Creative and View parts of an export tile read around the
+    /// pixels it returns.
+    pub(super) fn creative_input_reads(params: &GpuParams) -> CreativeInputReads {
+        CreativeInputReads {
+            image: if params.renders_whole_image() {
+                u32::MAX
+            } else {
+                creative_input_reach(params)
+            },
+            // The depth effects read the unedited scene at the pixel they
+            // render (`scene_unedited_at` in scene/geometry.wgsl), and the
+            // scene emission passes run over the whole tile.
+            scene: if params.needs_scene_emission() {
+                u32::MAX
+            } else {
+                COLOR_MIXER_SUPPORT
+            },
+        }
+    }
+
+    /// What the output stage covers to render `local_part`, for which it reads
+    /// `read` of the creative pass's input.
+    fn export_output_bounds(
         &self,
         params: &GpuParams,
-        local_core: [u32; 4],
-    ) -> Option<SceneAdjustmentBounds> {
-        if params.needs_blur_passes() || params.needs_scene_effects_pass() {
-            return None;
-        }
-        let tone = self
-            .dispatch_bands
-            .rect_for(local_core, self.width, self.height);
-        let prepare = self.dispatch_bands.rect_for(
-            self.expand_local_rect(local_core, CAPTURE_SHARPEN_SUPPORT),
-            self.width,
-            self.height,
-        );
-        Some(SceneAdjustmentBounds {
-            prepare: Some(prepare),
-            tone: Some(tone),
-        })
-    }
-
-    fn export_output_bounds(&self, params: &GpuParams, local_part: [u32; 4]) -> ExportOutputBounds {
-        let view = self
-            .dispatch_bands
-            .rect_for(local_part, self.width, self.height);
-        let rects = self.export_scene_rects(params, local_part);
-        let creative = self
-            .dispatch_bands
-            .rect_for(rects.creative, self.width, self.height);
-        let scene = match rects.scene {
-            Some(scene) => SceneAdjustmentBounds {
-                prepare: Some(
-                    self.dispatch_bands
-                        .rect_for(scene.prepare, self.width, self.height),
-                ),
-                tone: Some(
-                    self.dispatch_bands
-                        .rect_for(scene.tone, self.width, self.height),
-                ),
-            },
-            None => SceneAdjustmentBounds {
-                prepare: None,
-                tone: None,
-            },
-        };
+        local_part: [u32; 4],
+        read: DefocusRead,
+    ) -> ExportOutputBounds {
+        let rect = |r| self.dispatch_bands.rect_for(r, self.width, self.height);
+        let creative = self.expand_local_rect(local_part, COLOR_MIXER_SUPPORT);
         ExportOutputBounds {
-            view,
-            creative,
-            scene,
+            lights: LightRead::Pixels(creative),
+            view: rect(local_part),
+            creative: rect(creative),
+            input: self.creative_input_bounds(params, read),
         }
     }
 

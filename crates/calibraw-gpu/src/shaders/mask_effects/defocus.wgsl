@@ -154,12 +154,15 @@ struct DefocusPass {
     map_long: u32,
     // The pipeline level of each local bin (xyz).
     levels: vec4<u32>,
-    // The first texel a local bin's gather dispatch covers, a whole
-    // workgroup's, and the first pixel the composite's covers (read from the
-    // first bin's uniforms). Both are 0 but where a render reads only part of
-    // the result (`DefocusRead` in defocus.rs); the map's passes cover all.
+    // The first texels a local bin's gather and sources dispatches cover,
+    // each a whole workgroup's, and the first pixels the composite's and the
+    // focus slab's cover (read from the first bin's uniforms). All are 0 but
+    // where a render reads only part of the result (`DefocusRead` in
+    // defocus.rs); the map's passes and the fill cover all.
     gather_origin: vec2<u32>,
     composite_origin: vec2<u32>,
+    sources_origin: vec2<u32>,
+    focus_origin: vec2<u32>,
 }
 
 // --- Slots ---
@@ -696,7 +699,7 @@ fn defocus_occupancy_index(layer: u32, region: u32, block: vec2<i32>) -> u32 {
 // the focus slab may show and depth in its second.
 @compute @workgroup_size(8, 8, 1)
 fn prepare_defocus(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
-    let gid = Common::dispatch_id(dispatch_gid);
+    let gid = Common::dispatch_id(dispatch_gid) + vec3<u32>(defocus_pass.focus_origin, 0u);
     let size = textureDimensions(defocus_focus_out);
     let layers = defocus_layer_count(textureNumLayers(defocus_focus_out) / 2u);
     if any(gid.xy >= size) || gid.z >= layers { return; }
@@ -757,7 +760,7 @@ fn defocus_focus_source(pos: vec2<i32>, layer: u32) -> DefocusFocusSource {
 // full-resolution texture holds five layers per slot, not fifteen.
 @compute @workgroup_size(8, 8, 1)
 fn build_defocus_sources(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
-    let gid = Common::dispatch_id(dispatch_gid);
+    let gid = Common::dispatch_id(dispatch_gid) + vec3<u32>(defocus_pass.sources_origin, 0u);
     let size = textureDimensions(defocus_sources_out);
     let capacity = textureNumLayers(defocus_sources_out) / DEFOCUS_SOURCE_LAYERS;
     let layers = defocus_layer_count(capacity);

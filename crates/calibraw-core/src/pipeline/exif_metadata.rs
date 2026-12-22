@@ -4,11 +4,15 @@
 use super::raw_loader::{CaptureMetadata, LoadedRaw, RawDisplayMetadata};
 use anyhow::{Context, Result};
 use exif::{Context as ExifContext, Exif, Field, In, Tag, Value};
+use std::io::{Read, Seek};
 use std::path::Path;
 
 /// Files larger than this are not scanned for EXIF, so a damaged or hostile
 /// file cannot force a huge metadata read.
 const MAX_EXIF_SCAN_BYTES: u64 = 256_000_000;
+
+/// How much of a TIFF is read to find its directories before all of it is.
+const TIFF_HEAD_BYTES: u64 = 1 << 20;
 
 /// Space reserved for source fields an export copies verbatim. A JPEG EXIF
 /// APP1 segment holds 65,533 bytes, including the fields CalibRaw writes
@@ -60,6 +64,22 @@ pub fn load_focal_length_35mm(path: &Path) -> Option<f32> {
     (focal > 0.0).then_some(focal)
 }
 
+/// The EXIF of a TIFF, which most RAWs are, from its first
+/// [`TIFF_HEAD_BYTES`]; `None` when `file` is not one or keeps some of its
+/// directories or their values further back. kamadak-exif would read the
+/// whole file, sensor data included. Its parser fails on any offset past the
+/// end of its data unless told to go on (`parse_ifd` and `parse_ifd_entry` in
+/// its tiff.rs), so what it accepts here is what it finds in the whole file.
+fn read_tiff_head(file: &mut std::fs::File) -> Option<Exif> {
+    let mut head = Vec::new();
+    file.take(4).read_to_end(&mut head).ok()?;
+    if !matches!(head[..], [b'I', b'I', 42, 0] | [b'M', b'M', 0, 42]) {
+        return None;
+    }
+    file.take(TIFF_HEAD_BYTES).read_to_end(&mut head).ok()?;
+    exif::Reader::new().read_raw(head).ok()
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct ExifSummary {
     pub(super) camera_make: String,
@@ -81,8 +101,13 @@ impl ExifSummary {
         if bytes > MAX_EXIF_SCAN_BYTES {
             return Ok(Self::default());
         }
-        let file = std::fs::File::open(path)
+        let mut file = std::fs::File::open(path)
             .with_context(|| format!("open EXIF source {}", path.display()))?;
+        if let Some(exif) = read_tiff_head(&mut file) {
+            return Ok(Self::from_exif(&exif));
+        }
+        file.rewind()
+            .with_context(|| format!("rewind EXIF source {}", path.display()))?;
         let mut reader = exif::Reader::new();
         reader.continue_on_error(true);
         let exif = reader

@@ -3,14 +3,16 @@
 //! aberration) before demosaicing. Lensfun's TCA correction and a DNG's
 //! built-in correction ([`super::lens_correction`]) share it.
 
+mod bayer_rows;
 mod cfa_sampling;
 
 use super::{CompactPixelMap, LoadedRaw};
+use bayer_rows::BayerRows;
 use cfa_sampling::{CfaFootprint, CfaSample};
 use rayon::prelude::*;
 
 /// Image rows per coordinate batch. Batches are independent, so they run in
-/// parallel; each rayon worker reuses one scratch buffer for its batches.
+/// parallel, and their scratch buffers are reused ([`ScratchPool`]).
 pub(crate) const ROW_BATCH: usize = 32;
 
 /// `rows` consecutive image rows starting at row `y`.
@@ -43,18 +45,22 @@ pub(crate) fn for_each_coordinate_batch<T: Send>(
     process: impl Fn(T, RowBatch, &[f32]) + Sync + Send,
 ) {
     let row_len = width.saturating_mul(6);
-    outputs.enumerate().for_each_init(
-        || vec![0.0f32; row_len.saturating_mul(ROW_BATCH)],
-        |scratch, (index, output)| {
-            let batch = RowBatch::nth(index, height);
-            let coordinates = &mut scratch[..batch.rows * row_len];
-            fill(batch, coordinates);
-            process(output, batch, coordinates);
-        },
-    );
+    let scratch = ScratchPool::new();
+    outputs.enumerate().for_each(|(index, output)| {
+        scratch.with(
+            || vec![0.0f32; row_len.saturating_mul(ROW_BATCH)],
+            |scratch| {
+                let batch = RowBatch::nth(index, height);
+                let coordinates = &mut scratch[..batch.rows * row_len];
+                fill(batch, coordinates);
+                process(output, batch, coordinates);
+            },
+        );
+    });
 }
 
 use super::cfa_rgb_channel;
+use super::scratch_pool::ScratchPool;
 
 /// Resamples each CFA colour of `raw`'s mosaic at the source positions `fill`
 /// gives ([`for_each_coordinate_batch`]), interpolating only samples of that
@@ -135,6 +141,7 @@ pub(crate) fn resample_mosaic(
         );
     } else {
         // A uniform black level stays as it is, so only the values are resampled.
+        let bayer_rows = bayer_repeats_2.then(|| BayerRows::new(raw)).flatten();
         for_each_coordinate_batch(
             raw_pixels.par_chunks_mut(batch_len),
             &fill,
@@ -150,6 +157,12 @@ pub(crate) fn resample_mosaic(
                     let clen = color_pat.len();
                     let cpow2 = clen.is_power_of_two();
                     let sample_row = &mut samples[local_start..local_start + width];
+                    if bayer_rows
+                        .as_ref()
+                        .is_some_and(|rows| rows.resample(y, coord_row, sample_row))
+                    {
+                        continue;
+                    }
                     for x in 0..width {
                         let cfa_index = color_pat[if cpow2 { x & (clen - 1) } else { x % clen }];
                         let channel = cfa_rgb_channel(cfa_index);

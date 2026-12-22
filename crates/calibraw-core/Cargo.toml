@@ -18,6 +18,7 @@ harness = false
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
+bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
 exif.workspace = true
 half.workspace = true
 harfrust.workspace = true

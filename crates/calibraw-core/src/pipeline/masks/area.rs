@@ -9,14 +9,27 @@
 use super::*;
 
 /// Moves `existing` toward `coverage` combined into it by `mode`, by
-/// `opacity` (0 to 1). Full opacity takes the combined value itself rather
-/// than a blend, so masks without component opacity stay bit-identical.
+/// `opacity` (0 to 1).
 fn combine_into(existing: &mut [f32], coverage: &[f32], mode: MaskCombineMode, opacity: f32) {
-    let combine: fn(f32, f32) -> f32 = match mode {
-        MaskCombineMode::Add => |dst, src| dst.max(src),
-        MaskCombineMode::Subtract => |dst, src| dst * (1.0 - src),
-        MaskCombineMode::Intersect => |dst, src| dst * src,
-    };
+    match mode {
+        MaskCombineMode::Add => combine_with(existing, coverage, opacity, f32::max),
+        MaskCombineMode::Subtract => {
+            combine_with(existing, coverage, opacity, |dst, src| dst * (1.0 - src));
+        }
+        MaskCombineMode::Intersect => {
+            combine_with(existing, coverage, opacity, |dst, src| dst * src);
+        }
+    }
+}
+
+/// [`combine_into`] for one mode. Full opacity takes the combined value itself rather
+/// than a blend, so masks without component opacity stay bit-identical.
+fn combine_with(
+    existing: &mut [f32],
+    coverage: &[f32],
+    opacity: f32,
+    combine: impl Fn(f32, f32) -> f32 + Sync,
+) {
     existing
         .par_iter_mut()
         .zip(coverage.par_iter())

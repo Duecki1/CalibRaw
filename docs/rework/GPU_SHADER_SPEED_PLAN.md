@@ -156,7 +156,7 @@ because nothing else here has measured costs as large.
 - **Cost today:** for every pixel of the RAW stage, `ca_green_laplacian`
   (chromatic_aberration.wgsl) reads 13×13 taps at native resolution and
   `ca_window` reads 15×15 taps. The RAW stage runs once per export tile
-  (`RawStageStore`), and in previews only when a RAW setting changes.
+  (`TileStore`), and in previews only when a RAW setting changes.
 - **Change:** load each pass's block and apron (8×8 plus 6 or 7 px) into
   workgroup memory, keeping tap order.
   - The outside review proposed separable passes instead. Those need about

@@ -246,6 +246,11 @@ Subject or People mask or a photo's scene depth.
 - Bound work per invocation as well as work per dispatch. For a filter over active mask layers, traverse the slots once in mask order and stop at the bound output capacity. Repeated slot searches inside a tap loop multiply the work for every pixel. Preserve the order of taps and sums when splitting a pass.
 - Route image-sized processing through `WorkEncoder`. Its banded entries use 8×8 workgroups, name the global invocation `dispatch_gid`, and obtain image coordinates through `Common::dispatch_id`. Use `Common::dispatch_group` for group coordinates. Check the rounded-up invocation against the destination extent before accessing it, keeping barriers uniform across a workgroup. A separate submission path such as export geometry must bound its own rectangles, honor the applicable driver limit, pace submissions and stop on failed waits or device loss. Scope driver workarounds to the adapter and driver for which there is evidence, and list each in [Device and driver workarounds](DEVICE_WORKAROUNDS.md).
 - Size buffers, dispatch grids and layer strides from the same allocated extent, including rectangular maps and partial edge tiles. Use the logical full-image grid for sampling and the allocated width and height for storage indexing. Bound layers by the actual texture view or buffer capacity. For effect maps and pyramids use `allocate_effect_resources` to check texture and storage-binding limits, reserve the complete resident footprint (including mip levels and simultaneous scratch resources), and return allocation errors before publishing the resources.
+- When a shader change makes a pass read further around a pixel, widen its reach in Rust in the same change. An export tile's passes write only what later passes read of them (`ExportOutputBounds`, `DefocusRead`, and the `raw_rect_before_*` rectangles of the RAW stage). Nothing clears the rest of the work textures: it holds what an earlier tile, or an earlier pass of the same tile, left there, and a pass that reads past the bounds uses it without any error.
+  - An effect declares its reach in its registry row (`EffectReach`), which the tile halo and the bounds both use. Other passes use the `*_SUPPORT` and `*_REACH` constants, most of them in `processing/tiles.rs` and `gpu.rs`. A pass without bounds covers the whole padded tile but still needs the halo (`required_export_tile_halo`) to reach far enough.
+  - Final tiles that start from the kept creative input load only what `RawGpuPipeline::creative_input_reads` names of it and of the RAW-stage scene. A creative effect that starts reading the unedited scene around its pixel, not only at it, must widen `CreativeInputReads::scene`.
+  - `LightRead` bounds the air light's grid, not a work texture. A read past it is clamped to the grid's edge, so it gives wrong light rather than old pixels.
+  - Previews run the output passes over their whole image and do not show such a mistake. Render parity can miss it, because its photos fit in one tile. Check an export that spans several tiles for seams and misplaced patches.
 - Keep optional effect pipelines lazy: no startup, idle or after-update step compiles a program the open edit does not use, as one effect's compile that crashes a driver would then crash it without the effect ([#192](https://github.com/Duecki1/CalibRaw/issues/192)). Identify the entry and specialization in compile diagnostics. When upgrading Naga or wgpu, recheck the HLSL array layer queries and validate emitted Vulkan binaries with `spirv-val` for the layouts and image queries in [the Naga patch notes](../vendor/naga/CALIBRAW_PATCHES.md). For a native compiler crash, exercise pipeline creation on the affected backend with a cold cache.
 - CI runs `spirv-val` on the emitted SPIR-V for Vulkan 1.0 through 1.3, including the standalone preview histogram and clipping shaders. To run this check locally without a GPU, build the pinned validator with `bash scripts/build_spirv_val.sh /tmp/calibraw-spirv-tools`, then run `CALIBRAW_SPIRV_VAL=/tmp/calibraw-spirv-tools/spirv-val cargo test --locked -p calibraw-gpu --lib shaders_validate`.
 - Run `cargo test --locked -p calibraw-gpu` for shader and layout contracts plus render parity. For a dispatch change, also run `CALIBRAW_GPU_CHUNK_MS=0.01 cargo test --locked -p calibraw-gpu --test render_parity` against the existing goldens. Verify a device crash fix with the triggering RAW, sidecar and backend through preview and full export as applicable. Record the adapter, driver, build, and whether the exported image was published and opens at the expected dimensions. Keep hardware verification pending when the affected device is unavailable.
@@ -914,11 +919,26 @@ the tone guide nor reserves its halo, and tiles of the default size are
 shrunk to the smallest square core that covers the photo in as many tiles,
 except for an edit with a Lens Blur or Glow map, whose cell sums depend on
 where tiles meet. Where the export keeps the RAW-stage scene from
-the tone prepass (phones and tablets, and integrated GPUs for an edit with a
-full-image map such as Glow's), it holds it in memory
-up to an eighth of the memory available and otherwise stages it beside the
-output, so later passes never run the RAW stage again. PNG uses fast lossless compression; file size
+the tone prepass, later passes never run the RAW stage again. Phones and
+tablets keep it for every edit with a tone prepass, other GPUs only for one
+with a full-image map such as Glow's. It is held in memory up to an eighth of
+the memory available and otherwise staged beside the output, except on a GPU
+with its own memory: that one runs the RAW stage again rather than wait for a
+disk. For an edit with a Glow
+map it keeps the creative pass's input the same way: the Glow map prepass
+renders it for every tile, so the final tiles start there and do not repeat the
+tone passes and Lens Blur. PNG uses fast lossless compression; file size
 can increase.
+Where possible, a pass of an export tile covers only the pixels later passes
+read; a shader that reads further out must widen those bounds
+([Shader stability](#shader-stability)).
+Masks are rasterized once per tile and kept packed for the later passes.
+
+A RAW open decodes the tiles of a Sony lossless compressed ARW on every core
+(`raw_loader/libraw_loader/sony_tiles.rs`) and leaves every other file to
+LibRaw. Row batches that run on Rayon take their scratch buffers from a
+`ScratchPool`: Rayon's `*_init` adapters build a new one at almost every split,
+and on a phone the page faults of those buffers cost more than the work.
 GPU templates share deferred programs and compile the selected Bayer mode and
 active denoise/CA paths. A newly enabled effect or mode may compile on first use.
 Startup compiles no programs. An open compiles those of the photo's edit, and
@@ -948,6 +968,26 @@ the same photo with Lensfun correction from 5.5 s to 3.9 s as a full-size JPEG
 and from 5.9 s to 4.4 s as a 16-bit PNG (export worker time, programs compiled
 by the export). Its samples moved by at most 59 of 65535; positions are
 evaluated in f32 on the GPU, where the CPU used f64.
+
+A heavily edited 7028x4688 Sony ARW (four adjustment masks, Glow, Fog, Lens Blur
+by depth, Vignette and Relight, with denoise and Lensfun correction) as a
+full-size JPEG, and the CPU steps of opening it (decode, source corrections and a
+1920-pixel proxy). Old and new builds ran alternately on the same device,
+exports with a warm program cache:
+
+| Device | Export before | Export after | Open before | Open after |
+| --- | ---: | ---: | ---: | ---: |
+| Ryzen 7 5700X3D, RTX 4070 Ti | 19.5 s | 3.7 s | 0.81 s | 0.18 s |
+| Pixel 7 Pro (warm from earlier runs) | 156.4 s | 59.3 s | 1.73 s | 0.63 s |
+| Lenovo Tab M11 (one export per build) | 812.2 s | 372.2 s | 3.72 s | 1.40 s |
+
+The opened pixels and the tablet's export were identical. NVIDIA exports of an
+edit with Lens Blur or light shafts vary from run to run, before and after, by a
+few hundred pixels and at most 4 levels. The Pixel's export
+differed in one 8x8 JPEG block by one level: the air light grid of a tile starts
+where its pixels need it, which moves the rounding of its interpolation on Mali.
+In a 16-bit PNG of an edit built on light shafts that is at most 1 of 65535, in
+0.09% of the pixels.
 
 Regression coverage is in `calibraw-gpu`: serial versus parallel export rows,
 batch boundaries, cancellation and writer errors,

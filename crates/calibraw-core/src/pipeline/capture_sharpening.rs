@@ -17,6 +17,7 @@
 //! its local contrast clears a noise threshold, and every channel is scaled
 //! by the luminance's change.
 
+use super::scratch_pool::ScratchPool;
 use super::{CfaKind, ExposureParams, LoadedRaw, SharpenMethod};
 use rayon::prelude::*;
 
@@ -277,6 +278,35 @@ impl NormalizedMosaic<'_> {
         (f32::from(raw.raw_pixels[index]) - black) / (white - black)
     }
 
+    /// Normalizes columns `0..width` of area row `row` into `halves`.
+    fn normalize_row(&self, row: usize, width: usize, halves: &mut HalfRows) {
+        let raw = self.raw;
+        let y = self.y0 + row;
+        let samples = &raw.raw_pixels[y * self.width + self.x0..][..width];
+        let colors = raw.color_indices.row_pattern(y);
+        let blacks = raw.black_levels_per_pixel.row_pattern(y);
+        for (parity, half) in halves.0.iter_mut().enumerate() {
+            half.clear();
+            if colors.len() > 2 || blacks.len() > 2 {
+                half.extend(
+                    (parity..width)
+                        .step_by(2)
+                        .map(|col| self.at(row, col, 0, 0)),
+                );
+                continue;
+            }
+            // Every second column has the same levels.
+            let x = self.x0 + parity;
+            let black = blacks[x % blacks.len()];
+            let channel = colors[x % colors.len()].min(3) as usize;
+            let white = raw.white_levels[channel].max(black + 1.0);
+            let normalized = |sample: u16| (f32::from(sample) - black) / (white - black);
+            let (pairs, last) = samples.as_chunks::<2>();
+            half.extend(pairs.iter().map(|pair| normalized(pair[parity])));
+            half.extend(last.get(parity).map(|sample| normalized(*sample)));
+        }
+    }
+
     /// Whether area pixel `(row, col)` is green.
     #[inline]
     fn is_green(&self, row: usize, col: usize, dy: isize, dx: isize) -> bool {
@@ -304,43 +334,131 @@ fn radius_of_ratio(ratio: f32) -> f32 {
 /// darktable's `_calcRadiusBayer`: the steepest ratio of every green
 /// photosite against the greens diagonally below it.
 fn bayer_ratio(m: &NormalizedMosaic<'_>, width: usize, height: usize) -> f32 {
-    (4..height.saturating_sub(4))
-        .into_par_iter()
-        .map(|row| {
-            let mut max_ratio = 1.0f32;
-            let start = if m.is_green(row, 0, 0, 0) { 6 } else { 5 };
-            for col in (start..width.saturating_sub(4)).step_by(2) {
-                let at = |dy, dx| m.at(row, col, dy, dx);
-                let val00 = at(0, 0);
-                if val00 <= RADIUS_RAW_EPSILON {
-                    continue;
+    let rows: Vec<usize> = (4..height.saturating_sub(4)).collect();
+    let scratch = ScratchPool::<Vec<HalfRows>>::new();
+    rows.par_chunks(RATIO_BATCH_ROWS)
+        .map(|batch| {
+            scratch.with(Vec::new, |normalized| {
+                // The batch's rows, one above and two below them.
+                let above = batch[0] - 1;
+                normalized.resize_with(batch.len() + 3, HalfRows::default);
+                for (row, halves) in (above..).zip(normalized.iter_mut()) {
+                    m.normalize_row(row, width, halves);
                 }
-                let val1m1 = at(1, -1);
-                let val1p1 = at(1, 1);
-                if val1m1 > RADIUS_RAW_EPSILON {
-                    let clipped = if val00 >= val1m1 {
-                        at(-1, -1).max(at(-1, 1)).max(val1p1) >= RADIUS_UPPER_LIMIT
-                    } else {
-                        at(0, -2).max(val00).max(at(2, -2)).max(at(2, 0)) >= RADIUS_UPPER_LIMIT
-                    };
-                    if !clipped {
-                        max_ratio = max_ratio.max(pair_ratio(val00, val1m1));
-                    }
-                }
-                if val1p1 > RADIUS_RAW_EPSILON {
-                    let clipped = if val00 >= val1p1 {
-                        at(-1, -1).max(at(-1, 1)).max(val1p1) >= RADIUS_UPPER_LIMIT
-                    } else {
-                        val00.max(at(0, 2)).max(at(2, 0)).max(at(2, 2)) >= RADIUS_UPPER_LIMIT
-                    };
-                    if !clipped {
-                        max_ratio = max_ratio.max(pair_ratio(val00, val1p1));
-                    }
-                }
-            }
-            max_ratio
+                batch.iter().fold(1.0f32, |steepest, &row| {
+                    let start = if m.is_green(row, 0, 0, 0) { 6 } else { 5 };
+                    let end = width.saturating_sub(4);
+                    let near = &normalized[row - 1 - above..row + 3 - above];
+                    larger(steepest, steepest_row_ratio(near, start, end))
+                })
+            })
         })
         .reduce(|| 1.0, f32::max)
+}
+
+/// Rows [`bayer_ratio`] normalizes at a time, each once per batch.
+const RATIO_BATCH_ROWS: usize = 32;
+
+/// A normalized row of the measured area: its even and its odd columns.
+#[derive(Default)]
+struct HalfRows([Vec<f32>; 2]);
+
+impl HalfRows {
+    /// The samples at `first`, `first + 2` and so on, `count` of them.
+    fn columns(&self, first: usize, count: usize) -> &[f32] {
+        &self.0[first % 2][first / 2..][..count]
+    }
+}
+
+/// The steepest ratio of the photosites at columns `start`, `start + 2` and
+/// so on before `end` against the ones diagonally below them, 1 without a
+/// pair to compare. `near` holds the row above theirs, theirs and the two
+/// below.
+fn steepest_row_ratio(near: &[HalfRows], start: usize, end: usize) -> f32 {
+    const LANES: usize = 8;
+    let [above, own, below, below_2] = near else {
+        return 1.0;
+    };
+    let count = end.saturating_sub(start).div_ceil(2);
+    let near = [
+        own.columns(start, count),
+        above.columns(start - 1, count),
+        above.columns(start + 1, count),
+        own.columns(start - 2, count),
+        own.columns(start + 2, count),
+        below.columns(start - 1, count),
+        below.columns(start + 1, count),
+        below_2.columns(start - 2, count),
+        below_2.columns(start, count),
+        below_2.columns(start + 2, count),
+    ];
+    let whole = near.map(|samples| samples.as_chunks::<LANES>());
+    let mut steepest = [1.0f32; LANES];
+    for index in 0..count / LANES {
+        let ratios = green_ratios(whole.map(|(chunks, _)| &chunks[index]));
+        for (steepest, ratio) in steepest.iter_mut().zip(ratios) {
+            *steepest = larger(*steepest, ratio);
+        }
+    }
+    let rest = (0..count % LANES).map(|index| {
+        let [ratio] = green_ratios(whole.map(|(_, rest)| std::array::from_ref(&rest[index])));
+        ratio
+    });
+    steepest.into_iter().chain(rest).fold(1.0, larger)
+}
+
+/// For each of `N` green photosites, the steeper of its ratios against the
+/// greens below left and below right that are not near a clipped sample, 1
+/// without one. The samples are the photosites', then those around them as
+/// [`steepest_row_ratio`] lists them. Free of branches, so it vectorizes.
+#[inline(always)]
+fn green_ratios<const N: usize>(near: [&[f32; N]; 10]) -> [f32; N] {
+    let [own, above_left, above_right, left, right, below_left, below_right, below_2_left, below_2, below_2_right] =
+        near;
+    std::array::from_fn(|lane| {
+        let green = own[lane];
+        let (lower_left, lower_right) = (below_left[lane], below_right[lane]);
+        let above = larger(above_left[lane], above_right[lane]);
+        let beside = larger(green, below_2[lane]);
+        // Around the brighter sample of each pair.
+        let around_left = if green >= lower_left {
+            larger(above, lower_right)
+        } else {
+            larger(beside, larger(left[lane], below_2_left[lane]))
+        };
+        let around_right = if green >= lower_right {
+            larger(above, lower_right)
+        } else {
+            larger(beside, larger(right[lane], below_2_right[lane]))
+        };
+        let ratio = |other: f32, around: f32| {
+            let brighter = larger(green, other);
+            let darker = if green < other { green } else { other };
+            let compared = (green > RADIUS_RAW_EPSILON)
+                & (other > RADIUS_RAW_EPSILON)
+                & (around < RADIUS_UPPER_LIMIT)
+                & (brighter > RADIUS_LOWER_LIMIT);
+            if compared {
+                brighter / darker
+            } else {
+                1.0
+            }
+        };
+        larger(
+            ratio(lower_left, around_left),
+            ratio(lower_right, around_right),
+        )
+    })
+}
+
+/// `f32::max` of numbers, in the form that vectorizes.
+#[inline(always)]
+fn larger(a: f32, b: f32) -> f32 {
+    if a > b {
+        a
+    } else {
+        b
+    }
 }
 
 /// darktable's `_xtrans_radius_start`: the column of the first green

@@ -249,9 +249,21 @@ impl PendingRgba32Readback {
     }
 }
 
-/// Scene texels being read back for an export's RAW-stage store
-/// ([`RawGpuPipeline::begin_scene_region_readback`]).
-pub struct PendingSceneReadback {
+/// An image of a pipeline's tile that one pass of an export keeps for a later
+/// one ([`RawGpuPipeline::begin_tile_image_readback`],
+/// [`RawGpuPipeline::write_tile_image`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TileImage {
+    /// What the RAW stage leaves in the scene texture.
+    Scene,
+    /// The creative pass's input (`output_parts`), in the second work texture
+    /// or the first ([`RawGpuPipeline::creative_input_image`]).
+    CreativeInput { in_tex2: bool },
+}
+
+/// A tile image's texels being read back for an export's store
+/// ([`RawGpuPipeline::begin_tile_image_readback`]).
+pub(crate) struct PendingSceneReadback {
     readback: wgpu::Buffer,
     submission: wgpu::SubmissionIndex,
     receiver: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
@@ -262,7 +274,7 @@ pub struct PendingSceneReadback {
 
 impl PendingSceneReadback {
     /// Waits for the texels, then hands `read` the region's rows.
-    pub fn finish<R>(
+    pub(crate) fn finish<R>(
         self,
         device: &wgpu::Device,
         wait: GpuWait<'_>,
@@ -272,7 +284,7 @@ impl PendingSceneReadback {
             device,
             self.submission,
             self.receiver,
-            "export RAW-stage store",
+            "export tile store",
             "export",
             wait,
         )?;
@@ -302,7 +314,7 @@ impl PendingSceneReadback {
 /// That memory may be uncached, as on a Pixel 7 Pro (Mali-G710), where one
 /// core reads it at only a few hundred MB/s: [`Self::copy_into`] reads it on
 /// every core.
-pub struct SceneRows<'a> {
+pub(crate) struct SceneRows<'a> {
     mapped: &'a [u8],
     padded: usize,
     row_bytes: usize,
@@ -311,17 +323,17 @@ pub struct SceneRows<'a> {
 
 impl SceneRows<'_> {
     /// The number of rows.
-    pub fn height(&self) -> usize {
+    pub(crate) fn height(&self) -> usize {
         self.height
     }
 
     /// The bytes of each row.
-    pub fn row_bytes(&self) -> usize {
+    pub(crate) fn row_bytes(&self) -> usize {
         self.row_bytes
     }
 
     /// Row `index` of [`Self::height`], top first.
-    pub fn row(&self, index: usize) -> &[u8] {
+    pub(crate) fn row(&self, index: usize) -> &[u8] {
         // `finish` checked that the mapping holds every row.
         let start = index * self.padded;
         &self.mapped[start..start + self.row_bytes]
@@ -329,7 +341,7 @@ impl SceneRows<'_> {
 
     /// Copies row `i` to `destination[i * stride..]`, on every core. Fails
     /// when `destination` cannot hold the rows at that stride.
-    pub fn copy_into(&self, destination: &mut [u8], stride: usize) -> Result<()> {
+    pub(crate) fn copy_into(&self, destination: &mut [u8], stride: usize) -> Result<()> {
         if self.height == 0 {
             return Ok(());
         }
@@ -851,14 +863,15 @@ impl RawGpuPipeline {
         result
     }
 
-    /// Starts reading the scene texels, in the scene format, of the region at
-    /// `origin` (pixels of this graph) of `extent`: what the last RAW stage
-    /// left there, for an export to render that region again without it
-    /// ([`Self::write_scene_region`]).
-    pub fn begin_scene_region_readback(
+    /// Starts reading the texels of `image`, in its texture's format, of the
+    /// region at `origin` (pixels of this graph) of `extent`: what the last
+    /// passes left there, for an export to render that region again without
+    /// them ([`Self::write_tile_image`]).
+    pub(crate) fn begin_tile_image_readback(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        image: TileImage,
         origin: [u32; 2],
         extent: [u32; 2],
     ) -> Result<PendingSceneReadback> {
@@ -866,10 +879,10 @@ impl RawGpuPipeline {
             origin,
             extent,
             texture_extent: [self.width, self.height],
-            label: "calibraw export RAW-stage store readback",
+            label: "calibraw export tile store readback",
         };
         region.validate("scene")?;
-        let texel_bytes = self.scene_texel_bytes();
+        let texel_bytes = self.tile_image_texel_bytes(image);
         let (readback, unpadded_bytes_per_row, padded_bytes_per_row) = create_readback_buffer(
             device,
             extent[0],
@@ -881,7 +894,7 @@ impl RawGpuPipeline {
         let submission = submit_texture_to_buffer_copy(
             device,
             queue,
-            &self.scene_texture,
+            self.tile_image_texture(image),
             origin,
             extent,
             &readback,

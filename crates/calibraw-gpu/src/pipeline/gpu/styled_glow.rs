@@ -1255,35 +1255,29 @@ impl RawGpuPipeline {
     /// renders the tile up to the creative pass's input from the RAW stage
     /// it holds, whose tone statistics the tone prepass resolved. `params`
     /// must set the tile's core as its tone histogram bounds. Lens Blur
-    /// renders only what the map reads of it: the core and the reach of the
-    /// Blur stages around it.
+    /// renders only what the map reads of it, the core and the reach of the
+    /// Blur stages around it, and the same around `kept`: the tile-local
+    /// `[x, y, width, height]` of the creative pass's input, where
+    /// [`Self::creative_input_image`] says, that is read back after this pass.
     pub fn accumulate_export_styled_glow_tile(
         &self,
         queue: &wgpu::Queue,
         device: &wgpu::Device,
         params: &GpuParams,
+        kept: Option<[u32; 4]>,
     ) {
         self.upload_params(queue, params);
-        self.prepare_tiered_effects_reading(
-            queue,
-            params,
-            OutputPart::Scene,
-            DefocusRead::for_styled_glow_map(params),
-        );
+        let read = DefocusRead::for_styled_glow_map(params, kept);
+        self.prepare_tiered_effects_reading(queue, params, OutputPart::Scene, read);
         self.forget_output();
         let groups = self.effect_inputs.styled_glow_bind_groups();
         let mut encoder = self.work(device, queue, "calibraw export Glow map tile");
         let timing = stage_timing::begin(device, || self.timed_stage_name("Export Glow map"));
-        self.encode_pass_range(
-            &mut encoder,
-            self.indices.tone_prepare_pass_index,
-            self.indices.tone_reduce_pass_index,
-        );
-        self.ensure_output_inputs(&mut encoder, params);
-        let scene_bounds = self
-            .local_rect_from_global(params, params.camera.tone_histogram_bounds)
-            .and_then(|core| self.export_scene_bounds_for_core(params, core));
-        let image_in_tex2 = self.encode_creative_input(&mut encoder, params, scene_bounds);
+        let bounds = self.creative_input_bounds(params, read);
+        self.encode_tone_guide(&mut encoder, bounds.scene.guide);
+        self.ensure_output_inputs(&mut encoder, params, scene_part_lights(params));
+        let image_in_tex2 = self.encode_creative_input(&mut encoder, params, bounds);
+        debug_assert_eq!(image_in_tex2, self.creative_input_in_tex2(params));
         self.dispatch_styled_glow(
             &mut encoder,
             MAP_ACCUMULATE,

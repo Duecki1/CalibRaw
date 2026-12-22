@@ -1,5 +1,6 @@
 //! Rasterizing mask components into coverage at a target resolution.
 
+use super::bilinear::{Bilinear, UNIT_LEVELS};
 use super::*;
 
 pub(super) fn uses_corrected_uv(geometry: &MaskGeometry) -> bool {
@@ -336,19 +337,17 @@ fn rasterize_component_internal(
             source,
             range,
         } => {
-            let mut coverage = rasterize_depth_selection_map(width, height, depth);
-            coverage
-                .par_iter_mut()
-                .for_each(|value| *value = range.weight(*value));
-            if let Some(source) = source {
-                let guide_rgb = sample_rgb(width, height, source, |rgb| rgb);
-                let edge = raster_edge(width, source);
+            let mut coverage =
+                rasterize_depth_selection_map(width, height, depth, |depth| range.weight(depth));
+            if let Some((source, guide)) = source
+                .as_ref()
+                .and_then(|source| Some((source, rgb_samples(width, height, source)?)))
+            {
                 refine_depth_coverage(
                     &mut coverage,
-                    &guide_rgb,
+                    &guide,
                     width as usize,
-                    height as usize,
-                    edge,
+                    raster_edge(width, source),
                     depth.width().min(depth.height()),
                 );
             }
@@ -358,87 +357,38 @@ fn rasterize_component_internal(
     }
 }
 
-pub(super) fn rasterize_depth_selection_map(
+/// `map` of the selection depth of every raster pixel, 0 (nearest) to 1.
+fn rasterize_depth_selection_map(
     width: u32,
     height: u32,
-    map: &crate::pipeline::DepthSelectionMap,
+    depth: &crate::pipeline::DepthSelectionMap,
+    map: impl Fn(f32) -> f32 + Sync,
 ) -> Vec<f32> {
-    if width == 0 || height == 0 || map.width() == 0 || map.height() == 0 {
-        return vec![0.0; width as usize * height as usize];
-    }
-    let map_width = map.width();
-    let map_height = map.height();
-    let values = map.values();
+    let values = depth.values();
     let inv_max = 1.0 / f32::from(crate::pipeline::DepthSelectionMap::FARTHEST);
-    let row_stride = width as usize;
-    let mut out = vec![0.0; row_stride * height as usize];
-    out.par_chunks_mut(row_stride)
-        .enumerate()
-        .for_each(|(y, row)| {
-            let sample_v = map.sampling_rect[1]
-                + (y as f32 + 0.5) / height as f32 * (map.sampling_rect[3] - map.sampling_rect[1]);
-            let source_y = (sample_v * map_height as f32 - 0.5)
-                .clamp(0.0, map_height.saturating_sub(1) as f32);
-            let y0 = source_y.floor() as usize;
-            let y1 = (y0 + 1).min(map_height as usize - 1);
-            let fy = source_y - y0 as f32;
-            for (x, value) in row.iter_mut().enumerate() {
-                let sample_u = map.sampling_rect[0]
-                    + (x as f32 + 0.5) / width as f32
-                        * (map.sampling_rect[2] - map.sampling_rect[0]);
-                let source_x = (sample_u * map_width as f32 - 0.5)
-                    .clamp(0.0, map_width.saturating_sub(1) as f32);
-                let x0 = source_x.floor() as usize;
-                let x1 = (x0 + 1).min(map_width as usize - 1);
-                let fx = source_x - x0 as f32;
-                let top_left = f32::from(values[y0 * map_width as usize + x0]) * inv_max;
-                let top_right = f32::from(values[y0 * map_width as usize + x1]) * inv_max;
-                let bottom_left = f32::from(values[y1 * map_width as usize + x0]) * inv_max;
-                let bottom_right = f32::from(values[y1 * map_width as usize + x1]) * inv_max;
-                let top = top_left + (top_right - top_left) * fx;
-                let bottom = bottom_left + (bottom_right - bottom_left) * fx;
-                *value = top + (bottom - top) * fy;
-            }
-        });
-    out
+    Bilinear::new(
+        [width, height],
+        [depth.width(), depth.height()],
+        depth.sampling_rect,
+        |index| [f32::from(values[index]) * inv_max],
+    )
+    .map_or_else(
+        || vec![map(0.0); width as usize * height as usize],
+        |image| image.map(|[depth]| map(depth)),
+    )
 }
 
 pub(super) fn rasterize_mask_image(width: u32, height: u32, mask: &MaskImage) -> Vec<f32> {
-    if width == 0 || height == 0 || mask.width == 0 || mask.height == 0 {
-        return vec![0.0; width as usize * height as usize];
-    }
-    let row_stride = width as usize;
-    let mut out = vec![0.0; row_stride * height as usize];
-    out.par_chunks_mut(row_stride)
-        .enumerate()
-        .for_each(|(y, row)| {
-            let sample_v = mask.sampling_rect[1]
-                + (y as f32 + 0.5) / height as f32
-                    * (mask.sampling_rect[3] - mask.sampling_rect[1]);
-            let source_y = (sample_v * mask.height as f32 - 0.5)
-                .clamp(0.0, mask.height.saturating_sub(1) as f32);
-            let y0 = source_y.floor() as usize;
-            let y1 = (y0 + 1).min(mask.height as usize - 1);
-            let fy = source_y - y0 as f32;
-            for (x, value) in row.iter_mut().enumerate() {
-                let sample_u = mask.sampling_rect[0]
-                    + (x as f32 + 0.5) / width as f32
-                        * (mask.sampling_rect[2] - mask.sampling_rect[0]);
-                let source_x = (sample_u * mask.width as f32 - 0.5)
-                    .clamp(0.0, mask.width.saturating_sub(1) as f32);
-                let x0 = source_x.floor() as usize;
-                let x1 = (x0 + 1).min(mask.width as usize - 1);
-                let fx = source_x - x0 as f32;
-                let top_left = mask.pixels[y0 * mask.width as usize + x0] as f32 / 255.0;
-                let top_right = mask.pixels[y0 * mask.width as usize + x1] as f32 / 255.0;
-                let bottom_left = mask.pixels[y1 * mask.width as usize + x0] as f32 / 255.0;
-                let bottom_right = mask.pixels[y1 * mask.width as usize + x1] as f32 / 255.0;
-                let top = top_left + (top_right - top_left) * fx;
-                let bottom = bottom_left + (bottom_right - bottom_left) * fx;
-                *value = top + (bottom - top) * fy;
-            }
-        });
-    out
+    Bilinear::new(
+        [width, height],
+        [mask.width, mask.height],
+        mask.sampling_rect,
+        |index| [UNIT_LEVELS[usize::from(mask.pixels[index])]],
+    )
+    .map_or_else(
+        || vec![0.0; width as usize * height as usize],
+        |image| image.map(|[level]| level),
+    )
 }
 
 pub(super) fn component_shape_margin_pixels(component: &MaskComponent, image_edge: f32) -> f32 {
@@ -486,13 +436,7 @@ pub(super) fn rasterize_luminance_range(
             luminance_range_weight(lightness_to_luminance(lightness), low, high, feathers)
         })
         .collect();
-    refine_coverage(
-        &mut coverage,
-        &lightness,
-        width as usize,
-        height as usize,
-        edge,
-    );
+    refine_coverage(&mut coverage, &lightness, width as usize, edge);
     coverage
 }
 
@@ -559,7 +503,7 @@ pub(super) fn rasterize_color_range(
     let [full, none] = [1.0 - COLOR_RANGE_SOFTNESS, 1.0 + COLOR_RANGE_SOFTNESS].map(|f| f * reach);
     let edge = raster_edge(width, source);
     let mut lab = sample_rgb(width, height, source, srgb_to_oklab);
-    let lightness: Vec<f32> = lab.iter().map(|color| color[0]).collect();
+    let lightness: Vec<f32> = lab.par_iter().map(|color| color[0]).collect();
     smooth_for_classification(&mut lab, width as usize, height as usize, edge);
     let mut coverage: Vec<f32> = lab
         .par_iter()
@@ -569,13 +513,7 @@ pub(super) fn rasterize_color_range(
         })
         .collect();
     drop(lab);
-    refine_coverage(
-        &mut coverage,
-        &lightness,
-        width as usize,
-        height as usize,
-        edge,
-    );
+    refine_coverage(&mut coverage, &lightness, width as usize, edge);
     coverage
 }
 
@@ -662,56 +600,35 @@ impl RangeColor {
     }
 }
 
-/// Maps the bilinearly sampled display-encoded sRGB of every raster pixel
-/// through `map`; the raster spans the source's sampling rectangle.
+/// `source`'s display-encoded sRGB sampled over a raster that spans its sampling rectangle;
+/// `None` when either is empty.
+fn rgb_samples(
+    width: u32,
+    height: u32,
+    source: &MaskRgbImage,
+) -> Option<Bilinear<3, impl Fn(usize) -> [f32; 3] + Sync + '_>> {
+    Bilinear::new(
+        [width, height],
+        [source.width, source.height],
+        source.sampling_rect,
+        |index| {
+            let texel = &source.rgba[index * 4..][..3];
+            std::array::from_fn(|channel| UNIT_LEVELS[usize::from(texel[channel])])
+        },
+    )
+}
+
+/// `map` of the display-encoded sRGB of every raster pixel ([`rgb_samples`]).
 fn sample_rgb<T: Copy + Default + Send>(
     width: u32,
     height: u32,
     source: &MaskRgbImage,
     map: impl Fn([f32; 3]) -> T + Sync,
 ) -> Vec<T> {
-    if width == 0 || height == 0 || source.width == 0 || source.height == 0 {
-        return vec![T::default(); width as usize * height as usize];
-    }
-    let row_stride = width as usize;
-    let mut out = vec![T::default(); row_stride * height as usize];
-    out.par_chunks_mut(row_stride)
-        .enumerate()
-        .for_each(|(y, row)| {
-            let sample_v = source.sampling_rect[1]
-                + (y as f32 + 0.5) / height.max(1) as f32
-                    * (source.sampling_rect[3] - source.sampling_rect[1]);
-            let source_y = (sample_v * source.height as f32 - 0.5)
-                .clamp(0.0, source.height.saturating_sub(1) as f32);
-            let y0 = source_y.floor() as usize;
-            let y1 = (y0 + 1).min(source.height as usize - 1);
-            let fy = source_y - y0 as f32;
-            for (x, value) in row.iter_mut().enumerate() {
-                let sample_u = source.sampling_rect[0]
-                    + (x as f32 + 0.5) / width.max(1) as f32
-                        * (source.sampling_rect[2] - source.sampling_rect[0]);
-                let source_x = (sample_u * source.width as f32 - 0.5)
-                    .clamp(0.0, source.width.saturating_sub(1) as f32);
-                let x0 = source_x.floor() as usize;
-                let x1 = (x0 + 1).min(source.width as usize - 1);
-                let fx = source_x - x0 as f32;
-                let top_left_index = (y0 * source.width as usize + x0) * 4;
-                let top_right_index = (y0 * source.width as usize + x1) * 4;
-                let bottom_left_index = (y1 * source.width as usize + x0) * 4;
-                let bottom_right_index = (y1 * source.width as usize + x1) * 4;
-                let rgb = std::array::from_fn(|channel| {
-                    let top_left = source.rgba[top_left_index + channel] as f32 / 255.0;
-                    let top_right = source.rgba[top_right_index + channel] as f32 / 255.0;
-                    let bottom_left = source.rgba[bottom_left_index + channel] as f32 / 255.0;
-                    let bottom_right = source.rgba[bottom_right_index + channel] as f32 / 255.0;
-                    let top = top_left + (top_right - top_left) * fx;
-                    let bottom = bottom_left + (bottom_right - bottom_left) * fx;
-                    top + (bottom - top) * fy
-                });
-                *value = map(rgb);
-            }
-        });
-    out
+    rgb_samples(width, height, source).map_or_else(
+        || vec![T::default(); width as usize * height as usize],
+        |image| image.map(map),
+    )
 }
 
 #[derive(Clone, Copy)]

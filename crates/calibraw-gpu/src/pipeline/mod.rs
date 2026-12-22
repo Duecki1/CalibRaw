@@ -29,7 +29,7 @@ pub(crate) use gpu::{
     gpu_working_set_is_limited, resample_geometry, scale_with_mobile_export_tile, ExportTileShape,
     FinishOverlay, FinishProtection, FinishedSamples, GeometryFootprint, GeometrySource,
     LinearRows, OutputFinish, OutputFinishSpec, PendingSceneReadback, ResampledBands, SceneRows,
-    SLOW_GPU_WAIT,
+    TileImage, SLOW_GPU_WAIT,
 };
 pub use gpu::{
     preview_mask_layer_capacity, worker_graph_budget_bytes, GpuOutputSnapshot, GpuParams,

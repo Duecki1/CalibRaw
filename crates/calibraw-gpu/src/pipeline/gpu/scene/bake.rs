@@ -16,6 +16,7 @@ use super::super::{
 };
 use super::lights::SceneLightPrograms;
 use super::{SceneBake, SceneBakeInputs, SceneBakeUniforms, SCENE_BAKE_FORMAT, SCENE_LAYER_LEVELS};
+use crate::pipeline::PersistentGpuPipelineCache;
 use anyhow::{Context, Result};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -286,9 +287,12 @@ pub(in crate::pipeline::gpu) struct SceneBakePrograms {
 static SHARED: Mutex<Vec<Weak<SceneBakePrograms>>> = Mutex::new(Vec::new());
 
 impl SceneBakePrograms {
-    /// The programs of `device`, compiled on first use. Compiling blocks for
-    /// as long as the driver takes.
-    pub(in crate::pipeline::gpu) fn shared(device: &wgpu::Device) -> Result<Arc<Self>> {
+    /// The programs of `device`, compiled on first use, from `cache` where it
+    /// holds them. Compiling blocks for as long as the driver takes.
+    pub(in crate::pipeline::gpu) fn shared(
+        device: &wgpu::Device,
+        cache: Option<&PersistentGpuPipelineCache>,
+    ) -> Result<Arc<Self>> {
         let mut shared = SHARED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -300,12 +304,16 @@ impl SceneBakePrograms {
         {
             return Ok(programs);
         }
-        let programs = Arc::new(Self::compile(device)?);
+        let programs = Arc::new(Self::compile(device, cache)?);
+        if let Some(cache) = cache {
+            cache.note_compiled();
+        }
         shared.push(Arc::downgrade(&programs));
         Ok(programs)
     }
 
-    fn compile(device: &wgpu::Device) -> Result<Self> {
+    fn compile(device: &wgpu::Device, cache: Option<&PersistentGpuPipelineCache>) -> Result<Self> {
+        let cache = cache.map(PersistentGpuPipelineCache::raw);
         let mut manager = ShaderManager::with_modules(&[
             shaders::SCENE_CAMERA,
             shaders::SCENE_BAKE_COMMON,
@@ -340,7 +348,7 @@ impl SceneBakePrograms {
                 immediate_size: 0,
             });
             let pipeline =
-                create_compute_pipeline(device, entry, &pipeline_layout, &module, entry, None);
+                create_compute_pipeline(device, entry, &pipeline_layout, &module, entry, cache);
             programs.push(Program {
                 pipeline,
                 layout,
@@ -357,7 +365,7 @@ impl SceneBakePrograms {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let lights = SceneLightPrograms::compile(device, &mut manager)?;
+        let lights = SceneLightPrograms::compile(device, &mut manager, cache)?;
         Ok(Self {
             device: device.clone(),
             programs,

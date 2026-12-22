@@ -92,6 +92,25 @@ impl OutputPart {
     }
 }
 
+/// Where a render that ends at the creative input reads the scene bake's
+/// lights: everywhere if an effect of the Scene part does.
+pub(super) fn scene_part_lights(params: &GpuParams) -> LightRead {
+    let reads = |slot: &MaskData| {
+        slot.scene_needs().is_some_and(|needs| needs.light_bake)
+            && slot.active_effect().is_some_and(|effect| {
+                effect
+                    .passes()
+                    .iter()
+                    .any(|pass| OutputPart::of_pass(*pass) == OutputPart::Scene)
+            })
+    };
+    if params.mask_slots().iter().any(reads) {
+        LightRead::Image
+    } else {
+        LightRead::Nothing
+    }
+}
+
 /// Where the next output render starts, with the work texture holding that
 /// part's input (`true`: the second).
 #[derive(Clone, Copy, Debug)]

@@ -77,6 +77,13 @@ const BIN_REACH: f32 = 2.144;
 /// Cells of the map along the image's longer edge for bin 3 in the Final
 /// tier ([`defocus_map_long`]; the pass uniforms tell the shader).
 const DEFOCUS_MAP_LONG: u32 = 768;
+/// The widest surroundings a source is compared with, in shorter edges
+/// (`DEFOCUS_SURROUND_LIMIT`).
+pub(super) const SURROUND_LIMIT: f32 = 0.007_812_5;
+/// Edges of the occupancy blocks: texels of a bin at its level, and pixels of
+/// the focus slab (`DEFOCUS_BIN_BLOCK` and `DEFOCUS_FOCUS_BLOCK`).
+pub(super) const BIN_BLOCK: u32 = 8;
+pub(super) const FOCUS_BLOCK: u32 = 16;
 /// How much coarser the Draft tier gathers, in octaves: each local bin's
 /// level and the map's grid.
 const DRAFT_OCTAVES: u32 = 1;
@@ -165,6 +172,22 @@ fn defocus_map_grid(params: &GpuParams) -> [u32; 2] {
     full_image_grid(full, defocus_map_long(params))
 }
 
+/// Pixels past a tile's core that adding it to the map reads
+/// (`accumulate_defocus_map`): the surroundings' taps, at most
+/// [`SURROUND_LIMIT`] around the centre of a cell the core shares.
+fn map_accumulation_reach(params: &GpuParams) -> u32 {
+    let full = [params.camera.full_width, params.camera.full_height];
+    let short = full[0].min(full[1]).max(1) as f32;
+    let widest = mip_size(defocus_map_grid(params), MAP_BINS - 1);
+    let cell = [0, 1]
+        .map(|axis| full[axis].div_ceil(widest[axis].max(1)))
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+    // One pixel more for the taps' and the cells' rounding.
+    cell.div_ceil(2) + (SURROUND_LIMIT * short).ceil() as u32 + 1
+}
+
 /// Blocks of occupancy flags per region (`defocus_occupancy_region`).
 fn occupancy_blocks([width, height]: [u32; 2]) -> u64 {
     u64::from(width.div_ceil(8) + 1) * u64::from(height.div_ceil(8) + 1)
@@ -180,14 +203,19 @@ pub(super) struct DefocusPassUniform {
     /// The bound map's cells along the longer edge for bin 3.
     pub(super) map_long: u32,
     pub(super) levels: [u32; 4],
-    /// The first texel a local bin's gather covers and the first pixel the
-    /// composite covers ([`DispatchSpan::origin`]).
+    /// The first texels a local bin's gather and sources cover, and the first
+    /// pixels the composite and the focus slab's sources cover
+    /// ([`DispatchSpan::origin`]).
     pub(super) gather_origin: [u32; 2],
     pub(super) composite_origin: [u32; 2],
+    pub(super) sources_origin: [u32; 2],
+    pub(super) focus_origin: [u32; 2],
 }
 
-/// The pixels of a pipeline's image whose Lens Blur result a render reads,
-/// which its gathers and composite then cover ([`DefocusSpans`]).
+/// The pixels of a pipeline's image whose Lens Blur and Blur stages a render
+/// reads, or without a blur the scene tone passes' result: Lens Blur's
+/// composite, and what that reads, then cover them ([`DefocusSpans`]), and so
+/// do the Blur stages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DefocusRead {
     /// All of them.
@@ -203,9 +231,34 @@ impl DefocusRead {
     /// alone the map adds up (`accumulate_styled_glow_map`), widened by how far
     /// the Blur stages after the first read around a pixel (blur.wgsl), as
     /// they run between Lens Blur and the map. The first stage reads Lens
-    /// Blur's result at its own pixel only.
-    pub(super) fn for_styled_glow_map(params: &GpuParams) -> Self {
-        Self::around(params, params.camera.tone_histogram_bounds, 0)
+    /// Blur's result at its own pixel only. The same around `kept`, a
+    /// tile-local `[x, y, width, height]` of the creative pass's input the
+    /// export keeps from this pass.
+    pub(super) fn for_styled_glow_map(params: &GpuParams, kept: Option<[u32; 4]>) -> Self {
+        let read = Self::around(params, params.camera.tone_histogram_bounds, 0);
+        let (Self::Pixels { min, max }, Some([x, y, width, height])) = (read, kept) else {
+            return read;
+        };
+        let blur = blur_stage_reach(params);
+        let size = [params.camera.width, params.camera.height];
+        let [first, last] = [[x, y], [x + width, y + height]];
+        Self::Pixels {
+            min: [0, 1].map(|axis| min[axis].min(first[axis].saturating_sub(blur))),
+            max: [0, 1].map(|axis| max[axis].max((last[axis] + blur).min(size[axis]))),
+        }
+    }
+
+    /// Its pixels as a tile-local `[x, y, width, height]`; `None` for all.
+    pub(super) fn rect(self) -> Option<[u32; 4]> {
+        match self {
+            Self::Image => None,
+            Self::Pixels { min, max } => Some([
+                min[0],
+                min[1],
+                max[0].saturating_sub(min[0]),
+                max[1].saturating_sub(min[1]),
+            ]),
+        }
     }
 
     /// Final tiles only read back `region` in full-image coordinates. Glow's
@@ -213,32 +266,13 @@ impl DefocusRead {
     /// the creative slots sample the same post-Blur image, then the view
     /// transform samples their result.
     pub(super) fn for_export_region(params: &GpuParams, region: NativeRect) -> Self {
-        if params.defocus_slots() == 0 || params.renders_whole_image() {
+        if params.renders_whole_image() {
             return Self::Image;
-        }
-        let mut creative = 0;
-        for effect in params
-            .mask_slots()
-            .iter()
-            .filter_map(MaskData::active_effect)
-        {
-            match effect.reach() {
-                EffectReach::Creative(pixels) | EffectReach::Glow(pixels) => {
-                    creative = creative.max(pixels);
-                }
-                // These passes precede Lens Blur or read its input. The first
-                // Blur pass blends Lens Blur only at the current pixel.
-                EffectReach::CaptureSharpening(_)
-                | EffectReach::SceneEffects(_)
-                | EffectReach::MaskBlur(_)
-                | EffectReach::FocusBlur(_)
-                | EffectReach::Pixel => {}
-            }
         }
         Self::around(
             params,
             [region.x, region.y, region.right(), region.bottom()],
-            creative + COLOR_MIXER_SUPPORT,
+            creative_input_reach(params),
         )
     }
 
@@ -250,15 +284,7 @@ impl DefocusRead {
         ];
         let size = [i64::from(camera.width), i64::from(camera.height)];
         let bounds = bounds.map(i64::from);
-        let blur = if params.needs_progressive_blur_passes() {
-            MaskEffect::Blur
-                .reach()
-                .group()
-                .map_or(0, |(_, pixels)| pixels)
-        } else {
-            0
-        };
-        let reach = i64::from(blur + downstream);
+        let reach = i64::from(blur_stage_reach(params) + downstream);
         let local = |axis: usize, global: i64, widen: i64| {
             (global - origin[axis] + widen).clamp(0, size[axis]) as u32
         };
@@ -267,6 +293,44 @@ impl DefocusRead {
             max: [0, 1].map(|axis| local(axis, bounds[axis + 2], reach)),
         }
     }
+}
+
+/// How far the Blur stages after the first read around a pixel (blur.wgsl).
+fn blur_stage_reach(params: &GpuParams) -> u32 {
+    if params.needs_progressive_blur_passes() {
+        MaskEffect::Blur
+            .reach()
+            .group()
+            .map_or(0, |(_, pixels)| pixels)
+    } else {
+        0
+    }
+}
+
+/// How far around the pixels it returns an export tile reads the creative
+/// pass's input: the creative slots' and the Glow's reach, then the view
+/// transform's.
+pub(super) fn creative_input_reach(params: &GpuParams) -> u32 {
+    let mut creative = 0;
+    for effect in params
+        .mask_slots()
+        .iter()
+        .filter_map(MaskData::active_effect)
+    {
+        match effect.reach() {
+            EffectReach::Creative(pixels) | EffectReach::Glow(pixels) => {
+                creative = creative.max(pixels);
+            }
+            // These passes precede Lens Blur or read its input. The first
+            // Blur pass blends Lens Blur only at the current pixel.
+            EffectReach::CaptureSharpening(_)
+            | EffectReach::SceneEffects(_)
+            | EffectReach::MaskBlur(_)
+            | EffectReach::FocusBlur(_)
+            | EffectReach::Pixel => {}
+        }
+    }
+    creative + COLOR_MIXER_SUPPORT
 }
 
 /// A dispatch over part of a texture: from `origin`, a whole workgroup's
@@ -292,12 +356,39 @@ impl DispatchSpan {
             }),
         }
     }
+
+    /// The texels, of `size`, in the blocks of `block` texels the span's
+    /// workgroups lie in and in the `around` blocks on every side; `block` is
+    /// a multiple of a workgroup's edge. Nothing for an empty span.
+    fn around_blocks(self, block: u32, around: u32, size: [u32; 2]) -> Self {
+        if self.texels.contains(&0) {
+            return self;
+        }
+        let first = [0, 1].map(|axis| {
+            (self.origin[axis] / block)
+                .saturating_sub(around)
+                .saturating_mul(block)
+                .min(size[axis])
+        });
+        let last = [0, 1].map(|axis| {
+            // A workgroup is dispatched whole.
+            let end = (self.origin[axis] + self.texels[axis]).next_multiple_of(WORKGROUP_EDGE);
+            (end.div_ceil(block) + around)
+                .saturating_mul(block)
+                .min(size[axis])
+        });
+        Self::covering(first, last)
+    }
 }
 
-/// What a render's local gathers and composite cover for a
-/// [`DefocusRead::Pixels`]; the other passes cover their whole textures.
+/// What a render's local passes cover for a [`DefocusRead::Pixels`]: the
+/// composite its pixels, the gathers what the composite samples, and both
+/// kinds of sources what those read, whole occupancy blocks of them. The fill
+/// covers its whole textures: its widest texels reach as far as a tile's halo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct DefocusSpans {
+    focus: DispatchSpan,
+    sources: [DispatchSpan; LOCAL_BINS],
     gathers: [DispatchSpan; LOCAL_BINS],
     composite: DispatchSpan,
 }
@@ -306,6 +397,8 @@ impl DefocusSpans {
     /// The texels `dispatch` covers.
     fn texels(spans: Option<&Self>, dispatch: &DefocusDispatch) -> [u32; 2] {
         match (spans, dispatch.covers) {
+            (Some(spans), Covers::Focus) => spans.focus.texels,
+            (Some(spans), Covers::Sources(bin)) => spans.sources[bin].texels,
             (Some(spans), Covers::Gather(bin)) => spans.gathers[bin].texels,
             (Some(spans), Covers::Composite) => spans.composite.texels,
             _ => dispatch.texels,
@@ -601,6 +694,8 @@ pub(super) struct DefocusDispatch {
 #[derive(Clone, Copy, Debug)]
 enum Covers {
     All,
+    Focus,
+    Sources(usize),
     Gather(usize),
     Composite,
 }
@@ -729,7 +824,7 @@ impl DefocusSources<'_> {
                 ],
             ),
             texels: image,
-            covers: Covers::All,
+            covers: Covers::Focus,
         }];
         // Each bin's gather right after its sources: the bins share their
         // slot's source layers (`build_defocus_sources`).
@@ -747,7 +842,7 @@ impl DefocusSources<'_> {
                     ],
                 ),
                 texels: level_texels(local.levels[bin]),
-                covers: Covers::All,
+                covers: Covers::Sources(bin),
             });
             local_dispatches.push(DefocusDispatch {
                 program: GATHER,
@@ -892,14 +987,14 @@ impl DefocusLocal {
         Self::level_size(self.image, self.levels, self.mips())
     }
 
-    /// What the gathers and the composite cover for a render that reads
-    /// `read` of the result, in a tile whose first pixel lies at `tile_origin`
-    /// on the full image; `None` for all of their textures.
+    /// What the passes cover for a render that reads `read` of the result, in
+    /// a tile whose first pixel lies at `tile_origin` on the full image; `None`
+    /// for all of their textures.
     fn spans(&self, read: DefocusRead, tile_origin: [i32; 2]) -> Option<DefocusSpans> {
         let DefocusRead::Pixels { min, max } = read else {
             return None;
         };
-        let gathers = std::array::from_fn(|bin| {
+        let gathers: [DispatchSpan; LOCAL_BINS] = std::array::from_fn(|bin| {
             let level = self.levels[bin];
             let size = mip_size(self.slabs_size(), level - self.levels[0]);
             let step = 1i64 << level;
@@ -918,9 +1013,34 @@ impl DefocusLocal {
                 [0, 1].map(|axis| texel(axis, max[axis], 2)),
             )
         });
+        let short = self.short.max(1) as f32;
+        let sources = std::array::from_fn(|bin| {
+            let level = self.levels[bin];
+            // As `gather_defocus`: a workgroup reads the occupancy of the
+            // blocks `span` around its own, which hold every source in reach.
+            let start =
+                DEFOCUS_FOCUS_RADIUS * (1u32 << bin) as f32 * short / (1u32 << level) as f32;
+            let reach = (BIN_REACH * start + 1.0).ceil() as u32;
+            gathers[bin].around_blocks(
+                BIN_BLOCK,
+                reach / BIN_BLOCK + 1,
+                mip_size(self.slabs_size(), level - self.levels[0]),
+            )
+        });
+        let composite = DispatchSpan::covering(min, max);
+        // As `defocus_focus_slab`, whose blocks around a pixel's own hold every
+        // source in reach; the pixel to spare covers rounding.
+        let limit = DEFOCUS_FOCUS_RADIUS * BIN_REACH * short + 1.0;
+        let focus = composite.around_blocks(
+            FOCUS_BLOCK,
+            (limit / FOCUS_BLOCK as f32).ceil() as u32,
+            self.image,
+        );
         Some(DefocusSpans {
+            focus,
+            sources,
             gathers,
-            composite: DispatchSpan::covering(min, max),
+            composite,
         })
     }
 
@@ -943,6 +1063,8 @@ impl DefocusLocal {
                 levels,
                 gather_origin: spans.map_or([0; 2], |spans| spans.gathers[bin].origin),
                 composite_origin: spans.map_or([0; 2], |spans| spans.composite.origin),
+                sources_origin: spans.map_or([0; 2], |spans| spans.sources[bin].origin),
+                focus_origin: spans.map_or([0; 2], |spans| spans.focus.origin),
                 ..Default::default()
             };
             queue.write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
@@ -1363,13 +1485,16 @@ impl RawGpuPipeline {
         let groups = self.effect_inputs.defocus_bind_groups();
         let mut encoder = self.work(device, queue, "calibraw export Lens Blur map tile");
         let timing = stage_timing::begin(device, || self.timed_stage_name("Export Lens Blur map"));
-        self.encode_pass_range(
-            &mut encoder,
-            self.indices.tone_prepare_pass_index,
-            self.indices.tone_reduce_pass_index,
-        );
-        self.ensure_output_inputs(&mut encoder, params);
-        let image_in_tex2 = self.encode_scene_adjustments(&mut encoder, params, None);
+        // The accumulation alone reads the scene here.
+        let bounds = self
+            .local_rect_from_global(params, params.camera.tone_histogram_bounds)
+            .filter(|_| !params.needs_scene_effects_pass())
+            .map(|core| self.expand_local_rect(core, map_accumulation_reach(params)))
+            .map(|read| self.scene_adjustment_bounds(read))
+            .unwrap_or_default();
+        self.encode_tone_guide(&mut encoder, bounds.guide);
+        self.ensure_output_inputs(&mut encoder, params, scene_part_lights(params));
+        let image_in_tex2 = self.encode_scene_adjustments(&mut encoder, params, bounds);
         self.encode_blur_stage_input(&mut encoder, image_in_tex2);
         let layers = defocus_layers(params);
         for dispatch in &groups.map_accumulate {

@@ -13,13 +13,13 @@ const GAUSSIAN_PASSES: usize = 3;
 /// from one whole radius to the next (Gwosdek et al., "Theoretical Foundations
 /// of Gaussian Convolution by Extended Box Filtering", 2011).
 #[derive(Clone, Copy)]
-struct BoxKernel {
+pub(super) struct BoxKernel {
     radius: usize,
     outer_weight: f64,
 }
 
 impl BoxKernel {
-    const fn whole(radius: usize) -> Self {
+    pub(super) const fn whole(radius: usize) -> Self {
         Self {
             radius,
             outer_weight: 0.0,
@@ -47,8 +47,79 @@ impl BoxKernel {
         }
     }
 
-    fn scale(self) -> f64 {
+    pub(super) fn scale(self) -> f64 {
         1.0 / ((2 * self.radius + 1) as f64 + 2.0 * self.outer_weight)
+    }
+
+    /// Rows whose column sums slide from one start. Starting a band sums a whole window, so
+    /// bands are no shorter than one.
+    pub(super) fn band_rows(self) -> usize {
+        const MIN_BAND_ROWS: usize = 32;
+        MIN_BAND_ROWS.max(2 * self.radius + 1)
+    }
+
+    /// Writes the mean of every channel over the whole pixels of a row `values` to `out`.
+    /// Only for a kernel without outer weight.
+    pub(super) fn filter_row<const C: usize>(self, values: &[[f32; C]], out: &mut [[f32; C]]) {
+        debug_assert_eq!(self.outer_weight, 0.0);
+        let last = values.len() as isize - 1;
+        let scale = self.scale();
+        let radius = self.radius as isize;
+        let at = |index: isize| &values[index.clamp(0, last) as usize];
+        let mut sums = [0.0f64; C];
+        for index in -radius..=radius {
+            for (sum, value) in sums.iter_mut().zip(at(index)) {
+                *sum += *value as f64;
+            }
+        }
+        for (x, out) in (0isize..).zip(out) {
+            let (entering, leaving) = (at(x + radius + 1), at(x - radius));
+            for channel in 0..C {
+                out[channel] = (sums[channel] * scale) as f32;
+                sums[channel] += entering[channel] as f64 - leaving[channel] as f64;
+            }
+        }
+    }
+
+    /// Sums the window around row `y` into `sums`; `row` gives the rows, repeating the
+    /// raster's outermost ones past its edges.
+    pub(super) fn start_sums<'a, const C: usize>(
+        self,
+        sums: &mut [[f64; C]],
+        y: usize,
+        row: impl Fn(isize) -> &'a [[f32; C]],
+    ) {
+        sums.fill([0.0; C]);
+        let (y, radius) = (y as isize, self.radius as isize);
+        for y in y - radius..=y + radius {
+            for (sum, value) in sums
+                .as_flattened_mut()
+                .iter_mut()
+                .zip(row(y).as_flattened())
+            {
+                *sum += *value as f64;
+            }
+        }
+    }
+
+    /// Moves `sums` from the window around row `y` to the next row's.
+    pub(super) fn slide_sums<'a, const C: usize>(
+        self,
+        sums: &mut [[f64; C]],
+        y: usize,
+        row: impl Fn(isize) -> &'a [[f32; C]],
+    ) {
+        let (y, radius) = (y as isize, self.radius as isize);
+        let entering = row(y + radius + 1).as_flattened();
+        let leaving = row(y - radius).as_flattened();
+        for ((sum, entering), leaving) in sums
+            .as_flattened_mut()
+            .iter_mut()
+            .zip(entering)
+            .zip(leaving)
+        {
+            *sum += *entering as f64 - *leaving as f64;
+        }
     }
 
     /// Writes the kernel's mean over every row of `values` to `out`.
@@ -74,9 +145,7 @@ impl BoxKernel {
     /// Writes the kernel's mean over every column of `values` to `out`. Bands
     /// of rows run in parallel, each sliding a row of column sums downwards.
     fn filter_columns(self, values: &[f32], out: &mut [f32], width: usize, height: usize) {
-        const MIN_BAND_ROWS: usize = 32;
-        // Starting a band sums a whole window, so bands are no shorter than one.
-        let band_rows = MIN_BAND_ROWS.max(2 * self.radius + 1);
+        let band_rows = self.band_rows();
         let last = height as isize - 1;
         let row = |y: isize| {
             let y = y.clamp(0, last) as usize;

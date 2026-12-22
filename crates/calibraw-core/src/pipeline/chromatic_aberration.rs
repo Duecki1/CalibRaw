@@ -10,6 +10,7 @@
 //! (`chromatic_aberration.wgsl`, which also removes the axial fringes no
 //! displacement explains).
 
+use super::scratch_pool::ScratchPool;
 use super::{CfaKind, LoadedRaw};
 use rayon::prelude::*;
 
@@ -394,28 +395,41 @@ impl BlockPlanes {
 
 /// Separable blur of a `REGION`² plane in place. Pixels within the kernel's
 /// radius of the region's edge are left unblurred: no block reads them.
-fn blur(plane: &mut [f32], scratch: &mut [f32], kernel: &[f32]) {
+fn blur(plane: &mut [f32], scratch: &mut [f32], kernel: &[f32; 2 * PREFILTER_RADIUS + 1]) {
     const _: () = assert!(PREFILTER_RADIUS + 4 <= MARGIN);
-    let radius = kernel.len() / 2;
+    const RADIUS: usize = PREFILTER_RADIUS;
     scratch.copy_from_slice(plane);
-    for y in 0..REGION {
-        let row = &plane[y * REGION..(y + 1) * REGION];
-        for x in radius..REGION - radius {
-            scratch[y * REGION + x] = kernel
-                .iter()
-                .zip(&row[x - radius..=x + radius])
-                .map(|(weight, value)| weight * value)
-                .sum();
-        }
+    for (blurred, row) in scratch
+        .chunks_exact_mut(REGION)
+        .zip(plane.chunks_exact(REGION))
+    {
+        weigh_taps(&mut blurred[RADIUS..REGION - RADIUS], kernel, |tap| {
+            &row[tap..]
+        });
     }
     plane.copy_from_slice(scratch);
-    for y in radius..REGION - radius {
-        for x in 0..REGION {
-            plane[y * REGION + x] = kernel
-                .iter()
-                .enumerate()
-                .map(|(index, weight)| weight * scratch[(y + index - radius) * REGION + x])
-                .sum();
+    for (y, blurred) in plane
+        .chunks_exact_mut(REGION)
+        .enumerate()
+        .take(REGION - RADIUS)
+        .skip(RADIUS)
+    {
+        weigh_taps(blurred, kernel, |tap| {
+            &scratch[(y + tap - RADIUS) * REGION..]
+        });
+    }
+}
+
+/// Fills `output` with the sum of the samples `taps(index)` starts at,
+/// weighted by `kernel[index]`. Tap by tap rather than pixel by pixel, which
+/// adds each pixel's terms in the same order and vectorizes.
+fn weigh_taps<'a>(output: &mut [f32], kernel: &[f32], taps: impl Fn(usize) -> &'a [f32]) {
+    for (index, weight) in kernel.iter().enumerate() {
+        let samples = output.iter_mut().zip(taps(index));
+        if index == 0 {
+            samples.for_each(|(sum, value)| *sum = weight * value);
+        } else {
+            samples.for_each(|(sum, value)| *sum += weight * value);
         }
     }
 }
@@ -449,13 +463,16 @@ fn estimate_from(samples: &dyn ChannelSamples) -> LateralChromaticAberration {
             })
         })
         .collect();
+    let scratch = ScratchPool::new();
     let measurements: Vec<[Option<BlockShift>; 2]> = origins
         .par_iter()
-        .map_init(BlockPlanes::new, |planes, &origin| {
-            if !samples.fill(origin, planes) {
-                return [None, None];
-            }
-            LateralChannel::ALL.map(|channel| measure_block(planes, origin, channel))
+        .map(|&origin| {
+            scratch.with(BlockPlanes::new, |planes| {
+                if !samples.fill(origin, planes) {
+                    return [None, None];
+                }
+                LateralChannel::ALL.map(|channel| measure_block(planes, origin, channel))
+            })
         })
         .collect();
 
@@ -561,10 +578,6 @@ fn measure_block(
     })
 }
 
-fn block_pixels() -> impl Iterator<Item = (usize, usize)> {
-    (MARGIN..MARGIN + BLOCK).flat_map(|y| (MARGIN..MARGIN + BLOCK).map(move |x| (x, y)))
-}
-
 /// Least-squares normal equations of `target ≈ a·g + b + c·gx + d·gy`, with
 /// green and its gradient taken at each block pixel displaced by `shift`.
 struct NormalEquations {
@@ -590,10 +603,6 @@ struct GreenPlanes<'a> {
 }
 
 fn normal_equations(green: &GreenPlanes<'_>, target: &[f32], shift: [f64; 2]) -> NormalEquations {
-    let mut matrix = [[0.0f64; 4]; 4];
-    let mut vector = [0.0f64; 4];
-    let mut target_squares = 0.0;
-    let mut target_sum = 0.0;
     // The shift is the same for every pixel, so are the bilinear weights. The
     // shift stays below MAX_LATERAL_SHIFT, so the samples stay in the region.
     let whole = [shift[0].floor(), shift[1].floor()];
@@ -605,39 +614,61 @@ fn normal_equations(green: &GreenPlanes<'_>, target: &[f32], shift: [f64; 2]) ->
         fx * fy,
     ];
     let offset = whole[1] as isize * REGION as isize + whole[0] as isize;
-    let sample = |plane: &[f32], index: usize| {
-        let base = (index as isize + offset) as usize;
-        f64::from(
-            weights[0] * plane[base]
-                + weights[1] * plane[base + 1]
-                + weights[2] * plane[base + REGION]
-                + weights[3] * plane[base + REGION + 1],
-        )
+    // A row of `plane` displaced by `shift`; its first pixel is `index`.
+    let displaced = |plane: &[f32], index: usize| -> [f32; BLOCK] {
+        let base = index.wrapping_add_signed(offset);
+        let mut row = [0.0; BLOCK];
+        weigh_taps(&mut row, &weights, |tap| {
+            &plane[base + [0, 1, REGION, REGION + 1][tap]..]
+        });
+        row
     };
-    for (x, y) in block_pixels() {
-        let index = y * REGION + x;
-        let features = [
-            sample(green.value, index),
-            1.0,
-            sample(green.along_x, index),
-            sample(green.along_y, index),
-        ];
-        let t = f64::from(target[index]);
-        for row in 0..4 {
-            for column in 0..4 {
-                matrix[row][column] += features[row] * features[column];
+    // Sums over the block, pixel by pixel in reading order, of the distinct
+    // products of green `g`, its gradient `x` and `y`, and the target `t`:
+    // [gg, g, gx, gy, x, y, xx, xy, yy, t, gt, xt, yt, tt].
+    let mut sums = [0.0f64; 14];
+    for y in MARGIN..MARGIN + BLOCK {
+        let index = y * REGION + MARGIN;
+        let values = displaced(green.value, index);
+        let along_x = displaced(green.along_x, index);
+        let along_y = displaced(green.along_y, index);
+        let targets = &target[index..index + BLOCK];
+        for (((g, x), y), t) in values.iter().zip(&along_x).zip(&along_y).zip(targets) {
+            let [g, x, y, t] = [*g, *x, *y, *t].map(f64::from);
+            let products = [
+                g * g,
+                g,
+                g * x,
+                g * y,
+                x,
+                y,
+                x * x,
+                x * y,
+                y * y,
+                t,
+                g * t,
+                x * t,
+                y * t,
+                t * t,
+            ];
+            for (sum, product) in sums.iter_mut().zip(products) {
+                *sum += product;
             }
-            vector[row] += features[row] * t;
         }
-        target_squares += t * t;
-        target_sum += t;
     }
+    let [gg, g, gx, gy, x, y, xx, xy, yy, t, gt, xt, yt, tt] = sums;
+    let count = (BLOCK * BLOCK) as f64;
     NormalEquations {
-        matrix,
-        vector,
-        target_squares,
-        target_sum,
-        count: (BLOCK * BLOCK) as f64,
+        matrix: [
+            [gg, g, gx, gy],
+            [g, count, x, y],
+            [gx, x, xx, xy],
+            [gy, y, xy, yy],
+        ],
+        vector: [gt, t, xt, yt],
+        target_squares: tt,
+        target_sum: t,
+        count,
     }
 }
 

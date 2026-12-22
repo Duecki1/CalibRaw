@@ -286,8 +286,10 @@ impl PreparedContour {
     fn prepare(binary: Vec<u8>, width: usize, height: usize, fingerprint: u64) -> Self {
         // Cached contours must match an uncached grow/feather bit-for-bit, so keep
         // the same two distance passes and subtraction order.
-        let distance_to_inside = chamfer_distance(&binary, width, height, 1);
-        let mut signed_distance = chamfer_distance(&binary, width, height, 0);
+        let (distance_to_inside, mut signed_distance) = rayon::join(
+            || chamfer_distance(&binary, width, height, 1),
+            || chamfer_distance(&binary, width, height, 0),
+        );
         let deepest_inside = signed_distance
             .iter()
             .zip(&binary)

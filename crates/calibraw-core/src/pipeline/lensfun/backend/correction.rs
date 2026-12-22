@@ -4,6 +4,7 @@ use super::*;
 use crate::pipeline::mosaic_resample::{
     for_each_coordinate_batch, resample_mosaic, RowBatch, ROW_BATCH,
 };
+use crate::pipeline::scratch_pool::ScratchPool;
 use crate::pipeline::LateralChromaticAberration;
 
 #[derive(Clone, Copy)]
@@ -335,31 +336,34 @@ fn for_each_vignette_batch<T: Send>(
     let height = raw.height as usize;
     let row_stride = c_int::try_from(width.saturating_mul(std::mem::size_of::<AlignedRgba>()))
         .context(stride_overflow_context)?;
-    outputs.enumerate().for_each_init(
-        || vec![AlignedRgba([1.0; 4]); width.saturating_mul(ROW_BATCH)],
-        |scratch, (index, output)| {
-            let batch = RowBatch::nth(index, height);
-            let gains = &mut scratch[..batch.rows * width];
-            gains.fill(AlignedRgba([1.0; 4]));
-            // SAFETY: `modifier` holds a live, initialized Lensfun modifier, which is safe to
-            // apply from several threads (see `Modifier`). `gains` is `batch.rows` rows of
-            // `width` contiguous RGBA f32 pixels and `row_stride` is exactly one such row in
-            // bytes, so Lensfun stays inside this batch.
-            let _applied = unsafe {
-                lf_modifier_apply_color_modification(
-                    modifier.0,
-                    gains.as_mut_ptr().cast(),
-                    0.0,
-                    batch.y as f32,
-                    raw.width as c_int,
-                    batch.rows as c_int,
-                    LF_CR_RGBA,
-                    row_stride,
-                )
-            };
-            process(output, batch, gains);
-        },
-    );
+    let scratch = ScratchPool::new();
+    outputs.enumerate().for_each(|(index, output)| {
+        scratch.with(
+            || vec![AlignedRgba([1.0; 4]); width.saturating_mul(ROW_BATCH)],
+            |scratch| {
+                let batch = RowBatch::nth(index, height);
+                let gains = &mut scratch[..batch.rows * width];
+                gains.fill(AlignedRgba([1.0; 4]));
+                // SAFETY: `modifier` holds a live, initialized Lensfun modifier, which is safe to
+                // apply from several threads (see `Modifier`). `gains` is `batch.rows` rows of
+                // `width` contiguous RGBA f32 pixels and `row_stride` is exactly one such row in
+                // bytes, so Lensfun stays inside this batch.
+                let _applied = unsafe {
+                    lf_modifier_apply_color_modification(
+                        modifier.0,
+                        gains.as_mut_ptr().cast(),
+                        0.0,
+                        batch.y as f32,
+                        raw.width as c_int,
+                        batch.rows as c_int,
+                        LF_CR_RGBA,
+                        row_stride,
+                    )
+                };
+                process(output, batch, gains);
+            },
+        );
+    });
     Ok(())
 }
 

@@ -676,6 +676,14 @@ fn shared_constants_and_effect_ids_match_rust() {
         super::defocus::SOURCE_LAYERS
     );
     assert_eq!(constant("DEFOCUS_SLAB_LAYERS"), super::defocus::SLAB_LAYERS);
+    assert_eq!(constant("DEFOCUS_BIN_BLOCK"), super::defocus::BIN_BLOCK);
+    assert_eq!(constant("DEFOCUS_FOCUS_BLOCK"), super::defocus::FOCUS_BLOCK);
+    assert_eq!(
+        modules
+            .iter()
+            .find_map(|(_, module)| f32_constant(module, "DEFOCUS_SURROUND_LIMIT")),
+        Some(super::defocus::SURROUND_LIMIT)
+    );
     assert_eq!(
         u64::from(constant("DEFOCUS_CELL_VECTORS")),
         super::defocus::CELL_VECTORS
@@ -1101,7 +1109,9 @@ fn defocus_pass_uniform_matches_its_wgsl_declaration() {
         map_long,
         levels,
         gather_origin,
-        composite_origin
+        composite_origin,
+        sources_origin,
+        focus_origin
     });
     let modules = production_modules();
     let found = modules

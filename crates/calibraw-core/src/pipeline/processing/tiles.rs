@@ -56,7 +56,8 @@ pub const TONE_GUIDE_RADIUS_CELLS: u32 = 5;
 /// Largest scale `resolution_scale` (common.wgsl) applies to reference radii;
 /// every caller there passes it as `maximum`.
 pub const MAX_RESOLUTION_SCALE: u32 = 3;
-pub(super) const TONE_GUIDE_SUPPORT: u32 =
+/// Pixels past a pixel that the tone guide sampled there averages.
+pub const TONE_GUIDE_SUPPORT: u32 =
     (TONE_GUIDE_RADIUS_CELLS * MAX_RESOLUTION_SCALE + 1) * TONE_GUIDE_CELL_SIZE;
 // Legacy capture sharpening and Sharpen effects (detail_capture.wgsl): a 5×5
 // blur at a step of at most 3, in the scene tone pass before the scene effects.
@@ -363,16 +364,48 @@ pub fn extract_padded_tile(raw: &LoadedRaw, tile: ExportTile) -> LoadedRaw {
 }
 
 pub fn extract_padded_tile_into(raw: &LoadedRaw, tile: ExportTile, tile_raw: &mut LoadedRaw) {
-    if let Some(binned) = &raw.binned_sensor {
-        // Binned views are previews, so their tiles are built afresh rather
-        // than in `tile_raw`'s buffers.
-        *tile_raw = extract_padded_binned_tile(raw, binned, tile);
+    move_padded_tile(raw, tile, tile_raw);
+    if builds_tiles_afresh(raw) {
         return;
     }
-    if raw.raster_clipping.averaged().is_some() {
-        // Tiles of a reduced raster proxy carry its clipping record as well,
-        // so they too are built afresh.
-        *tile_raw = extract_padded_raster_tile(raw, tile);
+    let raster = raw
+        .scene_linear_raster()
+        .filter(|_| raw.is_pre_demosaiced_raster());
+    let Some(source) = raster else {
+        fill_padded_tile(raw, tile, tile_raw);
+        return;
+    };
+    let expected = (tile.padded_width as usize)
+        .saturating_mul(tile.padded_height as usize)
+        .saturating_mul(3);
+    let mut rgb = tile_raw
+        .scene_linear_raster
+        .take()
+        .filter(|rgb| rgb.len() == expected)
+        .unwrap_or_else(|| vec![0.0f32; expected].into());
+    fill_padded_rgb(
+        source,
+        [raw.width, raw.height],
+        tile,
+        std::sync::Arc::make_mut(&mut rgb),
+    );
+    tile_raw.scene_linear_raster = Some(rgb);
+}
+
+/// Whether tiles of `raw` are not built in the buffers of an earlier tile:
+/// binned views are previews, and tiles of a reduced raster proxy carry its
+/// clipping record as well.
+fn builds_tiles_afresh(raw: &LoadedRaw) -> bool {
+    raw.binned_sensor.is_some() || raw.raster_clipping.averaged().is_some()
+}
+
+/// Makes `tile_raw`, an earlier tile of `raw`, describe `tile`: its size, CFA
+/// and black levels, from which the parameters of a render follow. Its pixels
+/// may still be the earlier tile's, which a render without its RAW stage does
+/// not read.
+pub fn move_padded_tile(raw: &LoadedRaw, tile: ExportTile, tile_raw: &mut LoadedRaw) {
+    if builds_tiles_afresh(raw) {
+        *tile_raw = extract_padded_tile(raw, tile);
         return;
     }
     tile_raw.highlight_model_cache = std::sync::Arc::clone(&raw.highlight_model_cache);
@@ -389,26 +422,6 @@ pub fn extract_padded_tile_into(raw: &LoadedRaw, tile: ExportTile, tile_raw: &mu
             tile_raw.black_levels_per_pixel =
                 CompactPixelMap::repeating(tile.padded_width, tile.padded_height, 1, 1, vec![0.0]);
         }
-        let expected = (tile.padded_width as usize)
-            .saturating_mul(tile.padded_height as usize)
-            .saturating_mul(3);
-        if tile_raw
-            .scene_linear_raster
-            .as_ref()
-            .is_none_or(|rgb| rgb.len() != expected)
-        {
-            tile_raw.scene_linear_raster = Some(vec![0.0f32; expected].into());
-        }
-        let rgb = std::sync::Arc::make_mut(
-            tile_raw
-                .scene_linear_raster
-                .as_mut()
-                .expect("raster tile allocation must exist"),
-        );
-        let source = raw
-            .scene_linear_raster()
-            .expect("raster source flag requires RGB pixels");
-        fill_padded_rgb(source, [raw.width, raw.height], tile, rgb);
         tile_raw.raw_pixels = Default::default();
         tile_raw.lens_geometry = None;
         tile_raw.clear_ai_denoised_image();
@@ -428,7 +441,6 @@ pub fn extract_padded_tile_into(raw: &LoadedRaw, tile: ExportTile, tile_raw: &mu
         tile.padded_width,
         tile.padded_height,
     );
-    fill_padded_tile(raw, tile, tile_raw);
 }
 
 /// Fills the tile's samples. The halo past the photo mirrors it
