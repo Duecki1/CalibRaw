@@ -867,12 +867,17 @@ folders against its embedded preview, as the editor does, and prints the
 held-out CIEDE2000 (mean and 90th percentile) after each model stage, the
 alignment, fitted red and blue gains in EV, folded cells of the baked tables
 and the guard's verdict. The `selected` column scores the accepted look or
-the canonical render on rejection. `--dump DIRECTORY` writes the camera
+the canonical render on rejection. `fit by` names the approach that led to
+the verdict: `area` first, then `colour` and `curve` when the guard refused a
+look for spoiling a group of colours. `worst colour` is the group served
+worst, with its share of the compared pixels and the rise of its hue error in
+degrees and of its mean CIEDE2000 over the canonical render. With
+`RUST_LOG=calibraw_core=debug` every refused approach is logged. `--dump DIRECTORY` writes the camera
 preview, the canonical render and that selected render. It neither reads
 nor writes sidecars. Run it in release with
 `cargo run --release -p calibraw-cli --bin calibraw-camera-match -- FOLDER`.
-The guard's thresholds in `pipeline/camera_look/fit.rs` were set from its
-numbers; measure again before changing them.
+The guard's thresholds in `pipeline/camera_look/fit.rs` and
+`colour_groups.rs` were set from its numbers; measure again before changing them.
 
 The workspace crates are application-internal and explicitly set
 `publish = false`; their package manifests intentionally retain repository

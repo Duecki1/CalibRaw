@@ -120,9 +120,10 @@ fn fit_summary(fit: &CameraLookFit) -> String {
     let mean = |stage| fit.score(stage).map_or(f32::NAN, |score| score.mean);
     let [red, blue] = fit.full_look.balance().red_blue_ev();
     format!(
-        "{:?}, held-out CIEDE2000 {:.2} canonical, {:.2} curve and matrix, {:.2} with residual, \
+        "{:?} by {}, held-out CIEDE2000 {:.2} canonical, {:.2} curve and matrix, {:.2} with residual, \
          {:.2}/{:.2} selected mean/p90, exposure {:+.2} EV, R/B {red:+.3}/{blue:+.3} EV",
         fit.verdict,
+        fit.approach.label(),
         mean(FitStage::Canonical),
         mean(FitStage::BakedMatrix),
         mean(FitStage::BakedResidual),

@@ -910,6 +910,30 @@ and tint still changed the export. Reset with Camera Match enabled restored
 the same fit at full amount. Reset with it disabled removed the fit.
 Remove and add Camera Match to refit a photo with a saved look.
 
+**Skin spoiled by a dominant colour (fixed 2026-12).** On `IMG_9525.CR2`, a
+flash portrait in front of a blue curtain, Camera Match turned skin
+yellow-green. Skin was about 1.5% of the compared pixels, the curtain 71%. The
+least squares matrix suited the curtain and shirt and kept 0.69 of red, and
+the guard accepted it because the held-out mean fell from 3.00 to 0.84.
+Flash is not the cause: `DSC01719.ARW` and `DSC01814.ARW`, without flash,
+failed the same way, and other flash photos did not.
+
+The guard now also compares eight hue sectors and the neutrals with the
+canonical render, on all compared pixels. It refuses a look that raises a
+group's median hue error by more than 5° and 2.5 ΔH*ab, or its mean CIEDE2000
+by more than 1, for groups of at least 0.5% of the pixels. The angle alone
+refused good looks over pale greens. The hue limit does not apply to a group
+whose CIEDE2000 at least halves: on a DNG rendered 1 EV darker than its
+preview, 1% of orange leaves otherwise cost the sky its colour. After a refusal the fit weights colours
+by the square root of their area, then tries the tone curve alone.
+A stronger pull of the matrix towards the identity did not help.
+
+Compared with the previous build on Demo and TestFiles, 284 of 296 selected
+renders stayed identical and 12 changed. The mean selected CIEDE2000 went from
+1.069 to 1.067 over 282 file names and the mean p90 from 2.027 to 2.018. On
+`IMG_9525.CR2`, three skin patches were 7 to 13° off the preview in Lab hue
+and are now within 4°. Colours under 0.5% of the pixels are not protected.
+
 ### 24. Color Mixer Hue drags neighbouring colours along (fixed)
 
 [GitHub #247](https://github.com/Duecki1/CalibRaw/issues/247) reports that

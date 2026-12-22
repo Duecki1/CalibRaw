@@ -163,6 +163,10 @@ change that establishes a boundary, not in advance.
 - Camera match (`pipeline/camera_look/` in `calibraw-core`) fits a RAW to its
   embedded JPEG. It compares the as-shot fit with a fit using bounded red
   and blue gains relative to green. Both use the same held-out pixels.
+  Colours count by their area in the photo. A look that moves any hue
+  clearly away from the preview is refused even when the average improves,
+  and the photo is fitted again with common colours counting less, then with
+  the tone curve alone (`FitApproach`, `colour_groups.rs`).
   Callers supply a render closure so the fit can measure the effect of the
   gains through the actual profile and tone mapping. A colour render is not
   fitted to an effectively greyscale preview (a camera's B/W creative

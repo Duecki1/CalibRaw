@@ -21,6 +21,14 @@
 //! The fit repeats with a bounded camera-space correction estimated from
 //! training pixels. Both candidates compete on the same held-out pixels.
 //!
+//! One curve and matrix cannot suit every colour, and least squares lets the
+//! colours that fill the frame decide: a blue curtain can cost the red that
+//! skin needs while the average error still falls. The guard therefore also
+//! refuses a look that moves any group of colours clearly further from the
+//! preview ([`super::colour_groups`]). Only then the fit is tried again in
+//! other ways ([`FitApproach`]), so a photo whose first fit keeps its colours
+//! is not affected.
+//!
 //! A colour render is never fitted to an effectively greyscale preview (such
 //! as a camera's B/W creative style): the preview has no colour to train a
 //! colour look, and a look fitted to it only partly desaturates and tints
@@ -30,18 +38,21 @@
 //! still fitted.
 
 use super::bake::BakeCheck;
+use super::colour_groups::{worst_colour_group, ColourGroupChange, ComparedColour};
 use super::delta_e::{ciede2000, linear_srgb_to_lab};
 use super::image::{
     align, blur, decode_linear, resample_area, sample_bilinear, trim_preview_borders, RgbPlane,
 };
-use super::solve::SymmetricMatrix;
+use super::solve::{median, SymmetricMatrix};
 use super::{
     trilinear_corners, CameraBalance, CameraLook, LookCurve, ResidualGrid, LOOK_CURVE_KNOTS,
     MAX_LOOK_EXPOSURE_EV, RESIDUAL_GRID_POINTS, RESIDUAL_GRID_SIZE,
 };
 use crate::color_math::{srgb_decode_signed, srgb_encode, srgb_encode_signed};
+use crate::luts::CubeLut;
 use crate::matrix::{self, Matrix3, IDENTITY3};
 use crate::pipeline::RawThumbnail;
+use std::collections::HashMap;
 use std::fmt;
 
 pub use super::image::FitAlignment;
@@ -96,6 +107,16 @@ const RESIDUAL_ZERO_PULL: f64 = 1e-4;
 /// its residual is kept at half strength. Points with less support fade to
 /// the curve and matrix alone.
 const RESIDUAL_HALF_SUPPORT: f64 = 1e-3;
+/// Side of the CIELAB a*, b* cells whose training samples count as one
+/// colour in [`FitApproach::ByColour`].
+const COLOUR_CELL: f32 = 8.0;
+/// A colour's total weight in [`FitApproach::ByColour`] grows with its area
+/// to the power of one minus this. Measured on 254 Demo and TestFiles photos
+/// (2026-12): 0.35 to 0.65 differ little.
+const COLOUR_BALANCE: f32 = 0.5;
+/// Colours rarer than this share of the training samples are weighted as if
+/// they had it, so single odd pixels gain no influence.
+const MIN_COLOUR_SHARE: f32 = 0.002;
 
 /// Mean held-out CIEDE2000 improvement over the canonical render a look
 /// must reach, absolute and as a share of the canonical render's mean.
@@ -212,6 +233,32 @@ pub enum FitVerdict {
     Rejected,
 }
 
+/// How a look is fitted. The next one is tried only when the guard refused
+/// a look for what it does to a group of colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FitApproach {
+    /// Every pixel counts the same, so colours count by their area.
+    ByArea,
+    /// Pixels of common colours count less.
+    ByColour,
+    /// Only the exposure, the balance and the tone curve, without a matrix or
+    /// residual that could trade one colour for another.
+    CurveOnly,
+}
+
+impl FitApproach {
+    /// Every approach, in the order they are tried.
+    const ALL: [Self; 3] = [Self::ByArea, Self::ByColour, Self::CurveOnly];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ByArea => "area",
+            Self::ByColour => "colour",
+            Self::CurveOnly => "curve",
+        }
+    }
+}
+
 /// The outcome of [`fit_camera_look`].
 #[derive(Clone, Debug)]
 pub struct CameraLookFit {
@@ -219,6 +266,14 @@ pub struct CameraLookFit {
     /// [`FitVerdict::Rejected`].
     pub look: Option<CameraLook>,
     pub verdict: FitVerdict,
+    /// The approach that led to the verdict.
+    pub approach: FitApproach,
+    /// The group of colours served worst by the accepted look, or by the
+    /// curve and matrix on rejection. `None` when no group is large enough
+    /// to judge, and for a greyscale render.
+    pub worst_colour: Option<ColourGroupChange>,
+    /// The guard rejected the fit only because of `worst_colour`.
+    spoils_colour: bool,
     pub alignment: FitAlignment,
     /// Every stage's held-out score, also of stages the guard rejected.
     pub scores: Vec<StageScore>,
@@ -284,32 +339,71 @@ pub fn fit_camera_look(
     })?;
     let exposed_plane = best.as_ref().unwrap_or(&canonical_plane);
 
-    let (mut training, mut held_out) = aligned.samples(&canonical_plane, exposed_plane);
-    if training.len() < MIN_TRAINING_SAMPLES {
+    let samples = aligned.samples(&canonical_plane, exposed_plane);
+    if samples.training.len() < MIN_TRAINING_SAMPLES {
         return Err(CameraLookFitError::TooFewSamples {
-            samples: training.len(),
+            samples: samples.training.len(),
         });
     }
 
-    let baseline = fit_model(exposure_ev, alignment, &training, &held_out)?;
-    if training.iter().all(|sample| is_achromatic(sample.render)) {
-        return Ok(baseline);
+    if samples.is_achromatic() {
+        return fit_model(FitApproach::ByArea, exposure_ev, alignment, &samples);
     }
     let mut probe = |balance| {
         render(exposure_ev, balance)
             .map(|image| frame.render_plane(&image))
             .map_err(CameraLookFitError::Render)
     };
-    let Some(balance) = estimate_balance(&training, &mut probe)? else {
+    let balanced = match estimate_balance(&samples.training, &mut probe)? {
+        Some(balance) => Some((balance, samples.with_render(&probe(balance)?))),
+        None => None,
+    };
+
+    let [first, others @ ..] = FitApproach::ALL;
+    let fit = |approach| {
+        fit_approach(
+            approach,
+            exposure_ev,
+            alignment,
+            &samples,
+            balanced.as_ref(),
+        )
+    };
+    let mut result = fit(first)?;
+    if !result.spoils_colour {
+        return Ok(result);
+    }
+    for approach in others {
+        log::debug!(
+            "camera match by {} refused: {:?}",
+            result.approach.label(),
+            result.worst_colour
+        );
+        // One that cannot be solved leaves the photo as rejected as it was.
+        if let Ok(next) = fit(approach) {
+            result = next;
+        }
+        if result.look.is_some() {
+            break;
+        }
+    }
+    Ok(result)
+}
+
+/// The better of the fits with the as-shot white balance and with the
+/// correction `balanced` holds.
+fn fit_approach(
+    approach: FitApproach,
+    exposure_ev: f32,
+    alignment: FitAlignment,
+    samples: &SampleSet,
+    balanced: Option<&(CameraBalance, SampleSet)>,
+) -> Result<CameraLookFit, CameraLookFitError> {
+    let mut baseline = fit_model(approach, exposure_ev, alignment, samples)?;
+    let Some((balance, balanced)) = balanced else {
         return Ok(baseline);
     };
-    // Use identical sample positions for both fits, including newly clipped
-    // pixels. Otherwise losing a difficult colour could improve the score.
-    let balanced = probe(balance)?;
-    for sample in training.iter_mut().chain(&mut held_out) {
-        sample.render = balanced.pixels[sample.index].map(srgb_encode);
-    }
-    let Ok(mut candidate) = fit_model(exposure_ev, alignment, &training, &held_out) else {
+    let Ok(mut candidate) = fit_model(approach, exposure_ev, alignment, balanced) else {
         return Ok(baseline);
     };
     // Keep the original white balance for near-ties. Require a clear
@@ -317,11 +411,12 @@ pub fn fit_camera_look(
     let mean_gain = baseline.selected.mean - candidate.selected.mean;
     let p90_gain = baseline.selected.p90 - candidate.selected.p90;
     if mean_gain <= 0.0 || p90_gain < 0.0 || (mean_gain < 0.05 && p90_gain < 0.10) {
+        baseline.spoils_colour |= baseline.look.is_none() && candidate.spoils_colour;
         return Ok(baseline);
     }
-    candidate.full_look.balance = balance;
+    candidate.full_look.balance = *balance;
     if let Some(look) = &mut candidate.look {
-        look.balance = balance;
+        look.balance = *balance;
     }
     Ok(candidate)
 }
@@ -367,17 +462,23 @@ fn estimate_balance(
 
 /// The same model and acceptance tests apply to either white balance.
 fn fit_model(
+    approach: FitApproach,
     exposure_ev: f32,
     alignment: FitAlignment,
-    training: &[Sample],
-    held_out: &[Sample],
+    samples: &SampleSet,
 ) -> Result<CameraLookFit, CameraLookFitError> {
+    let SampleSet { training, held_out } = samples;
     // A grey render (a monochrome sensor's) shows only the neutral axis: the
     // matrix and the residual grid would be fitted to colours the photo never
     // has, and would bend toning added later. Only the exposure and the
     // per-channel curves, which can still follow a toned preview, are fitted.
-    let achromatic = training.iter().all(|sample| is_achromatic(sample.render));
-    let mut weights = vec![1.0_f32; training.len()];
+    let achromatic = samples.is_achromatic();
+    let curve_alone = achromatic || approach == FitApproach::CurveOnly;
+    let shares = match approach {
+        FitApproach::ByColour => colour_shares(training),
+        FitApproach::ByArea | FitApproach::CurveOnly => vec![1.0; training.len()],
+    };
+    let mut weights = shares.clone();
     let identity = CameraLook::new(exposure_ev, LookCurve::identity(), IDENTITY3, None);
     let mut curve_only = None;
     let mut curve_matrix = identity.clone();
@@ -387,18 +488,20 @@ fn fit_model(
             curve_only = Some(CameraLook::new(exposure_ev, curve.clone(), IDENTITY3, None));
         }
         let with_curve = CameraLook::new(exposure_ev, curve, curve_matrix.matrix, None);
-        let matrix = if achromatic {
+        let matrix = if curve_alone {
             IDENTITY3
         } else {
             fit_matrix(training, &weights, &with_curve.curve)?
         };
         curve_matrix = CameraLook::new(exposure_ev, with_curve.curve, matrix, None);
-        weights = robust_weights(training, |sample| curve_matrix.map_display(sample.render));
+        weights = robust_weights(training, &shares, |sample| {
+            curve_matrix.map_display(sample.render)
+        });
     }
     let curve_only = curve_only.unwrap_or_else(|| identity.clone());
 
     let mut full = curve_matrix.clone();
-    for _ in 0..if achromatic { 0 } else { RESIDUAL_ROUNDS } {
+    for _ in 0..if curve_alone { 0 } else { RESIDUAL_ROUNDS } {
         let grid = fit_residual(training, &weights, &curve_matrix)?;
         full = CameraLook::new(
             exposure_ev,
@@ -406,7 +509,7 @@ fn fit_model(
             curve_matrix.matrix,
             Some(grid),
         );
-        weights = robust_weights(training, |sample| full.map_display(sample.render));
+        weights = robust_weights(training, &shares, |sample| full.map_display(sample.render));
     }
 
     let curve_matrix_lut = curve_matrix.bake();
@@ -454,16 +557,28 @@ fn fit_model(
             && gain >= MIN_LOOK_GAIN_SHARE * canonical.mean
             && look.p90 <= canonical.p90
     };
-    let curve_matrix_accepted = improves(baked_curve_matrix) && !curve_matrix_bake.has_folds();
+    // The render's own hue is undefined when it is grey, and the curve cannot
+    // turn it.
+    let worst_colour = |lut: &CubeLut| {
+        (!achromatic)
+            .then(|| samples.worst_colour(|sample| lut.sample_tetrahedral(sample.render)))
+            .flatten()
+    };
+    let curve_matrix_colour = worst_colour(&curve_matrix_lut);
+    let full_colour = worst_colour(&full_lut);
+    let keeps_colours =
+        |colour: Option<ColourGroupChange>| colour.is_none_or(|colour| colour.is_acceptable());
+
+    let curve_matrix_fits = improves(baked_curve_matrix) && !curve_matrix_bake.has_folds();
     let residual_gain = baked_curve_matrix.mean - baked_full.mean;
-    let full_accepted = improves(baked_full)
+    let full_fits = improves(baked_full)
         && residual_gain >= MIN_RESIDUAL_GAIN
         && residual_gain >= MIN_RESIDUAL_GAIN_SHARE * baked_curve_matrix.mean
         && baked_full.p90 <= baked_curve_matrix.p90 + MAX_RESIDUAL_P90_RISE
         && !full_bake.has_folds();
-    let (verdict, look) = if full_accepted {
+    let (verdict, look) = if full_fits && keeps_colours(full_colour) {
         (FitVerdict::Full, Some(full.clone()))
-    } else if curve_matrix_accepted {
+    } else if curve_matrix_fits && keeps_colours(curve_matrix_colour) {
         (FitVerdict::CurveAndMatrix, Some(curve_matrix))
     } else {
         (FitVerdict::Rejected, None)
@@ -475,8 +590,14 @@ fn fit_model(
     };
     Ok(CameraLookFit {
         selected,
+        spoils_colour: look.is_none() && (full_fits || curve_matrix_fits),
         look,
         verdict,
+        approach,
+        worst_colour: match verdict {
+            FitVerdict::Full => full_colour,
+            FitVerdict::CurveAndMatrix | FitVerdict::Rejected => curve_matrix_colour,
+        },
         alignment,
         scores,
         training_samples: training.len(),
@@ -600,6 +721,7 @@ fn image_chroma(image: &RawThumbnail) -> Option<Chroma> {
 }
 
 /// One compared pixel, sRGB-encoded.
+#[derive(Clone, Copy)]
 struct Sample {
     index: usize,
     /// The render with the trial exposure and balance.
@@ -609,6 +731,52 @@ struct Sample {
     /// The preview's colour in CIELAB.
     preview_lab: [f32; 3],
     preview: [f32; 3],
+}
+
+struct SampleSet {
+    training: Vec<Sample>,
+    held_out: Vec<Sample>,
+}
+
+impl SampleSet {
+    /// Whether the training pixels of the render show no colour.
+    fn is_achromatic(&self) -> bool {
+        self.training
+            .iter()
+            .all(|sample| is_achromatic(sample.render))
+    }
+
+    /// The same pixels of another render. The positions stay identical,
+    /// including newly clipped pixels: losing a difficult colour could
+    /// otherwise improve the score.
+    fn with_render(&self, render: &RgbPlane) -> Self {
+        let rendered = |samples: &[Sample]| {
+            samples
+                .iter()
+                .map(|sample| Sample {
+                    render: render.pixels[sample.index].map(srgb_encode),
+                    ..*sample
+                })
+                .collect()
+        };
+        Self {
+            training: rendered(&self.training),
+            held_out: rendered(&self.held_out),
+        }
+    }
+
+    /// The group of colours `map` serves worst. Judged on all compared
+    /// pixels: a small group may have few or none held out.
+    fn worst_colour(&self, map: impl Fn(&Sample) -> [f32; 3]) -> Option<ColourGroupChange> {
+        let lab = |encoded: [f32; 3]| linear_srgb_to_lab(encoded.map(srgb_decode_signed));
+        worst_colour_group(self.training.iter().chain(&self.held_out).map(|sample| {
+            ComparedColour {
+                preview: sample.preview_lab,
+                canonical: lab(sample.canonical),
+                looked: lab(map(sample)),
+            }
+        }))
+    }
 }
 
 impl AlignedPreview {
@@ -634,7 +802,7 @@ impl AlignedPreview {
 
     /// The training and held-out samples where neither image is clipped and
     /// neither has a strong edge.
-    fn samples(&self, canonical: &RgbPlane, exposed: &RgbPlane) -> (Vec<Sample>, Vec<Sample>) {
+    fn samples(&self, canonical: &RgbPlane, exposed: &RgbPlane) -> SampleSet {
         let encode = |rgb: [f32; 3]| rgb.map(srgb_encode);
         let luminance = |rgb: [f32; 3]| 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
         let gradient = |value: &dyn Fn(usize, usize) -> Option<f32>, x: usize, y: usize| {
@@ -721,7 +889,7 @@ impl AlignedPreview {
                 training.push(sample);
             }
         }
-        (training, held_out)
+        SampleSet { training, held_out }
     }
 }
 
@@ -797,24 +965,46 @@ fn search_exposure(
     Ok((best.0, best_plane))
 }
 
-fn median(values: &mut [f32]) -> f32 {
-    if values.is_empty() {
-        return 0.0;
-    }
-    let middle = values.len() / 2;
-    let (_, value, _) = values.select_nth_unstable_by(middle, f32::total_cmp);
-    *value
-}
-
-/// Cauchy weights of the samples' CIEDE2000 under `map`.
-fn robust_weights(samples: &[Sample], map: impl Fn(&Sample) -> [f32; 3]) -> Vec<f32> {
+/// Cauchy weights of the samples' CIEDE2000 under `map`, times `shares`.
+fn robust_weights(
+    samples: &[Sample],
+    shares: &[f32],
+    map: impl Fn(&Sample) -> [f32; 3],
+) -> Vec<f32> {
     samples
         .iter()
-        .map(|sample| {
+        .zip(shares)
+        .map(|(sample, share)| {
             let error = sample_delta_e(sample, map(sample)) / ROBUST_SCALE;
-            1.0 / (1.0 + error * error)
+            share / (1.0 + error * error)
         })
         .collect()
+}
+
+/// Weights that keep a colour's influence from growing in step with its area
+/// ([`COLOUR_BALANCE`]), with a mean of one.
+fn colour_shares(samples: &[Sample]) -> Vec<f32> {
+    let cell = |sample: &Sample| {
+        let [_, a, b] = sample.preview_lab;
+        [a, b].map(|value| (value / COLOUR_CELL).floor() as i32)
+    };
+    let mut counts = HashMap::<[i32; 2], usize>::new();
+    for sample in samples {
+        *counts.entry(cell(sample)).or_default() += 1;
+    }
+    let least = MIN_COLOUR_SHARE * samples.len() as f32;
+    let mut shares: Vec<f32> = samples
+        .iter()
+        .map(|sample| {
+            let count = counts.get(&cell(sample)).copied().unwrap_or(0) as f32;
+            count.max(least).max(1.0).powf(-COLOUR_BALANCE)
+        })
+        .collect();
+    let mean = shares.iter().sum::<f32>() / shares.len().max(1) as f32;
+    for share in &mut shares {
+        *share /= mean;
+    }
+    shares
 }
 
 fn sample_delta_e(sample: &Sample, encoded: [f32; 3]) -> f32 {
