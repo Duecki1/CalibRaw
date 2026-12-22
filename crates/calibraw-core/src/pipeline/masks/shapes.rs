@@ -10,7 +10,7 @@ pub(super) fn rasterize_radial(
     feather: f32,
 ) -> Vec<f32> {
     let [width, height] = space.raster;
-    let [image_width, image_height] = space.image;
+    let [image_width, image_height] = space.image.size;
     let row_stride = width as usize;
     let mut out = raster_buffers::coverage_buffer(row_stride * height as usize, 0.0);
     let cos_r = rotation.cos();
@@ -163,7 +163,7 @@ pub(super) fn rasterize_linear(
     feather: f32,
 ) -> Vec<f32> {
     let [width, height] = space.raster;
-    let [image_width, image_height] = space.image;
+    let [image_width, image_height] = space.image.size;
     let row_stride = width as usize;
     let mut out = raster_buffers::coverage_buffer(row_stride * height as usize, 0.0);
     let sx = start[0] * image_width.max(1) as f32;

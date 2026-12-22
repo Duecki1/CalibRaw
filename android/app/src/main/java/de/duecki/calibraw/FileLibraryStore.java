@@ -382,6 +382,16 @@ final class FileLibraryStore implements LibraryStore {
     }
 
     @Override
+    public String publishSidecarCopy(File cached, Uri rawUri, String displayName, String suffix)
+            throws Exception {
+        return AndroidStorageContract.publishAtomically(
+                cached,
+                new File(rawUri.getPath()).getParentFile(),
+                AndroidStorageContract.companionDisplayName(displayName, suffix),
+                MAX_SIDECAR_BYTES);
+    }
+
+    @Override
     public InputStream openXmp(Uri rawUri, String displayName, boolean basename)
             throws Exception {
         File xmp = new File(

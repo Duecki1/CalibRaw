@@ -1,0 +1,71 @@
+{
+  "edits": {
+    "geometry": {"crop": [0.4, 0.35, 0.6, 0.55]},
+    "masks": {
+      "selected_mask": null,
+      "selected_component": null,
+      "masks": [
+        {
+          "name": "Large brush",
+          "enabled": true,
+          "invert": false,
+          "opacity": 1.0,
+          "effect": "Adjustment",
+          "adjustments_enabled": true,
+          "adjustments": {"blacks": 0.0, "clarity": 0.0, "color_grading": {"balance": 0.0, "blending": 50.0, "global": {"hue": 0.0, "luminance": 0.0, "saturation": 0.0}, "highlights": {"hue": 0.0, "luminance": 0.0, "saturation": 0.0}, "midtones": {"hue": 0.0, "luminance": 0.0, "saturation": 0.0}, "shadows": {"hue": 0.0, "luminance": 0.0, "saturation": 0.0}}, "contrast": 0.0, "dehaze": 0.0, "exposure": 0.0, "highlights": 0.0, "hsl_hue": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "hsl_luminance": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "hsl_saturation": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "hue": 0.0, "point_colors": [], "saturation": 0.0, "shadows": 0.0, "temperature": 0.0, "texture": 0.0, "tint": 0.0, "tone_curve": {"len": 2, "points": [[0.0, 0.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0]]}, "tone_curve_blue": {"len": 2, "points": [[0.0, 0.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0]]}, "tone_curve_green": {"len": 2, "points": [[0.0, 0.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0]]}, "tone_curve_red": {"len": 2, "points": [[0.0, 0.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0]]}, "whites": 0.0},
+          "components": [
+            {
+              "name": "Brush",
+              "enabled": true,
+              "invert": false,
+              "kind": "Brush",
+              "combine": "Add",
+              "geometry": {
+                "Brush": {
+                  "size": 0.25,
+                  "feather": 0.5,
+                  "opacity_enabled": false,
+                  "opacity": 1.0,
+                  "overlap_enabled": true,
+                  "dabs": [
+                    {"center": [0.3, 0.65], "opacity": 1.0, "size": 0.25, "feather": 0.5},
+                    {"center": [0.4, 0.65], "opacity": 1.0, "size": 0.25, "feather": 0.5},
+                    {"center": [0.5, 0.65], "opacity": 1.0, "size": 0.25, "feather": 0.5}
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Brush over the size limit",
+          "enabled": true,
+          "invert": false,
+          "opacity": 1.0,
+          "effect": "Adjustment",
+          "adjustments_enabled": true,
+          "adjustments": {"blacks": 0.0, "clarity": 0.0, "color_grading": {"balance": 0.0, "blending": 50.0, "global": {"hue": 0.0, "luminance": 0.0, "saturation": 0.0}, "highlights": {"hue": 0.0, "luminance": 0.0, "saturation": 0.0}, "midtones": {"hue": 0.0, "luminance": 0.0, "saturation": 0.0}, "shadows": {"hue": 0.0, "luminance": 0.0, "saturation": 0.0}}, "contrast": 0.0, "dehaze": 0.0, "exposure": 0.0, "highlights": 0.0, "hsl_hue": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "hsl_luminance": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "hsl_saturation": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "hue": 0.0, "point_colors": [], "saturation": 0.0, "shadows": 0.0, "temperature": 0.0, "texture": 0.0, "tint": 0.0, "tone_curve": {"len": 2, "points": [[0.0, 0.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0]]}, "tone_curve_blue": {"len": 2, "points": [[0.0, 0.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0]]}, "tone_curve_green": {"len": 2, "points": [[0.0, 0.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0]]}, "tone_curve_red": {"len": 2, "points": [[0.0, 0.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0]]}, "whites": 0.0},
+          "components": [
+            {
+              "name": "Brush",
+              "enabled": true,
+              "invert": false,
+              "kind": "Brush",
+              "combine": "Add",
+              "geometry": {
+                "Brush": {
+                  "size": 0.9,
+                  "feather": 0.5,
+                  "opacity_enabled": false,
+                  "opacity": 1.0,
+                  "overlap_enabled": true,
+                  "dabs": [{"center": [0.85, 0.5], "opacity": 1.0, "size": 0.9, "feather": 0.5}]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

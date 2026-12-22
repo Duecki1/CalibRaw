@@ -1,0 +1,96 @@
+//! Two devices edit one photo through a synced folder: a save of an open
+//! photo keeps edits that were saved over the ones it was opened with.
+
+use calibraw_core::sidecar::package::EditPackage;
+use calibraw_core::sidecar::{
+    self, EditFingerprint, EditState, KnownEdits, PhotoReview, SavedSidecar, SidecarStart,
+    StoredEdits,
+};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn edits(exposure: f32) -> EditState {
+    let mut edits = sidecar::default_edit_state();
+    edits.exposure.exposure = exposure;
+    edits
+}
+
+fn save(photo: &Path, exposure: f32, known: Option<&KnownEdits>) -> SavedSidecar {
+    let start = SidecarStart::Set(EditFingerprint::of_defaults().unwrap());
+    sidecar::save_desktop_with_editing_time(photo, edits(exposure), 0, start, known).unwrap()
+}
+
+/// Opens the photo: its exposure and what its saves then know.
+fn open(photo: &Path) -> (f32, KnownEdits) {
+    match sidecar::load_desktop(photo).unwrap() {
+        Some(loaded) => (
+            loaded.edits.exposure.exposure,
+            KnownEdits::new(loaded.stored),
+        ),
+        None => (0.0, KnownEdits::new(StoredEdits::None)),
+    }
+}
+
+fn kept_copies(folder: &Path) -> Vec<PathBuf> {
+    fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().contains(".conflict-"))
+        .collect()
+}
+
+#[test]
+fn saving_an_open_photo_keeps_edits_saved_over_it() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sidecar-conflict");
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
+    let photo = folder.join("IMG_0001.CR3");
+
+    // Its own saves, a rating and a sidecar without edits are no conflict.
+    let (_, here) = open(&photo);
+    sidecar::save_photo_review(
+        &photo,
+        PhotoReview {
+            rating: 3,
+            ..PhotoReview::default()
+        },
+    )
+    .unwrap();
+    assert!(save(&photo, 0.5, Some(&here)).kept.is_none());
+    assert!(save(&photo, 1.0, Some(&here)).kept.is_none());
+
+    // Another device opens the photo, edits it and saves.
+    let (seen, there) = open(&photo);
+    assert_eq!(seen, 1.0);
+    assert!(save(&photo, -2.0, Some(&there)).kept.is_none());
+
+    // Saving the same edits here loses nothing; saving others keeps theirs.
+    assert!(save(&photo, -2.0, Some(&here)).kept.is_none());
+    save(&photo, -3.0, Some(&there));
+    let kept = save(&photo, 1.5, Some(&here)).kept.expect("a kept copy");
+    assert_eq!(open(&photo).0, 1.5);
+    assert_eq!(kept_copies(&folder), [PathBuf::from(&kept)]);
+    let copy = EditPackage::read_path(Path::new(&kept)).unwrap();
+    assert!(copy.photo().matches("IMG_0001.CR3", None));
+    assert_eq!(copy.sidecar().edits.exposure.exposure, -3.0);
+    assert_eq!(copy.sidecar().review.rating, 3);
+
+    // The save after it knows what it wrote, so it keeps no second copy.
+    assert!(save(&photo, 1.75, Some(&here)).kept.is_none());
+    assert_eq!(kept_copies(&folder).len(), 1);
+
+    // When the other edits cannot be kept, they are not replaced either.
+    save(&photo, -4.0, Some(&there));
+    let theirs = fs::read(sidecar::sidecar_path_for_raw(&photo)).unwrap();
+    let blocked = folder.join(format!(
+        "IMG_0001.CR3{}",
+        sidecar::conflict_copy_suffix(&theirs)
+    ));
+    fs::create_dir_all(blocked.join("in the way")).unwrap();
+    let start = SidecarStart::Set(EditFingerprint::of_defaults().unwrap());
+    sidecar::save_desktop_with_editing_time(&photo, edits(2.0), 0, start, Some(&here))
+        .expect_err("the copy could not be written");
+    assert_eq!(open(&photo).0, -4.0);
+
+    fs::remove_dir_all(&folder).unwrap();
+}

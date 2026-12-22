@@ -7,7 +7,7 @@ use super::{
 };
 use calibraw_core::pipeline::RawThumbnail;
 use calibraw_core::sidecar::{
-    EditState, LoadedSidecar, PhotoReview, SavedSidecar, SidecarError, SidecarMetadata,
+    EditState, KnownEdits, LoadedSidecar, PhotoReview, SavedSidecar, SidecarError, SidecarMetadata,
     SidecarStart,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -455,6 +455,7 @@ impl Platform for IosPlatform {
         review: PhotoReview,
         editing_time_ms: u64,
         start: SidecarStart,
+        known: Option<&KnownEdits>,
     ) -> Result<SavedSidecar, SidecarError> {
         self.state
             .library
@@ -465,6 +466,7 @@ impl Platform for IosPlatform {
                 review,
                 editing_time_ms,
                 start,
+                known,
             )
     }
 

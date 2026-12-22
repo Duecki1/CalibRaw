@@ -18,6 +18,7 @@ use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod conflict;
 mod edit_fingerprint;
 mod files;
 mod mask_assets;
@@ -26,6 +27,7 @@ mod remove_assets;
 mod size_limits;
 pub mod xmp_review;
 use crate::migrations::{self, LegacyEdits};
+pub use conflict::{conflict_copy_suffix, KnownEdits, StoredEdits};
 use edit_fingerprint::Fnv1a;
 pub use edit_fingerprint::{EditFingerprint, SidecarStart};
 pub use files::*;
@@ -469,6 +471,8 @@ pub struct SidecarMetadata {
     pub start: Option<EditFingerprint>,
     /// Whether the edits differ from the photo's start.
     pub edited: bool,
+    /// Which edits it holds, to tell later whether it still does.
+    pub stored: StoredEdits,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -598,6 +602,8 @@ pub struct LoadedSidecar {
     pub start: Option<EditFingerprint>,
     /// Whether the edits differ from the photo's start.
     pub edited: bool,
+    /// Which edits it holds, to tell later whether it still does.
+    pub stored: StoredEdits,
     pub migrated: bool,
 }
 
@@ -605,6 +611,8 @@ pub struct LoadedSidecar {
 #[derive(Clone, Debug)]
 pub struct EncodedSidecar {
     pub bytes: Vec<u8>,
+    /// The edits it holds.
+    pub edits: EditFingerprint,
     /// Whether its edits differ from the photo's start.
     pub edited: bool,
 }
@@ -717,6 +725,7 @@ pub fn encode_with_review_and_editing_time(
     })?;
     Ok(EncodedSidecar {
         bytes: writer.bytes,
+        edits: edit_fingerprint,
         edited: edit_fingerprint != start,
     })
 }
@@ -845,6 +854,7 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
         editing_time_ms: document.editing_time_ms,
         start,
         edited,
+        stored: StoredEdits::in_sidecar(document.edit_fingerprint),
         migrated: depth_migrated
             || depth_model_migrated
             || edits_migrated

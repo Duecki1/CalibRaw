@@ -2514,5 +2514,7 @@
   "About {hours} h {minutes} min left": "大约剩余 {hours} 小时 {minutes} 分钟",
   "Open CalibRaw to continue.": "打开 CalibRaw 以继续。",
   "Interrupted: {task}": "已中断：{task}",
-  "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw 在完成之前已关闭。请打开它重新开始。"
+  "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw 在完成之前已关闭。请打开它重新开始。",
+  "Another version was kept": "已保留另一个版本",
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo} 打开期间，其已保存的编辑发生了更改，例如在同步的设备上。你的编辑已保存，另一个版本已保留为 {location}。要使用该版本，请选择“{import_edit}”，然后选取此文件。"
 }

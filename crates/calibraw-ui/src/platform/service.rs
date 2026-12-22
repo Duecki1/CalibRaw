@@ -2,7 +2,7 @@ use super::{FileDialog, PlatformCaps};
 use crate::pipeline::RawThumbnail;
 use crate::sidecar::xmp_review::{XmpReview, XmpSidecarName};
 use crate::sidecar::{
-    EditState, LoadedSidecar, PhotoCompanion, PhotoReview, SavedSidecar, SidecarError,
+    EditState, KnownEdits, LoadedSidecar, PhotoCompanion, PhotoReview, SavedSidecar, SidecarError,
     SidecarMetadata, SidecarStart, SidecarSummary,
 };
 use calibraw_core::display_metadata_cache::{FileStamp, XmpSidecarStamps};
@@ -815,6 +815,11 @@ pub(crate) trait Platform: Send + Sync {
             "media-library sidecars",
         ))))
     }
+    /// Saves `edits` with `review`, `editing_time_ms` and `start`. `known` is
+    /// given for the open photo: edits its sidecar holds that are not those
+    /// are kept in a copy before they are replaced.
+    // Each value is a separate part of the sidecar; a struct would only name them again.
+    #[allow(clippy::too_many_arguments)]
     fn save_sidecar_with_review_and_editing_time(
         &self,
         _raw_uri: &str,
@@ -823,6 +828,7 @@ pub(crate) trait Platform: Send + Sync {
         _review: PhotoReview,
         _editing_time_ms: u64,
         _start: SidecarStart,
+        _known: Option<&KnownEdits>,
     ) -> Result<SavedSidecar, SidecarError> {
         Err(SidecarError::Io(std::io::Error::other(unavailable(
             "media-library sidecars",

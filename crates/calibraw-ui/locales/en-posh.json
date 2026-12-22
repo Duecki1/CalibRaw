@@ -2507,5 +2507,7 @@
   "About {hours} h {minutes} min left": "Approximately {hours} h {minutes} min remaining",
   "Open CalibRaw to continue.": "Kindly open CalibRaw to continue.",
   "Interrupted: {task}": "Interrupted: {task}",
-  "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw was closed before this was concluded. Kindly open it to commence anew."
+  "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw was closed before this was concluded. Kindly open it to commence anew.",
+  "Another version was kept": "Another version was retained",
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "The preserved edits of {photo} were altered whilst it was open, for instance upon a synchronised device. Your edits are preserved, and the other version was retained as {location}. Should one prefer that version, pray choose “{import_edit}” and select this file."
 }

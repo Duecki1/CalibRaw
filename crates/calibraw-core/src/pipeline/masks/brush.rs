@@ -45,7 +45,7 @@ pub fn rasterize_brush_dabs(
     dabs: &[BrushDab],
 ) -> Vec<u8> {
     rasterize_brush(
-        MaskRasterSpace::new(width, height, image_width, image_height),
+        MaskRasterSpace::new(width, height, RasterImage::whole(image_width, image_height)),
         dabs,
     )
     .into_iter()
@@ -170,13 +170,21 @@ impl StrokeGroupCoverage {
     }
 }
 
+/// The largest radius a dab is drawn with, as a share of the photo's shorter
+/// edge.
+const MAX_DAB_RADIUS: f32 = 0.5;
+
 fn brush_raster_specs(space: MaskRasterSpace, dabs: &[BrushDab]) -> Vec<BrushRasterSpec> {
     let [width, height] = space.raster;
-    let [image_width, image_height] = space.image;
+    let [image_width, image_height] = space.image.size;
     let image_min = image_width.min(image_height).max(1) as f32;
+    // Cropping to an export tile or a zoomed view enlarged the dabs' sizes, so
+    // the limit grows with them: a dab covers the same part of the photo there
+    // as in the whole image.
+    let largest = MAX_DAB_RADIUS * space.image.crop_scale;
     let mut specs = Vec::with_capacity(dabs.len());
     for dab in dabs {
-        let radius_image = dab.size.clamp(f32::EPSILON, 0.5) * image_min;
+        let radius_image = dab.size.clamp(f32::EPSILON, largest) * image_min;
         let radius_x = radius_image * width as f32 / image_width.max(1) as f32;
         let radius_y = radius_image * height as f32 / image_height.max(1) as f32;
         let bbox_x = radius_x.ceil().max(1.0) as i32 + 1;

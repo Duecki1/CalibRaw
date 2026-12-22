@@ -2514,5 +2514,7 @@
   "About {hours} h {minutes} min left": "残り約{hours}時間{minutes}分",
   "Open CalibRaw to continue.": "続けるにはCalibRawを開いてください。",
   "Interrupted: {task}": "中断: {task}",
-  "CalibRaw was closed before this was done. Open it to start again.": "完了する前にCalibRawが終了しました。開いてやり直してください。"
+  "CalibRaw was closed before this was done. Open it to start again.": "完了する前にCalibRawが終了しました。開いてやり直してください。",
+  "Another version was kept": "別のバージョンを残しました",
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo}を開いている間に、保存済みの編集内容が変更されました（同期しているデバイスなど）。現在の編集内容は保存され、もう一方のバージョンは{location}として残されています。そのバージョンを使うには、「{import_edit}」を選んでこのファイルを指定してください。"
 }

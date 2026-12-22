@@ -2508,5 +2508,7 @@
   "About {hours} h {minutes} min left": "약 {hours}시간 {minutes}분 남음",
   "Open CalibRaw to continue.": "계속하려면 CalibRaw를 여세요.",
   "Interrupted: {task}": "중단됨: {task}",
-  "CalibRaw was closed before this was done. Open it to start again.": "완료되기 전에 CalibRaw가 종료되었습니다. 다시 시작하려면 앱을 여세요."
+  "CalibRaw was closed before this was done. Open it to start again.": "완료되기 전에 CalibRaw가 종료되었습니다. 다시 시작하려면 앱을 여세요.",
+  "Another version was kept": "다른 버전을 보관했습니다",
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo}이(가) 열려 있는 동안 동기화된 기기 등에서 저장된 편집 내용이 변경되었습니다. 현재 편집 내용은 저장되었으며 다른 버전은 {location}(으)로 보관했습니다. 그 버전을 사용하려면 “{import_edit}”를 선택한 다음 이 파일을 고르세요."
 }

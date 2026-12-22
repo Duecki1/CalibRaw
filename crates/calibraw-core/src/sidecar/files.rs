@@ -44,21 +44,28 @@ pub struct SavedSidecar {
     pub location: String,
     /// Whether its edits differ from the photo's start.
     pub edited: bool,
+    /// Where the edits it replaced were kept, when they were not the ones the
+    /// open photo's edits grew from ([`KnownEdits`]).
+    pub kept: Option<String>,
 }
 
 /// Saves `edits`, keeping the sidecar's review, editing time and start.
 pub fn save_desktop(raw_path: &Path, edits: EditState) -> Result<SavedSidecar, SidecarError> {
-    save_desktop_impl(raw_path, edits, None, SidecarStart::Keep)
+    save_desktop_impl(raw_path, edits, None, SidecarStart::Keep, None)
 }
 
 /// Saves `edits` with `editing_time_ms` and `start`, keeping the review.
+/// `known` is given for the open photo, whose edits grew from those the
+/// sidecar held when it was opened: edits saved over them since are kept in a
+/// copy first ([`SavedSidecar::kept`]), and when that fails nothing is saved.
 pub fn save_desktop_with_editing_time(
     raw_path: &Path,
     edits: EditState,
     editing_time_ms: u64,
     start: SidecarStart,
+    known: Option<&KnownEdits>,
 ) -> Result<SavedSidecar, SidecarError> {
-    save_desktop_impl(raw_path, edits, Some(editing_time_ms), start)
+    save_desktop_impl(raw_path, edits, Some(editing_time_ms), start, known)
 }
 
 fn save_desktop_impl(
@@ -66,6 +73,7 @@ fn save_desktop_impl(
     edits: EditState,
     editing_time_override_ms: Option<u64>,
     start: SidecarStart,
+    known: Option<&KnownEdits>,
 ) -> Result<SavedSidecar, SidecarError> {
     let _guard = SIDECAR_SAVE_LOCK
         .lock()
@@ -79,22 +87,48 @@ fn save_desktop_impl(
         editing_time_override_ms.unwrap_or(metadata.editing_time_ms),
         start.fingerprint(metadata.start)?,
     )?;
+    let kept = match known {
+        Some(known) if known.would_lose(&metadata, encoded.edits) => keep_sidecar_copy(raw_path)?,
+        _ => None,
+    };
     atomic_write(&path, &encoded.bytes)?;
+    if let Some(known) = known {
+        known.wrote(encoded.edits);
+    }
     remove_unused_companions(raw_path, companions);
     Ok(SavedSidecar {
         location: path.display().to_string(),
         edited: encoded.edited,
+        kept: kept.map(|copy| copy.display().to_string()),
     })
+}
+
+/// Copies the sidecar of the RAW at `raw_path` beside it under
+/// [`conflict_copy_suffix`]'s name, before a save replaces it
+/// ([`KnownEdits::would_lose`]). `None` when the sidecar is gone.
+pub fn keep_sidecar_copy(raw_path: &Path) -> Result<Option<PathBuf>, SidecarError> {
+    let bytes = match read_bounded(&sidecar_path_for_raw(raw_path)) {
+        Ok(bytes) => bytes,
+        Err(SidecarError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(None)
+        }
+        Err(error) => return Err(error),
+    };
+    let copy = desktop::path_beside_raw(raw_path, &conflict_copy_suffix(&bytes));
+    atomic_write(&copy, &bytes)?;
+    Ok(Some(copy))
 }
 
 /// Preserve an unreadable or newer desktop sidecar before replacing it with a
 /// current-schema document. The caller must explicitly request this recovery.
+/// `known` is the open photo's, as for [`save_desktop_with_editing_time`].
 /// Returns the backup and the new sidecar.
 pub fn backup_and_replace_desktop_sidecar(
     raw_path: &Path,
     edits: EditState,
     editing_time_ms: u64,
     start: EditFingerprint,
+    known: &KnownEdits,
 ) -> Result<(PathBuf, SavedSidecar), SidecarError> {
     let _guard = SIDECAR_SAVE_LOCK
         .lock()
@@ -105,10 +139,12 @@ pub fn backup_and_replace_desktop_sidecar(
         encode_with_review_and_editing_time(edits, PhotoReview::default(), editing_time_ms, start)?;
     let backup = create_backup_copy(&path)?;
     atomic_write(&path, &encoded.bytes)?;
+    known.wrote(encoded.edits);
     remove_unused_companions(raw_path, companions);
     let saved = SavedSidecar {
         location: path.display().to_string(),
         edited: encoded.edited,
+        kept: None,
     };
     Ok((backup, saved))
 }
@@ -215,8 +251,14 @@ pub fn reset_desktop_adjustments(
     }
     // Reset, the photo is back at a start: the defaults with its camera look.
     let start = EditFingerprint::of(&edits).map_err(|error| error.to_string())?;
-    save_desktop_with_editing_time(raw_path, edits, editing_time_ms, SidecarStart::Set(start))
-        .map_err(|error| error.to_string())?;
+    save_desktop_with_editing_time(
+        raw_path,
+        edits,
+        editing_time_ms,
+        SidecarStart::Set(start),
+        None,
+    )
+    .map_err(|error| error.to_string())?;
     invalidate_developed_thumbnail_cache(raw_path)?;
     Ok(true)
 }
@@ -231,7 +273,7 @@ pub fn restore_desktop_edits(
     start: SidecarStart,
     editing_time_override_ms: Option<u64>,
 ) -> Result<SavedSidecar, SidecarError> {
-    let saved = save_desktop_impl(raw_path, edits, editing_time_override_ms, start)?;
+    let saved = save_desktop_impl(raw_path, edits, editing_time_override_ms, start, None)?;
     invalidate_developed_thumbnail_cache(raw_path)
         .map_err(|error| SidecarError::Io(std::io::Error::other(error)))?;
     Ok(saved)
@@ -280,6 +322,7 @@ pub fn decode_sidecar_metadata(bytes: &[u8]) -> Result<SidecarMetadata, SidecarE
         editing_time_ms: header.editing_time_ms,
         start,
         edited,
+        stored: StoredEdits::in_sidecar(header.edit_fingerprint),
     })
 }
 

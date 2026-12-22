@@ -28,9 +28,10 @@
 //! beside a photo (AI denoise, people analysis) are not carried: they can be
 //! made again.
 
+use super::conflict::photo_name_of_sidecar;
 use super::{
     decode, encode_with_review_and_editing_time, EditFingerprint, EditState, LoadedSidecar,
-    PhotoReview, SidecarError, MAX_SIDECAR_BYTES, SIDECAR_SUFFIX,
+    PhotoReview, SidecarError, MAX_SIDECAR_BYTES,
 };
 use crate::luts::{LutId, LutLibraryError, LutStore, MAX_CUBE_FILE_BYTES};
 use crate::pipeline::graphics::fonts::{
@@ -508,7 +509,7 @@ impl EditPackage {
 
     /// Reads the package at `path`. A bare sidecar (a file that is not a ZIP
     /// archive) is read as a package of the sidecar alone, made for the
-    /// photo its name names without [`SIDECAR_SUFFIX`].
+    /// photo its name names ([`photo_name_of_sidecar`]).
     pub fn read_path(path: &Path) -> Result<Self, PackageError> {
         let file_name = path
             .file_name()
@@ -538,10 +539,7 @@ impl EditPackage {
         drop(file);
         let sidecar_bytes = super::read_bounded(path)?;
         let sidecar = decode(&sidecar_bytes)?;
-        let name = file_name
-            .strip_suffix(SIDECAR_SUFFIX)
-            .unwrap_or(file_name)
-            .to_owned();
+        let name = photo_name_of_sidecar(file_name).to_owned();
         Ok(Self {
             photo: PackagePhoto { name, bytes: None },
             sidecar_bytes,

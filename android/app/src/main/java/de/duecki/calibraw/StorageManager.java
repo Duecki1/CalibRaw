@@ -762,14 +762,32 @@ final class StorageManager {
             String cachedPath,
             String rawUriText,
             String displayName) throws Exception {
-        File cached = new File(cachedPath);
-        if (!cached.isFile() || cached.length() > MAX_SIDECAR_BYTES) {
-            throw new IllegalStateException("CalibRaw sidecar staging file is missing or too large");
-        }
+        File cached = stagedSidecar(cachedPath);
         Uri rawUri = Uri.parse(rawUriText);
         LibraryStore store = storeOf(rawUri);
         store.verify(rawUri, displayName);
         return store.publishSidecar(cached, rawUri, displayName);
+    }
+
+    /** Keeps a sidecar that is about to be replaced, under the photo's name with {@code suffix}. */
+    String publishRawSidecarCopy(
+            String cachedPath,
+            String rawUriText,
+            String displayName,
+            String suffix) throws Exception {
+        File cached = stagedSidecar(cachedPath);
+        Uri rawUri = Uri.parse(rawUriText);
+        LibraryStore store = storeOf(rawUri);
+        store.verify(rawUri, displayName);
+        return store.publishSidecarCopy(cached, rawUri, displayName, suffix);
+    }
+
+    private static File stagedSidecar(String cachedPath) {
+        File cached = new File(cachedPath);
+        if (!cached.isFile() || cached.length() > MAX_SIDECAR_BYTES) {
+            throw new IllegalStateException("CalibRaw sidecar staging file is missing or too large");
+        }
+        return cached;
     }
 
     /** Where native code writes an XMP sidecar for {@link #publishXmpSidecar}. */

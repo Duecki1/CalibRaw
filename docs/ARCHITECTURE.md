@@ -98,7 +98,16 @@ change that establishes a boundary, not in advance.
   file, every member and the manifest have size limits, member names must be
   relative without `..`, a LUT must hash to its id, and a newer format
   version is refused. A bare `.calibraw` sidecar is read as a package of the
-  sidecar alone.
+  sidecar alone, a kept copy (below) as one for the photo it was kept for.
+- An open photo's edits grow from those its sidecar held when it was opened
+  (`sidecar::KnownEdits`, compared by the header's edit fingerprint). A save
+  that finds other edits there, from another device through a synced folder or
+  another window, first copies that sidecar to
+  `<photo>.conflict-<16 hex digits>.calibraw` beside the photo and then
+  replaces it; when the copy cannot be written, nothing is replaced. Sidecars
+  from v1.4 and older have no fingerprint, so a change from one such sidecar
+  to another goes unnoticed. The library's own writers (reset, paste, import)
+  replace the edits on purpose and do not check.
 - A framed export (`ExportSettings::frame`, `export/frame.rs`) renders the
   photo exactly as without a frame and adds flat borders around its encoded
   rows on their way to the encoder (`FrameWriter`), so tiles, resize and
@@ -289,7 +298,7 @@ not ready (`effect_programs_ready`).
 | Compare reference photo (`app/compare.rs`) | one receiver in `CompareState`; choosing another photo replaces it. A `calibraw-reference-preview` thread renders the photo's saved edits at 2048 px (`load_reference_preview`), or reads its camera preview | none; the replaced receiver is dropped and its result discarded | none; the reference stays while other photos open | error dialog; the reference keeps its filmstrip thumbnail, or the canvas shows the error without one |
 | Text font / Image picture (`app/effect_graphics.rs`) | one request in `EffectGraphicsState`: its picker, then one receiver reading the file (an image is decoded; a font is copied into `fonts/` beside the settings and registered) | another request is refused while one is open | the file goes to the instance that asked while the document and edit revision still match | error dialog |
 | Export watermark image | one receiver in `WatermarkState`: the saved image read at start-up, or a newly chosen one decoded and kept as `watermark.png` beside the settings | none; the card cannot choose another image while a load runs, and a picker result that arrives meanwhile replaces it | none; the watermark is an app setting, not part of a document, and each export takes the image it holds when it starts | error dialog; a saved image that cannot be read turns an image watermark off |
-| Sidecar save | `VecDeque` of requests, one write in flight | none; writes are short | requests carry `generation` and `revision`; stale completions are ignored | failure keeps a recovery request and shows a dialog |
+| Sidecar save | `VecDeque` of requests, one write in flight | none; writes are short | requests carry `generation` and `revision`; stale completions are ignored | failure keeps a recovery request and shows a dialog; edits found in the sidecar that the photo was not opened with are kept in a copy and reported |
 | Mask export (`app/processing_export/mask_export.rs`) | one `ExportTask` of kind `Masks` on a `calibraw-mask-export` thread, from a snapshot of the open photo's source, geometry and applied masks; on Android the files are then published like carousel slides (`SlidePublish`) | the task's `AtomicBool`, checked between strips | none; the snapshot is exported whatever opens next | staged files are discarded; error notice |
 | Edit file export and import (`app/edit_package.rs`) | export: the open photo's edit is captured on the UI thread, a library photo's read by the media-library job; the package is built and written atomically on a worker, on Android to the cache and then copied to the picked document by `DocumentSaver`. Import: the file is read and its fonts installed on a worker, its LUT added to the library, then the edit is restored as a reset is (same photo) or pasted with every group (another photo) | none; one export, one import at a time | the target photo is checked again before the edit is applied | error dialog; missing resources are named in a notice |
 | Library adjustment actions | one media-library job waits for earlier sidecar and rating saves, then reads or updates the selected photos on a worker. The UI captures the open edit and applies a transfer to the open photo last | a modal holds conflicting input while the job runs | the open photo is checked again on completion | each failed photo is reported alongside the successful count |
@@ -335,6 +344,7 @@ GPU readbacks wait on one-slot channels.
 | font registry (`RwLock`) | `calibraw_core::pipeline::graphics::fonts` | the UI thread writes at startup and the import worker when a font is imported; previews, exports and thumbnails read while laying out text | the imported fonts by id; never held while a font file is read or parsed |
 | text layout cache (`Mutex`) | `calibraw_core::pipeline::graphics::text_layout` | every thread that packs or draws Text | the last 16 laid-out blocks; held only to look one up or store it, never while shaping |
 | `SIDECAR_SAVE_LOCK` | `calibraw_core::sidecar::files` | sidecar writers | one sidecar write at a time |
+| `KnownEdits` (`Mutex`) | the open photo's `PersistenceState`, shared by its save requests | the save worker; the UI thread when it replaces an unreadable sidecar | which edits the photo's sidecar was last known to hold; a leaf lock, held only to read or replace the value |
 | Lensfun lock (`DATABASE`) | `calibraw_core::pipeline::lensfun` | every lens correction and lens catalog | Lensfun keeps unsynchronized global state, so one thread at a time loads, looks up and configures; the database loads once and stays; a configured correction's pixel passes run without it. A leaf lock |
 | decoded-RAW cache state and condvar | `DecodedRawCache` | document loads and the prefetch worker | short critical sections; decodes run unlocked, and a second request for a decoding entry waits on the condvar |
 | per-entry lens-correction slot | `DecodedRaw` | document loads and the prefetch worker | held while correcting, so one correction per selection runs at a time |

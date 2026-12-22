@@ -710,6 +710,17 @@ final class TreeLibraryStore implements LibraryStore {
     }
 
     @Override
+    public String publishSidecarCopy(File cached, Uri raw, String displayName, String suffix)
+            throws Exception {
+        Place place = place(raw, displayName);
+        String name = AndroidStorageContract.companionDisplayName(displayName, suffix);
+        synchronized (sidecarWrites) {
+            replaceDocument(place.folder, name, cached);
+        }
+        return displayPath(place.folder, name);
+    }
+
+    @Override
     public void publishXmp(File cached, Uri raw, String displayName, boolean basename)
             throws Exception {
         Place place = place(raw, displayName);

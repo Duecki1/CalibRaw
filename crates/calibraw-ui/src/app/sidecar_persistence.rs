@@ -246,6 +246,7 @@ impl CalibRawApp {
             review: self.develop.review,
             review_changed,
             start,
+            known: self.persistence.known_edits.clone(),
         };
         if let Some(index) = self
             .persistence
@@ -531,6 +532,9 @@ impl CalibRawApp {
         if let Ok(saved) = &event.result {
             self.library
                 .show_saved_edit_state(&(&event.target).into(), saved.edited);
+            if let Some(kept) = &saved.kept {
+                self.report_kept_edits(&event.target, kept);
+            }
         }
         if event.job.generation == self.persistence.document_generation {
             match event.result {
@@ -650,6 +654,7 @@ pub(super) fn save_sidecar_request(
                 request.edits,
                 request.editing_time_ms,
                 request.start,
+                Some(&request.known),
             )
         }
         crate::sidecar::SidecarTarget::Android {
@@ -668,6 +673,7 @@ pub(super) fn save_sidecar_request(
                 request.review,
                 request.editing_time_ms,
                 request.start,
+                Some(&request.known),
             )
         }
     }

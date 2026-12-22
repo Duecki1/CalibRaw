@@ -2514,5 +2514,7 @@
   "About {hours} h {minutes} min left": "Ca. {hours} t {minutes} min tilbage",
   "Open CalibRaw to continue.": "Åbn CalibRaw for at fortsætte.",
   "Interrupted: {task}": "Afbrudt: {task}",
-  "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw blev lukket, før dette var færdigt. Åbn appen for at starte igen."
+  "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw blev lukket, før dette var færdigt. Åbn appen for at starte igen.",
+  "Another version was kept": "En anden version blev bevaret",
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "De gemte redigeringer af {photo} blev ændret, mens fotoet var åbent, for eksempel på en synkroniseret enhed. Dine redigeringer er gemt, og den anden version blev bevaret som {location}. Hvis du vil bruge den version, skal du vælge “{import_edit}” og derefter denne fil."
 }

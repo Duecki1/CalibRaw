@@ -2514,5 +2514,7 @@
   "About {hours} h {minutes} min left": "लगभग {hours} घंटे {minutes} मिनट बाकी",
   "Open CalibRaw to continue.": "जारी रखने के लिए CalibRaw खोलें।",
   "Interrupted: {task}": "रुक गया: {task}",
-  "CalibRaw was closed before this was done. Open it to start again.": "यह पूरा होने से पहले CalibRaw बंद हो गया। फिर से शुरू करने के लिए इसे खोलें।"
+  "CalibRaw was closed before this was done. Open it to start again.": "यह पूरा होने से पहले CalibRaw बंद हो गया। फिर से शुरू करने के लिए इसे खोलें।",
+  "Another version was kept": "दूसरा संस्करण सुरक्षित रखा गया",
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo} के खुले रहने के दौरान उसके सहेजे गए संपादन बदल गए, जैसे किसी सिंक किए गए डिवाइस पर। आपके संपादन सहेज लिए गए हैं और दूसरा संस्करण {location} के रूप में रखा गया है। उस संस्करण का उपयोग करने के लिए “{import_edit}” चुनें और यह फ़ाइल चुनें।"
 }

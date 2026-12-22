@@ -55,6 +55,9 @@ pub(crate) enum ErrorKind {
     Perspective,
     Settings,
     EditNotApplied,
+    /// The photo's sidecar held edits saved by someone else, which were kept
+    /// in a copy.
+    OtherEditsKept,
     /// An edit file could not be saved.
     EditExport,
     /// An edit file could not be read or applied.
@@ -109,6 +112,7 @@ impl ErrorKind {
             Self::Perspective => tr("Perspective correction failed"),
             Self::Settings => tr("Settings error"),
             Self::EditNotApplied => tr("Edit not applied"),
+            Self::OtherEditsKept => tr("Another version was kept"),
             Self::EditExport => tr("Edit not exported"),
             Self::EditImport => tr("Edit not imported"),
             Self::LibraryAdjustments => tr("Library adjustment failed"),

@@ -91,13 +91,12 @@ pub(super) fn combine_components<'a>(
 
 /// Rasterizes an area part, which reads no subject refinement and no
 /// lens-corrected coordinates.
-fn rasterize_part(part: &MaskComponent, extent: [u32; 2], image: [u32; 2]) -> Vec<f32> {
+fn rasterize_part(part: &MaskComponent, extent: [u32; 2], image: RasterImage) -> Vec<f32> {
     rasterize_component(
         part,
         extent[0],
         extent[1],
-        image[0],
-        image[1],
+        image,
         &SubjectRefinement::default(),
         None,
     )
@@ -157,7 +156,7 @@ impl Area {
             return Vec::new();
         }
         let parts = cropped_parts(&self.parts, region, full);
-        let image = [region[2].max(1), region[3].max(1)];
+        let image = RasterImage::region(region, full);
         combine_components(parts.iter(), len, |part| {
             rasterize_part(part, extent, image)
         })
@@ -207,7 +206,7 @@ pub fn object_prompt_coverage<'a>(
     if pending.is_empty() || len == 0 {
         return None;
     }
-    let image = [region[2].max(1), region[3].max(1)];
+    let image = RasterImage::region(region, full);
     let mut combined = vec![0.0f32; len];
     for part in cropped_parts(&pending, region, full).iter() {
         // Without a mask, an Object part rasterizes its prompt.

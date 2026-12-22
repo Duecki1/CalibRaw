@@ -41,7 +41,7 @@ pub fn raw_companion_paths(raw_path: &Path) -> [PathBuf; 4] {
     ]
 }
 
-fn path_beside_raw(raw_path: &Path, suffix: &str) -> PathBuf {
+pub(super) fn path_beside_raw(raw_path: &Path, suffix: &str) -> PathBuf {
     let mut path: OsString = raw_path.as_os_str().to_owned();
     path.push(suffix);
     PathBuf::from(path)

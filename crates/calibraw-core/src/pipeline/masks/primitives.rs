@@ -293,8 +293,7 @@ impl SubjectRefinement {
         let space = MaskRasterSpace::new(
             raw_ai_mask.width,
             raw_ai_mask.height,
-            raw_ai_mask.width,
-            raw_ai_mask.height,
+            RasterImage::whole(raw_ai_mask.width, raw_ai_mask.height),
         );
         let mut probability = raw_ai_mask
             .pixels

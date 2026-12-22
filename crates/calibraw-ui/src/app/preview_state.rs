@@ -431,6 +431,9 @@ pub(crate) struct LoadedPreview {
     pub(super) starts_unedited: bool,
     /// The photo's start; `None` for a reload, which keeps the open photo's.
     pub(super) start: Option<DocumentStart>,
+    /// The edits its sidecar held; `None` for a reload, whose edits still
+    /// grow from what the open photo's saves wrote.
+    pub(super) known_edits: Option<crate::sidecar::KnownEdits>,
 }
 
 pub(crate) struct PreparedPreviewRebuild {

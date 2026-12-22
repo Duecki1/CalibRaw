@@ -2514,5 +2514,7 @@
   "About {hours} h {minutes} min left": "Aproximativ {hours} h {minutes} min rămase",
   "Open CalibRaw to continue.": "Deschide CalibRaw pentru a continua.",
   "Interrupted: {task}": "Întrerupt: {task}",
-  "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw s-a închis înainte de finalizare. Deschide-l pentru a începe din nou."
+  "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw s-a închis înainte de finalizare. Deschide-l pentru a începe din nou.",
+  "Another version was kept": "S-a păstrat o altă versiune",
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "Editările salvate ale fotografiei {photo} s-au schimbat cât timp era deschisă, de exemplu pe un dispozitiv sincronizat. Editările tale sunt salvate, iar cealaltă versiune a fost păstrată ca {location}. Pentru a folosi acea versiune, alege „{import_edit}” și selectează acest fișier."
 }

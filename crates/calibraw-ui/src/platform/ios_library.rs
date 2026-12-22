@@ -6,8 +6,8 @@ use calibraw_core::pipeline::{
     is_supported_image_path, load_raw_display_dimensions, load_raw_thumbnail, RawThumbnail,
 };
 use calibraw_core::sidecar::{
-    self, EditState, LoadedSidecar, PhotoReview, SavedSidecar, SidecarError, SidecarMetadata,
-    SidecarStart,
+    self, EditState, KnownEdits, LoadedSidecar, PhotoReview, SavedSidecar, SidecarError,
+    SidecarMetadata, SidecarStart,
 };
 use calibraw_core::thumbnail_cache;
 use std::fs::{self, File, OpenOptions};
@@ -489,9 +489,12 @@ impl IosLibrary {
         Ok(SavedSidecar {
             location: format!("{uri}{}", sidecar::SIDECAR_SUFFIX),
             edited: saved.edited,
+            kept: None,
         })
     }
 
+    // As `Platform::save_sidecar_with_review_and_editing_time`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn save_sidecar_with_review_and_editing_time(
         &self,
         uri: &str,
@@ -500,6 +503,7 @@ impl IosLibrary {
         review: PhotoReview,
         editing_time_ms: u64,
         start: SidecarStart,
+        known: Option<&KnownEdits>,
     ) -> Result<SavedSidecar, SidecarError> {
         let _state = self.state().map_err(sidecar_error)?;
         let raw = self.photo(uri).map_err(sidecar_error)?;
@@ -508,18 +512,27 @@ impl IosLibrary {
                 "rating must be between 0 and 5".to_owned(),
             ));
         }
-        let recorded = sidecar::load_sidecar_metadata(&raw)?.start;
+        let found = sidecar::load_sidecar_metadata(&raw)?;
         let uses_ai_denoise = edits.exposure.ai_denoise_enabled;
         let uses_people = sidecar::uses_people_analysis(&edits);
         let encoded = sidecar::encode_with_review_and_editing_time(
             edits,
             review,
             editing_time_ms,
-            start.fingerprint(recorded)?,
+            start.fingerprint(found.start)?,
         )?;
+        let kept = match known {
+            Some(known) if known.would_lose(&found, encoded.edits) => {
+                sidecar::keep_sidecar_copy(&raw)?
+            }
+            _ => None,
+        };
         calibraw_core::file_ops::write_atomically(&sidecar::sidecar_path_for_raw(&raw), |file| {
             file.write_all(&encoded.bytes).map_err(SidecarError::Io)
         })?;
+        if let Some(known) = known {
+            known.wrote(encoded.edits);
+        }
         if !uses_ai_denoise {
             remove_optional(&sidecar::ai_denoise_path_for_raw(&raw)).map_err(sidecar_error)?;
         }
@@ -530,6 +543,12 @@ impl IosLibrary {
         Ok(SavedSidecar {
             location: format!("{uri}{}", sidecar::SIDECAR_SUFFIX),
             edited: encoded.edited,
+            kept: kept.map(|copy| {
+                copy.file_name()
+                    .unwrap_or(copy.as_os_str())
+                    .to_string_lossy()
+                    .into_owned()
+            }),
         })
     }
 
@@ -554,6 +573,7 @@ impl IosLibrary {
                 sidecar::default_edit_state(),
                 time,
                 sidecar::SidecarStart::Set(start),
+                None,
             )
             .map_err(|error| error.to_string())?;
         }

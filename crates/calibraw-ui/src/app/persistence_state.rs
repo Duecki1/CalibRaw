@@ -16,6 +16,8 @@ pub(crate) struct SidecarSaveRequest {
     /// first, as the rating saver does for other photos.
     pub(super) review_changed: bool,
     pub(super) start: crate::sidecar::SidecarStart,
+    /// The photo's [`PersistenceState::known_edits`].
+    pub(super) known: crate::sidecar::KnownEdits,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +80,9 @@ pub(crate) struct PersistenceState {
     pub(crate) lens_restore_masks: Option<MaskStack>,
     pub(crate) sidecar_target: Option<crate::sidecar::SidecarTarget>,
     pub(crate) document_start: DocumentStart,
+    /// The edits the open photo's sidecar held when it was opened, then what
+    /// its saves wrote. A save that finds others keeps them in a copy.
+    pub(crate) known_edits: crate::sidecar::KnownEdits,
     /// Identifies the open document. It increases whenever another document
     /// is installed, and document-bound jobs record the value they started with.
     pub(crate) document_generation: u64,

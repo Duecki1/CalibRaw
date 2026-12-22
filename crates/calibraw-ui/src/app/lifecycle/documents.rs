@@ -610,6 +610,9 @@ impl CalibRawApp {
                 if let Some(start) = loaded.start {
                     self.persistence.document_start = start;
                 }
+                if let Some(known) = loaded.known_edits {
+                    self.persistence.known_edits = known;
+                }
                 self.install_sidecar_target(
                     loaded.sidecar_target,
                     loaded.document_generation,

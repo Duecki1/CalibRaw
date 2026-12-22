@@ -137,6 +137,7 @@ fn write_review(platform: &dyn Platform, request: &ReviewSave) -> Result<PhotoRe
                     review,
                     request.editing_time_ms.unwrap_or(editing_time_ms),
                     crate::sidecar::SidecarStart::Keep,
+                    None,
                 )
                 .map_err(|error| error.to_string())?;
             Ok(review)

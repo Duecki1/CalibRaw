@@ -2514,5 +2514,7 @@
   "About {hours} h {minutes} min left": "Залишилося близько {hours} год {minutes} хв",
   "Open CalibRaw to continue.": "Відкрийте CalibRaw, щоб продовжити.",
   "Interrupted: {task}": "Перервано: {task}",
-  "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw закрився до завершення. Відкрийте його, щоб почати знову."
+  "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw закрився до завершення. Відкрийте його, щоб почати знову.",
+  "Another version was kept": "Іншу версію збережено окремо",
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "Збережені корекції {photo} змінилися, поки фотографію було відкрито, наприклад на синхронізованому пристрої. Ваші корекції збережено, а іншу версію залишено у файлі {location}. Щоб використати її, виберіть «{import_edit}» і вкажіть цей файл."
 }

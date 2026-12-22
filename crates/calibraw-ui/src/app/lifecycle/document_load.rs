@@ -280,6 +280,13 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
     } = source;
     drop(raw_fd_guard);
 
+    // An unreadable sidecar holds no edits this photo's could have grown from.
+    let known_edits = reload_edits.is_none().then(|| {
+        crate::sidecar::KnownEdits::new(match &loaded_sidecar {
+            Ok(Some(loaded)) => loaded.stored,
+            Ok(None) | Err(_) => crate::sidecar::StoredEdits::None,
+        })
+    });
     let edits = InitialEdits::resolve(
         reload_edits,
         editing_time_override_ms,
@@ -611,6 +618,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             geometry,
             starts_unedited,
             start,
+            known_edits,
         })
     })();
 

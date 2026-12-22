@@ -124,8 +124,7 @@ pub(super) fn rasterize_component(
     component: &MaskComponent,
     width: u32,
     height: u32,
-    image_width: u32,
-    image_height: u32,
+    image: RasterImage,
     subject_refinement: &SubjectRefinement,
     corrected_uv: Option<&[[f32; 2]]>,
 ) -> Vec<f32> {
@@ -154,14 +153,13 @@ pub(super) fn rasterize_component(
         _ => false,
     };
     if needs_isotropic_grid {
-        let space = MaskRasterSpace::new(width, height, image_width, image_height);
+        let space = MaskRasterSpace::new(width, height, image);
         if let Some([internal_width, internal_height]) = space.isotropic_extent() {
             let coverage = rasterize_component_internal(
                 component,
                 internal_width,
                 internal_height,
-                image_width,
-                image_height,
+                image,
                 subject_refinement,
                 None,
             );
@@ -172,8 +170,7 @@ pub(super) fn rasterize_component(
         component,
         width,
         height,
-        image_width,
-        image_height,
+        image,
         subject_refinement,
         corrected_uv,
     )
@@ -218,12 +215,11 @@ fn rasterize_component_internal(
     component: &MaskComponent,
     width: u32,
     height: u32,
-    image_width: u32,
-    image_height: u32,
+    image: RasterImage,
     subject_refinement: &SubjectRefinement,
     corrected_uv: Option<&[[f32; 2]]>,
 ) -> Vec<f32> {
-    let mut space = MaskRasterSpace::new(width, height, image_width, image_height);
+    let mut space = MaskRasterSpace::new(width, height, image);
     space.corrected_uv = corrected_uv;
     match &component.geometry {
         MaskGeometry::Fullscreen => {
@@ -631,18 +627,46 @@ fn sample_rgb<T: Copy + Default + Send>(
     )
 }
 
+/// The image a raster covers: a whole photo, or the region of it that the
+/// mask geometry was cropped to ([`RegionCrop`]).
+#[derive(Clone, Copy)]
+pub(super) struct RasterImage {
+    pub(super) size: [u32; 2],
+    /// How much the crop enlarged sizes measured against the shorter edge
+    /// ([`RegionCrop::image_scale`]); 1 for a whole photo. A limit on such a
+    /// size grows by it too.
+    pub(super) crop_scale: f32,
+}
+
+impl RasterImage {
+    pub(super) const fn whole(width: u32, height: u32) -> Self {
+        Self {
+            size: [width, height],
+            crop_scale: 1.0,
+        }
+    }
+
+    /// The native region `[x, y, width, height]` of an image of `full` pixels.
+    pub(super) fn region(region: [u32; 4], full: [u32; 2]) -> Self {
+        Self {
+            size: [region[2].max(1), region[3].max(1)],
+            crop_scale: RegionCrop::new(region, full).image_scale(),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct MaskRasterSpace<'a> {
     pub(super) raster: [u32; 2],
-    pub(super) image: [u32; 2],
+    pub(super) image: RasterImage,
     corrected_uv: Option<&'a [[f32; 2]]>,
 }
 
 impl MaskRasterSpace<'_> {
-    pub(super) const fn new(width: u32, height: u32, image_width: u32, image_height: u32) -> Self {
+    pub(super) const fn new(width: u32, height: u32, image: RasterImage) -> Self {
         Self {
             raster: [width, height],
-            image: [image_width, image_height],
+            image,
             corrected_uv: None,
         }
     }
@@ -686,7 +710,7 @@ impl MaskRasterSpace<'_> {
 
     fn isotropic_extent(self) -> Option<[u32; 2]> {
         let [width, height] = self.raster;
-        let [image_width, image_height] = self.image;
+        let [image_width, image_height] = self.image.size;
         if width == 0 || height == 0 || image_width == 0 || image_height == 0 {
             return None;
         }

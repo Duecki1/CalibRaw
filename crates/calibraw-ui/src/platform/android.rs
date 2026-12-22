@@ -11,7 +11,7 @@ use super::{GamepadButton, GamepadInput, GamepadStick, PlatformCaps};
 use crate::pipeline::RawThumbnail;
 use crate::sidecar::xmp_review::{XmpReview, XmpSidecarName};
 use crate::sidecar::{
-    EditState, LoadedSidecar, PhotoCompanion, PhotoReview, SavedSidecar, SidecarError,
+    EditState, KnownEdits, LoadedSidecar, PhotoCompanion, PhotoReview, SavedSidecar, SidecarError,
     SidecarMetadata, SidecarStart, SidecarSummary,
 };
 use calibraw_core::display_metadata_cache::XmpSidecarStamps;
@@ -703,6 +703,7 @@ impl Platform for AndroidPlatform {
         review: PhotoReview,
         editing_time_ms: u64,
         start: SidecarStart,
+        known: Option<&KnownEdits>,
     ) -> Result<SavedSidecar, SidecarError> {
         calibraw_ffi::save_android_with_review_and_editing_time(
             &self.app,
@@ -712,6 +713,7 @@ impl Platform for AndroidPlatform {
             review,
             editing_time_ms,
             start,
+            known,
         )
     }
 

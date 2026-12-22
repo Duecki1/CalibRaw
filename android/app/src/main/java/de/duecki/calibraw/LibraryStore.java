@@ -120,6 +120,13 @@ interface LibraryStore {
     String publishSidecar(File cached, Uri raw, String displayName) throws Exception;
 
     /**
+     * Saves {@code cached} beside the photo, under the photo's name with {@code suffix}, and
+     * returns where it was saved.
+     */
+    String publishSidecarCopy(File cached, Uri raw, String displayName, String suffix)
+            throws Exception;
+
+    /**
      * The photo's XMP sidecar as {@link AndroidStorageContract#xmpDisplayName} names it, or null
      * when it has none.
      */

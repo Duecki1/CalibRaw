@@ -38,6 +38,37 @@ impl CalibRawApp {
         self.egui_ctx.request_repaint();
     }
 
+    /// Tells that a save of `target` found edits saved over the ones it was
+    /// opened with, and kept them at `location`.
+    pub(in crate::app) fn report_kept_edits(
+        &mut self,
+        target: &crate::sidecar::SidecarTarget,
+        location: &str,
+    ) {
+        let photo = match target {
+            crate::sidecar::SidecarTarget::Desktop { raw_path } => raw_path
+                .file_name()
+                .unwrap_or(raw_path.as_os_str())
+                .to_string_lossy()
+                .into_owned(),
+            crate::sidecar::SidecarTarget::Android { display_name, .. } => display_name.clone(),
+        };
+        calibraw_core::diagnostics::record(
+            "A sidecar changed while its photo was open; its edits were kept in a copy",
+        );
+        self.report_error(
+            ErrorKind::OtherEditsKept,
+            tr_fmt(
+                "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.",
+                &[
+                    ("photo", &photo),
+                    ("location", &location),
+                    ("import_edit", &tr("Import edit…")),
+                ],
+            ),
+        );
+    }
+
     pub(in crate::app) fn show_sidecar_save_error_dialog(&mut self, ctx: &egui::Context) {
         let Some(message) = self.persistence.sidecar_save_error_dialog.clone() else {
             return;
@@ -132,6 +163,7 @@ impl CalibRawApp {
                 edits,
                 editing_time_ms,
                 start,
+                &request.known,
             )
         });
         match replaced {

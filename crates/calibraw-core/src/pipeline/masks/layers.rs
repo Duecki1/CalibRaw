@@ -4,7 +4,7 @@ use super::*;
 use half::slice::{HalfBitsSliceExt, HalfFloatSliceExt};
 
 impl MaskStack {
-    pub fn cropped_for_region(
+    fn cropped_for_region(
         &self,
         x: u32,
         y: u32,
@@ -77,8 +77,7 @@ impl MaskStack {
             layer,
             atlas_width,
             atlas_height,
-            image_width,
-            image_height,
+            RasterImage::whole(image_width, image_height),
             None,
         )
     }
@@ -88,8 +87,7 @@ impl MaskStack {
         layer: usize,
         atlas_width: u32,
         atlas_height: u32,
-        image_width: u32,
-        image_height: u32,
+        image: RasterImage,
         corrected_uv: Option<&[[f32; 2]]>,
     ) -> Vec<f32> {
         let len = atlas_width as usize * atlas_height as usize;
@@ -105,8 +103,7 @@ impl MaskStack {
                 component,
                 atlas_width,
                 atlas_height,
-                image_width,
-                image_height,
+                image,
                 &self.subject_refinement,
                 corrected_uv,
             )
@@ -282,7 +279,7 @@ impl MaskStack {
             mask_index,
             component_index,
             extent,
-            [region[2].max(1), region[3].max(1)],
+            RasterImage::region(region, full_size),
             corrected_uv.as_deref().map(Vec::as_slice),
         )
     }
@@ -300,7 +297,7 @@ impl MaskStack {
             mask_index,
             component_index,
             [width, height],
-            [image_width, image_height],
+            RasterImage::whole(image_width, image_height),
             None,
         )
     }
@@ -310,11 +307,10 @@ impl MaskStack {
         mask_index: usize,
         component_index: usize,
         extent: [u32; 2],
-        image_size: [u32; 2],
+        image: RasterImage,
         corrected_uv: Option<&[[f32; 2]]>,
     ) -> Vec<u8> {
         let [width, height] = extent;
-        let [image_width, image_height] = image_size;
         let Some(component) = self
             .masks
             .get(mask_index)
@@ -326,8 +322,7 @@ impl MaskStack {
             component,
             width,
             height,
-            image_width,
-            image_height,
+            image,
             &self.subject_refinement,
             corrected_uv,
         );
@@ -432,8 +427,7 @@ impl MaskRegion<'_> {
             layer,
             extent[0],
             extent[1],
-            region[2].max(1),
-            region[3].max(1),
+            RasterImage::region(region, self.full_size),
             corrected_uv.as_deref().map(Vec::as_slice),
         )
     }

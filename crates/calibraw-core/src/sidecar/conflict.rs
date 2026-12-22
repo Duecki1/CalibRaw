@@ -1,0 +1,89 @@
+//! Edits saved over an open photo's by someone else: another device through a
+//! synced folder, or another CalibRaw window.
+//!
+//! An open photo is edited in memory from what its sidecar held when it was
+//! opened, and each save replaces the whole sidecar. A save therefore checks
+//! first that the sidecar still holds the edits the photo's own edits grew
+//! from ([`KnownEdits`]). When it holds others, they are copied to
+//! `<photo>.conflict-<16 hexadecimal digits>.calibraw` beside it, and only
+//! then replaced, so neither version is lost. The copy is an ordinary sidecar
+//! that can be imported onto its photo.
+
+use super::*;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// Between a photo's name and the 16 hexadecimal digits of a kept copy.
+const CONFLICT_MARKER: &str = ".conflict-";
+
+/// Which edits a sidecar holds, as far as its header tells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StoredEdits {
+    /// There is no sidecar, or it could not be read.
+    #[default]
+    None,
+    /// A sidecar written before edit fingerprints. Two of them cannot be told
+    /// apart.
+    Unrecorded,
+    Recorded(EditFingerprint),
+}
+
+impl StoredEdits {
+    /// What a sidecar whose header has `edit_fingerprint` holds.
+    pub(super) fn in_sidecar(edit_fingerprint: Option<EditFingerprint>) -> Self {
+        edit_fingerprint.map_or(Self::Unrecorded, Self::Recorded)
+    }
+}
+
+/// The edits the open photo's sidecar held when it was last read or written
+/// for it. Clones share the value: every save of the photo carries one, so a
+/// save knows what the one before it wrote.
+#[derive(Clone, Debug, Default)]
+pub struct KnownEdits(Arc<Mutex<StoredEdits>>);
+
+impl KnownEdits {
+    pub fn new(stored: StoredEdits) -> Self {
+        Self(Arc::new(Mutex::new(stored)))
+    }
+
+    /// Records that a save of the photo wrote `edits`.
+    pub fn wrote(&self, edits: EditFingerprint) {
+        *self.stored() = StoredEdits::Recorded(edits);
+    }
+
+    /// Whether replacing the sidecar `found` with `edits` would lose edits
+    /// saved since by someone else. A sidecar at its photo's start, such as
+    /// one a rating made, holds none.
+    pub fn would_lose(&self, found: &SidecarMetadata, edits: EditFingerprint) -> bool {
+        found.edited
+            && found.stored != *self.stored()
+            && found.stored != StoredEdits::Recorded(edits)
+    }
+
+    fn stored(&self) -> MutexGuard<'_, StoredEdits> {
+        // The value is replaced whole, so a poisoned lock is usable.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What the copy that keeps the sidecar `bytes` adds to its photo's name. The
+/// same bytes get the same name, so keeping them twice leaves one copy.
+pub fn conflict_copy_suffix(bytes: &[u8]) -> String {
+    let mut hasher = Fnv1a::new();
+    // Hashing a slice never fails.
+    let _ = hasher.write_all(bytes);
+    format!("{CONFLICT_MARKER}{:016x}{SIDECAR_SUFFIX}", hasher.finish())
+}
+
+/// The name of the photo the sidecar called `file_name` belongs to; a kept
+/// copy belongs to the photo it was kept for.
+pub(super) fn photo_name_of_sidecar(file_name: &str) -> &str {
+    let name = file_name.strip_suffix(SIDECAR_SUFFIX).unwrap_or(file_name);
+    match name.rsplit_once(CONFLICT_MARKER) {
+        Some((photo, digits))
+            if digits.len() == 16 && digits.bytes().all(|digit| digit.is_ascii_hexdigit()) =>
+        {
+            photo
+        }
+        _ => name,
+    }
+}
