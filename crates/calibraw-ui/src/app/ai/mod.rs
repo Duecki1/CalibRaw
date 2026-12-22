@@ -31,6 +31,7 @@ mod generated;
 mod models;
 mod object;
 mod people;
+mod preview_memory;
 mod source;
 mod state;
 mod tasks;

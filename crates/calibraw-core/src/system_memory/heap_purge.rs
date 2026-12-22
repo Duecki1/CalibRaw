@@ -1,5 +1,6 @@
 //! Android (Bionic), Linux (glibc): returning the allocator's free pages on a
-//! background thread (`super::release_free_heap`).
+//! background thread (`super::release_free_heap`), and on Android as soon as
+//! they are freed (`super::PromptHeapRelease`).
 
 use std::{ffi::c_int, sync::mpsc, sync::OnceLock, time::Instant};
 
@@ -46,15 +47,61 @@ fn purge_allocator() -> bool {
     const M_PURGE_ALL: c_int = -104;
     /// Purges free memory outside the threads' caches (API 28+).
     const M_PURGE: c_int = -101;
+    // Both options ignore the value.
+    set_malloc_option(M_PURGE_ALL, 0) || set_malloc_option(M_PURGE, 0)
+}
+
+/// Sets a Bionic allocator option; `false` when this Android does not have it.
+#[cfg(target_os = "android")]
+fn set_malloc_option(option: c_int, value: c_int) -> bool {
     extern "C" {
         /// Bionic's `mallopt`, available since API 26: 1 on success, 0 for
         /// an option this Android does not have.
         fn mallopt(option: c_int, value: c_int) -> c_int;
     }
-    // SAFETY: `mallopt` only reads its two integers. Both options ignore the
-    // value, are thread-safe, and an Android without one returns 0 and
-    // changes nothing.
-    unsafe { mallopt(M_PURGE_ALL, 0) == 1 || mallopt(M_PURGE, 0) == 1 }
+    // SAFETY: `mallopt` only reads its two integers and is thread-safe. An
+    // Android without the option returns 0 and changes nothing. The callers
+    // pass only values Bionic's malloc.h documents, as some versions abort
+    // on others.
+    unsafe { mallopt(option, value) == 1 }
+}
+
+/// Counts the live `super::PromptHeapRelease`s. Its lock also orders the
+/// changes of the process-wide setting.
+#[cfg(target_os = "android")]
+static PROMPT_RELEASES: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
+#[cfg(target_os = "android")]
+pub(super) fn begin_prompt_release() {
+    let mut releases = PROMPT_RELEASES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *releases == 0 {
+        set_page_retention(false);
+    }
+    *releases += 1;
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn end_prompt_release() {
+    let mut releases = PROMPT_RELEASES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *releases = releases.saturating_sub(1);
+    if *releases == 0 {
+        set_page_retention(true);
+    }
+}
+
+/// Whether the allocator keeps freed pages for a while, as the zygote sets it
+/// for every app (`PreApplicationInit` in Android's
+/// core/jni/com_android_internal_os_Zygote.cpp), or returns them at once.
+#[cfg(target_os = "android")]
+fn set_page_retention(keep: bool) {
+    /// 0 returns unused pages immediately, 1 at a device-specific interval
+    /// (Bionic's malloc.h, API 27+).
+    const M_DECAY_TIME: c_int = -100;
+    set_malloc_option(M_DECAY_TIME, c_int::from(keep));
 }
 
 /// Returns the allocator's free pages; `false` when it could not.

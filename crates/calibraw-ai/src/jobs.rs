@@ -8,6 +8,7 @@ use crate::registry::install::{ModelDownloadProgress, ModelInstallSpec};
 use crate::registry::ModelSpec;
 use crate::run_times::JobRuns;
 use anyhow::Result;
+use calibraw_core::system_memory::PromptHeapRelease;
 use std::{
     panic::AssertUnwindSafe,
     path::Path,
@@ -140,6 +141,9 @@ where
         .name(kind.thread.to_owned())
         .spawn(move || {
             let started = Instant::now();
+            // Memory a model frees between its nodes must not stay with the
+            // process, where the system may end the app for it.
+            let heap_release = PromptHeapRelease::begin();
             let runs = JobRuns::begin();
             let result = std::panic::catch_unwind(AssertUnwindSafe(|| run(&context)))
                 .unwrap_or_else(|panic| {
@@ -152,6 +156,7 @@ where
                 });
             let seconds = started.elapsed().as_secs_f64();
             runs.end(result.is_ok());
+            drop(heap_release);
             calibraw_core::diagnostics::record(match &result {
                 Ok(_) => format!("AI job {} finished in {seconds:.2} s", kind.thread),
                 Err(error) => format!(

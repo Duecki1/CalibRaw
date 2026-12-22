@@ -7,7 +7,9 @@
 //! continues ([`MaskSourceUse`]). Desktops render a graph of their own.
 //! Constrained memory has none to spare for it, so the fitted preview's
 //! worker renders the source in the preview's graph and then the edit again,
-//! while the canvas shows its copy of the last picture.
+//! while the canvas shows its copy of the last picture. Where the models that
+//! wait for the source need the graph's memory, the worker releases the graph
+//! instead (`preview_memory.rs`).
 
 use super::*;
 use crate::app::processing_export::ReferenceCapture;
@@ -209,7 +211,7 @@ impl CalibRawApp {
         else {
             return;
         };
-        if in_fitted_graph && self.preview.fitted_rendering() {
+        if in_fitted_graph && (self.preview.fitted_rendering() || self.released_preview_returns()) {
             return;
         }
         let started = if in_fitted_graph {
@@ -227,6 +229,22 @@ impl CalibRawApp {
         if let Some(capture) = self.masks.source_capture.as_mut() {
             capture.work = CaptureWork::Running(receiver);
         }
+    }
+
+    /// Whether a model runs once the source being captured is there.
+    fn captured_source_feeds_models(&self) -> bool {
+        self.masks.source_capture.as_ref().is_some_and(|capture| {
+            capture.waiting.iter().any(|then| match then {
+                MaskSourceUse::Generated(_)
+                | MaskSourceUse::People(_)
+                | MaskSourceUse::Object(_) => true,
+                MaskSourceUse::AiUpdate => self.masks.stack.content_dependencies().needs_ai(),
+                MaskSourceUse::Ranges
+                | MaskSourceUse::PeopleComposes
+                | MaskSourceUse::PeopleChips
+                | MaskSourceUse::ObjectStrokes => false,
+            })
+        })
     }
 
     fn capture_in_own_graph(
@@ -285,7 +303,11 @@ impl CalibRawApp {
             remove: Arc::clone(&self.inpaint.edits),
             captured: sender,
         };
-        self.render_reference_in_fitted_graph(reference, full_raw, render_state);
+        if self.captured_source_feeds_models() && self.memory_is_short_for_models() {
+            self.release_previews_after_capture(reference, full_raw, render_state);
+        } else {
+            self.render_reference_in_fitted_graph(reference, full_raw, render_state);
+        }
         Ok(receiver)
     }
 

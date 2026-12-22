@@ -225,6 +225,8 @@ pub(crate) struct AiState {
     /// image that has since changed. Persisted as `ai_masks_need_update`.
     pub(crate) update_needed: bool,
     pub(crate) update: Option<AiUpdate>,
+    /// Decided as each content job starts, see `ai_holds_preview_memory`.
+    pub(super) needs_preview_memory: bool,
     pub(crate) runtime_mode: OnnxRuntimeMode,
     /// The library Manual mode loads and the SHA-256 the user approved.
     pub(crate) manual_runtime: Option<(PathBuf, calibraw_ai::Sha256)>,

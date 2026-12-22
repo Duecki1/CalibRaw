@@ -71,7 +71,10 @@ impl CalibRawApp {
     pub(super) fn update_preview_histogram(&mut self, frame: &eframe::Frame) {
         let visible = std::mem::take(&mut self.preview.histogram.visible_this_frame);
         let key = self.histogram_key();
-        let rendering = self.preview.fitted_rendering() || self.preview.interactive.rendering();
+        // The canvas shows a copy of the last picture, and so the histogram stays.
+        let rendering = self.preview.fitted_rendering()
+            || self.preview.fitted_released()
+            || self.preview.interactive.rendering();
         let requested_is_shown = self
             .preview
             .histogram

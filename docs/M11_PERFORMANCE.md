@@ -98,3 +98,37 @@ On a 1024 × 768 JPEG colour chart with no effects or masks, 20 further saturati
 On December 22 the 1.6.1 code still timed out with a heavy edit of a 7028 × 4688 RAW (four masks, Glow, Fog, Lens Blur and Relight). Switching the lens correction rendered the whole edit on the UI thread for 4.1–5.4 s, and updating the AI results captured the mask source there for 11.6 s. Both, and every other render of the sharp previews, now run on a worker, and `FrameWatch` logs any part of a frame that holds the UI thread longer than 250 ms. The same actions then left input waiting for 8–35 ms.
 
 Drags of that edit rendered the reduced preview on the UI thread, which left input waiting up to 440 ms (fitted) and 760 ms (zoomed). It now renders on a worker, in chunks without the wait after each gather band: that wait raised one reduced render to 3.3 s. Input then waited at most 95 ms fitted and 205 ms zoomed. The app and the preview share the GPU, so the photo followed an exposure drag less often than before: 1.9 instead of 3.5 updates/s fitted, and 0.6 instead of 1.4 zoomed.
+
+## Memory while AI results update
+
+On December 22 Android ended the 1.6.1 code for low memory 21 s after “Update AI results” on the heavy edit of the previous section, during the first run of the subject model. The models ran on the CPU. The first table samples `/proc/<pid>/status` and the Mali memory of the process every 0.6 s. All numbers are peaks in MiB. GPU memory is part of the RSS, and it can be neither swapped nor reclaimed. Available is the lowest `MemAvailable` of the system.
+
+| Step | RSS before | Heap + swap before | GPU before | Available before | RSS after | Heap + swap after | GPU after | Available after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Editor idle | 1031 | 398 | 668 | 789 | 979 | 392 | 624 | 878 |
+| Mask source capture | 1110 | 400 | 746 | 821 | 874 | 381 | 516 | 959 |
+| Subject model loads | 1442 | 824 | 723 | 610 | 928 | 757 | 198 | 1076 |
+| Subject model runs | 1927, killed | 1732 | 676 | 309 | 1718 | 1660 | 198 | 507 |
+| Depth model | – | – | – | – | 1334 | 1284 | 198 | 752 |
+| Object 1 | – | – | – | – | 1238 | 1181 | 198 | 890 |
+| Object 2 | – | – | – | – | 1245 | 1188 | 198 | 792 |
+| Preview rebuilt | – | – | – | – | 1070 | 439 | 807 | 883 |
+
+Before, the peak was still rising: the app was killed 10 s into the first of two passes, holding 2398 MiB of RSS and swap, after Android had ended 18 other apps. After, both passes, the depth model and both objects finished in 158 s with at most 1872 MiB of RSS and swap. It also finished in one run each of two earlier builds of this change. In the three runs Android ended four, seven and no apps in the background.
+
+Three things held the memory:
+
+- **The preview graphs.** The fitted, reduced and navigation graphs of this edit keep about 400 MiB beside the model. They are now released while content jobs run and memory is short, and built again once at the end ([Memory for AI models](ARCHITECTURE.md#memory-for-ai-models)). With this change alone the first pass finished, and the app was killed in the second one, 67 s after the tap, at 1993 MiB of heap and swap. A worker allocates the new graph: on the UI thread that took up to 0.26 s.
+- **The heap.** Android has every app's allocator keep freed pages for up to a second (`mallopt(M_DECAY_TIME, 1)` in the zygote). ONNX Runtime runs without its arena here and frees and allocates tensors between nodes, so the kept pages pile up on top of the tensors in use. AI jobs now return freed pages at once (`PromptHeapRelease`).
+- **Half-empty GPU blocks.** wgpu allocates device memory in blocks of 128 MiB and more by default. After the graphs were released 411 MiB of GPU memory stayed allocated. With small blocks (`MemoryHints::MemoryUsage`) 128–198 MiB stay.
+
+A separate program ran the models with the app's ONNX Runtime library and options (CPU, two threads, no arena, no prepacking) and, for BiRefNet, both allocator settings. Its outputs matched bit for bit.
+
+| Model and pass | Heap + swap peak, pages kept | Heap + swap peak, returned at once | Time, pages kept | Time, returned at once |
+| --- | ---: | ---: | ---: | ---: |
+| BiRefNet Medium, first | 1930 MiB | 1282 MiB | 46.9 s | 50.9 s |
+| BiRefNet Medium, second | 2233 MiB | 1283 MiB | 51.7 s | 45.3 s |
+| DA3Metric-Large, Low | – | 912 MiB | – | – |
+| SAM 2.1 Tiny encoder | – | 787 MiB | – | – |
+
+The results are unchanged. The old code finished an edit of the same photo with only the depth and object masks, and every pixel of its depth, sky, normals and two object masks equals the new code's. It never finished the subject mask, not even as the only mask without effects, so for that one the evidence is the same captured source and the matching model outputs above. After the update the photo (1200 × 500 screenshot pixels) matched a fresh open of the saved edit byte for byte. No run of the final build logged `UI thread held for`, including one that left the app during the model, returned, cancelled and dragged exposure.

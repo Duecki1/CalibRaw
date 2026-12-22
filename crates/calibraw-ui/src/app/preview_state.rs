@@ -442,11 +442,14 @@ pub(crate) struct PreparedPreviewRebuild {
     pub(super) quality: PreviewQuality,
     pub(super) requested_edge: u32,
     pub(super) ai_enabled: bool,
+    /// The graph of `preview_raw`, not rendered yet, where the previews were
+    /// released: the worker has no other graph to fit it beside.
+    pub(super) graph: Option<Box<RawGpuPipeline>>,
 }
 
 pub(crate) enum PreviewRebuild {
     Preparing(mpsc::Receiver<Result<PreparedPreviewRebuild, String>>),
-    /// The proxy is ready. Building its graph must wait for the programs and
+    /// The proxy is ready. Rendering its graph must wait for the programs and
     /// the highlight model of the latest edit.
     Prepared(PreparedPreviewRebuild),
 }

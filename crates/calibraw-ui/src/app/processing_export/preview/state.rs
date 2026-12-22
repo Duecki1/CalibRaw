@@ -90,10 +90,19 @@ impl PreviewState {
             || self.interactive.rendering()
     }
 
+    /// Whether a worker has the fitted graph.
     pub(in crate::app) fn fitted_rendering(&self) -> bool {
         self.gpu_pipeline
             .as_ref()
-            .is_some_and(|graph| graph.presented().is_none())
+            .is_some_and(FittedPipeline::rendering)
+    }
+
+    /// Whether the fitted graph is released, or will be once its worker is
+    /// done with it: its last picture stands in until it is built again.
+    pub(in crate::app) fn fitted_released(&self) -> bool {
+        self.gpu_pipeline
+            .as_ref()
+            .is_some_and(FittedPipeline::released)
     }
 
     pub(crate) fn processing_pending(&self) -> bool {
@@ -248,6 +257,12 @@ impl CalibRawApp {
     pub(crate) fn queue_preview_processing(&mut self, stage: ProcessingStage) {
         self.preview.interactive.note_edit(stage);
         self.note_preview_edit();
+        if self.preview.fitted_released() {
+            // The graph that replaces it renders the whole edit.
+            self.preview.quality_dirty = true;
+            self.egui_ctx.request_repaint();
+            return;
+        }
         self.preview.pending_stage = Some(match self.preview.pending_stage {
             Some(existing) => existing.min(stage),
             None => stage,

@@ -282,6 +282,7 @@ impl CalibRawApp {
                 },
                 update_needed: false,
                 update: None,
+                needs_preview_memory: false,
                 runtime_mode: performance.onnx_runtime_mode,
                 manual_runtime,
                 library_mask_refresh: None,

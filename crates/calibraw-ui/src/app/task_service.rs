@@ -275,8 +275,9 @@ impl CalibRawApp {
 
     /// Drops the previews of the open photo while an export or a merge runs
     /// without the window: neither reads them. AI jobs read the photo back
-    /// from its preview, so they keep it. A batch opens photo after photo,
-    /// so this runs every frame.
+    /// from its preview, so they keep it, or release it themselves
+    /// (`ai/preview_memory.rs`). A batch opens photo after photo, so this
+    /// runs every frame.
     fn drop_unused_previews(&mut self) {
         let snapshot_task = self.export.task.is_some() || self.library.merge_running();
         let previews_read = self.foreground_operation_active()

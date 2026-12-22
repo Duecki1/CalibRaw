@@ -73,6 +73,18 @@ fn memory_budget_thresholds(memory: platform::MemoryClass) -> eframe::wgpu::Memo
     }
 }
 
+/// How the editor's device sets aside GPU memory. By default wgpu allocates it
+/// in blocks of 128 MiB and more, and a block is only given back once nothing
+/// is left in it: on constrained memory, where the blocks are system memory,
+/// smaller ones let the memory of a dropped graph go back to the system.
+fn memory_hints(memory: platform::MemoryClass) -> eframe::wgpu::MemoryHints {
+    if memory == platform::MemoryClass::Constrained {
+        eframe::wgpu::MemoryHints::MemoryUsage
+    } else {
+        eframe::wgpu::MemoryHints::Performance
+    }
+}
+
 /// Index of the adapter the editor window runs on, from the `(backend, device
 /// type)` of each adapter that can draw to it, in enumeration order.
 ///
@@ -164,7 +176,7 @@ fn native_options(
                 .map(|index| drawable[index].clone())
                 .ok_or_else(|| "no graphics adapter can draw to this window".to_owned())
         }));
-        setup.device_descriptor = std::sync::Arc::new(|adapter| {
+        setup.device_descriptor = std::sync::Arc::new(move |adapter| {
             let info = adapter.get_info();
             let adapter_limits = adapter.limits();
             calibraw_core::diagnostics::set_gpu_info(format!(
@@ -187,6 +199,7 @@ fn native_options(
                 label: Some("CalibRaw wgpu device"),
                 required_features,
                 required_limits,
+                memory_hints: memory_hints(caps.memory),
                 ..Default::default()
             }
         });

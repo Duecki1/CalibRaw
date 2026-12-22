@@ -7,7 +7,7 @@ use crate::i18n::{tr, tr_fmt};
 struct FittedGraph {
     /// The longest edge of its proxy.
     edge: u32,
-    /// It has a mask layer for each mask it must render.
+    /// It is there, with a mask layer for each mask it must render.
     has_enough_mask_layers: bool,
     /// It was built with the AI-denoise source the photo now needs.
     ai_source_matches: bool,
@@ -18,8 +18,9 @@ struct FittedGraph {
 enum FittedRebuild {
     /// Nothing: it is as wanted.
     None,
-    /// Only its mask layers are short: it is built again from the same proxy.
-    MaskLayers,
+    /// Only its mask layers are short, or it was released: it is built again
+    /// from the same proxy.
+    SameProxy,
     /// It needs another proxy.
     Proxy,
 }
@@ -56,11 +57,66 @@ fn fitted_rebuild(
     if graph.has_enough_mask_layers {
         FittedRebuild::None
     } else {
-        FittedRebuild::MaskLayers
+        FittedRebuild::SameProxy
+    }
+}
+
+/// Builds the graph that replaces a released one, on the rebuild's worker:
+/// allocating it can hold a thread for a quarter of a second on a tablet.
+struct ReleasedGraphBuild {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    programs: RawGpuProgramTemplate,
+    exposure: ExposureParams,
+    masks: Arc<MaskStack>,
+}
+
+impl ReleasedGraphBuild {
+    /// The graph of `preview_raw`. It is built for the edit as it was when the
+    /// rebuild started; its first render, from the RAW stage, brings the
+    /// latest one, like any edit of a graph that is there. `None` when it
+    /// fails: installing the rebuild then builds it again and reports why.
+    fn run(self, preview_raw: &LoadedRaw) -> Option<Box<RawGpuPipeline>> {
+        let started = Instant::now();
+        let options = PipelineOptions {
+            programs: Some(&self.programs),
+            profile_preview: crate::app::lifecycle::reserves_profile_preview(preview_raw),
+            ..fitted_pipeline_options(self.masks.masks.len())
+        };
+        let params = GpuParams::new(&self.exposure, &self.masks, preview_raw);
+        match RawGpuPipeline::new(&self.device, &self.queue, preview_raw, &params, options) {
+            Ok(gpu) => {
+                calibraw_core::diagnostics::record(format!(
+                    "DPI preview GPU graph prepared on a worker in {:.3}s",
+                    started.elapsed().as_secs_f64()
+                ));
+                Some(Box::new(gpu))
+            }
+            Err(error) => {
+                log::warn!("could not prepare the released preview on a worker: {error:#}");
+                None
+            }
+        }
     }
 }
 
 impl CalibRawApp {
+    /// How the worker of a rebuild builds the graph of a released preview.
+    /// `None` while the graph is there: the two must fit beside each other or
+    /// be swapped, which only the UI thread can do (`replace_fitted_graph`).
+    fn released_graph_build(&self, frame: &eframe::Frame) -> Option<ReleasedGraphBuild> {
+        let render_state = frame
+            .wgpu_render_state()
+            .filter(|_| self.preview.fitted_released())?;
+        Some(ReleasedGraphBuild {
+            device: render_state.device.clone(),
+            queue: render_state.queue.clone(),
+            programs: self.preview.program_template.clone()?,
+            exposure: self.preview_exposure(),
+            masks: self.preview_mask_stack(),
+        })
+    }
+
     pub(crate) fn preview_base_pipeline(&self) -> Option<&FittedPipeline> {
         self.preview.gpu_pipeline.as_ref()
     }
@@ -364,6 +420,7 @@ impl CalibRawApp {
             &preview_masks,
             &prepared.preview_raw,
             full_raw,
+            prepared.graph,
             render_state,
         ) {
             Ok(delegated) => delegated,
@@ -422,13 +479,16 @@ impl CalibRawApp {
     /// edit with `masks`, in it: on the worker where fitted renders go there
     /// (`delegate_preview_render`), which the returned value says, with the
     /// last picture shown until it is done. When it fails, the previous graph
-    /// stays, unless the GPU could not hold both.
+    /// stays, or the picture of a released one, unless the GPU could not hold
+    /// both graphs. `built` is a graph of `preview_raw` a worker made for it,
+    /// which is used if it has a layer for every mask.
     pub(in crate::app) fn replace_fitted_graph(
         &mut self,
         params: GpuParams,
-        masks: &MaskStack,
-        preview_raw: &LoadedRaw,
+        masks: &Arc<MaskStack>,
+        preview_raw: &Arc<LoadedRaw>,
         full_raw: &Arc<LoadedRaw>,
+        built: Option<Box<RawGpuPipeline>>,
         render_state: &eframe::egui_wgpu::RenderState,
     ) -> Result<bool, String> {
         let program_template = self
@@ -463,8 +523,10 @@ impl CalibRawApp {
         } else {
             None
         };
+        let built = built.filter(|gpu| gpu.mask_layer_capacity() >= masks.masks.len().max(1));
+        let built_by_worker = built.is_some();
         let pipeline_started = Instant::now();
-        let mut pipeline_result = build_pipeline();
+        let mut pipeline_result = built.map_or_else(build_pipeline, |gpu| Ok(*gpu));
         let needs_in_place_replacement = self.preview.gpu_pipeline.is_some()
             && pipeline_result
                 .as_ref()
@@ -478,19 +540,28 @@ impl CalibRawApp {
             drop(previous);
             pipeline_result = build_pipeline();
         }
-        let pipeline = pipeline_result.map_err(|error| {
-            tr_fmt(
-                "Could not rebuild the GPU preview: {error}",
-                &[("error", &format!("{error:#}"))],
-            )
-        })?;
-        calibraw_core::diagnostics::record(format!(
-            "DPI preview GPU graph prepared on the UI thread in {:.3}s",
-            pipeline_started.elapsed().as_secs_f64()
-        ));
-        Self::upload_preview_masks(&pipeline, &render_state.queue, masks, preview_raw)?;
+        let pipeline = match pipeline_result {
+            Ok(pipeline) => pipeline,
+            Err(error) => {
+                if let Some((graph, shown)) = self.preview.gpu_pipeline.as_mut().zip(previous_image)
+                {
+                    graph.keep_snapshot(shown);
+                }
+                return Err(tr_fmt(
+                    "Could not rebuild the GPU preview: {error}",
+                    &[("error", &format!("{error:#}"))],
+                ));
+            }
+        };
+        if !built_by_worker {
+            calibraw_core::diagnostics::record(format!(
+                "DPI preview GPU graph prepared on the UI thread in {:.3}s",
+                pipeline_started.elapsed().as_secs_f64()
+            ));
+        }
         let exposure = self.preview_exposure();
         if !delegated {
+            Self::upload_preview_masks(&pipeline, &render_state.queue, masks, preview_raw)?;
             pipeline
                 .recompute_with_remove(
                     &render_state.queue,
@@ -516,7 +587,7 @@ impl CalibRawApp {
                 source: Arc::clone(full_raw),
                 remove: Some(Arc::clone(&self.inpaint.edits)),
                 exposure,
-                masks: None,
+                masks: DirtyMasks::take(&mut [true; MAX_LOCAL_MASKS], masks, preview_raw),
                 before: None,
             };
             self.start_fitted_render_of(graph, previous_image, job, render_state);
@@ -526,7 +597,7 @@ impl CalibRawApp {
         Ok(delegated)
     }
 
-    pub(in crate::app) fn apply_pending_preview_quality(&mut self, _frame: &eframe::Frame) {
+    pub(in crate::app) fn apply_pending_preview_quality(&mut self, frame: &eframe::Frame) {
         if self.preview.fitted_rendering() {
             return;
         }
@@ -541,8 +612,11 @@ impl CalibRawApp {
         {
             return;
         }
-        // Constrained memory cannot rebuild the preview while AI denoise runs.
-        if self.caps().constrained_memory() && self.ai_denoise_running() {
+        // Constrained memory cannot rebuild the preview while AI denoise runs,
+        // nor beside other models that needed its memory.
+        if (self.caps().constrained_memory() && self.ai_denoise_running())
+            || self.ai_holds_preview_memory()
+        {
             return;
         }
         let Some(source_raw) = preview_source.as_ref().map(Arc::clone) else {
@@ -561,12 +635,13 @@ impl CalibRawApp {
             .develop
             .preview_raw
             .as_ref()
-            .zip(self.preview.pipeline())
-            .map(|(raw, pipeline)| FittedGraph {
-                edge: raw.width.max(raw.height),
-                has_enough_mask_layers: !self.fitted_mask_capacity_stale(),
-                ai_source_matches: pipeline
-                    .immutable_ai_source_matches(source_raw.cfa_kind, ai_enabled),
+            .zip(self.preview.gpu_pipeline.as_ref())
+            .and_then(|(raw, graph)| {
+                Some(FittedGraph {
+                    edge: raw.width.max(raw.height),
+                    has_enough_mask_layers: !graph.released() && !self.fitted_mask_capacity_stale(),
+                    ai_source_matches: graph.ai_source_matches(source_raw.cfa_kind, ai_enabled)?,
+                })
             });
         let rebuild = fitted_rebuild(
             current,
@@ -578,12 +653,12 @@ impl CalibRawApp {
             self.preview.quality_dirty = false;
             return;
         }
-        // Only the mask layers are short: the proxy it was built with stays.
-        let reused_preview = (rebuild == FittedRebuild::MaskLayers)
+        let reused_preview = (rebuild == FittedRebuild::SameProxy)
             .then(|| self.develop.preview_raw.clone())
             .flatten();
 
         self.discard_auxiliary_previews();
+        let released_graph = self.released_graph_build(frame);
         let (sender, receiver) = std::sync::mpsc::channel();
         let context = self.egui_ctx.clone();
         let worker_source = Arc::clone(&source_raw);
@@ -603,12 +678,14 @@ impl CalibRawApp {
                             },
                         ))
                     };
+                    let graph = released_graph.and_then(|build| build.run(&preview_raw));
                     Ok::<_, anyhow::Error>(PreparedPreviewRebuild {
                         source_raw: worker_source,
                         preview_raw,
                         quality,
                         requested_edge,
                         ai_enabled,
+                        graph,
                     })
                 }))
                 .unwrap_or_else(|panic| {

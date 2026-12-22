@@ -152,6 +152,12 @@ impl ObjectModels {
         self.quality
     }
 
+    /// Whether a job that starts from `cache` runs the decoder alone, which
+    /// takes little memory beside the encoder and the refiner.
+    pub fn only_decode(&self, cache: &ObjectInferenceCache) -> bool {
+        cache.quality == self.quality && self.refiner.is_none()
+    }
+
     /// Whether every model is on disk, without hashing them
     /// (`ModelSpec::is_present`).
     pub fn are_present(&self) -> bool {

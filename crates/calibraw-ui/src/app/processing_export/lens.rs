@@ -394,10 +394,11 @@ impl CalibRawApp {
             return Err(tr("eframe is not running with the wgpu backend.").to_owned());
         };
         // Constrained memory updates the current preview in place instead of
-        // building a second pipeline next to it, unless the pipeline cannot
-        // take the corrected proxy: one that now records clipping its graph
-        // was built without.
+        // building a second pipeline next to it, unless there is none since
+        // the preview was released, or the pipeline cannot take the corrected
+        // proxy: one that now records clipping its graph was built without.
         let in_place = self.caps().constrained_memory()
+            && !self.preview.fitted_released()
             && self
                 .preview
                 .pipeline()
@@ -430,6 +431,7 @@ impl CalibRawApp {
                 &masks,
                 &prepared.preview_raw,
                 &prepared.full_raw,
+                None,
                 render_state,
             )?;
         }
