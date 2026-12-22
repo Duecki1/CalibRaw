@@ -477,11 +477,11 @@ pub struct LoadedRaw {
     pub camera_model: String,
     pub lens_make: String,
     pub lens_model: String,
-    /// The lens the maker note's lens ID names (Pentax, Olympus and OM
-    /// Digital), or empty. It also fills an empty `lens_model`; lens matching
-    /// tries it after `lens_model`, since a body can name a lens by a newer
-    /// version than Lensfun files its profile under. Crops, proxies and tiles
-    /// keep their source's.
+    /// The lens the maker note's lens ID names (Pentax, Olympus, OM Digital
+    /// and Nikon F-mount), or empty. It also fills an empty `lens_model`;
+    /// lens matching tries it after `lens_model`, since a body can name a
+    /// lens by a newer version than Lensfun files its profile under. Crops,
+    /// proxies and tiles keep their source's.
     pub makernote_lens_model: String,
     pub focal_length: f32,
     pub aperture: f32,

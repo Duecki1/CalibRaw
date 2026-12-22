@@ -236,6 +236,10 @@ enum Setup {
     SettingsPage(SettingsPage),
     SettingsSearch,
     Adjustment(AdjustmentSection),
+    /// The Lens Corrections card with a profile applied and another brand
+    /// tapped in its Brand list: the card lists that brand's lenses and
+    /// shows none selected, and the applied profile stays the photo's.
+    LensBrand,
     /// Phones: the top bar's ⋯ menu tapped open.
     PortraitMenu,
     /// The current panel's ⋯ menu tapped open, found by its accessible
@@ -343,7 +347,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 89] = [
+const CASES: [Case; 90] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -664,6 +668,10 @@ const CASES: [Case; 89] = [
         ..case("lens-built-in", AppTab::Develop, SidebarTab::Adjustments)
     },
     Case {
+        setup: Setup::LensBrand,
+        ..case("lens-brand", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
         setup: Setup::EditHistory,
         ..case("history", AppTab::Develop, SidebarTab::Adjustments)
     },
@@ -819,6 +827,7 @@ impl Case {
                 // tablet keeps the brush settings in its side sheet.
                 Setup::MaskBrushRail => caps.is_mobile() && size[0] < size[1],
                 Setup::MaskPicker
+                | Setup::LensBrand
                 | Setup::PanelMenu
                 | Setup::MaskMenu
                 | Setup::MaskStroke
@@ -1244,6 +1253,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 };
                 app.develop_ui.adjustment_section = match case.setup {
                     Setup::Adjustment(section) => section,
+                    Setup::LensBrand => AdjustmentSection::Optics,
                     Setup::Graphic(_) | Setup::GlowShape => AdjustmentSection::Effects,
                     _ => AdjustmentSection::Light,
                 };
@@ -1252,6 +1262,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // events, until the capture.
                 let mut ai_progress_sender = None;
                 let original_exposure = app.develop.exposure;
+                // The Brand case replaces the lens state, opens its card and
+                // scrolls the panel, which the later cases must not see.
+                let before_lens_brand = (case.setup == Setup::LensBrand).then(|| {
+                    (
+                        app.develop.lens_correction.clone(),
+                        context.memory(Clone::clone),
+                    )
+                });
                 match case.setup {
                     Setup::Adjustment(AdjustmentSection::ColorMixer) => {
                         app.develop_ui.reveal_color_mixer_card = true;
@@ -1264,6 +1282,35 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         app.develop
                             .lens_correction
                             .set_mode(super::LensMode::BuiltIn);
+                    }
+                    // A catalog of two brands, with the lens of one applied.
+                    // The other's first lens, a Nikon 1 lens, fits no
+                    // larger sensor.
+                    Setup::LensBrand => {
+                        let lens = |maker: &str, model: &str| crate::pipeline::LensfunLens {
+                            maker: maker.to_owned(),
+                            model: model.to_owned(),
+                            ..Default::default()
+                        };
+                        let applied = lens("Sigma", "Sigma 17-50mm f/2.8 EX DC OS HSM");
+                        let state = &mut app.develop.lens_correction;
+                        *state = super::LensCorrectionState::automatic(
+                            crate::pipeline::LensfunCatalog {
+                                available: true,
+                                lenses: vec![
+                                    lens("Nikon", "1 Nikkor 10mm f/2.8"),
+                                    lens("Nikon", "Nikkor AF-P 18-55mm f/3.5-5.6G DX VR"),
+                                    applied.clone(),
+                                ],
+                                status: format!("Applied {}", applied.label()),
+                                auto_match: Some(applied),
+                                ..Default::default()
+                            },
+                            super::AutomaticLensCorrection::default(),
+                            false,
+                        );
+                        state.applied = true;
+                        app.develop_ui.reveal_lens_card = true;
                     }
                     Setup::Adjustment(AdjustmentSection::Color) => {
                         let mut raw = app.develop.loaded_raw.take().unwrap();
@@ -1598,6 +1645,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     Setup::MaskPicker if !docked => SETTLE_FRAMES + 5,
                     Setup::PortraitMenu | Setup::MaskPicker => SETTLE_FRAMES + 2,
                     Setup::PanelMenu | Setup::MaskMenu | Setup::ExportProgress => SETTLE_FRAMES + 3,
+                    // The card is revealed first; it scrolls in frame 3, the
+                    // list opens in frame 6 and the brand is tapped in frame 9.
+                    Setup::LensBrand => SETTLE_FRAMES + 9,
                     Setup::MaskCurve | Setup::LightRays | Setup::Graphic(_) | Setup::GlowShape => {
                         SETTLE_FRAMES + 5
                     }
@@ -1662,10 +1712,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // The menu cases find what they tap by its accessible name in
                 // the frame before.
                 let menu_case = matches!(case.setup, Setup::PanelMenu | Setup::MaskMenu);
-                // So do the tutorial and popup cases.
+                // So do the export indicator, the Brand list and the tutorial
+                // and popup cases.
                 let opens_indicator =
                     case.setup == Setup::ExportProgress && !caps.tasks_run_in_service;
-                let reads_labels = menu_case || opens_indicator || case.guide != Guide::None;
+                let reads_labels = menu_case
+                    || opens_indicator
+                    || case.setup == Setup::LensBrand
+                    || case.guide != Guide::None;
                 // The panel's header holds its ⋯, and a tutorial is about the
                 // panel, so the panel shows; an earlier case may have hidden
                 // it, and later ones find it as it was.
@@ -1869,6 +1923,38 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         (Setup::PanelMenu | Setup::MaskMenu | Setup::ExportProgress, 4) => {
                             vec![egui::Event::PointerGone]
                         }
+                        // A sheet shows only the head of the card, so the
+                        // card scrolls until its Brand list is where the
+                        // mode selector was, or at mid-height where larger
+                        // text has left the selector outside a docked panel.
+                        (Setup::LensBrand, 3) => {
+                            let find = |label: &str, within: egui::Vec2| {
+                                labelled_widget(accessible.as_ref(), label, within, false)
+                            };
+                            let brand = find(tr("Brand"), egui::Vec2::splat(f32::MAX))
+                                .unwrap_or_else(|| panic!("{name}: a list labelled Brand"));
+                            let target = find(tr("Profile"), screen)
+                                .unwrap_or(egui::pos2(brand.x, screen.y * 0.5));
+                            vec![
+                                egui::Event::PointerMoved(target),
+                                egui::Event::MouseWheel {
+                                    unit: egui::MouseWheelUnit::Point,
+                                    delta: egui::vec2(0.0, target.y - brand.y),
+                                    phase: egui::TouchPhase::Move,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ]
+                        }
+                        (Setup::LensBrand, 6) => {
+                            let brand = tr("Brand");
+                            tap(labelled_widget(accessible.as_ref(), brand, screen, true)
+                                .unwrap_or_else(|| panic!("{name}: a list labelled {brand}")))
+                        }
+                        (Setup::LensBrand, 9) => {
+                            tap(labelled_widget(accessible.as_ref(), "Nikon", screen, false)
+                                .unwrap_or_else(|| panic!("{name}: the brand Nikon in the list")))
+                        }
+                        (Setup::LensBrand, 10) => vec![egui::Event::PointerGone],
                         (Setup::MaskPicker, 3) if docked => vec![egui::Event::PointerGone],
                         _ => guide_events(case.guide, settle_frame, accessible.as_ref(), screen)
                             .unwrap_or_else(|label| panic!("{name}: a control labelled {label}")),
@@ -1893,6 +1979,22 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     );
                     if reads_labels {
                         accessible = output.platform_output.accesskit_update.take();
+                    }
+                    // The tapped brand shows without a lens, and the applied
+                    // profile was neither replaced nor corrected again.
+                    if case.setup == Setup::LensBrand && settle_frame == settle_frames - 1 {
+                        let lens = &app.develop.lens_correction;
+                        assert!(
+                            lens.shown_maker() == "Nikon" && lens.shown_model().is_empty(),
+                            "{name}: the card shows the tapped brand and no lens"
+                        );
+                        assert!(
+                            lens.selected_lens().map(|lens| lens.label())
+                                == lens.catalog.auto_match.as_ref().map(|lens| lens.label())
+                                && lens.applied
+                                && !app.develop.lens_correction_dirty,
+                            "{name}: a brand alone keeps the applied profile"
+                        );
                     }
                     // The menu shows its export row, which can be chosen.
                     if menu_case && settle_frame == settle_frames - 1 {
@@ -2047,6 +2149,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 if original_color_raw.is_some() {
                     app.develop.loaded_raw = original_color_raw;
+                }
+                if let Some((lens_correction, memory)) = before_lens_brand {
+                    app.develop.lens_correction = lens_correction;
+                    context.memory_mut(|current| *current = memory);
                 }
                 app.develop_ui.side_panel_tab = crate::app::SidePanelTab::History;
                 app.export.task = None;

@@ -130,15 +130,16 @@ impl Sidebar {
                     .clicked();
             } else {
                 let makers = state.makers();
-                let previous_maker = state.selected_maker.clone();
-                let selected_maker_text = if state.selected_maker.is_empty() {
+                let previous_maker = state.shown_maker().to_owned();
+                let mut maker = previous_maker.clone();
+                let selected_maker_text = if maker.is_empty() {
                     if state.selected_model.is_empty() {
                         tr("Select a brand").to_owned()
                     } else {
                         tr("Unknown").to_owned()
                     }
                 } else {
-                    state.selected_maker.clone()
+                    maker.clone()
                 };
                 ui.add_enabled_ui(
                     state.catalog.available && !makers.is_empty() && !lens_correction_busy,
@@ -150,15 +151,15 @@ impl Sidebar {
                             selected_maker_text,
                             240.0,
                             |ui| {
-                                for maker in &makers {
+                                for listed in &makers {
                                     moduwu_design::combo_value(
                                         ui,
-                                        &mut state.selected_maker,
-                                        maker.clone(),
-                                        if maker.is_empty() {
+                                        &mut maker,
+                                        listed.clone(),
+                                        if listed.is_empty() {
                                             tr("Unknown")
                                         } else {
-                                            maker
+                                            listed
                                         },
                                     );
                                 }
@@ -166,22 +167,15 @@ impl Sidebar {
                         );
                     },
                 );
-                let mut selection_changed = state.selected_maker != previous_maker;
-                if selection_changed {
-                    let first_model = state
-                        .models_for_maker(&state.selected_maker)
-                        .into_iter()
-                        .next()
-                        .unwrap_or_default();
-                    state.selected_model = first_model;
-                }
+                let mut selection_changed = maker != previous_maker && state.choose_maker(maker);
 
-                let models = state.models_for_maker(&state.selected_maker);
-                let previous_model = state.selected_model.clone();
-                let selected_model_text = if state.selected_model.is_empty() {
+                let models = state.models_for_maker(state.shown_maker());
+                let previous_model = state.shown_model().to_owned();
+                let mut model = previous_model.clone();
+                let selected_model_text = if model.is_empty() {
                     tr("Select a lens").to_owned()
                 } else {
-                    state.selected_model.clone()
+                    model.clone()
                 };
                 ui.add_enabled_ui(
                     state.catalog.available && !models.is_empty() && !lens_correction_busy,
@@ -193,19 +187,22 @@ impl Sidebar {
                             selected_model_text,
                             240.0,
                             |ui| {
-                                for model in &models {
+                                for listed in &models {
                                     moduwu_design::combo_value(
                                         ui,
-                                        &mut state.selected_model,
-                                        model.clone(),
-                                        model,
+                                        &mut model,
+                                        listed.clone(),
+                                        listed,
                                     );
                                 }
                             },
                         );
                     },
                 );
-                selection_changed |= state.selected_model != previous_model;
+                if model != previous_model {
+                    state.choose_model(model);
+                    selection_changed = true;
+                }
 
                 ui.add_space(moduwu_design::SPACE_XS);
                 let previous_corrections = state.corrections;
