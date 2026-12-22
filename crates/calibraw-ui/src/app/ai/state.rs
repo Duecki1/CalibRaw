@@ -56,7 +56,7 @@ impl MaskState {
         self.thumbnail_component_mask = None;
         self.thumbnail_component_textures.clear();
         self.thumbnail_revision = self.overlay_revision;
-        self.source_cache = None;
+        self.forget_source();
         self.clear_generated_caches();
         self.dirty_layers.fill(false);
         self.detail_dirty_layers.fill(false);
@@ -406,7 +406,7 @@ impl CalibRawApp {
     /// so edits keep rendering, but they are marked for an update and running
     /// content jobs stop because their output would already be stale.
     pub(in crate::app) fn invalidate_generated_mask_sources(&mut self) {
-        self.masks.source_cache = None;
+        self.masks.forget_source();
         self.masks.clear_generated_caches();
         self.ai.object_cache = None;
         self.ai.people.forget();

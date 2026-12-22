@@ -5,6 +5,7 @@
 
 use super::detail_render::wait_for_queue;
 use super::*;
+use crate::app::ai::{render_mask_source, CaptureError};
 use crate::app::preview_texture::ShownTexture;
 
 pub(crate) struct FittedPipeline {
@@ -16,7 +17,9 @@ pub(crate) struct FittedPipeline {
     source_texture: egui::TextureId,
 }
 
-pub(super) fn pace_heavy_fitted_edit(device: &wgpu::Device, params: &GpuParams) -> bool {
+/// Whether a render with `params` keeps a GPU that shares the system's memory
+/// busy for long, whatever the size of the preview.
+pub(in crate::app) fn pace_heavy_edit(device: &wgpu::Device, params: &GpuParams) -> bool {
     params.uses_render_tier() && calibraw_gpu::memory::uses_system_memory(device)
 }
 
@@ -124,7 +127,7 @@ impl FittedPipeline {
         render: &eframe::egui_wgpu::RenderState,
         retirement: &TextureRetirement,
         ctx: &egui::Context,
-        job: FittedJob,
+        mut job: FittedJob,
     ) -> std::io::Result<Self> {
         if let Some(previous) = previous {
             self.shown = Some(previous);
@@ -141,10 +144,18 @@ impl FittedPipeline {
         std::thread::Builder::new()
             .name("calibraw-fitted".into())
             .spawn(move || {
-                let heavy_on_shared_gpu = pace_heavy_fitted_edit(&device, &job.params);
-                let started = Instant::now();
+                let heavy_on_shared_gpu = pace_heavy_edit(&device, &job.params);
                 let gpu = graph.gpu();
                 gpu.pace_submissions(true);
+                match job.before.take() {
+                    Some(Prelude::Reference(reference)) => {
+                        reference.capture(gpu, &device, &queue, &job.source);
+                        repaint.request_repaint();
+                    }
+                    Some(Prelude::Original(original)) => original.render(gpu, &device, &queue),
+                    None => {}
+                }
+                let started = Instant::now();
                 let result = job.run(gpu, &device, &queue);
                 wait_for_queue(&device, &queue);
                 gpu.pace_submissions(false);
@@ -182,6 +193,68 @@ pub(super) struct FittedJob {
     pub remove: Option<Arc<RemoveEditState>>,
     pub source: Arc<LoadedRaw>,
     pub exposure: ExposureParams,
+    /// The mask layers to draw and upload before the render.
+    pub masks: Option<DirtyMasks>,
+    pub before: Option<Prelude>,
+}
+
+/// What a job renders in the graph before its own render replaces it.
+pub(super) enum Prelude {
+    /// The mask source, which is read back.
+    Reference(Box<ReferenceCapture>),
+    /// The original Compare paints beside the edit.
+    Original(Box<OriginalCapture>),
+}
+
+/// Mask layers that changed since the graph last received them.
+pub(super) struct DirtyMasks {
+    pub stack: Arc<MaskStack>,
+    pub preview_raw: Arc<LoadedRaw>,
+    pub layers: [bool; MAX_LOCAL_MASKS],
+}
+
+impl DirtyMasks {
+    /// Takes the layers marked in `dirty`, if any, of the graph of
+    /// `preview_raw`, which the job then uploads.
+    pub(super) fn take(
+        dirty: &mut [bool; MAX_LOCAL_MASKS],
+        stack: &Arc<MaskStack>,
+        preview_raw: &Arc<LoadedRaw>,
+    ) -> Option<Self> {
+        dirty.contains(&true).then(|| Self {
+            stack: Arc::clone(stack),
+            preview_raw: Arc::clone(preview_raw),
+            layers: std::mem::replace(dirty, [false; MAX_LOCAL_MASKS]),
+        })
+    }
+}
+
+/// A render of the photo without its edits in the fitted graph, which a job
+/// makes and reads back before its own render replaces it (`ai/source.rs`).
+pub(in crate::app) struct ReferenceCapture {
+    pub(in crate::app) preview_raw: Arc<LoadedRaw>,
+    pub(in crate::app) exposure: ExposureParams,
+    pub(in crate::app) remove: Arc<RemoveEditState>,
+    pub(in crate::app) captured: mpsc::Sender<Result<MaskRgbImage, CaptureError>>,
+}
+
+impl ReferenceCapture {
+    fn capture(
+        &self,
+        gpu: &RawGpuPipeline,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        source: &LoadedRaw,
+    ) {
+        let params = GpuParams::new(&self.exposure, &MaskStack::default(), &self.preview_raw);
+        let _ = self.captured.send(render_mask_source(
+            gpu,
+            device,
+            queue,
+            &params,
+            RemoveSceneContext::full_frame(&self.remove, source, &self.exposure),
+        ));
+    }
 }
 
 impl FittedJob {
@@ -191,6 +264,16 @@ impl FittedJob {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> anyhow::Result<()> {
+        if let Some(masks) = &self.masks {
+            CalibRawApp::upload_dirty_preview_masks(
+                gpu,
+                queue,
+                &masks.stack,
+                &masks.preview_raw,
+                &mut masks.layers.clone(),
+            )
+            .map_err(anyhow::Error::msg)?;
+        }
         for stage in [
             ProcessingStage::Raw,
             ProcessingStage::Tone,
@@ -215,6 +298,27 @@ impl FittedJob {
 }
 
 impl CalibRawApp {
+    /// Renders and reads back `reference` in the fitted graph, which must be
+    /// ready, then renders what the preview shows again.
+    pub(in crate::app) fn render_reference_in_fitted_graph(
+        &mut self,
+        reference: ReferenceCapture,
+        full_raw: Arc<LoadedRaw>,
+        render_state: &eframe::egui_wgpu::RenderState,
+    ) {
+        let mut masks = self.preview_mask_stack();
+        // A mask added just now has no layer yet: the rebuilt graph shows it.
+        if let Some(gpu) = self.preview.pipeline() {
+            let layers = gpu.mask_layer_capacity();
+            if masks.masks.len() > layers {
+                Arc::make_mut(&mut masks).masks.truncate(layers);
+            }
+        }
+        let mut job = self.whole_fitted_job(&masks, &reference.preview_raw, full_raw);
+        job.before = Some(Prelude::Reference(Box::new(reference)));
+        self.start_fitted_render(job, render_state);
+    }
+
     pub(super) fn start_fitted_render(
         &mut self,
         job: FittedJob,
@@ -225,8 +329,21 @@ impl CalibRawApp {
             .gpu_pipeline
             .take()
             .expect("jobs are made only from the ready fitted graph");
+        self.start_fitted_render_of(graph, None, job, render_state);
+    }
+
+    /// Installs `graph` rendering `job`, with `previous` or its own last
+    /// picture shown meanwhile. Without a thread for it, the graph is built
+    /// again.
+    pub(super) fn start_fitted_render_of(
+        &mut self,
+        graph: FittedPipeline,
+        previous: Option<ShownTexture>,
+        job: FittedJob,
+        render_state: &eframe::egui_wgpu::RenderState,
+    ) {
         match graph.render(
-            None,
+            previous,
             render_state,
             &self.preview.retired_textures,
             &self.egui_ctx,

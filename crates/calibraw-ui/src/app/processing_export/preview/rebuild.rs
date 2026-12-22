@@ -294,7 +294,7 @@ impl CalibRawApp {
         let preview_source = self.develop.loaded_raw.clone();
         let result = match self.preview.fitted_rebuild.take() {
             None => return,
-            Some(PreviewRebuild::WaitingForPrograms(prepared)) => Ok(prepared),
+            Some(PreviewRebuild::Prepared(prepared)) => Ok(prepared),
             Some(PreviewRebuild::Preparing(receiver)) => match receiver.try_recv() {
                 Ok(result) => result,
                 Err(mpsc::TryRecvError::Empty) => {
@@ -336,6 +336,14 @@ impl CalibRawApp {
             self.preview.quality_dirty = true;
             return;
         };
+        if !self.preview.highlight_fit.ready(
+            &self.egui_ctx,
+            &prepared.source_raw,
+            &self.preview_exposure(),
+        ) {
+            self.preview.fitted_rebuild = Some(PreviewRebuild::Prepared(prepared));
+            return;
+        }
         let params = GpuParams::new_with_profile_color(
             &self.preview_exposure(),
             &preview_masks,
@@ -345,145 +353,28 @@ impl CalibRawApp {
         .with_vignette_geometry(self.develop.geometry)
         .with_look_lut(self.preview_look().as_ref());
         if !self.scene_programs_ready(&params) {
-            self.preview.fitted_rebuild = Some(PreviewRebuild::WaitingForPrograms(prepared));
+            self.preview.fitted_rebuild = Some(PreviewRebuild::Prepared(prepared));
             return;
         }
-        let program_template = self
-            .preview
-            .pipeline()
-            .map(RawGpuPipeline::program_template)
-            .or_else(|| self.preview.program_template.clone());
-        if let Some(template) = program_template.as_ref() {
-            self.preview.program_template = Some(template.clone());
-        }
-
-        let options = PipelineOptions {
-            programs: program_template.as_ref(),
-            profile_preview: crate::app::lifecycle::reserves_profile_preview(&prepared.preview_raw),
-            ..fitted_pipeline_options(preview_masks.masks.len())
+        let Some(full_raw) = preview_source.as_ref() else {
+            return;
         };
-        let build_pipeline = || {
-            RawGpuPipeline::new(
-                &render_state.device,
-                &render_state.queue,
-                &prepared.preview_raw,
-                &params,
-                options,
-            )
-        };
-        let delegated =
-            preview_source.is_some() && self.delegate_fitted_render(&render_state.device, &params);
-        let previous_image = if delegated {
-            self.preview.gpu_pipeline.as_mut().and_then(|graph| {
-                graph.snapshot(render_state, &self.preview.retired_textures);
-                graph.take_snapshot()
-            })
-        } else {
-            None
-        };
-        let pipeline_started = Instant::now();
-        let mut pipeline_result = build_pipeline();
-        let needs_in_place_replacement = self.preview.gpu_pipeline.is_some()
-            && pipeline_result
-                .as_ref()
-                .err()
-                .is_some_and(|error| error.to_string().contains("GPU pipelines already reserve"));
-        if needs_in_place_replacement {
-            calibraw_core::diagnostics::record(
-                "DPI preview replacement exceeded coexistence budget; released old graph and reused its compiled programs",
-            );
-            let previous = self.take_preview_pipeline_and_release_textures();
-            drop(previous);
-            pipeline_result = build_pipeline();
-        }
-        let pipeline = match pipeline_result {
-            Ok(pipeline) => pipeline,
+        let delegated = match self.replace_fitted_graph(
+            params,
+            &preview_masks,
+            &prepared.preview_raw,
+            full_raw,
+            render_state,
+        ) {
+            Ok(delegated) => delegated,
             Err(error) => {
+                self.report_error(ErrorKind::Preview, error);
                 self.preview.quality_dirty = false;
-                self.report_error(
-                    ErrorKind::Preview,
-                    tr_fmt(
-                        "Could not rebuild the GPU preview: {error}",
-                        &[("error", &format!("{error:#}"))],
-                    ),
-                );
                 return;
             }
         };
-        calibraw_core::diagnostics::record(format!(
-            "DPI preview GPU graph prepared on the UI thread in {:.3}s",
-            pipeline_started.elapsed().as_secs_f64()
-        ));
-        if let Err(error) = Self::upload_preview_masks(
-            &pipeline,
-            &render_state.queue,
-            &preview_masks,
-            &prepared.preview_raw,
-        ) {
-            self.report_error(ErrorKind::Preview, error);
-            self.preview.quality_dirty = false;
-            return;
-        }
-        if !delegated {
-            if let Some(full_raw) = preview_source.as_ref() {
-                if let Err(error) = pipeline.recompute_with_remove(
-                    &render_state.queue,
-                    &render_state.device,
-                    &params,
-                    RemoveSceneContext::new(
-                        &self.inpaint.edits,
-                        full_raw,
-                        &self.preview_exposure(),
-                        [0.0, 0.0],
-                        [full_raw.width as f32, full_raw.height as f32],
-                    ),
-                ) {
-                    self.report_error(
-                        ErrorKind::Preview,
-                        tr_fmt(
-                            "Could not apply Remove to rebuilt preview: {error}",
-                            &[("error", &format!("{error:#}"))],
-                        ),
-                    );
-                    self.preview.quality_dirty = false;
-                    return;
-                }
-            } else {
-                pipeline.recompute(&render_state.queue, &render_state.device, &params);
-            }
-        }
-        drop(self.take_preview_pipeline_and_release_textures());
-
         crate::app::preview_visibility::PreviewVisibility::rebuilt(&self.egui_ctx);
-        self.preview.program_template = Some(pipeline.program_template());
         self.develop.preview_raw = Some(prepared.preview_raw);
-        let graph = FittedPipeline::from(self.present_pipeline(pipeline, render_state));
-        let graph = if let Some(source) = preview_source.as_ref().filter(|_| delegated) {
-            let job = FittedJob {
-                first: ProcessingStage::Raw,
-                params,
-                source: Arc::clone(source),
-                remove: Some(Arc::clone(&self.inpaint.edits)),
-                exposure: self.preview_exposure(),
-            };
-            match graph.render(
-                previous_image,
-                render_state,
-                &self.preview.retired_textures,
-                &self.egui_ctx,
-                job,
-            ) {
-                Ok(graph) => graph,
-                Err(error) => {
-                    self.preview.quality_dirty = true;
-                    self.report_error(ErrorKind::Preview, error.to_string());
-                    return;
-                }
-            }
-        } else {
-            graph
-        };
-        self.preview.gpu_pipeline = Some(graph);
         self.keep_installed_source(prepared.quality);
         self.develop.target_exposure = self.preview_exposure();
         self.develop.target_look = self.preview_look();
@@ -524,6 +415,115 @@ impl CalibRawApp {
                 .map_or(0, |raw| raw.height),
             prepared.quality.label(),
         ));
+    }
+
+    /// Replaces the fitted graph with one of `preview_raw`, the proxy of
+    /// `full_raw`, reusing the compiled programs, and renders `params`, the
+    /// edit with `masks`, in it: on the worker where fitted renders go there
+    /// (`delegate_preview_render`), which the returned value says, with the
+    /// last picture shown until it is done. When it fails, the previous graph
+    /// stays, unless the GPU could not hold both.
+    pub(in crate::app) fn replace_fitted_graph(
+        &mut self,
+        params: GpuParams,
+        masks: &MaskStack,
+        preview_raw: &LoadedRaw,
+        full_raw: &Arc<LoadedRaw>,
+        render_state: &eframe::egui_wgpu::RenderState,
+    ) -> Result<bool, String> {
+        let program_template = self
+            .preview
+            .pipeline()
+            .map(RawGpuPipeline::program_template)
+            .or_else(|| self.preview.program_template.clone());
+        if let Some(template) = program_template.as_ref() {
+            self.preview.program_template = Some(template.clone());
+        }
+
+        let options = PipelineOptions {
+            programs: program_template.as_ref(),
+            profile_preview: crate::app::lifecycle::reserves_profile_preview(preview_raw),
+            ..fitted_pipeline_options(masks.masks.len())
+        };
+        let build_pipeline = || {
+            RawGpuPipeline::new(
+                &render_state.device,
+                &render_state.queue,
+                preview_raw,
+                &params,
+                options,
+            )
+        };
+        let delegated = self.delegate_preview_render(&render_state.device, &params);
+        let previous_image = if delegated {
+            self.preview.gpu_pipeline.as_mut().and_then(|graph| {
+                graph.snapshot(render_state, &self.preview.retired_textures);
+                graph.take_snapshot()
+            })
+        } else {
+            None
+        };
+        let pipeline_started = Instant::now();
+        let mut pipeline_result = build_pipeline();
+        let needs_in_place_replacement = self.preview.gpu_pipeline.is_some()
+            && pipeline_result
+                .as_ref()
+                .err()
+                .is_some_and(|error| error.to_string().contains("GPU pipelines already reserve"));
+        if needs_in_place_replacement {
+            calibraw_core::diagnostics::record(
+                "DPI preview replacement exceeded coexistence budget; released old graph and reused its compiled programs",
+            );
+            let previous = self.take_preview_pipeline_and_release_textures();
+            drop(previous);
+            pipeline_result = build_pipeline();
+        }
+        let pipeline = pipeline_result.map_err(|error| {
+            tr_fmt(
+                "Could not rebuild the GPU preview: {error}",
+                &[("error", &format!("{error:#}"))],
+            )
+        })?;
+        calibraw_core::diagnostics::record(format!(
+            "DPI preview GPU graph prepared on the UI thread in {:.3}s",
+            pipeline_started.elapsed().as_secs_f64()
+        ));
+        Self::upload_preview_masks(&pipeline, &render_state.queue, masks, preview_raw)?;
+        let exposure = self.preview_exposure();
+        if !delegated {
+            pipeline
+                .recompute_with_remove(
+                    &render_state.queue,
+                    &render_state.device,
+                    &params,
+                    RemoveSceneContext::full_frame(&self.inpaint.edits, full_raw, &exposure),
+                )
+                .map_err(|error| {
+                    tr_fmt(
+                        "Could not apply Remove to rebuilt preview: {error}",
+                        &[("error", &format!("{error:#}"))],
+                    )
+                })?;
+        }
+        drop(self.take_preview_pipeline_and_release_textures());
+
+        self.preview.program_template = Some(pipeline.program_template());
+        let graph = FittedPipeline::from(self.present_pipeline(pipeline, render_state));
+        if delegated {
+            let job = FittedJob {
+                first: ProcessingStage::Raw,
+                params,
+                source: Arc::clone(full_raw),
+                remove: Some(Arc::clone(&self.inpaint.edits)),
+                exposure,
+                masks: None,
+                before: None,
+            };
+            self.start_fitted_render_of(graph, previous_image, job, render_state);
+        } else {
+            self.preview.gpu_pipeline = Some(graph);
+        }
+        Ok(delegated)
     }
 
     pub(in crate::app) fn apply_pending_preview_quality(&mut self, _frame: &eframe::Frame) {
@@ -582,10 +582,6 @@ impl CalibRawApp {
         let reused_preview = (rebuild == FittedRebuild::MaskLayers)
             .then(|| self.develop.preview_raw.clone())
             .flatten();
-
-        if source_raw.uses_highlight_model(&self.develop.target_exposure) {
-            source_raw.prime_highlight_model(&self.develop.target_exposure);
-        }
 
         self.discard_auxiliary_previews();
         let (sender, receiver) = std::sync::mpsc::channel();

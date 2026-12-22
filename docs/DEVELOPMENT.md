@@ -1144,6 +1144,12 @@ launching Android with the extra
 
 While a control or a mask is dragged, a slow GPU shows a half-size preview that the full one replaces on release, fitted or zoomed in (`interactive_preview.rs`); a mask drag rasterizes only the layers it changes, at the reduced graph's mask atlas. The editor chooses by timing the batches of the preview that is shown. The Settings toggle "Fall back to lower quality when the GPU is too slow" (`interactive_preview_fallback`, on by default on Android, off on desktop) allows this path at all; on the desktop `CALIBRAW_INTERACTIVE_PREVIEW=always`, `auto` or `off` overrides the setting to compare the paths. After every control drag the diagnostics line `Control drag: …` (`Control drag (zoomed in): …` when zoomed) logs how many GPU batches each preview ran and their median times, which is how to compare the two paths on a device.
 
+A part of a frame that takes the UI thread longer than 250 ms logs
+`UI thread held for 0.42s by the previews` (`app/frame_watch.rs`), in every
+build. Look for it after using a new feature with a large photo and a heavy
+edit, on a slow device where possible
+([The UI thread does not wait](ARCHITECTURE.md#the-ui-thread-does-not-wait)).
+
 `cargo xtask android-bench LABEL` measures the connected device. It installs
 the profiling APK (`--apk PATH`, or `--no-install`), copies the scenario's
 photo from `CALIBRAW_BENCH_PHOTOS` (checked against its SHA-256) and its

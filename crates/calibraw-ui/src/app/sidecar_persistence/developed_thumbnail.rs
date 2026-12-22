@@ -223,12 +223,11 @@ impl CalibRawApp {
                 .pipeline()
                 .map(|pipeline| pipeline.output_snapshot(&render_state.device, &render_state.queue))
         } else if self.preview.navigation_pending_stage.is_none() {
-            self.preview.navigation.as_ref().map(|preview| {
-                preview
-                    .pipeline
-                    .gpu()
-                    .output_snapshot(&render_state.device, &render_state.queue)
-            })
+            self.preview
+                .navigation
+                .as_ref()
+                .and_then(PreviewNavigation::gpu)
+                .map(|gpu| gpu.output_snapshot(&render_state.device, &render_state.queue))
         } else {
             None
         };

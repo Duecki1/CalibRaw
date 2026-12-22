@@ -125,7 +125,13 @@ impl CalibRawApp {
         true
     }
 
-    pub(in crate::app) fn advance_zoomed_processing(&mut self, frame: &eframe::Frame) {
+    /// Renders the crop's next pending stage here, or has a worker render all
+    /// of them (`delegate_preview_render`), and `before` ahead of them.
+    pub(super) fn advance_zoomed_processing(
+        &mut self,
+        frame: &eframe::Frame,
+        before: Option<OriginalCapture>,
+    ) {
         let preview_masks = self.preview_mask_stack();
         let preview_source = self.develop.loaded_raw.clone();
         let Some(stage) = self.preview.detail_pending_stage else {
@@ -202,12 +208,52 @@ impl CalibRawApp {
         )
         .with_look_lut(self.develop.target_look.as_ref())
         .with_render_tier(render_tier);
-        if stage == ProcessingStage::Output && !self.scene_programs_ready(&params) {
+        let delegated = self.delegate_preview_render(&render_state.device, &params);
+        if stage == ProcessingStage::Output && !delegated && !self.scene_programs_ready(&params) {
             return;
         }
+        if delegated && self.preview.pending_stage.is_some() {
+            // The crop would have the full frame build what it lacks here;
+            // the fitted preview's own render builds it on its worker.
+            let lacking = self
+                .preview
+                .full_frame()
+                .is_some_and(|full_frame| !full_frame.holds_shared_inputs(&params));
+            if lacking {
+                return;
+            }
+        }
         self.note_sharp_render_tier(&params, render_tier);
+        if delegated {
+            let dirty = std::mem::replace(
+                &mut self.masks.detail_dirty_layers,
+                [false; MAX_LOCAL_MASKS],
+            );
+            self.preview.detail_pending_stage = None;
+            self.preview.detail_urgent = false;
+            self.start_crop_edit_render(
+                frame,
+                CropEdit {
+                    first: stage,
+                    params,
+                    masks: preview_masks,
+                    mask_region,
+                    mask_extent,
+                    dirty_layers: if mapping_changed {
+                        Some([true; MAX_LOCAL_MASKS])
+                    } else {
+                        dirty.contains(&true).then_some(dirty)
+                    },
+                    remove: Arc::clone(&self.inpaint.edits),
+                    exposure: self.develop.target_exposure,
+                    before,
+                    shows_original: false,
+                },
+            );
+            return;
+        }
 
-        let full_frame_tone_pipeline = full_frame_tone_pipeline(
+        let full_frame = full_frame_tone_pipeline(
             self.preview
                 .gpu_pipeline
                 .as_ref()
@@ -221,6 +267,9 @@ impl CalibRawApp {
         let Some(gpu) = detail.pipeline.gpu() else {
             return;
         };
+        if let Some(before) = before {
+            before.render(gpu, &render_state.device, &render_state.queue);
+        }
         if mapping_changed
             || (stage == ProcessingStage::Output
                 && self.masks.detail_dirty_layers.iter().any(|dirty| *dirty))
@@ -249,7 +298,7 @@ impl CalibRawApp {
             &render_state.device,
             &params,
             stage,
-            full_frame_tone_pipeline,
+            full_frame,
             detail.remove_scene(&self.inpaint.edits, full_raw, &self.develop.target_exposure),
         ) {
             self.report_error(
@@ -283,7 +332,11 @@ impl CalibRawApp {
     /// Submits the pending work of every preview as one batch, once the
     /// previous batch has finished on the GPU (`PreviewDispatchGate`).
     pub(in crate::app) fn advance_preview_dispatch(&mut self, frame: &eframe::Frame) {
-        if self.preview.fitted_rendering() {
+        self.poll_navigation_preview();
+        if self.preview.fitted_rendering()
+            || self.preview.navigation_rendering()
+            || self.preview.interactive.rendering()
+        {
             return;
         }
         self.report_unrendered_effects();
@@ -304,19 +357,30 @@ impl CalibRawApp {
         let before = self.preview.dispatch_progress();
         let started = Instant::now();
         self.advance_navigation_preview(frame);
+        if self.preview.navigation_rendering() {
+            // The crop takes its tone statistics from it.
+            return;
+        }
         self.advance_processing(frame);
         // Every dispatch advances or clears a pending stage, so an unchanged
         // state means nothing was submitted and the gate can stay open.
         if let Some(render_state) = render_state {
             let after = self.preview.dispatch_progress();
-            if after != before && !self.preview.fitted_rendering() {
+            if after != before
+                && !self.preview.fitted_rendering()
+                && !self.preview.interactive.rendering()
+            {
                 // What the batch is timed as is what the user waits for: the
                 // reduced preview while it follows a drag, else the sharp
                 // preview that is shown.
                 let batch = if after.interactive() != before.interactive() {
                     Batch::Interactive
                 } else if self.preview.zoomed_in() {
-                    if before.detail().is_some() && after.detail() != before.detail() {
+                    // A worker times the crop it renders itself.
+                    if before.detail().is_some()
+                        && after.detail() != before.detail()
+                        && !self.preview.crop_edit_rendering()
+                    {
                         Batch::Detail
                     } else {
                         Batch::Other
@@ -360,7 +424,7 @@ impl CalibRawApp {
             self.preview
                 .navigation
                 .as_ref()
-                .map(|navigation| navigation.pipeline.gpu()),
+                .and_then(PreviewNavigation::gpu),
             self.preview.interactive.gpu(),
         ];
         let mut effects = Vec::new();
@@ -407,7 +471,9 @@ impl CalibRawApp {
                 |app| app.advance_interactive_stage(frame),
             );
         }
-        if defer_fitted {
+        // A crop a worker renders is what the view shows: the fitted preview
+        // leaves the GPU to it.
+        if defer_fitted || (zoomed && self.preview.crop_edit_rendering()) {
             return;
         }
         // The fitted preview follows while zoomed too: panning can expose any
@@ -427,7 +493,7 @@ impl CalibRawApp {
     fn drain_zoomed_processing(&mut self, frame: &eframe::Frame) {
         self.drain_pending_stages(
             |preview| preview.detail_pending_stage,
-            |app| app.advance_zoomed_processing(frame),
+            |app| app.advance_zoomed_processing(frame, None),
         );
     }
 
@@ -442,9 +508,14 @@ impl CalibRawApp {
         );
     }
 
-    /// Renders the zoomed crop's pending stages now, outside the dispatch
-    /// gate, as the dispatch would render them.
-    pub(super) fn render_crop_pending_now(&mut self, frame: &eframe::Frame) {
+    /// Renders `before` and then the zoomed crop's pending stages now, outside
+    /// the dispatch gate, as the dispatch would render them.
+    pub(super) fn render_crop_pending_now(
+        &mut self,
+        frame: &eframe::Frame,
+        before: OriginalCapture,
+    ) {
+        self.advance_zoomed_processing(frame, Some(before));
         self.drain_zoomed_processing(frame);
     }
 
@@ -471,7 +542,7 @@ impl CalibRawApp {
     fn advance_main_processing_stage(
         &mut self,
         frame: &eframe::Frame,
-        preview_masks: &MaskStack,
+        preview_masks: &Arc<MaskStack>,
         preview_source: &Option<Arc<LoadedRaw>>,
     ) {
         if self.preview.fitted_rendering() {
@@ -507,8 +578,9 @@ impl CalibRawApp {
         .with_vignette_geometry(self.develop.geometry)
         .with_look_lut(self.develop.target_look.as_ref())
         .with_render_tier(render_tier);
-        let delegated = self.delegate_fitted_render(&render_state.device, &params);
-        if (stage == ProcessingStage::Output || delegated)
+        let delegated = self.delegate_preview_render(&render_state.device, &params);
+        if stage == ProcessingStage::Output
+            && !delegated
             && self.masks.dirty_layers.iter().any(|dirty| *dirty)
         {
             if let Err(error) = Self::upload_dirty_preview_masks(
@@ -532,14 +604,17 @@ impl CalibRawApp {
             .prepare_look_lut(&render_state.queue, params.look_lut())
             .err();
         if delegated {
-            self.note_sharp_render_tier(&params, render_tier);
+            let masks = DirtyMasks::take(&mut self.masks.dirty_layers, preview_masks, raw);
             let job = FittedJob {
                 first: stage,
                 params,
                 source: Arc::clone(full_raw),
                 remove: Some(Arc::clone(&self.inpaint.edits)),
                 exposure: self.develop.target_exposure,
+                masks,
+                before: None,
             };
+            self.note_sharp_render_tier(&job.params, render_tier);
             self.start_fitted_render(job, render_state);
         } else {
             if let Err(error) = pipeline.dispatch_stage_with_remove(
@@ -565,37 +640,18 @@ impl CalibRawApp {
             }
             self.note_sharp_render_tier(&params, render_tier);
         }
-        if (stage == ProcessingStage::Tone || (delegated && stage == ProcessingStage::Raw))
-            && self
-                .preview
-                .detail
-                .as_ref()
-                .is_some_and(|detail| detail.revision == self.preview.revision)
-        {
+        if stage == ProcessingStage::Tone || (delegated && stage == ProcessingStage::Raw) {
             // Once full-frame statistics are ready, replace the temporary
             // navigation statistics in the crop without repeating RAW processing.
-            self.preview.detail_pending_stage = Some(
-                self.preview
-                    .detail_pending_stage
-                    .map_or(ProcessingStage::Tone, |pending| {
-                        pending.min(ProcessingStage::Tone)
-                    }),
-            );
+            self.queue_crop_refresh(ProcessingStage::Tone);
         }
         if (stage == ProcessingStage::Output || delegated)
             && preview_masks.has_active(MaskEffect::StyledGlow)
-            && self
-                .preview
-                .detail
-                .as_ref()
-                .is_some_and(|detail| detail.revision == self.preview.revision)
         {
             // The crop shares the Glow map this render rebuilt; a crop
             // rendered before it, during a drag the fitted preview waited
             // for, renders again with it.
-            self.preview
-                .detail_pending_stage
-                .get_or_insert(ProcessingStage::Output);
+            self.queue_crop_refresh(ProcessingStage::Output);
         }
         self.preview.pending_stage = if delegated {
             None
@@ -613,13 +669,34 @@ impl CalibRawApp {
 }
 
 impl CalibRawApp {
-    /// Keep a slow fitted render off the event loop. Effects with a Draft
-    /// path and scene light bakes are costly even with warm programs on a
-    /// shared GPU. The fitted worker paces its submissions so presentation
-    /// can use the GPU between chunks.
-    pub(super) fn delegate_fitted_render(&self, device: &wgpu::Device, params: &GpuParams) -> bool {
+    /// Has the crop in view, if there is one, render again from `stage` on.
+    pub(super) fn queue_crop_refresh(&mut self, stage: ProcessingStage) {
+        let preview = &mut self.preview;
+        if preview
+            .detail
+            .as_ref()
+            .is_some_and(|detail| detail.revision == preview.revision)
+        {
+            preview.detail_pending_stage = Some(
+                preview
+                    .detail_pending_stage
+                    .map_or(stage, |pending| pending.min(stage)),
+            );
+        }
+    }
+
+    /// Whether a render of the sharp previews with `params` goes to a worker,
+    /// to keep a slow one off the event loop. Effects with a Draft path and
+    /// scene light bakes are costly even with warm programs on a shared GPU.
+    /// The workers pace their submissions so presentation can use the GPU
+    /// between chunks.
+    pub(super) fn delegate_preview_render(
+        &self,
+        device: &wgpu::Device,
+        params: &GpuParams,
+    ) -> bool {
         self.caps().constrained_memory()
-            || super::fitted_render::pace_heavy_fitted_edit(device, params)
+            || super::fitted_render::pace_heavy_edit(device, params)
             || self
                 .preview
                 .program_template

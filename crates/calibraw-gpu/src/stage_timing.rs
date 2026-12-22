@@ -2,7 +2,7 @@
 //!
 //! Off unless [`request`] runs before the editor's device is created. That
 //! device then adds [`device_features`] (timestamp queries) to its request,
-//! and [`install`] starts timing it. While on, every compute pass a stage
+//! and [`install`] starts timing it. While on, every pass a stage
 //! encodes on that device writes a timestamp when it starts and when it ends,
 //! and once the GPU has run the stage one line goes to `diagnostics`:
 //!
@@ -129,7 +129,7 @@ pub(crate) fn begin(device: &wgpu::Device, name: impl FnOnce() -> String) -> Opt
     })
 }
 
-/// The timestamps the next compute pass writes, while this thread encodes a
+/// The timestamps the next pass writes, while this thread encodes a
 /// timed stage.
 pub(crate) fn next_pass(label: &str) -> Option<PassTimestamps> {
     TIMER.get()?;
@@ -167,6 +167,14 @@ pub(crate) struct PassTimestamps {
 impl PassTimestamps {
     pub(crate) fn writes(&self) -> wgpu::ComputePassTimestampWrites<'_> {
         wgpu::ComputePassTimestampWrites {
+            query_set: &self.query_set,
+            beginning_of_pass_write_index: Some(self.begin),
+            end_of_pass_write_index: Some(self.begin + 1),
+        }
+    }
+
+    pub(crate) fn render_writes(&self) -> wgpu::RenderPassTimestampWrites<'_> {
+        wgpu::RenderPassTimestampWrites {
             query_set: &self.query_set,
             beginning_of_pass_write_index: Some(self.begin),
             end_of_pass_write_index: Some(self.begin + 1),

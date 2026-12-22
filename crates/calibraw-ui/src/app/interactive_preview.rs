@@ -23,16 +23,21 @@
 //! Which GPUs need it is measured, not assumed (`gpu_is_slow`): the dispatch
 //! gate times the batches of the preview that is shown.
 //!
+//! An edit that takes a shared-memory GPU long even at that size is rendered on
+//! a worker (`processing_export::preview::interactive_render`); what is edited
+//! meanwhile is merged into its next render.
+//!
 //! The reduced graph is built from the sharp one's source on a worker once the
 //! editor is quiet, so a drag finds it ready; one that starts earlier just
 //! uses the sharp preview. There is one at a time: changing the zoom drops it
 //! and builds the other, so it never adds more than a quarter of a graph.
 
 use super::preview_dispatch_gate::Batch;
+use super::preview_texture::ShownTexture;
+use super::processing_export::{pace_heavy_edit, ReducedGraph, ReducedJob};
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::RenderTier;
-use std::task::Poll;
 
 /// Minimum long edge of a temporary drag image. The M11's fitted proxy can
 /// itself be only 640 pixels long and still take seconds with Lens Blur.
@@ -216,35 +221,16 @@ impl DragPhase {
     }
 }
 
-/// What a reduced graph shows.
-enum Reduced {
-    /// The whole photo, in the fitted preview's place.
-    Whole {
-        pipeline: PreviewPipeline,
-        raw: Arc<LoadedRaw>,
-    },
-    /// The part of the photo the sharp crop covers, in its place. It has the
-    /// crop's geometry, so the canvas draws it with the crop's coordinates.
-    Crop(PreviewDetail),
-}
-
 /// The reduced graph.
 struct InteractivePreview {
-    reduced: Reduced,
+    reduced: ReducedGraph,
     /// What it was reduced from, the fitted proxy or the sharp crop's raw. It
     /// is dropped once that changes.
     source: Arc<LoadedRaw>,
+    /// The masks it has room for.
+    mask_layers: usize,
     /// It has rendered since it was built, so its texture holds a picture.
     rendered: bool,
-}
-
-impl InteractivePreview {
-    fn pipeline(&self) -> &PreviewPipeline {
-        match &self.reduced {
-            Reduced::Whole { pipeline, .. } => pipeline,
-            Reduced::Crop(detail) => &detail.pipeline,
-        }
-    }
 }
 
 /// A reduction of the current sharp source (the fitted proxy, or the zoomed
@@ -292,9 +278,14 @@ struct DragLog {
 }
 
 impl InteractiveState {
-    /// The reduced graph's pipeline, while one exists.
+    /// The reduced graph's pipeline, while one exists and no worker has it.
     pub(in crate::app) fn gpu(&self) -> Option<&RawGpuPipeline> {
-        self.graph.as_ref().map(|graph| graph.pipeline().gpu())
+        self.graph.as_ref().and_then(|graph| graph.reduced.gpu())
+    }
+
+    /// Whether a worker renders the reduced graph.
+    pub(in crate::app) fn rendering(&self) -> bool {
+        self.graph.is_some() && self.gpu().is_none()
     }
 
     /// An edit was queued for the fitted preview.
@@ -306,11 +297,6 @@ impl InteractiveState {
         self.pending
     }
 
-    /// The masks have to be uploaded to the reduced graph before it renders.
-    pub(in crate::app) fn masks_pending(&self) -> bool {
-        self.masks_pending
-    }
-
     fn visible(&self) -> bool {
         self.phase != DragPhase::Idle && self.graph.as_ref().is_some_and(|graph| graph.rendered)
     }
@@ -319,9 +305,9 @@ impl InteractiveState {
     pub(crate) fn texture(&self) -> Option<egui::TextureId> {
         match self.graph.as_ref()? {
             InteractivePreview {
-                reduced: Reduced::Whole { pipeline, .. },
+                reduced: ReducedGraph::Whole { graph, .. },
                 ..
-            } if self.visible() => Some(pipeline.texture()),
+            } if self.visible() => Some(graph.texture()),
             _ => None,
         }
     }
@@ -331,7 +317,7 @@ impl InteractiveState {
     pub(crate) fn crop_texture(&self) -> Option<egui::TextureId> {
         match self.graph.as_ref()? {
             InteractivePreview {
-                reduced: Reduced::Crop(detail),
+                reduced: ReducedGraph::Crop { detail, .. },
                 ..
             } if self.visible() => Some(detail.pipeline.texture()),
             _ => None,
@@ -383,17 +369,18 @@ impl InteractiveState {
 }
 
 /// The preview whose picture is on the canvas: the reduced one while it
-/// stands in, otherwise the fitted one. Takes the fields so a caller can hold
-/// other parts of `PreviewState` mutably meanwhile.
+/// stands in (`None` while a worker renders it), otherwise the fitted one.
+/// Takes the fields so a caller can hold other parts of `PreviewState` mutably
+/// meanwhile.
 pub(crate) fn shown_pipeline<'a>(
     fitted: Option<&'a PreviewPipeline>,
     interactive: &'a InteractiveState,
 ) -> Option<&'a PreviewPipeline> {
     match interactive.graph.as_ref() {
         Some(InteractivePreview {
-            reduced: Reduced::Whole { pipeline, .. },
+            reduced: ReducedGraph::Whole { graph, .. },
             ..
-        }) if interactive.visible() => Some(pipeline),
+        }) if interactive.visible() => graph.presented(),
         _ => fitted,
     }
 }
@@ -443,7 +430,9 @@ impl CalibRawApp {
     /// is the crop when zoomed in, as the fitted preview is not on the canvas.
     fn sharp_preview_rendered(&self) -> bool {
         if self.preview.zoomed_in() {
-            self.preview.detail_pending_stage.is_none() && self.preview_detail_is_current()
+            self.preview.detail_pending_stage.is_none()
+                && !self.preview.crop_edit_rendering()
+                && self.preview_detail_is_current()
         } else {
             !self.preview.fitted_rendering() && self.preview.pending_stage.is_none()
         }
@@ -500,6 +489,7 @@ impl CalibRawApp {
     /// when it cannot be used) and advances the drag phase.
     pub(in crate::app) fn advance_interactive_preview(&mut self, frame: &eframe::Frame) {
         self.refine_draft_render();
+        self.poll_interactive_render(frame);
         let now = Instant::now();
         let edit = self.preview.interactive.edit.take();
         let usable = self.interactive_usable();
@@ -525,7 +515,7 @@ impl CalibRawApp {
         let keep_or_build = !replacing_crop || self.preview.interactive.graph.is_some();
         self.maintain_interactive_graph(frame, usable && slow && keep_or_build);
 
-        let eligible = usable && slow && self.preview.interactive.graph.is_some();
+        let eligible = usable && slow && self.interactive_graph_current();
         // The GPU has finished what it was given, too, so the sharp picture
         // that replaces the reduced one is on the screen.
         let sharp_current = self.sharp_preview_rendered()
@@ -640,12 +630,27 @@ impl CalibRawApp {
         })
     }
 
+    /// Whether there is a reduced graph of the current sharp preview, with room
+    /// for its masks.
+    fn interactive_graph_current(&self) -> bool {
+        let Some(graph) = self.preview.interactive.graph.as_ref() else {
+            return false;
+        };
+        self.reduction()
+            .is_some_and(|reduction| Arc::ptr_eq(&graph.source, &reduction.source))
+            && graph.mask_layers >= self.preview_mask_stack().masks.len().max(1)
+    }
+
     /// Builds the reduced graph for the current sharp preview when it is
     /// wanted and the editor is quiet, and drops it when it is not wanted or
-    /// out of date.
+    /// out of date: once it is back, if a worker renders it.
     fn maintain_interactive_graph(&mut self, frame: &eframe::Frame, wanted: bool) {
+        if self.preview.interactive.rendering() {
+            return;
+        }
         let reduction = self.reduction().filter(|_| wanted);
-        let needed_layers = self.preview_mask_stack().masks.len().max(1);
+        let out_of_date =
+            self.preview.interactive.graph.is_some() && !self.interactive_graph_current();
         let waiting_for_render = self.caps().is_mobile() && self.preview.processing_pending();
         let state = &mut self.preview.interactive;
         let Some(reduction) = reduction else {
@@ -654,10 +659,6 @@ impl CalibRawApp {
             }
             return;
         };
-        let out_of_date = state.graph.as_ref().is_some_and(|graph| {
-            !Arc::ptr_eq(&graph.source, &reduction.source)
-                || graph.pipeline().gpu().mask_layer_capacity() < needed_layers
-        });
         if out_of_date {
             state.reset();
         }
@@ -759,11 +760,22 @@ impl CalibRawApp {
                     self.build_interactive_crop(
                         &render_state.device,
                         &render_state.queue,
-                        |pipeline| self.present_pipeline(pipeline, render_state),
+                        |pipeline| {
+                            let shown = ShownTexture::new(
+                                [pipeline.width, pipeline.height],
+                                &render_state.device,
+                                &mut render_state.renderer.write(),
+                                &self.preview.retired_textures,
+                            );
+                            CropPipeline::new(self.present_pipeline(pipeline, render_state), shown)
+                        },
                         sharp,
                         &reduced,
                     )
-                    .map(Reduced::Crop)
+                    .map(|detail| ReducedGraph::Crop {
+                        detail: Box::new(detail),
+                        render: None,
+                    })
                 })
         } else {
             Some(self.build_whole_graph(render_state, &reduced))
@@ -774,23 +786,24 @@ impl CalibRawApp {
         };
         match built {
             Ok(reduced_graph) => {
-                let graph = InteractivePreview {
-                    reduced: reduced_graph,
-                    source,
-                    rendered: false,
-                };
+                let gpu = reduced_graph.gpu();
                 calibraw_core::diagnostics::record(format!(
                     "Interactive preview graph built{}: {}x{} ({:.1} MiB)",
-                    if matches!(graph.reduced, Reduced::Crop(_)) {
+                    if matches!(reduced_graph, ReducedGraph::Crop { .. }) {
                         " for the zoomed crop"
                     } else {
                         ""
                     },
                     reduced.width,
                     reduced.height,
-                    graph.pipeline().gpu().resident_bytes() as f64 / (1024.0 * 1024.0)
+                    gpu.map_or(0, RawGpuPipeline::resident_bytes) as f64 / (1024.0 * 1024.0)
                 ));
-                self.preview.interactive.graph = Some(graph);
+                self.preview.interactive.graph = Some(InteractivePreview {
+                    mask_layers: gpu.map_or(0, RawGpuPipeline::mask_layer_capacity),
+                    reduced: reduced_graph,
+                    source,
+                    rendered: false,
+                });
                 self.preview.interactive.synced = false;
             }
             Err(error) => {
@@ -819,7 +832,7 @@ impl CalibRawApp {
         &self,
         render_state: &eframe::egui_wgpu::RenderState,
         reduced: &Arc<LoadedRaw>,
-    ) -> anyhow::Result<Reduced> {
+    ) -> anyhow::Result<ReducedGraph> {
         let template = self
             .preview
             .pipeline()
@@ -827,12 +840,10 @@ impl CalibRawApp {
             .or_else(|| self.preview.program_template.clone())
             .ok_or_else(|| anyhow::anyhow!(tr("the fitted preview is gone")))?;
         let masks = self.preview_mask_stack();
-        let params = GpuParams::new(&self.develop.target_exposure, &masks, reduced)
-            .with_vignette_geometry(self.develop.geometry)
-            .with_look_lut(self.develop.target_look.as_ref())
-            .with_render_tier(RenderTier::Draft);
+        let params = self.interactive_whole_params(reduced, &masks);
         let options = fitted_pipeline_options(masks.masks.len())
             .mask_atlas_edge(interactive_mask_edge())
+            .short_renders()
             .programs(&template);
         let pipeline = RawGpuPipeline::new(
             &render_state.device,
@@ -841,18 +852,74 @@ impl CalibRawApp {
             &params,
             options,
         )?;
-        Ok(Reduced::Whole {
-            pipeline: self.present_pipeline(pipeline, render_state),
+        Ok(ReducedGraph::Whole {
+            graph: self.present_pipeline(pipeline, render_state).into(),
             raw: Arc::clone(reduced),
         })
     }
 
-    /// Renders the next pending stage of the reduced graph.
+    /// What the reduced graph of the whole photo, made from `raw`, renders the
+    /// edit with.
+    fn interactive_whole_params(&self, raw: &LoadedRaw, masks: &MaskStack) -> GpuParams {
+        GpuParams::new(&self.develop.target_exposure, masks, raw)
+            .with_vignette_geometry(self.develop.geometry)
+            .with_look_lut(self.develop.target_look.as_ref())
+            .with_render_tier(RenderTier::Draft)
+    }
+
+    /// Takes the reduced graph back from a worker that has rendered it.
+    fn poll_interactive_render(&mut self, frame: &eframe::Frame) {
+        if !self.preview.interactive.rendering() {
+            return;
+        }
+        let Some(render_state) = frame.wgpu_render_state() else {
+            return;
+        };
+        let Some(mut graph) = self.preview.interactive.graph.take() else {
+            return;
+        };
+        let polled = self.poll_reduced_render(render_state, &mut graph.reduced);
+        let source = Arc::clone(&graph.source);
+        match polled {
+            Ok(completed) => {
+                graph.rendered |= completed.is_some();
+                self.preview.interactive.graph = Some(graph);
+                if let Some(elapsed) = completed {
+                    self.preview
+                        .dispatch_gate
+                        .record_worker_render(Batch::Interactive, elapsed);
+                    // Now, as the dispatch may hand the graph to a worker again.
+                    self.update_preview_histogram(frame);
+                    self.egui_ctx.request_repaint();
+                }
+            }
+            Err(error) => self.interactive_render_failed(source, &error),
+        }
+    }
+
+    /// Drops the reduced graph of `source`, which is not tried again.
+    fn interactive_render_failed(&mut self, source: Arc<LoadedRaw>, error: &anyhow::Error) {
+        self.preview.interactive.failed_for = Some(source);
+        self.preview.interactive.reset();
+        self.report_error(
+            ErrorKind::Preview,
+            tr_fmt(
+                "Could not render the reduced preview: {error}",
+                &[("error", &format!("{error:#}"))],
+            ),
+        );
+    }
+
+    /// Renders the next pending stage of the reduced graph here, or has a
+    /// worker render all of them (`pace_heavy_edit`).
     pub(in crate::app) fn advance_interactive_stage(&mut self, frame: &eframe::Frame) {
         let Some(stage) = self.preview.interactive.pending else {
             return;
         };
-        let preview_masks = self.preview_mask_stack();
+        if self.preview.interactive.rendering() {
+            return;
+        }
+        let masks = self.preview_mask_stack();
         let Some(full_raw) = self.develop.loaded_raw.clone() else {
             self.preview.interactive.pending = None;
             return;
@@ -860,119 +927,114 @@ impl CalibRawApp {
         let Some(render_state) = frame.wgpu_render_state() else {
             return;
         };
-        let state = &self.preview.interactive;
-        let Some(graph) = state.graph.as_ref() else {
+        let Some(graph) = self.preview.interactive.graph.as_ref() else {
             self.preview.interactive.pending = None;
             return;
         };
-        if stage == ProcessingStage::Raw
-            && full_raw.uses_highlight_model(&self.develop.target_exposure)
-        {
-            full_raw.prime_highlight_model(&self.develop.target_exposure);
-        }
-        let result = match &graph.reduced {
-            Reduced::Whole { pipeline, raw } => self.render_whole_stage(
-                render_state,
-                pipeline,
-                raw,
-                stage,
-                &preview_masks,
-                &full_raw,
-            ),
-            Reduced::Crop(detail) => self.render_interactive_crop_stage(
-                &render_state.queue,
-                &render_state.device,
-                detail,
-                stage,
-                &preview_masks,
-                &full_raw,
-            ),
+        let params = match &graph.reduced {
+            ReducedGraph::Whole { raw, .. } => self.interactive_whole_params(raw, &masks),
+            ReducedGraph::Crop { detail, .. } => self.interactive_crop_params(detail, &masks),
         };
-        let Poll::Ready(result) = result else {
+        let delegated = pace_heavy_edit(&render_state.device, &params);
+        if stage == ProcessingStage::Output && !delegated && !self.scene_programs_ready(&params) {
+            return;
+        }
+        // While the masks are pending all of them go up first, as the graph
+        // was built without; otherwise the Output stage takes the layers a
+        // drag changed.
+        let dirty = self.masks.reduced_dirty_layers;
+        let layers = if self.preview.interactive.masks_pending {
+            Some([true; MAX_LOCAL_MASKS])
+        } else {
+            ((delegated || stage == ProcessingStage::Output) && dirty.contains(&true))
+                .then_some(dirty)
+        };
+        let uploads_masks = layers.is_some();
+        let job = ReducedJob {
+            params,
+            first: stage,
+            layers,
+            masks,
+            full_raw,
+        };
+        let Some(mut graph) = self.preview.interactive.graph.take() else {
             return;
         };
-        let state = &mut self.preview.interactive;
-        if result.is_ok() && (state.masks_pending || stage == ProcessingStage::Output) {
-            // Every mask went up, or the ones a drag changed did.
+        let result = if delegated {
+            self.start_reduced_render(render_state, graph.reduced, job)
+        } else {
+            self.render_interactive_stage(render_state, &graph.reduced, &job)
+                .map(|()| graph.reduced)
+        };
+        graph.reduced = match result {
+            Ok(reduced) => reduced,
+            Err(error) => {
+                self.interactive_render_failed(graph.source, &error);
+                return;
+            }
+        };
+        if uploads_masks {
             self.masks.reduced_dirty_layers.fill(false);
         }
-        if let Err(error) = result {
-            if let Some(source) = state.graph.as_ref().map(|graph| Arc::clone(&graph.source)) {
-                state.failed_for = Some(source);
-            }
-            state.reset();
-            self.report_error(
-                ErrorKind::Preview,
-                tr_fmt(
-                    "Could not render the reduced preview: {error}",
-                    &[("error", &format!("{error:#}"))],
-                ),
-            );
-            return;
-        }
+        let state = &mut self.preview.interactive;
         state.masks_pending = false;
         state.pending = match stage {
+            _ if delegated => None,
             ProcessingStage::Raw => Some(ProcessingStage::Tone),
             ProcessingStage::Tone => Some(ProcessingStage::Output),
             ProcessingStage::Output => None,
         };
         if state.pending.is_none() {
+            // A worker's render counts as well: later edits are queued again.
             state.synced = true;
-            if let Some(graph) = state.graph.as_mut() {
+            if !delegated {
+                graph
+                    .reduced
+                    .show_rendered(&render_state.device, &render_state.queue);
                 graph.rendered = true;
             }
         }
+        state.graph = Some(graph);
         self.egui_ctx.request_repaint();
     }
 
-    /// Renders `stage` of the reduced graph of the whole photo. With
-    /// `masks_pending` the masks go up first; otherwise its Output stage
-    /// takes the layers a drag changed (`reduced_dirty_layers`).
-    fn render_whole_stage(
+    /// Renders the stage `job` starts with in the reduced graph.
+    fn render_interactive_stage(
         &self,
         render_state: &eframe::egui_wgpu::RenderState,
-        pipeline: &PreviewPipeline,
-        raw: &LoadedRaw,
-        stage: ProcessingStage,
-        masks: &MaskStack,
-        full_raw: &LoadedRaw,
-    ) -> Poll<anyhow::Result<()>> {
-        let params = GpuParams::new(&self.develop.target_exposure, masks, raw)
-            .with_vignette_geometry(self.develop.geometry)
-            .with_look_lut(self.develop.target_look.as_ref())
-            .with_render_tier(RenderTier::Draft);
-        if stage == ProcessingStage::Output && !self.scene_programs_ready(&params) {
-            return Poll::Pending;
-        }
-        if self.preview.interactive.masks_pending() {
-            Self::upload_preview_masks(pipeline.gpu(), &render_state.queue, masks, raw)
-                .map_err(anyhow::Error::msg)?;
-        } else if stage == ProcessingStage::Output
-            && self.masks.reduced_dirty_layers.iter().any(|dirty| *dirty)
-        {
-            // Cleared by the caller once the stage has rendered.
-            let mut dirty_layers = self.masks.reduced_dirty_layers;
+        reduced: &ReducedGraph,
+        job: &ReducedJob,
+    ) -> anyhow::Result<()> {
+        let (graph, raw) = match reduced {
+            ReducedGraph::Whole { graph, raw } => (graph, raw),
+            ReducedGraph::Crop { detail, .. } => {
+                return self.render_interactive_crop_stage(render_state, detail, job)
+            }
+        };
+        let Some(gpu) = graph.presented().map(PreviewPipeline::gpu) else {
+            return Ok(());
+        };
+        if let Some(mut layers) = job.layers {
             Self::upload_dirty_preview_masks(
-                pipeline.gpu(),
+                gpu,
                 &render_state.queue,
-                masks,
+                &job.masks,
                 raw,
-                &mut dirty_layers,
+                &mut layers,
             )
             .map_err(anyhow::Error::msg)?;
         }
-        pipeline.gpu().dispatch_stage_with_remove(
+        gpu.dispatch_stage_with_remove(
             &render_state.queue,
             &render_state.device,
-            &params,
-            stage,
+            &job.params,
+            job.first,
             RemoveSceneContext::full_frame(
                 &self.inpaint.edits,
-                full_raw,
+                &job.full_raw,
                 &self.develop.target_exposure,
             ),
-        )?;
-        Poll::Ready(Ok(()))
+        )
     }
 }
 

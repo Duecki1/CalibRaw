@@ -142,6 +142,7 @@ impl CalibRawApp {
         };
 
         let repaint = self.egui_ctx.clone();
+        let exposure = self.preview_exposure();
         let (sender, receiver) = mpsc::channel();
         let spawn_result = std::thread::Builder::new()
             .name("calibraw-lens-correction".to_owned())
@@ -192,6 +193,10 @@ impl CalibRawApp {
                     };
                     if worker_cancellation.load(Ordering::Acquire) {
                         return Err("foreground operation cancelled".to_owned());
+                    }
+                    // The previews find the model in the cache they share.
+                    if full_raw.uses_highlight_model(&exposure) {
+                        full_raw.prime_highlight_model(&exposure);
                     }
                     Ok(PreparedLensCorrection {
                         full_raw,
@@ -372,18 +377,15 @@ impl CalibRawApp {
                 return;
             }
         };
-        operation.progress = ForegroundProgress::indeterminate(tr("Preparing GPU preview…"));
-        if let Err(message) = self.install_prepared_source(&operation, prepared, purpose, frame) {
+        if let Err(message) = self.install_prepared_source(prepared, purpose, frame) {
             self.source_task_failed(purpose, message);
         }
     }
 
-    /// Shows the source the task prepared for `purpose`. Fails when the
-    /// preview cannot show it, keeping the previous one; returns without
-    /// installing it when the document changed meanwhile.
+    /// Has the preview show the source the task prepared for `purpose`. Fails
+    /// when it cannot, keeping the previous one.
     fn install_prepared_source(
         &mut self,
-        operation: &ForegroundOperation,
         prepared: PreparedLensCorrection,
         purpose: SourceTask,
         frame: &eframe::Frame,
@@ -391,15 +393,6 @@ impl CalibRawApp {
         let Some(render_state) = frame.wgpu_render_state() else {
             return Err(tr("eframe is not running with the wgpu backend.").to_owned());
         };
-        if prepared
-            .full_raw
-            .uses_highlight_model(&self.preview_exposure())
-        {
-            prepared
-                .full_raw
-                .prime_highlight_model(&self.preview_exposure());
-        }
-
         // Constrained memory updates the current preview in place instead of
         // building a second pipeline next to it, unless the pipeline cannot
         // take the corrected proxy: one that now records clipping its graph
@@ -421,35 +414,6 @@ impl CalibRawApp {
                         &[("error", &format!("{error:#}"))],
                     )
                 })?;
-            let params = GpuParams::new(
-                &self.preview_exposure(),
-                &self.preview_mask_stack(),
-                &prepared.preview_raw,
-            )
-            .with_vignette_geometry(self.develop.geometry)
-            .with_look_lut(self.preview_look().as_ref());
-            pipeline
-                .recompute_with_remove(
-                    &render_state.queue,
-                    &render_state.device,
-                    &params,
-                    RemoveSceneContext::new(
-                        &self.inpaint.edits,
-                        &prepared.full_raw,
-                        &self.preview_exposure(),
-                        [0.0, 0.0],
-                        [
-                            prepared.full_raw.width as f32,
-                            prepared.full_raw.height as f32,
-                        ],
-                    ),
-                )
-                .map_err(|error| {
-                    tr_fmt(
-                        "Could not apply Remove to lens preview: {error}",
-                        &[("error", &format!("{error:#}"))],
-                    )
-                })?;
             self.preview.keep_prepared_source(PreparedSource {
                 corrections: prepared.corrections.clone(),
                 quality: prepared.preview_quality,
@@ -457,67 +421,17 @@ impl CalibRawApp {
                 preview_raw: Arc::clone(&prepared.preview_raw),
             });
         } else {
-            let preview_masks = self.preview_mask_stack();
-            let params = GpuParams::new(
-                &self.preview_exposure(),
-                &preview_masks,
+            let masks = self.preview_mask_stack();
+            let params = GpuParams::new(&self.preview_exposure(), &masks, &prepared.preview_raw)
+                .with_vignette_geometry(self.develop.geometry)
+                .with_look_lut(self.preview_look().as_ref());
+            self.replace_fitted_graph(
+                params,
+                &masks,
                 &prepared.preview_raw,
-            )
-            .with_vignette_geometry(self.develop.geometry)
-            .with_look_lut(self.preview_look().as_ref());
-            let pipeline = RawGpuPipeline::new(
-                &render_state.device,
-                &render_state.queue,
-                &prepared.preview_raw,
-                &params,
-                fitted_pipeline_options(preview_masks.masks.len()).profile_preview(
-                    crate::app::lifecycle::reserves_profile_preview(&prepared.preview_raw),
-                ),
-            )
-            .map_err(|error| {
-                tr_fmt(
-                    "Could not rebuild the corrected GPU preview: {error}",
-                    &[("error", &format!("{error:#}"))],
-                )
-            })?;
-            Self::upload_preview_masks(
-                &pipeline,
-                &render_state.queue,
-                &preview_masks,
-                &prepared.preview_raw,
+                &prepared.full_raw,
+                render_state,
             )?;
-            pipeline
-                .recompute_with_remove(
-                    &render_state.queue,
-                    &render_state.device,
-                    &params,
-                    RemoveSceneContext::new(
-                        &self.inpaint.edits,
-                        &prepared.full_raw,
-                        &self.preview_exposure(),
-                        [0.0, 0.0],
-                        [
-                            prepared.full_raw.width as f32,
-                            prepared.full_raw.height as f32,
-                        ],
-                    ),
-                )
-                .map_err(|error| {
-                    tr_fmt(
-                        "Could not apply Remove to corrected preview: {error}",
-                        &[("error", &format!("{error:#}"))],
-                    )
-                })?;
-
-            if !operation.accepts_result(self.persistence.document_generation) {
-                return Ok(());
-            }
-            self.take_preview_pipeline_and_release_textures();
-            self.preview.gpu_pipeline = Some(self.present_pipeline(pipeline, render_state).into());
-        }
-
-        if !operation.accepts_result(self.persistence.document_generation) {
-            return Ok(());
         }
 
         match purpose {
@@ -540,7 +454,8 @@ impl CalibRawApp {
                 self.preview.revision = self.preview.revision.wrapping_add(1);
             }
         }
-        self.masks.dirty_layers = [false; MAX_LOCAL_MASKS];
+        // The masks of a graph updated in place follow the new geometry too.
+        self.masks.dirty_layers = [in_place; MAX_LOCAL_MASKS];
         self.masks.detail_dirty_layers = [false; MAX_LOCAL_MASKS];
         self.masks.navigation_dirty_layers = [false; MAX_LOCAL_MASKS];
         self.develop.loaded_raw = Some(prepared.full_raw);
@@ -551,7 +466,9 @@ impl CalibRawApp {
         self.preview.detail_urgent = false;
         self.develop.target_exposure = self.preview_exposure();
         self.develop.target_look = self.preview_look();
-        self.preview.pending_stage = None;
+        // The dispatch renders a graph updated in place, on the worker, with
+        // its last picture shown until then.
+        self.preview.pending_stage = in_place.then_some(ProcessingStage::Raw);
         self.ui.notice = None;
         self.resume_persisted_ai_denoise();
         self.egui_ctx.request_repaint();

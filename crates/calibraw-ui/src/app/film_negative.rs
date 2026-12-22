@@ -105,7 +105,7 @@ impl CalibRawApp {
         }
         // Mask sources develop the positive (`ExposureParams::source_reference`),
         // so the masks drawn from them are out of date.
-        self.masks.source_cache = None;
+        self.masks.forget_source();
         if !self.masks.stack.content_dependencies().is_empty() {
             self.ai.update_needed = true;
         }

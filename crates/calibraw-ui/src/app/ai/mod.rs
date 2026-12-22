@@ -39,4 +39,6 @@ mod update;
 pub(in crate::app) use object::ObjectJobTarget;
 pub(crate) use object::ObjectTarget;
 pub(crate) use people::PeopleState;
+pub(crate) use source::MaskSourceCapture;
+pub(in crate::app) use source::{render_mask_source, CaptureError, MaskSourceUse};
 pub(crate) use update::AiUpdate;

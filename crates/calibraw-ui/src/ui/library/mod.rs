@@ -1,5 +1,6 @@
 use crate::app::CalibRawApp;
 use crate::app::LibraryExportDestination;
+use crate::app::LibraryJob;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{
     is_supported_image_path, load_raw_display_metadata, load_raw_thumbnail,

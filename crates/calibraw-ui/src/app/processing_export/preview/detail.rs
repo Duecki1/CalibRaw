@@ -1,4 +1,4 @@
-use super::detail_render::{self, DetailRenderJob};
+use super::detail_render::{self, CropGraph, DetailRenderJob};
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 
@@ -19,7 +19,10 @@ impl CalibRawApp {
         }
         // While a control is dragged the reduced crop follows it
         // (`interactive`); the sharp one is refreshed once the drag ends.
-        if self.interactive_following() {
+        if self.interactive_following()
+            || self.preview.interactive.rendering()
+            || self.preview.crop_edit_rendering()
+        {
             return;
         }
         // Fingers on the photo do not block the refresh: each move restarts
@@ -150,8 +153,13 @@ impl CalibRawApp {
     pub(in crate::app) fn poll_preview_detail_rebuild_worker(&mut self, frame: &eframe::Frame) {
         // A crop that is ready waits for the end of the drag a reduced
         // preview follows: installing it renders the whole crop on the GPU,
-        // which the drag would then have to wait behind.
-        if self.interactive_following() {
+        // which the drag would then have to wait behind. And its parameters
+        // need the highlight model of the edited exposure.
+        if self.preview.detail_rebuild.is_none()
+            || self.interactive_following()
+            || self.preview.interactive.rendering()
+            || !self.highlight_model_ready()
+        {
             return;
         }
         let preview_source = self.develop.loaded_raw.clone();
@@ -191,11 +199,11 @@ impl CalibRawApp {
                 return;
             }
             PreviewDetailRebuildEvent::RawRendered(result) => {
-                self.continue_detail_render(frame, rebuild, result);
+                self.continue_detail_render(rebuild, result);
                 return;
             }
             PreviewDetailRebuildEvent::Rendered(result) => {
-                self.install_rendered_detail(frame, rebuild.view(), result);
+                self.install_rendered_detail(frame, &rebuild, result);
                 return;
             }
         };
@@ -311,9 +319,6 @@ impl CalibRawApp {
             interactive,
         );
         let mask_extent = detail_mask_texture_extent(mask_region, detail_mask_edge(), interactive);
-        if full_raw.uses_highlight_model(&self.develop.target_exposure) {
-            full_raw.prime_highlight_model(&self.develop.target_exposure);
-        }
         let placement = DetailPlacement {
             virtual_origin,
             virtual_full_size,
@@ -362,8 +367,13 @@ impl CalibRawApp {
             .preview
             .pipeline()
             .map(RawGpuPipeline::program_template);
-        let Some(template) = template else {
-            return false;
+        let graph = match (reused, template) {
+            (Some(gpu), Some(_)) => CropGraph::Refilled(gpu),
+            (None, Some(template)) => CropGraph::New {
+                template,
+                profile_preview: crate::app::lifecycle::reserves_profile_preview(&detail_raw),
+            },
+            (_, None) => return false,
         };
         let crop = PreviewDetail {
             pipeline: (),
@@ -383,9 +393,10 @@ impl CalibRawApp {
         let job = DetailRenderJob {
             device: render_state.device.clone(),
             queue: render_state.queue.clone(),
-            reused,
-            template,
-            profile_preview: crate::app::lifecycle::reserves_profile_preview(&crop.raw),
+            first: ProcessingStage::Raw,
+            dirty_layers: Some([true; MAX_LOCAL_MASKS]),
+            before: None,
+            shows_original: false,
             full_raw,
             masks: preview_masks,
             params,
@@ -400,7 +411,7 @@ impl CalibRawApp {
         // rendered once the crop is installed.
         self.masks.detail_dirty_layers.fill(false);
         self.preview.detail_pending_stage = None;
-        match detail_render::spawn_raw_stage(job, self.egui_ctx.clone()) {
+        match detail_render::spawn_raw_stage(graph, job, self.egui_ctx.clone()) {
             Ok(receiver) => {
                 self.preview.detail_rebuild = Some(rebuild.continued(receiver));
                 true
@@ -413,50 +424,96 @@ impl CalibRawApp {
         }
     }
 
-    /// The RAW stage of a crop has rendered: the UI thread adds the full
-    /// frame's statistics and maps, which only it may read, and the worker
-    /// renders the rest.
+    /// Has a worker render `edit` in the shown crop, whose graph must be here.
+    /// The canvas paints the crop's last render until this one is installed;
+    /// what changes meanwhile is queued again and rendered after it.
+    pub(super) fn start_crop_edit_render(&mut self, frame: &eframe::Frame, edit: CropEdit) {
+        let (Some(render_state), Some(full_raw)) =
+            (frame.wgpu_render_state(), self.develop.loaded_raw.clone())
+        else {
+            return;
+        };
+        let rebuild = DetailRebuild::of_edit(self.preview.detail_request_view());
+        let Some(detail) = self.preview.detail.as_mut() else {
+            return;
+        };
+        let Some(gpu) = detail.pipeline.lend() else {
+            return;
+        };
+        let mut crop = detail.without_pipeline();
+        crop.mask_source_region = edit.mask_region;
+        crop.mask_texture_extent = edit.mask_extent;
+        let job = DetailRenderJob {
+            device: render_state.device.clone(),
+            queue: render_state.queue.clone(),
+            first: edit.first,
+            dirty_layers: edit.dirty_layers,
+            before: edit.before,
+            shows_original: edit.shows_original,
+            full_raw,
+            masks: edit.masks,
+            params: edit.params,
+            remove: edit.remove,
+            exposure: edit.exposure,
+            crop,
+            started: Instant::now(),
+            dropped: rebuild.dropped_flag(),
+        };
+        if job.skips_raw_stage() {
+            let render = DetailRender::after_raw_stage(gpu, job);
+            self.continue_detail_render(rebuild, Ok(Box::new(render)));
+            return;
+        }
+        let view = rebuild.view();
+        match detail_render::spawn_raw_stage(CropGraph::Current(gpu), job, self.egui_ctx.clone()) {
+            Ok(receiver) => self.preview.detail_rebuild = Some(rebuild.continued(receiver)),
+            Err(error) => self.detail_render_failed(view, error),
+        }
+    }
+
+    /// The RAW stage of a crop has rendered: the worker renders the rest
+    /// (`render_rest_of_crop`), if the crop is still wanted.
     fn continue_detail_render(
         &mut self,
-        frame: &eframe::Frame,
         rebuild: DetailRebuild,
         result: Result<Box<DetailRender>, String>,
     ) {
-        let mut render = match result {
+        let render = match result {
             Ok(render) => render,
             Err(error) => {
                 self.detail_render_failed(rebuild.view(), error);
                 return;
             }
         };
-        if !self.detail_render_wanted(render.job()) {
+        if !self.detail_render_wanted(&rebuild, render.job()) {
             return;
         }
-        let Some(render_state) = frame.wgpu_render_state() else {
-            self.drop_lent_detail_graph();
-            return;
-        };
-        let full_frame = full_frame_tone_pipeline(
-            self.preview
-                .gpu_pipeline
-                .as_ref()
-                .and_then(FittedPipeline::presented),
-            self.preview.navigation.as_ref(),
-            self.preview.pending_stage,
-        );
-        if let Some(full_frame) = full_frame {
-            render.gpu().inherit_full_frame_tone(
-                &render_state.queue,
-                &render_state.device,
-                &render.job().params,
-                full_frame,
-            );
-            render.note_inherited();
-        }
-        match detail_render::spawn_remaining_stages(*render, self.egui_ctx.clone()) {
+        let view = rebuild.view();
+        match self.render_rest_of_crop(render) {
             Ok(receiver) => self.preview.detail_rebuild = Some(rebuild.continued(receiver)),
-            Err(error) => self.detail_render_failed(rebuild.view(), error),
+            Err(error) => self.detail_render_failed(view, error),
         }
+    }
+
+    /// Adds the full frame's statistics and maps, which only this thread may
+    /// read, to a crop whose RAW stage has rendered, and has a worker render
+    /// the rest. While a worker has the full frame, the receiver returns
+    /// `render` again.
+    pub(super) fn render_rest_of_crop(
+        &self,
+        mut render: Box<DetailRender>,
+    ) -> Result<mpsc::Receiver<PreviewDetailRebuildEvent>, String> {
+        if !render.job().shows_original {
+            if let Some(full_frame) = self.preview.full_frame() {
+                render.inherit_full_frame(full_frame);
+            } else if self.preview.fitted_rendering() || self.preview.navigation_rendering() {
+                // Statistics of its own would give the crop another tone.
+                let (sender, receiver) = mpsc::channel();
+                let _ = sender.send(PreviewDetailRebuildEvent::RawRendered(Ok(render)));
+                return Ok(receiver);
+            }
+        }
+        detail_render::spawn_remaining_stages(*render, self.egui_ctx.clone())
     }
 
     /// A worker has rendered a crop and the GPU has run it: the crop's graph
@@ -465,17 +522,17 @@ impl CalibRawApp {
     fn install_rendered_detail(
         &mut self,
         frame: &eframe::Frame,
-        view: DetailRequestView,
+        rebuild: &DetailRebuild,
         result: Result<Box<DetailRender>, String>,
     ) {
         let render = match result {
             Ok(render) => render,
             Err(error) => {
-                self.detail_render_failed(view, error);
+                self.detail_render_failed(rebuild.view(), error);
                 return;
             }
         };
-        if !self.detail_render_wanted(render.job()) {
+        if !self.detail_render_wanted(rebuild, render.job()) {
             return;
         }
         let Some(render_state) = frame.wgpu_render_state() else {
@@ -497,15 +554,21 @@ impl CalibRawApp {
         };
         let pipeline = CropPipeline::new(self.present_pipeline(gpu, render_state), shown);
         pipeline.show_completed(&render_state.device, &render_state.queue);
-        calibraw_core::diagnostics::record(format!(
-            "Zoom detail installed in {:.3}s: texture {}x{} for source crop {:?}",
-            job.started.elapsed().as_secs_f64(),
-            size[0],
-            size[1],
-            job.crop.source_size,
-        ));
+        if rebuild.rendering_edit() {
+            self.preview
+                .dispatch_gate
+                .record_worker_render(Batch::Detail, job.started.elapsed());
+        } else {
+            calibraw_core::diagnostics::record(format!(
+                "Zoom detail installed in {:.3}s: texture {}x{} for source crop {:?}",
+                job.started.elapsed().as_secs_f64(),
+                size[0],
+                size[1],
+                job.crop.source_size,
+            ));
+        }
         self.preview.detail = Some(job.crop.with_pipeline(pipeline));
-        if self.preview.original_requested {
+        if self.preview.original_requested && !job.shows_original {
             self.preview.original_rendered_state = None;
         }
         self.egui_ctx.request_repaint();
@@ -513,8 +576,9 @@ impl CalibRawApp {
 
     /// Whether a crop a worker renders for `job` is still worth finishing;
     /// if not, its graph goes and a crop that lent it is dropped. The rules
-    /// are the ones a prepared crop is discarded by.
-    fn detail_render_wanted(&mut self, job: &DetailRenderJob) -> bool {
+    /// are the ones a prepared crop is discarded by, and an edit is wanted only
+    /// while its crop is.
+    fn detail_render_wanted(&mut self, rebuild: &DetailRebuild, job: &DetailRenderJob) -> bool {
         let source_is_current = self
             .develop
             .loaded_raw
@@ -528,6 +592,7 @@ impl CalibRawApp {
         let wanted = self.preview.zoom > DETAIL_ZOOM_START
             && self.ui.active_tab == AppTab::Develop
             && source_is_current
+            && (self.preview.detail.is_some() || !rebuild.rendering_edit())
             && on_screen
             && !self.ai_job_may_use_gpu();
         if !wanted {
@@ -650,7 +715,42 @@ fn detail_remove_scene<'a>(
     )
 }
 
+/// An edit of the shown crop for a worker to render.
+pub(super) struct CropEdit {
+    pub first: ProcessingStage,
+    pub params: GpuParams,
+    pub masks: Arc<MaskStack>,
+    /// The part of the photo the masks are drawn for and the size of that
+    /// raster, and the layers of it to draw.
+    pub mask_region: [u32; 4],
+    pub mask_extent: [u32; 2],
+    pub dirty_layers: Option<[bool; MAX_LOCAL_MASKS]>,
+    pub remove: Arc<RemoveEditState>,
+    pub exposure: ExposureParams,
+    pub before: Option<OriginalCapture>,
+    pub shows_original: bool,
+}
+
 impl<P> PreviewDetail<P> {
+    /// The crop, to be given another graph or its own back.
+    pub(super) fn without_pipeline(&self) -> PreviewDetail<()> {
+        PreviewDetail {
+            pipeline: (),
+            uv_rect: self.uv_rect,
+            texture_uv_rect: self.texture_uv_rect,
+            revision: self.revision,
+            raw: Arc::clone(&self.raw),
+            source_origin: self.source_origin,
+            source_size: self.source_size,
+            mask_source_region: self.mask_source_region,
+            mask_texture_extent: self.mask_texture_extent,
+            virtual_origin: self.virtual_origin,
+            virtual_full_size: self.virtual_full_size,
+            full_source_size: self.full_source_size,
+            processing_halo: self.processing_halo,
+        }
+    }
+
     /// The same crop with `pipeline` as its graph.
     pub(super) fn with_pipeline<Q>(self, pipeline: Q) -> PreviewDetail<Q> {
         let Self {

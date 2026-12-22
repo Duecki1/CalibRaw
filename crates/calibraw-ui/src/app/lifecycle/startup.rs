@@ -254,6 +254,7 @@ impl CalibRawApp {
                 thumbnail_component_mask: None,
                 thumbnail_component_textures: Vec::new(),
                 source_cache: None,
+                source_capture: None,
                 subject_cache: None,
                 sky_cache: None,
                 depth_cache: None,

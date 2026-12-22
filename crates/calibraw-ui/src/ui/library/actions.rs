@@ -388,7 +388,8 @@ pub(crate) fn apply_library_action(
     if app.adjusting_photos() {
         return;
     }
-    let adjustment = matches!(
+    // What waits for the saves before it reads or writes a photo.
+    let library_job = matches!(
         action,
         LibraryAction::CopyAdjustments(..)
             | LibraryAction::ChooseAdjustmentsToCopy(..)
@@ -398,8 +399,10 @@ pub(crate) fn apply_library_action(
             | LibraryAction::ApplyPreset(..)
             | LibraryAction::ResetAdjustments(..)
             | LibraryAction::SetFilm(..)
+            | LibraryAction::Rename(..)
+            | LibraryAction::Delete(..)
     );
-    if adjustment && app.caps().has_media_library() {
+    if library_job && app.caps().has_media_library() {
         // The worker needs to know which selected photo belongs to the editor.
         if app.android.picker_pending || app.develop.running_load.is_some() {
             app.library.status = tr("Wait for the current photo to finish opening.").to_owned();
@@ -501,15 +504,76 @@ fn apply_preset_menu(ui: &mut Ui, app: &CalibRawApp, enabled: bool) -> Option<Pa
 }
 
 fn delete_confirmed_library_assets(ui: &Ui, app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
-    let total = assets.len();
+    if app.caps().has_media_library() {
+        delete_media_library_assets(app, assets);
+        return;
+    }
+    let results = assets
+        .into_iter()
+        .map(|asset| {
+            let deleted = match asset.desktop_path().map(Path::to_path_buf) {
+                Some(path) => delete_desktop_asset(app, &path),
+                None => Err(DeleteAssetError::Failed(
+                    tr("Library asset is not available from desktop storage").to_owned(),
+                )),
+            };
+            (asset, deleted)
+        })
+        .collect();
+    report_deleted_library_assets(app, ui.ctx(), results);
+}
+
+/// Deletes media-library photos on a worker, where their provider can take as
+/// long as it needs. The open photo is closed first, and opened again if it
+/// could not be deleted.
+fn delete_media_library_assets(app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
+    let open = assets.iter().position(|asset| {
+        asset
+            .android_uri()
+            .is_some_and(|uri| app.close_android_document_for_library_job(uri, &asset.display_name))
+    });
+    let platform = std::sync::Arc::clone(&app.library.platform);
+    app.start_library_job(
+        LibraryJob::Delete,
+        move || {
+            assets
+                .into_iter()
+                .map(|asset| {
+                    let deleted = platform
+                        .delete_library_document(
+                            asset.android_uri().unwrap_or_default(),
+                            &asset.display_name,
+                        )
+                        .map_err(DeleteAssetError::Failed);
+                    (asset, deleted)
+                })
+                .collect::<Vec<_>>()
+        },
+        move |app, _, ctx, results| {
+            if let Some((asset, Err(_))) = open.and_then(|open| results.get(open)) {
+                if let Some(uri) = asset.android_uri() {
+                    app.open_android_library_document(uri, &asset.display_name);
+                }
+            }
+            report_deleted_library_assets(app, ctx, results);
+        },
+    );
+}
+
+fn report_deleted_library_assets(
+    app: &mut CalibRawApp,
+    ctx: &egui::Context,
+    results: Vec<(LibraryAsset, Result<(), DeleteAssetError>)>,
+) {
+    let total = results.len();
     let mut deleted = 0usize;
     let mut failures = Vec::new();
     // Failures other than a trash refusal, which stay reported after the
     // refused photos are deleted permanently.
     let mut other_failures = Vec::new();
     let mut refused = Vec::new();
-    for asset in assets {
-        match delete_library_asset(app, &asset) {
+    for (asset, result) in results {
+        match result {
             Ok(()) => deleted += 1,
             Err(DeleteAssetError::NotRecycled(error)) => {
                 failures.push(format!("{}: {error}", asset.display_name));
@@ -531,7 +595,7 @@ fn delete_confirmed_library_assets(ui: &Ui, app: &mut CalibRawApp, assets: Vec<L
         });
     }
     app.library.clear_selection();
-    app.library.refresh(ui.ctx());
+    app.library.refresh(ctx);
     app.library.status = match (failures.is_empty(), app.caps().has_folders(), deleted == 1) {
         (true, true, true) => tr_fmt(
             "Moved {deleted} selected original to the {trash}",

@@ -282,6 +282,7 @@ impl CalibRawApp {
         let previews_read = self.foreground_operation_active()
             || self.ai.library_mask_refresh.is_some()
             || self.ai.update.is_some()
+            || self.mask_source_pending()
             || self.inpaint_processing()
             || self.develop.running_load.is_some()
             || self.preview.fitted_rendering()

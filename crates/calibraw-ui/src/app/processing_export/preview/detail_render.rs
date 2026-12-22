@@ -23,6 +23,11 @@
 //! together. The order of the work on the GPU queue is the one the UI thread
 //! used before.
 //!
+//! An edit of the shown crop is rendered the same way where fitted renders go
+//! to a worker too (`delegate_preview_render`): the job then has the crop's
+//! own graph and starts at the first stage the edit reaches, and step 1 is
+//! skipped when it has nothing to do.
+//!
 //! Concurrency: while a job runs, the worker alone holds the crop's graph;
 //! the UI thread keeps only the copy it paints. The UI thread renders nothing
 //! into a crop meanwhile (`advance_zoomed_processing` waits for the job), and
@@ -37,12 +42,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(in crate::app) struct DetailRenderJob {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
-    /// The current crop's graph when it fits the new crop, else `None` and
-    /// a graph is built from `template`.
-    pub reused: Option<RawGpuPipeline>,
-    pub template: RawGpuProgramTemplate,
-    /// Whether a built graph reserves room for a previewed camera profile.
-    pub profile_preview: bool,
+    /// The first stage to render.
+    pub first: ProcessingStage,
+    /// The mask layers to draw and upload first.
+    pub dirty_layers: Option<[bool; MAX_LOCAL_MASKS]>,
+    /// The original to render before the crop's own render replaces it.
+    pub before: Option<OriginalCapture>,
+    /// The crop's own render is the original, whose tone statistics are the
+    /// crop's instead of the full frame's.
+    pub shows_original: bool,
     pub full_raw: Arc<LoadedRaw>,
     pub masks: Arc<MaskStack>,
     pub params: GpuParams,
@@ -58,7 +66,26 @@ pub(in crate::app) struct DetailRenderJob {
     pub dropped: Arc<AtomicBool>,
 }
 
+/// The graph a crop is rendered in.
+pub(in crate::app) enum CropGraph {
+    /// One to build.
+    New {
+        template: RawGpuProgramTemplate,
+        /// Whether it reserves room for a previewed camera profile.
+        profile_preview: bool,
+    },
+    /// The previous crop's, which fits this one.
+    Refilled(RawGpuPipeline),
+    /// The crop's own.
+    Current(RawGpuPipeline),
+}
+
 impl DetailRenderJob {
+    /// Whether step 1 has nothing to do in the crop's own graph.
+    pub(in crate::app) fn skips_raw_stage(&self) -> bool {
+        self.first > ProcessingStage::Raw && self.dirty_layers.is_none() && self.before.is_none()
+    }
+
     fn dropped(&self) -> bool {
         self.dropped.load(Ordering::Acquire)
     }
@@ -74,18 +101,29 @@ pub(crate) struct DetailRender {
 }
 
 impl DetailRender {
+    /// The crop's own graph `gpu`, for a job that skips step 1.
+    pub(in crate::app) fn after_raw_stage(gpu: RawGpuPipeline, job: DetailRenderJob) -> Self {
+        Self {
+            gpu,
+            job,
+            inherited: false,
+        }
+    }
+
     pub(in crate::app) fn job(&self) -> &DetailRenderJob {
         &self.job
     }
 
-    pub(in crate::app) fn gpu(&self) -> &RawGpuPipeline {
-        &self.gpu
-    }
-
-    /// Notes that the full frame's statistics went into the graph, so the
-    /// worker renders the tone guide with them.
-    pub(in crate::app) fn note_inherited(&mut self) {
-        self.inherited = true;
+    /// Step 2: copies the statistics and maps of `full_frame` into the graph,
+    /// on the thread that renders `full_frame`.
+    pub(in crate::app) fn inherit_full_frame(&mut self, full_frame: &RawGpuPipeline) {
+        let (gpu, job) = (&self.gpu, &self.job);
+        if job.first == ProcessingStage::Output {
+            gpu.inherit_tone_statistics(&job.queue, &job.device, &job.params, full_frame);
+        } else {
+            gpu.inherit_full_frame_tone(&job.queue, &job.device, &job.params, full_frame);
+            self.inherited = true;
+        }
     }
 
     pub(in crate::app) fn into_parts(self) -> (RawGpuPipeline, DetailRenderJob) {
@@ -96,11 +134,12 @@ impl DetailRender {
 /// Starts step 1 on a worker; its result comes back as
 /// `PreviewDetailRebuildEvent::RawRendered`.
 pub(in crate::app) fn spawn_raw_stage(
+    graph: CropGraph,
     job: DetailRenderJob,
     repaint: egui::Context,
 ) -> Result<mpsc::Receiver<PreviewDetailRebuildEvent>, String> {
     spawn_render(repaint, move || {
-        PreviewDetailRebuildEvent::RawRendered(render_raw_stage(job).map(Box::new))
+        PreviewDetailRebuildEvent::RawRendered(render_raw_stage(graph, job).map(Box::new))
     })
 }
 
@@ -150,14 +189,15 @@ fn spawn_render(
 }
 
 /// Step 1: the graph, its masks and its RAW stage.
-fn render_raw_stage(mut job: DetailRenderJob) -> Result<DetailRender, String> {
+fn render_raw_stage(graph: CropGraph, mut job: DetailRenderJob) -> Result<DetailRender, String> {
     // Nothing receives the result of a dropped crop: the message is never
     // shown, and no graph is built for it.
     if job.dropped() {
         return Err("zoomed crop dropped".to_owned());
     }
-    let gpu = match job.reused.take() {
-        Some(gpu) => {
+    let gpu = match graph {
+        CropGraph::Current(gpu) => gpu,
+        CropGraph::Refilled(gpu) => {
             gpu.upload_raw_tile(&job.queue, &job.crop.raw)
                 .map_err(|error| {
                     tr_fmt(
@@ -167,14 +207,17 @@ fn render_raw_stage(mut job: DetailRenderJob) -> Result<DetailRender, String> {
                 })?;
             gpu
         }
-        None => RawGpuPipeline::new(
+        CropGraph::New {
+            template,
+            profile_preview,
+        } => RawGpuPipeline::new(
             &job.device,
             &job.queue,
             &job.crop.raw,
             &job.params,
             detail_pipeline_options(job.masks.masks.len())
-                .profile_preview(job.profile_preview)
-                .programs(&job.template),
+                .profile_preview(profile_preview)
+                .programs(&template),
         )
         .map_err(|error| {
             tr_fmt(
@@ -184,16 +227,25 @@ fn render_raw_stage(mut job: DetailRenderJob) -> Result<DetailRender, String> {
         })?,
     };
     gpu.pace_submissions(true);
-    let rendered = CalibRawApp::upload_detail_masks(
-        &gpu,
-        &job.queue,
-        &job.masks,
-        &job.full_raw,
-        job.crop.mask_source_region,
-        job.crop.mask_texture_extent,
-        None,
-    )
-    .and_then(|()| {
+    if let Some(original) = job.before.take() {
+        original.render(&gpu, &job.device, &job.queue);
+    }
+    let masks = match job.dirty_layers.take() {
+        Some(layers) => CalibRawApp::upload_detail_masks(
+            &gpu,
+            &job.queue,
+            &job.masks,
+            &job.full_raw,
+            job.crop.mask_source_region,
+            job.crop.mask_texture_extent,
+            Some(&layers),
+        ),
+        None => Ok(()),
+    };
+    let rendered = masks.and_then(|()| {
+        if job.first > ProcessingStage::Raw {
+            return Ok(());
+        }
         gpu.dispatch_stage_with_remove(
             &job.queue,
             &job.device,
@@ -212,11 +264,7 @@ fn render_raw_stage(mut job: DetailRenderJob) -> Result<DetailRender, String> {
     // Back on the UI thread the graph must not wait for the GPU.
     gpu.pace_submissions(false);
     rendered?;
-    Ok(DetailRender {
-        gpu,
-        job,
-        inherited: false,
-    })
+    Ok(DetailRender::after_raw_stage(gpu, job))
 }
 
 /// Step 3: the tone guide and the output stage, run to completion on the GPU.
@@ -231,10 +279,12 @@ fn render_remaining_stages(render: DetailRender) -> DetailRender {
         return render;
     }
     gpu.pace_submissions(true);
-    if *inherited {
-        gpu.dispatch_inherited_tone_guide(&job.queue, &job.device);
-    } else {
-        gpu.dispatch_stage(&job.queue, &job.device, &job.params, ProcessingStage::Tone);
+    if job.first <= ProcessingStage::Tone {
+        if *inherited {
+            gpu.dispatch_inherited_tone_guide(&job.queue, &job.device);
+        } else {
+            gpu.dispatch_stage(&job.queue, &job.device, &job.params, ProcessingStage::Tone);
+        }
     }
     gpu.dispatch_stage(
         &job.queue,

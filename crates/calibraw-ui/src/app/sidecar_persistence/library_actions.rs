@@ -13,7 +13,10 @@ impl CalibRawApp {
         self.detach_current_sidecar_target_for_library_action()
     }
 
-    pub(crate) fn detach_current_android_document_for_library_action(
+    /// Closes the open photo if it is the media-library one `raw_uri` names,
+    /// and returns whether it was. Its edits are saved before the library job
+    /// that follows starts ([`Self::start_library_job`]).
+    pub(crate) fn close_android_document_for_library_job(
         &mut self,
         raw_uri: &str,
         display_name: &str,
@@ -25,15 +28,16 @@ impl CalibRawApp {
                 display_name: current_name,
             }) if current_uri == raw_uri && current_name == display_name
         );
-        if !is_current {
-            return false;
+        if is_current {
+            self.begin_sidecar_open();
         }
-        self.detach_current_sidecar_target_for_library_action()
+        is_current
     }
 
     /// Stops showing a linked folder; its files stay where they are. An open
-    /// photo from it saves first, while CalibRaw can still write there.
-    pub(crate) fn unlink_android_library_folder(&mut self, key: &str) {
+    /// photo from it and queued ratings of its photos save first, while
+    /// CalibRaw can still write there.
+    pub(crate) fn unlink_android_library_folder(&mut self, key: String) {
         // How the Android bridge names a linked folder's photos.
         let photo_prefix = format!("calibraw-tree://{key}/");
         let open_photo_is_there = matches!(
@@ -42,21 +46,32 @@ impl CalibRawApp {
                 if raw_uri.starts_with(&photo_prefix)
         );
         if open_photo_is_there {
-            self.detach_current_sidecar_target_for_library_action();
+            self.begin_sidecar_open();
         }
-        // Queued ratings of its photos still need to reach their sidecars.
-        self.settle_library_review_saves();
-        if let Err(error) = self.platform.unlink_folder(key) {
-            self.report_error(
-                ErrorKind::LinkedFolder,
-                crate::i18n::tr_fmt("Could not unlink the folder: {error}", &[("error", &error)]),
-            );
-            return;
-        }
-        self.library.reload_linked_folders();
-        if self.library.android_root() == key {
-            self.select_android_library_root(String::new());
-        }
+        let platform = std::sync::Arc::clone(&self.platform);
+        self.start_library_job(
+            LibraryJob::Adjust,
+            move || {
+                let unlinked = platform.unlink_folder(&key);
+                (key, unlinked)
+            },
+            |app, _, _, (key, unlinked)| {
+                if let Err(error) = unlinked {
+                    app.report_error(
+                        ErrorKind::LinkedFolder,
+                        crate::i18n::tr_fmt(
+                            "Could not unlink the folder: {error}",
+                            &[("error", &error)],
+                        ),
+                    );
+                    return;
+                }
+                app.library.reload_linked_folders();
+                if app.library.android_root() == key {
+                    app.select_android_library_root(String::new());
+                }
+            },
+        );
     }
 
     pub(crate) fn detach_for_adjustment_reset(&mut self) {
@@ -65,47 +80,6 @@ impl CalibRawApp {
         } else {
             self.begin_sidecar_open();
         }
-    }
-
-    pub(crate) fn rename_android_library_item(
-        &mut self,
-        raw_uri: &str,
-        display_name: &str,
-        requested_name: &str,
-    ) -> Result<String, String> {
-        let was_current =
-            self.detach_current_android_document_for_library_action(raw_uri, display_name);
-        let result = self
-            .platform
-            .rename_library_document(raw_uri, display_name, requested_name);
-        match result {
-            Ok(renamed_uri) => {
-                if was_current {
-                    self.open_android_library_document(&renamed_uri, requested_name);
-                }
-                Ok(renamed_uri)
-            }
-            Err(error) => {
-                if was_current {
-                    self.open_android_library_document(raw_uri, display_name);
-                }
-                Err(error)
-            }
-        }
-    }
-
-    pub(crate) fn delete_android_library_item(
-        &mut self,
-        raw_uri: &str,
-        display_name: &str,
-    ) -> Result<(), String> {
-        let was_current =
-            self.detach_current_android_document_for_library_action(raw_uri, display_name);
-        let result = self.platform.delete_library_document(raw_uri, display_name);
-        if result.is_err() && was_current {
-            self.open_android_library_document(raw_uri, display_name);
-        }
-        result
     }
 
     pub(in crate::app) fn detach_current_sidecar_target_for_library_action(&mut self) -> bool {

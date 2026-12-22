@@ -300,15 +300,10 @@ impl OverlayRasterKey {
     }
 }
 
-pub(crate) struct PreviewNavigation {
-    pub pipeline: PreviewPipeline,
-    pub(super) raw: Arc<LoadedRaw>,
-}
-
 /// A crop of the photo rendered at the density it is shown, with where it
-/// sits. `P` holds its graph: the reduced crop's `PreviewPipeline`, painted as
-/// it renders on the UI thread, or the sharp crop's [`CropPipeline`].
-pub(crate) struct PreviewDetail<P = PreviewPipeline> {
+/// sits. `P` holds its graph: a [`CropPipeline`], or nothing while a worker's
+/// job describes the crop.
+pub(crate) struct PreviewDetail<P> {
     pub pipeline: P,
     pub uv_rect: PreviewUvRect,
     pub texture_uv_rect: PreviewUvRect,
@@ -324,9 +319,9 @@ pub(crate) struct PreviewDetail<P = PreviewPipeline> {
     pub(super) processing_halo: u32,
 }
 
-/// The sharp crop's graph and the picture the canvas paints of it. A worker
-/// renders each new crop (`detail_render`), holding the graph meanwhile, so
-/// the canvas paints a copy of the last completed render instead of the
+/// A crop's graph and the picture the canvas paints of it. A worker renders
+/// each new crop (`detail_render`), holding the graph meanwhile, so the canvas
+/// paints a copy of the last completed render instead of the
 /// graph's output, which the worker may be half way through writing.
 pub(crate) struct CropPipeline {
     /// `None` while a worker renders the next crop with it, or once it was
@@ -375,6 +370,11 @@ impl CropPipeline {
     /// Hands the graph to a worker; the last completed render stays shown.
     pub(crate) fn lend(&mut self) -> Option<RawGpuPipeline> {
         self.gpu.take().map(PreviewPipeline::into_gpu)
+    }
+
+    /// Takes the graph back from the worker it was lent to.
+    pub(crate) fn take_back(&mut self, gpu: PreviewPipeline) {
+        self.gpu = Some(gpu);
     }
 
     /// Releases the graph now and keeps painting its last completed render,
@@ -446,9 +446,9 @@ pub(crate) struct PreparedPreviewRebuild {
 
 pub(crate) enum PreviewRebuild {
     Preparing(mpsc::Receiver<Result<PreparedPreviewRebuild, String>>),
-    /// The proxy is ready. Building its graph must wait for the programs
-    /// selected by the latest edit.
-    WaitingForPrograms(PreparedPreviewRebuild),
+    /// The proxy is ready. Building its graph must wait for the programs and
+    /// the highlight model of the latest edit.
+    Prepared(PreparedPreviewRebuild),
 }
 
 pub(crate) struct PreparedPreviewDetail {
@@ -494,10 +494,20 @@ pub(crate) struct DetailRebuild {
     /// nothing receives its render any more, so its render worker skips the
     /// steps it has not started (`detail_render`).
     dropped: Arc<AtomicBool>,
-    /// A render worker has the crop (`continued`). It renders the edit as it
-    /// was when the render started, so what changes meanwhile waits for the
-    /// crop it installs rather than going into the crop shown until then.
-    rendering: bool,
+    work: DetailWork,
+}
+
+/// What a worker does for a crop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DetailWork {
+    /// It cuts the crop out of the photo.
+    Preparing,
+    /// It renders the crop (`continued`), with the edit as it was when the
+    /// render started, so what changes meanwhile waits for the crop it
+    /// installs rather than going into the crop shown until then.
+    Rendering,
+    /// The same, for the crop that is shown and now has another edit.
+    RenderingEdit,
 }
 
 impl DetailRebuild {
@@ -511,7 +521,17 @@ impl DetailRebuild {
             cancel,
             view,
             dropped: Arc::new(AtomicBool::new(false)),
-            rendering: false,
+            work: DetailWork::Preparing,
+        }
+    }
+
+    /// The crop shown for `view`, whose changed edit a worker is about to
+    /// render (`continued`).
+    pub(crate) fn of_edit(view: DetailRequestView) -> Self {
+        let (_, receiver) = mpsc::channel();
+        Self {
+            work: DetailWork::RenderingEdit,
+            ..Self::new(receiver, Arc::default(), view)
         }
     }
 
@@ -527,15 +547,23 @@ impl DetailRebuild {
     pub(crate) fn continued(self, receiver: mpsc::Receiver<PreviewDetailRebuildEvent>) -> Self {
         Self {
             receiver,
-            rendering: true,
+            work: match self.work {
+                DetailWork::Preparing => DetailWork::Rendering,
+                rendering => rendering,
+            },
             ..self
         }
     }
 
     /// Whether a render worker has the crop, which the edit's changes then
     /// wait for.
-    pub(crate) const fn rendering(&self) -> bool {
-        self.rendering
+    pub(crate) fn rendering(&self) -> bool {
+        self.work != DetailWork::Preparing
+    }
+
+    /// Whether a render worker has the shown crop to render its edit.
+    pub(crate) fn rendering_edit(&self) -> bool {
+        self.work == DetailWork::RenderingEdit
     }
 
     /// The flag a render worker reads to learn that its crop was dropped.
