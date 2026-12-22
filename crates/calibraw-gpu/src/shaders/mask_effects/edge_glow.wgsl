@@ -5,46 +5,32 @@ fn luminous_edge_sample(pos: vec2<f32>) -> f32 {
     return log2(1.0 + max(Common::safe_luma(rgb), 0.0) / 0.08);
 }
 
-fn luminous_edge_energy(pos: vec2<f32>, radius: f32) -> f32 {
-    let x = vec2<f32>(radius, 0.0);
-    let y = vec2<f32>(0.0, radius);
-    let tl = luminous_edge_sample(pos - x - y);
-    let tc = luminous_edge_sample(pos - y);
-    let tr = luminous_edge_sample(pos + x - y);
-    let ml = luminous_edge_sample(pos - x);
-    let mr = luminous_edge_sample(pos + x);
-    let bl = luminous_edge_sample(pos - x + y);
-    let bc = luminous_edge_sample(pos + y);
-    let br = luminous_edge_sample(pos + x + y);
-    // Pairwise differences guarantee zero DC response, even for HDR flat fields.
-    let gradient = vec2<f32>(
-        (tr - tl) + 2.0 * (mr - ml) + (br - bl),
-        (bl - tl) + 2.0 * (bc - tc) + (br - tr),
-    ) * 0.125;
-    return length(gradient);
+fn luminous_edge_row(pos: vec2<f32>, width: f32) -> ContourRow {
+    let step = vec2<f32>(width, 0.0);
+    return contour_row(
+        vec2<f32>(luminous_edge_sample(pos - 2.0 * step), luminous_edge_sample(pos + 2.0 * step)),
+        vec3<f32>(luminous_edge_sample(pos - step), luminous_edge_sample(pos), luminous_edge_sample(pos + step)),
+    );
 }
 
+// The contour at tile pixel `pos` (contours in effect_api.wgsl).
 fn luminous_edge_profile(pos: vec2<i32>, params: MaskEffectParams) -> vec2<f32> {
     let edge_width = clamp(mask_effect_lane(params, EDGE_GLOW_EDGE_WIDTH_LANE), 0.5, 8.0);
     let width = mask_focus_blur_radius(edge_width, 24.0);
     let detail = mask_effect_percent(params, EDGE_GLOW_DETAIL_LANE);
     let threshold = mix(0.16, 0.012, detail);
     let p = vec2<f32>(pos);
-    let energy = luminous_edge_energy(p, width);
-    let core = smoothstep(threshold, threshold + 0.32, energy);
-    var halo = core * 0.4;
-    // Diffuse the same line instead of thresholding a second, larger Sobel.
-    // This prevents disconnected parallel outlines and rectangular wide halos.
-    for (var y = -1; y <= 1; y += 1) {
-        for (var x = -1; x <= 1; x += 1) {
-            if x == 0 && y == 0 { continue; }
-            let offset = vec2<f32>(f32(x), f32(y)) * width;
-            let neighbor = luminous_edge_energy(p + offset, width);
-            let weight = select(0.1, 0.05, x != 0 && y != 0);
-            halo += smoothstep(threshold, threshold + 0.32, neighbor) * weight;
-        }
-    }
-    return vec2<f32>(core, halo);
+    let down = vec2<f32>(0.0, width);
+    let row_0 = luminous_edge_row(p - 2.0 * down, width);
+    let row_1 = luminous_edge_row(p - down, width);
+    let row_2 = luminous_edge_row(p, width);
+    let row_3 = luminous_edge_row(p + down, width);
+    let row_4 = luminous_edge_row(p + 2.0 * down, width);
+    return contour_profile(
+        contour_cores(row_0, row_1, row_2, threshold),
+        contour_cores(row_1, row_2, row_3, threshold),
+        contour_cores(row_2, row_3, row_4, threshold),
+    );
 }
 
 fn apply_edge_glow(pos: vec2<i32>, source_rgb: vec3<f32>, params: MaskEffectParams) -> vec3<f32> {

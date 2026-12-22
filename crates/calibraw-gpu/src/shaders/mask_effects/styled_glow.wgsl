@@ -1159,28 +1159,54 @@ fn build_styled_glow_shape(@builtin(global_invocation_id) dispatch_gid: vec3<u32
         // Light beyond the frame counts as none.
         let low = max(centre - reach, vec2<i32>(0));
         let high = min(centre + reach, vec2<i32>(mip_size) - vec2<i32>(1));
+        // Taps go block by block of 4 × 4. A block outside the shape's circle
+        // or without light is skipped whole: the mip two levels on averages 10
+        // texels on each axis (`styled_glow_halve` twice), so the texel of it a
+        // block's centre lies in covers the block, also where odd sizes shift
+        // the levels. Every other block reads all its taps, so neighbouring
+        // cells run the same loop.
+        let block_mip = mip + 2u;
+        let blocks_known = block_mip < levels;
+        let block_size = vec2<f32>(textureDimensions(styled_glow_map_tex, min(block_mip, levels - 1u)));
+        let widest_reach = widest * (1.0 + half);
+        // From a block's centre to its farthest tap, in shape radii.
+        let block_reach = 1.51 * length(texel) / radius;
         var even = vec3<f32>(0.0);
         var stamp = vec3<f32>(0.0);
-        for (var y = low.y; y <= high.y; y = y + 1) {
-            for (var x = low.x; x <= high.x; x = x + 1) {
-                let light = textureLoad(styled_glow_map_tex, vec2<i32>(x, y), layer, i32(mip));
-                let luma = dot(light.rgb, Common::LUMA);
-                if luma <= 0.0 { continue; }
-                let tap_uv = (vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5)) / mip_size;
-                let u = styled_glow_shape_offset(uv, tap_uv, full_size, turn, radius);
-                if length(u) > widest * (1.0 + half) { continue; }
-                let weight = styled_glow_shape_weights(u, scale, shape, points, half, fade);
-                if all(weight <= vec3<f32>(0.0)) { continue; }
-                let drawn = styled_glow_shape_light(tap_uv, layer, surround_lod);
-                even += weight * light.rgb * (1.0 - drawn.x);
-                stamp += weight * light.rgb * (light.a / luma * drawn.x * drawn.y);
+        for (var block_y = low.y >> 2u; block_y <= (high.y >> 2u); block_y = block_y + 1) {
+            for (var block_x = low.x >> 2u; block_x <= (high.x >> 2u); block_x = block_x + 1) {
+                let first = 4 * vec2<i32>(block_x, block_y);
+                let block_uv = (vec2<f32>(first) + vec2<f32>(2.0)) / mip_size;
+                if length((uv - block_uv) * full_size) / radius > widest_reach + block_reach { continue; }
+                if blocks_known {
+                    let block = vec2<i32>(min(floor(block_uv * block_size), block_size - vec2<f32>(1.0)));
+                    let around = textureLoad(styled_glow_map_tex, block, layer, i32(block_mip));
+                    if dot(around.rgb, Common::LUMA) <= 0.0 { continue; }
+                }
+                for (var tap = 0; tap < 16; tap = tap + 1) {
+                    let at = first + vec2<i32>(tap & 3, tap >> 2u);
+                    if any(at < low) || any(at > high) { continue; }
+                    let light = textureLoad(styled_glow_map_tex, at, layer, i32(mip));
+                    let luma = dot(light.rgb, Common::LUMA);
+                    if luma <= 0.0 { continue; }
+                    let tap_uv = (vec2<f32>(at) + vec2<f32>(0.5)) / mip_size;
+                    let u = styled_glow_shape_offset(uv, tap_uv, full_size, turn, radius);
+                    if length(u) > widest_reach { continue; }
+                    let weight = styled_glow_shape_weights(u, scale, shape, points, half, fade);
+                    if all(weight <= vec3<f32>(0.0)) { continue; }
+                    let drawn = styled_glow_shape_light(tap_uv, layer, surround_lod);
+                    even += weight * light.rgb * (1.0 - drawn.x);
+                    stamp += weight * light.rgb * (light.a / luma * drawn.x * drawn.y);
+                }
             }
         }
         // The kernel's sum over the taps, unbounded by the frame.
-        let taps_per_area = radius * radius / (texel.x * texel.y);
-        let total = styled_glow_shape_area(shape, points, half, fade) * taps_per_area;
-        let value = (even / max(total, 1e-6)
-            + styled_glow_shape_overlap(stamp * cells_per_texel)) / (scale * scale);
+        if any(even > vec3<f32>(0.0)) {
+            let taps_per_area = radius * radius / (texel.x * texel.y);
+            let total = styled_glow_shape_area(shape, points, half, fade) * taps_per_area;
+            even = even / max(total, 1e-6);
+        }
+        let value = (even + styled_glow_shape_overlap(stamp * cells_per_texel)) / (scale * scale);
         textureStore(styled_glow_level_out, vec2<i32>(gid.xy), layer, vec4<f32>(value, 0.0));
     }
 }

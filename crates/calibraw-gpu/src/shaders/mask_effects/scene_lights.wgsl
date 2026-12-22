@@ -85,6 +85,10 @@ fn scene_light_at(index: u32) -> SceneLight {
     let state = Common::mask_metadata(index);
     if !Common::mask_slot_active(state) { return scene_light_none(); }
     let effect_id = Common::mask_effect_id(state);
+    if effect_id != MASK_EFFECT_RELIGHT_ID && effect_id != MASK_EFFECT_LIGHT_SHAFTS_ID
+        && effect_id != MASK_EFFECT_LIGHT_RAYS_ID {
+        return scene_light_none();
+    }
     let params = mask_effect_params(index);
     let camera = scene_light_camera();
     let aspect = Common::scene_image_size();
@@ -183,11 +187,19 @@ fn scene_light_falloff(light: SceneLight, position: vec3<f32>) -> f32 {
     return 1.0 / (1.0 + dot(offset, offset) / (light.reach * light.reach));
 }
 
-// ∫ falloff dt along the view ray `ray` between linear depths `near` and
-// `far`. The ray's position is linear in depth, so the integral has a closed
-// form and a light close to the ray leaves no sampling bands.
-fn scene_light_falloff_along(light: SceneLight, ray: vec3<f32>, near: f32, far: f32) -> f32 {
-    if far <= near { return 0.0; }
+// The closed form of ∫ falloff dt along a view ray: `scale` times the
+// difference of `scene_light_along_angle` between two linear depths. The ray's
+// position is linear in depth, so a light close to the ray leaves no sampling
+// bands, and depths that follow each other share their angles.
+struct SceneLightAlong {
+    scale: f32,
+    // Linear depth where the ray passes closest to the light.
+    closest: f32,
+    // Speed along the ray over the falloff's core.
+    slope: f32,
+}
+
+fn scene_light_along(light: SceneLight, ray: vec3<f32>) -> SceneLightAlong {
     // position(t) = start + direction * t
     let start = ray - light.position;
     let direction = ray * scene_light_relief(light);
@@ -197,8 +209,19 @@ fn scene_light_falloff_along(light: SceneLight, ray: vec3<f32>, near: f32, far: 
     let miss_squared = max(dot(start, start) - speed_squared * closest * closest, 0.0);
     let reach_squared = light.reach * light.reach;
     let core = sqrt(reach_squared + miss_squared);
-    return reach_squared / (speed * core)
-        * (atan(speed * (far - closest) / core) - atan(speed * (near - closest) / core));
+    return SceneLightAlong(reach_squared / (speed * core), closest, speed / core);
+}
+
+fn scene_light_along_angle(along: SceneLightAlong, d: f32) -> f32 {
+    return atan(along.slope * (d - along.closest));
+}
+
+// ∫ falloff dt along the view ray `ray` between linear depths `near` and
+// `far`.
+fn scene_light_falloff_along(light: SceneLight, ray: vec3<f32>, near: f32, far: f32) -> f32 {
+    if far <= near { return 0.0; }
+    let along = scene_light_along(light, ray);
+    return along.scale * (scene_light_along_angle(along, far) - scene_light_along_angle(along, near));
 }
 
 // Share of scattered light that leaves evenly in all directions: multiple

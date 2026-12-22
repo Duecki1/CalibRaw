@@ -18,9 +18,11 @@
 //! the program that holds every effect: Adreno compiles such a set's loop far
 //! worse than the program with every effect (measured on an Adreno 830:
 //! Fog and Relight 20.5 s against 7.4 s per export, while Glow alone went
-//! from 6.9 s to 0.22 s and Glow with Relight from 10.9 s to 1.5 s). So does
-//! every GPU on Android and iOS, whose other drivers (Mali, PowerVR, Xclipse,
-//! Apple) were not measured. Desktop GPUs compile the set's program: on an
+//! from 6.9 s to 0.22 s and Glow with Relight from 10.9 s to 1.5 s). So do
+//! the other GPUs on Android and iOS whose drivers (PowerVR, Xclipse, Apple)
+//! were not measured. Arm's compile the set's program: on a Mali-G710
+//! (Pixel 7 Pro, driver r54p3) the creative pass of Fog, Relight, Vignette and
+//! Glow took 137 ms with it against 176 ms. So do desktop GPUs: on an
 //! Iris Xe (Mesa ANV) Fog and Relight compiled in 4.7 s against 15.6 s and ran
 //! in 3.0 s against 5.0 s per export, with byte-identical output.
 //!
@@ -93,8 +95,8 @@ impl EffectSet {
     }
 
     /// Whether the set holds two or more per-slot creative effects, which
-    /// render with the program that holds every effect on Adreno, Android
-    /// and iOS (module docs).
+    /// render with the program that holds every effect on Adreno and on
+    /// phone GPUs that were not measured (module docs).
     fn has_several_creative_slot_effects(self) -> bool {
         MaskEffect::ALL
             .into_iter()
@@ -295,10 +297,10 @@ impl EffectPrograms {
     /// The program for an edit whose active effects are `set`, with the set
     /// of the effects it holds (`set` among those this program dispatches),
     /// or `None` to render with the program that holds every effect: when
-    /// the edit uses every effect the program dispatches or, on Adreno,
-    /// several per-slot creative effects (module docs), when the set's
-    /// program failed to compile, and with [`Readiness::WhenReady`] until it
-    /// is compiled.
+    /// the edit uses every effect the program dispatches or, on Adreno and
+    /// unmeasured phone GPUs, several per-slot creative effects (module
+    /// docs), when the set's program failed to compile, and with
+    /// [`Readiness::WhenReady`] until it is compiled.
     pub(super) fn program(
         &self,
         set: EffectSet,
@@ -389,15 +391,17 @@ impl EffectPrograms {
 }
 
 /// Whether a set with several per-slot creative effects renders with the
-/// program that holds every effect on `adapter` (module docs): on Android and
-/// iOS, where that is the path their drivers were tested with, and on Adreno,
-/// whose compiler builds such a set's loop far worse. Adreno reports
-/// Qualcomm's PCI vendor ID on Vulkan (Android) and `QCOM` on Direct3D 12
-/// (Windows on Arm); the name covers drivers that report neither.
+/// program that holds every effect on `adapter` (module docs): on Adreno,
+/// whose compiler builds such a set's loop far worse, and on the other GPUs of
+/// Android and iOS but Arm's, where that is the path their drivers were tested
+/// with. Adreno reports Qualcomm's PCI vendor ID on Vulkan (Android) and
+/// `QCOM` on Direct3D 12 (Windows on Arm); the name covers drivers that report
+/// neither.
 fn several_creative_effects_render_generic(adapter: &wgpu::AdapterInfo) -> bool {
+    const ARM_PCI: u32 = 0x13b5;
     const QUALCOMM_PCI: u32 = 0x5143;
     const QUALCOMM_ACPI: u32 = 0x4d4f_4351;
-    crate::memory::PHONE_OS
+    (crate::memory::PHONE_OS && adapter.vendor != ARM_PCI)
         || adapter.vendor == QUALCOMM_PCI
         || adapter.vendor == QUALCOMM_ACPI
         || adapter.name.to_ascii_lowercase().contains("adreno")

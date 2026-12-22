@@ -214,6 +214,43 @@ fn mask_effect_source_linear_at(pos: vec2<f32>) -> vec3<f32> {
     return mix(top, bottom, fraction.y);
 }
 
+// Contours (Neon, Edge Glow). A contour's tube is the Sobel energy at the
+// pixel, and its halo diffuses that same line instead of thresholding a second,
+// larger Sobel, which prevents disconnected parallel outlines and rectangular
+// wide halos: the energies one contour width away on each side. The nine Sobel
+// filters share a 5 × 5 grid of samples one width apart, read row by row.
+
+// One row of the grid: per Sobel centre one width left of the pixel, at it and
+// one right, the difference and the 1 2 1 sum of the row's samples around it.
+struct ContourRow {
+    difference: vec3<f32>,
+    sum: vec3<f32>,
+}
+
+// The row whose samples from left to right are `outer.x`, `inner` and `outer.y`.
+fn contour_row(outer: vec2<f32>, inner: vec3<f32>) -> ContourRow {
+    let left = vec3<f32>(outer.x, inner.xy);
+    let right = vec3<f32>(inner.yz, outer.y);
+    return ContourRow(right - left, left + 2.0 * inner + right);
+}
+
+// How much of a contour the three Sobel centres on row `at` show, `above` and
+// `below` one width from it. Differences of equal sums guarantee zero DC
+// response, even for HDR flat fields.
+fn contour_cores(above: ContourRow, at: ContourRow, below: ContourRow, threshold: f32) -> vec3<f32> {
+    let across = (above.difference + 2.0 * at.difference + below.difference) * 0.125;
+    let down = (below.sum - above.sum) * 0.125;
+    let energy = sqrt(across * across + down * down);
+    return smoothstep(vec3<f32>(threshold), vec3<f32>(threshold + 0.32), energy);
+}
+
+// The tube (x) and halo (y) at the pixel from the cores of the row above, its
+// own and the row below.
+fn contour_profile(above: vec3<f32>, at: vec3<f32>, below: vec3<f32>) -> vec2<f32> {
+    let edge = vec3<f32>(0.05, 0.1, 0.05);
+    return vec2<f32>(at.y, dot(above + below, edge) + dot(at, vec3<f32>(0.1, 0.4, 0.1)));
+}
+
 // --- The scene ---
 // An effect that reads the scene's geometry, its working image or its lights names it
 // in its registry row (`scene: [...]`) and reads it through scene/geometry.wgsl

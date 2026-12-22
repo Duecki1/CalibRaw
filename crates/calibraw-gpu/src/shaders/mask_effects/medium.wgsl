@@ -35,6 +35,25 @@ fn medium_bank_density(volume: MediumVolume, lo: f32, cell_end: f32) -> f32 {
     return exp2((field - 0.5) * volume.variation * mix(5.0, 2.5, volume.softness));
 }
 
+// The bank densities of the cells a surface at `distance` or nearer sees; 1 in
+// the others. A pixel's surfaces share them, as they share the view ray, and
+// so does the light the medium scatters from each scene light.
+fn medium_banks(volume: MediumVolume, distance: f32) -> array<f32, MEDIUM_CELLS> {
+    var banks: array<f32, MEDIUM_CELLS>;
+    let step = 1.0 / f32(MEDIUM_CELLS);
+    for (var i = 0u; i < MEDIUM_CELLS; i = i + 1u) {
+        banks[i] = 1.0;
+        if volume.variation <= 1e-6 { continue; }
+        let lo = max(f32(i) * step, volume.start);
+        let cell_end = f32(i + 1u) * step;
+        if min(cell_end, distance) <= lo { continue; }
+        // A partial last interval uses the same density as the full interval,
+        // so increasing surface distance can never remove accumulated medium.
+        banks[i] = medium_bank_density(volume, lo, cell_end);
+    }
+    return banks;
+}
+
 // Forward scattering of fog droplets toward the camera (Henyey–Greenstein g).
 const FOG_LIGHT_ANISOTROPY: f32 = 0.6;
 
@@ -71,38 +90,16 @@ fn medium_surface_depth(surface: Geometry::SceneSurface) -> f32 {
 // integral over the cells times the air light's share, which the scene does not
 // shadow along the ray to the receiver's surface (scene/air_light.wgsl); and the
 // emission of Glow and Neon, which casts no shadows (scene_emission.wgsl).
+// `banks` are the cells' densities (`medium_banks`).
 fn medium_light_scattering(
     pos: vec2<i32>,
     volume: MediumVolume,
+    banks: ptr<function, array<f32, MEDIUM_CELLS>>,
     distance: f32,
     extinction: f32,
     receiver: MediumTarget,
 ) -> vec3<f32> {
-    if !scene_lights_present() { return vec3<f32>(0.0); }
-    // Per cell: near and far depth, extinction per unit depth, and the
-    // transmission from the camera to the cell's middle.
-    var cells: array<vec4<f32>, MEDIUM_CELLS>;
-    var through = 0.0;
     let step = 1.0 / f32(MEDIUM_CELLS);
-    for (var i = 0u; i < MEDIUM_CELLS; i = i + 1u) {
-        let lo = max(f32(i) * step, volume.start);
-        let cell_end = f32(i + 1u) * step;
-        let hi = min(cell_end, distance);
-        if hi <= lo {
-            cells[i] = vec4<f32>(0.0);
-            continue;
-        }
-        var bank_density = 1.0;
-        if volume.variation > 1e-6 {
-            bank_density = medium_bank_density(volume, lo, cell_end);
-        }
-        let segment = medium_onset_integral(hi, volume.start, volume.onset_width)
-            - medium_onset_integral(lo, volume.start, volume.onset_width);
-        let optical_depth = extinction * segment * bank_density;
-        cells[i] = vec4<f32>(lo, hi, optical_depth / (hi - lo), exp(-(through + 0.5 * optical_depth)));
-        through += optical_depth;
-    }
-
     let uv = full_image_uv(pos);
     let ray = scene_light_ray(Camera::scene_image_point(uv, Common::scene_image_size()));
     var scattered = vec3<f32>(0.0);
@@ -111,13 +108,28 @@ fn medium_light_scattering(
         if !light.emits { continue; }
         let coverage = scene_light_coverage(light, pos);
         if coverage <= 1e-6 { continue; }
+        let along = scene_light_along(light, ray);
+        // The cells follow each other from the medium's start, so each takes
+        // the integrals up to its near end from the one before it.
+        var lo = volume.start;
+        var length_before = 0.0;
+        var angle_before = scene_light_along_angle(along, lo);
+        var through = 0.0;
         var received = 0.0;
         for (var i = 0u; i < MEDIUM_CELLS; i = i + 1u) {
-            let cell = cells[i];
-            if cell.z <= 0.0 { continue; }
-            let middle = scene_light_ray_position(light, ray, 0.5 * (cell.x + cell.y));
-            received += cell.z * cell.w * scene_light_phase_at(light, middle, FOG_LIGHT_ANISOTROPY)
-                * scene_light_falloff_along(light, ray, cell.x, cell.y);
+            let hi = min(f32(i + 1u) * step, distance);
+            if hi <= lo { continue; }
+            let length_until = medium_onset_integral(hi, volume.start, volume.onset_width);
+            let angle_until = scene_light_along_angle(along, hi);
+            let optical_depth = extinction * (length_until - length_before) * (*banks)[i];
+            let middle = scene_light_ray_position(light, ray, 0.5 * (lo + hi));
+            received += optical_depth / (hi - lo) * exp(-(through + 0.5 * optical_depth))
+                * scene_light_phase_at(light, middle, FOG_LIGHT_ANISOTROPY)
+                * (along.scale * (angle_until - angle_before));
+            through += optical_depth;
+            lo = hi;
+            length_before = length_until;
+            angle_before = angle_until;
         }
         var share = 1.0;
         if receiver.baked && light.channel != 0u {
@@ -126,10 +138,19 @@ fn medium_light_scattering(
         scattered += light.intensity * (received * coverage * share);
     }
     if scene_emission_present() {
+        var lo = volume.start;
+        var length_before = 0.0;
+        var through = 0.0;
         for (var i = 0u; i < MEDIUM_CELLS; i = i + 1u) {
-            let cell = cells[i];
-            if cell.z <= 0.0 { continue; }
-            scattered += scene_emission_medium(uv, i, cell.x, cell.y) * (cell.z * cell.w);
+            let hi = min(f32(i + 1u) * step, distance);
+            if hi <= lo { continue; }
+            let length_until = medium_onset_integral(hi, volume.start, volume.onset_width);
+            let optical_depth = extinction * (length_until - length_before) * (*banks)[i];
+            scattered += scene_emission_medium(uv, i, lo, hi)
+                * (optical_depth / (hi - lo) * exp(-(through + 0.5 * optical_depth)));
+            through += optical_depth;
+            lo = hi;
+            length_before = length_until;
         }
     }
     return scattered;

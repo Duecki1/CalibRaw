@@ -233,6 +233,29 @@ Exposure, Highlights and Shadows invalidate the image **before** the heavy effec
 
 **Film restart experiment.** For 12 positive, colour-negative and B&W-negative transitions on the base Sony preview, a scratch harness rendered the same prior state before each path, alternated path order, then compared every output RGBA8 byte. All 12 pairs matched. After two warm-ups the median completed update was **1.03 ms from RAW and 1.00 ms from Tone**. This binned preview offers little measured saving. Native zoom, other sensors, Remove and higher precision would need separate coverage before changing the classifier.
 
+### What the effects below Exposure cost after the shader changes
+
+An Exposure change reruns every effect after it. These medians are complete updates of a fitted preview, measured to GPU idle: 1920 × 1281 on the RTX 4070 Ti, 1280 × 854 on a Pixel 7 Pro (Mali-G710). Draft is what a drag shows, Final what it settles to. "Heavy edit" is a Sony RAW with Bloom, Fog, Lens Blur by depth, Vignette, Relight and four masks.
+
+| Edit | Tier | RTX 4070 Ti before → after | Pixel 7 Pro before → after |
+| --- | --- | --- | --- |
+| Heavy edit | Draft | 11.5 → 5.5 ms | 436 → 178 ms |
+| Heavy edit | Final | 23.6 → 12.3 ms | 695 → 234 ms |
+| Lens Blur by depth | Draft | 10.7 → 3.6 ms | 339 → 62 ms |
+| Lens Blur by depth | Final | 35.6 → 16.6 ms | 1241 → 249 ms |
+| Lens Blur, even | Draft | 2.9 → 2.3 ms | 81 → 41 ms |
+| Lens Blur, even | Final | 11.0 → 5.3 ms | 525 → 157 ms |
+| Neon | Final | 1.9 → 1.0 ms | 42 → 33 ms |
+| Edge Glow | Final | 1.9 → 0.9 ms | 39 → 33 ms |
+
+- **Lens Blur** finds a pixel's surfaces in the scene bake once (`prepare_defocus`) instead of once per bin, stores each source's normalization with it instead of summing it at every tap, and skips bins, sides and radii that hold no source. It holds two more half-float layers per pixel and slot.
+- **Fog and Relight** evaluate the noise banks once when scene lights glow in the fog, share the light integral between neighbouring cells, and decode one normal per tap.
+- **Neon and Edge Glow** read the 25 samples their nine Sobel filters share instead of 72.
+- **Glow Shape** skips blocks of the map without light. A night photo's shapes render 1.5 to 2 times as fast; a bright photo's cost what they did, about 300 ms in Final on the phone.
+- **Arm GPUs** render several creative effects with the set's own program ([Device workarounds](DEVICE_WORKAROUNDS.md)).
+
+Lens Blur differs from the earlier render by at most one 8-bit level but for a dozen pixels of a 2.5-megapixel preview (3 levels at most), the other effects by at most one. A 33-megapixel export of the heavy edit, and one with wide Lens Blur, Shape, Neon and Edge Glow, differ by at most one level across all tiles.
+
 ## Effect controls
 
 These are the 22 effect rows in the renderer registry. They can share a user-facing family and still have different passes. Each row groups the settings that its shader packs together. The experiments below are source findings unless a measurement is identified earlier in the report. For any slot, distinguish changing its intensity from changing its source, coverage, position or sample footprint. Adding, removing or reordering slots can also change graph shape and shader specialization. [Effect registry and passes](../crates/calibraw-core/src/pipeline/masks/effects/mod.rs) · [Styles in the picker](../crates/calibraw-core/src/pipeline/masks/effects/families.rs)
@@ -240,12 +263,12 @@ These are the 22 effect rows in the renderer registry. They can share a user-fac
 | Effect and controls | Performance opportunity or existing fast path |
 | --- | --- |
 | Blur — amount, radius | Progressive blur carries tap coverage between passes. Benchmark full-frame and small masked regions. Bound work per stage by the affected rectangle expanded by all subsequent tap distances. |
-| Lens Blur — blur amount, shape, boost, focus by depth, near/far, blades, rotation | The depth map and gather have different dependencies. Test changing the highlight boost or aperture at fixed depth separately from moving focus. Include Circle, Bubble, Blades, Ring and Cat's Eye. The final-tile gather is the largest measured remaining blur cost above. |
+| Lens Blur — blur amount, shape, boost, focus by depth, near/far, blades, rotation | The depth map and gather have different dependencies. Test changing the highlight boost or aperture at fixed depth separately from moving focus. Include Circle, Bubble, Blades, Ring and Cat's Eye. The Final gather is the largest remaining blur cost. |
 | Motion Blur — amount, distance, angle | Increasing distance increases sampling. Check direction and tap weights for uniform work the GPU repeats. Compare an amount-only edit with an angle change and verify mirrored borders. |
 | Radial Blur — amount, strength, centre, zoom/spin | Sampling varies with distance from the centre. Time corners and the centre separately. Test skipping tiles outside mask coverage while preserving the full-image centre and source halo. |
 | Tilt-Shift — amount, radius, centre, angle, focus width, feather | In-focus pixels already take a cheap path. Test whole tiles wholly inside the in-focus band before allocating another blur intermediate. Include a tilted band across a tile corner. |
 | Sharpen — amount, radius, detail, masking | Compare its local capture kernel with a local-mask coverage skip. Global sensor deconvolution has a distinct input and iteration count. |
-| Edge Glow — amount, edge width, detail, glow, colour | The halo samples the edge detector in a 3 × 3 neighbourhood. Inspect the exact zero-glow path for avoiding halo work while retaining the central edge. Test soft widths and dark edges. |
+| Edge Glow — amount, edge width, detail, glow, colour | The halo's nine edge detectors share one 5 × 5 grid of samples. Inspect the exact zero-glow path for avoiding halo work while retaining the central edge. Test soft widths and dark edges. |
 | Neon — amount, edge width, detail, glow, background, colour, scene light | Both the visible effect and emission can need edge information. Check repeated evaluations when Neon illuminates Fog or Smoke. Compare storing the edge profile versus recomputation under the device's memory budget. |
 | Glowing Area — amount, radius, core, colour, scene light | Separate source-mask blur, colour compositing and scene emission. Profile colour-only changes at fixed mask/radius and verify which colour terms actually feed the source map before reusing it. |
 | Glow — Bloom, Diffusion, Halation, Motion, Streak, Star, amount, core, range, spread, warmth/colour mode/colour, dispersion, direction, softness, points, split/mode/direction | The styles take different map, mip and streak paths. Time per style and distinguish source extraction, diffusion and directional taps. The measured Bloom prepass saving above applies to a particular Lens Blur stack. Preserve slot ordering and split-colour behavior. |

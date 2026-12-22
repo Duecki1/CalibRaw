@@ -42,6 +42,9 @@ struct FogMedium {
     color: vec3<f32>,
     ambient: f32,
     glow: f32,
+    // Whether scene lights glow in the fog, whose cells' densities are then
+    // read more than once (`medium_banks`).
+    lit: bool,
 }
 
 // The fog in front of a surface at linear depth `distance` seen as `rgb`.
@@ -50,6 +53,7 @@ fn fog_shade(
     rgb: vec3<f32>,
     distance: f32,
     fog: FogMedium,
+    banks: ptr<function, array<f32, MEDIUM_CELLS>>,
     params: MaskEffectParams,
     receiver: MediumTarget,
 ) -> vec3<f32> {
@@ -59,17 +63,21 @@ fn fog_shade(
     var optical_length = medium_onset_integral(distance, volume.start, volume.onset_width);
     if volume.variation > 1e-6 {
         optical_length = 0.0;
+        var lo = volume.start;
+        var length_before = 0.0;
         for (var i = 0u; i < MEDIUM_CELLS; i = i + 1u) {
-            let lo = max(f32(i) * step, volume.start);
-            let cell_end = f32(i + 1u) * step;
-            let hi = min(cell_end, distance);
+            let hi = min(f32(i + 1u) * step, distance);
             if hi <= lo { continue; }
-            // A partial last interval uses the same density as the full interval,
-            // so increasing surface distance can never remove accumulated fog.
-            let bank_density = medium_bank_density(volume, lo, cell_end);
-            let segment = medium_onset_integral(hi, volume.start, volume.onset_width)
-                - medium_onset_integral(lo, volume.start, volume.onset_width);
-            optical_length += segment * bank_density;
+            let length_until = medium_onset_integral(hi, volume.start, volume.onset_width);
+            var density = 1.0;
+            if fog.lit {
+                density = (*banks)[i];
+            } else {
+                density = medium_bank_density(volume, lo, f32(i + 1u) * step);
+            }
+            optical_length += (length_until - length_before) * density;
+            lo = hi;
+            length_before = length_until;
         }
     }
     // Beer-Lambert extinction and constant-environment single scattering in
@@ -86,7 +94,12 @@ fn fog_shade(
     // so the glow keeps the light's colour.
     if fog.glow <= 1e-6 { return fogged; }
     let albedo = effect_luma(fog.color);
-    let scattered = medium_light_scattering(pos, volume, distance, fog.strength * ray_length, receiver);
+    var scattered = vec3<f32>(0.0);
+    if fog.lit {
+        scattered = medium_light_scattering(
+            pos, volume, banks, distance, fog.strength * ray_length, receiver,
+        );
+    }
     return fogged + scattered * (fog.glow * FOG_LIGHT_GLOW_GAIN * fog.ambient * albedo)
         + medium_image_light(pos, params, fog.glow, albedo, 1.0 - transmission);
 }
@@ -117,18 +130,22 @@ fn apply_fog(pos: vec2<i32>, input_rgb: vec3<f32>, params: MaskEffectParams) -> 
     // background. Fixed world-space intervals preserve shared ray prefixes.
     let ray = vec3<f32>(effect_image_point(pos) * 1.25, 1.0);
     let onset_width = mix(0.025, 0.18, softness);
+    let glow = mask_effect_percent(params, FOG_LIGHT_GLOW_LANE);
     let fog = FogMedium(
         MediumVolume(ray, start, onset_width, frequency, offset, variation, softness),
         6.0 * density * density * amount,
         mask_effect_picker_color_to_working(mask_effect_color(params, FOG_COLOR_LANE)),
         effect_ambient() * 1.15,
-        mask_effect_percent(params, FOG_LIGHT_GLOW_LANE),
+        glow,
+        glow > 1e-6 && scene_lights_present(),
     );
     let uv = full_image_uv(pos);
     if !baked {
         // The assumed depth of a scene without depth.
         let distance = mix(1.0, EFFECT_SCENE_DEPTH_UNKNOWN, influence);
-        return fog_shade(pos, input_rgb, distance, fog, params, medium_unbaked(uv));
+        var banks: array<f32, MEDIUM_CELLS>;
+        if fog.lit { banks = medium_banks(fog.volume, distance); }
+        return fog_shade(pos, input_rgb, distance, fog, &banks, params, medium_unbaked(uv));
     }
 
     let scene_rgb = Geometry::scene_unedited_at(pos);
@@ -139,20 +156,26 @@ fn apply_fog(pos: vec2<i32>, input_rgb: vec3<f32>, params: MaskEffectParams) -> 
         medium_surface_depth(pixel.near),
         floor_ratio,
     );
+    // Outside a silhouette's band both surfaces are the one the pixel shows.
+    var far_depth = near_depth;
+    if pixel.in_band {
+        far_depth = fog_surface_distance(
+            Bake::scene_bake.camera,
+            medium_surface_depth(pixel.far),
+            floor_ratio,
+        );
+    }
+    var banks: array<f32, MEDIUM_CELLS>;
+    if fog.lit { banks = medium_banks(fog.volume, mix(1.0, max(near_depth, far_depth), influence)); }
     let near = fog_shade(
-        pos, colors[0], mix(1.0, near_depth, influence), fog, params,
+        pos, colors[0], mix(1.0, near_depth, influence), fog, &banks, params,
         medium_target(pixel, pixel.near, uv),
     );
     if !pixel.in_band {
         return near;
     }
-    let far_depth = fog_surface_distance(
-        Bake::scene_bake.camera,
-        medium_surface_depth(pixel.far),
-        floor_ratio,
-    );
     let far = fog_shade(
-        pos, colors[1], mix(1.0, far_depth, influence), fog, params,
+        pos, colors[1], mix(1.0, far_depth, influence), fog, &banks, params,
         medium_target(pixel, pixel.far, uv),
     );
     return Geometry::scene_blend(pixel, near, far);

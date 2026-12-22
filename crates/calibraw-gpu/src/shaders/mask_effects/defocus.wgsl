@@ -71,16 +71,24 @@ const DEFOCUS_LOCAL_BINS: u32 = 3u;
 const DEFOCUS_BIN_SOFTNESS: f32 = 0.1;
 // A bin's widest radius, in its starting radius: 2^(1 + DEFOCUS_BIN_SOFTNESS).
 const DEFOCUS_BIN_REACH: f32 = 2.144;
-// Layers per slot: five per bin of sources, ten of slabs (per bin its front
-// and back slab and the fill behind its front, then the fill pyramid).
+// Layers per slot: five per bin of sources (`defocus_store_sources`), ten of
+// slabs (per bin its front and back slab and the fill behind its front, then
+// the fill pyramid).
 const DEFOCUS_SOURCE_LAYERS: u32 = 5u;
 const DEFOCUS_SLAB_LAYERS: u32 = 10u;
+// Layers per slot that `prepare_defocus` writes per pixel: two of the focus
+// slab's sources, then two of the pixel's surfaces (`defocus_stored_pixel`).
+const DEFOCUS_PIXEL_LAYERS: u32 = 4u;
 const DEFOCUS_BIN_SLAB_LAYERS: u32 = 3u;
 const DEFOCUS_FILL_LAYER: u32 = 9u;
 // Edges of the occupancy blocks: 16 pixels for the focus slab, 8 texels for a
 // bin at its level.
 const DEFOCUS_FOCUS_BLOCK: i32 = 16;
 const DEFOCUS_BIN_BLOCK: i32 = 8;
+// A bin's occupancy has a bit per step of its sources' radii, of this many up
+// to the bin's widest, for the back in the low half and the front in the high.
+const DEFOCUS_RADIUS_STEPS: f32 = 15.0;
+const DEFOCUS_FRONT_BITS: u32 = 16u;
 // Units of the focus slab's occupancy: radii in sixteenths of a pixel.
 const DEFOCUS_OCCUPANCY_SCALE: f32 = 16.0;
 // How much farther than a texel's own surface, in relative inverse
@@ -124,7 +132,8 @@ const DEFOCUS_FILL_WEIGHT: f32 = 0.2;
 // The composited Lens Blur, one layer per Lens Blur slot, which the first
 // Blur stage blends by the mask (blur.wgsl).
 @group(0) @binding(124) var defocus_result_tex: texture_2d_array<f32>;
-// The focus slab's sources per pixel, two layers per slot (`prepare_defocus`).
+// Per pixel, the focus slab's sources and the pixel's surfaces, four layers
+// per slot (`prepare_defocus`).
 @group(0) @binding(125) var defocus_focus_tex: texture_2d_array<f32>;
 @group(0) @binding(126) var defocus_focus_out: texture_storage_2d_array<rgba16float, write>;
 // Bin sources and slabs: the local ones over this pipeline at each bin's
@@ -135,8 +144,8 @@ const DEFOCUS_FILL_WEIGHT: f32 = 0.2;
 @group(0) @binding(130) var defocus_slabs_out: texture_storage_2d_array<rgba16float, write>;
 @group(0) @binding(131) var<uniform> defocus_pass: DefocusPass;
 // Per slot, four regions of flags: the focus slab's largest radius in each
-// block of 16 pixels, then whether each block of 8 texels of a local bin
-// holds a source.
+// block of 16 pixels, then the radii of the sources in each block of 8 texels
+// of a local bin (`defocus_radius_bits`).
 @group(0) @binding(132) var<storage, read_write> defocus_occupancy: array<atomic<u32>>;
 // The map's slabs and its fill, read by the composite.
 @group(0) @binding(133) var defocus_map_tex: texture_2d_array<f32>;
@@ -155,14 +164,14 @@ struct DefocusPass {
     // The pipeline level of each local bin (xyz).
     levels: vec4<u32>,
     // The first texels a local bin's gather and sources dispatches cover,
-    // each a whole workgroup's, and the first pixels the composite's and the
-    // focus slab's cover (read from the first bin's uniforms). All are 0 but
-    // where a render reads only part of the result (`DefocusRead` in
-    // defocus.rs); the map's passes and the fill cover all.
+    // each a whole workgroup's, and the first pixels the composite's covers
+    // (read from the first bin's uniforms). All are 0 but where a render reads
+    // only part of the result (`DefocusRead` in defocus.rs); the pixels'
+    // surfaces, the map's passes and the fill cover all.
     gather_origin: vec2<u32>,
     composite_origin: vec2<u32>,
     sources_origin: vec2<u32>,
-    focus_origin: vec2<u32>,
+    padding: vec2<u32>,
 }
 
 // --- Slots ---
@@ -261,6 +270,22 @@ fn defocus_map_grid(bin: u32) -> vec2<u32> {
     return max(Common::full_image_grid(defocus_map_long()) >> vec2<u32>(bin - DEFOCUS_LOCAL_BINS), vec2<u32>(1u));
 }
 
+// The edge of a source texel of bin `bin`, in shorter edges.
+fn defocus_source_texel(bin: u32) -> f32 {
+    if bin < DEFOCUS_LOCAL_BINS {
+        return f32(1u << defocus_local_level(bin)) / defocus_short_pixels();
+    }
+    let grid = defocus_map_grid(bin);
+    return 1.0 / f32(min(grid.x, grid.y));
+}
+
+// The bin's middle radius in source texels, for a bin starting at `start`
+// texels: what a texel may show but holds no source of takes it for `shown`,
+// and the fill is averaged over its disc (`gather_defocus`).
+fn defocus_nominal_radius(start: f32) -> f32 {
+    return 1.5 * start;
+}
+
 // --- Controls ---
 
 struct DefocusAperture {
@@ -295,6 +320,13 @@ fn defocus_largest_radius(params: MaskEffectParams) -> f32 {
         mask_effect_lane(params, DEFOCUS_RADIUS_LANE) * aspect,
         defocus_bin_start(DEFOCUS_BINS - 1u) * 2.0,
     );
+}
+
+// Whether a slot's largest radius reaches bin `bin`: where it does not, the
+// bin holds no source anywhere, its slabs are empty and nothing reads its
+// sums or sources.
+fn defocus_reaches_bin(params: MaskEffectParams, bin: u32) -> bool {
+    return defocus_octave(defocus_largest_radius(params)) + 2.0 * DEFOCUS_BIN_SOFTNESS >= f32(bin);
 }
 
 fn defocus_by_depth(params: MaskEffectParams) -> bool {
@@ -395,6 +427,25 @@ fn defocus_pixel(pos: vec2<i32>, index: u32, params: MaskEffectParams) -> Defocu
             defocus_coc(pixel.far, focus, radius),
             defocus_inverse(pixel.far),
         ),
+    );
+}
+
+// The surfaces of tile pixel `pos` as `prepare_defocus` stored them for the
+// slot of `slot_layer`, without their depths. The passes that sum pixels read
+// each of them once per bin, and finding a pixel's surfaces in the scene bake
+// costs many times these reads. The two surfaces blend to the pixel's colour
+// (Geometry::scene_split), which gives the far one from the near one.
+fn defocus_stored_pixel(pos: vec2<i32>, slot_layer: u32) -> DefocusPixel {
+    let p = Common::clamp_pos(pos);
+    let near = textureLoad(defocus_focus_tex, p, DEFOCUS_PIXEL_LAYERS * slot_layer + 2u, 0);
+    let circles = textureLoad(defocus_focus_tex, p, DEFOCUS_PIXEL_LAYERS * slot_layer + 3u, 0);
+    var far = vec3<f32>(0.0);
+    if near.w < 1.0 {
+        far = SceneAdjustments::local_effects_at(p) - near.rgb;
+    }
+    return DefocusPixel(
+        DefocusSurface(near.rgb, near.w, circles.x, 0.0),
+        DefocusSurface(far, 1.0 - near.w, circles.y, 0.0),
     );
 }
 
@@ -508,27 +559,25 @@ fn defocus_kernel_area(aperture: DefocusAperture, point: vec2<f32>) -> f32 {
 // a pattern.
 const DEFOCUS_LATTICE_RADIUS: f32 = 3.0;
 
-// The weight a source spreads over the texel at `offset` texels from it, of
-// radius `radius` texels: its aperture there over its total, so its energy
-// sums to one over the texels it covers.
-fn defocus_spread(aperture: DefocusAperture, offset: vec2<f32>, radius: f32, point: vec2<f32>) -> f32 {
-    let weight = defocus_kernel(aperture, offset / radius, 1.0 / radius, point);
-    if weight <= 0.0 {
-        return 0.0;
-    }
+// What the aperture of a source of `radius` texels sums to over the texels it
+// covers: a source spreads its energy as `defocus_kernel` over this total, so
+// that it sums to one. `phase` is an output texel's offset from the source;
+// the others lie whole texels away. The total depends on the source alone, so
+// the passes that write sources store it with them rather than each tap of a
+// gather summing it again.
+fn defocus_kernel_total(aperture: DefocusAperture, phase: vec2<f32>, radius: f32, point: vec2<f32>) -> f32 {
     if radius >= DEFOCUS_LATTICE_RADIUS {
-        return weight / (defocus_kernel_area(aperture, point) * radius * radius);
+        return defocus_kernel_area(aperture, point) * radius * radius;
     }
-    // The texels around the source lie at its phase plus whole texels.
-    let phase = offset - round(offset);
+    let first = phase - round(phase);
     let reach = i32(ceil(radius + 1.0));
     var total = 0.0;
     for (var y = -reach; y <= reach; y = y + 1) {
         for (var x = -reach; x <= reach; x = x + 1) {
-            total += defocus_kernel(aperture, (phase + vec2<f32>(f32(x), f32(y))) / radius, 1.0 / radius, point);
+            total += defocus_kernel(aperture, (first + vec2<f32>(f32(x), f32(y))) / radius, 1.0 / radius, point);
         }
     }
-    return weight / max(total, 1e-6);
+    return max(total, 1e-6);
 }
 
 // Full-image uv from the image centre in half-diagonals.
@@ -542,17 +591,28 @@ fn defocus_point(uv: vec2<f32>) -> vec2<f32> {
 
 // --- Boost ---
 
-// The energy gain of a surface of luminance `luma` among surroundings of mean
-// luminance `surround`.
-fn defocus_boost(luma: f32, surround: f32, gain: f32) -> f32 {
-    if gain <= 1.0 || luma <= 0.0 {
+// Where a source's surroundings are measured, and their mean luminance once a
+// surface bright enough to gain has needed it (negative before): most sources
+// hold none, and the mean takes 16 taps.
+struct DefocusSurround {
+    centre: vec2<f32>,
+    radius: f32,
+    luma: f32,
+}
+
+// The energy gain of a surface of luminance `luma` in `surround`.
+fn defocus_boost(luma: f32, surround: ptr<function, DefocusSurround>, gain: f32) -> f32 {
+    if gain <= 1.0 || luma <= DEFOCUS_MIDDLE_GREY * exp2(DEFOCUS_BOOST_STOPS.x) {
         return 1.0;
+    }
+    if (*surround).luma < 0.0 {
+        (*surround).luma = defocus_surround((*surround).centre, (*surround).radius);
     }
     let bright = smoothstep(DEFOCUS_BOOST_STOPS.x, DEFOCUS_BOOST_STOPS.y, log2(luma / DEFOCUS_MIDDLE_GREY));
     let prominent = smoothstep(
         DEFOCUS_PROMINENCE_STOPS.x,
         DEFOCUS_PROMINENCE_STOPS.y,
-        log2(luma / max(surround, 1e-5)),
+        log2(luma / max((*surround).luma, 1e-5)),
     );
     return 1.0 + (gain - 1.0) * bright * prominent;
 }
@@ -600,7 +660,7 @@ fn defocus_add_surface(
     sums: ptr<function, DefocusBinSums>,
     surface: DefocusSurface,
     bin: u32,
-    surround: f32,
+    surround: ptr<function, DefocusSurround>,
     gain: f32,
     position: vec2<f32>,
 ) {
@@ -633,12 +693,12 @@ fn defocus_add_pixel(
     sums: ptr<function, DefocusBinSums>,
     pos: vec2<i32>,
     position: vec2<f32>,
-    index: u32,
+    slot_layer: u32,
     params: MaskEffectParams,
     bin: u32,
-    surround: f32,
+    surround: ptr<function, DefocusSurround>,
 ) {
-    let pixel = defocus_pixel(pos, index, params);
+    let pixel = defocus_stored_pixel(pos, slot_layer);
     let gain = mask_effect_lane(params, DEFOCUS_BOOST_LANE);
     defocus_add_surface(sums, pixel.near, bin, surround, gain, position);
     if pixel.far.alpha > 0.0 {
@@ -646,28 +706,92 @@ fn defocus_add_pixel(
     }
 }
 
-// The five source layers of a bin from its sums over `count` pixels: means,
-// with |c| and the centroid per unit of coverage.
+// The two layers of one side of a source texel: its energy (the premultiplied
+// colour and coverage) over what its aperture sums to over the texels it
+// covers, and its radius in source texels (0 without a source), what the texel
+// may show of the bin beyond the source's own share, and the centroid. The
+// gather then weighs a source by its aperture alone. The energy is given in
+// units of the nominal disc's area (`scale`), which keeps it near the colour's
+// own range for half floats.
+fn defocus_store_side(
+    texel: vec2<i32>,
+    layer: u32,
+    energy: vec4<f32>,
+    radius: f32,
+    may_show: f32,
+    centroid: vec2<f32>,
+    total: f32,
+    scale: f32,
+) {
+    textureStore(defocus_sources_out, texel, layer, energy * (scale / total));
+    textureStore(
+        defocus_sources_out,
+        texel,
+        layer + 1u,
+        vec4<f32>(select(0.0, radius, energy.w > 0.0), max(may_show - energy.w, 0.0), centroid),
+    );
+}
+
+// What the aperture of a source sums to over the output texels around it,
+// `fineness` of them per source texel: the mean over their phases.
+fn defocus_source_total(
+    aperture: DefocusAperture,
+    centroid: vec2<f32>,
+    radius: f32,
+    point: vec2<f32>,
+    fineness: f32,
+) -> f32 {
+    if fineness == 1.0 || radius >= DEFOCUS_LATTICE_RADIUS {
+        return defocus_kernel_total(aperture, -centroid, radius, point);
+    }
+    return 0.25 * (
+        defocus_kernel_total(aperture, vec2<f32>(-0.25, -0.25) - centroid, radius, point)
+        + defocus_kernel_total(aperture, vec2<f32>(0.25, -0.25) - centroid, radius, point)
+        + defocus_kernel_total(aperture, vec2<f32>(-0.25, 0.25) - centroid, radius, point)
+        + defocus_kernel_total(aperture, vec2<f32>(0.25, 0.25) - centroid, radius, point)
+    );
+}
+
+// The five source layers of bin `bin` from its sums over `count` pixels: two
+// per side (`defocus_store_side`), front first, then the mean of what lies
+// behind its front. `point` is the texel's position (`defocus_point`) and
+// `fineness` the output texels per source texel. Returns the sides' radii in
+// source texels, 0 without a source.
 fn defocus_store_sources(
     texel: vec2<i32>,
     layer: u32,
     sums: DefocusBinSums,
     count: f32,
-) {
-    let scale = 1.0 / max(count, 1.0);
-    let coc = vec2<f32>(
-        sums.extra.x / max(sums.front.w, 1e-9),
-        sums.extra.y / max(sums.back.w, 1e-9),
+    bin: u32,
+    params: MaskEffectParams,
+    point: vec2<f32>,
+    fineness: f32,
+) -> vec2<f32> {
+    let mean = 1.0 / max(count, 1.0);
+    let edge = defocus_source_texel(bin);
+    let nominal = defocus_nominal_radius(defocus_bin_start(bin) / edge);
+    let scale = DEFOCUS_PI * nominal * nominal;
+    let aperture = defocus_aperture(params);
+    // |c| and the centroid are per unit of coverage.
+    let front_radius = max(sums.extra.x / max(sums.front.w, 1e-9) / edge, 0.5);
+    let back_radius = max(sums.extra.y / max(sums.back.w, 1e-9) / edge, 0.5);
+    let front_centroid = sums.centroid.xy / max(sums.front.w, 1e-9);
+    let back_centroid = sums.centroid.zw / max(sums.back.w, 1e-9);
+    var front_total = 1.0;
+    if sums.front.w > 0.0 {
+        front_total = defocus_source_total(aperture, front_centroid, front_radius, point, fineness);
+    }
+    var back_total = 1.0;
+    if sums.back.w > 0.0 {
+        back_total = defocus_source_total(aperture, back_centroid, back_radius, point, fineness);
+    }
+    defocus_store_side(texel, layer, sums.front * mean, front_radius, sums.extra.z * mean, front_centroid, front_total, scale);
+    defocus_store_side(texel, layer + 2u, sums.back * mean, back_radius, sums.extra.w * mean, back_centroid, back_total, scale);
+    textureStore(defocus_sources_out, texel, layer + 4u, sums.behind * mean);
+    return vec2<f32>(
+        select(0.0, front_radius, sums.front.w > 0.0),
+        select(0.0, back_radius, sums.back.w > 0.0),
     );
-    let centroid = vec4<f32>(
-        sums.centroid.xy / max(sums.front.w, 1e-9),
-        sums.centroid.zw / max(sums.back.w, 1e-9),
-    );
-    textureStore(defocus_sources_out, texel, layer, sums.front * scale);
-    textureStore(defocus_sources_out, texel, layer + 1u, sums.back * scale);
-    textureStore(defocus_sources_out, texel, layer + 2u, vec4<f32>(coc, sums.extra.zw * scale));
-    textureStore(defocus_sources_out, texel, layer + 3u, centroid);
-    textureStore(defocus_sources_out, texel, layer + 4u, sums.behind * scale);
 }
 
 // --- Occupancy ---
@@ -692,16 +816,39 @@ fn defocus_occupancy_index(layer: u32, region: u32, block: vec2<i32>) -> u32 {
     return defocus_occupancy_region(layer, region) + u32(block.y) * defocus_occupancy_stride() + u32(block.x);
 }
 
+// The occupancy bits of a source texel whose sides have `radii` (front, back;
+// 0 for none), of a bin whose widest radius is `widest`, all in source texels.
+fn defocus_radius_bits(radii: vec2<f32>, widest: f32) -> u32 {
+    let steps = vec2<u32>(clamp(
+        ceil(radii / widest * DEFOCUS_RADIUS_STEPS),
+        vec2<f32>(0.0),
+        vec2<f32>(DEFOCUS_RADIUS_STEPS),
+    ));
+    return select(0u, 1u << (DEFOCUS_FRONT_BITS + steps.x), radii.x > 0.0)
+        | select(0u, 1u << steps.y, radii.y > 0.0);
+}
+
+// The largest radius either side's bits hold, for a bin whose widest is
+// `widest`; no less than any source's (`defocus_radius_bits`).
+fn defocus_bits_radius(bits: u32, widest: f32) -> f32 {
+    let either = (bits | (bits >> DEFOCUS_FRONT_BITS)) & ((1u << DEFOCUS_FRONT_BITS) - 1u);
+    if either == 0u { return 0.0; }
+    return f32(firstLeadingBit(either)) / DEFOCUS_RADIUS_STEPS * widest;
+}
+
 // --- Focus slab sources ---
 
 // Per pixel, the focus slab's share of its surfaces merged: premultiplied
-// colour and coverage in the slot's first layer; |c| in pipeline pixels, what
-// the focus slab may show and depth in its second.
+// colour and coverage in the slot's first layer; in its second |c| in pipeline
+// pixels, what the focus slab may show beyond that coverage, depth, and one
+// over what the pixel's aperture sums to over the pixels it covers (0 without
+// a source). The next two hold the pixel's surfaces for the passes that sum
+// them (`defocus_stored_pixel`).
 @compute @workgroup_size(8, 8, 1)
 fn prepare_defocus(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
-    let gid = Common::dispatch_id(dispatch_gid) + vec3<u32>(defocus_pass.focus_origin, 0u);
+    let gid = Common::dispatch_id(dispatch_gid);
     let size = textureDimensions(defocus_focus_out);
-    let layers = defocus_layer_count(textureNumLayers(defocus_focus_out) / 2u);
+    let layers = defocus_layer_count(textureNumLayers(defocus_focus_out) / DEFOCUS_PIXEL_LAYERS);
     if any(gid.xy >= size) || gid.z >= layers { return; }
     let pos = vec2<i32>(gid.xy);
     let index = defocus_slot(gid.z);
@@ -724,8 +871,30 @@ fn prepare_defocus(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     }
     let radius = coc / max(alpha, 1e-9) * defocus_short_pixels();
     let mean_depth = select(1.0, depth / max(alpha, 1e-9), alpha > 0.0);
-    textureStore(defocus_focus_out, pos, 2u * gid.z, vec4<f32>(premultiplied, alpha));
-    textureStore(defocus_focus_out, pos, 2u * gid.z + 1u, vec4<f32>(radius, visible, mean_depth, 0.0));
+    let first_layer = DEFOCUS_PIXEL_LAYERS * gid.z;
+    textureStore(
+        defocus_focus_out,
+        pos,
+        first_layer + 2u,
+        vec4<f32>(pixel.near.premultiplied, pixel.near.alpha),
+    );
+    textureStore(
+        defocus_focus_out,
+        pos,
+        first_layer + 3u,
+        vec4<f32>(pixel.near.coc, pixel.far.coc, 0.0, 0.0),
+    );
+    textureStore(defocus_focus_out, pos, first_layer, vec4<f32>(premultiplied, alpha));
+    var spread = 0.0;
+    if alpha > 0.0 {
+        spread = 1.0 / defocus_focus_total(defocus_aperture(params), radius, defocus_point(full_image_uv(pos)));
+    }
+    textureStore(
+        defocus_focus_out,
+        pos,
+        first_layer + 1u,
+        vec4<f32>(radius, max(visible - alpha, 0.0), mean_depth, spread),
+    );
     if alpha > 0.0 && radius >= 0.5 {
         let block = pos / DEFOCUS_FOCUS_BLOCK;
         atomicMax(
@@ -733,22 +902,6 @@ fn prepare_defocus(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
             u32(ceil(radius * DEFOCUS_OCCUPANCY_SCALE)),
         );
     }
-}
-
-struct DefocusFocusSource {
-    premultiplied: vec3<f32>,
-    alpha: f32,
-    // In pipeline pixels.
-    radius: f32,
-    visible: f32,
-    depth: f32,
-}
-
-fn defocus_focus_source(pos: vec2<i32>, layer: u32) -> DefocusFocusSource {
-    let p = Common::clamp_pos(pos);
-    let colour = textureLoad(defocus_focus_tex, p, 2u * layer, 0);
-    let extra = textureLoad(defocus_focus_tex, p, 2u * layer + 1u, 0);
-    return DefocusFocusSource(colour.rgb, colour.w, extra.x, extra.y, extra.z);
 }
 
 // --- Bin sources ---
@@ -772,66 +925,79 @@ fn build_defocus_sources(@builtin(global_invocation_id) dispatch_gid: vec3<u32>)
     let first = global * step - Common::tile_origin();
     let index = defocus_slot(gid.z);
     let params = mask_effect_params(index);
-    let surround = defocus_surround(vec2<f32>(first) + vec2<f32>(0.5 * f32(step)), defocus_surround_radius(bin));
+    // The occupancy then keeps the bin's gather from reading any source.
+    if !defocus_reaches_bin(params, bin) { return; }
+    var surround = DefocusSurround(
+        vec2<f32>(first) + vec2<f32>(0.5 * f32(step)),
+        defocus_surround_radius(bin),
+        -1.0,
+    );
     var sums = DefocusBinSums(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     let centre = 0.5 * f32(step - 1);
     for (var y = 0; y < step; y = y + 1) {
         for (var x = 0; x < step; x = x + 1) {
             let position = (vec2<f32>(f32(x), f32(y)) - vec2<f32>(centre)) / f32(step);
-            defocus_add_pixel(&sums, first + vec2<i32>(x, y), position, index, params, bin, surround);
+            defocus_add_pixel(&sums, first + vec2<i32>(x, y), position, gid.z, params, bin, &surround);
         }
     }
     let layer = gid.z * DEFOCUS_SOURCE_LAYERS;
-    defocus_store_sources(vec2<i32>(gid.xy), layer, sums, f32(step * step));
-    if sums.front.w + sums.back.w > 0.0 {
+    let full = max(
+        vec2<f32>(f32(Common::camera_uniforms.full_width), f32(Common::camera_uniforms.full_height)),
+        vec2<f32>(1.0),
+    );
+    let point = defocus_point((vec2<f32>(global) + vec2<f32>(0.5)) * f32(step) / full);
+    let radii = defocus_store_sources(
+        vec2<i32>(gid.xy), layer, sums, f32(step * step), bin, params, point, 1.0,
+    );
+    if radii.x + radii.y > 0.0 {
         let block = vec2<i32>(gid.xy) / DEFOCUS_BIN_BLOCK;
-        atomicOr(&defocus_occupancy[defocus_occupancy_index(gid.z, 1u + bin, block)], 1u);
+        let widest = DEFOCUS_BIN_REACH * defocus_bin_start(bin) / defocus_source_texel(bin);
+        atomicOr(
+            &defocus_occupancy[defocus_occupancy_index(gid.z, 1u + bin, block)],
+            defocus_radius_bits(radii, widest),
+        );
     }
 }
 
 // --- Gather ---
 
-// What one side (front or back) of a source texel adds to an output texel.
+// What one side (front or back) of a source texel adds to an output texel, in
+// the units its energy is stored in (`defocus_store_side`).
 struct DefocusScatter {
     // Its colour times its kernel weight.
     colour: vec3<f32>,
     // Its coverage times its kernel weight.
     scattered: f32,
-    // What the scatter would reach (see `shown` in `gather_defocus`).
-    shown: f32,
+    // What it may show beyond its coverage (see `shown` in `gather_defocus`).
+    residual: f32,
 }
 
-// `source` is the side's premultiplied colour and coverage, `coc` its circle
-// of confusion in shorter edges, `may_show` what the texel may show of the
-// bin on this side, `centroid` the source's centroid in the texel, and
-// `grid_offset` the output texel from the source texel's centre.
+// The side whose layers start at `layer`, of the source texel at `at` in
+// `mip`. `offset` is the output texel from the source texel's centre.
 fn defocus_side_scatter(
-    source: vec4<f32>,
-    coc: f32,
-    may_show: f32,
-    centroid: vec2<f32>,
+    at: vec2<i32>,
+    layer: u32,
+    mip: u32,
     aperture: DefocusAperture,
-    grid_offset: vec2<f32>,
-    texel: f32,
+    offset: vec2<f32>,
     point: vec2<f32>,
-    nominal_spread: f32,
 ) -> DefocusScatter {
-    var weight = 0.0;
-    if source.w > 0.0 {
-        let radius = max(coc / texel, 0.5);
-        // From the source's centroid to the output texel. The rim is one
-        // source texel wide: narrower, the rims of neighbouring sources of
-        // an extended light would show as rings at the sources' spacing.
-        weight = defocus_spread(aperture, grid_offset - centroid, radius, point);
+    let side = textureLoad(defocus_sources_tex, at, layer + 1u, mip);
+    let radius = side.x;
+    // From the source's centroid to the output texel. The rim is one source
+    // texel wide: narrower, the rims of neighbouring sources of an extended
+    // light would show as rings at the sources' spacing.
+    let from_source = offset - side.zw;
+    if radius <= 0.0 || length(from_source) >= radius + 0.5 {
+        return DefocusScatter(vec3<f32>(0.0), 0.0, side.y);
     }
-    return DefocusScatter(
-        weight * source.rgb,
-        weight * source.w,
-        weight * source.w + nominal_spread * max(may_show - source.w, 0.0),
-    );
+    let weight = defocus_kernel(aperture, from_source / radius, 1.0 / radius, point);
+    let energy = weight * textureLoad(defocus_sources_tex, at, layer, mip);
+    return DefocusScatter(energy.rgb, energy.w, side.y);
 }
 
-var<workgroup> defocus_group_occupied: atomic<u32>;
+// The occupancy bits of every source in reach of a workgroup.
+var<workgroup> defocus_group_bits: atomic<u32>;
 
 // The slabs of bin `defocus_pass.bin` from its sources: per texel and side,
 // the scatter of every source within the bin's reach, normalized by what
@@ -841,6 +1007,11 @@ var<workgroup> defocus_group_occupied: atomic<u32>;
 // mip `bin - 3` and write its slabs at mip `defocus_pass.mip`, which may be
 // finer than their sources, so their one-texel rims are drawn smoothly
 // rather than by the composite's bilinear upsampling.
+//
+// A workgroup first collects the sides and radii of the sources in reach. It
+// then reads only the sides that hold any, out to the widest of them: most of
+// a photo's blur lies on one side of the focus range, and the fill behind a
+// front slab shows only where there is one.
 @compute @workgroup_size(8, 8, 1)
 fn gather_defocus(
     @builtin(global_invocation_id) dispatch_gid: vec3<u32>,
@@ -858,29 +1029,29 @@ fn gather_defocus(
     let layers = defocus_layer_count(capacity);
     let inside = all(vec2<i32>(gid.xy) < size) && gid.z < layers;
     let slot_layer = min(gid.z, max(layers, 1u) - 1u);
-    // The bin's source texel in shorter edges, its source mip, the output's
-    // texels per source texel and the bin's reach in source texels.
-    var texel = 0.0;
+    // The bin's source mip, the output's texels per source texel, and the
+    // bin's starting and widest radius and reach in source texels.
     var mip = 0u;
-    var source_bin = 0u;
+    var source_bin = bin;
     var fineness = 1.0;
+    // Local bins share their slot's source layers (`build_defocus_sources`);
+    // the map keeps a group per bin.
+    var source_group = slot_layer;
     if local {
-        let level = defocus_local_level(bin);
-        texel = f32(1u << level) / defocus_short_pixels();
-        mip = level - defocus_pass.levels.x;
-        source_bin = bin;
+        mip = defocus_local_level(bin) - defocus_pass.levels.x;
     } else {
-        let grid = defocus_map_grid(bin);
-        texel = 1.0 / f32(min(grid.x, grid.y));
         mip = bin - DEFOCUS_LOCAL_BINS;
-        source_bin = bin - DEFOCUS_LOCAL_BINS;
+        source_bin = mip;
+        source_group = slot_layer * DEFOCUS_LOCAL_BINS + source_bin;
         fineness = f32(1u << (mip - defocus_pass.mip));
     }
-    let start = defocus_bin_start(bin) / texel;
-    let reach = i32(ceil(DEFOCUS_BIN_REACH * start + 1.0));
+    let source_layer = source_group * DEFOCUS_SOURCE_LAYERS;
+    let start = defocus_bin_start(bin) / defocus_source_texel(bin);
+    let widest = DEFOCUS_BIN_REACH * start;
+    let reach = i32(ceil(widest + 1.0));
 
     if local_index == 0u {
-        atomicStore(&defocus_group_occupied, 0u);
+        atomicStore(&defocus_group_bits, 0u);
     }
     workgroupBarrier();
     let index = defocus_slot(slot_layer);
@@ -892,15 +1063,13 @@ fn gather_defocus(
         for (var k = i32(local_index); k < side * side; k = k + 64) {
             let block = own + vec2<i32>(k % side, k / side) - vec2<i32>(span);
             if defocus_occupancy_valid(block) {
-                let flag = atomicLoad(&defocus_occupancy[defocus_occupancy_index(slot_layer, 1u + bin, block)]);
-                if flag != 0u {
-                    atomicOr(&defocus_group_occupied, 1u);
+                let bits = atomicLoad(&defocus_occupancy[defocus_occupancy_index(slot_layer, 1u + bin, block)]);
+                if bits != 0u {
+                    atomicOr(&defocus_group_bits, bits);
                 }
             }
         }
-    } else if defocus_octave(defocus_largest_radius(params)) + 2.0 * DEFOCUS_BIN_SOFTNESS >= f32(bin) {
-        // Map sources store summed front and back coverage in alpha. With no
-        // source anywhere in reach, both scattered slabs are exactly zero.
+    } else if defocus_reaches_bin(params, bin) {
         // Include one extra source texel on all sides: bilinear sampling can
         // read this group's fill next to a front slab in a neighbouring group.
         let first = vec2<i32>(group.xy * 8u);
@@ -910,30 +1079,34 @@ fn gather_defocus(
         let lo = clamp(first / i32(fineness) - pad, vec2<i32>(0), limit);
         let hi = clamp(last / i32(fineness) + pad, vec2<i32>(0), limit);
         let span = hi - lo + vec2<i32>(1);
-        let layer = (slot_layer * DEFOCUS_LOCAL_BINS + source_bin) * DEFOCUS_SOURCE_LAYERS;
+        var bits = 0u;
         for (var k = i32(local_index); k < span.x * span.y; k = k + 64) {
             let at = lo + vec2<i32>(k % span.x, k / span.x);
-            if textureLoad(defocus_sources_tex, at, layer, mip).w > 0.0 ||
-                textureLoad(defocus_sources_tex, at, layer + 1u, mip).w > 0.0 {
-                atomicOr(&defocus_group_occupied, 1u);
-                break;
-            }
+            bits |= defocus_radius_bits(
+                vec2<f32>(
+                    textureLoad(defocus_sources_tex, at, source_layer + 1u, mip).x,
+                    textureLoad(defocus_sources_tex, at, source_layer + 3u, mip).x,
+                ),
+                widest,
+            );
+        }
+        if bits != 0u {
+            atomicOr(&defocus_group_bits, bits);
         }
     }
     workgroupBarrier();
     if !inside { return; }
-    if atomicLoad(&defocus_group_occupied) == 0u {
-        let out_layer = gid.z * DEFOCUS_SLAB_LAYERS + DEFOCUS_BIN_SLAB_LAYERS * source_bin;
+    let bits = atomicLoad(&defocus_group_bits);
+    let out_layer = gid.z * DEFOCUS_SLAB_LAYERS + DEFOCUS_BIN_SLAB_LAYERS * source_bin;
+    if bits == 0u {
         for (var k = 0u; k < DEFOCUS_BIN_SLAB_LAYERS; k = k + 1u) {
             textureStore(defocus_slabs_out, vec2<i32>(gid.xy), out_layer + k, vec4<f32>(0.0));
         }
         return;
     }
+    let has_front = (bits >> DEFOCUS_FRONT_BITS) != 0u;
+    let has_back = (bits & ((1u << DEFOCUS_FRONT_BITS) - 1u)) != 0u;
     let aperture = defocus_aperture(params);
-    // Local bins share their slot's source layers (`build_defocus_sources`);
-    // the map keeps a group per bin.
-    let source_group = select(gid.z * DEFOCUS_LOCAL_BINS + source_bin, gid.z, local);
-    let source_layer = source_group * DEFOCUS_SOURCE_LAYERS;
     let source_size = vec2<i32>(textureDimensions(defocus_sources_tex, mip));
     // The output texel's centre in source texels (centres at integers).
     let here = (vec2<f32>(gid.xy) + vec2<f32>(0.5)) / fineness - vec2<f32>(0.5);
@@ -952,9 +1125,13 @@ fn gather_defocus(
     } else {
         uv_scale = 1.0 / vec2<f32>(defocus_map_grid(bin));
     }
-    // The bin's middle radius, which what a texel may show but holds no
-    // source of takes for `shown`, and over whose disc the fill is averaged.
-    let nominal = 1.5 * start;
+    let nominal = defocus_nominal_radius(start);
+    // How far any source in reach, or the nominal disc, covers: past its
+    // radius half a texel of rim and the centroid's offset in its texel.
+    let covered = min(
+        max(nominal + 0.5, max(defocus_bits_radius(bits, widest), 0.5) + 1.25),
+        f32(reach),
+    );
     // Front and back are kept in variables of their own, without an array or
     // a computed component index, which Adreno's compiler runs far slower.
     var colour_front = vec3<f32>(0.0);
@@ -962,58 +1139,65 @@ fn gather_defocus(
     var scattered = vec2<f32>(0.0);
     // What the scatter would reach if every texel showed the bin wherever
     // nearer slabs leave it visible: each source's own kernel over its
-    // share, the nominal kernel over the rest of what the texel may show. A
-    // surface's interior thus has coverage 1 however its radius varies, and
-    // only its outline against what lies behind it is soft.
-    var shown = vec2<f32>(0.0);
+    // share, the nominal kernel over the rest of what the texel may show
+    // (`residual`). A surface's interior thus has coverage 1 however its
+    // radius varies, and only its outline against what lies behind it is soft.
+    var residual = vec2<f32>(0.0);
     var behind = vec4<f32>(0.0);
     var area = 0.0;
     for (var dy = -reach; dy <= reach; dy = dy + 1) {
-        for (var dx = -reach; dx <= reach; dx = dx + 1) {
+        let row = here.y - f32(nearest.y + dy);
+        if abs(row) > covered { continue; }
+        // The texels of the row within the disc.
+        let half_row = i32(sqrt(covered * covered - row * row) + 0.5);
+        for (var dx = -half_row; dx <= half_row; dx = dx + 1) {
             let tap = nearest + vec2<i32>(dx, dy);
-            let grid_offset = here - vec2<f32>(tap);
-            if length(grid_offset) > f32(reach) { continue; }
+            let offset = here - vec2<f32>(tap);
             let clamped = clamp(tap, vec2<i32>(0), source_size - vec2<i32>(1));
-            let nominal_weight = smoothstep(nominal + 0.5, nominal - 0.5, length(grid_offset));
-            area += nominal_weight;
-            if nominal_weight > 0.0 {
-                behind += nominal_weight * textureLoad(defocus_sources_tex, clamped, source_layer + 4u, mip);
-            }
-            let extra = textureLoad(defocus_sources_tex, clamped, source_layer + 2u, mip);
-            if extra.z + extra.w <= 0.0 { continue; }
-            let front = textureLoad(defocus_sources_tex, clamped, source_layer, mip);
-            let back = textureLoad(defocus_sources_tex, clamped, source_layer + 1u, mip);
-            var centroid = vec4<f32>(0.0);
-            if front.w + back.w > 0.0 {
-                centroid = textureLoad(defocus_sources_tex, clamped, source_layer + 3u, mip);
-            }
             let point = defocus_point((vec2<f32>(tap) + origin) * uv_scale);
-            let nominal_spread = defocus_spread(aperture, grid_offset, nominal, point);
-            let front_scatter = defocus_side_scatter(
-                front, extra.x, extra.z, centroid.xy, aperture, grid_offset, texel, point, nominal_spread,
-            );
-            let back_scatter = defocus_side_scatter(
-                back, extra.y, extra.w, centroid.zw, aperture, grid_offset, texel, point, nominal_spread,
-            );
-            colour_front += front_scatter.colour;
-            colour_back += back_scatter.colour;
-            scattered += vec2<f32>(front_scatter.scattered, back_scatter.scattered);
-            shown += vec2<f32>(front_scatter.shown, back_scatter.shown);
+            let distance = length(offset);
+            var nominal_weight = 0.0;
+            if distance < nominal + 0.5 {
+                nominal_weight = defocus_kernel(aperture, offset / nominal, 1.0 / nominal, point);
+            }
+            if has_front {
+                let disc = smoothstep(nominal + 0.5, nominal - 0.5, distance);
+                if disc > 0.0 {
+                    area += disc;
+                    behind += disc * textureLoad(defocus_sources_tex, clamped, source_layer + 4u, mip);
+                }
+                let front = defocus_side_scatter(clamped, source_layer, mip, aperture, offset, point);
+                colour_front += front.colour;
+                scattered.x += front.scattered;
+                residual.x += nominal_weight * front.residual;
+            }
+            if has_back {
+                let back = defocus_side_scatter(clamped, source_layer + 2u, mip, aperture, offset, point);
+                colour_back += back.colour;
+                scattered.y += back.scattered;
+                residual.y += nominal_weight * back.residual;
+            }
         }
     }
-    let out_layer = gid.z * DEFOCUS_SLAB_LAYERS + DEFOCUS_BIN_SLAB_LAYERS * source_bin;
+    // The energy's units (`defocus_store_side`), and the nominal kernel's sum
+    // around this texel.
+    let unit = 1.0 / (DEFOCUS_PI * nominal * nominal);
+    let here_point = defocus_point((here + origin) * uv_scale);
+    let nominal_total = defocus_kernel_total(aperture, here - vec2<f32>(nearest), nominal, here_point);
+    let scatter = scattered * unit;
+    let shown = scatter + residual / nominal_total;
     textureStore(defocus_slabs_out, vec2<i32>(gid.xy), out_layer + 2u, behind / max(area, 1e-6));
     textureStore(
         defocus_slabs_out,
         vec2<i32>(gid.xy),
         out_layer,
-        defocus_slab(colour_front, scattered.x, shown.x),
+        defocus_slab(colour_front * unit, scatter.x, shown.x),
     );
     textureStore(
         defocus_slabs_out,
         vec2<i32>(gid.xy),
         out_layer + 1u,
-        defocus_slab(colour_back, scattered.y, shown.y),
+        defocus_slab(colour_back * unit, scatter.y, shown.y),
     );
 }
 
@@ -1040,12 +1224,10 @@ fn build_defocus_fill(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     let step = 1 << level;
     let global = vec2<i32>(gid.xy) + defocus_level_origin(level);
     let first = global * step - Common::tile_origin();
-    let index = defocus_slot(gid.z);
-    let params = mask_effect_params(index);
     var sum = vec4<f32>(0.0);
     for (var y = 0; y < step; y = y + 1) {
         for (var x = 0; x < step; x = x + 1) {
-            sum += defocus_fill_pixel(first + vec2<i32>(x, y), index, params);
+            sum += defocus_fill_pixel(first + vec2<i32>(x, y), gid.z);
         }
     }
     textureStore(
@@ -1058,8 +1240,8 @@ fn build_defocus_fill(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
 
 // What a pixel adds to the fill: the premultiplied colour and coverage of
 // its surfaces that lie behind the front slabs.
-fn defocus_fill_pixel(pos: vec2<i32>, index: u32, params: MaskEffectParams) -> vec4<f32> {
-    let pixel = defocus_pixel(pos, index, params);
+fn defocus_fill_pixel(pos: vec2<i32>, slot_layer: u32) -> vec4<f32> {
+    let pixel = defocus_stored_pixel(pos, slot_layer);
     var sum = vec4<f32>(0.0);
     for (var side = 0u; side < 2u; side = side + 1u) {
         var surface = pixel.near;
@@ -1144,8 +1326,12 @@ fn accumulate_defocus_map(@builtin(global_invocation_id) dispatch_gid: vec3<u32>
     if any(hi <= lo) { return; }
     let index = defocus_slot(gid.z);
     let params = mask_effect_params(index);
+    // The bin's sums stay 0, which its gather does not read; bin 3's cells
+    // also add the fill's.
+    let reached = defocus_reaches_bin(params, bin);
+    if !reached && bin != DEFOCUS_LOCAL_BINS { return; }
     let centre = 0.5 * vec2<f32>(vec2<i32>(span_x.x + span_x.y, span_y.x + span_y.y)) - vec2<f32>(origin);
-    let surround = defocus_surround(centre, defocus_surround_radius(bin));
+    var surround = DefocusSurround(centre, defocus_surround_radius(bin), -1.0);
     var sums = DefocusBinSums(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     var fill = vec4<f32>(0.0);
     // Cells are full / grid pixels wide; pixel centres at x + 0.5.
@@ -1158,9 +1344,11 @@ fn accumulate_defocus_map(@builtin(global_invocation_id) dispatch_gid: vec3<u32>
         for (var x = lo.x; x < hi.x; x = x + 1) {
             let pos = vec2<i32>(x, y) - origin;
             let position = (vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5) - cell_centre) / cell;
-            defocus_add_pixel(&sums, pos, position, index, params, bin, surround);
+            if reached {
+                defocus_add_pixel(&sums, pos, position, gid.z, params, bin, &surround);
+            }
             if bin == DEFOCUS_LOCAL_BINS {
-                fill += defocus_fill_pixel(pos, index, params);
+                fill += defocus_fill_pixel(pos, gid.z);
             }
         }
     }
@@ -1201,7 +1389,11 @@ fn resolve_defocus_map(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     );
     let texel = vec2<i32>(gid.xy);
     let layer = (gid.z * DEFOCUS_LOCAL_BINS + bin - DEFOCUS_LOCAL_BINS) * DEFOCUS_SOURCE_LAYERS;
-    defocus_store_sources(texel, layer, sums, count);
+    let point = defocus_point((vec2<f32>(gid.xy) + vec2<f32>(0.5)) / vec2<f32>(grid));
+    // The bin's slabs are written at mip `defocus_pass.mip`.
+    let fineness = f32(1u << (bin - DEFOCUS_LOCAL_BINS - defocus_pass.mip));
+    let params = mask_effect_params(defocus_slot(gid.z));
+    _ = defocus_store_sources(texel, layer, sums, count, bin, params, point, fineness);
     if bin == DEFOCUS_LOCAL_BINS {
         let fill_cell = slot_offset + defocus_cell_offset(DEFOCUS_BINS) + gid.y * grid.x + gid.x;
         textureStore(
@@ -1240,7 +1432,9 @@ fn defocus_map_sample(pos: vec2<i32>, layer: u32, mip: u32) -> vec4<f32> {
 // A source behind the pixel's own focus surface reaches it no farther than
 // that surface's radius.
 fn defocus_focus_slab(pos: vec2<i32>, layer: u32, aperture: DefocusAperture) -> vec4<f32> {
-    let own = defocus_focus_source(pos, layer);
+    let first_layer = DEFOCUS_PIXEL_LAYERS * layer;
+    let own = textureLoad(defocus_focus_tex, pos, first_layer, 0);
+    let own_extra = textureLoad(defocus_focus_tex, pos, first_layer + 1u, 0);
     // The widest radius in the blocks around.
     let block = pos / DEFOCUS_FOCUS_BLOCK;
     let limit = DEFOCUS_FOCUS_RADIUS * DEFOCUS_BIN_REACH * defocus_short_pixels();
@@ -1256,50 +1450,65 @@ fn defocus_focus_slab(pos: vec2<i32>, layer: u32, aperture: DefocusAperture) -> 
     let widest_radius = min(f32(widest) / DEFOCUS_OCCUPANCY_SCALE, limit);
     let reach = i32(ceil(widest_radius));
     if reach == 0 {
-        let coverage = clamp(own.alpha / max(own.visible, DEFOCUS_LEAST_SHOWN), 0.0, 1.0);
-        return vec4<f32>(own.premultiplied * (coverage / max(own.alpha, 1e-9)), select(0.0, coverage, own.alpha > 0.0));
+        let coverage = clamp(own.w / max(own.w + own_extra.y, DEFOCUS_LEAST_SHOWN), 0.0, 1.0);
+        return vec4<f32>(own.rgb * (coverage / max(own.w, 1e-9)), select(0.0, coverage, own.w > 0.0));
     }
     let point = defocus_point(full_image_uv(pos));
+    // Pixels lie whole pixels apart, so the widest disc's total is the same
+    // for each.
+    let nominal_total = defocus_focus_total(aperture, widest_radius, point);
     var colour = vec3<f32>(0.0);
     var scattered = 0.0;
-    var shown = 0.0;
+    var residual = 0.0;
     for (var dy = -reach; dy <= reach; dy = dy + 1) {
         for (var dx = -reach; dx <= reach; dx = dx + 1) {
             let offset = vec2<f32>(f32(dx), f32(dy));
             let distance = length(offset);
             if distance > f32(reach) + 0.5 { continue; }
-            let source = defocus_focus_source(pos + vec2<i32>(dx, dy), layer);
-            if source.visible <= 0.0 { continue; }
-            if source.alpha > 0.0
-                && own.alpha > 0.05
-                && source.depth < own.depth * (1.0 - DEFOCUS_DEPTH_TOLERANCE)
-                && distance > own.radius + 0.5 {
+            let tap = Common::clamp_pos(pos + vec2<i32>(dx, dy));
+            // Its radius, what it may show beyond its coverage, its depth and
+            // one over its aperture's sum.
+            let source = textureLoad(defocus_focus_tex, tap, first_layer + 1u, 0);
+            if source.w > 0.0
+                && own.w > 0.05
+                && source.z < own_extra.z * (1.0 - DEFOCUS_DEPTH_TOLERANCE)
+                && distance > own_extra.x + 0.5 {
                 continue;
             }
-            let nominal_spread = defocus_focus_spread(aperture, offset, widest_radius, point);
-            var weight = 0.0;
-            if source.alpha > 0.0 {
-                weight = defocus_focus_spread(aperture, offset, source.radius, point);
-                colour += weight * source.premultiplied;
-                scattered += weight * source.alpha;
+            if source.y > 0.0 {
+                residual += source.y * defocus_focus_kernel(aperture, offset, widest_radius, point);
             }
-            shown += weight * source.alpha + nominal_spread * max(source.visible - source.alpha, 0.0);
+            if source.w > 0.0 && distance < max(source.x, 0.5) + 0.5 {
+                let weight = source.w * defocus_focus_kernel(aperture, offset, source.x, point);
+                if weight > 0.0 {
+                    let energy = weight * textureLoad(defocus_focus_tex, tap, first_layer, 0);
+                    colour += energy.rgb;
+                    scattered += energy.w;
+                }
+            }
         }
     }
     if scattered <= 0.0 {
         return vec4<f32>(0.0);
     }
+    let shown = scattered + residual / nominal_total;
     let coverage = clamp(scattered / max(shown, DEFOCUS_LEAST_SHOWN), 0.0, 1.0);
     return vec4<f32>(colour * (coverage / scattered), coverage);
 }
 
-// What a focus source of `radius` pixels spreads over the pixel `offset`
+// The aperture of a focus source of `radius` pixels at the pixel `offset`
 // pixels from it: its own pixel only below half a pixel.
-fn defocus_focus_spread(aperture: DefocusAperture, offset: vec2<f32>, radius: f32, point: vec2<f32>) -> f32 {
+fn defocus_focus_kernel(aperture: DefocusAperture, offset: vec2<f32>, radius: f32, point: vec2<f32>) -> f32 {
     if radius < 0.5 {
         return select(0.0, 1.0, all(offset == vec2<f32>(0.0)));
     }
-    return defocus_spread(aperture, -offset, radius, point);
+    return defocus_kernel(aperture, -offset / radius, 1.0 / radius, point);
+}
+
+// What `defocus_focus_kernel` sums to over the pixels around a source.
+fn defocus_focus_total(aperture: DefocusAperture, radius: f32, point: vec2<f32>) -> f32 {
+    if radius < 0.5 { return 1.0; }
+    return defocus_kernel_total(aperture, vec2<f32>(0.0), radius, point);
 }
 
 // The fill at tile pixel `pos` for a hole about `radius` pixels wide: the

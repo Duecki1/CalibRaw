@@ -1,7 +1,8 @@
 //! The GPU side of Lens Blur (`mask_effects/defocus.wgsl`): the textures its
 //! passes build, one group of layers per Lens Blur slot, and the passes.
 //!
-//! - Local: the focus slab's sources per pixel, the sources and slabs of
+//! - Local: each pixel's surfaces and focus slab sources, which every pass
+//!   that sums pixels reads, the sources and slabs of
 //!   bins 0 to 2 at their levels of this pipeline's image (one mip per level
 //!   from the first bin's, [`defocus_levels`]; the bins share one group of
 //!   source layers, each gathered right after its sources), the fill pyramid, the
@@ -80,10 +81,9 @@ const DEFOCUS_MAP_LONG: u32 = 768;
 /// The widest surroundings a source is compared with, in shorter edges
 /// (`DEFOCUS_SURROUND_LIMIT`).
 pub(super) const SURROUND_LIMIT: f32 = 0.007_812_5;
-/// Edges of the occupancy blocks: texels of a bin at its level, and pixels of
-/// the focus slab (`DEFOCUS_BIN_BLOCK` and `DEFOCUS_FOCUS_BLOCK`).
+/// Edge of a bin's occupancy blocks, in texels at its level
+/// (`DEFOCUS_BIN_BLOCK`).
 pub(super) const BIN_BLOCK: u32 = 8;
-pub(super) const FOCUS_BLOCK: u32 = 16;
 /// How much coarser the Draft tier gathers, in octaves: each local bin's
 /// level and the map's grid.
 const DRAFT_OCTAVES: u32 = 1;
@@ -91,6 +91,9 @@ const DRAFT_OCTAVES: u32 = 1;
 /// 5 are written at twice their sources' resolution, so their rims, one
 /// source texel wide, are drawn smoothly.
 const MAP_SLAB_MIPS: [u32; MAP_BINS as usize] = [0, 0, 1];
+/// Layers per slot of what `prepare_defocus` writes per pixel
+/// (`DEFOCUS_PIXEL_LAYERS`).
+pub(super) const PIXEL_LAYERS: u32 = 4;
 pub(super) const SOURCE_LAYERS: u32 = 5;
 pub(super) const SLAB_LAYERS: u32 = 10;
 /// Vectors of a map cell's sums (`DEFOCUS_CELL_VECTORS`).
@@ -204,12 +207,11 @@ pub(super) struct DefocusPassUniform {
     pub(super) map_long: u32,
     pub(super) levels: [u32; 4],
     /// The first texels a local bin's gather and sources cover, and the first
-    /// pixels the composite and the focus slab's sources cover
-    /// ([`DispatchSpan::origin`]).
+    /// pixels the composite covers ([`DispatchSpan::origin`]).
     pub(super) gather_origin: [u32; 2],
     pub(super) composite_origin: [u32; 2],
     pub(super) sources_origin: [u32; 2],
-    pub(super) focus_origin: [u32; 2],
+    pub(super) padding: [u32; 2],
 }
 
 /// The pixels of a pipeline's image whose Lens Blur and Blur stages a render
@@ -382,12 +384,12 @@ impl DispatchSpan {
 }
 
 /// What a render's local passes cover for a [`DefocusRead::Pixels`]: the
-/// composite its pixels, the gathers what the composite samples, and both
-/// kinds of sources what those read, whole occupancy blocks of them. The fill
-/// covers its whole textures: its widest texels reach as far as a tile's halo.
+/// composite its pixels, the gathers what the composite samples, and the bins'
+/// sources what those read, whole occupancy blocks of them. The fill covers its
+/// whole textures: its widest texels reach as far as a tile's halo. So do the
+/// pixels' surfaces, which the fill reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct DefocusSpans {
-    focus: DispatchSpan,
     sources: [DispatchSpan; LOCAL_BINS],
     gathers: [DispatchSpan; LOCAL_BINS],
     composite: DispatchSpan,
@@ -397,7 +399,6 @@ impl DefocusSpans {
     /// The texels `dispatch` covers.
     fn texels(spans: Option<&Self>, dispatch: &DefocusDispatch) -> [u32; 2] {
         match (spans, dispatch.covers) {
-            (Some(spans), Covers::Focus) => spans.focus.texels,
             (Some(spans), Covers::Sources(bin)) => spans.sources[bin].texels,
             (Some(spans), Covers::Gather(bin)) => spans.gathers[bin].texels,
             (Some(spans), Covers::Composite) => spans.composite.texels,
@@ -417,7 +418,8 @@ fn uniform_buffer(device: &wgpu::Device, label: &str) -> wgpu::Buffer {
 
 /// What the local passes build over this pipeline's image.
 pub(super) struct DefocusLocal {
-    focus: LevelTexture,
+    /// What `prepare_defocus` writes per pixel ([`PIXEL_LAYERS`]).
+    pixels: LevelTexture,
     sources: LevelTexture,
     slabs: LevelTexture,
     result: LevelTexture,
@@ -445,12 +447,12 @@ impl DefocusLocal {
         let mips = local_mips(short, levels);
         let size = Self::level_size(image, levels, mips);
         Self {
-            focus: LevelTexture::new(
+            pixels: LevelTexture::new(
                 device,
                 image,
                 1,
-                2 * layers,
-                "calibraw Lens Blur focus sources",
+                PIXEL_LAYERS * layers,
+                "calibraw Lens Blur pixels",
             ),
             sources: LevelTexture::new(
                 device,
@@ -520,7 +522,7 @@ impl DefocusLocal {
         let mips = local_mips(short, levels);
         let size = Self::level_size(image, levels, mips);
         let occupancy = Self::occupancy_bytes(image, layers);
-        let bytes = texture_bytes(image, 1, 2 * layers)
+        let bytes = texture_bytes(image, 1, PIXEL_LAYERS * layers)
             + texture_bytes(size, source_mips(levels), layers * SOURCE_LAYERS)
             + texture_bytes(size, mips, layers * SLAB_LAYERS)
             + texture_bytes(image, 1, layers)
@@ -529,7 +531,7 @@ impl DefocusLocal {
             device,
             "Lens Blur textures",
             [size[0].max(image[0]), size[1].max(image[1])],
-            layers * SLAB_LAYERS.max(SOURCE_LAYERS).max(2),
+            layers * SLAB_LAYERS.max(SOURCE_LAYERS).max(PIXEL_LAYERS),
             occupancy,
             bytes,
             |reservation| Self::build(device, image, short, levels, layers, Some(reservation)),
@@ -694,7 +696,6 @@ pub(super) struct DefocusDispatch {
 #[derive(Clone, Copy, Debug)]
 enum Covers {
     All,
-    Focus,
     Sources(usize),
     Gather(usize),
     Composite,
@@ -703,8 +704,11 @@ enum Covers {
 /// The dispatches of Lens Blur's passes over the bound textures.
 #[derive(Clone)]
 pub(super) struct DefocusBindGroups {
-    /// The local passes in order: prepare, each bin's sources, each bin's
-    /// gather, the fill and its levels, the composite.
+    /// The pixels' surfaces, which the map's accumulation and the local
+    /// passes read.
+    pixels: DefocusDispatch,
+    /// The local passes in order: each bin's sources and gather, the fill and
+    /// its levels, the composite.
     local: Vec<DefocusDispatch>,
     /// Map accumulation per bin, then its resolve per bin, gathers and fill
     /// levels.
@@ -720,9 +724,8 @@ impl DefocusBindGroups {
     /// The bind group of `program`'s first dispatch, which the pass list
     /// records (`InputBoundPass::Defocus`).
     pub(super) fn first(&self, program: usize) -> &wgpu::BindGroup {
-        &self
-            .local
-            .iter()
+        &std::iter::once(&self.pixels)
+            .chain(&self.local)
             .chain(&self.map_accumulate)
             .chain(&self.map_levels)
             .find(|dispatch| dispatch.program == program)
@@ -747,29 +750,20 @@ pub(super) struct DefocusSources<'a> {
 }
 
 impl DefocusSources<'_> {
-    /// What the passes that read the photo's pixels bind.
-    fn pixel_entries(&self) -> Vec<wgpu::BindGroupEntry<'_>> {
-        vec![
-            buffer_binding(0, self.camera_uniforms),
-            texture_binding(11, self.scene),
-            buffer_binding(20, self.profile),
-            texture_binding(24, self.tex1),
-            texture_binding(27, self.mask),
-            sampler_binding(28, self.mask_sampler),
-            buffer_binding(33, self.mask_data),
-            buffer_binding(85, self.scene_bake_uniforms),
-            texture_binding(113, self.scene_bake_layers),
-        ]
-    }
-
     fn bind_groups(
         &self,
         device: &wgpu::Device,
         local: &DefocusLocal,
         map: &DefocusMap,
     ) -> DefocusBindGroups {
-        let pixels = |program: usize, label: &str, extra: &[wgpu::BindGroupEntry<'_>]| {
-            let mut entries = self.pixel_entries();
+        // The passes that sum the pixels' surfaces.
+        let sums = |program: usize, label: &str, extra: &[wgpu::BindGroupEntry<'_>]| {
+            let mut entries = vec![
+                buffer_binding(0, self.camera_uniforms),
+                texture_binding(24, self.tex1),
+                buffer_binding(33, self.mask_data),
+                texture_binding(125, &local.pixels.all),
+            ];
             entries.extend_from_slice(extra);
             create_bind_group(device, label, &self.layouts[program], &entries)
         };
@@ -812,27 +806,38 @@ impl DefocusSources<'_> {
         let image = local.image;
         let level_texels = |level: u32| mip_size(local.slabs_size(), level - local.levels[0]);
 
-        let mut local_dispatches = vec![DefocusDispatch {
+        let pixels = DefocusDispatch {
             program: PREPARE,
-            bind_group: pixels(
-                PREPARE,
-                "bg Lens Blur focus sources",
+            bind_group: create_bind_group(
+                device,
+                "bg Lens Blur pixels",
+                &self.layouts[PREPARE],
                 &[
-                    texture_binding(126, &local.focus.levels[0]),
+                    buffer_binding(0, self.camera_uniforms),
+                    texture_binding(11, self.scene),
+                    buffer_binding(20, self.profile),
+                    texture_binding(24, self.tex1),
+                    texture_binding(27, self.mask),
+                    sampler_binding(28, self.mask_sampler),
+                    buffer_binding(33, self.mask_data),
+                    buffer_binding(85, self.scene_bake_uniforms),
+                    texture_binding(113, self.scene_bake_layers),
+                    texture_binding(126, &local.pixels.levels[0]),
                     buffer_binding(131, &local.bin_uniforms[0]),
                     buffer_binding(132, &local.occupancy),
                 ],
             ),
             texels: image,
-            covers: Covers::Focus,
-        }];
+            covers: Covers::All,
+        };
+        let mut local_dispatches = Vec::new();
         // Each bin's gather right after its sources: the bins share their
         // slot's source layers (`build_defocus_sources`).
         for bin in 0..LOCAL_BINS {
             let mip = (local.levels[bin] - local.levels[0]) as usize;
             local_dispatches.push(DefocusDispatch {
                 program: SOURCES,
-                bind_group: pixels(
+                bind_group: sums(
                     SOURCES,
                     "bg Lens Blur bin sources",
                     &[
@@ -859,7 +864,7 @@ impl DefocusSources<'_> {
         }
         local_dispatches.push(DefocusDispatch {
             program: FILL,
-            bind_group: pixels(
+            bind_group: sums(
                 FILL,
                 "bg Lens Blur fill",
                 &[
@@ -893,7 +898,7 @@ impl DefocusSources<'_> {
                     buffer_binding(0, self.camera_uniforms),
                     sampler_binding(28, self.mask_sampler),
                     buffer_binding(33, self.mask_data),
-                    texture_binding(125, &local.focus.all),
+                    texture_binding(125, &local.pixels.all),
                     texture_binding(129, &local.slabs.all),
                     buffer_binding(131, &local.bin_uniforms[0]),
                     buffer_binding(132, &local.occupancy),
@@ -908,7 +913,7 @@ impl DefocusSources<'_> {
         let map_accumulate = (0..MAP_BINS as usize)
             .map(|bin| DefocusDispatch {
                 program: MAP_ACCUMULATE,
-                bind_group: pixels(
+                bind_group: sums(
                     MAP_ACCUMULATE,
                     "bg Lens Blur map accumulation",
                     &[
@@ -972,6 +977,7 @@ impl DefocusSources<'_> {
             });
         }
         DefocusBindGroups {
+            pixels,
             local: local_dispatches,
             map_accumulate,
             map_levels,
@@ -1028,16 +1034,7 @@ impl DefocusLocal {
             )
         });
         let composite = DispatchSpan::covering(min, max);
-        // As `defocus_focus_slab`, whose blocks around a pixel's own hold every
-        // source in reach; the pixel to spare covers rounding.
-        let limit = DEFOCUS_FOCUS_RADIUS * BIN_REACH * short + 1.0;
-        let focus = composite.around_blocks(
-            FOCUS_BLOCK,
-            (limit / FOCUS_BLOCK as f32).ceil() as u32,
-            self.image,
-        );
         Some(DefocusSpans {
-            focus,
             sources,
             gathers,
             composite,
@@ -1064,7 +1061,6 @@ impl DefocusLocal {
                 gather_origin: spans.map_or([0; 2], |spans| spans.gathers[bin].origin),
                 composite_origin: spans.map_or([0; 2], |spans| spans.composite.origin),
                 sources_origin: spans.map_or([0; 2], |spans| spans.sources[bin].origin),
-                focus_origin: spans.map_or([0; 2], |spans| spans.focus.origin),
                 ..Default::default()
             };
             queue.write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
@@ -1251,7 +1247,18 @@ pub(super) fn defocus_layout_entries() -> [Vec<wgpu::BindGroupLayoutEntry>; DEFO
         },
         count: None,
     };
-    let pixels = || {
+    // The passes that sum the pixels' surfaces.
+    let sums = |extra: &[wgpu::BindGroupLayoutEntry]| {
+        let mut entries = vec![
+            buffer_entry(0),
+            texture_entry(24, unfiltered),
+            storage_buffer_entry(33, true),
+            texture_array_entry(125, unfiltered),
+        ];
+        entries.extend_from_slice(extra);
+        entries
+    };
+    [
         vec![
             buffer_entry(0),
             texture_entry(11, unfiltered),
@@ -1262,30 +1269,15 @@ pub(super) fn defocus_layout_entries() -> [Vec<wgpu::BindGroupLayoutEntry>; DEFO
             storage_buffer_entry(33, true),
             buffer_entry(85),
             texture_array_entry(113, float),
-        ]
-    };
-    let with = |mut entries: Vec<wgpu::BindGroupLayoutEntry>,
-                extra: &[wgpu::BindGroupLayoutEntry]| {
-        entries.extend_from_slice(extra);
-        entries
-    };
-    [
-        with(
-            pixels(),
-            &[
-                write(126),
-                buffer_entry(131),
-                storage_buffer_entry(132, false),
-            ],
-        ),
-        with(
-            pixels(),
-            &[
-                write(128),
-                buffer_entry(131),
-                storage_buffer_entry(132, false),
-            ],
-        ),
+            write(126),
+            buffer_entry(131),
+            storage_buffer_entry(132, false),
+        ],
+        sums(&[
+            write(128),
+            buffer_entry(131),
+            storage_buffer_entry(132, false),
+        ]),
         vec![
             buffer_entry(0),
             storage_buffer_entry(33, true),
@@ -1294,7 +1286,7 @@ pub(super) fn defocus_layout_entries() -> [Vec<wgpu::BindGroupLayoutEntry>; DEFO
             buffer_entry(131),
             storage_buffer_entry(132, false),
         ],
-        with(pixels(), &[write(130), buffer_entry(131)]),
+        sums(&[write(130), buffer_entry(131)]),
         vec![
             buffer_entry(0),
             storage_buffer_entry(33, true),
@@ -1313,10 +1305,7 @@ pub(super) fn defocus_layout_entries() -> [Vec<wgpu::BindGroupLayoutEntry>; DEFO
             texture_array_entry(133, float),
             write(135),
         ],
-        with(
-            pixels(),
-            &[buffer_entry(131), storage_buffer_entry(134, false)],
-        ),
+        sums(&[buffer_entry(131), storage_buffer_entry(134, false)]),
         vec![
             buffer_entry(0),
             storage_buffer_entry(33, true),
@@ -1357,7 +1346,8 @@ impl RawGpuPipeline {
             self.effect_inputs
                 .allocate_defocus_local(image, short, levels, layers),
         );
-        if params.renders_whole_image() && params.needs_defocus_map() {
+        // The map adds up the pixels' surfaces, which the local textures hold.
+        if local && params.renders_whole_image() && params.needs_defocus_map() {
             let grid = defocus_map_grid(params);
             self.note_effect_allocation(
                 EffectResource::LensBlurMap,
@@ -1376,11 +1366,14 @@ impl RawGpuPipeline {
     }
 
     /// Encodes Lens Blur from the first Blur stage's input in the first work
-    /// texture: for a pipeline that renders the whole image and owns its map,
-    /// the map first, then the local passes and the composite.
+    /// texture: the pixels' surfaces, for a pipeline that renders the whole
+    /// image and owns its map the map, then the local passes and the
+    /// composite.
     pub(super) fn encode_defocus(&self, encoder: &mut WorkEncoder<'_>, params: &GpuParams) {
         let groups = self.effect_inputs.defocus_bind_groups();
         let layers = defocus_layers(params);
+        encoder.clear_buffer(&groups.occupancy, 0, None);
+        self.dispatch_defocus(encoder, &groups.pixels, layers);
         if params.renders_whole_image()
             && params.needs_defocus_map()
             && self.effect_inputs.owns_defocus_map()
@@ -1396,7 +1389,6 @@ impl RawGpuPipeline {
                 map.revision.bump();
             }
         }
-        encoder.clear_buffer(&groups.occupancy, 0, None);
         // The spans the uniforms were written with (`prepare_defocus`).
         let spans = self.effect_inputs.defocus_spans();
         for dispatch in &groups.local {
@@ -1497,6 +1489,7 @@ impl RawGpuPipeline {
         let image_in_tex2 = self.encode_scene_adjustments(&mut encoder, params, bounds);
         self.encode_blur_stage_input(&mut encoder, image_in_tex2);
         let layers = defocus_layers(params);
+        self.dispatch_defocus(&mut encoder, &groups.pixels, layers);
         for dispatch in &groups.map_accumulate {
             self.dispatch_defocus(&mut encoder, dispatch, layers);
         }

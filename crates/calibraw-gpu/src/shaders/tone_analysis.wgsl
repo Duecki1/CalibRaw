@@ -492,7 +492,7 @@ fn accumulate_contours(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
             let bl = contour_luminance_at(p + vec2<i32>(-r, r));
             let bc = contour_luminance_at(p + vec2<i32>(0, r));
             let br = contour_luminance_at(p + vec2<i32>(r, r));
-            // Neon's Sobel (neon_edge_energy) on log2 luminance.
+            // Neon's Sobel (`contour_cores`) on log2 luminance.
             let gradient = vec2<f32>(
                 (log2(tr) - log2(tl)) + 2.0 * (log2(mr) - log2(ml)) + (log2(br) - log2(bl)),
                 (log2(bl) - log2(tl)) + 2.0 * (log2(bc) - log2(tc)) + (log2(br) - log2(tr)),

@@ -144,6 +144,12 @@ fn scene_corner(corner: u32) -> vec2<i32> {
     return vec2<i32>(i32(corner % 2u), i32(corner / 2u));
 }
 
+// 1 in the lane of corner `corner` of the four read: mobile GPUs keep a vector
+// with a computed component index in memory.
+fn scene_corner_lane(corner: u32) -> vec4<f32> {
+    return select(vec4<f32>(0.0), vec4<f32>(1.0), vec4<u32>(corner) == vec4<u32>(0u, 1u, 2u, 3u));
+}
+
 // The geometry at full-image `uv` of a pixel whose unedited scene colour is
 // `scene_rgb`, at relief scale `relief_scale`.
 fn scene_pixel(uv: vec2<f32>, scene_rgb: vec3<f32>, relief_scale: f32) -> ScenePixel {
@@ -157,32 +163,42 @@ fn scene_pixel(uv: vec2<f32>, scene_rgb: vec3<f32>, relief_scale: f32) -> SceneP
     var near_weights = vec4<f32>(0.0);
     var far_weights = vec4<f32>(0.0);
     var edge = false;
-    var geometry: array<vec4<f32>, 4>;
-    var normals: array<vec4<f32>, 4>;
-    var near_sky = vec4<f32>(0.0);
-    var far_sky = vec4<f32>(0.0);
+    // Sums over the texels by their weights: depth (x) and sky (y).
+    var near_sum = vec2<f32>(0.0);
+    var far_sum = vec2<f32>(0.0);
+    var near_normal = vec3<f32>(0.0);
+    var far_normal = vec3<f32>(0.0);
     for (var corner = 0u; corner < 4u; corner = corner + 1u) {
+        let here = scene_corner_lane(corner);
+        let weight = dot(bilinear, here);
         let texel = base + scene_corner(corner);
         let k = scene_layer(texel, Bake::SCENE_LAYER_COVERAGE);
         let g = scene_layer(texel, Bake::SCENE_LAYER_GEOMETRY);
-        geometry[corner] = g;
-        normals[corner] = scene_layer(texel, Bake::SCENE_LAYER_NORMALS);
-        coefficients += bilinear[corner] * k;
+        let n = scene_layer(texel, Bake::SCENE_LAYER_NORMALS);
+        coefficients += weight * k;
+        var near_weight = weight;
+        var far_weight = weight;
+        var sky = vec2<f32>(0.0, g.y);
         if Bake::scene_coverage_constant(k) {
             // One surface, the texel's own, on the side its coverage says.
-            let own_sky = select(0.0, 1.0, g.y >= 0.5);
+            sky = vec2<f32>(select(0.0, 1.0, g.y >= 0.5));
             if k.w > 0.5 {
-                near_weights[corner] = bilinear[corner];
-                near_sky[corner] = own_sky;
+                far_weight = 0.0;
             } else {
-                far_weights[corner] = bilinear[corner];
-                far_sky[corner] = own_sky;
+                near_weight = 0.0;
             }
         } else {
             edge = true;
-            near_weights[corner] = bilinear[corner];
-            far_weights[corner] = bilinear[corner];
-            far_sky[corner] = g.y;
+        }
+        if near_weight > 0.0 {
+            near_weights += near_weight * here;
+            near_sum += near_weight * vec2<f32>(g.z, sky.x);
+            near_normal += near_weight * Bake::scene_from_octahedral(n.xy);
+        }
+        if far_weight > 0.0 {
+            far_weights += far_weight * here;
+            far_sum += far_weight * vec2<f32>(g.w, sky.y);
+            far_normal += far_weight * Bake::scene_from_octahedral(n.zw);
         }
     }
     let near_total = dot(near_weights, vec4<f32>(1.0));
@@ -193,44 +209,39 @@ fn scene_pixel(uv: vec2<f32>, scene_rgb: vec3<f32>, relief_scale: f32) -> SceneP
     } else if far_total <= 0.0 {
         coverage = 1.0;
     }
-    near_weights = near_weights / max(near_total, 1e-6);
-    far_weights = far_weights / max(far_total, 1e-6);
-    let in_band = coverage > 0.0 && coverage < 1.0 && near_total > 0.0 && far_total > 0.0;
+    let near_scale = 1.0 / max(near_total, 1e-6);
+    let far_scale = 1.0 / max(far_total, 1e-6);
+    near_weights *= near_scale;
+    far_weights *= far_scale;
+    near_sum *= near_scale;
+    far_sum *= far_scale;
 
-    var near = SceneSurface(vec3<f32>(0.0), vec3<f32>(0.0), scene_rgb, 0.0, dot(near_weights, near_sky), 0u);
-    var far = SceneSurface(vec3<f32>(0.0), vec3<f32>(0.0), scene_rgb, 0.0, dot(far_weights, far_sky), 1u);
-    var near_normal = vec3<f32>(0.0);
-    var far_normal = vec3<f32>(0.0);
-    var near_color = vec3<f32>(0.0);
-    var far_color = vec3<f32>(0.0);
-    for (var corner = 0u; corner < 4u; corner = corner + 1u) {
-        near.d += near_weights[corner] * geometry[corner].z;
-        far.d += far_weights[corner] * geometry[corner].w;
-        near_normal += near_weights[corner] * Bake::scene_from_octahedral(normals[corner].xy);
-        far_normal += far_weights[corner] * Bake::scene_from_octahedral(normals[corner].zw);
-        if in_band && edge {
-            let texel = base + scene_corner(corner);
-            near_color += near_weights[corner] * scene_layer(texel, Bake::SCENE_LAYER_NEAR).rgb;
-            far_color += far_weights[corner] * scene_layer(texel, Bake::SCENE_LAYER_FAR).rgb;
-        }
-    }
-    if in_band && edge {
-        near.color = near_color;
-        far.color = far_color;
-    }
-    let camera = Bake::scene_bake.camera;
+    var near = SceneSurface(vec3<f32>(0.0), vec3<f32>(0.0), scene_rgb, near_sum.x, near_sum.y, 0u);
+    var far = SceneSurface(vec3<f32>(0.0), vec3<f32>(0.0), scene_rgb, far_sum.x, far_sum.y, 1u);
     let point = Camera::scene_image_point(uv, scene_aspect());
-    near = scene_surface_at(near, near_normal, point, relief_scale);
-    far = scene_surface_at(far, far_normal, point, relief_scale);
-    if !in_band {
+    if !(coverage > 0.0 && coverage < 1.0 && near_total > 0.0 && far_total > 0.0) {
         // One surface: the one that covers the pixel, which keeps its side.
+        var normal = near_normal * near_scale;
         if coverage < 0.5 {
             near = far;
-        } else {
-            far = near;
+            normal = far_normal * far_scale;
+        }
+        near = scene_surface_at(near, normal, point, relief_scale);
+        return ScenePixel(coverage, near, near, false, base, near_weights, far_weights);
+    }
+    if edge {
+        near.color = vec3<f32>(0.0);
+        far.color = vec3<f32>(0.0);
+        for (var corner = 0u; corner < 4u; corner = corner + 1u) {
+            let here = scene_corner_lane(corner);
+            let texel = base + scene_corner(corner);
+            near.color += dot(near_weights, here) * scene_layer(texel, Bake::SCENE_LAYER_NEAR).rgb;
+            far.color += dot(far_weights, here) * scene_layer(texel, Bake::SCENE_LAYER_FAR).rgb;
         }
     }
-    return ScenePixel(coverage, near, far, in_band, base, near_weights, far_weights);
+    near = scene_surface_at(near, near_normal * near_scale, point, relief_scale);
+    far = scene_surface_at(far, far_normal * far_scale, point, relief_scale);
+    return ScenePixel(coverage, near, far, true, base, near_weights, far_weights);
 }
 
 // A surface's position and frame normal from its depth and summed normal.
@@ -327,29 +338,30 @@ fn scene_soft_normal(surface: SceneSurface, uv: vec2<f32>, radius: f32, relief_s
     // Plane distance relative to depth that still counts as the surface.
     let tolerance = 0.01 + 2.0 * Camera::scene_frame_position(camera, vec2<f32>(radius), 1.0).x;
     var sum = surface.normal;
+    // Each tap lies the golden angle, 2.39996323, further around than the last.
+    let turn = vec2<f32>(-0.73736888, 0.67549029);
+    var direction = vec2<f32>(1.0, 0.0);
     for (var tap = 0u; tap < SCENE_SOFT_NORMAL_TAPS; tap = tap + 1u) {
         let distance = radius * sqrt((f32(tap) + 0.5) / f32(SCENE_SOFT_NORMAL_TAPS));
-        let angle = f32(tap) * 2.39996323;
-        let tap_uv = uv + distance * vec2<f32>(cos(angle), sin(angle)) / aspect;
+        let tap_uv = uv + distance * direction / aspect;
+        direction = vec2<f32>(
+            direction.x * turn.x - direction.y * turn.y,
+            direction.x * turn.y + direction.y * turn.x,
+        );
         let texel = vec2<i32>(floor(tap_uv * size));
         let g = scene_layer(texel, Bake::SCENE_LAYER_GEOMETRY);
         let n = scene_layer(texel, Bake::SCENE_LAYER_NORMALS);
         let point = Camera::scene_image_point(tap_uv, aspect);
-        var best = 1e9;
-        var best_normal = vec3<f32>(0.0);
-        for (var side = 0u; side < 2u; side = side + 1u) {
-            let d = select(g.z, g.w, side == 1u);
-            let z = Camera::scene_frame_depth(camera, d, relief_scale);
-            let offset = dot(surface.normal, Camera::scene_frame_position(camera, point, z) - surface.position);
-            let distance_to_plane = abs(offset) / surface.position.z;
-            if distance_to_plane < best {
-                best = distance_to_plane;
-                let encoded = select(n.xy, n.zw, side == 1u);
-                best_normal = Camera::scene_frame_normal(
-                    camera, Bake::scene_from_octahedral(encoded), point, z, relief_scale,
-                );
-            }
-        }
+        let near_z = Camera::scene_frame_depth(camera, g.z, relief_scale);
+        let far_z = Camera::scene_frame_depth(camera, g.w, relief_scale);
+        let near_offset = dot(surface.normal, Camera::scene_frame_position(camera, point, near_z) - surface.position);
+        let far_offset = dot(surface.normal, Camera::scene_frame_position(camera, point, far_z) - surface.position);
+        let use_far = abs(far_offset) < abs(near_offset);
+        let best = min(abs(near_offset), abs(far_offset)) / surface.position.z;
+        let best_normal = Camera::scene_frame_normal(
+            camera, Bake::scene_from_octahedral(select(n.xy, n.zw, use_far)), point,
+            select(near_z, far_z, use_far), relief_scale,
+        );
         let residual = best / tolerance;
         sum += best_normal * exp(-residual * residual);
     }

@@ -82,6 +82,13 @@ fn detail_level_blend(level: u32, variance: f32) -> f32 {
     return clamp((variance - lower) / (upper - lower), 0.0, 1.0);
 }
 
+// Whether `level` still filters a Texture chain whose base has `variance`;
+// after that its channel holds the finished base.
+fn detail_texture_filters(level: u32, variance: f32) -> bool {
+    return level < DETAIL_PYRAMID_TEXTURE_LEVEL_COUNT
+        && variance > detail_level_variance(i32(level) - 1);
+}
+
 // The next value of a Texture chain channel: the new level while its base is
 // wider, then the base relative to `center`, which later levels keep.
 fn detail_texture_channel(
@@ -91,10 +98,7 @@ fn detail_texture_channel(
     filtered: f32,
     center: f32,
 ) -> f32 {
-    if level >= DETAIL_PYRAMID_TEXTURE_LEVEL_COUNT
-        || variance <= detail_level_variance(i32(level) - 1) {
-        return previous;
-    }
+    if !detail_texture_filters(level, variance) { return previous; }
     if detail_base_completes_at(level, DETAIL_PYRAMID_TEXTURE_LEVEL_COUNT, variance) {
         return mix(previous, filtered, detail_level_blend(level, variance)) - center;
     }
@@ -128,24 +132,42 @@ fn store_detail_pyramid_level(gid: vec3<u32>, level: u32) {
     let step = 1 << level;
     let pivot_ev = log2(ToneCommon::SCENE_MIDDLE_GREY);
 
-    // Channels that already hold a base filter meaningless values; the
-    // results are discarded below.
-    let previous = detail_pyramid_input_at(pos, level, pivot_ev);
-    var sums = vec3<f32>(0.0);
-    var weights = vec3<f32>(0.0);
-    for (var ky = -DETAIL_PYRAMID_KERNEL_RADIUS; ky <= DETAIL_PYRAMID_KERNEL_RADIUS; ky = ky + 1) {
-        for (var kx = -DETAIL_PYRAMID_KERNEL_RADIUS; kx <= DETAIL_PYRAMID_KERNEL_RADIUS; kx = kx + 1) {
-            let tap = detail_pyramid_input_at(pos + vec2<i32>(kx, ky) * step, level, pivot_ev).xyz;
-            let spatial = Common::binomial5_weight(kx) * Common::binomial5_weight(ky);
-            let delta = tap - previous.xyz;
-            let weight = spatial * exp(-DETAIL_CHAIN_RANGE_STRENGTHS * delta * delta);
-            sums = sums + tap * weight;
-            weights = weights + weight;
-        }
-    }
-    let filtered = sums / max(weights, vec3<f32>(1e-6));
-
     let targets = detail_target_variances();
+    let previous = detail_pyramid_input_at(pos, level, pivot_ev);
+    var filtered = previous.xyz;
+    if detail_texture_filters(level, max(targets.y, targets.z)) {
+        // A channel that already holds its base filters meaningless values;
+        // the result is discarded below.
+        var sums = vec3<f32>(0.0);
+        var weights = vec3<f32>(0.0);
+        for (var ky = -DETAIL_PYRAMID_KERNEL_RADIUS; ky <= DETAIL_PYRAMID_KERNEL_RADIUS; ky = ky + 1) {
+            for (var kx = -DETAIL_PYRAMID_KERNEL_RADIUS; kx <= DETAIL_PYRAMID_KERNEL_RADIUS; kx = kx + 1) {
+                let tap = detail_pyramid_input_at(pos + vec2<i32>(kx, ky) * step, level, pivot_ev).xyz;
+                let spatial = Common::binomial5_weight(kx) * Common::binomial5_weight(ky);
+                let delta = tap - previous.xyz;
+                let weight = spatial * exp(-DETAIL_CHAIN_RANGE_STRENGTHS * delta * delta);
+                sums = sums + tap * weight;
+                weights = weights + weight;
+            }
+        }
+        filtered = sums / max(weights, vec3<f32>(1e-6));
+    } else {
+        // Only the Clarity chain goes on, for most of the cascade.
+        var sum = 0.0;
+        var total = 0.0;
+        for (var ky = -DETAIL_PYRAMID_KERNEL_RADIUS; ky <= DETAIL_PYRAMID_KERNEL_RADIUS; ky = ky + 1) {
+            for (var kx = -DETAIL_PYRAMID_KERNEL_RADIUS; kx <= DETAIL_PYRAMID_KERNEL_RADIUS; kx = kx + 1) {
+                let tap = detail_pyramid_input_at(pos + vec2<i32>(kx, ky) * step, level, pivot_ev).x;
+                let spatial = Common::binomial5_weight(kx) * Common::binomial5_weight(ky);
+                let delta = tap - previous.x;
+                let weight = spatial * exp(-DETAIL_CHAIN_RANGE_STRENGTHS.x * delta * delta);
+                sum = sum + tap * weight;
+                total = total + weight;
+            }
+        }
+        filtered.x = sum / max(total, 1e-6);
+    }
+
     let center = Common::log_luminance(SceneAdjustments::adjustment_base_at(pos)) - pivot_ev;
     var stored = vec4<f32>(
         filtered.x,
