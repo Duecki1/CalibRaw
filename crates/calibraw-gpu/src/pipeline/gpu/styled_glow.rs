@@ -4,14 +4,19 @@
 //!
 //! - The near pyramid covers this pipeline's image at half to a sixteenth of
 //!   its resolution ([`STYLED_GLOW_NEAR_LEVELS`]). Every pipeline with a Glow
-//!   builds it in its output stage, before the creative pass reads it.
+//!   that reads it ([`styled_glow_reads_near`]) builds it in its output stage,
+//!   before the creative pass. Its last pass adds up every level wider than
+//!   the first, the map's among them, at a quarter of the resolution (the wide
+//!   sum), so the creative pass reads two textures' levels per pixel however
+//!   wide the glow spreads.
 //! - The full-image map averages the emission over a grid of the whole image
-//!   ([`STYLED_GLOW_MAP_LONG`] cells along its longer edge) and halves it down
-//!   to a texel. A pipeline that renders the whole image builds it in its
-//!   output stage whenever a Glow is active, so a zoomed view of it can share
-//!   it at any spread ([`EffectInputs::share_styled_glow_map`]). An export
-//!   builds it once in a prepass over its tiles
-//!   ([`RawGpuPipeline::begin_export_styled_glow`]).
+//!   ([`STYLED_GLOW_MAP_LONG`] cells along its longer edge, at most one per
+//!   pixel) and halves it down to a texel. A pipeline that renders the whole
+//!   image builds it in its output stage whenever a Glow is active, so a
+//!   zoomed view of it can share it at any spread
+//!   ([`EffectInputs::share_styled_glow_map`]). An export builds it once in a
+//!   prepass over its tiles ([`RawGpuPipeline::begin_export_styled_glow`]),
+//!   which add to sums kept in a buffer only its map has.
 //! - Motion, Streak and Star spread the map's first level into streaks,
 //!   which the map texture keeps in a second set of layers at mip 0, so they
 //!   are built and shared with the map and the creative pass binds nothing
@@ -37,11 +42,13 @@
 //! uniforms whether either is ready (`EffectsUniforms::glow_diffusion`).
 
 use super::*;
-use crate::pipeline::effect_lanes::styled_glow::{AXES, SPLIT as SPLIT_LANE, STYLE};
+use crate::pipeline::effect_lanes::styled_glow::{
+    AXES, DISPERSION, REACH, SPLIT as SPLIT_LANE, STYLE,
+};
 use crate::pipeline::{GlowStyle, StarPoints};
 
 /// The programs of the Glow's passes, in the order the pass plan places them.
-pub(super) const STYLED_GLOW_PASSES: usize = 10;
+pub(super) const STYLED_GLOW_PASSES: usize = 12;
 pub(super) const STYLED_GLOW_ENTRIES: [&str; STYLED_GLOW_PASSES] = [
     "build_styled_glow_near_first",
     "build_styled_glow_near_level",
@@ -53,6 +60,8 @@ pub(super) const STYLED_GLOW_ENTRIES: [&str; STYLED_GLOW_PASSES] = [
     "add_styled_glow_streak",
     "build_styled_glow_split",
     "build_styled_glow_shape",
+    "build_styled_glow_wide",
+    "average_styled_glow_map",
 ];
 const NEAR_FIRST: usize = 0;
 const NEAR_LEVEL: usize = 1;
@@ -64,6 +73,8 @@ const STREAK_ALONG: usize = 6;
 const STREAK_ADD: usize = 7;
 const SPLIT: usize = 8;
 const SHAPE: usize = 9;
+const NEAR_WIDE: usize = 10;
+const MAP_AVERAGE: usize = 11;
 
 /// The shape pass's uniform x in the Draft tier
 /// (`STYLED_GLOW_SHAPE_DRAFT` in styled_glow.wgsl; [`shape_uniforms`]).
@@ -72,9 +83,21 @@ pub(super) const STYLED_GLOW_SHAPE_DRAFT: u32 = 1;
 /// Passes of the streak filter in each direction, their taps 4^n cells apart:
 /// together they reach 4^6 − 1 cells, past the map's longer edge. The passes
 /// along a line alternate between two textures after the one across, so an
-/// even count ends where the pass across wrote.
+/// even count ends where the pass across wrote. A render leaves out those
+/// whose taps carry no light ([`streak_steps`]).
 const STREAK_STEPS: usize = 6;
 const _: () = assert!(STREAK_STEPS.is_multiple_of(2));
+
+/// How many of the passes in one direction a streak needs whose length λ is
+/// `cells` map cells: those whose first tap past the centre, 4^n cells away,
+/// weighs e^(−4^n / λ) more than e^−16, 1e−7 of the light there. The passes
+/// after them would copy the streaks.
+fn streak_steps(cells: f32) -> usize {
+    (0..STREAK_STEPS)
+        .find(|step| (1u32 << (2 * step)) as f32 >= 16.0 * cells)
+        .unwrap_or(STREAK_STEPS)
+}
+
 /// The most lines a render filters streaks along: a Star's with the most
 /// Points.
 const STREAK_LINES: usize = StarPoints::MOST_AXES as usize;
@@ -94,41 +117,35 @@ pub(super) struct StyledGlowStreaks {
     /// Whether any slot streaks both ways (Streak, Star), not only toward
     /// the direction (Motion).
     both_ways: bool,
+    /// The passes in each direction the slot with the longest streaks needs
+    /// ([`streak_steps`]); even where no slot streaks both ways, so the passes
+    /// along a line end where the pass across wrote.
+    steps: usize,
 }
 
 impl StyledGlowStreaks {
     pub(super) const NONE: Self = Self {
         lines: 0,
         both_ways: false,
+        steps: 0,
     };
-
-    pub(super) fn any(self) -> bool {
-        self.lines > 0
-    }
 
     /// The streaks of both `self` and `other`.
     fn union(self, other: Self) -> Self {
         Self {
             lines: self.lines.max(other.lines),
             both_ways: self.both_ways || other.both_ways,
-        }
-    }
-
-    /// The passes along a line, after the one across it.
-    fn along_passes(self) -> usize {
-        if self.both_ways {
-            2 * STREAK_STEPS
-        } else {
-            STREAK_STEPS
+            steps: self.steps.max(other.steps),
         }
     }
 }
 
-/// Cells of the full-image map along the image's longer edge
-/// (`STYLED_GLOW_MAP_LONG` in styled_glow.wgsl).
+/// The most cells of the full-image map along the image's longer edge
+/// (`STYLED_GLOW_MAP_LONG` in styled_glow.wgsl; [`styled_glow_map_grid`]).
 pub(super) const STYLED_GLOW_MAP_LONG: u32 = 768;
-/// Levels of the near pyramid. Their reach past a pixel, 63 pixels with the
-/// B-spline read of the last, fits the export halo `GLOW_SUPPORT` reserves.
+/// Levels of the near pyramid. Their reach past a pixel, 71 pixels with the
+/// B-spline reads of the last and of the wide sum, fits the export halo
+/// `GLOW_SUPPORT` reserves.
 pub(super) const STYLED_GLOW_NEAR_LEVELS: u32 = 4;
 const STYLED_GLOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Bytes of one cell of the map's sums: an RGBA f32 vector.
@@ -139,8 +156,14 @@ pub(super) fn is_styled_glow(mask: &MaskData) -> bool {
     mask.applies(MaskEffect::StyledGlow)
 }
 
-/// The streak passes the Glow slot `mask` needs.
-pub(super) fn styled_glow_streaks(mask: &MaskData) -> StyledGlowStreaks {
+/// Whether the Glow slot `mask` spreads in streaks.
+fn is_streaks(mask: &MaskData) -> bool {
+    GlowStyle::from_shader_value(mask.lane(STYLE)).is_some_and(GlowStyle::streaks)
+}
+
+/// The streak passes the Glow slot `mask` needs over a map `short_cells`
+/// cells across its shorter edge.
+fn styled_glow_streaks(mask: &MaskData, short_cells: u32) -> StyledGlowStreaks {
     let (lines, both_ways) = match GlowStyle::from_shader_value(mask.lane(STYLE)) {
         Some(GlowStyle::Motion) => (1, false),
         Some(GlowStyle::Streak) => (1, true),
@@ -148,7 +171,19 @@ pub(super) fn styled_glow_streaks(mask: &MaskData) -> StyledGlowStreaks {
         Some(GlowStyle::Star) => ((mask.lane(AXES) as usize).clamp(1, STREAK_LINES), true),
         _ => return StyledGlowStreaks::NONE,
     };
-    StyledGlowStreaks { lines, both_ways }
+    // Dispersion lengthens red's streaks by (λ / λ_green)^DISPERSION
+    // (`STYLED_GLOW_PRIMARY_OCTAVES`), at most 2^(0.25 DISPERSION).
+    let longest = mask.lane(REACH) * (0.25 * mask.lane(DISPERSION)).exp2();
+    let steps = streak_steps(longest * short_cells as f32);
+    StyledGlowStreaks {
+        lines,
+        both_ways,
+        steps: if both_ways {
+            steps
+        } else {
+            steps.next_multiple_of(2)
+        },
+    }
 }
 
 /// Whether the Glow slot `mask` draws shapes (`build_styled_glow_shape`).
@@ -167,7 +202,43 @@ pub(super) fn styled_glow_shapes_of<'a>(masks: impl IntoIterator<Item = &'a Mask
 /// Whether the Glow slot `mask` spreads all around and splits, so its split
 /// spread is built (`build_styled_glow_split`).
 fn splits_spread(mask: &MaskData) -> bool {
-    !styled_glow_streaks(mask).any() && !is_shape(mask) && mask.lane(SPLIT_LANE) > 0.0
+    !is_streaks(mask) && !is_shape(mask) && mask.lane(SPLIT_LANE) > 0.0
+}
+
+/// Whether the Glow slot `mask` needs the full-image map whatever its spread:
+/// streaks, shapes and a split are built from it.
+pub(super) fn is_built_on_map(mask: &MaskData) -> bool {
+    is_streaks(mask) || is_shape(mask) || mask.lane(SPLIT_LANE) > 0.0
+}
+
+/// Whether any Glow slot of `masks` reads the map's levels after the first:
+/// all but the streaks do, or may in a zoomed view that shares the map.
+pub(super) fn styled_glow_reads_map_levels<'a>(
+    masks: impl IntoIterator<Item = &'a MaskData>,
+) -> bool {
+    masks
+        .into_iter()
+        .filter(|mask| is_styled_glow(mask))
+        .any(|mask| !is_streaks(mask))
+}
+
+/// Whether the creative pass reads the near pyramid of the Glow slot `mask`:
+/// a Bloom, Diffusion or Halation does, unless it splits and the map its split
+/// spread is built on is ready (`styled_glow_split_active`). Streaks and shapes
+/// read the map's streak layers alone.
+fn reads_near(mask: &MaskData, map_ready: bool) -> bool {
+    !(is_streaks(mask) || is_shape(mask) || map_ready && mask.lane(SPLIT_LANE) > 0.0)
+}
+
+/// Whether any Glow slot of `masks` reads the near pyramid.
+pub(super) fn styled_glow_reads_near<'a>(
+    masks: impl IntoIterator<Item = &'a MaskData>,
+    map_ready: bool,
+) -> bool {
+    masks
+        .into_iter()
+        .filter(|mask| is_styled_glow(mask))
+        .any(|mask| reads_near(mask, map_ready))
 }
 
 /// Whether any Glow slot of `masks` needs its split spread built.
@@ -178,14 +249,16 @@ pub(super) fn styled_glow_splits_spread<'a>(masks: impl IntoIterator<Item = &'a 
         .any(splits_spread)
 }
 
-/// The streaks every Glow slot of `masks` needs.
+/// The streaks every Glow slot of `masks` needs over a map `short_cells`
+/// cells across its shorter edge.
 pub(super) fn styled_glow_streaks_of<'a>(
     masks: impl IntoIterator<Item = &'a MaskData>,
+    short_cells: u32,
 ) -> StyledGlowStreaks {
     masks
         .into_iter()
         .filter(|mask| is_styled_glow(mask))
-        .map(styled_glow_streaks)
+        .map(|mask| styled_glow_streaks(mask, short_cells))
         .fold(StyledGlowStreaks::NONE, StyledGlowStreaks::union)
 }
 
@@ -199,9 +272,12 @@ pub(super) fn styled_glow_near_top(short_edge: u32) -> f32 {
 }
 
 /// The map's grid for a whole image of `full` pixels, as
-/// `Common::full_image_grid(STYLED_GLOW_MAP_LONG)` gives it.
+/// `styled_glow_map_grid` in styled_glow.wgsl gives it: no more cells than
+/// the image has pixels, as a cell no pixel falls in would hold no light and
+/// draw a grid into the glow of a small preview.
 pub(super) fn styled_glow_map_grid(full: [u32; 2]) -> [u32; 2] {
-    full_image_grid(full, STYLED_GLOW_MAP_LONG)
+    let long = full[0].max(full[1]).clamp(1, STYLED_GLOW_MAP_LONG);
+    full_image_grid(full, long)
 }
 
 /// A grid over a whole image of `full` pixels with `long` cells along its
@@ -313,10 +389,14 @@ impl LevelTexture {
     }
 }
 
-/// The near pyramid: level `mip + 1` in mip `mip`, one layer per Glow slot.
+/// The near pyramid, one layer per Glow slot.
 pub(super) struct StyledGlowNear {
+    /// What the creative pass reads: level 1 in mip 0, the wide sum, on level
+    /// 2's grid, in mip 1.
     texture: LevelTexture,
-    /// Per mip from 1, the level it holds (`styled_glow_level`).
+    /// Levels 2 to 4 in mips 0 to 2, which only the wide sum reads.
+    wide: LevelTexture,
+    /// Per level from 2, its number (`styled_glow_level`).
     level_numbers: Vec<wgpu::Buffer>,
     size: [u32; 2],
     layers: u32,
@@ -341,12 +421,13 @@ impl StyledGlowNear {
             })
             .collect();
         Self {
-            texture: LevelTexture::new(
+            texture: LevelTexture::new(device, size, 2, layers, "calibraw Glow near level"),
+            wide: LevelTexture::new(
                 device,
-                size,
-                STYLED_GLOW_NEAR_LEVELS,
+                mip_size(size, 1),
+                STYLED_GLOW_NEAR_LEVELS - 1,
                 layers,
-                "calibraw Glow near pyramid",
+                "calibraw Glow wide near levels",
             ),
             level_numbers,
             size,
@@ -370,7 +451,8 @@ impl StyledGlowNear {
             size,
             layers,
             0,
-            texture_bytes(size, STYLED_GLOW_NEAR_LEVELS, layers),
+            texture_bytes(size, 2, layers)
+                + texture_bytes(mip_size(size, 1), STYLED_GLOW_NEAR_LEVELS - 1, layers),
             |reservation| Self::build(device, size, layers, Some(reservation)),
         )
     }
@@ -380,7 +462,9 @@ impl StyledGlowNear {
 /// halved down to a texel, one layer per Glow slot; then, at mip 0, the
 /// streaks of each slot.
 pub(super) struct StyledGlowMap {
+    /// The sums tiles add to, without room for any unless `summed`.
     cells: wgpu::Buffer,
+    summed: bool,
     /// `2 × layers` layers: the map's, then the streaks'.
     texture: LevelTexture,
     /// Every mip of the map layers, which the split pass reads while it
@@ -406,7 +490,7 @@ impl StyledGlowMap {
     fn build(
         device: &wgpu::Device,
         grid: [u32; 2],
-        cell_layers: u32,
+        summed: bool,
         layers: u32,
         reservation: Option<GpuBudgetReservation>,
     ) -> Self {
@@ -421,9 +505,10 @@ impl StyledGlowMap {
             cells: create_gpu_buffer(
                 device,
                 "calibraw Glow map sums",
-                Self::cells_bytes(grid, cell_layers).max(STYLED_GLOW_CELL_BYTES),
+                Self::cells_bytes(grid, summed, layers).max(STYLED_GLOW_CELL_BYTES),
                 wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             ),
+            summed,
             map_layers: texture.layers(0, layers, "calibraw Glow map layers"),
             first_level: texture.first_level_layers(0, layers, "calibraw Glow map first level"),
             streaks: texture.first_level_layers(layers, layers, "calibraw Glow streaks"),
@@ -440,16 +525,21 @@ impl StyledGlowMap {
     /// Never read: the shader is told no map is ready. Two levels and no
     /// room for sums, so every pass has a bind group and adds nothing.
     fn placeholder(device: &wgpu::Device) -> Self {
-        Self::build(device, [2, 2], 0, 1, None)
+        Self::build(device, [2, 2], false, 1, None)
     }
 
-    fn cells_bytes([width, height]: [u32; 2], layers: u32) -> u64 {
+    /// The bytes of the sums; 0 for a map that is not `summed`.
+    fn cells_bytes([width, height]: [u32; 2], summed: bool, layers: u32) -> u64 {
+        if !summed {
+            return 0;
+        }
         u64::from(width) * u64::from(height) * STYLED_GLOW_CELL_BYTES * u64::from(layers)
     }
 
-    /// A map of `grid` cells for `layers` Glow slots.
-    fn reserved(device: &wgpu::Device, grid: [u32; 2], layers: u32) -> Result<Self> {
-        let cells = Self::cells_bytes(grid, layers);
+    /// A map of `grid` cells for `layers` Glow slots, with sums for tiles to
+    /// add to if `summed`.
+    fn reserved(device: &wgpu::Device, grid: [u32; 2], summed: bool, layers: u32) -> Result<Self> {
+        let cells = Self::cells_bytes(grid, summed, layers);
         allocate_effect_resources(
             device,
             "Glow full-image map",
@@ -459,13 +549,14 @@ impl StyledGlowMap {
             texture_bytes(grid, mip_levels(grid), 2 * layers)
                 + 2 * texture_bytes(grid, 1, layers)
                 + cells,
-            |reservation| Self::build(device, grid, layers, layers, Some(reservation)),
+            |reservation| Self::build(device, grid, summed, layers, Some(reservation)),
         )
     }
 
-    /// Whether it holds `grid` cells and room for `layers` slots.
-    fn fits(&self, grid: [u32; 2], layers: u32) -> bool {
-        self.grid == grid && self.layers >= layers
+    /// Whether it holds `grid` cells and room for `layers` slots, and sums if
+    /// `summed`.
+    fn fits(&self, grid: [u32; 2], summed: bool, layers: u32) -> bool {
+        self.grid == grid && self.layers >= layers && (self.summed || !summed)
     }
 }
 
@@ -484,10 +575,15 @@ pub(super) struct StyledGlowBindGroups {
     /// Reading the first work texture, then the second.
     pub(super) near_first: [StyledGlowDispatch; 2],
     pub(super) near_levels: Vec<StyledGlowDispatch>,
+    /// The sum of every level wider than the first, the map's included.
+    pub(super) near_wide: StyledGlowDispatch,
+    /// The map's first level from the whole image, or from the sums tiles
+    /// add to.
+    pub(super) map_average: [StyledGlowDispatch; 2],
     pub(super) map_accumulate: [StyledGlowDispatch; 2],
     pub(super) map_resolve: StyledGlowDispatch,
     pub(super) map_levels: Vec<StyledGlowDispatch>,
-    /// The streak filter per line ([`StyledGlowStreaks`]): across, then
+    /// The streak filter per line ([`StyledGlowStreaks`]): across, then up to
     /// [`STREAK_STEPS`] passes toward the direction and as many back, then,
     /// from line 1, the add into the sum.
     pub(super) streak_lines: Vec<StyledGlowStreakLine>,
@@ -512,9 +608,11 @@ impl StyledGlowBindGroups {
             MAP_RESOLVE => &self.map_resolve.bind_group,
             MAP_LEVEL => &self.map_levels[0].bind_group,
             STREAK_ACROSS => &self.streak_lines[0].across.bind_group,
-            STREAK_ALONG => &self.streak_lines[0].along[0].bind_group,
+            STREAK_ALONG => &self.streak_lines[0].toward[0].bind_group,
             STREAK_ADD => &self.streak_last_add.bind_group,
             SPLIT => &self.split.bind_group,
+            NEAR_WIDE => &self.near_wide.bind_group,
+            MAP_AVERAGE => &self.map_average[0].bind_group,
             _ => &self.shape.for_tier(RenderTier::Final).bind_group,
         }
     }
@@ -524,7 +622,11 @@ impl StyledGlowBindGroups {
 #[derive(Clone)]
 pub(super) struct StyledGlowStreakLine {
     across: StyledGlowDispatch,
-    along: Vec<StyledGlowDispatch>,
+    /// [`STREAK_STEPS`] passes toward the direction, the first reading what
+    /// the pass across wrote, each next one what the one before wrote.
+    toward: Vec<StyledGlowDispatch>,
+    /// As many passes back, after an even count of those, and after an odd one.
+    back: [Vec<StyledGlowDispatch>; 2],
     /// Lines after the first: the line added to the sum.
     add: Option<StyledGlowDispatch>,
 }
@@ -541,11 +643,14 @@ pub(super) struct StyledGlowSources<'a> {
 }
 
 impl StyledGlowSources<'_> {
+    /// The bind groups of the passes that build `near` and `map`; the wide sum
+    /// reads `read_map`, which may be a full frame's.
     fn bind_groups(
         &self,
         device: &wgpu::Device,
         near: &StyledGlowNear,
         map: &StyledGlowMap,
+        read_map: &StyledGlowMap,
         uniforms: &StyledGlowUniforms,
     ) -> StyledGlowBindGroups {
         let streak_uniforms = &uniforms.streaks;
@@ -566,24 +671,64 @@ impl StyledGlowSources<'_> {
             ),
             texels: near.size,
         });
-        let near_levels = (1..STYLED_GLOW_NEAR_LEVELS as usize)
-            .map(|mip| StyledGlowDispatch {
-                bind_group: create_bind_group(
-                    device,
-                    "bg Glow near pyramid level",
-                    &self.layouts[NEAR_LEVEL],
-                    &[
-                        buffer_binding(0, self.camera_uniforms),
-                        sampler_binding(28, self.mask_sampler),
-                        buffer_binding(33, self.mask_data),
-                        texture_binding(120, &near.texture.levels[mip]),
-                        texture_binding(121, &near.texture.levels[mip - 1]),
-                        buffer_binding(123, &near.level_numbers[mip - 1]),
-                    ],
-                ),
-                texels: mip_size(near.size, mip as u32),
+        // Level 1 is the near texture's mip 0, level n after it mip n - 2 of
+        // the wide levels.
+        let near_levels = (0..near.wide.levels.len())
+            .map(|mip| {
+                let parent = match mip {
+                    0 => &near.texture.levels[0],
+                    _ => &near.wide.levels[mip - 1],
+                };
+                StyledGlowDispatch {
+                    bind_group: create_bind_group(
+                        device,
+                        "bg Glow near pyramid level",
+                        &self.layouts[NEAR_LEVEL],
+                        &[
+                            buffer_binding(0, self.camera_uniforms),
+                            sampler_binding(28, self.mask_sampler),
+                            buffer_binding(33, self.mask_data),
+                            texture_binding(120, &near.wide.levels[mip]),
+                            texture_binding(121, parent),
+                            buffer_binding(123, &near.level_numbers[mip]),
+                        ],
+                    ),
+                    texels: mip_size(near.size, mip as u32 + 1),
+                }
             })
             .collect();
+        let near_wide = StyledGlowDispatch {
+            bind_group: create_bind_group(
+                device,
+                "bg Glow wide sum",
+                &self.layouts[NEAR_WIDE],
+                &[
+                    buffer_binding(0, self.camera_uniforms),
+                    sampler_binding(28, self.mask_sampler),
+                    buffer_binding(33, self.mask_data),
+                    texture_binding(119, &read_map.texture.all),
+                    texture_binding(120, &near.texture.levels[1]),
+                    texture_binding(121, &near.wide.all),
+                ],
+            ),
+            texels: mip_size(near.size, 1),
+        };
+        let map_average = inputs.map(|input| StyledGlowDispatch {
+            bind_group: create_bind_group(
+                device,
+                "bg Glow map average",
+                &self.layouts[MAP_AVERAGE],
+                &[
+                    buffer_binding(0, self.camera_uniforms),
+                    texture_binding(24, input),
+                    texture_binding(27, self.mask),
+                    sampler_binding(28, self.mask_sampler),
+                    buffer_binding(33, self.mask_data),
+                    texture_binding(120, &map.texture.levels[0]),
+                ],
+            ),
+            texels: map.grid,
+        });
         let map_accumulate = inputs.map(|input| StyledGlowDispatch {
             bind_group: create_bind_group(
                 device,
@@ -650,20 +795,14 @@ impl StyledGlowSources<'_> {
                 } else {
                     (&map.line.levels[0], sum_of(line))
                 };
-                StyledGlowStreakLine {
-                    across: self.streak_pass(
-                        device,
-                        STREAK_ACROSS,
-                        map,
-                        [&map.first_level, start],
-                        None,
-                        &streak_uniforms.lines[line],
-                    ),
-                    along: streak_uniforms.along[line]
+                // The passes of `uniforms` along the line, after `before`
+                // others.
+                let along = |uniforms: &[wgpu::Buffer], before: usize| {
+                    uniforms
                         .iter()
                         .enumerate()
                         .map(|(pass, uniform)| {
-                            let (read, write) = if pass.is_multiple_of(2) {
+                            let (read, write) = if (before + pass).is_multiple_of(2) {
                                 (start, other)
                             } else {
                                 (other, start)
@@ -677,7 +816,19 @@ impl StyledGlowSources<'_> {
                                 uniform,
                             )
                         })
-                        .collect(),
+                        .collect()
+                };
+                StyledGlowStreakLine {
+                    across: self.streak_pass(
+                        device,
+                        STREAK_ACROSS,
+                        map,
+                        [&map.first_level, start],
+                        None,
+                        &streak_uniforms.lines[line],
+                    ),
+                    toward: along(&streak_uniforms.toward[line], 0),
+                    back: [0, 1].map(|before| along(&streak_uniforms.back[line], before)),
                     add: (line > 0).then(|| {
                         self.streak_pass(
                             device,
@@ -721,6 +872,8 @@ impl StyledGlowSources<'_> {
         StyledGlowBindGroups {
             near_first,
             near_levels,
+            near_wide,
+            map_average,
             map_accumulate,
             map_resolve,
             map_levels,
@@ -774,9 +927,10 @@ struct StreakUniforms {
     /// Per line, and one past the last for the last add: the line alone, for
     /// the passes across and the adds.
     lines: Vec<wgpu::Buffer>,
-    /// Per line, its passes along in order: the taps' spacing in cells, 4^n
-    /// for pass n, and 1 for the passes back.
-    along: Vec<Vec<wgpu::Buffer>>,
+    /// Per line, its passes toward the direction in order, and those back:
+    /// the taps' spacing in cells, 4^n for pass n, and 1 for the passes back.
+    toward: Vec<Vec<wgpu::Buffer>>,
+    back: Vec<Vec<wgpu::Buffer>>,
 }
 
 impl StreakUniforms {
@@ -789,22 +943,21 @@ impl StreakUniforms {
                 wgpu::BufferUsages::UNIFORM,
             )
         };
+        let along = |backward: u32| {
+            (0..STREAK_LINES as u32)
+                .map(|line| {
+                    (0..STREAK_STEPS as u32)
+                        .map(|step| buffer([1 << (2 * step), backward, line, 0]))
+                        .collect()
+                })
+                .collect()
+        };
         Self {
             lines: (0..=STREAK_LINES as u32)
                 .map(|line| buffer([0, 0, line, 0]))
                 .collect(),
-            along: (0..STREAK_LINES as u32)
-                .map(|line| {
-                    [0u32, 1]
-                        .into_iter()
-                        .flat_map(|backward| {
-                            (0..STREAK_STEPS as u32)
-                                .map(move |step| [1 << (2 * step), backward, line, 0])
-                        })
-                        .map(buffer)
-                        .collect()
-                })
-                .collect(),
+            toward: along(0),
+            back: along(1),
         }
     }
 }
@@ -925,9 +1078,14 @@ impl StyledGlowInputs {
         Ok(())
     }
 
-    /// Whether this pipeline owns a map of `grid` cells for `layers` slots.
-    pub(super) fn owned_map_fits(&self, grid: [u32; 2], layers: u32) -> bool {
-        self.owns_map && self.map.as_ref().is_some_and(|map| map.fits(grid, layers))
+    /// Whether this pipeline owns a map of `grid` cells for `layers` slots,
+    /// with sums if `summed`.
+    pub(super) fn owned_map_fits(&self, grid: [u32; 2], summed: bool, layers: u32) -> bool {
+        self.owns_map
+            && self
+                .map
+                .as_ref()
+                .is_some_and(|map| map.fits(grid, summed, layers))
     }
 
     /// Allocates a map of this pipeline's own, releasing the one it replaces
@@ -936,11 +1094,14 @@ impl StyledGlowInputs {
         &mut self,
         device: &wgpu::Device,
         grid: [u32; 2],
+        summed: bool,
         layers: u32,
     ) -> Result<()> {
         self.map = None;
         self.owns_map = false;
-        self.map = Some(Arc::new(StyledGlowMap::reserved(device, grid, layers)?));
+        self.map = Some(Arc::new(StyledGlowMap::reserved(
+            device, grid, summed, layers,
+        )?));
         self.owns_map = true;
         Ok(())
     }
@@ -992,7 +1153,7 @@ impl StyledGlowInputs {
         } else {
             &self.placeholder_map
         };
-        sources.bind_groups(device, self.near(), map, &self.uniforms)
+        sources.bind_groups(device, self.near(), map, self.map(), &self.uniforms)
     }
 }
 
@@ -1020,15 +1181,17 @@ pub(super) fn styled_glow_layout_entries() -> [Vec<wgpu::BindGroupLayoutEntry>; 
         level_out,
     ];
     let shape = [into_streaks.as_slice(), &[buffer_entry(123)]].concat();
+    let wide = [into_streaks.as_slice(), &[parent]].concat();
+    let from_image = vec![
+        buffer_entry(0),
+        input,
+        mask,
+        sampler_entry(28),
+        storage_buffer_entry(33, true),
+        level_out,
+    ];
     [
-        vec![
-            buffer_entry(0),
-            input,
-            mask,
-            sampler_entry(28),
-            storage_buffer_entry(33, true),
-            level_out,
-        ],
+        from_image.clone(),
         vec![
             buffer_entry(0),
             sampler_entry(28),
@@ -1086,6 +1249,8 @@ pub(super) fn styled_glow_layout_entries() -> [Vec<wgpu::BindGroupLayoutEntry>; 
         ],
         into_streaks,
         shape,
+        wide,
+        from_image,
     ]
 }
 
@@ -1100,6 +1265,8 @@ pub(super) const STYLED_GLOW_LAYOUT_LABELS: [&str; STYLED_GLOW_PASSES] = [
     "bgl Glow streaks add",
     "bgl Glow split",
     "bgl Glow shapes",
+    "bgl Glow wide sum",
+    "bgl Glow map average",
 ];
 
 /// The layers the pyramids need for `params`: one per Glow slot.
@@ -1131,17 +1298,25 @@ impl RawGpuPipeline {
             let grid = styled_glow_map_grid(Self::styled_glow_full_size(params));
             self.note_effect_allocation(
                 EffectResource::GlowMap,
-                self.effect_inputs.allocate_styled_glow_map(grid, layers),
+                self.effect_inputs
+                    .allocate_styled_glow_map(grid, false, layers),
             );
         }
-        let map =
-            params.needs_styled_glow_map() && self.effect_inputs.styled_glow_map_holds(layers);
-        (near, map)
+        (near, self.styled_glow_map_ready(params))
+    }
+
+    /// Whether the creative pass reads the full-image map for `params`: a
+    /// slot's spread reaches it and the bound map holds every slot.
+    fn styled_glow_map_ready(&self, params: &GpuParams) -> bool {
+        params.needs_styled_glow_map()
+            && self
+                .effect_inputs
+                .styled_glow_map_holds(styled_glow_layers(params))
     }
 
     /// Builds the near pyramid from the creative pass's input, in the second
-    /// work texture when `image_in_tex2`, and, for a pipeline that renders
-    /// the whole image, the full-image map.
+    /// work texture when `image_in_tex2`, if a slot reads it, and, for a
+    /// pipeline that renders the whole image, the full-image map.
     pub(super) fn encode_styled_glow(
         &self,
         encoder: &mut WorkEncoder<'_>,
@@ -1150,22 +1325,25 @@ impl RawGpuPipeline {
     ) {
         let groups = self.effect_inputs.styled_glow_bind_groups();
         let input = usize::from(image_in_tex2);
-        self.dispatch_styled_glow(encoder, NEAR_FIRST, &groups.near_first[input]);
-        for dispatch in &groups.near_levels {
-            self.dispatch_styled_glow(encoder, NEAR_LEVEL, dispatch);
-        }
         if params.renders_whole_image() && self.effect_inputs.owns_styled_glow_map() {
-            encoder.clear_buffer(&groups.map_cells, 0, None);
-            self.dispatch_styled_glow(encoder, MAP_ACCUMULATE, &groups.map_accumulate[input]);
+            self.dispatch_styled_glow(encoder, MAP_AVERAGE, &groups.map_average[input]);
             self.encode_styled_glow_map_levels(encoder, &groups, params);
             if let Some(map) = self.effect_inputs.styled_glow_map() {
                 map.revision.bump();
             }
         }
+        // After the map, whose levels the wide sum reads.
+        if params.styled_glow_reads_near(self.styled_glow_map_ready(params)) {
+            self.dispatch_styled_glow(encoder, NEAR_FIRST, &groups.near_first[input]);
+            for dispatch in &groups.near_levels {
+                self.dispatch_styled_glow(encoder, NEAR_LEVEL, dispatch);
+            }
+            self.dispatch_styled_glow(encoder, NEAR_WIDE, &groups.near_wide);
+        }
     }
 
-    /// The map's first level from its sums, then the levels after it, the
-    /// streaks, the split spreads and the shapes of `params`' Glow slots.
+    /// What follows the map's first level: the levels after it, the streaks,
+    /// the split spreads and the shapes of `params`' Glow slots.
     fn encode_styled_glow_map_levels(
         &self,
         encoder: &mut WorkEncoder<'_>,
@@ -1173,14 +1351,20 @@ impl RawGpuPipeline {
         params: &GpuParams,
     ) {
         let streaks = params.styled_glow_streaks();
-        self.dispatch_styled_glow(encoder, MAP_RESOLVE, &groups.map_resolve);
-        for dispatch in &groups.map_levels {
-            self.dispatch_styled_glow(encoder, MAP_LEVEL, dispatch);
+        if params.styled_glow_reads_map_levels() {
+            for dispatch in &groups.map_levels {
+                self.dispatch_styled_glow(encoder, MAP_LEVEL, dispatch);
+            }
         }
         for line in &groups.streak_lines[..streaks.lines] {
             self.dispatch_styled_glow(encoder, STREAK_ACROSS, &line.across);
-            for dispatch in &line.along[..streaks.along_passes()] {
+            for dispatch in &line.toward[..streaks.steps] {
                 self.dispatch_styled_glow(encoder, STREAK_ALONG, dispatch);
+            }
+            if streaks.both_ways {
+                for dispatch in &line.back[streaks.steps % 2][..streaks.steps] {
+                    self.dispatch_styled_glow(encoder, STREAK_ALONG, dispatch);
+                }
             }
             if let Some(add) = &line.add {
                 self.dispatch_styled_glow(encoder, STREAK_ADD, add);
@@ -1242,7 +1426,7 @@ impl RawGpuPipeline {
         }
         let grid = styled_glow_map_grid(Self::styled_glow_full_size(params));
         self.effect_inputs
-            .allocate_styled_glow_map(grid, styled_glow_layers(params))
+            .allocate_styled_glow_map(grid, true, styled_glow_layers(params))
             .context("allocate the Glow's full-image map")?;
         let groups = self.effect_inputs.styled_glow_bind_groups();
         let mut encoder = self.work(device, queue, "calibraw export Glow map clear");
@@ -1296,6 +1480,7 @@ impl RawGpuPipeline {
     ) {
         let groups = self.effect_inputs.styled_glow_bind_groups();
         let mut encoder = self.work(device, queue, "calibraw export Glow map levels");
+        self.dispatch_styled_glow(&mut encoder, MAP_RESOLVE, &groups.map_resolve);
         self.encode_styled_glow_map_levels(&mut encoder, &groups, params);
         if let Some(map) = self.effect_inputs.styled_glow_map() {
             map.revision.bump();

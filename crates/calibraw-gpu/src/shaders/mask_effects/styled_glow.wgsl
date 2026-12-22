@@ -19,14 +19,19 @@
 // - near: built in this tile from its own pixels at half, quarter, eighth and
 //   sixteenth resolution (`styled_glow_near_*`), each level's texel grid
 //   aligned to the full image so every export tile reads the same values. Its
-//   reach is 63 pixels at most, within the export halo (GLOW_SUPPORT in
-//   calibraw-core tiles.rs).
+//   reach is 71 pixels at most with the wide sum's read below, within the
+//   export halo (GLOW_SUPPORT in calibraw-core tiles.rs).
 // - far: the full-image map, S averaged over a coarse grid of the whole image
 //   (`styled_glow_map_*`), then halved level by level. The pipeline that renders
 //   the whole image builds it from its own creative input; an export builds it
 //   in a prepass over its tiles, and zoomed views share the full frame's.
 // Every level is read with a cubic B-spline, so its footprint is smooth; its
 // deviation follows from the filters that built it (`styled_glow_*_deviation`).
+// A pixel reads only level 1 and the wide sum: `build_styled_glow_wide` adds up
+// every wider level, weighed, once per texel of level 2. That sum is read with
+// a cubic B-spline too, which adds h^2 / 3 to a level's variance, h its texel's
+// edge, so the pass reads the levels that much narrower and each keeps its
+// deviation (`styled_glow_narrow_taps`).
 // Each level stands for the octaves of the profile closest to its deviation
 // (`styled_glow_profile_mass`), so K keeps its shape and its unit energy at
 // every resolution. Without the map (a spread the near pyramid covers at this
@@ -208,12 +213,13 @@ const STYLED_GLOW_KNEE_STOPS: f32 = 1.0;
 // A profile bound past every level (log2 shorter edges).
 const STYLED_GLOW_UNBOUNDED: f32 = 64.0;
 
-// The near pyramid's levels, one mip each from level 1 (mip 0), and the
-// full-image map with its mips; one layer per Glow slot.
+// The near pyramid's level 1 (mip 0) and the wide sum on level 2's grid
+// (mip 1), and the full-image map with its mips; one layer per Glow slot.
 @group(0) @binding(118) var styled_glow_near_tex: texture_2d_array<f32>;
 @group(0) @binding(119) var styled_glow_map_tex: texture_2d_array<f32>;
-// The level a pyramid pass writes, the finer level it reads, and that level's
-// number (x: 1 to 4 for the near pyramid). For a streak pass, the level it
+// The level a pyramid pass writes, the finer level it reads (the wide sum's
+// pass: near levels 2 to 4, one mip each), and that level's number (x: 1 to 4
+// for the near pyramid). For a streak pass, the level it
 // writes and reads are streak layers and z is the line it filters (Star's,
 // 0 for the others); along d, x is the taps' spacing in cells and y 1 when it
 // gathers toward −d. For the shape pass, x is STYLED_GLOW_SHAPE_DRAFT in the
@@ -250,19 +256,6 @@ fn styled_glow_layer_count(capacity: u32) -> u32 {
         }
     }
     return min(layers, capacity);
-}
-
-// The slot whose pyramids are `layer`: the layer-th Glow slot.
-fn styled_glow_slot(layer: u32) -> u32 {
-    var seen = 0u;
-    for (var index = 0u; index < Common::mask_slot_count(); index = index + 1u) {
-        if !Common::mask_slot_applies(Common::mask_metadata(index), MASK_EFFECT_STYLED_GLOW_ID) {
-            continue;
-        }
-        if seen == layer { return index; }
-        seen = seen + 1u;
-    }
-    return 0u;
 }
 
 // What slot `index` emits at tile pixel `pos` whose creative input is `rgb`.
@@ -304,8 +297,9 @@ fn build_styled_glow_near_first(@builtin(global_invocation_id) dispatch_gid: vec
     let global = vec2<i32>(gid.xy) + styled_glow_near_origin(1u);
     let first = 2 * global - vec2<i32>(1) - Common::tile_origin();
     let weights = vec4<f32>(1.0, 3.0, 3.0, 1.0) / 8.0;
-    // Emit layers in mask order in one traversal. Looking up each layer by
-    // scanning the slots again nests two dynamic loops around the tap filter.
+    // Emit layers in mask order in one traversal, as every pass here does.
+    // Looking up each layer by scanning the slots again nests two dynamic
+    // loops around the tap filter.
     var layer = 0u;
     for (var index = 0u; index < Common::mask_slot_count(); index = index + 1u) {
         if layer >= capacity { break; }
@@ -364,15 +358,84 @@ fn build_styled_glow_near_level(@builtin(global_invocation_id) dispatch_gid: vec
 
 // --- Full-image map ---
 
-// Cells of the map along the full image's longer edge (styled_glow.rs).
+// The most cells of the map along the full image's longer edge
+// (styled_glow.rs).
 const STYLED_GLOW_MAP_LONG: u32 = 768u;
 
+// No more cells than the image has pixels: a cell no pixel falls in would hold
+// no light and draw a grid into the glow of a small preview.
 fn styled_glow_map_grid() -> vec2<u32> {
-    return Common::full_image_grid(STYLED_GLOW_MAP_LONG);
+    let long = max(Common::camera_uniforms.full_width, Common::camera_uniforms.full_height);
+    return Common::full_image_grid(clamp(long, 1u, STYLED_GLOW_MAP_LONG));
 }
 
 fn styled_glow_cell_index(cell: vec2<u32>, layer: u32, size: vec2<u32>) -> u32 {
     return (layer * size.y + cell.y) * size.x + cell.x;
+}
+
+// The pixels whose centres cell `cell` covers in this tile's core, first in xy
+// and past the last in zw, in the full image; empty unless every zw > xy.
+fn styled_glow_cell_pixels(cell: vec2<u32>, grid: vec2<u32>) -> vec4<i32> {
+    // Keep the pixel spans on the full-image sampling grid, including at odd
+    // aspect ratios.
+    let span_x = Common::full_image_grid_pixel_span(cell.x, grid.x, Common::camera_uniforms.full_width);
+    let span_y = Common::full_image_grid_pixel_span(cell.y, grid.y, Common::camera_uniforms.full_height);
+    // Only this tile's core counts, so overlapping tile halos add nothing twice.
+    let bounds = vec4<i32>(Common::camera_uniforms.tone_histogram_bounds);
+    let origin = Common::tile_origin();
+    let tile_end = origin + vec2<i32>(
+        i32(Common::camera_uniforms.width),
+        i32(Common::camera_uniforms.height),
+    );
+    return vec4<i32>(
+        max(max(vec2<i32>(span_x.x, span_y.x), bounds.xy), origin),
+        min(min(vec2<i32>(span_x.y, span_y.y), bounds.zw), tile_end),
+    );
+}
+
+// The summed S of slot `index` over `pixels` (`styled_glow_cell_pixels`).
+fn styled_glow_cell_light(pixels: vec4<i32>, index: u32, params: MaskEffectParams) -> vec3<f32> {
+    let origin = Common::tile_origin();
+    var sum = vec3<f32>(0.0);
+    for (var y = pixels.y; y < pixels.w; y = y + 1) {
+        for (var x = pixels.x; x < pixels.z; x = x + 1) {
+            sum += styled_glow_source_at(vec2<i32>(x, y) - origin, index, params);
+        }
+    }
+    return sum;
+}
+
+// A cell of the map's first level from its mean S: in alpha its luminance
+// squared, from which Shape tells lights from lit areas at the levels after it
+// (`styled_glow_shape_light`).
+fn styled_glow_map_cell(mean: vec3<f32>) -> vec4<f32> {
+    // Squared below the f16 range's root.
+    let luma = min(dot(mean, Common::LUMA), 255.0);
+    return vec4<f32>(mean, luma * luma);
+}
+
+// The map's first level in one pass, for a render of the whole image: what
+// `accumulate_styled_glow_map` and `resolve_styled_glow_map` give an export's
+// tiles.
+@compute @workgroup_size(8, 8, 1)
+fn average_styled_glow_map(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
+    let size = textureDimensions(styled_glow_level_out);
+    if any(gid.xy >= size) { return; }
+    let pixels = styled_glow_cell_pixels(gid.xy, size);
+    let count = f32(max((pixels.z - pixels.x) * (pixels.w - pixels.y), 1));
+    let capacity = textureNumLayers(styled_glow_level_out);
+    var next_layer = 0u;
+    for (var index = 0u; index < Common::mask_slot_count(); index = index + 1u) {
+        if next_layer >= capacity { break; }
+        if !Common::mask_slot_applies(Common::mask_metadata(index), MASK_EFFECT_STYLED_GLOW_ID) {
+            continue;
+        }
+        let layer = next_layer;
+        next_layer = next_layer + 1u;
+        let light = styled_glow_cell_light(pixels, index, mask_effect_params(index));
+        textureStore(styled_glow_level_out, vec2<i32>(gid.xy), layer, styled_glow_map_cell(light / count));
+    }
 }
 
 // Adds this tile's core to the map's sums: per cell, the S of the pixels
@@ -381,43 +444,29 @@ fn styled_glow_cell_index(cell: vec2<u32>, layer: u32, size: vec2<u32>) -> u32 {
 @compute @workgroup_size(8, 8, 1)
 fn accumulate_styled_glow_map(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     let gid = Common::dispatch_id(dispatch_gid);
-    // Index the allocation by its actual extent. Keep the pixel spans on
-    // the full-image sampling grid, including at odd aspect ratios.
+    // Index the allocation by its actual extent.
     let size = textureDimensions(styled_glow_parent_tex);
     let grid = styled_glow_map_grid();
     if any(gid.xy >= min(size, grid)) { return; }
-    let span_x = Common::full_image_grid_pixel_span(gid.x, grid.x, Common::camera_uniforms.full_width);
-    let span_y = Common::full_image_grid_pixel_span(gid.y, grid.y, Common::camera_uniforms.full_height);
-    // Only this tile's core counts, so overlapping tile halos add nothing twice.
-    let bounds = vec4<i32>(Common::camera_uniforms.tone_histogram_bounds);
-    let origin = Common::tile_origin();
-    let tile_end = origin + vec2<i32>(
-        i32(Common::camera_uniforms.width),
-        i32(Common::camera_uniforms.height),
-    );
-    let lo = max(max(vec2<i32>(span_x.x, span_y.x), bounds.xy), origin);
-    let hi = min(min(vec2<i32>(span_x.y, span_y.y), bounds.zw), tile_end);
-    if any(hi <= lo) { return; }
-    let count = f32((hi.x - lo.x) * (hi.y - lo.y));
+    let pixels = styled_glow_cell_pixels(gid.xy, grid);
+    if any(pixels.zw <= pixels.xy) { return; }
+    let count = f32((pixels.z - pixels.x) * (pixels.w - pixels.y));
     let capacity = arrayLength(&styled_glow_cells) / (size.x * size.y);
-    let layers = styled_glow_layer_count(capacity);
-    for (var layer = 0u; layer < layers; layer = layer + 1u) {
-        let index = styled_glow_slot(layer);
-        let params = mask_effect_params(index);
-        var sum = vec3<f32>(0.0);
-        for (var y = lo.y; y < hi.y; y = y + 1) {
-            for (var x = lo.x; x < hi.x; x = x + 1) {
-                sum += styled_glow_source_at(vec2<i32>(x, y) - origin, index, params);
-            }
+    var next_layer = 0u;
+    for (var index = 0u; index < Common::mask_slot_count(); index = index + 1u) {
+        if next_layer >= capacity { break; }
+        if !Common::mask_slot_applies(Common::mask_metadata(index), MASK_EFFECT_STYLED_GLOW_ID) {
+            continue;
         }
+        let layer = next_layer;
+        next_layer = next_layer + 1u;
+        let light = styled_glow_cell_light(pixels, index, mask_effect_params(index));
         let cell = styled_glow_cell_index(gid.xy, layer, size);
-        styled_glow_cells[cell] = styled_glow_cells[cell] + vec4<f32>(sum, count);
+        styled_glow_cells[cell] = styled_glow_cells[cell] + vec4<f32>(light, count);
     }
 }
 
-// The map's first level: each cell's mean S, and in alpha its luminance
-// squared, from which Shape tells lights from lit areas at the levels after it
-// (`styled_glow_shape_light`).
+// The map's first level from the sums: each cell's mean S.
 @compute @workgroup_size(8, 8, 1)
 fn resolve_styled_glow_map(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     let gid = Common::dispatch_id(dispatch_gid);
@@ -427,9 +476,7 @@ fn resolve_styled_glow_map(@builtin(global_invocation_id) dispatch_gid: vec3<u32
     for (var layer = 0u; layer < layers; layer = layer + 1u) {
         let sums = styled_glow_cells[styled_glow_cell_index(gid.xy, layer, size)];
         let mean = select(vec3<f32>(0.0), sums.xyz / sums.w, sums.w > 0.0);
-        // Squared below the f16 range's root.
-        let luma = min(dot(mean, Common::LUMA), 255.0);
-        textureStore(styled_glow_level_out, vec2<i32>(gid.xy), layer, vec4<f32>(mean, luma * luma));
+        textureStore(styled_glow_level_out, vec2<i32>(gid.xy), layer, styled_glow_map_cell(mean));
     }
 }
 
@@ -520,9 +567,16 @@ fn blur_styled_glow_streak_across(@builtin(global_invocation_id) dispatch_gid: v
         1u,
     ));
     let centre = vec2<f32>(gid.xy);
-    let layers = styled_glow_layer_count(textureNumLayers(styled_glow_level_out));
-    for (var layer = 0u; layer < layers; layer = layer + 1u) {
-        let params = mask_effect_params(styled_glow_slot(layer));
+    let capacity = textureNumLayers(styled_glow_level_out);
+    var next_layer = 0u;
+    for (var index = 0u; index < Common::mask_slot_count(); index = index + 1u) {
+        if next_layer >= capacity { break; }
+        if !Common::mask_slot_applies(Common::mask_metadata(index), MASK_EFFECT_STYLED_GLOW_ID) {
+            continue;
+        }
+        let layer = next_layer;
+        next_layer = next_layer + 1u;
+        let params = mask_effect_params(index);
         if !styled_glow_streaks(params) || !styled_glow_streak_has_line(params) { continue; }
         let along = styled_glow_streak_direction(params);
         let cell_step = styled_glow_cell_step(vec2<f32>(-along.y, along.x), grid);
@@ -564,9 +618,16 @@ fn build_styled_glow_streak(@builtin(global_invocation_id) dispatch_gid: vec3<u3
     let spacing = f32(styled_glow_level.x);
     let backward = styled_glow_level.y == 1u;
     let centre = vec2<f32>(gid.xy);
-    let layers = styled_glow_layer_count(textureNumLayers(styled_glow_level_out));
-    for (var layer = 0u; layer < layers; layer = layer + 1u) {
-        let params = mask_effect_params(styled_glow_slot(layer));
+    let capacity = textureNumLayers(styled_glow_level_out);
+    var next_layer = 0u;
+    for (var index = 0u; index < Common::mask_slot_count(); index = index + 1u) {
+        if next_layer >= capacity { break; }
+        if !Common::mask_slot_applies(Common::mask_metadata(index), MASK_EFFECT_STYLED_GLOW_ID) {
+            continue;
+        }
+        let layer = next_layer;
+        next_layer = next_layer + 1u;
+        let params = mask_effect_params(index);
         if !styled_glow_streaks(params) || !styled_glow_streak_has_line(params) { continue; }
         let style = mask_effect_lane(params, STYLED_GLOW_STYLE_LANE);
         if backward && style == STYLED_GLOW_MOTION {
@@ -599,9 +660,16 @@ fn add_styled_glow_streak(@builtin(global_invocation_id) dispatch_gid: vec3<u32>
     let size = textureDimensions(styled_glow_level_out);
     if any(gid.xy >= size) { return; }
     let cell = vec2<i32>(gid.xy);
-    let layers = styled_glow_layer_count(textureNumLayers(styled_glow_level_out));
-    for (var layer = 0u; layer < layers; layer = layer + 1u) {
-        let params = mask_effect_params(styled_glow_slot(layer));
+    let capacity = textureNumLayers(styled_glow_level_out);
+    var next_layer = 0u;
+    for (var index = 0u; index < Common::mask_slot_count(); index = index + 1u) {
+        if next_layer >= capacity { break; }
+        if !Common::mask_slot_applies(Common::mask_metadata(index), MASK_EFFECT_STYLED_GLOW_ID) {
+            continue;
+        }
+        let layer = next_layer;
+        next_layer = next_layer + 1u;
+        let params = mask_effect_params(index);
         if !styled_glow_streaks(params) { continue; }
         var sum = textureLoad(styled_glow_sum_tex, cell, layer, 0);
         if styled_glow_streak_has_line(params) {
@@ -626,14 +694,23 @@ struct StyledGlowTaps {
 // The taps at `coord` of a level `size` texels large, in its texel space with
 // centres at integers.
 fn styled_glow_bspline_taps(coord: vec2<f32>, size: vec2<f32>) -> StyledGlowTaps {
+    return styled_glow_narrow_taps(coord, size, vec2<f32>(0.0));
+}
+
+// The same taps from the B-spline less `narrower` of its second derivative,
+// which takes 2 `narrower` square texels from its variance of 1 / 3 and keeps
+// its mean. Up to 1 / 96 (the levels `build_styled_glow_wide` reads so) the
+// outer weights stay above -0.002, which a bilinear tap gives to the texel next
+// to it instead.
+fn styled_glow_narrow_taps(coord: vec2<f32>, size: vec2<f32>, narrower: vec2<f32>) -> StyledGlowTaps {
     let base = floor(coord);
     let f = coord - base;
     let f2 = f * f;
     let f3 = f2 * f;
-    let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
-    let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
-    let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
-    let w3 = f3 / 6.0;
+    let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0 - narrower * (1.0 - f);
+    let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0 - narrower * (3.0 * f - 2.0);
+    let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0 - narrower * (1.0 - 3.0 * f);
+    let w3 = f3 / 6.0 - narrower * f;
     let g0 = w0 + w1;
     let g1 = w2 + w3;
     return StyledGlowTaps(
@@ -644,7 +721,23 @@ fn styled_glow_bspline_taps(coord: vec2<f32>, size: vec2<f32>) -> StyledGlowTaps
     );
 }
 
-// Near level `level` at tile pixel `pos`.
+// The taps of a quadratic B-spline at `coord`, whose variance is 1 / 4 of a
+// square texel.
+fn styled_glow_quadratic_taps(coord: vec2<f32>, size: vec2<f32>) -> StyledGlowTaps {
+    let base = round(coord);
+    let t = coord - base;
+    let before = 0.5 * (vec2<f32>(0.5) - t) * (vec2<f32>(0.5) - t);
+    let after = 0.5 * (vec2<f32>(0.5) + t) * (vec2<f32>(0.5) + t);
+    let rest = vec2<f32>(1.0) - before;
+    return StyledGlowTaps(
+        (base - vec2<f32>(0.5)) / size,
+        (base + after / rest + vec2<f32>(0.5)) / size,
+        before,
+        rest,
+    );
+}
+
+// Near level 1, or with `level` 2 the wide sum, at tile pixel `pos`.
 fn styled_glow_near_at(pos: vec2<i32>, layer: u32, level: u32) -> vec3<f32> {
     let mip = level - 1u;
     let global = vec2<f32>(pos + Common::tile_origin()) + vec2<f32>(0.5);
@@ -667,8 +760,13 @@ fn styled_glow_map_at(pos: vec2<i32>, layer: u32, mip: u32) -> vec3<f32> {
 
 // Map mip `mip` at the full image's `uv`.
 fn styled_glow_map_at_uv(uv: vec2<f32>, layer: u32, mip: u32) -> vec3<f32> {
+    return styled_glow_map_narrow_at_uv(uv, layer, mip, vec2<f32>(0.0));
+}
+
+// The same less `variance`, in square uv, of the read's footprint.
+fn styled_glow_map_narrow_at_uv(uv: vec2<f32>, layer: u32, mip: u32, variance: vec2<f32>) -> vec3<f32> {
     let size = vec2<f32>(textureDimensions(styled_glow_map_tex, mip));
-    let taps = styled_glow_bspline_taps(uv * size - vec2<f32>(0.5), size);
+    let taps = styled_glow_narrow_taps(uv * size - vec2<f32>(0.5), size, 0.5 * variance * size * size);
     let sampler_ = SceneAdjustments::local_mask_sampler;
     let lod = f32(mip);
     let low_row = textureSampleLevel(styled_glow_map_tex, sampler_, taps.low, layer, lod).rgb * taps.low_weight.x
@@ -676,6 +774,13 @@ fn styled_glow_map_at_uv(uv: vec2<f32>, layer: u32, mip: u32) -> vec3<f32> {
     let high_row = textureSampleLevel(styled_glow_map_tex, sampler_, vec2<f32>(taps.low.x, taps.high.y), layer, lod).rgb * taps.low_weight.x
         + textureSampleLevel(styled_glow_map_tex, sampler_, taps.high, layer, lod).rgb * taps.high_weight.x;
     return low_row * taps.low_weight.y + high_row * taps.high_weight.y;
+}
+
+// log2 of the deviation of near level `level` in shorter edges: the levels'
+// filters and the B-spline read (`styled_glow_near_top` in styled_glow.rs).
+fn styled_glow_near_deviation(level: u32) -> f32 {
+    let texels = f32(1u << (2u * level));
+    return 0.5 * log2(0.25 * (texels - 1.0) + texels / 3.0) - log2(Common::processing_short_edge());
 }
 
 // log2 of the deviation of map mip `mip`, in shorter edges: the cell's box
@@ -700,21 +805,27 @@ fn styled_glow_profile_slope(params: MaskEffectParams) -> f32 {
     return select(0.0, STYLED_GLOW_DIFFUSION_SLOPE, style == STYLED_GLOW_DIFFUSION);
 }
 
-// The share of one primary's profile, moved by `shift` octaves, between log2
-// deviations `lower` and `upper`.
-fn styled_glow_profile_share(lower: f32, upper: f32, shift: f32, params: MaskEffectParams) -> f32 {
+// The share of each primary's profile between log2 deviations `lower` and
+// `upper`; Dispersion moves a primary's profile by its `shift` octaves
+// (`styled_glow_profile_shift`).
+fn styled_glow_profile_share(lower: f32, upper: f32, shift: vec3<f32>, params: MaskEffectParams) -> vec3<f32> {
     let finest = mask_effect_lane(params, STYLED_GLOW_FINEST_LANE);
     let widest = mask_effect_lane(params, STYLED_GLOW_REACH_LANE);
     let slope = styled_glow_profile_slope(params);
     let total = styled_glow_profile_below(widest, finest, widest, slope);
-    if total <= 0.0 { return 0.0; }
-    // A profile moved up by `shift` holds between the bounds what the unmoved
-    // one holds between the bounds moved down by it.
-    return max(
-        styled_glow_profile_below(upper - shift, finest, widest, slope)
-            - styled_glow_profile_below(lower - shift, finest, widest, slope),
-        0.0,
-    ) / total;
+    if total <= 0.0 { return vec3<f32>(0.0); }
+    // A profile moved up by its shift holds between the bounds what the
+    // unmoved one holds between the bounds moved down by it.
+    let green = styled_glow_profile_below(upper - shift.g, finest, widest, slope)
+        - styled_glow_profile_below(lower - shift.g, finest, widest, slope);
+    var share = vec3<f32>(green);
+    if any(shift != vec3<f32>(0.0)) {
+        share.r = styled_glow_profile_below(upper - shift.r, finest, widest, slope)
+            - styled_glow_profile_below(lower - shift.r, finest, widest, slope);
+        share.b = styled_glow_profile_below(upper - shift.b, finest, widest, slope)
+            - styled_glow_profile_below(lower - shift.b, finest, widest, slope);
+    }
+    return max(share, vec3<f32>(0.0)) / total;
 }
 
 // How many octaves Dispersion moves each primary's profile.
@@ -722,182 +833,161 @@ fn styled_glow_profile_shift(params: MaskEffectParams) -> vec3<f32> {
     return mask_effect_lane(params, STYLED_GLOW_DISPERSION_LANE) * STYLED_GLOW_PRIMARY_OCTAVES;
 }
 
-// K*S of a slot, spread by the kernel of each primary: `red`, `green` and
-// `blue` are the whole colour spread by that primary's kernel. Without
-// Dispersion the three are the same.
-struct StyledGlowSpread {
-    red: vec3<f32>,
-    green: vec3<f32>,
-    blue: vec3<f32>,
+// Whether a level's share is worth reading it.
+fn styled_glow_share_counts(share: vec3<f32>) -> bool {
+    return any(share > vec3<f32>(1e-5));
 }
 
-// Each channel spread by its own primary's kernel.
-fn styled_glow_spread_colour(spread: StyledGlowSpread) -> vec3<f32> {
-    return vec3<f32>(spread.red.r, spread.green.g, spread.blue.b);
+// What a level of S with colour `level` adds to a slot's spread light with the
+// `share` of each primary's kernel: each channel spread by its own primary's
+// kernel, or for Halation the luminance each kernel spreads.
+fn styled_glow_share_of(level: vec3<f32>, share: vec3<f32>, params: MaskEffectParams) -> vec3<f32> {
+    if mask_effect_lane(params, STYLED_GLOW_STYLE_LANE) == STYLED_GLOW_HALATION {
+        return share * dot(level, Common::LUMA);
+    }
+    return share * level;
 }
 
-// The luminance spread by each primary's kernel.
-fn styled_glow_spread_luminance(spread: StyledGlowSpread) -> vec3<f32> {
-    return vec3<f32>(
-        dot(spread.red, Common::LUMA),
-        dot(spread.green, Common::LUMA),
-        dot(spread.blue, Common::LUMA),
+// The bound between the levels of log2 deviations `finer` and `wider`: each
+// level stands for the octaves nearest its own deviation.
+fn styled_glow_level_bound(finer: f32, wider: f32) -> f32 {
+    return 0.5 * (finer + wider);
+}
+
+// The bound between near level 1 and the levels the wide sum holds.
+fn styled_glow_wide_bound() -> f32 {
+    return styled_glow_level_bound(styled_glow_near_deviation(1u), styled_glow_near_deviation(2u));
+}
+
+// K*S of `layer` at tile pixel `pos` (`styled_glow_share_of`): near level 1 and
+// the wide sum.
+fn styled_glow_spread_at(pos: vec2<i32>, layer: u32, params: MaskEffectParams) -> vec3<f32> {
+    var spread = styled_glow_near_at(pos, layer, 2u);
+    let share = styled_glow_profile_share(
+        -STYLED_GLOW_UNBOUNDED,
+        styled_glow_wide_bound(),
+        styled_glow_profile_shift(params),
+        params,
     );
-}
-
-fn styled_glow_spread_add(spread: ptr<function, StyledGlowSpread>, weight: vec3<f32>, level: vec3<f32>) {
-    (*spread).red += weight.r * level;
-    (*spread).green += weight.g * level;
-    (*spread).blue += weight.b * level;
-}
-
-// K*S of `layer` at `pos`: every level weighed by the profile's energy over
-// the octaves nearest its deviation, the near levels and then the map's mips
-// wider than the widest near level.
-fn styled_glow_spread_at(pos: vec2<i32>, layer: u32, params: MaskEffectParams) -> StyledGlowSpread {
-    let finest = mask_effect_lane(params, STYLED_GLOW_FINEST_LANE);
-    let widest = mask_effect_lane(params, STYLED_GLOW_REACH_LANE);
-    let slope = styled_glow_profile_slope(params);
-    let total = styled_glow_profile_below(widest, finest, widest, slope);
-    if total <= 0.0 {
-        return StyledGlowSpread(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
-    }
-    let inv_total = 1.0 / total;
-    let near_levels = textureNumLevels(styled_glow_near_tex);
-    let map_levels = select(0u, textureNumLevels(styled_glow_map_tex), styled_glow_map_ready());
-    let log2_short_edge = log2(Common::processing_short_edge());
-    let map_grid = vec2<f32>(textureDimensions(styled_glow_map_tex));
-    let log2_map_short = log2(min(map_grid.x, map_grid.y));
-    let near_top_texels = f32(1u << (2u * near_levels));
-    let near_top = 0.5 * log2(0.25 * (near_top_texels - 1.0) + near_top_texels / 3.0) - log2_short_edge;
-    let shift = styled_glow_profile_shift(params);
-    let no_dispersion = all(shift == vec3<f32>(0.0));
-
-    var mip = 0u;
-    var mip_dev = STYLED_GLOW_UNBOUNDED;
-    while mip < map_levels {
-        let cells = f32(1u << (2u * mip));
-        let dev = 0.5 * log2(1.0 / 12.0 + 0.25 * (cells - 1.0) + cells / 3.0) - log2_map_short;
-        if dev > near_top {
-            mip_dev = dev;
-            break;
-        }
-        mip = mip + 1u;
-    }
-
-    if no_dispersion {
-        var spread_all = vec3<f32>(0.0);
-        var cdf_lower = 0.0;
-        var cur_dev = 0.5 * log2(0.25 * 3.0 + 4.0 / 3.0) - log2_short_edge;
-        for (var level = 1u; level <= near_levels; level = level + 1u) {
-            var next_dev = STYLED_GLOW_UNBOUNDED;
-            if level < near_levels {
-                let next_texels = f32(1u << (2u * (level + 1u)));
-                next_dev = 0.5 * log2(0.25 * (next_texels - 1.0) + next_texels / 3.0) - log2_short_edge;
-            } else if mip < map_levels {
-                next_dev = mip_dev;
-            }
-            let cdf_upper = select(
-                styled_glow_profile_below(0.5 * (cur_dev + next_dev), finest, widest, slope),
-                total,
-                next_dev >= STYLED_GLOW_UNBOUNDED,
-            );
-            let weight = max(cdf_upper - cdf_lower, 0.0) * inv_total;
-            if weight > 1e-5 {
-                spread_all += weight * styled_glow_near_at(pos, layer, level);
-            }
-            cdf_lower = cdf_upper;
-            cur_dev = next_dev;
-        }
-        for (; mip < map_levels; mip = mip + 1u) {
-            var next_dev = STYLED_GLOW_UNBOUNDED;
-            if mip + 1u < map_levels {
-                let next_cells = f32(1u << (2u * (mip + 1u)));
-                next_dev = 0.5 * log2(1.0 / 12.0 + 0.25 * (next_cells - 1.0) + next_cells / 3.0) - log2_map_short;
-            }
-            let cdf_upper = select(
-                styled_glow_profile_below(0.5 * (mip_dev + next_dev), finest, widest, slope),
-                total,
-                next_dev >= STYLED_GLOW_UNBOUNDED,
-            );
-            let weight = max(cdf_upper - cdf_lower, 0.0) * inv_total;
-            if weight > 1e-5 {
-                spread_all += weight * styled_glow_map_at(pos, layer, mip);
-            }
-            cdf_lower = cdf_upper;
-            mip_dev = next_dev;
-        }
-        return StyledGlowSpread(spread_all, spread_all, spread_all);
-    }
-
-    var spread = StyledGlowSpread(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
-    var cdf_lower = vec3<f32>(0.0);
-    var cur_dev = 0.5 * log2(0.25 * 3.0 + 4.0 / 3.0) - log2_short_edge;
-    for (var level = 1u; level <= near_levels; level = level + 1u) {
-        var next_dev = STYLED_GLOW_UNBOUNDED;
-        if level < near_levels {
-            let next_texels = f32(1u << (2u * (level + 1u)));
-            next_dev = 0.5 * log2(0.25 * (next_texels - 1.0) + next_texels / 3.0) - log2_short_edge;
-        } else if mip < map_levels {
-            next_dev = mip_dev;
-        }
-        var cdf_upper = vec3<f32>(total);
-        if next_dev < STYLED_GLOW_UNBOUNDED {
-            let upper = 0.5 * (cur_dev + next_dev);
-            cdf_upper = vec3<f32>(
-                styled_glow_profile_below(upper - shift.r, finest, widest, slope),
-                styled_glow_profile_below(upper - shift.g, finest, widest, slope),
-                styled_glow_profile_below(upper - shift.b, finest, widest, slope),
-            );
-        }
-        let weight = max(cdf_upper - cdf_lower, vec3<f32>(0.0)) * inv_total;
-        if any(weight > vec3<f32>(1e-5)) {
-            styled_glow_spread_add(&spread, weight, styled_glow_near_at(pos, layer, level));
-        }
-        cdf_lower = cdf_upper;
-        cur_dev = next_dev;
-    }
-    for (; mip < map_levels; mip = mip + 1u) {
-        var next_dev = STYLED_GLOW_UNBOUNDED;
-        if mip + 1u < map_levels {
-            let next_cells = f32(1u << (2u * (mip + 1u)));
-            next_dev = 0.5 * log2(1.0 / 12.0 + 0.25 * (next_cells - 1.0) + next_cells / 3.0) - log2_map_short;
-        }
-        var cdf_upper = vec3<f32>(total);
-        if next_dev < STYLED_GLOW_UNBOUNDED {
-            let upper = 0.5 * (mip_dev + next_dev);
-            cdf_upper = vec3<f32>(
-                styled_glow_profile_below(upper - shift.r, finest, widest, slope),
-                styled_glow_profile_below(upper - shift.g, finest, widest, slope),
-                styled_glow_profile_below(upper - shift.b, finest, widest, slope),
-            );
-        }
-        let weight = max(cdf_upper - cdf_lower, vec3<f32>(0.0)) * inv_total;
-        if any(weight > vec3<f32>(1e-5)) {
-            styled_glow_spread_add(&spread, weight, styled_glow_map_at(pos, layer, mip));
-        }
-        cdf_lower = cdf_upper;
-        mip_dev = next_dev;
+    if styled_glow_share_counts(share) {
+        spread += styled_glow_share_of(styled_glow_near_at(pos, layer, 1u), share, params);
     }
     return spread;
 }
 
-// K*S of `layer` at the full image's `uv` from the map alone, spread by one
-// primary's kernel, whose profile Dispersion moves by `shift` octaves: each
-// mip weighed by the profile's energy over the octaves nearest its
-// deviation, the first taking all finer ones.
-fn styled_glow_map_spread_at(uv: vec2<f32>, layer: u32, shift: f32, params: MaskEffectParams) -> vec3<f32> {
+// Near level `level` (2 to 4) of `styled_glow_parent_tex` at the point `global`
+// of the full image, in pixels, as the wide sum reads it: with the B-spline's
+// variance less that of the sum's own read, whose texels are level 2's.
+fn styled_glow_wide_level_at(global: vec2<f32>, layer: u32, level: u32) -> vec3<f32> {
+    let coord = global / f32(1u << level) - vec2<f32>(0.5) - vec2<f32>(styled_glow_near_origin(level));
+    let mip = level - 2u;
+    if level == 2u {
+        return textureLoad(styled_glow_parent_tex, vec2<i32>(round(coord)), layer, 0).rgb;
+    }
+    let size = vec2<f32>(textureDimensions(styled_glow_parent_tex, mip));
+    // Level 3's texels are twice the sum's: 1 / 3 - 1 / 12 is the quadratic
+    // B-spline's 1 / 4. Level 4's are four times as wide, 1 / 3 - 1 / 48.
+    var taps = styled_glow_quadratic_taps(coord, size);
+    if level == 4u {
+        taps = styled_glow_narrow_taps(coord, size, vec2<f32>(1.0 / 96.0));
+    }
+    let sampler_ = SceneAdjustments::local_mask_sampler;
+    let lod = f32(mip);
+    let low_row = textureSampleLevel(styled_glow_parent_tex, sampler_, taps.low, layer, lod).rgb * taps.low_weight.x
+        + textureSampleLevel(styled_glow_parent_tex, sampler_, vec2<f32>(taps.high.x, taps.low.y), layer, lod).rgb * taps.high_weight.x;
+    let high_row = textureSampleLevel(styled_glow_parent_tex, sampler_, vec2<f32>(taps.low.x, taps.high.y), layer, lod).rgb * taps.low_weight.x
+        + textureSampleLevel(styled_glow_parent_tex, sampler_, taps.high, layer, lod).rgb * taps.high_weight.x;
+    return low_row * taps.low_weight.y + high_row * taps.high_weight.y;
+}
+
+// The wide sum of the slots that spread all around and do not split: K*S
+// without near level 1, per texel of near level 2. Every level is weighed by
+// the profile's energy over the octaves nearest its deviation: near levels 2
+// to 4, then the map's mips wider than those. Without the map level 4 takes
+// the rest.
+@compute @workgroup_size(8, 8, 1)
+fn build_styled_glow_wide(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
+    let size = textureDimensions(styled_glow_level_out);
+    if any(gid.xy >= size) { return; }
+    let global = 4.0 * (vec2<f32>(vec2<i32>(gid.xy) + styled_glow_near_origin(2u)) + vec2<f32>(0.5));
+    let full_size = max(
+        vec2<f32>(f32(Common::camera_uniforms.full_width), f32(Common::camera_uniforms.full_height)),
+        vec2<f32>(1.0),
+    );
+    // The sum's read adds a third of its texel of 4 x 4 pixels.
+    let sum_variance = (16.0 / 3.0) / (full_size * full_size);
+    let near_top = styled_glow_near_deviation(4u);
+    let map_levels = select(0u, textureNumLevels(styled_glow_map_tex), styled_glow_map_ready());
+    var first_mip = 0u;
+    while first_mip < map_levels && styled_glow_map_deviation(first_mip) <= near_top {
+        first_mip = first_mip + 1u;
+    }
+    let capacity = textureNumLayers(styled_glow_level_out);
+    var next_layer = 0u;
+    for (var index = 0u; index < Common::mask_slot_count(); index = index + 1u) {
+        if next_layer >= capacity { break; }
+        if !Common::mask_slot_applies(Common::mask_metadata(index), MASK_EFFECT_STYLED_GLOW_ID) {
+            continue;
+        }
+        let layer = next_layer;
+        next_layer = next_layer + 1u;
+        let params = mask_effect_params(index);
+        if styled_glow_reads_streak_layer(params) || styled_glow_split_active(params) { continue; }
+        let shift = styled_glow_profile_shift(params);
+        var sum = vec3<f32>(0.0);
+        var lower = styled_glow_wide_bound();
+        for (var level = 2u; level <= 4u; level = level + 1u) {
+            var upper = STYLED_GLOW_UNBOUNDED;
+            if level < 4u {
+                upper = styled_glow_level_bound(
+                    styled_glow_near_deviation(level),
+                    styled_glow_near_deviation(level + 1u),
+                );
+            } else if first_mip < map_levels {
+                upper = styled_glow_level_bound(near_top, styled_glow_map_deviation(first_mip));
+            }
+            let share = styled_glow_profile_share(lower, upper, shift, params);
+            if styled_glow_share_counts(share) {
+                sum += styled_glow_share_of(styled_glow_wide_level_at(global, layer, level), share, params);
+            }
+            lower = upper;
+        }
+        for (var mip = first_mip; mip < map_levels; mip = mip + 1u) {
+            var upper = STYLED_GLOW_UNBOUNDED;
+            if mip + 1u < map_levels {
+                upper = styled_glow_level_bound(
+                    styled_glow_map_deviation(mip),
+                    styled_glow_map_deviation(mip + 1u),
+                );
+            }
+            let share = styled_glow_profile_share(lower, upper, shift, params);
+            if styled_glow_share_counts(share) {
+                let level = styled_glow_map_narrow_at_uv(global / full_size, layer, mip, sum_variance);
+                sum += styled_glow_share_of(level, share, params);
+            }
+            lower = upper;
+        }
+        textureStore(styled_glow_level_out, vec2<i32>(gid.xy), layer, vec4<f32>(sum, 0.0));
+    }
+}
+
+// K*S of `layer` at the full image's `uv` from the map alone
+// (`styled_glow_share_of`): each mip weighed by the profile's energy over the
+// octaves nearest its deviation, the first taking all finer ones.
+fn styled_glow_map_spread_at(uv: vec2<f32>, layer: u32, params: MaskEffectParams) -> vec3<f32> {
+    let shift = styled_glow_profile_shift(params);
     let map_levels = textureNumLevels(styled_glow_map_tex);
     var spread = vec3<f32>(0.0);
     var lower = -STYLED_GLOW_UNBOUNDED;
     for (var mip = 0u; mip < map_levels; mip = mip + 1u) {
         var upper = STYLED_GLOW_UNBOUNDED;
         if mip + 1u < map_levels {
-            upper = 0.5 * (styled_glow_map_deviation(mip) + styled_glow_map_deviation(mip + 1u));
+            upper = styled_glow_level_bound(styled_glow_map_deviation(mip), styled_glow_map_deviation(mip + 1u));
         }
-        let weight = styled_glow_profile_share(lower, upper, shift, params);
-        if weight > 1e-5 {
-            spread += weight * styled_glow_map_at_uv(uv, layer, mip);
+        let share = styled_glow_profile_share(lower, upper, shift, params);
+        if styled_glow_share_counts(share) {
+            spread += styled_glow_share_of(styled_glow_map_at_uv(uv, layer, mip), share, params);
         }
         lower = upper;
     }
@@ -921,30 +1011,26 @@ fn styled_glow_splits_spread(params: MaskEffectParams) -> bool {
 }
 
 // The split spread of the Bloom, Diffusion and Halation slots that split,
-// per map cell, into their streak layers: each channel spread by its own
-// primary's kernel (`styled_glow_spread_colour`), or for Halation the
-// luminance each kernel spreads (`styled_glow_spread_luminance`). Reads the
-// map's layers at every mip; writes the streak layers at mip 0.
+// per map cell, into their streak layers (`styled_glow_map_spread_at`). Reads
+// the map's layers at every mip; writes the streak layers at mip 0.
 @compute @workgroup_size(8, 8, 1)
 fn build_styled_glow_split(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     let gid = Common::dispatch_id(dispatch_gid);
     let size = textureDimensions(styled_glow_level_out);
     if any(gid.xy >= size) { return; }
     let uv = (vec2<f32>(gid.xy) + vec2<f32>(0.5)) / vec2<f32>(size);
-    let layers = styled_glow_layer_count(textureNumLayers(styled_glow_level_out));
-    for (var layer = 0u; layer < layers; layer = layer + 1u) {
-        let params = mask_effect_params(styled_glow_slot(layer));
-        if !styled_glow_splits_spread(params) { continue; }
-        let shift = styled_glow_profile_shift(params);
-        let spread = StyledGlowSpread(
-            styled_glow_map_spread_at(uv, layer, shift.r, params),
-            styled_glow_map_spread_at(uv, layer, shift.g, params),
-            styled_glow_map_spread_at(uv, layer, shift.b, params),
-        );
-        var value = styled_glow_spread_colour(spread);
-        if mask_effect_lane(params, STYLED_GLOW_STYLE_LANE) == STYLED_GLOW_HALATION {
-            value = styled_glow_spread_luminance(spread);
+    let capacity = textureNumLayers(styled_glow_level_out);
+    var next_layer = 0u;
+    for (var index = 0u; index < Common::mask_slot_count(); index = index + 1u) {
+        if next_layer >= capacity { break; }
+        if !Common::mask_slot_applies(Common::mask_metadata(index), MASK_EFFECT_STYLED_GLOW_ID) {
+            continue;
         }
+        let layer = next_layer;
+        next_layer = next_layer + 1u;
+        let params = mask_effect_params(index);
+        if !styled_glow_splits_spread(params) { continue; }
+        let value = styled_glow_map_spread_at(uv, layer, params);
         textureStore(styled_glow_level_out, vec2<i32>(gid.xy), layer, vec4<f32>(value, 0.0));
     }
 }
@@ -1119,9 +1205,16 @@ fn build_styled_glow_shape(@builtin(global_invocation_id) dispatch_gid: vec3<u32
     let short_edge = min(full_size.x, full_size.y);
     let levels = textureNumLevels(styled_glow_map_tex);
     let coarser = select(0.0, 1.0, styled_glow_level.x == STYLED_GLOW_SHAPE_DRAFT);
-    let layers = styled_glow_layer_count(textureNumLayers(styled_glow_level_out));
-    for (var layer = 0u; layer < layers; layer = layer + 1u) {
-        let params = mask_effect_params(styled_glow_slot(layer));
+    let capacity = textureNumLayers(styled_glow_level_out);
+    var next_layer = 0u;
+    for (var index = 0u; index < Common::mask_slot_count(); index = index + 1u) {
+        if next_layer >= capacity { break; }
+        if !Common::mask_slot_applies(Common::mask_metadata(index), MASK_EFFECT_STYLED_GLOW_ID) {
+            continue;
+        }
+        let layer = next_layer;
+        next_layer = next_layer + 1u;
+        let params = mask_effect_params(index);
         if !styled_glow_shape(params) { continue; }
         let shape = mask_effect_lane(params, STYLED_GLOW_FINEST_LANE);
         let points = mask_effect_lane(params, STYLED_GLOW_AXES_LANE);
@@ -1222,11 +1315,17 @@ fn styled_glow_split_read(uv: vec2<f32>, split: vec2<f32>, layer: u32) -> vec3<f
     );
 }
 
+// Whether a slot's light is read split, from the map: `reads_near` in
+// styled_glow.rs leaves the near pyramid unbuilt where every slot does.
+fn styled_glow_split_active(params: MaskEffectParams) -> bool {
+    return mask_effect_lane(params, STYLED_GLOW_SPLIT_LANE) > 0.0 && styled_glow_map_ready();
+}
+
 // Split's D at tile pixel `pos`, in the full image's uv; zero without Split
 // or without the map it reads.
 fn styled_glow_split(pos: vec2<i32>, params: MaskEffectParams) -> vec2<f32> {
+    if !styled_glow_split_active(params) { return vec2<f32>(0.0); }
     let split = mask_effect_lane(params, STYLED_GLOW_SPLIT_LANE);
-    if split <= 0.0 || !styled_glow_map_ready() { return vec2<f32>(0.0); }
     let full_size = max(
         vec2<f32>(f32(Common::camera_uniforms.full_width), f32(Common::camera_uniforms.full_height)),
         vec2<f32>(1.0),
@@ -1292,18 +1391,23 @@ fn styled_glow_core(light: vec3<f32>, params: MaskEffectParams) -> vec3<f32> {
 // does not depend on the order of the cards.
 fn apply_styled_glow(pos: vec2<i32>, rgb: vec3<f32>) -> vec3<f32> {
     if !styled_glow_near_ready() { return rgb; }
-    let layers = styled_glow_layer_count(textureNumLayers(styled_glow_near_tex));
-    if layers == 0u { return rgb; }
+    let capacity = textureNumLayers(styled_glow_near_tex);
     let input = SceneAdjustments::local_effects_at(pos);
     var result = rgb;
-    for (var layer = 0u; layer < layers; layer = layer + 1u) {
-        let index = styled_glow_slot(layer);
+    var next_layer = 0u;
+    for (var index = 0u; index < Common::mask_slot_count(); index = index + 1u) {
+        if next_layer >= capacity { break; }
+        if !Common::mask_slot_applies(Common::mask_metadata(index), MASK_EFFECT_STYLED_GLOW_ID) {
+            continue;
+        }
+        let layer = next_layer;
+        next_layer = next_layer + 1u;
         let params = mask_effect_params(index);
         let strength = mask_effect_lane(params, STYLED_GLOW_STRENGTH_LANE);
         if strength <= 0.0 { continue; }
         let tint = mask_effect_color(params, STYLED_GLOW_TINT_LANE);
+        let split_active = styled_glow_split_active(params);
         let split = styled_glow_split(pos, params);
-        let split_active = any(split != vec2<f32>(0.0));
         if styled_glow_reads_streak_layer(params) {
             if styled_glow_map_ready() {
                 var streaks = styled_glow_map_at(pos, styled_glow_streak_layer(layer), 0u);
@@ -1318,17 +1422,12 @@ fn apply_styled_glow(pos: vec2<i32>, rgb: vec3<f32>) -> vec3<f32> {
             }
             continue;
         }
-        // Each channel spread by its primary's kernel, and the luminance
-        // each kernel spreads.
-        var colour: vec3<f32>;
-        var luminance: vec3<f32>;
+        // The light K spreads, or for Halation the luminance.
+        var spread: vec3<f32>;
         if split_active {
-            colour = styled_glow_split_read(full_image_uv(pos), split, layer);
-            luminance = colour;
+            spread = styled_glow_split_read(full_image_uv(pos), split, layer);
         } else {
-            let spread = styled_glow_spread_at(pos, layer, params);
-            colour = styled_glow_spread_colour(spread);
-            luminance = styled_glow_spread_luminance(spread);
+            spread = styled_glow_spread_at(pos, layer, params);
         }
         let style = mask_effect_lane(params, STYLED_GLOW_STYLE_LANE);
         // Without Core each style adds its light as one expression, which the
@@ -1336,20 +1435,20 @@ fn apply_styled_glow(pos: vec2<i32>, rgb: vec3<f32>) -> vec3<f32> {
         let core = styled_glow_core_active(params);
         if style == STYLED_GLOW_BLOOM {
             if core {
-                result += styled_glow_core(strength * tint * colour, params);
+                result += styled_glow_core(strength * tint * spread, params);
             } else {
-                result += strength * tint * colour;
+                result += strength * tint * spread;
             }
         } else if style == STYLED_GLOW_DIFFUSION {
             let source = styled_glow_source(input, pos, index, params);
             if core {
-                result += styled_glow_core(strength * tint * colour, params) - strength * source;
+                result += styled_glow_core(strength * tint * spread, params) - strength * source;
             } else {
-                result += strength * (tint * colour - source);
+                result += strength * (tint * spread - source);
             }
         } else {
             let source = styled_glow_source(input, pos, index, params);
-            let halo = max(luminance - vec3<f32>(dot(source, Common::LUMA)), vec3<f32>(0.0));
+            let halo = max(spread - vec3<f32>(dot(source, Common::LUMA)), vec3<f32>(0.0));
             if core {
                 result += styled_glow_core(strength * halo * tint, params);
             } else {

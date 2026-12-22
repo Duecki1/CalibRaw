@@ -579,18 +579,22 @@ lights are prepared in the tier only by renders that run a part reading them
 The Glow (`styled_glow.wgsl`, `pipeline/gpu/styled_glow.rs`) spreads light up to a
 quarter of the image, past any export halo. Its near octaves come from a pyramid each
 pipeline builds from its own creative input, within the halo; its wide ones from a
-full-image map of what each Glow slot emits, averaged over a grid of the whole image.
-A pipeline that renders the whole image rebuilds the map in its output stage whenever a
-Glow is active, and zoomed views share it (`share_styled_glow_map`); the fitted preview
-then renders before the crop. An export builds it in a prepass over every tile after
-the tone prepass (`begin_export_styled_glow`), running each tile up to the creative
-input. The map adds up only each tile's core, so that prepass gathers and composites
-Lens Blur only over the core and the reach of the Blur stages after it
+full-image map of what each Glow slot emits, averaged over a grid of the whole image
+that never has more cells than the render has pixels, so every cell holds light even in
+the small previews that follow a drag. A pass of its own adds up every level but the
+finest at a quarter of the resolution (`build_styled_glow_wide`), and the creative pass
+reads that sum and the finest level instead of each level per pixel. A pipeline that
+renders the whole image rebuilds the map in its output stage whenever a Glow is active,
+averaging each cell in one pass, and zoomed views share it (`share_styled_glow_map`);
+the fitted preview then renders before the crop. An export builds it in a prepass over
+every tile after the tone prepass (`begin_export_styled_glow`), running each tile up to
+the creative input. The map adds up only each tile's core, so that prepass gathers and
+composites Lens Blur only over the core and the reach of the Blur stages after it
 (`DefocusRead::for_styled_glow_map`). The effect uniforms tell the shader whether each
-part is ready. Motion and
-Streak build their streaks from the map alone, in passes after its levels, and keep
-them in the map texture's second set of layers, so they are shared and exported with
-it.
+part is ready. Motion, Streak and Star build their streaks from the map's first level
+alone, in as many passes as the longest streak needs, and keep them in the map
+texture's second set of layers, so they are shared and exported with it. A level or
+pyramid that no slot reads is not built.
 
 Export geometry (`geometry_resample.rs`, `geometry_resample.wgsl`) resamples the
 rendered photo through crop, turns, flips, rotation, perspective and the lens map

@@ -1342,15 +1342,21 @@ impl EffectInputs {
     }
 
     /// Allocates a Glow map of this pipeline's own, of `grid` cells for
-    /// `layers` slots, unless one that holds them exists.
-    pub(super) fn allocate_styled_glow_map(&self, grid: [u32; 2], layers: u32) -> Result<()> {
+    /// `layers` slots, with sums for tiles to add to if `summed`, unless one
+    /// that holds them exists.
+    pub(super) fn allocate_styled_glow_map(
+        &self,
+        grid: [u32; 2],
+        summed: bool,
+        layers: u32,
+    ) -> Result<()> {
         let mut allocated = self.lock();
-        if allocated.styled_glow.owned_map_fits(grid, layers) {
+        if allocated.styled_glow.owned_map_fits(grid, summed, layers) {
             return Ok(());
         }
         let result = allocated
             .styled_glow
-            .allocate_map(&self.device, grid, layers);
+            .allocate_map(&self.device, grid, summed, layers);
         self.rebind(&mut allocated);
         result
     }

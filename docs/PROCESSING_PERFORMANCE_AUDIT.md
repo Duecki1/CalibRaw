@@ -256,6 +256,26 @@ An Exposure change reruns every effect after it. These medians are complete upda
 
 Lens Blur differs from the earlier render by at most one 8-bit level but for a dozen pixels of a 2.5-megapixel preview (3 levels at most), the other effects by at most one. A 33-megapixel export of the heavy edit, and one with wide Lens Blur, Shape, Neon and Edge Glow, differ by at most one level across all tiles.
 
+### What Glow costs after its wide levels moved to a pass of their own
+
+Medians of complete updates after an Exposure change, for one Glow on a 33-megapixel night photo. The phone's clock varies, so both builds ran alternately; its figures are good to about 10%. 640 px is the size a drag shows on the phone.
+
+| Style | RTX 4070 Ti, 1920 px, Final | Pixel 7 Pro, 1280 px, Final | Pixel 7 Pro, 640 px, Draft |
+| --- | --- | --- | --- |
+| Bloom | 1.4 → 1.2 ms | 50 → 39 ms | 26 → 23 ms |
+| Bloom with Split | 1.6 → 1.1 ms | not measured | 29 → 24 ms |
+| Star | 3.6 → 2.8 ms | 85 → 55 ms | 52 → 33 ms |
+| Streak | 2.2 → 1.7 ms | 50 → 39 ms | not measured |
+
+- **Wide levels** are added up once at a quarter of the resolution. The creative pass of a Bloom fell from 16–18 to 6 ms on the phone at 1280 px, timed pass by pass.
+- **Streaks** take only the passes whose taps still carry light, and skip the map's levels, which they do not read. Star's own passes fell from 168 to 44 ms on the phone at 1280 px, timed pass by pass.
+- **Whole-image renders** average the map in one pass instead of clearing, adding up and resolving sums, which only export tiles need.
+- **The near pyramid** is built only when a slot reads it, and a split spread is evaluated once unless Dispersion separates the primaries.
+
+The heavy edit of the previous section changes within the measurement noise: its Glow is a small share of the update.
+
+Motion, Streak, Star, Shape and every split match the earlier render exactly from 768 px up. Bloom, Diffusion and Halation differ by one 8-bit level in 0.5 to 3% of a 1280 px preview's pixels, and by up to 4 in the outermost rows where a light touches the edge of the photo. Full-size exports differ by at most about one level, without seams. Below 768 px the old map had more cells than the render had pixels: empty cells drew a grid over the glow and dimmed it, most visibly in the 640 px and 320 px previews of a drag. Those renders now match the look of the full size.
+
 ## Effect controls
 
 These are the 22 effect rows in the renderer registry. They can share a user-facing family and still have different passes. Each row groups the settings that its shader packs together. The experiments below are source findings unless a measurement is identified earlier in the report. For any slot, distinguish changing its intensity from changing its source, coverage, position or sample footprint. Adding, removing or reordering slots can also change graph shape and shader specialization. [Effect registry and passes](../crates/calibraw-core/src/pipeline/masks/effects/mod.rs) · [Styles in the picker](../crates/calibraw-core/src/pipeline/masks/effects/families.rs)

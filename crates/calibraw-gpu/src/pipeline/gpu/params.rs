@@ -3,8 +3,9 @@
 use super::defocus::{defocus_reaches_map, is_defocus};
 use super::graphics_atlas::SlotGraphic;
 use super::styled_glow::{
-    is_shape, is_styled_glow, styled_glow_near_top, styled_glow_shapes_of,
-    styled_glow_splits_spread, styled_glow_streaks, styled_glow_streaks_of, StyledGlowStreaks,
+    is_built_on_map, is_shape, is_styled_glow, styled_glow_map_grid, styled_glow_near_top,
+    styled_glow_reads_map_levels, styled_glow_reads_near, styled_glow_shapes_of,
+    styled_glow_splits_spread, styled_glow_streaks_of, StyledGlowStreaks,
 };
 use super::*;
 use crate::pipeline::effect_lanes::{
@@ -1327,12 +1328,16 @@ impl GpuParams {
             .iter()
             .filter(|mask| is_styled_glow(mask))
             .any(|mask| {
-                styled_glow_streaks(mask).any()
-                    || is_shape(mask)
-                    || mask.lane(styled_glow::SPLIT) > 0.0
+                is_built_on_map(mask)
                     || mask.lane(styled_glow::REACH) + 0.25 * mask.lane(styled_glow::DISPERSION)
                         > near_top
             })
+    }
+
+    /// Whether a Glow slot reads the near pyramid, given whether the map is
+    /// ready.
+    pub(super) fn styled_glow_reads_near(&self, map_ready: bool) -> bool {
+        styled_glow_reads_near(self.mask_slots(), map_ready)
     }
 
     /// Whether a Bloom, Diffusion or Halation slot splits, so the map's
@@ -1341,15 +1346,23 @@ impl GpuParams {
         styled_glow_splits_spread(self.mask_slots())
     }
 
+    /// Whether a Glow slot reads the map's levels after the first.
+    pub(super) fn styled_glow_reads_map_levels(&self) -> bool {
+        styled_glow_reads_map_levels(self.mask_slots())
+    }
+
     /// Whether a Glow slot draws shapes, which the map's passes build.
     pub(super) fn styled_glow_shapes(&self) -> bool {
         styled_glow_shapes_of(self.mask_slots())
     }
 
     /// The streak passes the Glow slots need: as many lines as the Star with
-    /// the most Points, both ways for any Streak or Star.
+    /// the most Points, both ways for any Streak or Star, as far as the
+    /// longest streaks reach.
     pub(super) fn styled_glow_streaks(&self) -> StyledGlowStreaks {
-        styled_glow_streaks_of(self.mask_slots())
+        let [width, height] =
+            styled_glow_map_grid([self.camera.full_width, self.camera.full_height]);
+        styled_glow_streaks_of(self.mask_slots(), width.min(height))
     }
 
     /// Whether this pipeline renders the whole image rather than a crop or an
