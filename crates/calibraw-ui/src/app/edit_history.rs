@@ -363,6 +363,43 @@ impl EditHistory {
         }
     }
 
+    /// Hands scene depth made for the open photo, through `give`, to every
+    /// state whose effects lack it, and to the current state if its step
+    /// brought the first effect to read any. The depth belongs to the step
+    /// that needed it, so one undo takes both back.
+    pub(super) fn resolve_scene_depth(&mut self, give: impl Fn(&mut MaskStack)) {
+        let reads_depth = |state: &EditSnapshot| state.masks.content_dependencies().scene_depth;
+        let brought_by_current =
+            reads_depth(&self.current) && self.undo.back().is_some_and(|last| !reads_depth(last));
+        let current = self.current.id;
+        // States between which no mask changed share one stack, and still do.
+        let mut given: Option<(Arc<MaskStack>, Arc<MaskStack>)> = None;
+        let states = self
+            .undo
+            .iter_mut()
+            .chain(std::iter::once(&mut self.current))
+            .chain(self.redo.iter_mut().rev());
+        for state in states {
+            let brought_it = brought_by_current && state.id == current;
+            if !state.masks.scene_depth_missing() && !brought_it {
+                continue;
+            }
+            let before = Arc::clone(&state.masks);
+            state.masks = match &given {
+                Some((last, resolved)) if Arc::ptr_eq(last, &before) => Arc::clone(resolved),
+                _ => {
+                    let mut resolved = MaskStack::clone(&before);
+                    give(&mut resolved);
+                    Arc::new(resolved)
+                }
+            };
+            given = Some((before, Arc::clone(&state.masks)));
+            if state.id == current {
+                self.committed_revision = self.committed_revision.wrapping_add(1);
+            }
+        }
+    }
+
     fn note_change(&mut self) {
         if !self.restoring_snapshot {
             self.change_observed = true;
@@ -947,7 +984,7 @@ impl CalibRawApp {
         }
         self.reset_ai_update_state();
         if self.ai.update_needed {
-            self.ai.update_needed = !self.masks.stack.content_dependencies().is_empty();
+            self.ai.update_needed = self.holds_content_results();
         }
     }
 }

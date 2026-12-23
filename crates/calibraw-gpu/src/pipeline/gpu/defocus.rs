@@ -747,6 +747,7 @@ pub(super) struct DefocusSources<'a> {
     pub(super) mask_sampler: &'a wgpu::Sampler,
     pub(super) scene_bake_uniforms: &'a wgpu::Buffer,
     pub(super) scene_bake_layers: &'a wgpu::TextureView,
+    pub(super) scene_working_image: &'a wgpu::TextureView,
 }
 
 impl DefocusSources<'_> {
@@ -822,6 +823,7 @@ impl DefocusSources<'_> {
                     buffer_binding(33, self.mask_data),
                     buffer_binding(85, self.scene_bake_uniforms),
                     texture_binding(113, self.scene_bake_layers),
+                    texture_binding(117, self.scene_working_image),
                     texture_binding(126, &local.pixels.levels[0]),
                     buffer_binding(131, &local.bin_uniforms[0]),
                     buffer_binding(132, &local.occupancy),
@@ -1269,6 +1271,7 @@ pub(super) fn defocus_layout_entries() -> [Vec<wgpu::BindGroupLayoutEntry>; DEFO
             storage_buffer_entry(33, true),
             buffer_entry(85),
             texture_array_entry(113, float),
+            texture_entry(117, float),
             write(126),
             buffer_entry(131),
             storage_buffer_entry(132, false),

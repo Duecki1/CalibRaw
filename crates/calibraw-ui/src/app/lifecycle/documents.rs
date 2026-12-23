@@ -459,6 +459,7 @@ impl CalibRawApp {
         self.masks.reset_transient_state();
         self.ai.people.forget();
         self.ai.update_needed = false;
+        self.ai.wanted.clear();
         self.reset_ai_update_state();
         self.preview.pending_stage = None;
         self.preview.detail_pending_stage = None;
@@ -561,6 +562,9 @@ impl CalibRawApp {
                 self.masks.stack = loaded.masks;
                 self.install_remove_edits(Arc::new(loaded.remove));
                 self.ai.update_needed = loaded.ai_masks_need_update;
+                // A photo reopened with another camera profile is another
+                // image to the models.
+                self.masks.clear_generated_caches();
                 self.rehydrate_restored_mask_state();
                 self.ai.update_needed |= loaded.ai_masks_need_update;
                 if loaded.mask_source.is_some() {

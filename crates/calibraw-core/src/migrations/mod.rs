@@ -129,6 +129,7 @@ mod profile_tone_curves;
 mod scene_depth_controls;
 mod scene_depth_layout;
 pub(crate) mod scene_depth_model;
+pub(crate) mod scene_depth_normals;
 mod tone_responses;
 pub(crate) mod white_balance_offsets;
 pub(crate) mod whites;

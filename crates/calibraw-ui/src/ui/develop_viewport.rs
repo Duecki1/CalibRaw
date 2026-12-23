@@ -455,7 +455,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
             ui.set_min_size(bars.size());
             ui.set_max_size(bars.size());
             ui.set_clip_rect(bars);
-            Sidebar::show_portrait_bars(ui, app)
+            Sidebar::show_portrait_bars(ui, app, frame)
         })
         .inner;
 

@@ -49,7 +49,11 @@ impl Sidebar {
     /// then the tools. Where `ui` is shorter than both, as while the tabs
     /// slide out, the tools cover the tabs' lower end. Returns the swipe
     /// across the tools ([`swipe`]); the tabs scroll sideways instead.
-    pub(crate) fn show_portrait_bars(ui: &mut Ui, app: &mut CalibRawApp) -> Option<Swipe> {
+    pub(crate) fn show_portrait_bars(
+        ui: &mut Ui,
+        app: &mut CalibRawApp,
+        frame: &eframe::Frame,
+    ) -> Option<Swipe> {
         crate::ui::keyboard_focus::ui_region(ui, crate::ui::keyboard_focus::FocusRegion::BottomBar);
         let rect = ui.max_rect();
         ui.painter().rect_filled(rect, 0.0, ui.visuals().panel_fill);
@@ -61,7 +65,10 @@ impl Sidebar {
                 egui::vec2(rect.width(), moduwu_design::RAIL_CHIP_ROW_HEIGHT),
             );
             let mut tabs_ui = ui.new_child(egui::UiBuilder::new().max_rect(tabs));
-            Self::show_mobile_context_tabs(&mut tabs_ui, app);
+            // Add, at their end, adds effects.
+            Self::requesting_new_content(app, frame, |app| {
+                Self::show_mobile_context_tabs(&mut tabs_ui, app);
+            });
             // After the tabs: their scroll row fills its frame with the bar's
             // colour, which would cover the divider everywhere but above Add.
             Self::paint_bar_divider(ui, tabs);

@@ -203,6 +203,14 @@ impl CalibRawApp {
             .is_some_and(|capture| capture.waiting.contains(&MaskSourceUse::Ranges))
     }
 
+    /// Whether `model`'s job waits for the source being captured.
+    pub(super) fn generated_mask_waits_for_source(&self, model: AiMaskModel) -> bool {
+        self.masks
+            .source_capture
+            .as_ref()
+            .is_some_and(|capture| capture.waiting.contains(&MaskSourceUse::Generated(model)))
+    }
+
     fn start_mask_source_capture(&mut self, frame: &eframe::Frame) {
         let Some(MaskSourceCapture {
             work: CaptureWork::Queued { in_fitted_graph },

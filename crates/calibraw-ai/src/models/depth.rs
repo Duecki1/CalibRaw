@@ -5,9 +5,8 @@
 //! quality's resolution (504 / 756 / 1008 px on the longer side), which gives:
 //! - an exact pinhole [`SceneCamera`] directly from metric inverse depth,
 //!   without any cross-model regression;
-//! - clean camera-space 3D surface normals derived from edge-preserving
-//!   log-depth filtering and discontinuity-aware 3D tangents, stored in
-//!   octahedral encoding (`SceneNormals::new_octahedral`, Cigolle et al. 2014);
+//! - camera-space surface normals of the depth
+//!   ([`SceneNormals::of_inverse_depth`]);
 //! - native-resolution 16-bit disparity and smooth sky probability without
 //!   CPU upsampling or hard edge snapping, so the GPU scene bake
 //!   (`bake_coverage.wgsl`) and photo-guided Depth Range masks refine edges
@@ -23,7 +22,6 @@ use anyhow::{Context, Result};
 use calibraw_core::pipeline::{DisparityMap, MaskImage, SceneCamera, SceneDepth, SceneNormals};
 use image::{imageops::FilterType, ImageBuffer, Rgba};
 use ort::value::Tensor;
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -59,22 +57,6 @@ const FULL_FRAME_HALF_DIAGONAL: f32 = 21.633;
 /// length. Relative distance ratios (`frame_relief`, linear and control depth)
 /// are invariant to focal length; only lateral unprojection uses it.
 const DEFAULT_FOCAL_LENGTH_35MM: f32 = 35.0;
-/// Log-depth range sigma for smooth discontinuity-aware 3D tangent weighting
-/// (~2.5% step: continuous surfaces average both sides as a central
-/// difference while depth jumps smoothly fall back to the continuous side).
-const NORMAL_TANGENT_SIGMA: f32 = 0.025;
-/// Range sigma in log-depth for the pre-normal bilateral filter (~3.5% step).
-const NORMAL_BILATERAL_SIGMA_R: f32 = 0.035;
-/// Range sigma in log-depth for the joint bilateral normal filter (~2% step),
-/// preventing normals on opposite sides of a silhouette from blending together.
-const NORMAL_FILTER_SIGMA_Z: f32 = 0.02;
-/// Passes of the joint bilateral normal filter (Tomasi & Manduchi 1998;
-/// Jones, Durand & Zwicker 2003). Two passes suppress ViT patch-grid ripples
-/// on flat and gently curved faces while keeping sharp corners and silhouettes.
-const NORMAL_FILTER_PASSES: usize = 2;
-/// Exponent on `max(dot(n, n_j), 0)` in the joint bilateral normal filter so
-/// faces meeting at a sharp corner stay distinct.
-const NORMAL_FILTER_DOT_POWER: u32 = 4;
 
 /// Which inference resolution DA3Metric-Large runs at. Serialized in the
 /// performance settings; keep the names stable.
@@ -163,62 +145,13 @@ pub(super) fn scene_depth(
     focal_length_35mm: Option<f32>,
     check_cancelled: impl Fn() -> Result<()>,
 ) -> Result<SceneDepth> {
-    let (width, height) = image.dimensions();
-    let RawScene {
-        width: input_width,
-        height: input_height,
-        depth: raw_depth,
-        sky: sky_coarse,
-    } = with_depth_model(model_path, quality, |model| {
+    let scene = with_depth_model(model_path, quality, |model| {
         raw_scene(model, quality, image)
     })?;
     check_cancelled()?;
-
-    let focal_35 = focal_length_35mm
-        .filter(|focal| focal.is_finite() && *focal > 0.0)
-        .unwrap_or(DEFAULT_FOCAL_LENGTH_35MM);
-    let focal_tan = FULL_FRAME_HALF_DIAGONAL * width.min(height) as f32
-        / (width as f32).hypot(height as f32)
-        / focal_35;
-    let focal_px = input_width.min(input_height) as f32 / (2.0 * focal_tan);
-    let metric_scale = focal_px / DA3_METRIC_FOCAL_SCALE;
-
-    let z_m: Vec<f32> = raw_depth
-        .iter()
-        .map(|&d| d.max(1e-4) * metric_scale)
-        .collect();
-
-    let (camera, inv_z_hi) = build_camera(&z_m, &sky_coarse, focal_tan)?;
-    // DA3Metric's depth head predicts finite near-range depths on sky pixels,
-    // which upstream `set_sky_regions_to_max_depth` replaces with the farthest
-    // non-sky depth. Blend confirmed sky smoothly down to `far_anchor` while
-    // leaving non-sky (`sky == 0`) completely untouched.
-    let far_anchor = camera.anchors[1];
-    let disp_values: Vec<u16> = z_m
-        .iter()
-        .zip(&sky_coarse)
-        .map(|(&z, &s)| {
-            let inv = ((1.0 / z) / inv_z_hi).clamp(0.0, 1.0);
-            let adjusted = inv + (inv.min(far_anchor) - inv) * s;
-            DisparityMap::encode(adjusted)
-        })
-        .collect();
-    let disparity =
-        DisparityMap::new(input_width, input_height, disp_values).context("invalid disparity")?;
-
-    let sky = sky_image(&sky_coarse, input_width, input_height)?;
-
-    let normals = derive_normals(
-        &z_m,
-        &sky_coarse,
-        input_width,
-        input_height,
-        focal_px,
-        quality,
-    )?;
+    let depth = scene.depth(focal_length_35mm)?;
     check_cancelled()?;
-
-    SceneDepth::new(disparity, sky, normals, camera).context("the depth result has no valid camera")
+    Ok(depth)
 }
 
 /// The sky of `image` at `quality`'s resolution, exactly as [`scene_depth`]
@@ -228,8 +161,7 @@ pub(super) fn scene_sky(
     quality: SceneDepthQuality,
     image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
 ) -> Result<MaskImage> {
-    let scene = raw_scene(model, quality, image)?;
-    sky_image(&scene.sky, scene.width, scene.height)
+    raw_scene(model, quality, image)?.sky()
 }
 
 /// Runs `run` with the model, loaded for `quality`, the largest size it runs
@@ -249,16 +181,78 @@ pub(super) fn with_depth_model<T>(
 }
 
 /// What the model predicts for a photo, by row at its input size.
-struct RawScene {
+pub(super) struct RawScene {
     width: u32,
     height: u32,
     /// Canonical metric depth.
     depth: Vec<f32>,
     /// Probability of sky, 0 to 1.
     sky: Vec<f32>,
+    /// The photo's width and height.
+    source: (u32, u32),
 }
 
-fn raw_scene(
+impl RawScene {
+    /// The sky as [`SceneDepth::sky`] stores it.
+    pub(super) fn sky(&self) -> Result<MaskImage> {
+        let pixels = self
+            .sky
+            .iter()
+            .map(|&s| (s.clamp(0.0, 1.0) * 255.0).round() as u8)
+            .collect();
+        MaskImage::new(self.width, self.height, pixels).context("invalid sky mask")
+    }
+
+    /// The depth result of the photo, whose 35 mm-equivalent focal length is
+    /// `focal_length_35mm` when known.
+    pub(super) fn depth(&self, focal_length_35mm: Option<f32>) -> Result<SceneDepth> {
+        let (width, height) = (self.width, self.height);
+        let focal_35 = focal_length_35mm
+            .filter(|focal| focal.is_finite() && *focal > 0.0)
+            .unwrap_or(DEFAULT_FOCAL_LENGTH_35MM);
+        let (source_width, source_height) = self.source;
+        let focal_tan = FULL_FRAME_HALF_DIAGONAL * source_width.min(source_height) as f32
+            / (source_width as f32).hypot(source_height as f32)
+            / focal_35;
+        let focal_px = width.min(height) as f32 / (2.0 * focal_tan);
+        let metric_scale = focal_px / DA3_METRIC_FOCAL_SCALE;
+
+        let z_m: Vec<f32> = self
+            .depth
+            .iter()
+            .map(|&d| d.max(1e-4) * metric_scale)
+            .collect();
+
+        let (camera, inv_z_hi) = build_camera(&z_m, &self.sky, focal_tan)?;
+        // DA3Metric's depth head predicts finite near-range depths on sky pixels,
+        // which upstream `set_sky_regions_to_max_depth` replaces with the farthest
+        // non-sky depth. Blend confirmed sky smoothly down to `far_anchor` while
+        // leaving non-sky (`sky == 0`) completely untouched.
+        let far_anchor = camera.anchors[1];
+        let disp_values: Vec<u16> = z_m
+            .iter()
+            .zip(&self.sky)
+            .map(|(&z, &s)| {
+                let inv = ((1.0 / z) / inv_z_hi).clamp(0.0, 1.0);
+                let adjusted = inv + (inv.min(far_anchor) - inv) * s;
+                DisparityMap::encode(adjusted)
+            })
+            .collect();
+        let disparity =
+            DisparityMap::new(width, height, disp_values).context("invalid disparity")?;
+
+        // From the model's own depth: the 16-bit disparity is coarse far away.
+        let inverse_depth: Vec<f32> = z_m.iter().map(|z| z.recip()).collect();
+        let normals =
+            SceneNormals::of_inverse_depth(&inverse_depth, &self.sky, width, height, focal_tan)
+                .context("the depth result has no normals")?;
+
+        SceneDepth::new(disparity, self.sky()?, normals, camera)
+            .context("the depth result has no valid camera")
+    }
+}
+
+pub(super) fn raw_scene(
     model: &mut FallbackSession,
     quality: SceneDepthQuality,
     image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
@@ -281,16 +275,8 @@ fn raw_scene(
         height,
         depth,
         sky,
+        source: (source_width, source_height),
     })
-}
-
-/// The stored sky of probabilities `sky`.
-fn sky_image(sky: &[f32], width: u32, height: u32) -> Result<MaskImage> {
-    let pixels = sky
-        .iter()
-        .map(|&s| (s.clamp(0.0, 1.0) * 255.0).round() as u8)
-        .collect();
-    MaskImage::new(width, height, pixels).context("invalid sky mask")
 }
 
 /// Runs `DA3METRIC-LARGE` on `resized` and returns raw `predicted_depth` and
@@ -421,263 +407,4 @@ fn build_camera(z_m: &[f32], sky: &[f32], focal_tan: f32) -> Result<(SceneCamera
 fn quantile(values: &mut [f64], share: f64) -> f64 {
     let index = ((values.len() - 1) as f64 * share).round() as usize;
     *values.select_nth_unstable_by(index, f64::total_cmp).1
-}
-
-/// Derives smooth, discontinuity-clean 3D unit normals from metric depth `z_m`
-/// and stores them in octahedral encoding (`SceneNormals::new_octahedral`).
-fn derive_normals(
-    z_m: &[f32],
-    sky: &[f32],
-    width: u32,
-    height: u32,
-    focal_px: f32,
-    quality: SceneDepthQuality,
-) -> Result<SceneNormals> {
-    let w = width as usize;
-    let h = height as usize;
-    let log_z: Vec<f32> = z_m.iter().map(|&z| z.ln()).collect();
-
-    // Edge-preserving bilateral filter on log-depth suppresses ViT patch-grid
-    // micro-ripples on flat surfaces while keeping silhouettes sharp.
-    let radius: isize = if quality == SceneDepthQuality::High {
-        3
-    } else {
-        2
-    };
-    let sigma_s = 0.75 * radius as f32;
-    let inv_2sigma_s2 = 1.0 / (2.0 * sigma_s * sigma_s);
-    let inv_2sigma_r2 = 1.0 / (2.0 * NORMAL_BILATERAL_SIGMA_R * NORMAL_BILATERAL_SIGMA_R);
-
-    let mut smooth_z = vec![0.0f32; w * h];
-    smooth_z.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        for (x, out) in row.iter_mut().enumerate() {
-            let idx = y * w + x;
-            if sky[idx] >= 1.0 {
-                *out = z_m[idx];
-                continue;
-            }
-            let center = log_z[idx];
-            let mut sum_w = 0.0f32;
-            let mut sum_v = 0.0f32;
-            for dy in -radius..=radius {
-                let ny = (y as isize + dy).clamp(0, (h - 1) as isize) as usize;
-                for dx in -radius..=radius {
-                    let nx = (x as isize + dx).clamp(0, (w - 1) as isize) as usize;
-                    let nidx = ny * w + nx;
-                    let non_sky = (1.0 - sky[nidx]).clamp(0.0, 1.0);
-                    if non_sky <= 0.0 {
-                        continue;
-                    }
-                    let diff = log_z[nidx] - center;
-                    let w_s = (-((dx * dx + dy * dy) as f32) * inv_2sigma_s2).exp();
-                    let w_r = (-(diff * diff) * inv_2sigma_r2).exp();
-                    let weight = non_sky * w_s * w_r;
-                    sum_w += weight;
-                    sum_v += weight * log_z[nidx];
-                }
-            }
-            let filtered = if sum_w > 0.0 { sum_v / sum_w } else { center };
-            *out = filtered.exp();
-        }
-    });
-
-    let smooth_log: Vec<f32> = smooth_z.iter().map(|&z| z.ln()).collect();
-    let cx = 0.5 * w as f32;
-    let cy = 0.5 * h as f32;
-    let inv_f = 1.0 / focal_px;
-    let point_at = |x: usize, y: usize| -> [f32; 3] {
-        let z = smooth_z[y * w + x];
-        [
-            ((x as f32 + 0.5) - cx) * inv_f * z,
-            ((y as f32 + 0.5) - cy) * inv_f * z,
-            z,
-        ]
-    };
-
-    let mut raw_normals = vec![[0.0f32, 0.0, -1.0]; w * h];
-    let inv_2tangent_sigma2 = 1.0 / (2.0 * NORMAL_TANGENT_SIGMA * NORMAL_TANGENT_SIGMA);
-    let tangent_weight = |other_idx: usize, center_log: f32| -> f32 {
-        let non_sky = (1.0 - sky[other_idx]).clamp(0.0, 1.0);
-        let diff = smooth_log[other_idx] - center_log;
-        non_sky * (-(diff * diff) * inv_2tangent_sigma2).exp()
-    };
-    const FALLBACK_WEIGHT: f32 = 1e-4;
-
-    raw_normals
-        .par_chunks_mut(w)
-        .enumerate()
-        .for_each(|(y, row)| {
-            for (x, out) in row.iter_mut().enumerate() {
-                let idx = y * w + x;
-                let s = sky[idx].clamp(0.0, 1.0);
-                if s >= 1.0 {
-                    continue;
-                }
-                let lc = smooth_log[idx];
-                let p = point_at(x, y);
-
-                // Smoothly weighted tangents: central difference on continuous
-                // surfaces, one-sided on the continuous side across depth jumps,
-                // front-facing fallback when isolated.
-                let mut dx_sum = [FALLBACK_WEIGHT * p[2] * inv_f, 0.0, 0.0];
-                let mut dx_w = FALLBACK_WEIGHT;
-                if x > 0 {
-                    let wt = tangent_weight(idx - 1, lc);
-                    let a = point_at(x - 1, y);
-                    dx_sum[0] += wt * (p[0] - a[0]);
-                    dx_sum[1] += wt * (p[1] - a[1]);
-                    dx_sum[2] += wt * (p[2] - a[2]);
-                    dx_w += wt;
-                }
-                if x + 1 < w {
-                    let wt = tangent_weight(idx + 1, lc);
-                    let b = point_at(x + 1, y);
-                    dx_sum[0] += wt * (b[0] - p[0]);
-                    dx_sum[1] += wt * (b[1] - p[1]);
-                    dx_sum[2] += wt * (b[2] - p[2]);
-                    dx_w += wt;
-                }
-                let dx_vec = [dx_sum[0] / dx_w, dx_sum[1] / dx_w, dx_sum[2] / dx_w];
-
-                let mut dy_sum = [0.0, FALLBACK_WEIGHT * p[2] * inv_f, 0.0];
-                let mut dy_w = FALLBACK_WEIGHT;
-                if y > 0 {
-                    let wt = tangent_weight(idx - w, lc);
-                    let a = point_at(x, y - 1);
-                    dy_sum[0] += wt * (p[0] - a[0]);
-                    dy_sum[1] += wt * (p[1] - a[1]);
-                    dy_sum[2] += wt * (p[2] - a[2]);
-                    dy_w += wt;
-                }
-                if y + 1 < h {
-                    let wt = tangent_weight(idx + w, lc);
-                    let b = point_at(x, y + 1);
-                    dy_sum[0] += wt * (b[0] - p[0]);
-                    dy_sum[1] += wt * (b[1] - p[1]);
-                    dy_sum[2] += wt * (b[2] - p[2]);
-                    dy_w += wt;
-                }
-                let dy_vec = [dy_sum[0] / dy_w, dy_sum[1] / dy_w, dy_sum[2] / dy_w];
-
-                // dy × dx faces the camera (-z) in right-down-away coordinates.
-                let n = [
-                    dy_vec[1] * dx_vec[2] - dy_vec[2] * dx_vec[1],
-                    dy_vec[2] * dx_vec[0] - dy_vec[0] * dx_vec[2],
-                    dy_vec[0] * dx_vec[1] - dy_vec[1] * dx_vec[0],
-                ];
-                let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-                if len.is_finite() && len > 1e-8 {
-                    let nx = n[0] / len;
-                    let ny = n[1] / len;
-                    // Keep normals on the camera-facing hemisphere (z <= 0) so
-                    // octahedral encoding stays inside the seamless |ex|+|ey|<=1
-                    // diamond under GPU bilinear filtering while retaining
-                    // ~0.45° angular precision down to grazing angles.
-                    let nz = (n[2] / len).min(0.0);
-                    let blen = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-8);
-                    *out = [nx / blen, ny / blen, nz / blen];
-                }
-            }
-        });
-
-    // Joint bilateral filter in normal space (Tomasi & Manduchi 1998;
-    // Jones, Durand & Zwicker 2003): suppresses ViT patch-grid ripples and
-    // mottling on flat/curved surfaces while preserving sharp corners (via the
-    // dot-product weight) and silhouettes (via the log-depth weight).
-    let inv_2filter_z2 = 1.0 / (2.0 * NORMAL_FILTER_SIGMA_Z * NORMAL_FILTER_SIGMA_Z);
-    let mut filtered_normals = vec![[0.0f32, 0.0, -1.0]; w * h];
-    let mut src_normals = &raw_normals;
-    let mut dst_normals = &mut filtered_normals;
-    for pass in 0..NORMAL_FILTER_PASSES {
-        dst_normals
-            .par_chunks_mut(w)
-            .enumerate()
-            .for_each(|(y, row)| {
-                for (x, out) in row.iter_mut().enumerate() {
-                    let idx = y * w + x;
-                    if sky[idx] >= 1.0 {
-                        *out = [0.0, 0.0, -1.0];
-                        continue;
-                    }
-                    let nc = src_normals[idx];
-                    let lc = smooth_log[idx];
-                    let mut acc = [0.0f32; 3];
-                    for dy in -radius..=radius {
-                        let ny = (y as isize + dy).clamp(0, (h - 1) as isize) as usize;
-                        for dx in -radius..=radius {
-                            let nx = (x as isize + dx).clamp(0, (w - 1) as isize) as usize;
-                            let nidx = ny * w + nx;
-                            let non_sky = (1.0 - sky[nidx]).clamp(0.0, 1.0);
-                            if non_sky <= 0.0 {
-                                continue;
-                            }
-                            let nn = src_normals[nidx];
-                            let dp =
-                                (nc[0] * nn[0] + nc[1] * nn[1] + nc[2] * nn[2]).clamp(0.0, 1.0);
-                            let mut wn = 1.0f32;
-                            for _ in 0..NORMAL_FILTER_DOT_POWER {
-                                wn *= dp;
-                            }
-                            if wn <= 0.0 {
-                                continue;
-                            }
-                            let dz = smooth_log[nidx] - lc;
-                            let ws = (-((dx * dx + dy * dy) as f32) * inv_2sigma_s2).exp();
-                            let wz = (-(dz * dz) * inv_2filter_z2).exp();
-                            let wt = non_sky * ws * wz * wn;
-                            acc[0] += wt * nn[0];
-                            acc[1] += wt * nn[1];
-                            acc[2] += wt * nn[2];
-                        }
-                    }
-                    let len = (acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]).sqrt();
-                    if len.is_finite() && len > 1e-6 {
-                        let nx = acc[0] / len;
-                        let ny = acc[1] / len;
-                        let nz = (acc[2] / len).min(0.0);
-                        let blen = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-8);
-                        *out = [nx / blen, ny / blen, nz / blen];
-                    } else {
-                        *out = nc;
-                    }
-                }
-            });
-        if pass + 1 < NORMAL_FILTER_PASSES {
-            std::mem::swap(&mut raw_normals, &mut filtered_normals);
-            src_normals = &raw_normals;
-            dst_normals = &mut filtered_normals;
-        }
-    }
-
-    let mut enc_x = vec![128u8; w * h];
-    let mut enc_y = vec![128u8; w * h];
-    enc_x
-        .par_chunks_mut(w)
-        .zip(enc_y.par_chunks_mut(w))
-        .enumerate()
-        .for_each(|(y, (row_x, row_y))| {
-            for x in 0..w {
-                let idx = y * w + x;
-                let s = sky[idx].clamp(0.0, 1.0);
-                if s >= 1.0 {
-                    continue;
-                }
-                let [mut nx, mut ny, mut nz] = filtered_normals[idx];
-                if s > 0.0 {
-                    // Smoothly blend partial-sky pixels toward camera-facing
-                    // (0, 0, -1) so normals stay continuous across the sky edge.
-                    nx *= 1.0 - s;
-                    ny *= 1.0 - s;
-                    nz = nz * (1.0 - s) - s;
-                }
-                let blen = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-8);
-                let [ex, ey] = SceneNormals::encode_octahedral([nx / blen, ny / blen, nz / blen]);
-                row_x[x] = ex;
-                row_y[x] = ey;
-            }
-        });
-
-    let nx = MaskImage::new(width, height, enc_x).context("invalid normal x image")?;
-    let ny = MaskImage::new(width, height, enc_y).context("invalid normal y image")?;
-    SceneNormals::new_octahedral(nx, ny).context("normal components differ in size")
 }

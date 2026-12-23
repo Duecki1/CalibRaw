@@ -283,6 +283,7 @@ impl CalibRawApp {
                     GpuAi::Unavailable => true,
                 },
                 update_needed: false,
+                wanted: VecDeque::new(),
                 update: None,
                 needs_preview_memory: false,
                 runtime_mode: performance.onnx_runtime_mode,

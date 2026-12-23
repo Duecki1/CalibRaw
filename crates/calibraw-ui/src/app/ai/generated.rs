@@ -140,7 +140,9 @@ impl CalibRawApp {
         }
         if let Some(result) = self.masks.generated_cache(model) {
             self.apply_generated_mask(model, result);
-            if model == AiMaskModel::Depth {
+            if model == AiMaskModel::Depth
+                && crate::app::lifecycle::masks_have_missing_range_sources(&self.masks.stack)
+            {
                 self.request_range_mask_sources(frame);
             }
             return true;
@@ -292,44 +294,33 @@ impl CalibRawApp {
         match (model, result) {
             (AiMaskModel::Depth, AiMaskResult::SceneDepth(depth)) => {
                 self.masks.depth_cache = Some(depth.clone());
-                self.masks.stack.set_scene_depth(Some(depth));
-                if let Some(source) = self.masks.source_cache.as_ref() {
-                    for component in self
-                        .masks
-                        .stack
-                        .masks
-                        .iter_mut()
-                        .flat_map(|mask| &mut mask.components)
-                    {
+                let source = self.masks.source_cache.clone();
+                let give = |stack: &mut MaskStack| {
+                    stack.set_scene_depth(Some(depth.clone()));
+                    for component in stack.masks.iter_mut().flat_map(|mask| &mut mask.components) {
                         if let MaskGeometry::DepthRange { source: target, .. } =
                             &mut component.geometry
                         {
                             if target.is_none() {
-                                *target = Some(source.clone());
+                                target.clone_from(&source);
                             }
                         }
                     }
-                }
-            }
-            (AiMaskModel::Subject | AiMaskModel::Sky, AiMaskResult::Probability(mask)) => {
-                let cache = if model == AiMaskModel::Subject {
-                    &mut self.masks.subject_cache
-                } else {
-                    &mut self.masks.sky_cache
                 };
-                *cache = Some(mask.clone());
-                for component in self
-                    .masks
-                    .stack
-                    .masks
-                    .iter_mut()
-                    .flat_map(|mask| &mut mask.components)
-                {
-                    if generated_mask_model(component.kind) == Some(model) {
-                        if let MaskGeometry::Ai { mask: target, .. } = &mut component.geometry {
-                            *target = Some(mask.clone());
-                        }
-                    }
+                give(&mut self.masks.stack);
+                self.persistence.history.resolve_scene_depth(give);
+            }
+            (AiMaskModel::Subject, AiMaskResult::Probability(mask)) => {
+                self.masks.subject_cache = Some(mask.clone());
+                self.set_generated_masks(model, &mask);
+            }
+            (AiMaskModel::Sky, AiMaskResult::Sky { mask, depth }) => {
+                self.masks.sky_cache = Some(mask.clone());
+                self.set_generated_masks(model, &mask);
+                // The effects in use keep the depth they show; the next one
+                // that needs any finds this instead of running the model.
+                if self.masks.depth_cache.is_none() {
+                    self.masks.depth_cache = depth;
                 }
             }
             _ => return false,
@@ -337,6 +328,23 @@ impl CalibRawApp {
         self.mark_all_mask_layers_dirty();
         self.blink_selected_mask();
         true
+    }
+
+    /// Gives the components that show `model`'s result `mask`.
+    fn set_generated_masks(&mut self, model: AiMaskModel, mask: &MaskImage) {
+        for component in self
+            .masks
+            .stack
+            .masks
+            .iter_mut()
+            .flat_map(|mask| &mut mask.components)
+        {
+            if generated_mask_model(component.kind) == Some(model) {
+                if let MaskGeometry::Ai { mask: target, .. } = &mut component.geometry {
+                    *target = Some(mask.clone());
+                }
+            }
+        }
     }
 
     pub(in crate::app) fn poll_ai_mask_worker(&mut self) {
@@ -417,7 +425,9 @@ impl CalibRawApp {
 
         if self.ai.update.is_some() {
             self.advance_ai_update(succeeded, cancelled || stale, error_message);
-        } else if !cancelled && !succeeded {
+        } else if succeeded {
+            self.note_content_refreshed(model);
+        } else if !cancelled {
             let message = error_message.unwrap_or_else(|| {
                 if stale {
                     tr_fmt(
@@ -473,10 +483,13 @@ mod tests {
                 ] {
                     app.masks.stack.add_mask(mask_kind).unwrap();
                 }
-                let result = if model == AiMaskModel::Depth {
-                    AiMaskResult::SceneDepth(depth.clone())
-                } else {
-                    AiMaskResult::Probability(mask.clone())
+                let result = match model {
+                    AiMaskModel::Subject => AiMaskResult::Probability(mask.clone()),
+                    AiMaskModel::Sky => AiMaskResult::Sky {
+                        mask: mask.clone(),
+                        depth: Some(depth.clone()),
+                    },
+                    AiMaskModel::Depth => AiMaskResult::SceneDepth(depth.clone()),
                 };
                 let (sender, receiver) = std::sync::mpsc::channel();
                 sender
@@ -498,14 +511,13 @@ mod tests {
                 app.poll_ai_mask_worker();
                 assert!(!app.foreground_operation_active());
                 let accepted = !cancelled && !stale;
-                let depth_accepted = accepted && model == AiMaskModel::Depth;
                 assert_eq!(
                     app.masks.stack.scene_depth.as_ref(),
-                    depth_accepted.then_some(&depth)
+                    (accepted && model == AiMaskModel::Depth).then_some(&depth)
                 );
                 assert_eq!(
                     app.masks.depth_cache.as_ref(),
-                    depth_accepted.then_some(&depth)
+                    (accepted && model != AiMaskModel::Subject).then_some(&depth)
                 );
                 for (cache_model, cache) in [
                     (AiMaskModel::Subject, &app.masks.subject_cache),

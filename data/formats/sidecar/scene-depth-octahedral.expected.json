@@ -1,6 +1,6 @@
 {
   "edited": true,
-  "migrated": false,
+  "migrated": true,
   "saved": {
     "edit_fingerprint": "efab6ddf82c9df0c",
     "editing_time_ms": 61000,
@@ -184,7 +184,7 @@
         "height": 3,
         "png": {
           "bit_depth": 8,
-          "rows": [[128,128,128,128],[100,120,140,160],[128,128,128,128]]
+          "rows": [[128,128,128,128],[109,109,110,111],[112,110,106,104]]
         },
         "width": 4
       },
@@ -192,7 +192,7 @@
         "height": 3,
         "png": {
           "bit_depth": 8,
-          "rows": [[128,128,128,128],[64,64,64,64],[10,10,10,10]]
+          "rows": [[128,128,128,128],[41,41,41,40],[34,38,44,46]]
         },
         "width": 4
       }
@@ -211,6 +211,7 @@
       "disparity_asset": 0,
       "normal_assets": [2,3],
       "normals_encoding": "octahedral",
+      "normals_version": 1,
       "sky_asset": 1
     },
     "schema_version": 15,

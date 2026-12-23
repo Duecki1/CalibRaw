@@ -20,7 +20,8 @@
 // working texels around its centre:
 // - Coverage: their coverage coefficients, interpolated bilinearly and
 //   evaluated with the pixel's own guide (He and Sun's fast guided filter),
-//   so edges land on the photo's own edges.
+//   so edges land on the photo's own edges, less its noise
+//   (`scene_pixel_guide`).
 // - Each surface: only from those texels that hold it (a texel at no edge
 //   holds one surface, on the side of the edge its coverage says), with the
 //   bilinear weights renormalized, so the near surface never takes the far
@@ -150,6 +151,26 @@ fn scene_corner_lane(corner: u32) -> vec4<f32> {
     return select(vec4<f32>(0.0), vec4<f32>(1.0), vec4<u32>(corner) == vec4<u32>(0u, 1u, 2u, 3u));
 }
 
+// How far a pixel's guide differs from its working texels', as a share of
+// theirs, before the difference counts as the photo's detail rather than its
+// noise: at this much, half of it does.
+const SCENE_GUIDE_NOISE: f32 = 0.12;
+
+// The guide that coverage is evaluated with at full-image `uv`, where the
+// unedited scene is `scene_rgb`. The coefficients were fitted to the working
+// image, which averages the photo's noise away. With the noise of a single
+// pixel they scatter coverage, so an edge of little contrast breaks into
+// specks. The pixel's difference from the working image is therefore shrunk as
+// a Wiener filter would, P / (P + N): small ones vanish, while a strand of hair
+// or a crisp outline keeps its own.
+fn scene_pixel_guide(uv: vec2<f32>, scene_rgb: vec3<f32>) -> vec3<f32> {
+    let mean = Bake::scene_bake_guide(scene_image_tap(uv, 0.0));
+    let detail = Bake::scene_bake_guide(scene_rgb) - mean;
+    let power = dot(detail, detail);
+    let noise = SCENE_GUIDE_NOISE * SCENE_GUIDE_NOISE * dot(mean, mean) + 1e-9;
+    return mean + detail * (power / (power + noise));
+}
+
 // The geometry at full-image `uv` of a pixel whose unedited scene colour is
 // `scene_rgb`, at relief scale `relief_scale`.
 fn scene_pixel(uv: vec2<f32>, scene_rgb: vec3<f32>, relief_scale: f32) -> ScenePixel {
@@ -203,7 +224,12 @@ fn scene_pixel(uv: vec2<f32>, scene_rgb: vec3<f32>, relief_scale: f32) -> SceneP
     }
     let near_total = dot(near_weights, vec4<f32>(1.0));
     let far_total = dot(far_weights, vec4<f32>(1.0));
-    var coverage = Bake::scene_coverage_of(coefficients, Bake::scene_bake_guide(scene_rgb));
+    // Away from edges coverage is constant and needs no guide.
+    var guide = vec3<f32>(0.0);
+    if edge {
+        guide = scene_pixel_guide(uv, scene_rgb);
+    }
+    var coverage = Bake::scene_coverage_of(coefficients, guide);
     if near_total <= 0.0 {
         coverage = 0.0;
     } else if far_total <= 0.0 {

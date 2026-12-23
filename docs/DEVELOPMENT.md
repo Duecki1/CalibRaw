@@ -218,7 +218,9 @@ scene depth model predicts beside the depth, at the largest size the device
 offers (1008 px, 756 px on phones and tablets) whatever the scene depth quality
 is, because at 504 px that model loses thin wires that SkySeg keeps. A photo
 whose scene depth was already made at that size gives its sky to the mask
-(`SkyMaskQuality::sky_of`), so an AI update makes the depth before the sky.
+(`SkyMaskQuality::sky_of`), and a High mask made first gives its depth to the
+photo's depth effects (`AiMaskResult::Sky`), so an AI update makes the sky
+before the depth and runs the model once.
 
 The depth model also takes mirrored sky in still water for sky. High therefore
 looks a second time, at 504 px, when an area lies below all other sky with a
@@ -1122,18 +1124,12 @@ stay the same; set `CALIBRAW_ONNXRUNTIME_BUILD_JOBS` below the core count on
 machines with less than about 2 GiB of memory per core. To build one ABI through
 the compatibility helper, use `cargo xtask build-android arm64-v8a release`.
 
-Depth masks, fog, Relight and the other depth effects on every platform share a pinned
-Distill-Any-Depth Small FP32 model (~99 MB, Depth Anything V2 Small architecture),
-run on the photo scaled to 1540 pixels on its longer side (1540 × 1036 for 3:2),
-exported by `packaging/models/distill_any_depth_export.py`. Android runs it on
-CPU with two inference threads and weight prepacking disabled. Its inverse-depth
-predictions are converted to the shared near=0, far=255 convention. Beside it,
-MoGe-2 (the authors' ONNX exports, run on the photo scaled to 1036 pixels on its
-longer side) predicts surface normals, stored with the depth, and the sky, which
-moves to 255 where the depth model also finds it far: ViT-S at 2400 patches for
-the Low scene-depth quality (~141 MB, 1.5 GiB on the GPU) and ViT-L at 3600 for
-Medium (~1.3 GB, 4.8 GiB, desktop only). Depth from before keeps deriving its
-normals from the depth until it is estimated again.
+Depth Range masks, Fog, Relight and the other depth effects share one scene depth
+result on every platform, from DA3Metric-Large at the longer side the Scene depth
+quality names (504, 756 or 1008 px). The model predicts the depth and the sky; the
+surface normals are derived from that depth on the CPU
+(`SceneNormals::of_inverse_depth`). Depth made by an older model keeps its own
+normals and renders as before until it is estimated again.
 
 The app supports 16 KB pages. Verify a built APK with:
 

@@ -5,7 +5,11 @@
 //
 // A band texel whose coverage is nearly 1 shows only the near surface, and
 // one nearly 0 only the far one (SCENE_PURE_COVERAGE): its own colour, depth,
-// normal and sky probability are that surface's. The far surface's sky
+// normal and sky probability are that surface's. At a depth edge only its
+// colour is taken on that evidence: its depth and normal are the surface's
+// where they agree with it (SCENE_EDGE_OF_*), so a texel the photo gives to
+// one surface and the depth model's ramp to the other, or to neither, does not
+// spread a depth or normal that no surface has. The far surface's sky
 // probability is what tells the sky's outline from a surface at the sky's
 // depth: beside the sky, the farthest depth around a texel is the sky's even
 // where the texel itself shows none. Texels between them get each surface's
@@ -167,8 +171,9 @@ fn scene_mean(sum: SceneSurfaceSample) -> SceneSurfaceSample {
     );
 }
 
-// A working texel's own values, how purely each surface shows there ((near,
-// far) sample weights) and whether it lies at an edge. Of the texels at no
+// A working texel's own values, whether each surface shows there purely and
+// whether the values are a sample of it ((near, far) each), and whether the
+// texel lies at an edge. Of the texels at no
 // edge, only those beside an edge texel are samples, of the side coverage
 // gives them (bake_coverage.wgsl takes it from that edge's split): an edge's
 // surfaces are filled from the edge and its immediate surroundings. Where
@@ -181,6 +186,7 @@ struct SceneTexelSurface {
     // The texel's values as a sample of the far surface: its own, or the sky's
     // at the sky's outline.
     far_own: SceneSurfaceSample,
+    shows: vec2<f32>,
     weights: vec2<f32>,
     edge: bool,
 }
@@ -205,7 +211,7 @@ fn scene_texel_surface(texel: vec2<i32>, depth: vec2<f32>, kind: u32) -> SceneTe
     let normal = Bake::scene_input_normal_at(Bake::scene_bake_uv(texel));
     let own = SceneSurfaceSample(rgb, depth.x, normal, depth.y, 1.0);
     var far_own = own;
-    if kind == Bake::SCENE_EDGE_SKY {
+    if (kind & (Bake::SCENE_EDGE_SKY | Bake::SCENE_EDGE_DEPTH)) == Bake::SCENE_EDGE_SKY {
         far_own.depth = 1.0;
         far_own.sky = 1.0;
     }
@@ -215,14 +221,18 @@ fn scene_texel_surface(texel: vec2<i32>, depth: vec2<f32>, kind: u32) -> SceneTe
         if scene_beside_edge(texel) {
             weights = select(vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0), coefficients.w == 0.0);
         }
-        return SceneTexelSurface(own, far_own, weights, false);
+        return SceneTexelSurface(own, far_own, weights, weights, false);
     }
     let coverage = Bake::scene_coverage_of(coefficients, Bake::scene_bake_guide(rgb));
-    let weights = vec2<f32>(
+    let shows = vec2<f32>(
         select(0.0, 1.0, coverage > Bake::SCENE_PURE_COVERAGE.y),
         select(0.0, 1.0, coverage < Bake::SCENE_PURE_COVERAGE.x),
     );
-    return SceneTexelSurface(own, far_own, weights, true);
+    let belongs = vec2<f32>(
+        select(0.0, 1.0, (kind & Bake::SCENE_EDGE_OF_NEAR) != 0u),
+        select(0.0, 1.0, (kind & Bake::SCENE_EDGE_OF_FAR) != 0u),
+    );
+    return SceneTexelSurface(own, far_own, shows, shows * belongs, true);
 }
 
 // A texel's kind of edge, as the FAR layer holds it until the layers are made
@@ -304,8 +314,9 @@ fn bake_scene_layers_pull(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 }
 
-// A surface's values at a band texel: its own where it shows purely, else
-// filled from the pyramid's level 1, else its own.
+// A surface's values at a band texel: its own where they are a sample of it,
+// else filled from the pyramid's level 1, else its own. The colour is the
+// texel's own wherever the surface shows purely.
 fn scene_layer_value(surface: SceneTexelSurface, texel: vec2<i32>, side: u32) -> SceneSurfaceSample {
     let pure = select(surface.weights.x, surface.weights.y, side == 1u);
     var own = surface.own;
@@ -315,9 +326,12 @@ fn scene_layer_value(surface: SceneTexelSurface, texel: vec2<i32>, side: u32) ->
     if pure > 0.0 {
         return own;
     }
-    let filled = scene_level_up(1u, texel, side);
+    var filled = scene_level_up(1u, texel, side);
     if filled.weight <= 0.0 {
         return own;
+    }
+    if select(surface.shows.x, surface.shows.y, side == 1u) > 0.0 {
+        filled.color = own.color;
     }
     return filled;
 }

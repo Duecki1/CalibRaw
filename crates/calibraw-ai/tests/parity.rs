@@ -658,7 +658,9 @@ impl Harness {
 
     fn probability(&self, request: AiMaskWorkerRequest) -> Output {
         let model = request.model;
-        let AiMaskResult::Probability(mask) = run_mask_job(request) else {
+        let (AiMaskResult::Probability(mask) | AiMaskResult::Sky { mask, .. }) =
+            run_mask_job(request)
+        else {
             panic!("a {} job returns a probability mask", model.noun());
         };
         Output::Mask(plane(&mask))

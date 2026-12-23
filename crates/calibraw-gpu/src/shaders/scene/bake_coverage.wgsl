@@ -458,6 +458,14 @@ fn bake_scene_coverage(@builtin(global_invocation_id) gid: vec3<u32>) {
         let between = shares.x * shares.y * gap * gap;
         if gap > log(1.0 + Bake::SCENE_BAND_RELIEF) && between > SCENE_EDGE_BIMODALITY * spread {
             kind |= SCENE_EDGE_DEPTH;
+            let own_depth = scene_log_depth(textureLoad(Bake::scene_geometry_tex, texel, 0).x);
+            let share = (own_depth - groups.x) / gap;
+            if share < Bake::SCENE_EDGE_DEPTH_SHARE {
+                kind |= Bake::SCENE_EDGE_OF_NEAR;
+            }
+            if share > 1.0 - Bake::SCENE_EDGE_DEPTH_SHARE {
+                kind |= Bake::SCENE_EDGE_OF_FAR;
+            }
         }
         near_depth = groups.x;
     }
@@ -469,6 +477,10 @@ fn bake_scene_coverage(@builtin(global_invocation_id) gid: vec3<u32>) {
         if model.found > 0.0 || model.crosses_near {
             kind |= SCENE_EDGE_SKY;
         }
+    }
+    if kind == SCENE_EDGE_SKY {
+        // The photo tells the two surfaces apart here, not the depth.
+        kind |= Bake::SCENE_EDGE_OF_NEAR | Bake::SCENE_EDGE_OF_FAR;
     }
     scene_store_edge(texel, kind, split);
     if kind == 0u {

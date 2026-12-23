@@ -319,6 +319,7 @@ impl CalibRawApp {
         }
         // Before the dispatch, which would keep the fitted graph busy.
         self.advance_mask_source_capture(frame);
+        self.request_wanted_content(frame);
         self.yield_preview_memory_to_ai(frame);
         self.apply_pending_preview_quality(frame);
         self.render_fitted_exposure();

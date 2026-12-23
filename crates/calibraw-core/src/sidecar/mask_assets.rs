@@ -165,6 +165,7 @@ pub(super) fn extract_mask_assets(edits: &mut EditState) -> Result<MaskAssets, S
                 sky_asset: add_image(sky)?,
                 normal_assets: [add_image(normal_x)?, add_image(normal_y)?],
                 normals_encoding: depth.normals().encoding(),
+                normals_version: migrations::scene_depth_normals::version(&depth),
                 camera: *depth.camera(),
             })
         }
@@ -287,6 +288,14 @@ fn decode_disparity_png(asset: &SidecarMaskAsset) -> Result<DisparityMap, Sideca
         .ok_or_else(|| SidecarError::Invalid("decompressed disparity is invalid".to_owned()))
 }
 
+/// The scene depth of a sidecar, if it has one.
+pub(super) struct RestoredSceneDepth {
+    pub(super) depth: Option<SceneDepth>,
+    /// Whether its normals differ from those stored
+    /// (`migrations::scene_depth_normals`).
+    pub(super) normals_migrated: bool,
+}
+
 /// Restores the generated masks of a sidecar in the current layout from its
 /// asset table, and returns its scene depth; every asset must be referenced.
 pub(super) fn restore_mask_assets(
@@ -295,7 +304,7 @@ pub(super) fn restore_mask_assets(
     references: &[SidecarMaskAssetRef],
     refine_references: &[SidecarRefineAssetRef],
     scene_depth: Option<&SidecarSceneDepth>,
-) -> Result<Option<SceneDepth>, SidecarError> {
+) -> Result<RestoredSceneDepth, SidecarError> {
     if assets.len() > MAX_MASK_ASSETS
         || references.len().saturating_add(refine_references.len()) > MAX_MASK_ASSET_REFS
     {
@@ -414,6 +423,7 @@ pub(super) fn restore_mask_assets(
             .clone()
             .ok_or_else(|| SidecarError::Invalid("mask asset is not an image".to_owned()))
     };
+    let mut normals_migrated = false;
     let scene_depth = scene_depth
         .map(|depth| {
             if !depth.camera.is_valid() {
@@ -427,13 +437,18 @@ pub(super) fn restore_mask_assets(
             .ok_or_else(|| {
                 SidecarError::Invalid("scene normal components differ in size".to_owned())
             })?;
-            SceneDepth::new(
-                decode_disparity_png(&assets[depth.disparity_asset])?,
-                image(depth.sky_asset)?,
-                normals,
-                depth.camera,
-            )
-            .ok_or_else(|| SidecarError::Invalid("scene depth is invalid".to_owned()))
+            let disparity = decode_disparity_png(&assets[depth.disparity_asset])?;
+            let sky = image(depth.sky_asset)?;
+            let migrated = migrations::scene_depth_normals::migrate(
+                depth.normals_version,
+                depth.normals_encoding,
+                &disparity,
+                &sky,
+                &depth.camera,
+            );
+            normals_migrated = migrated.is_some();
+            SceneDepth::new(disparity, sky, migrated.unwrap_or(normals), depth.camera)
+                .ok_or_else(|| SidecarError::Invalid("scene depth is invalid".to_owned()))
         })
         .transpose()?;
     let stack = Arc::make_mut(&mut edits.masks);
@@ -456,5 +471,8 @@ pub(super) fn restore_mask_assets(
             *slot = Some(image(reference.asset_index)?);
         }
     }
-    Ok(scene_depth)
+    Ok(RestoredSceneDepth {
+        depth: scene_depth,
+        normals_migrated,
+    })
 }

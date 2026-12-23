@@ -198,6 +198,14 @@ const SCENE_SKY_BAND_RADIUS: i32 = 32;
 // Kinds of edge, added: a depth edge and the sky's outline (NEAR.w, FAR.w).
 const SCENE_EDGE_DEPTH: u32 = 1u;
 const SCENE_EDGE_SKY: u32 = 2u;
+// Added to them: which surface the texel's own depth and normal are of. At a
+// depth edge that is one of them or neither, because the depth model draws the
+// step as a ramp a few of its pixels wide, beside the photo's outline as often
+// as on it. SCENE_EDGE_DEPTH_SHARE is how far from a surface's log depth, in
+// steps, a depth still counts as that surface's.
+const SCENE_EDGE_OF_NEAR: u32 = 4u;
+const SCENE_EDGE_OF_FAR: u32 = 8u;
+const SCENE_EDGE_DEPTH_SHARE: f32 = 0.2;
 // A depth edge: the farthest surface within SCENE_BAND_RADIUS lies more than
 // this fraction farther than the nearest, in the shading frame. A surface
 // seen at a grazing angle may pass it too; its two halves then shade alike.

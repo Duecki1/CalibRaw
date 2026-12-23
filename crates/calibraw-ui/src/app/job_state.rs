@@ -226,6 +226,9 @@ pub(crate) struct AiState {
     /// image that has since changed. Persisted as `ai_masks_need_update`.
     pub(crate) update_needed: bool,
     pub(crate) update: Option<AiUpdate>,
+    /// Results that edits of the open photo came to depend on, requested once
+    /// no other job runs (`CalibRawApp::request_new_content_dependencies`).
+    pub(super) wanted: VecDeque<calibraw_ai::models::masks::AiMaskModel>,
     /// Decided as each content job starts, see `ai_holds_preview_memory`.
     pub(super) needs_preview_memory: bool,
     pub(crate) runtime_mode: OnnxRuntimeMode,

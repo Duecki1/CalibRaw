@@ -35,6 +35,7 @@ pub mod remove;
 mod rendered_loader;
 mod scene_depth;
 pub use scene_depth::{DepthSelectionMap, DisparityMap, SceneCamera, SceneDepth};
+mod scene_normals;
 mod scratch_pool;
 mod sensor_defects;
 pub use sensor_defects::remove_hot_pixels;

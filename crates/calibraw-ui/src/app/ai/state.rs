@@ -10,7 +10,10 @@ impl MaskState {
     pub(super) fn generated_cache(&self, model: AiMaskModel) -> Option<AiMaskResult> {
         match model {
             AiMaskModel::Subject => self.subject_cache.clone().map(AiMaskResult::Probability),
-            AiMaskModel::Sky => self.sky_cache.clone().map(AiMaskResult::Probability),
+            AiMaskModel::Sky => self
+                .sky_cache
+                .clone()
+                .map(|mask| AiMaskResult::Sky { mask, depth: None }),
             AiMaskModel::Depth => self.depth_cache.clone().map(AiMaskResult::SceneDepth),
         }
     }
@@ -21,8 +24,10 @@ impl MaskState {
         self.depth_cache = None;
     }
 
+    /// Fills the caches from the restored edit. A result they hold already is
+    /// kept: it was made from the image as it is, since a change of that empties
+    /// them, and an undone effect finds it when it is added again.
     pub(in crate::app) fn restore_generated_caches(&mut self) {
-        self.depth_cache = self.stack.scene_depth.clone();
         let cached = |model| {
             self.stack
                 .masks
@@ -34,8 +39,12 @@ impl MaskState {
                     _ => None,
                 })
         };
-        self.subject_cache = cached(AiMaskModel::Subject);
-        self.sky_cache = cached(AiMaskModel::Sky);
+        let subject = cached(AiMaskModel::Subject);
+        let sky = cached(AiMaskModel::Sky);
+        let depth = self.stack.scene_depth.clone();
+        self.subject_cache = self.subject_cache.take().or(subject);
+        self.sky_cache = self.sky_cache.take().or(sky);
+        self.depth_cache = self.depth_cache.take().or(depth);
     }
 
     /// Clear mask interaction state and derived caches without changing the stack.
@@ -420,7 +429,7 @@ impl CalibRawApp {
 
     pub(crate) fn note_mask_source_changed(&mut self) {
         self.invalidate_generated_mask_sources();
-        self.ai.update_needed = !self.masks.stack.content_dependencies().is_empty();
+        self.ai.update_needed = self.holds_content_results();
     }
 
     pub(crate) fn note_lens_correction_changed_for_masks(&mut self) {

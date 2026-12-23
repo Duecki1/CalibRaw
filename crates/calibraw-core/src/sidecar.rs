@@ -53,7 +53,8 @@ pub use size_limits::*;
 // Schema 14 adds the Glow's Shape style and keeps mixer Hue from pushing the colours ahead of a
 // move (`migrations::mixer_hue`).
 // Schema 15 adds octahedral `SceneNormals` (`normals_encoding`) and marks older scene-depth
-// sidecars as needing an AI update (`migrations::scene_depth_model`).
+// sidecars as needing an AI update (`migrations::scene_depth_model`); `normals_version` tells
+// normals development builds saved from today's (`migrations::scene_depth_normals`).
 // Schema 16 adds the scale of Depth Range masks (`migrations::depth_range_scale`).
 // Edits use the oldest schema that holds them (`migrations::older_readers`).
 pub const SIDECAR_SCHEMA_VERSION: u32 = 16;
@@ -557,6 +558,13 @@ struct SidecarSceneDepth {
     /// (legacy XY encoding).
     #[serde(default, skip_serializing_if = "is_legacy_normal_encoding")]
     normals_encoding: SceneNormalEncoding,
+    /// How octahedral normals were derived
+    /// (`migrations::scene_depth_normals`).
+    #[serde(
+        default,
+        skip_serializing_if = "migrations::scene_depth_normals::is_left_out"
+    )]
+    normals_version: u8,
     camera: SceneCamera,
 }
 
@@ -806,15 +814,14 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
         .transpose()?
         .flatten();
     let depth_migrated = legacy_depth.is_some();
-    let scene_depth = restore_mask_assets(
+    let restored_depth = restore_mask_assets(
         &mut document.edits,
         &document.mask_assets,
         &document.mask_asset_refs,
         &document.refine_asset_refs,
         document.scene_depth.as_ref(),
-    )?
-    .or(legacy_depth);
-    Arc::make_mut(&mut document.edits.masks).set_scene_depth(scene_depth);
+    )?;
+    Arc::make_mut(&mut document.edits.masks).set_scene_depth(restored_depth.depth.or(legacy_depth));
     let depth_model_migrated =
         migrations::scene_depth_model::migrate(&mut document.edits, header.schema_version);
     restore_remove_assets(
@@ -860,6 +867,7 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
         stored: StoredEdits::in_sidecar(document.edit_fingerprint),
         migrated: depth_migrated
             || depth_model_migrated
+            || restored_depth.normals_migrated
             || edits_migrated
             || profile_tone_curve_migrated,
     })

@@ -1,7 +1,9 @@
 //! Refreshing everything an edit derives from image content (AI masks, scene
 //! depth for masks and effects, and range-mask sources) after that image
 //! changed. Updates only run when the user asks for one; source changes,
-//! loads and pastes just mark the results stale.
+//! loads and pastes just mark the results stale. A result that an edit newly
+//! needs, such as scene depth for a first depth effect, comes from the cache or
+//! is made at once, or as soon as the running job ends.
 
 use super::*;
 use crate::i18n::tr;
@@ -35,12 +37,12 @@ impl AiUpdate {
 
 impl AiUpdateStep {
     fn plan(dependencies: &ContentDependencies) -> VecDeque<Self> {
-        // The sky after the depth, whose result may already hold it
-        // (`CalibRawApp::known_sky`).
+        // The depth after the sky, whose model may already have made it
+        // (`AiMaskResult::Sky`).
         let generated = [
             (dependencies.subject, AiMaskModel::Subject),
-            (dependencies.scene_depth, AiMaskModel::Depth),
             (dependencies.sky, AiMaskModel::Sky),
+            (dependencies.scene_depth, AiMaskModel::Depth),
         ];
         generated
             .into_iter()
@@ -62,10 +64,18 @@ impl AiUpdateStep {
 }
 
 impl CalibRawApp {
-    /// Content results are stale, or something requires scene depth that the
-    /// image does not have yet.
+    /// Content results the edit depends on are stale, or something requires
+    /// scene depth that the image does not have yet.
     pub(crate) fn ai_update_needed(&self) -> bool {
-        self.ai.update_needed || self.masks.stack.scene_depth_missing()
+        (self.ai.update_needed && !self.masks.stack.content_dependencies().is_empty())
+            || self.masks.stack.scene_depth_missing()
+    }
+
+    /// Whether the edit holds anything derived from the image. Scene depth
+    /// stays with it after the last effect that used it is gone.
+    pub(in crate::app) fn holds_content_results(&self) -> bool {
+        self.masks.stack.scene_depth.is_some()
+            || !self.masks.stack.content_dependencies().is_empty()
     }
 
     pub(crate) fn ai_update_busy(&self) -> bool {
@@ -184,7 +194,14 @@ impl CalibRawApp {
                 continue;
             }
             let feature = match step {
-                AiUpdateStep::Generated(model) => generated_feature(model),
+                AiUpdateStep::Generated(model) => {
+                    // The update cleared the caches: an earlier step made it.
+                    if let Some(result) = self.masks.generated_cache(model) {
+                        self.apply_generated_mask(model, result);
+                        continue;
+                    }
+                    generated_feature(model)
+                }
                 AiUpdateStep::Object(source) => {
                     self.ai.object_pending_target = Some(ObjectTarget::Edit(source));
                     AiFeature::Object
@@ -259,6 +276,14 @@ impl CalibRawApp {
 
     fn save_completed_ai_update(&mut self) {
         self.ai.update_needed = false;
+        // Nothing marks scene depth as stale from here on. What no effect
+        // uses was not refreshed, and is made again when one needs it.
+        if self.masks.stack.scene_depth != self.masks.depth_cache
+            && !self.masks.stack.content_dependencies().scene_depth
+        {
+            self.masks.stack.set_scene_depth(None);
+            self.mark_mask_adjustments_dirty();
+        }
         // Refreshing may reproduce identical pixels, leaving the edit revision
         // unchanged. Still persist the cleared flag, including after a pending
         // save that captured the old flag.
@@ -267,6 +292,7 @@ impl CalibRawApp {
 
     pub(in crate::app) fn cancel_ai_update(&mut self) {
         self.ai.update = None;
+        self.ai.wanted.clear();
         self.ai.object_pending_target = None;
         self.ai.people.pending.clear();
         self.ai.update_needed = true;
@@ -287,34 +313,87 @@ impl CalibRawApp {
         self.ai.people.pending.clear();
     }
 
+    /// A `model` job outside an update made its result. Where the edit derives
+    /// nothing else from the image, nothing is stale any more.
+    pub(super) fn note_content_refreshed(&mut self, model: AiMaskModel) {
+        let stack = &self.masks.stack;
+        let mut others = stack.content_dependencies();
+        match model {
+            AiMaskModel::Subject => others.subject = false,
+            AiMaskModel::Sky => others.sky = false,
+            // Depth Range masks also read the photo, which the job left as is.
+            AiMaskModel::Depth => {
+                others.scene_depth = stack
+                    .masks
+                    .iter()
+                    .flat_map(|mask| &mask.components)
+                    .any(|component| component.kind == MaskKind::DepthRange);
+            }
+        }
+        if self.ai.update_needed && others.is_empty() {
+            self.save_completed_ai_update();
+        }
+    }
+
     /// Requests content an edit newly depends on, such as scene depth after
-    /// depth fog is turned on. Results that were already required are left
-    /// to the update flow, so reloads and pastes never start a model.
+    /// depth fog is turned on, now or once the running job ends. Results that
+    /// were already required are left to the update flow, so reloads and
+    /// pastes never start a model.
     pub(crate) fn request_new_content_dependencies(
         &mut self,
         before: &ContentDependencies,
         frame: &eframe::Frame,
     ) {
-        if self.ai_update_busy() || self.foreground_operation_active() {
-            return;
-        }
         let now = self.masks.stack.content_dependencies();
         let newly_required = [
             (now.subject && !before.subject, AiMaskModel::Subject),
             (now.sky && !before.sky, AiMaskModel::Sky),
             (now.scene_depth && !before.scene_depth, AiMaskModel::Depth),
         ];
-        if let Some((_, model)) = newly_required
-            .into_iter()
-            .find(|&(new, model)| new && self.generated_result_missing(model))
-        {
-            let _ = self.request_generated_mask(model, frame);
+        for (new, model) in newly_required {
+            if new
+                && self.generated_result_missing(model)
+                && !self.generated_mask_requested(model)
+                && !self.ai.wanted.contains(&model)
+            {
+                self.ai.wanted.push_back(model);
+            }
+        }
+        self.request_wanted_content(frame);
+    }
+
+    /// Requests the results edits came to depend on, unless a job runs that
+    /// has to end first. Each is asked for once: declined or failed, it is
+    /// left to the update flow.
+    pub(in crate::app) fn request_wanted_content(&mut self, frame: &eframe::Frame) {
+        while !self.ai_update_busy() && !self.foreground_operation_active() {
+            let Some(model) = self.ai.wanted.pop_front() else {
+                return;
+            };
+            // The edit may be undone by now, or another job have made it.
+            let needed = AiUpdateStep::Generated(model)
+                .still_needed(&self.masks.stack.content_dependencies());
+            if needed && self.generated_result_missing(model) {
+                let _ = self.request_generated_mask(model, frame);
+            }
         }
     }
 
+    /// Whether `model`'s job runs or waits for its source or the consent.
+    fn generated_mask_requested(&self, model: AiMaskModel) -> bool {
+        let feature = generated_feature(model);
+        self.foreground_operation_is(ForegroundOperationKind::Ai(feature))
+            || self.ai_consent_is_for(feature)
+            || self.generated_mask_waits_for_source(model)
+    }
+
+    /// Whether the edit has no result of `model` for the image as it is.
     fn generated_result_missing(&self, model: AiMaskModel) -> bool {
         if model == AiMaskModel::Depth {
-            return self.masks.stack.scene_depth.is_none();
+            // The edit's own may be stale, or of another quality: it stays
+            // when the last effect that used it is gone.
+            return self.masks.depth_cache.is_none()
+                || self.masks.depth_cache != self.masks.stack.scene_depth;
         }
         self.masks
             .stack
@@ -325,5 +404,76 @@ impl CalibRawApp {
                 generated_mask_model(component.kind) == Some(model)
                     && matches!(component.geometry, MaskGeometry::Ai { mask: None, .. })
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pipeline::MaskEffect;
+    use calibraw_ai::pipeline::{DisparityMap, SceneCamera, SceneDepth, SceneNormals};
+    use moduwu_design::ScreenLayout;
+
+    /// A depth effect takes the photo's depth where it was made from the photo
+    /// as it is, also after an undo, and has it made otherwise: also when a job
+    /// runs as the effect is added, or the edit still holds older depth.
+    #[test]
+    fn a_new_depth_effect_gets_depth_of_the_photo_as_it_is() {
+        let map = MaskImage::new(2, 1, vec![128, 128]).unwrap();
+        let depth = SceneDepth::new(
+            DisparityMap::new(2, 1, vec![20_000, 65_535]).unwrap(),
+            map.clone(),
+            SceneNormals::new_octahedral(map.clone(), map).unwrap(),
+            SceneCamera {
+                focal_tan: 0.4,
+                fit: [1.0, 0.0],
+                anchors: [1.0, 0.3],
+                frame_relief: 2.0,
+            },
+        )
+        .unwrap();
+        let frame = eframe::Frame::_new_kittest();
+        let mut app = CalibRawApp::empty(&egui::Context::default());
+        let add_relight = |app: &mut CalibRawApp| {
+            app.masks.stack.global_effects.clear();
+            let before = app.masks.stack.content_dependencies();
+            assert!(app.add_global_effect(MaskEffect::Relight, ScreenLayout::Horizontal));
+            app.request_new_content_dependencies(&before, &frame);
+        };
+
+        let (_sender, receiver) = mpsc::channel::<AiMaskEvent>();
+        assert!(app.begin_foreground_operation(ForegroundOperation {
+            kind: ForegroundOperationKind::Ai(AiFeature::Subject),
+            document_id: app.persistence.document_generation,
+            cancellation: Arc::new(AtomicBool::new(false)),
+            progress: ForegroundProgress::indeterminate("Testing"),
+            cancelling: false,
+            receiver: ForegroundOperationReceiver::AiMask(receiver),
+            context: ForegroundOperationContext::AiMask,
+        }));
+        add_relight(&mut app);
+        assert!(!app.mask_source_pending(), "a job runs");
+        app.foreground_operation = None;
+        app.request_wanted_content(&frame);
+        assert!(app.generated_mask_requested(AiMaskModel::Depth));
+
+        // The result joins the step that added the effect: one undo takes both
+        // back, and the photo's depth is there for the next effect.
+        app.masks.forget_source();
+        app.commit_edit_history_now();
+        assert!(
+            app.apply_generated_mask(AiMaskModel::Depth, AiMaskResult::SceneDepth(depth.clone()))
+        );
+        app.commit_edit_history_now();
+        app.undo_edit();
+        assert!(app.masks.stack.global_effects.is_empty());
+        add_relight(&mut app);
+        assert_eq!(app.masks.stack.scene_depth.as_ref(), Some(&depth));
+        assert!(!app.generated_mask_requested(AiMaskModel::Depth));
+
+        app.masks.stack.global_effects.clear();
+        app.note_mask_source_changed();
+        add_relight(&mut app);
+        assert!(app.generated_mask_requested(AiMaskModel::Depth));
     }
 }

@@ -684,6 +684,7 @@ impl InputBindingSources {
                 mask_sampler: &self.mask_sampler,
                 scene_bake_uniforms: inputs.scene_bake.uniforms,
                 scene_bake_layers: inputs.scene_bake.layers,
+                scene_working_image: inputs.scene_bake.working,
             },
         );
         let scene_preparation = create_bind_group(

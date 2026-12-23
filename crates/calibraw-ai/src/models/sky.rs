@@ -1,7 +1,7 @@
 //! Sky masks: from SkySeg U2Net at Low quality, from the sky that the scene
 //! depth model predicts beside the depth at High.
 
-use super::depth::{self, SceneDepthQuality};
+use super::depth::{self, RawScene, SceneDepthQuality};
 use super::false_sky::{DoubtfulSky, SECOND_LOOK};
 use super::masks::mask_model_retention;
 use super::{mask_refine, normalized_rgb_input};
@@ -85,30 +85,32 @@ impl SkyMaskQuality {
     }
 }
 
-/// The sky of `image`, one probability per pixel, from `quality`'s model.
+/// The sky of `image`, one probability per pixel, from `quality`'s model, and
+/// what the scene depth model predicted with it at High.
 pub(super) fn sky_mask(
     model_path: &Path,
     quality: SkyMaskQuality,
     image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
     check_cancelled: impl Fn() -> Result<()>,
-) -> Result<Vec<u8>> {
-    let sky = match quality {
-        SkyMaskQuality::Low => skyseg(model_path, image)?,
+) -> Result<(Vec<u8>, Option<RawScene>)> {
+    let (sky, scene) = match quality {
+        SkyMaskQuality::Low => (skyseg(model_path, image)?, None),
         SkyMaskQuality::High => {
             let quality = SkyMaskQuality::DEPTH_QUALITY;
             // Both looks in one lease: phones unload the model after it.
             depth::with_depth_model(model_path, quality, |model| {
-                let sky = depth::scene_sky(model, quality, image)?;
-                let Some(doubtful) = DoubtfulSky::find(&sky) else {
-                    return Ok(sky);
-                };
-                check_cancelled()?;
-                second_look(model, doubtful, &sky, image)
+                let scene = depth::raw_scene(model, quality, image)?;
+                let mut sky = scene.sky()?;
+                if let Some(doubtful) = DoubtfulSky::find(&sky) {
+                    check_cancelled()?;
+                    sky = second_look(model, doubtful, &sky, image)?;
+                }
+                Ok((sky, Some(scene)))
             })?
         }
     };
     check_cancelled()?;
-    at_photo_edges(&sky, image)
+    Ok((at_photo_edges(&sky, image)?, scene))
 }
 
 /// `sky`, the photo's from [`SkyMaskQuality::sky_of`], as High makes it:
