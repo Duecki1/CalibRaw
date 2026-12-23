@@ -70,6 +70,14 @@ pub(super) struct FileBatchExportJob {
     pub(super) destination: LibraryExportDestination,
 }
 
+impl FileBatchExportJob {
+    pub(super) fn sidecar_target(&self) -> crate::sidecar::SidecarTarget {
+        crate::sidecar::SidecarTarget::Desktop {
+            raw_path: self.source.clone(),
+        }
+    }
+}
+
 /// One photo of a library batch export.
 #[derive(Clone, Debug)]
 pub(super) enum LibraryBatchExportJob {
@@ -136,6 +144,13 @@ pub(crate) struct AndroidLibraryExportTarget {
 impl AndroidLibraryExportTarget {
     pub(super) fn display_name(&self) -> &str {
         &self.display_name
+    }
+
+    pub(super) fn sidecar_target(&self) -> crate::sidecar::SidecarTarget {
+        crate::sidecar::SidecarTarget::Android {
+            raw_uri: self.uri.clone(),
+            display_name: self.display_name.clone(),
+        }
     }
 }
 
@@ -219,8 +234,12 @@ pub(crate) struct LibraryAiMaskRefreshState {
     pub(super) cancel_requested: bool,
 }
 
-#[derive(Debug)]
 pub(crate) struct LibraryBatchExportState {
+    /// The batch exports nothing before its photos' saved edits are checked.
+    pub(super) edits_check: processing_export::BatchEditsCheck,
+    /// What a folder batch's worker exports once the check has passed; a
+    /// media-library batch starts each export itself.
+    pub(super) folder_request: Option<processing_export::DesktopLibraryBatchExportRequest>,
     pub(super) pending: VecDeque<LibraryBatchExportJob>,
     pub(super) current: Option<LibraryBatchExportJob>,
     pub(super) total: usize,

@@ -41,9 +41,9 @@ impl CalibRawApp {
     /// Where the platform runs long tasks in a service, exports and merges
     /// show their progress as a blocking dialog; the input blocker of
     /// `android_foreground_task_active` covers the rest of the app. Returns
-    /// without a task.
+    /// without a task, and while a batch export asks about its photos.
     pub(crate) fn show_background_task_dialog(&mut self, ctx: &egui::Context) {
-        if !self.caps().tasks_run_in_service {
+        if !self.caps().tasks_run_in_service || self.batch_edits_question().is_some() {
             return;
         }
         let Some(task) = self.background_tasks().into_iter().next() else {

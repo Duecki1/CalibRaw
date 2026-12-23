@@ -286,6 +286,11 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             Ok(None) | Err(_) => crate::sidecar::StoredEdits::None,
         })
     });
+    let sidecar_unreadable = loaded_sidecar
+        .as_ref()
+        .err()
+        .filter(|_| reload_edits.is_none())
+        .map(ToString::to_string);
     let edits = InitialEdits::resolve(
         reload_edits,
         editing_time_override_ms,
@@ -606,6 +611,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             hot_pixels_removed,
             sidecar_target,
             document_generation,
+            sidecar_unreadable,
             sidecar_warning,
             sidecar_needs_rewrite,
             editing_time_ms,
@@ -935,7 +941,7 @@ impl InitialEdits {
                     editing_time_ms: loaded.editing_time_ms,
                     sidecar_needs_rewrite: loaded.migrated,
                     camera_match: loaded.edits.camera_match,
-                    ..Self::defaults(default_exposure, None)
+                    ..Self::defaults(default_exposure)
                 }
             }
             Ok(Some(loaded)) => {
@@ -953,18 +959,12 @@ impl InitialEdits {
                     )
                 }
             }
-            Ok(None) => Self::defaults(default_exposure, None),
+            Ok(None) => Self::defaults(default_exposure),
             // Saving replaces the unreadable sidecar, whose start is lost.
-            Err(error) => Self {
+            Err(_) => Self {
                 starts_unedited: false,
                 start: Some(DocumentStart::Settled(SidecarStart::Keep)),
-                ..Self::defaults(
-                    default_exposure,
-                    Some(tr_fmt(
-                        "Could not load this RAW's sidecar; using default edits: {error}",
-                        &[("error", &error)],
-                    )),
-                )
+                ..Self::defaults(default_exposure)
             },
         }
     }
@@ -993,7 +993,7 @@ impl InitialEdits {
         }
     }
 
-    fn defaults(exposure: ExposureParams, sidecar_warning: Option<String>) -> Self {
+    fn defaults(exposure: ExposureParams) -> Self {
         Self {
             exposure,
             masks: MaskStack::default(),
@@ -1004,7 +1004,7 @@ impl InitialEdits {
             ai_masks_need_update: false,
             geometry: GeometryTransform::default(),
             editing_time_ms: 0,
-            sidecar_warning,
+            sidecar_warning: None,
             sidecar_needs_rewrite: false,
             use_adaptive_detail_defaults: true,
             starts_unedited: true,

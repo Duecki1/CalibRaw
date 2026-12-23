@@ -38,7 +38,7 @@ use crate::platform::PlatformCaps;
 use crate::sidecar::{PhotoFlag, PhotoReview};
 use crate::ui::photo_flight::Thumbnail;
 use crate::ui::tile_map::{TileMap, TileStage};
-use eframe::egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
+use eframe::egui_wgpu::{RenderState, Renderer, RendererOptions, ScreenDescriptor, SurfaceConfig};
 use std::process::Command;
 
 const CHILD_ROOT: &str = "CALIBRAW_UI_REVIEW_CHILD_ROOT";
@@ -299,6 +299,10 @@ enum Setup {
     ExportWatermark,
     /// The Subject mask's model downloading, in the blocking progress dialog.
     AiProgress,
+    /// The open photo's sidecar is damaged, so its edits were not saved.
+    DamagedSidecar,
+    /// A batch export of a photo whose sidecar is damaged.
+    UnreadableBatchEdits,
     /// A Nikon HE* photo, which CalibRaw does not decode.
     FormatNotSupported,
     /// First-run setup open on this step, as a new user meets it at start-up.
@@ -347,7 +351,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 90] = [
+const CASES: [Case; 92] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -786,6 +790,18 @@ const CASES: [Case; 90] = [
         ..case("ai-progress", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
+        setup: Setup::DamagedSidecar,
+        ..case("damaged-sidecar", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::UnreadableBatchEdits,
+        ..case(
+            "unreadable-batch-edits",
+            AppTab::Develop,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
         setup: Setup::FormatNotSupported,
         ..case(
             "format-not-supported",
@@ -851,7 +867,11 @@ impl Case {
                 | Setup::ExportWatermark
                 | Setup::MasksEmpty
                 | Setup::RetouchStrokes => true,
-                Setup::AiProgress | Setup::FormatNotSupported | Setup::FirstRun(_) => true,
+                Setup::AiProgress
+                | Setup::DamagedSidecar
+                | Setup::UnreadableBatchEdits
+                | Setup::FormatNotSupported
+                | Setup::FirstRun(_) => true,
                 Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
             }
     }
@@ -1004,6 +1024,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
     std::fs::create_dir_all(&empty_presets).unwrap();
     let library_folder = root.join("library-photos");
     let library_photos = seed_library_photos(&library_folder);
+    let damaged_photo = seed_damaged_photo(&root.join("damaged"), &library_photos[0]);
 
     eprintln!(
         "Capturing {} GPU UI screenshots in {}",
@@ -1593,6 +1614,53 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             context: ForegroundOperationContext::AiMask,
                         });
                     }
+                    Setup::DamagedSidecar => {
+                        app.persistence.sidecar_target =
+                            Some(crate::sidecar::SidecarTarget::Desktop {
+                                raw_path: damaged_photo.clone(),
+                            });
+                        app.save_edits_now();
+                        wait_for(&name, || {
+                            app.poll_sidecar_save();
+                            app.persistence.sidecar_recovery.is_some()
+                        });
+                    }
+                    Setup::UnreadableBatchEdits => {
+                        // Only the batch reads the frame's GPU; the other
+                        // cases draw without one.
+                        frame.wgpu_render_state = Some(RenderState {
+                            adapter: adapter.clone(),
+                            available_adapters: Vec::new(),
+                            instance: instance.clone(),
+                            device: device.clone(),
+                            queue: queue.clone(),
+                            target_format: wgpu::TextureFormat::Rgba8Unorm,
+                            renderer: Arc::new(egui::mutex::RwLock::new(Renderer::new(
+                                &device,
+                                wgpu::TextureFormat::Rgba8Unorm,
+                                RendererOptions::default(),
+                            ))),
+                            surface_config: SurfaceConfig::LOW_LATENCY,
+                        });
+                        app.start_library_exports(
+                            vec![(
+                                damaged_photo.clone(),
+                                LibraryExportDestination::InFolder {
+                                    folder: root.join("damaged"),
+                                    stem: "export".to_owned(),
+                                },
+                            )],
+                            ExportSettings::default(),
+                            ExportFormat::Jpeg,
+                            ExportOverride::default(),
+                            &frame,
+                        );
+                        frame.wgpu_render_state = None;
+                        wait_for(&name, || {
+                            app.poll_batch_edits_check();
+                            app.batch_edits_question().is_some()
+                        });
+                    }
                     Setup::FormatNotSupported => {
                         app.ui.unsupported_file_dialog = Some(UnsupportedFileDialog {
                             label: "DSC_0042.NEF".to_owned(),
@@ -2156,6 +2224,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 app.develop_ui.side_panel_tab = crate::app::SidePanelTab::History;
                 app.export.task = None;
+                app.export.batch = None;
+                if case.setup == Setup::DamagedSidecar {
+                    app.persistence.sidecar_target = None;
+                    app.persistence.sidecar_failed_revision = None;
+                    app.persistence.sidecar_recovery = None;
+                    app.persistence.sidecar_save_error_dialog = None;
+                    app.ui.notice = None;
+                }
                 if case.setup == Setup::ExportFrame {
                     app.apply_frame_action(crate::app::FrameAction::SetEnabled(false));
                     app.apply_frame_action(crate::app::FrameAction::Configure(
@@ -2627,6 +2703,31 @@ fn seed_library_photos(folder: &Path) -> Vec<PathBuf> {
             path
         })
         .collect()
+}
+
+/// Copies `photo` into `folder` with a sidecar cut off while it was written.
+fn seed_damaged_photo(folder: &Path, photo: &Path) -> PathBuf {
+    std::fs::create_dir_all(folder).unwrap();
+    let copy = folder.join(photo.file_name().unwrap());
+    std::fs::copy(photo, &copy).expect("copy review library photo");
+    std::fs::write(
+        crate::sidecar::sidecar_path_for_raw(&copy),
+        r#"{"format":"CalibRaw edit sidecar","schema_ver"#,
+    )
+    .expect("write damaged review sidecar");
+    copy
+}
+
+/// Polls `done` until a worker's result is in.
+fn wait_for(name: &str, mut done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(
+            started.elapsed() < LIBRARY_TIMEOUT,
+            "{name}: no worker result within {LIBRARY_TIMEOUT:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn seed_presets(folder: &Path) {

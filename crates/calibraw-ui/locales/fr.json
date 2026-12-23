@@ -1818,7 +1818,7 @@
   "This is optional and disabled by default. You can change it later in Settings.": "Cette option est facultative et désactivée par défaut. Vous pourrez la modifier plus tard dans les paramètres.",
   "This mask has no shape data.": "Ce masque ne contient aucune donnée de forme.",
   "This ONNX Runtime could not be loaded safely: {error}": "Impossible de charger ONNX Runtime en toute sécurité : {error}",
-  "This sidecar uses an unsupported format or version. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Ce fichier annexe utilise un format ou une version non pris en charge. Vous pouvez sauvegarder son contenu exact et créer un nouveau fichier annexe avec les retouches actuellement en mémoire. Son ancienne note d’évaluation ne sera pas conservée.",
+  "This sidecar is damaged or was saved by a newer version of CalibRaw. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Ce fichier annexe est endommagé ou a été enregistré par une version plus récente de CalibRaw. Vous pouvez sauvegarder son contenu exact et créer un nouveau fichier annexe avec les retouches actuellement en mémoire. Son ancienne note d’évaluation ne sera pas conservée.",
   "thumbnail asset disappeared from the catalog": "l’élément de vignette a disparu du catalogue",
   "Thumbnail cache": "Cache des vignettes",
   "Thumbnail cache cleared. Rebuilding previews…": "Cache des vignettes vidé. Reconstruction des aperçus…",
@@ -2515,5 +2515,11 @@
   "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "Les retouches enregistrées de {photo} ont changé pendant que la photo était ouverte, par exemple sur un appareil synchronisé. Vos retouches sont enregistrées et l’autre version a été conservée sous {location}. Pour utiliser cette version, choisissez « {import_edit} » puis sélectionnez ce fichier.",
   "Sky mask quality": "Qualité du masque du ciel",
   "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "S’applique aux nouveaux masques du ciel.\nFaible : SkySeg U2Net · le plus rapide\nÉlevé : le modèle de profondeur de scène · plus net autour des arbres et des bâtiments ; plus lent, sauf si la profondeur de scène de la photo a été créée avec la qualité la plus élevée",
-  "Using the sky from the photo's scene depth…": "Utilisation du ciel de la profondeur de scène de la photo…"
+  "Using the sky from the photo's scene depth…": "Utilisation du ciel de la profondeur de scène de la photo…",
+  "Checking saved edits…": "Vérification des retouches enregistrées…",
+  "Saved edits cannot be read": "Retouches illisibles",
+  "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "Les retouches enregistrées de {photo} sont illisibles. Si vous continuez, la photo sera exportée sans elles.",
+  "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "Les retouches enregistrées de {count} photos sont illisibles. Si vous continuez, ces photos seront exportées sans elles.",
+  "{name}: the saved edits could not be read: {error}": "{name} : impossible de lire les retouches enregistrées : {error}",
+  "Could not save edits": "Retouches non enregistrées"
 }

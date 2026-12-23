@@ -602,7 +602,23 @@ impl CalibRawApp {
                 self.develop.target_exposure = self.preview_exposure();
                 self.develop.target_look = self.preview_look();
                 self.preview.pending_stage = None;
-                match loaded.sidecar_warning {
+                // The batch that opened the photo asked about its edits, or
+                // reports them.
+                let batch_photo = batch_owned_load && self.caps().has_media_library();
+                let mut warning = loaded
+                    .sidecar_unreadable
+                    .as_ref()
+                    .filter(|_| !batch_photo)
+                    .map(|error| {
+                        tr_fmt(
+                            "Could not load this RAW's sidecar; using default edits: {error}",
+                            &[("error", error)],
+                        )
+                    });
+                if let Some(other) = &loaded.sidecar_warning {
+                    append_notice(&mut warning, other);
+                }
+                match warning {
                     Some(warning) if warning != sidecar_migrated_notice() => {
                         self.report_error(ErrorKind::PhotoOpenedWithProblems, warning);
                     }
@@ -634,7 +650,7 @@ impl CalibRawApp {
                 }
                 self.on_library_ai_mask_refresh_load_finished(true, frame);
                 if batch_owned_load {
-                    self.on_library_batch_load_finished(true, frame);
+                    self.on_library_batch_photo_opened(loaded.sidecar_unreadable.as_deref(), frame);
                 }
             }
             Err(error) => {

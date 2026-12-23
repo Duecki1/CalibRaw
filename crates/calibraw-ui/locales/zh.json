@@ -1726,7 +1726,7 @@
   "This folder name cannot be edited as text.": "无法以文本形式编辑此文件夹名称。",
   "This is optional and disabled by default. You can change it later in Settings.": "此项为可选功能，默认关闭。你可以稍后在“设置”中更改。",
   "This mask has no shape data.": "此蒙版没有形状数据。",
-  "This sidecar uses an unsupported format or version. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "此边车文件使用不受支持的格式或版本。你可以备份其完整内容，并根据当前内存中的编辑创建新的边车文件。之前的审核评分不会保留。",
+  "This sidecar is damaged or was saved by a newer version of CalibRaw. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "此边车文件已损坏，或由较新版本的 CalibRaw 保存。你可以备份其完整内容，并根据当前内存中的编辑创建新的边车文件。之前的审核评分不会保留。",
   "Thumbnail cache": "缩略图缓存",
   "Thumbnail cache cleared. Rebuilding previews…": "已清除缩略图缓存。正在重建预览…",
   "Thumbnail size": "缩略图大小",
@@ -2515,5 +2515,11 @@
   "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo} 打开期间，其已保存的编辑发生了更改，例如在同步的设备上。你的编辑已保存，另一个版本已保留为 {location}。要使用该版本，请选择“{import_edit}”，然后选取此文件。",
   "Sky mask quality": "天空蒙版质量",
   "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "应用于新生成的天空蒙版。\n低：SkySeg U2Net · 最快\n高：场景深度模型 · 树木和建筑物周围更干净；除非照片的场景深度已以最高质量生成，否则耗时更长",
-  "Using the sky from the photo's scene depth…": "正在使用照片场景深度中的天空…"
+  "Using the sky from the photo's scene depth…": "正在使用照片场景深度中的天空…",
+  "Checking saved edits…": "正在检查已保存的编辑…",
+  "Saved edits cannot be read": "无法读取已保存的编辑",
+  "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "无法读取 {photo} 已保存的编辑。如果继续，将不应用这些编辑导出该照片。",
+  "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "无法读取 {count} 张照片已保存的编辑。如果继续，将不应用这些编辑导出这些照片。",
+  "{name}: the saved edits could not be read: {error}": "{name}：无法读取已保存的编辑：{error}",
+  "Could not save edits": "无法保存编辑"
 }

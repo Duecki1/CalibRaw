@@ -122,14 +122,14 @@ pub fn keep_sidecar_copy(raw_path: &Path) -> Result<Option<PathBuf>, SidecarErro
 /// Preserve an unreadable or newer desktop sidecar before replacing it with a
 /// current-schema document. The caller must explicitly request this recovery.
 /// `known` is the open photo's, as for [`save_desktop_with_editing_time`].
-/// Returns the backup and the new sidecar.
+/// [`SavedSidecar::kept`] is the backup.
 pub fn backup_and_replace_desktop_sidecar(
     raw_path: &Path,
     edits: EditState,
     editing_time_ms: u64,
     start: EditFingerprint,
     known: &KnownEdits,
-) -> Result<(PathBuf, SavedSidecar), SidecarError> {
+) -> Result<SavedSidecar, SidecarError> {
     let _guard = SIDECAR_SAVE_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -141,12 +141,11 @@ pub fn backup_and_replace_desktop_sidecar(
     atomic_write(&path, &encoded.bytes)?;
     known.wrote(encoded.edits);
     remove_unused_companions(raw_path, companions);
-    let saved = SavedSidecar {
+    Ok(SavedSidecar {
         location: path.display().to_string(),
         edited: encoded.edited,
-        kept: None,
-    };
-    Ok((backup, saved))
+        kept: Some(backup.display().to_string()),
+    })
 }
 
 /// Which derived files beside a RAW its saved edit uses: the AI-denoise

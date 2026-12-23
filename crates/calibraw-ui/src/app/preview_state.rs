@@ -415,6 +415,9 @@ pub(crate) struct LoadedPreview {
     pub(super) hot_pixels_removed: bool,
     pub(super) sidecar_target: crate::sidecar::SidecarTarget,
     pub(super) document_generation: u64,
+    /// Why the photo's sidecar could not be read, which left it at its
+    /// defaults.
+    pub(super) sidecar_unreadable: Option<String>,
     pub(super) sidecar_warning: Option<String>,
     pub(super) sidecar_needs_rewrite: bool,
     pub(super) editing_time_ms: u64,

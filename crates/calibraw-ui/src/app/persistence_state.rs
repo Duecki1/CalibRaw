@@ -18,6 +18,9 @@ pub(crate) struct SidecarSaveRequest {
     pub(super) start: crate::sidecar::SidecarStart,
     /// The photo's [`PersistenceState::known_edits`].
     pub(super) known: crate::sidecar::KnownEdits,
+    /// The person chose to back up the sidecar, which cannot be read, and
+    /// save a new one in its place.
+    pub(super) replace_unreadable: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,12 +31,16 @@ pub(crate) struct SidecarSaveJob {
     /// The save carries a changed review to the photo's XMP
     /// ([`SidecarSaveRequest::review_changed`]).
     pub(super) review_changed: bool,
+    /// See [`SidecarSaveRequest::replace_unreadable`].
+    pub(super) replace_unreadable: bool,
 }
 
 pub(crate) struct SidecarSaveEvent {
     pub(super) job: SidecarSaveJob,
     pub(super) target: crate::sidecar::SidecarTarget,
     pub(super) result: Result<crate::sidecar::SavedSidecar, crate::sidecar::SidecarError>,
+    /// The failed save, when a backup and a new sidecar can still save it:
+    /// the sidecar in the way cannot be read.
     pub(super) recovery: Option<SidecarSaveRequest>,
 }
 

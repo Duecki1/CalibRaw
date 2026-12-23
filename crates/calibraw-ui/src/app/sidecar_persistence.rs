@@ -245,6 +245,7 @@ impl CalibRawApp {
             review_changed,
             start,
             known: self.persistence.known_edits.clone(),
+            replace_unreadable: false,
         };
         if let Some(index) = self
             .persistence
@@ -254,6 +255,8 @@ impl CalibRawApp {
         {
             request.explicit |= self.persistence.sidecar_pending[index].explicit;
             request.review_changed |= self.persistence.sidecar_pending[index].review_changed;
+            request.replace_unreadable |=
+                self.persistence.sidecar_pending[index].replace_unreadable;
             self.persistence.sidecar_pending[index] = request;
         } else {
             self.persistence.sidecar_pending.push_back(request);
@@ -415,6 +418,7 @@ impl CalibRawApp {
             revision: request.revision,
             explicit: request.explicit,
             review_changed: request.review_changed,
+            replace_unreadable: request.replace_unreadable,
         };
         let repaint = self.egui_ctx.clone();
         let (sender, receiver) = mpsc::channel();
@@ -426,7 +430,7 @@ impl CalibRawApp {
                 let recovery = request.clone();
                 let target = request.target.clone();
                 let result = save_sidecar_request(request, &*platform);
-                let recovery = matches!(&result, Err(crate::sidecar::SidecarError::Unsupported(_)))
+                let recovery = (result.is_err() && sidecar_unreadable(&target, &*platform))
                     .then_some(recovery);
                 let _ = sender.send(SidecarSaveEvent {
                     job,
@@ -530,14 +534,20 @@ impl CalibRawApp {
         if let Ok(saved) = &event.result {
             self.library
                 .show_saved_edit_state(&(&event.target).into(), saved.edited);
-            if let Some(kept) = &saved.kept {
-                self.report_kept_edits(&event.target, kept);
+            match &saved.kept {
+                Some(backup) if event.job.replace_unreadable => {
+                    self.ui.notice = Some(tr_fmt(
+                        "Sidecar backed up to {backup}. Edits saved in a new sidecar.",
+                        &[("backup", backup)],
+                    ));
+                }
+                Some(kept) => self.report_kept_edits(&event.target, kept),
+                None => {}
             }
         }
         if event.job.generation == self.persistence.document_generation {
             match event.result {
                 Ok(saved) => {
-                    let location = saved.location;
                     let recovered_from_failure =
                         self.persistence.sidecar_failed_revision.take().is_some();
                     self.persistence.sidecar_saved_revision = Some(event.job.revision);
@@ -545,15 +555,20 @@ impl CalibRawApp {
                         event.job.generation,
                         event.job.revision,
                     );
-                    if event.job.explicit || recovered_from_failure {
+                    // A replaced sidecar's notice names its backup instead.
+                    let backed_up = event.job.replace_unreadable && saved.kept.is_some();
+                    if !backed_up && (event.job.explicit || recovered_from_failure) {
                         self.ui.notice = Some(tr_fmt(
                             "Edits saved to {location}.",
-                            &[("location", &location)],
+                            &[("location", &saved.location)],
                         ));
                     }
                 }
                 Err(error) => {
-                    self.report_sidecar_save_failure(Some(event.job.revision), error.to_string());
+                    self.report_sidecar_save_failure(
+                        Some(event.job.revision),
+                        save_failure_detail(event.job, &error),
+                    );
                     self.persistence.sidecar_recovery = event.recovery;
                 }
             }
@@ -562,7 +577,7 @@ impl CalibRawApp {
                 None,
                 tr_fmt(
                     "saving a previously opened RAW failed: {error}",
-                    &[("error", &error)],
+                    &[("error", &save_failure_detail(event.job, &error))],
                 ),
             );
             self.persistence.sidecar_recovery = event.recovery;
@@ -641,17 +656,63 @@ impl CalibRawApp {
     }
 }
 
+/// What the failure dialog says about the failed `job`.
+fn save_failure_detail(job: SidecarSaveJob, error: &crate::sidecar::SidecarError) -> String {
+    if job.replace_unreadable {
+        tr_fmt(
+            "Could not back up and replace sidecar: {error}",
+            &[("error", error)],
+        )
+    } else {
+        error.to_string()
+    }
+}
+
+/// Whether the sidecar of `target` is there but cannot be read: damaged, or
+/// saved by a newer version. A read that fails says nothing about the sidecar.
+fn sidecar_unreadable(target: &crate::sidecar::SidecarTarget, platform: &dyn Platform) -> bool {
+    use crate::sidecar::SidecarError;
+    let error = match target {
+        crate::sidecar::SidecarTarget::Desktop { raw_path } => {
+            crate::sidecar::load_sidecar_metadata(raw_path).err()
+        }
+        crate::sidecar::SidecarTarget::Android {
+            raw_uri,
+            display_name,
+        } => platform.load_sidecar_metadata(raw_uri, display_name).err(),
+    };
+    matches!(
+        error,
+        Some(SidecarError::Invalid(_) | SidecarError::Unsupported(_))
+    )
+}
+
 pub(super) fn save_sidecar_request(
     request: SidecarSaveRequest,
     platform: &dyn Platform,
 ) -> Result<crate::sidecar::SavedSidecar, crate::sidecar::SidecarError> {
+    // The unreadable sidecar's start is lost with it.
+    let start = if request.replace_unreadable {
+        crate::sidecar::SidecarStart::Set(request.start.fingerprint(None)?)
+    } else {
+        request.start
+    };
     match request.target {
+        crate::sidecar::SidecarTarget::Desktop { raw_path } if request.replace_unreadable => {
+            crate::sidecar::backup_and_replace_desktop_sidecar(
+                &raw_path,
+                request.edits,
+                request.editing_time_ms,
+                start.fingerprint(None)?,
+                &request.known,
+            )
+        }
         crate::sidecar::SidecarTarget::Desktop { raw_path } => {
             crate::sidecar::save_desktop_with_editing_time(
                 &raw_path,
                 request.edits,
                 request.editing_time_ms,
-                request.start,
+                start,
                 Some(&request.known),
             )
         }
@@ -670,7 +731,7 @@ pub(super) fn save_sidecar_request(
                 request.edits,
                 request.review,
                 request.editing_time_ms,
-                request.start,
+                start,
                 Some(&request.known),
             )
         }

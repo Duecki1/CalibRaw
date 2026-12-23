@@ -1715,7 +1715,7 @@
   "This folder name cannot be edited as text.": "Nie można edytować nazwy tego folderu jako tekstu.",
   "This is optional and disabled by default. You can change it later in Settings.": "Ta opcja jest opcjonalna i domyślnie wyłączona. Możesz zmienić ją później w ustawieniach.",
   "This mask has no shape data.": "Ta maska nie zawiera danych kształtu.",
-  "This sidecar uses an unsupported format or version. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Ten plik sidecar ma nieobsługiwany format lub wersję. Możesz utworzyć kopię jego dokładnej zawartości i utworzyć nowy plik sidecar z edycjami zapisanymi obecnie w pamięci. Poprzednia ocena nie zostanie przeniesiona.",
+  "This sidecar is damaged or was saved by a newer version of CalibRaw. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Ten plik sidecar jest uszkodzony lub został zapisany w nowszej wersji CalibRaw. Możesz utworzyć kopię jego dokładnej zawartości i utworzyć nowy plik sidecar z edycjami zapisanymi obecnie w pamięci. Poprzednia ocena nie zostanie przeniesiona.",
   "Thumbnail cache": "Pamięć podręczna miniatur",
   "Thumbnail cache cleared. Rebuilding previews…": "Wyczyszczono pamięć podręczną miniatur. Odbudowywanie podglądów…",
   "Thumbnail shape": "Kształt miniatury",
@@ -2513,5 +2513,11 @@
   "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "Zapisane edycje zdjęcia {photo} zmieniły się, gdy było otwarte, na przykład na zsynchronizowanym urządzeniu. Twoje edycje zostały zapisane, a druga wersja została zachowana jako {location}. Aby użyć tamtej wersji, wybierz „{import_edit}” i wskaż ten plik.",
   "Sky mask quality": "Jakość masek nieba",
   "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "Dotyczy nowo wygenerowanych masek nieba.\nNiska: SkySeg U2Net · najszybsza\nWysoka: model głębi sceny · czystsza wokół drzew i budynków; trwa dłużej, chyba że głębia sceny zdjęcia powstała w najwyższej jakości",
-  "Using the sky from the photo's scene depth…": "Używanie nieba z głębi sceny zdjęcia…"
+  "Using the sky from the photo's scene depth…": "Używanie nieba z głębi sceny zdjęcia…",
+  "Checking saved edits…": "Sprawdzanie zapisanych edycji…",
+  "Saved edits cannot be read": "Nie można odczytać edycji",
+  "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "Nie można odczytać zapisanych edycji zdjęcia {photo}. Jeśli będziesz kontynuować, zostanie ono wyeksportowane bez nich.",
+  "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "Nie można odczytać zapisanych edycji zdjęć (liczba: {count}). Jeśli będziesz kontynuować, zostaną one wyeksportowane bez nich.",
+  "{name}: the saved edits could not be read: {error}": "{name}: nie udało się odczytać zapisanych edycji: {error}",
+  "Could not save edits": "Nie udało się zapisać edycji"
 }

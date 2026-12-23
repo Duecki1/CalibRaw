@@ -4,8 +4,10 @@ use crate::pipeline::camera_look::CameraMatch;
 use crate::pipeline::CardSwitch;
 use crate::pipeline::FilmSettlement;
 
+use super::batch_edits::unreadable_edits_failure;
 use super::export::{ai_denoise_phase, run_export_item};
 use crate::platform::ExportPublishResult;
+use crate::sidecar::SidecarTarget;
 use crate::ui::library::LibraryLocator;
 
 pub(in crate::app) fn batch_export_overall_fraction(
@@ -38,7 +40,8 @@ pub(in crate::app) fn batch_export_overall_fraction(
         .clamp(0.0, EXPORT_MAX_INCOMPLETE_FRACTION)
 }
 
-struct DesktopLibraryBatchExportRequest {
+/// What the worker of a folder batch export renders.
+pub(in crate::app) struct DesktopLibraryBatchExportRequest {
     jobs: VecDeque<FileBatchExportJob>,
     context: DesktopLibraryExportContext,
     repaint: egui::Context,
@@ -63,8 +66,11 @@ struct DesktopLibraryExportContext {
     cancellation: Arc<std::sync::atomic::AtomicBool>,
 }
 
-fn spawn_desktop_library_batch_export(
+/// Exports the photos of `request`, those in `without_edits` without their
+/// saved edits, which cannot be read.
+pub(super) fn spawn_desktop_library_batch_export(
     request: DesktopLibraryBatchExportRequest,
+    without_edits: Vec<SidecarTarget>,
 ) -> mpsc::Receiver<LibraryBatchExportEvent> {
     let DesktopLibraryBatchExportRequest {
         jobs,
@@ -85,7 +91,7 @@ fn spawn_desktop_library_batch_export(
                 let _ = worker_sender.send(LibraryBatchExportEvent::Started { job: job.clone() });
                 repaint.request_repaint();
 
-                let request = prepare_desktop_library_export_item(&job, &context);
+                let request = prepare_desktop_library_export_item(&job, &context, &without_edits);
 
                 if context.cancellation.load(Ordering::Acquire) {
                     break;
@@ -181,6 +187,7 @@ fn spawn_desktop_library_batch_export(
 fn prepare_desktop_library_export_item(
     job: &FileBatchExportJob,
     context: &DesktopLibraryExportContext,
+    without_edits: &[SidecarTarget],
 ) -> Result<ExportItemRequest, String> {
     let device = &context.device;
     let queue = &context.queue;
@@ -224,10 +231,14 @@ fn prepare_desktop_library_export_item(
                 (edits, requested, true)
             }
             Err(error) => {
-                log::warn!(
-                    "ignoring invalid sidecar during batch export for {}: {error}",
-                    job.source.display()
-                );
+                // The check before the batch could still read a sidecar the
+                // person was not asked about.
+                if !without_edits.contains(&job.sidecar_target()) {
+                    return Err(unreadable_edits_failure(
+                        &job.source.display().to_string(),
+                        &error.to_string(),
+                    ));
+                }
                 let mut edits = crate::sidecar::default_edit_state();
                 edits.exposure = default_exposure;
                 let requested =
@@ -526,6 +537,10 @@ impl CalibRawApp {
         if !self.android_library_exports_can_start(&targets) {
             return;
         }
+        let photos = targets
+            .iter()
+            .map(AndroidLibraryExportTarget::sidecar_target)
+            .collect();
         let pending = targets
             .into_iter()
             .map(LibraryBatchExportJob::MediaLibrary)
@@ -534,6 +549,10 @@ impl CalibRawApp {
         let cancellation = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export.settings = settings.clone();
         self.export.batch = Some(LibraryBatchExportState {
+            edits_check: BatchEditsCheck::Passed {
+                without_edits: Vec::new(),
+            },
+            folder_request: None,
             pending,
             current: None,
             total,
@@ -559,6 +578,7 @@ impl CalibRawApp {
             total,
         ));
         self.ui.notice = None;
+        self.start_batch_edits_check(photos);
         self.egui_ctx.request_repaint();
     }
 
@@ -842,7 +862,10 @@ impl CalibRawApp {
             return;
         }
         let should_resume = self.export.batch.as_ref().is_some_and(|batch| {
-            !batch.cancel_requested && batch.current.is_none() && !batch.pending.is_empty()
+            matches!(batch.edits_check, BatchEditsCheck::Passed { .. })
+                && !batch.cancel_requested
+                && batch.current.is_none()
+                && !batch.pending.is_empty()
         });
         if should_resume {
             self.start_next_library_export(frame);
@@ -1035,8 +1058,12 @@ impl CalibRawApp {
             })
             .collect::<VecDeque<_>>();
         let total = pending.len();
+        let photos = pending
+            .iter()
+            .map(FileBatchExportJob::sidecar_target)
+            .collect();
         let cancellation = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let receiver = spawn_desktop_library_batch_export(DesktopLibraryBatchExportRequest {
+        let request = DesktopLibraryBatchExportRequest {
             jobs: pending,
             context: DesktopLibraryExportContext {
                 ai_denoise_quality: self.ai.ai_denoise_quality,
@@ -1055,8 +1082,12 @@ impl CalibRawApp {
                 cancellation: Arc::clone(&cancellation),
             },
             repaint: self.egui_ctx.clone(),
-        });
+        };
         self.export.batch = Some(LibraryBatchExportState {
+            edits_check: BatchEditsCheck::Passed {
+                without_edits: Vec::new(),
+            },
+            folder_request: Some(request),
             pending: VecDeque::new(),
             current: None,
             total,
@@ -1077,11 +1108,12 @@ impl CalibRawApp {
         self.export.task = Some(ExportTask::new(
             ExportTaskKind::LibraryBatch,
             cancellation,
-            Some(ExportTaskReceiver::LibraryBatch(receiver)),
+            None,
             None,
             total,
         ));
         self.ui.notice = None;
+        self.start_batch_edits_check(photos);
         self.egui_ctx.request_repaint();
     }
 

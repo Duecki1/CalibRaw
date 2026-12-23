@@ -1,4 +1,4 @@
-//! Reporting sidecar save failures and recovering unsupported sidecars.
+//! Reporting sidecar save failures and replacing unreadable sidecars.
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
@@ -76,14 +76,13 @@ impl CalibRawApp {
         let can_retry = self.can_save_edits()
             && !self.sidecar_save_in_progress()
             && self.persistence.sidecar_failed_revision == Some(self.edit_commit_revision());
-        // Only folder sidecars can be backed up beside the photo and replaced.
-        let has_recovery = self.caps().has_folders() && self.persistence.sidecar_recovery.is_some();
+        let has_recovery = self.persistence.sidecar_recovery.is_some();
         let can_recover = has_recovery && !self.sidecar_save_in_progress();
         let mut retry = false;
         let mut close = false;
         let mut recover = false;
         let mut action = moduwu_design::DialogAction::None;
-        moduwu_design::Dialog::new("sidecar-save-error", "Could not save edits")
+        moduwu_design::Dialog::new("sidecar-save-error", tr("Could not save edits"))
             .size(moduwu_design::DialogSize::Wide)
             .show_with_footer(
                 ctx,
@@ -96,7 +95,7 @@ impl CalibRawApp {
                     );
                     ui.small(tr("This error was added to the log in Settings → Diagnostics."));
                     if has_recovery {
-                        ui.label(tr("This sidecar uses an unsupported format or version. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over."));
+                        ui.label(tr("This sidecar is damaged or was saved by a newer version of CalibRaw. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over."));
                     }
                 },
                 |ui| {
@@ -125,76 +124,36 @@ impl CalibRawApp {
             moduwu_design::DialogAction::Confirm => retry = true,
             moduwu_design::DialogAction::None => {}
         }
-        let should_recover = recover;
         if retry {
             self.persistence.sidecar_save_error_dialog = None;
             self.persistence.sidecar_recovery = None;
             self.save_edits_now();
-        } else if should_recover {
-            self.recover_unsupported_sidecar();
+        } else if recover {
+            self.replace_unreadable_sidecar();
         } else if close {
             self.persistence.sidecar_save_error_dialog = None;
             self.persistence.sidecar_recovery = None;
         }
     }
 
-    fn recover_unsupported_sidecar(&mut self) {
-        let Some(request) = self.persistence.sidecar_recovery.clone() else {
+    /// Saves the edits an unreadable sidecar kept from being saved in a new
+    /// one, once the save worker has backed the unreadable one up.
+    fn replace_unreadable_sidecar(&mut self) {
+        let Some(mut request) = self.persistence.sidecar_recovery.take() else {
             return;
         };
-        let crate::sidecar::SidecarTarget::Desktop { raw_path } = &request.target else {
-            return;
-        };
-        let current = self.persistence.sidecar_target.as_ref() == Some(&request.target);
-        let edits = if current {
-            self.capture_sidecar_edit_state()
-        } else {
-            request.edits
-        };
-        let editing_time_ms = if current {
-            self.raw_editing_time_ms()
-        } else {
-            request.editing_time_ms
-        };
-        // The unreadable sidecar's start is lost with it.
-        let replaced = request.start.fingerprint(None).and_then(|start| {
-            crate::sidecar::backup_and_replace_desktop_sidecar(
-                raw_path,
-                edits,
-                editing_time_ms,
-                start,
-                &request.known,
-            )
-        });
-        match replaced {
-            Ok((backup, saved)) => {
-                self.library
-                    .show_saved_edit_state(&(&request.target).into(), saved.edited);
-                self.persistence.sidecar_save_error_dialog = None;
-                self.persistence.sidecar_recovery = None;
-                self.ui.notice = Some(tr_fmt(
-                    "Sidecar backed up to {backup}. Edits saved in a new sidecar.",
-                    &[("backup", &backup.display())],
-                ));
-                if current {
-                    self.persistence.sidecar_failed_revision = None;
-                    let revision = self.edit_commit_revision();
-                    self.persistence.sidecar_saved_revision = Some(revision);
-                    self.queue_developed_thumbnail_refresh(
-                        self.persistence.document_generation,
-                        revision,
-                    );
-                }
-            }
-            Err(error) => {
-                let message = tr_fmt(
-                    "Could not back up and replace sidecar: {error}",
-                    &[("error", &error)],
-                );
-                log::error!("{message}");
-                self.persistence.sidecar_save_error_dialog = Some(message.clone());
-                self.ui.notice = Some(message);
-            }
+        self.persistence.sidecar_save_error_dialog = None;
+        request.explicit = true;
+        request.replace_unreadable = true;
+        // The open photo may have been edited since the save failed.
+        if request.generation == self.persistence.document_generation {
+            self.commit_edit_history_now();
+            request.revision = self.edit_commit_revision();
+            request.edits = self.capture_sidecar_edit_state();
+            request.editing_time_ms = self.raw_editing_time_ms();
+            request.review = self.develop.review;
         }
+        self.persistence.sidecar_pending.push_back(request);
+        self.start_next_sidecar_save();
     }
 }

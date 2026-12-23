@@ -1715,7 +1715,7 @@
   "This folder name cannot be edited as text.": "This directory name cannot be edited as text.",
   "This is optional and disabled by default. You can change it later in Settings.": "This is optional and disabled by default. One may change it later in Preferences.",
   "This mask has no shape data.": "This mask has no shape data.",
-  "This sidecar uses an unsupported format or version. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "This sidecar uses an unsupported format or version. One may back up its exact contents and create a fresh sidecar with the edits currently in memory. Its previous review rating will not be carried over.",
+  "This sidecar is damaged or was saved by a newer version of CalibRaw. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "This sidecar is, regrettably, damaged or was preserved by a newer version of CalibRaw. One may back up its exact contents and create a fresh sidecar with the edits currently in memory. Its previous review rating will not be carried over.",
   "Thumbnail cache": "Thumbnail cache",
   "Thumbnail cache cleared. Rebuilding previews…": "Thumbnail cache purged. Rebuilding previews…",
   "Thumbnail shape": "Thumbnail shape",
@@ -2508,5 +2508,11 @@
   "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "The preserved edits of {photo} were altered whilst it was open, for instance upon a synchronised device. Your edits are preserved, and the other version was retained as {location}. Should one prefer that version, pray choose “{import_edit}” and select this file.",
   "Sky mask quality": "Sky mask quality",
   "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "Applies to newly generated sky masks.\nLow: SkySeg U2Net · swiftest\nHigh: the scene depth model · rather cleaner around trees and buildings, takes longer unless the photograph's scene depth was made at its highest quality",
-  "Using the sky from the photo's scene depth…": "Employing the sky from the photograph's scene depth…"
+  "Using the sky from the photo's scene depth…": "Employing the sky from the photograph's scene depth…",
+  "Checking saved edits…": "Inspecting the preserved edits…",
+  "Saved edits cannot be read": "Preserved edits cannot be read",
+  "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "The preserved edits of {photo} cannot be read, most regrettably. Should one continue, it shall be exported without them.",
+  "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "The preserved edits of {count} photographs cannot be read, most regrettably. Should one continue, they shall be exported without them.",
+  "{name}: the saved edits could not be read: {error}": "{name}: the preserved edits could not be read: {error}",
+  "Could not save edits": "Could not preserve edits"
 }

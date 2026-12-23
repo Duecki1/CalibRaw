@@ -1726,7 +1726,7 @@
   "This folder name cannot be edited as text.": "Dieser Ordnername kann nicht als Text bearbeitet werden.",
   "This is optional and disabled by default. You can change it later in Settings.": "Dies ist optional und standardmäßig deaktiviert. Du kannst es später in den Einstellungen ändern.",
   "This mask has no shape data.": "Diese Maske hat keine Formdaten.",
-  "This sidecar uses an unsupported format or version. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Diese Sidecar-Datei verwendet ein nicht unterstütztes Format oder eine nicht unterstützte Version. Du kannst ihren genauen Inhalt sichern und eine neue Sidecar-Datei mit den aktuell im Speicher liegenden Bearbeitungen erstellen. Ihre bisherige Bewertung wird nicht übernommen.",
+  "This sidecar is damaged or was saved by a newer version of CalibRaw. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Diese Sidecar-Datei ist beschädigt oder wurde von einer neueren Version von CalibRaw gespeichert. Du kannst ihren genauen Inhalt sichern und eine neue Sidecar-Datei mit den aktuell im Speicher liegenden Bearbeitungen erstellen. Ihre bisherige Bewertung wird nicht übernommen.",
   "Thumbnail cache": "Vorschaubild-Cache",
   "Thumbnail cache cleared. Rebuilding previews…": "Vorschaubild-Cache geleert. Vorschauen werden neu erstellt…",
   "Thumbnail size": "Größe der Vorschaubilder",
@@ -2515,5 +2515,11 @@
   "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "Die gespeicherten Bearbeitungen von {photo} haben sich geändert, während das Foto geöffnet war, zum Beispiel auf einem synchronisierten Gerät. Deine Bearbeitungen sind gespeichert, und die andere Version wurde als {location} aufbewahrt. Um diese Version zu verwenden, wähle „{import_edit}“ und dann diese Datei.",
   "Sky mask quality": "Qualität der Himmelsmaske",
   "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "Gilt für neu erzeugte Himmelsmasken.\nNiedrig: SkySeg U2Net · am schnellsten\nHoch: das Modell für Szenentiefe · sauberer an Bäumen und Gebäuden, dauert länger, außer die Szenentiefe des Fotos wurde in höchster Qualität erstellt",
-  "Using the sky from the photo's scene depth…": "Himmel aus der Szenentiefe des Fotos wird verwendet…"
+  "Using the sky from the photo's scene depth…": "Himmel aus der Szenentiefe des Fotos wird verwendet…",
+  "Checking saved edits…": "Gespeicherte Bearbeitungen werden geprüft…",
+  "Saved edits cannot be read": "Bearbeitungen nicht lesbar",
+  "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "Die gespeicherten Bearbeitungen von {photo} können nicht gelesen werden. Wenn du fortfährst, wird das Foto ohne sie exportiert.",
+  "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "Die gespeicherten Bearbeitungen von {count} Fotos können nicht gelesen werden. Wenn du fortfährst, werden diese Fotos ohne sie exportiert.",
+  "{name}: the saved edits could not be read: {error}": "{name}: Die gespeicherten Bearbeitungen konnten nicht gelesen werden: {error}",
+  "Could not save edits": "Speichern fehlgeschlagen"
 }

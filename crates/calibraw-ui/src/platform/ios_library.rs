@@ -512,21 +512,29 @@ impl IosLibrary {
                 "rating must be between 0 and 5".to_owned(),
             ));
         }
-        let found = sidecar::load_sidecar_metadata(&raw)?;
+        let found = match sidecar::load_sidecar_metadata(&raw) {
+            Err(error) if start == SidecarStart::Keep => return Err(error),
+            found => found,
+        };
+        let recorded = found.as_ref().ok().and_then(|found| found.start);
         let uses_ai_denoise = edits.exposure.ai_denoise_enabled;
         let uses_people = sidecar::uses_people_analysis(&edits);
         let encoded = sidecar::encode_with_review_and_editing_time(
             edits,
             review,
             editing_time_ms,
-            start.fingerprint(found.start)?,
+            start.fingerprint(recorded)?,
         )?;
-        let kept = match known {
-            Some(known) if known.would_lose(&found, encoded.edits) => {
-                sidecar::keep_sidecar_copy(&raw)?
-            }
-            _ => None,
-        };
+        // An unreadable sidecar may hold any edits.
+        let loses_edits = known.is_some_and(|known| {
+            found
+                .as_ref()
+                .map_or(true, |found| known.would_lose(found, encoded.edits))
+        });
+        let kept = loses_edits
+            .then(|| sidecar::keep_sidecar_copy(&raw))
+            .transpose()?
+            .flatten();
         calibraw_core::file_ops::write_atomically(&sidecar::sidecar_path_for_raw(&raw), |file| {
             file.write_all(&encoded.bytes).map_err(SidecarError::Io)
         })?;

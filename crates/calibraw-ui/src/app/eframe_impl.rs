@@ -235,6 +235,7 @@ impl CalibRawApp {
         self.poll_preview_detail_rebuild_worker(frame);
         self.poll_full_resolution();
         let caps = self.caps();
+        self.poll_batch_edits_check();
         if caps.has_folders() {
             self.poll_library_batch_export_worker();
         }
@@ -383,6 +384,7 @@ impl CalibRawApp {
         self.show_foreground_operation_dialog(ctx);
         self.show_mask_source_dialog(ctx);
         self.show_background_task_dialog(ctx);
+        self.show_batch_edits_dialog(ctx);
         self.show_remove_progress_dialog(ctx);
         if let Some(job) = self.adjustment_job.as_ref().map(|(job, _)| *job) {
             let tip = self.progress_tip(ctx);

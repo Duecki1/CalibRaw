@@ -1716,7 +1716,7 @@
   "This folder name cannot be edited as text.": "Имя этой папки нельзя редактировать как текст.",
   "This is optional and disabled by default. You can change it later in Settings.": "Это необязательный параметр, по умолчанию отключён. Позже его можно изменить в настройках.",
   "This mask has no shape data.": "У этой маски отсутствуют данные формы.",
-  "This sidecar uses an unsupported format or version. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Этот сопутствующий файл использует неподдерживаемый формат или версию. Можно сохранить его точную копию и создать новый файл с коррекциями, которые сейчас находятся в памяти. Предыдущая оценка не будет перенесена.",
+  "This sidecar is damaged or was saved by a newer version of CalibRaw. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Этот сопутствующий файл повреждён или сохранён более новой версией CalibRaw. Можно сохранить его точную копию и создать новый файл с коррекциями, которые сейчас находятся в памяти. Предыдущая оценка не будет перенесена.",
   "Thumbnail cache": "Кэш миниатюр",
   "Thumbnail cache cleared. Rebuilding previews…": "Кэш миниатюр очищен. Повторное создание предварительных просмотров…",
   "Thumbnail shape": "Форма миниатюр",
@@ -2515,5 +2515,11 @@
   "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "Сохранённые коррекции {photo} изменились, пока фотография была открыта, например на синхронизируемом устройстве. Ваши коррекции сохранены, а другая версия оставлена в файле {location}. Чтобы использовать её, выберите «{import_edit}» и укажите этот файл.",
   "Sky mask quality": "Качество маски неба",
   "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "Применяется к новым маскам неба.\nНизкое: SkySeg U2Net · быстрее всего\nВысокое: модель глубины сцены · чище вокруг деревьев и зданий; медленнее, если глубина сцены фото не создана с наивысшим качеством",
-  "Using the sky from the photo's scene depth…": "Используется небо из глубины сцены фото…"
+  "Using the sky from the photo's scene depth…": "Используется небо из глубины сцены фото…",
+  "Checking saved edits…": "Проверка сохранённых коррекций…",
+  "Saved edits cannot be read": "Коррекции не читаются",
+  "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "Не удаётся прочитать сохранённые коррекции фотографии {photo}. Если продолжить, она будет экспортирована без них.",
+  "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "Не удаётся прочитать сохранённые коррекции фотографий ({count}). Если продолжить, они будут экспортированы без коррекций.",
+  "{name}: the saved edits could not be read: {error}": "{name}: не удалось прочитать сохранённые коррекции: {error}",
+  "Could not save edits": "Коррекции не сохранены"
 }

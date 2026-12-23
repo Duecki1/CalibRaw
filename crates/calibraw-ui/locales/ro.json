@@ -1818,7 +1818,7 @@
   "This is optional and disabled by default. You can change it later in Settings.": "Această opțiune este facultativă și dezactivată în mod implicit. O poți schimba mai târziu în Setări.",
   "This mask has no shape data.": "Această mască nu conține date de formă.",
   "This ONNX Runtime could not be loaded safely: {error}": "Acest ONNX Runtime nu a putut fi încărcat în siguranță: {error}",
-  "This sidecar uses an unsupported format or version. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Acest fișier sidecar folosește un format sau o versiune neacceptată. Poți face o copie de siguranță a conținutului exact și poți crea un sidecar nou cu editările aflate acum în memorie. Evaluarea anterioară nu va fi păstrată.",
+  "This sidecar is damaged or was saved by a newer version of CalibRaw. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Acest fișier sidecar este deteriorat sau a fost salvat de o versiune mai nouă de CalibRaw. Poți face o copie de siguranță a conținutului exact și poți crea un sidecar nou cu editările aflate acum în memorie. Evaluarea anterioară nu va fi păstrată.",
   "thumbnail asset disappeared from the catalog": "elementul miniaturii a dispărut din catalog",
   "Thumbnail cache": "Memoria cache a miniaturilor",
   "Thumbnail cache cleared. Rebuilding previews…": "Memoria cache a miniaturilor a fost golită. Se reconstruiesc previzualizările…",
@@ -2515,5 +2515,11 @@
   "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "Editările salvate ale fotografiei {photo} s-au schimbat cât timp era deschisă, de exemplu pe un dispozitiv sincronizat. Editările tale sunt salvate, iar cealaltă versiune a fost păstrată ca {location}. Pentru a folosi acea versiune, alege „{import_edit}” și selectează acest fișier.",
   "Sky mask quality": "Calitatea măștilor de cer",
   "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "Se aplică măștilor de cer nou generate.\nScăzut: SkySeg U2Net · cea mai rapidă\nRidicat: modelul de profunzime a scenei · mai curată în jurul copacilor și clădirilor; durează mai mult, cu excepția cazului în care profunzimea scenei fotografiei a fost creată la cea mai înaltă calitate",
-  "Using the sky from the photo's scene depth…": "Se folosește cerul din profunzimea scenei fotografiei…"
+  "Using the sky from the photo's scene depth…": "Se folosește cerul din profunzimea scenei fotografiei…",
+  "Checking saved edits…": "Se verifică editările salvate…",
+  "Saved edits cannot be read": "Editările nu pot fi citite",
+  "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "Editările salvate ale fotografiei {photo} nu pot fi citite. Dacă continui, fotografia va fi exportată fără ele.",
+  "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "Editările salvate nu pot fi citite (fotografii: {count}). Dacă continui, acestea vor fi exportate fără editări.",
+  "{name}: the saved edits could not be read: {error}": "{name}: editările salvate nu au putut fi citite: {error}",
+  "Could not save edits": "Editările nu au fost salvate"
 }

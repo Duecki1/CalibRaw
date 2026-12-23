@@ -1818,7 +1818,7 @@
   "This is optional and disabled by default. You can change it later in Settings.": "선택 사항이며 기본적으로 꺼져 있습니다. 나중에 설정에서 변경할 수 있습니다.",
   "This mask has no shape data.": "이 마스크에는 모양 데이터가 없습니다.",
   "This ONNX Runtime could not be loaded safely: {error}": "이 ONNX Runtime을 안전하게 불러오지 못했습니다: {error}",
-  "This sidecar uses an unsupported format or version. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "이 사이드카는 지원되지 않는 형식 또는 버전을 사용합니다. 내용을 그대로 백업하고 현재 메모리의 편집 내용으로 새 사이드카를 만들 수 있습니다. 기존 검토 별점은 유지되지 않습니다.",
+  "This sidecar is damaged or was saved by a newer version of CalibRaw. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "이 사이드카는 손상되었거나 더 새로운 버전의 CalibRaw에서 저장되었습니다. 내용을 그대로 백업하고 현재 메모리의 편집 내용으로 새 사이드카를 만들 수 있습니다. 기존 검토 별점은 유지되지 않습니다.",
   "thumbnail asset disappeared from the catalog": "썸네일 자산이 카탈로그에서 사라졌습니다.",
   "Thumbnail cache": "썸네일 캐시",
   "Thumbnail cache cleared. Rebuilding previews…": "썸네일 캐시를 지웠습니다. 미리 보기 다시 만드는 중…",
@@ -2509,5 +2509,11 @@
   "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo}이(가) 열려 있는 동안 동기화된 기기 등에서 저장된 편집 내용이 변경되었습니다. 현재 편집 내용은 저장되었으며 다른 버전은 {location}(으)로 보관했습니다. 그 버전을 사용하려면 “{import_edit}”를 선택한 다음 이 파일을 고르세요.",
   "Sky mask quality": "하늘 마스크 품질",
   "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "새로 만드는 하늘 마스크에 적용됩니다.\n낮음: SkySeg U2Net · 가장 빠름\n높음: 장면 깊이 모델 · 나무와 건물 주변이 더 깔끔합니다. 사진의 장면 깊이를 최고 품질로 만들어 두지 않았다면 시간이 더 걸립니다.",
-  "Using the sky from the photo's scene depth…": "사진의 장면 깊이에서 하늘을 사용하는 중…"
+  "Using the sky from the photo's scene depth…": "사진의 장면 깊이에서 하늘을 사용하는 중…",
+  "Checking saved edits…": "저장된 편집 확인 중…",
+  "Saved edits cannot be read": "저장된 편집을 읽을 수 없음",
+  "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "{photo}의 저장된 편집을 읽을 수 없습니다. 계속하면 편집 없이 내보냅니다.",
+  "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "사진 {count}장의 저장된 편집을 읽을 수 없습니다. 계속하면 편집 없이 내보냅니다.",
+  "{name}: the saved edits could not be read: {error}": "{name}: 저장된 편집을 읽지 못했습니다: {error}",
+  "Could not save edits": "편집 내용을 저장하지 못했습니다"
 }

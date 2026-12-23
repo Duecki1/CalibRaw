@@ -140,6 +140,7 @@ impl CalibRawApp {
             || self.ai.consent.is_some()
             || self.persistence.sidecar_save_error_dialog.is_some()
             || self.ui.error_dialogs.is_open()
+            || self.batch_edits_question().is_some()
             || self.foreground_operation.is_some()
             || self.ai.library_mask_refresh.is_some()
             || crate::ui::sidebar::Sidebar::mask_dialog_open(ctx)

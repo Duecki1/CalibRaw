@@ -1818,7 +1818,7 @@
   "This is optional and disabled by default. You can change it later in Settings.": "Dette er valgfrit og deaktiveret som standard. Du kan ændre det senere under Indstillinger.",
   "This mask has no shape data.": "Denne maske har ingen formdata.",
   "This ONNX Runtime could not be loaded safely: {error}": "Denne ONNX Runtime kunne ikke indlæses sikkert: {error}",
-  "This sidecar uses an unsupported format or version. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Denne sidevogn bruger et format eller en version, der ikke understøttes. Du kan sikkerhedskopiere dens nøjagtige indhold og oprette en ny sidevogn med de redigeringer, der aktuelt er i hukommelsen. Dens tidligere bedømmelse overføres ikke.",
+  "This sidecar is damaged or was saved by a newer version of CalibRaw. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Denne sidevogn er beskadiget eller blev gemt af en nyere version af CalibRaw. Du kan sikkerhedskopiere dens nøjagtige indhold og oprette en ny sidevogn med de redigeringer, der aktuelt er i hukommelsen. Dens tidligere bedømmelse overføres ikke.",
   "thumbnail asset disappeared from the catalog": "miniatureaktivet forsvandt fra kataloget",
   "Thumbnail cache": "Miniaturecache",
   "Thumbnail cache cleared. Rebuilding previews…": "Miniaturecache ryddet. Genopbygger forhåndsvisninger…",
@@ -2515,5 +2515,11 @@
   "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "De gemte redigeringer af {photo} blev ændret, mens fotoet var åbent, for eksempel på en synkroniseret enhed. Dine redigeringer er gemt, og den anden version blev bevaret som {location}. Hvis du vil bruge den version, skal du vælge “{import_edit}” og derefter denne fil.",
   "Sky mask quality": "Kvalitet af himmelmaske",
   "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "Gælder for nyoprettede himmelmasker.\nLav: SkySeg U2Net · hurtigst\nHøj: modellen for scenedybde · renere omkring træer og bygninger, tager længere tid, medmindre fotoets scenedybde er lavet i højeste kvalitet",
-  "Using the sky from the photo's scene depth…": "Bruger himlen fra fotoets scenedybde…"
+  "Using the sky from the photo's scene depth…": "Bruger himlen fra fotoets scenedybde…",
+  "Checking saved edits…": "Kontrollerer gemte redigeringer…",
+  "Saved edits cannot be read": "Redigeringer kan ikke læses",
+  "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "De gemte redigeringer af {photo} kan ikke læses. Hvis du fortsætter, eksporteres fotoet uden dem.",
+  "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "De gemte redigeringer af {count} fotos kan ikke læses. Hvis du fortsætter, eksporteres de uden dem.",
+  "{name}: the saved edits could not be read: {error}": "{name}: de gemte redigeringer kunne ikke læses: {error}",
+  "Could not save edits": "Kunne ikke gemme redigeringer"
 }

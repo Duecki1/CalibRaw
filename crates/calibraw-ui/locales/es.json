@@ -1818,7 +1818,7 @@
   "This is optional and disabled by default. You can change it later in Settings.": "Es opcional y está desactivado de forma predeterminada. Puedes cambiarlo más adelante en Ajustes.",
   "This mask has no shape data.": "Esta máscara no tiene datos de forma.",
   "This ONNX Runtime could not be loaded safely: {error}": "No se pudo cargar ONNX Runtime de forma segura: {error}",
-  "This sidecar uses an unsupported format or version. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Este archivo sidecar usa un formato o una versión no compatibles. Puedes hacer una copia de seguridad de su contenido exacto y crear un archivo sidecar nuevo con las ediciones que están en memoria. No se conservará la valoración de revisión anterior.",
+  "This sidecar is damaged or was saved by a newer version of CalibRaw. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Este archivo sidecar está dañado o se guardó con una versión más reciente de CalibRaw. Puedes hacer una copia de seguridad de su contenido exacto y crear un archivo sidecar nuevo con las ediciones que están en memoria. No se conservará la valoración de revisión anterior.",
   "thumbnail asset disappeared from the catalog": "el recurso de miniatura desapareció del catálogo",
   "Thumbnail cache": "Caché de miniaturas",
   "Thumbnail cache cleared. Rebuilding previews…": "Caché de miniaturas borrada. Reconstruyendo vistas previas…",
@@ -2515,5 +2515,11 @@
   "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "Las ediciones guardadas de {photo} cambiaron mientras la foto estaba abierta, por ejemplo, en un dispositivo sincronizado. Tus ediciones están guardadas y la otra versión se conservó como {location}. Para usar esa versión, elige «{import_edit}» y selecciona este archivo.",
   "Sky mask quality": "Calidad de las máscaras de cielo",
   "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "Se aplica a las máscaras de cielo recién generadas.\nBajo: SkySeg U2Net · la más rápida\nAlto: el modelo de profundidad de escena · más limpia alrededor de árboles y edificios; tarda más, salvo que la profundidad de escena de la foto se haya creado con la calidad más alta",
-  "Using the sky from the photo's scene depth…": "Usando el cielo de la profundidad de escena de la foto…"
+  "Using the sky from the photo's scene depth…": "Usando el cielo de la profundidad de escena de la foto…",
+  "Checking saved edits…": "Comprobando las ediciones guardadas…",
+  "Saved edits cannot be read": "Ediciones ilegibles",
+  "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "No se pueden leer las ediciones guardadas de {photo}. Si continúas, la foto se exportará sin ellas.",
+  "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "No se pueden leer las ediciones guardadas de {count} fotos. Si continúas, se exportarán sin ellas.",
+  "{name}: the saved edits could not be read: {error}": "{name}: no se pudieron leer las ediciones guardadas: {error}",
+  "Could not save edits": "Ediciones no guardadas"
 }

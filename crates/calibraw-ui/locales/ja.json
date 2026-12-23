@@ -1726,7 +1726,7 @@
   "This folder name cannot be edited as text.": "このフォルダー名はテキストとして編集できません。",
   "This is optional and disabled by default. You can change it later in Settings.": "任意の設定で、初期設定では無効です。後から設定で変更できます。",
   "This mask has no shape data.": "このマスクには形状データがありません。",
-  "This sidecar uses an unsupported format or version. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "このサイドカーファイルの形式またはバージョンには対応していません。内容をそのままバックアップして、メモリ上の現在の編集内容で新しいサイドカーファイルを作成できます。以前の評価は引き継がれません。",
+  "This sidecar is damaged or was saved by a newer version of CalibRaw. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "このサイドカーファイルは破損しているか、新しいバージョンのCalibRawで保存されています。内容をそのままバックアップして、メモリ上の現在の編集内容で新しいサイドカーファイルを作成できます。以前の評価は引き継がれません。",
   "Thumbnail cache": "サムネイルキャッシュ",
   "Thumbnail cache cleared. Rebuilding previews…": "サムネイルキャッシュを消去しました。プレビューを再構築中…",
   "Thumbnail size": "サムネイルサイズ",
@@ -2515,5 +2515,11 @@
   "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo}を開いている間に、保存済みの編集内容が変更されました（同期しているデバイスなど）。現在の編集内容は保存され、もう一方のバージョンは{location}として残されています。そのバージョンを使うには、「{import_edit}」を選んでこのファイルを指定してください。",
   "Sky mask quality": "空マスクの品質",
   "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "新しく生成する空マスクに適用されます。\n低：SkySeg U2Net・最速\n高：シーンの奥行きモデル・木や建物の周りがよりきれいになります（写真のシーンの奥行きが最高品質で作成済みの場合を除き、時間がかかります）",
-  "Using the sky from the photo's scene depth…": "写真のシーンの奥行きから空を使用中…"
+  "Using the sky from the photo's scene depth…": "写真のシーンの奥行きから空を使用中…",
+  "Checking saved edits…": "保存済みの編集内容を確認中…",
+  "Saved edits cannot be read": "編集内容を読み取れません",
+  "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "{photo}の保存済み編集内容を読み取れません。続行すると、編集内容なしで書き出されます。",
+  "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "{count}枚の写真の保存済み編集内容を読み取れません。続行すると、編集内容なしで書き出されます。",
+  "{name}: the saved edits could not be read: {error}": "{name}：保存済みの編集内容を読み取れませんでした：{error}",
+  "Could not save edits": "編集内容を保存できませんでした"
 }

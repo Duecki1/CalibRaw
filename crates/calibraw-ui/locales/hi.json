@@ -1726,7 +1726,7 @@
   "This folder name cannot be edited as text.": "इस फ़ोल्डर का नाम टेक्स्ट के रूप में संपादित नहीं किया जा सकता।",
   "This is optional and disabled by default. You can change it later in Settings.": "यह वैकल्पिक है और डिफ़ॉल्ट रूप से बंद है। इसे बाद में सेटिंग्स में बदल सकते हैं।",
   "This mask has no shape data.": "इस मास्क में आकार का डेटा नहीं है।",
-  "This sidecar uses an unsupported format or version. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "यह साइडकार असमर्थित फ़ॉर्मैट या संस्करण इस्तेमाल करती है। इसकी ठीक मौजूदा सामग्री का बैकअप लेकर मेमोरी में मौजूद संपादनों के साथ नई साइडकार बना सकते हैं। इसकी पिछली समीक्षा रेटिंग शामिल नहीं होगी।",
+  "This sidecar is damaged or was saved by a newer version of CalibRaw. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "यह साइडकार क्षतिग्रस्त है या CalibRaw के नए संस्करण से सहेजी गई थी। इसकी ठीक मौजूदा सामग्री का बैकअप लेकर मेमोरी में मौजूद संपादनों के साथ नई साइडकार बना सकते हैं। इसकी पिछली समीक्षा रेटिंग शामिल नहीं होगी।",
   "Thumbnail cache": "थंबनेल कैश",
   "Thumbnail cache cleared. Rebuilding previews…": "थंबनेल कैश साफ़ किया गया। प्रीव्यू फिर बनाए जा रहे हैं…",
   "Thumbnail size": "थंबनेल का आकार",
@@ -2515,5 +2515,11 @@
   "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo} के खुले रहने के दौरान उसके सहेजे गए संपादन बदल गए, जैसे किसी सिंक किए गए डिवाइस पर। आपके संपादन सहेज लिए गए हैं और दूसरा संस्करण {location} के रूप में रखा गया है। उस संस्करण का उपयोग करने के लिए “{import_edit}” चुनें और यह फ़ाइल चुनें।",
   "Sky mask quality": "आकाश मास्क की गुणवत्ता",
   "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "नए बनाए गए आकाश के मास्क पर लागू होता है।\nकम: SkySeg U2Net · सबसे तेज़\nउच्च: दृश्य गहराई मॉडल · पेड़ों और इमारतों के आसपास अधिक साफ़; अधिक समय लगता है, जब तक कि फ़ोटो की दृश्य गहराई उच्चतम गुणवत्ता पर न बनी हो",
-  "Using the sky from the photo's scene depth…": "फ़ोटो की दृश्य गहराई से आकाश का उपयोग किया जा रहा है…"
+  "Using the sky from the photo's scene depth…": "फ़ोटो की दृश्य गहराई से आकाश का उपयोग किया जा रहा है…",
+  "Checking saved edits…": "सहेजे गए संपादन जाँचे जा रहे हैं…",
+  "Saved edits cannot be read": "संपादन पढ़े नहीं जा सकते",
+  "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "{photo} के सहेजे गए संपादन पढ़े नहीं जा सकते। जारी रखने पर फ़ोटो उनके बिना निर्यात होगी।",
+  "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "{count} फ़ोटो के सहेजे गए संपादन पढ़े नहीं जा सकते। जारी रखने पर वे उनके बिना निर्यात होंगी।",
+  "{name}: the saved edits could not be read: {error}": "{name}: सहेजे गए संपादन पढ़े नहीं जा सके: {error}",
+  "Could not save edits": "संपादन सहेजे नहीं जा सके"
 }

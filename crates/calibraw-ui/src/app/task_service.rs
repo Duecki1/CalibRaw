@@ -137,7 +137,8 @@ impl CalibRawApp {
         shown: Option<ShownProgress>,
     ) {
         // A question to the person stops the task until they are back.
-        let waiting = self.task_service.away && self.ai.consent.is_some();
+        let waiting = self.task_service.away
+            && (self.ai.consent.is_some() || self.batch_edits_question().is_some());
         match shown.filter(|_| !waiting) {
             Some(shown) => self.follow_task(&shown),
             None => {

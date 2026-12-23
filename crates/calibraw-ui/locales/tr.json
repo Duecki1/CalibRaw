@@ -1716,7 +1716,7 @@
   "This folder name cannot be edited as text.": "Bu klasör adı metin olarak düzenlenemez.",
   "This is optional and disabled by default. You can change it later in Settings.": "Bu ayar isteğe bağlıdır ve varsayılan olarak kapalıdır. Daha sonra Ayarlar'dan değiştirebilirsiniz.",
   "This mask has no shape data.": "Bu maskenin şekil verisi yok.",
-  "This sidecar uses an unsupported format or version. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Bu yan dosya desteklenmeyen bir biçim veya sürüm kullanıyor. İçeriğinin aynısını yedekleyip bellekteki düzenlemelerle yeni bir yan dosya oluşturabilirsiniz. Önceki inceleme derecelendirmesi aktarılmaz.",
+  "This sidecar is damaged or was saved by a newer version of CalibRaw. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over.": "Bu yan dosya hasarlı veya CalibRaw'ın daha yeni bir sürümüyle kaydedilmiş. İçeriğinin aynısını yedekleyip bellekteki düzenlemelerle yeni bir yan dosya oluşturabilirsiniz. Önceki inceleme derecelendirmesi aktarılmaz.",
   "Thumbnail cache": "Küçük resim önbelleği",
   "Thumbnail cache cleared. Rebuilding previews…": "Küçük resim önbelleği temizlendi. Önizlemeler yeniden oluşturuluyor…",
   "Thumbnail shape": "Küçük resim şekli",
@@ -2515,5 +2515,11 @@
   "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo} açıkken kayıtlı düzenlemeleri değişti; örneğin eşitlenen bir cihazda. Düzenlemeleriniz kaydedildi, diğer sürüm ise {location} olarak saklandı. O sürümü kullanmak için “{import_edit}” seçeneğini, ardından bu dosyayı seçin.",
   "Sky mask quality": "Gökyüzü maskesi kalitesi",
   "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "Yeni oluşturulan gökyüzü maskelerine uygulanır.\nDüşük: SkySeg U2Net · en hızlı\nYüksek: sahne derinliği modeli · ağaçların ve binaların çevresinde daha temiz; fotoğrafın sahne derinliği en yüksek kalitede oluşturulmadıysa daha uzun sürer",
-  "Using the sky from the photo's scene depth…": "Fotoğrafın sahne derinliğindeki gökyüzü kullanılıyor…"
+  "Using the sky from the photo's scene depth…": "Fotoğrafın sahne derinliğindeki gökyüzü kullanılıyor…",
+  "Checking saved edits…": "Kayıtlı düzenlemeler denetleniyor…",
+  "Saved edits cannot be read": "Düzenlemeler okunamıyor",
+  "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "{photo} fotoğrafının kayıtlı düzenlemeleri okunamıyor. Devam ederseniz fotoğraf bunlar olmadan dışa aktarılır.",
+  "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "{count} fotoğrafın kayıtlı düzenlemeleri okunamıyor. Devam ederseniz fotoğraflar bunlar olmadan dışa aktarılır.",
+  "{name}: the saved edits could not be read: {error}": "{name}: kayıtlı düzenlemeler okunamadı: {error}",
+  "Could not save edits": "Düzenlemeler kaydedilemedi"
 }
