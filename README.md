@@ -105,7 +105,7 @@ Where more than one graphics API works, such as Direct3D 12 and Vulkan on Window
 - **Sigmoid Tone Mapping:** Smooth highlight roll-off inspired by modern scene-referred color workflows, paired with guided and LCh highlight recovery.
 - **Local AI Tools (Offline):** Subject, sky, depth and object masks, AI Denoise, and AI Remove.
 - **Android App:** An ARM64 NDK build with 16 KB memory page support, touch layouts, and MediaStore exporting.
-- **Non-Destructive Edits:** All sliders, curves, and masks are saved to lightweight `.calibraw` JSON sidecar files.
+- **Non-Destructive Edits:** All sliders, curves, and masks are saved to lightweight `.calibraw` JSON sidecar files. Importing a photo brings its sidecar and XMP file along; on Android, select them together with the photo.
 - **Presets:** Save any combination of adjustment groups, masks and profile choices as a named preset, apply it in Develop or to a whole Library selection, and share it as a `.calibraw-preset` file. Imported `.xmp` presets stay as their source, so unsupported settings are kept for later versions; their tone curves, Point Color, lens corrections and Subject, Background, Sky, gradient and luminance-range masks are translated on load.
 - **LUTs:** Import `.cube` 3D LUTs and apply one per photo with an Amount slider. Batch exports can apply a preset and a LUT to every photo without changing their edits.
 - **Tiled Export & CLI:** Exports large RAW files in tiles to avoid GPU memory limits, plus a command-line tool for batch rendering.

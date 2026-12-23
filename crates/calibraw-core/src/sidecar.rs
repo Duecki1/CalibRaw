@@ -711,9 +711,9 @@ pub use desktop::sidecar_path_for_raw;
 pub use desktop::{
     ai_denoise_path_for_raw, copy_developed_thumbnail_cache, desktop_sidecar_fingerprint,
     developed_thumbnail_cache_is_fresh, developed_thumbnail_path_for_raw,
-    invalidate_developed_thumbnail_cache, load_developed_thumbnail_cache,
+    invalidate_developed_thumbnail_cache, is_raw_companion_name, load_developed_thumbnail_cache,
     people_analysis_path_for_raw, raw_companion_paths, remove_desktop_edits,
-    save_developed_thumbnail_cache, xmp_sidecar_path_for_raw,
+    save_developed_thumbnail_cache, xmp_sidecar_path_for_raw, RAW_COMPANION_SUFFIXES,
 };
 
 /// `edits` alone, for a photo that starts at the defaults.

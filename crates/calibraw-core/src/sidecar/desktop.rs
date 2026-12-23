@@ -30,15 +30,30 @@ pub fn xmp_sidecar_path_for_raw(raw_path: &Path) -> PathBuf {
     path_beside_raw(raw_path, XMP_SIDECAR_SUFFIX)
 }
 
+/// What the names of the files stored next to a RAW add to its name. Android's
+/// copy is `AndroidStorageContract.COMPANION_SUFFIXES`; change both together.
+pub const RAW_COMPANION_SUFFIXES: [&str; 4] = [
+    SIDECAR_SUFFIX,
+    AI_DENOISE_SUFFIX,
+    PEOPLE_ANALYSIS_SUFFIX,
+    XMP_SIDECAR_SUFFIX,
+];
+
 /// Files stored next to a RAW that belong to it, so they are copied, renamed
 /// and deleted together with it.
 pub fn raw_companion_paths(raw_path: &Path) -> [PathBuf; 4] {
-    [
-        sidecar_path_for_raw(raw_path),
-        ai_denoise_path_for_raw(raw_path),
-        people_analysis_path_for_raw(raw_path),
-        xmp_sidecar_path_for_raw(raw_path),
-    ]
+    RAW_COMPANION_SUFFIXES.map(|suffix| path_beside_raw(raw_path, suffix))
+}
+
+/// Whether `path` is named like a file stored next to a RAW, whichever RAW
+/// that is.
+pub fn is_raw_companion_name(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        let name = name.to_string_lossy().to_ascii_lowercase();
+        RAW_COMPANION_SUFFIXES
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+    })
 }
 
 pub(super) fn path_beside_raw(raw_path: &Path, suffix: &str) -> PathBuf {

@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Predicate;
 
 final class AndroidStorageContract {
     private static final String LOG_TAG = "CalibRaw";
@@ -21,6 +22,7 @@ final class AndroidStorageContract {
     static final String RAW_LIBRARY_DIRECTORY_NAME = ".library";
     static final int MAX_RAW_NAME_BYTES = 220;
     static final int MAX_EXPORT_NAME_BYTES = 240;
+    static final String SIDECAR_SUFFIX = ".calibraw";
     static final String AI_DENOISE_SUFFIX = ".calibraw-denoise";
     static final String PEOPLE_ANALYSIS_SUFFIX = ".calibraw-people";
     /** Kept beside a photo, and made again by the app when one is lost. */
@@ -33,6 +35,13 @@ final class AndroidStorageContract {
      * (calibraw_core::sidecar::raw_companion_paths).
      */
     static final String XMP_SUFFIX = ".xmp";
+    /**
+     * What the names of the files kept beside a photo add to its name. Matches
+     * calibraw_core::sidecar::RAW_COMPANION_SUFFIXES; change both together.
+     */
+    private static final String[] COMPANION_SUFFIXES = {
+            SIDECAR_SUFFIX, AI_DENOISE_SUFFIX, PEOPLE_ANALYSIS_SUFFIX, XMP_SUFFIX
+    };
 
     // Keep in sync with SUPPORTED_RAW_EXTENSIONS and SUPPORTED_RENDERED_EXTENSIONS
     // in calibraw-core.
@@ -139,7 +148,7 @@ final class AndroidStorageContract {
     }
 
     static String sidecarDisplayName(String rawDisplayName) {
-        return companionDisplayName(rawDisplayName, ".calibraw");
+        return companionDisplayName(rawDisplayName, SIDECAR_SUFFIX);
     }
 
     /** The AI-denoise result kept next to a RAW while its edit uses AI denoise. */
@@ -176,6 +185,33 @@ final class AndroidStorageContract {
         return name + suffix;
     }
 
+    /** What makes {@code name} that of a file kept beside a photo, or null for any other name. */
+    static String companionSuffix(String name) {
+        for (String suffix : COMPANION_SUFFIXES) {
+            int start = name.length() - suffix.length();
+            if (name.regionMatches(true, start, suffix, 0, suffix.length())) {
+                return suffix;
+            }
+        }
+        return null;
+    }
+
+    /** Whether the file {@code name} is kept beside the photo {@code photoName}. */
+    static boolean isCompanionOf(String name, String photoName) {
+        String suffix = companionSuffix(name);
+        return suffix != null
+                && (name.equalsIgnoreCase(photoName + suffix) || isBasenameXmpOf(name, photoName));
+    }
+
+    /**
+     * Whether {@code name} is the XMP sidecar named after {@code photoName} without its
+     * extension, which photos of the same name share.
+     */
+    static boolean isBasenameXmpOf(String name, String photoName) {
+        int dot = photoName.lastIndexOf('.');
+        return dot > 0 && name.equalsIgnoreCase(photoName.substring(0, dot) + XMP_SUFFIX);
+    }
+
     static String importPartialName(String destinationName) {
         return ".calibraw-import-" + destinationName + ".part";
     }
@@ -209,8 +245,30 @@ final class AndroidStorageContract {
 
     /** Returns the requested file name, adding a numeric suffix when needed. */
     static File uniqueFile(File directory, String displayName) {
+        return uniqueFile(directory, displayName, File::exists);
+    }
+
+    /**
+     * Returns the requested name for a photo, adding a numeric suffix when the name is taken or
+     * a file kept beside a photo of that name is there.
+     */
+    static File uniqueFileWithCompanions(File directory, String displayName) {
+        return uniqueFile(directory, displayName, candidate -> {
+            if (candidate.exists()) {
+                return true;
+            }
+            for (String suffix : COMPANION_SUFFIXES) {
+                if (new File(directory, candidate.getName() + suffix).exists()) {
+                    return true;
+                }
+            }
+            return false;
+        });
+    }
+
+    private static File uniqueFile(File directory, String displayName, Predicate<File> isTaken) {
         File candidate = new File(directory, displayName);
-        if (!candidate.exists()) {
+        if (!isTaken.test(candidate)) {
             return candidate;
         }
         int dot = displayName.lastIndexOf('.');
@@ -218,7 +276,7 @@ final class AndroidStorageContract {
         String extension = dot > 0 ? displayName.substring(dot) : "";
         for (int suffix = 1; ; suffix++) {
             candidate = new File(directory, stem + "-" + suffix + extension);
-            if (!candidate.exists()) {
+            if (!isTaken.test(candidate)) {
                 return candidate;
             }
         }

@@ -14,6 +14,7 @@ import android.system.Os;
 import android.system.OsConstants;
 import android.util.Log;
 
+import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -29,6 +30,7 @@ final class StorageManager {
     static final long MAX_RAW_IMPORT_BYTES = 2_000_000_000L;
     private static final long MAX_SIDECAR_BYTES = LibraryStore.MAX_SIDECAR_BYTES;
     private static final int MAX_RAW_LIBRARY_FILES = 20_000;
+    private static final int MAX_REPORTED_IMPORT_FAILURES = 4;
     static final long STALE_TEMP_FILE_AGE_MS = 24L * 60L * 60L * 1000L;
     private static final String RAW_PICKER_URI_KEY = "raw-document-uri";
     /** {@link #photoFolderAccess} codes; Rust maps them (`photo_folder_access`). */
@@ -83,6 +85,19 @@ final class StorageManager {
         ListedDocument(LibraryStore.Document document, String subfolder) {
             this.document = document;
             this.subfolder = subfolder;
+        }
+    }
+
+    /** A document chosen for import. */
+    private static final class PickedDocument {
+        final Uri uri;
+        final String displayName;
+        /** For a photo, the chosen files that are kept beside it. */
+        final ArrayList<PickedDocument> companions = new ArrayList<>();
+
+        PickedDocument(Uri uri, String displayName) {
+            this.uri = uri;
+            this.displayName = displayName;
         }
     }
 
@@ -383,77 +398,203 @@ final class StorageManager {
         return uris;
     }
 
+    /**
+     * Imports the chosen photos, each with the chosen files kept beside it. Android grants access
+     * to the chosen documents only, so a photo's sidecar is imported when it is chosen too.
+     */
     private void importDocuments(
             ArrayList<Uri> uris, ImportCallbacks target, boolean rememberPickerLocation) {
-        if (uris.size() == 1) {
-            Uri uri = uris.get(0);
-            importSingleDocument(uri, queryDisplayName(uri), target, rememberPickerLocation);
+        ArrayList<PickedDocument> photos = new ArrayList<>();
+        ArrayList<PickedDocument> companions = new ArrayList<>();
+        for (Uri uri : uris) {
+            PickedDocument document = new PickedDocument(uri, queryDisplayName(uri));
+            if (AndroidStorageContract.companionSuffix(document.displayName) != null) {
+                companions.add(document);
+                continue;
+            }
+            photos.add(document);
+            if (photos.size() == 2) {
+                // Several photos are certain now, and asking for the other names can take a while.
+                target.onImportProgress(0, uris.size());
+            }
+        }
+        ArrayList<String> failures = new ArrayList<>();
+        for (PickedDocument companion : companions) {
+            boolean hasPhoto = false;
+            for (PickedDocument photo : photos) {
+                if (AndroidStorageContract.isCompanionOf(
+                        companion.displayName, photo.displayName)) {
+                    photo.companions.add(companion);
+                    hasPhoto = true;
+                }
+            }
+            if (!hasPhoto) {
+                failures.add(companion.displayName
+                        + ": Choose the photo this file belongs to as well");
+            }
+        }
+
+        if (photos.size() == 1 && failures.isEmpty()) {
+            importSingleDocument(photos.get(0), target, rememberPickerLocation);
             return;
         }
 
         int imported = 0;
-        int failed = 0;
-        ArrayList<String> errors = new ArrayList<>();
-        for (Uri uri : uris) {
-            target.onImportProgress(imported + failed, uris.size());
-            String displayName = queryDisplayName(uri);
+        for (int index = 0; index < photos.size(); index++) {
+            PickedDocument photo = photos.get(index);
+            if (photos.size() > 1) {
+                target.onImportProgress(index, photos.size());
+            }
             LibraryStore.Stored stored = null;
             try {
-                stored = importDocumentIntoLibrary(uri, displayName, target);
+                stored = importDocumentIntoLibrary(photo, target);
                 if (imported == 0 && rememberPickerLocation) {
-                    pickerLocations.writeContentUri(RAW_PICKER_URI_KEY, uri);
+                    pickerLocations.writeContentUri(RAW_PICKER_URI_KEY, photo.uri);
                 }
                 imported++;
             } catch (Exception error) {
                 if (stored != null) {
                     deleteStoredRaw(stored.uri, stored.displayName);
                 }
-                failed++;
-                if (errors.size() < 4) {
-                    errors.add(displayName + ": " + error);
-                }
+                failures.add(photo.displayName + ": " + error);
             }
         }
-        if (failed > errors.size()) {
-            errors.add((failed - errors.size()) + " additional import(s) failed");
+        int failed = failures.size();
+        if (failed > MAX_REPORTED_IMPORT_FAILURES) {
+            failures.subList(MAX_REPORTED_IMPORT_FAILURES, failed).clear();
+            failures.add((failed - MAX_REPORTED_IMPORT_FAILURES)
+                    + " additional import(s) failed");
         }
-        target.onImportBatchFinished(imported, failed, String.join("\n", errors));
+        target.onImportBatchFinished(imported, failed, String.join("\n", failures));
     }
 
     private void importSingleDocument(
-            Uri uri,
-            String displayName,
-            ImportCallbacks target,
-            boolean rememberPickerLocation) {
+            PickedDocument photo, ImportCallbacks target, boolean rememberPickerLocation) {
         LibraryStore.Stored stored = null;
         try {
-            stored = importDocumentIntoLibrary(uri, displayName, target);
+            stored = importDocumentIntoLibrary(photo, target);
             if (rememberPickerLocation) {
-                pickerLocations.writeContentUri(RAW_PICKER_URI_KEY, uri);
+                pickerLocations.writeContentUri(RAW_PICKER_URI_KEY, photo.uri);
             }
             deliverLibraryRawFd(stored.uri, stored.displayName, target);
         } catch (Exception error) {
             if (stored != null) {
                 deleteStoredRaw(stored.uri, stored.displayName);
             }
-            target.onFilePickedFd(-1, displayName, "", error.toString());
+            target.onFilePickedFd(-1, photo.displayName, "", error.toString());
         }
     }
 
+    /** Stores {@code photo} and what was chosen with it; when one fails, none is kept. */
     private LibraryStore.Stored importDocumentIntoLibrary(
-            Uri uri, String displayName, ImportCallbacks target) throws Exception {
-        if (!AndroidStorageContract.isSupportedImageName(displayName)) {
+            PickedDocument photo, ImportCallbacks target) throws Exception {
+        if (!AndroidStorageContract.isSupportedImageName(photo.displayName)) {
             throw new IllegalArgumentException(
                     "Choose a supported photo (for example DNG, CR3, NEF, ARW, JPEG, or PNG)");
         }
-        Long declaredSize = queryDocumentSize(uri);
+        Long declaredSize = queryDocumentSize(photo.uri);
         if (declaredSize != null && declaredSize > MAX_RAW_IMPORT_BYTES) {
             throw new IllegalStateException(
                     "The selected RAW is " + declaredSize
                             + " bytes; the Android import limit is "
                             + MAX_RAW_IMPORT_BYTES);
         }
-        return storeRawFile(uri, displayName, importSelection(target));
+        LibraryStore.Stored stored = storeRawFile(
+                photo.uri,
+                photo.displayName,
+                importSelection(target),
+                !photo.companions.isEmpty());
+        boolean completed = false;
+        try {
+            for (PickedDocument companion : photo.companions) {
+                importCompanion(companion, photo, stored);
+            }
+            completed = true;
+            return stored;
+        } finally {
+            if (!completed) {
+                deleteStoredRaw(stored.uri, stored.displayName);
+            }
+        }
+    }
+
+    /** Saves {@code companion} beside {@code stored}, the library's copy of {@code photo}. */
+    private void importCompanion(
+            PickedDocument companion, PickedDocument photo, LibraryStore.Stored stored)
+            throws Exception {
+        LibraryStore store = storeOf(stored.uri);
+        String suffix = AndroidStorageContract.companionSuffix(companion.displayName);
+        if (AndroidStorageContract.SIDECAR_SUFFIX.equals(suffix)) {
+            File cached = stageCompanion(companion, suffix, MAX_SIDECAR_BYTES);
+            try {
+                store.publishSidecar(cached, stored.uri, stored.displayName);
+            } finally {
+                deleteRawTemporaryFile(cached, "imported sidecar");
+            }
+        } else if (AndroidStorageContract.XMP_SUFFIX.equals(suffix)) {
+            File cached = stageCompanion(companion, suffix, LibraryStore.MAX_XMP_BYTES);
+            try {
+                boolean basename = AndroidStorageContract.isBasenameXmpOf(
+                        companion.displayName, photo.displayName);
+                importXmp(store, cached, stored, basename);
+            } finally {
+                deleteRawTemporaryFile(cached, "imported XMP sidecar");
+            }
+        } else {
+            // An AI result is too large to stage; it goes where native code would write it.
+            File local = new File(store.companionPath(stored.uri, stored.displayName, suffix));
+            try (InputStream input = openSourceInput(companion.uri);
+                 FileOutputStream output = new FileOutputStream(local)) {
+                BoundedStreams.copy(
+                        input,
+                        output,
+                        LibraryStore.MAX_COMPANION_BYTES,
+                        storageLimitMessage(LibraryStore.MAX_COMPANION_BYTES));
+                output.getFD().sync();
+            }
+            store.publishCompanion(stored.uri, stored.displayName, suffix);
+        }
+    }
+
+    private File stageCompanion(PickedDocument companion, String suffix, long maximumBytes)
+            throws Exception {
+        try (InputStream input = openSourceInput(companion.uri)) {
+            return new File(copySidecarToCache(input, suffix, maximumBytes));
+        }
+    }
+
+    /**
+     * Saves the XMP sidecar {@code cached} beside {@code stored}. One named without the photo's
+     * extension may be there already for another photo of that name: the same file is shared, and
+     * next to a different one this photo's is saved under its full name, which is its alone.
+     */
+    private static void importXmp(
+            LibraryStore store, File cached, LibraryStore.Stored stored, boolean basename)
+            throws Exception {
+        boolean shared = false;
+        if (basename) {
+            try (InputStream existing = store.openXmp(stored.uri, stored.displayName, true)) {
+                shared = existing != null;
+                if (shared && holdsSameBytes(existing, cached)) {
+                    return;
+                }
+            }
+        }
+        store.publishXmp(cached, stored.uri, stored.displayName, basename && !shared);
+    }
+
+    private static boolean holdsSameBytes(InputStream stream, File file) throws Exception {
+        try (InputStream left = new BufferedInputStream(stream);
+             InputStream right = new BufferedInputStream(new FileInputStream(file))) {
+            int value;
+            do {
+                value = left.read();
+                if (value != right.read()) {
+                    return false;
+                }
+            } while (value >= 0);
+            return true;
+        }
     }
 
     /**
@@ -655,8 +796,9 @@ final class StorageManager {
         }
         LibraryStore.Stored imported = null;
         try {
-            imported = storeRawFile(Uri.fromFile(sourceRaw), displayName, selection);
-            File sourceSidecar = new File(rawPath + ".calibraw");
+            File sourceSidecar = new File(rawPath + AndroidStorageContract.SIDECAR_SUFFIX);
+            imported = storeRawFile(
+                    Uri.fromFile(sourceRaw), displayName, selection, sourceSidecar.isFile());
             if (sourceSidecar.isFile()) {
                 publishRawSidecar(
                         sourceSidecar.getAbsolutePath(),
@@ -811,13 +953,12 @@ final class StorageManager {
         store.publishXmp(cached, rawUri, displayName, basename);
     }
 
-    private LibraryStore.Stored storeRawFile(Uri source, String requestedName, Selection into)
+    /** {@code bringsCompanions} as in {@link LibraryStore#store}. */
+    private LibraryStore.Stored storeRawFile(
+            Uri source, String requestedName, Selection into, boolean bringsCompanions)
             throws Exception {
         try (InputStream input = openSourceInput(source)) {
-            if (input == null) {
-                throw new IllegalStateException("The document provider returned no input stream");
-            }
-            return into.store.store(input, requestedName, into.folder);
+            return into.store.store(input, requestedName, into.folder, bringsCompanions);
         }
     }
 
@@ -826,7 +967,11 @@ final class StorageManager {
         if (ContentResolver.SCHEME_FILE.equals(uri.getScheme())) {
             return new FileInputStream(new File(uri.getPath()));
         }
-        return storage.getContentResolver().openInputStream(uri);
+        InputStream input = storage.getContentResolver().openInputStream(uri);
+        if (input == null) {
+            throw new IllegalStateException("The document provider returned no input stream");
+        }
+        return input;
     }
 
     static void deleteRawTemporaryFile(File file, String description) {

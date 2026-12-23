@@ -1,5 +1,12 @@
 use super::super::*;
 use crate::i18n::{tr, tr_fmt};
+use std::io::BufRead;
+
+/// How much of two files [`same_contents`] reads at once.
+const COMPARED_BLOCK_BYTES: usize = 256 * 1024;
+
+/// A file that could not be read or copied, and why.
+type FailedFile = (PathBuf, io::Error);
 
 fn numbered_file_name(
     original: &std::ffi::OsStr,
@@ -40,6 +47,55 @@ pub(in crate::ui::library) fn copy_file_create_new(
     result.map(|_| ())
 }
 
+/// Copies the photo `source_raw` to the new file `destination_raw`, then each
+/// source of `companions` to its new destination, and the photo's developed
+/// thumbnail where its own sidecar is one of them. Returns `false`, having
+/// copied nothing, when `destination_raw` exists. An error names the file that
+/// could not be copied and leaves none of the copies behind.
+fn copy_raw_with_companions(
+    source_raw: &Path,
+    destination_raw: &Path,
+    companions: &[(PathBuf, PathBuf)],
+) -> Result<bool, FailedFile> {
+    match copy_file_create_new(source_raw, destination_raw) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(error) => return Err((source_raw.to_owned(), error)),
+    }
+    for (index, (source, destination)) in companions.iter().enumerate() {
+        if let Err(error) = copy_file_create_new(source, destination) {
+            let _ = fs::remove_file(destination_raw);
+            for (_, created) in &companions[..index] {
+                let _ = fs::remove_file(created);
+            }
+            return Err((source.clone(), error));
+        }
+    }
+    // The cached thumbnail shows the edits of the sidecar beside the source.
+    let own_sidecar = crate::sidecar::sidecar_path_for_raw(source_raw);
+    if companions.iter().any(|(source, _)| *source == own_sidecar) {
+        if let Err(error) =
+            crate::sidecar::copy_developed_thumbnail_cache(source_raw, destination_raw)
+        {
+            log::warn!(
+                "could not copy developed thumbnail cache for {}: {error}",
+                source_raw.display()
+            );
+            let _ = crate::sidecar::invalidate_developed_thumbnail_cache(destination_raw);
+        }
+    }
+    if let Some(folder) = destination_raw.parent() {
+        if let Err(error) = calibraw_core::file_ops::sync_parent_directory(folder) {
+            log::warn!(
+                "could not sync image folder {} after copying {}: {error}",
+                folder.display(),
+                destination_raw.display()
+            );
+        }
+    }
+    Ok(true)
+}
+
 pub(in crate::ui::library) fn copy_raw_bundle_to_folder(
     source_raw: &Path,
     requested_name: &std::ffi::OsStr,
@@ -77,48 +133,23 @@ pub(in crate::ui::library) fn copy_raw_bundle_to_folder(
         if destination_raw.exists() || destination_companions.iter().any(|path| path.exists()) {
             continue;
         }
-        match copy_file_create_new(source_raw, &destination_raw) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => {
-                return Err(tr_fmt(
-                    "Could not copy {source_raw}: {error}",
-                    &[("source_raw", &source_raw.display()), ("error", &error)],
-                ));
-            }
-        }
-        for (source, destination) in source_companions.iter().zip(&destination_companions) {
-            if !source.is_file() {
-                continue;
-            }
-            if let Err(error) = copy_file_create_new(source, destination) {
-                let _ = fs::remove_file(&destination_raw);
-                for created in &destination_companions {
-                    let _ = fs::remove_file(created);
-                }
-                return Err(tr_fmt(
+        let companions = source_companions
+            .iter()
+            .cloned()
+            .zip(destination_companions)
+            .filter(|(source, _)| source.is_file())
+            .collect::<Vec<_>>();
+        let copied = copy_raw_with_companions(source_raw, &destination_raw, &companions).map_err(
+            |(source, error)| {
+                tr_fmt(
                     "Could not copy {source}: {error}",
                     &[("source", &source.display()), ("error", &error)],
-                ));
-            }
+                )
+            },
+        )?;
+        if copied {
+            return Ok(destination_raw);
         }
-        if let Err(error) =
-            crate::sidecar::copy_developed_thumbnail_cache(source_raw, &destination_raw)
-        {
-            log::warn!(
-                "could not copy developed thumbnail cache for {}: {error}",
-                source_raw.display()
-            );
-            let _ = crate::sidecar::invalidate_developed_thumbnail_cache(&destination_raw);
-        }
-        if let Err(error) = calibraw_core::file_ops::sync_parent_directory(destination_folder) {
-            log::warn!(
-                "could not sync image paste folder {} after copying {}: {error}",
-                destination_folder.display(),
-                destination_raw.display()
-            );
-        }
-        return Ok(destination_raw);
     }
     Err(tr_fmt(
         "Could not find an unused name for {requested_name} in {destination_folder}.",
@@ -249,9 +280,83 @@ pub(in crate::ui::library) fn rename_raw_bundle(
     Ok(destination_raw)
 }
 
+/// The files an import takes along with the photo at `raw_path`: its companions
+/// and the XMP sidecar named after its stem, which a RAW and a JPEG of the same
+/// name share.
+fn imported_companion_paths(raw_path: &Path) -> [PathBuf; 5] {
+    let [edits, ai_denoise, people, xmp] = crate::sidecar::raw_companion_paths(raw_path);
+    let basename_xmp = crate::sidecar::xmp_review::XmpSidecarName::Basename.path(raw_path);
+    [edits, ai_denoise, people, xmp, basename_xmp]
+}
+
+/// The sidecars chosen or dropped together with the photos of an import.
+///
+/// A photo's sidecar is usually beside it and need not be chosen. It has to be
+/// where the app may read only the chosen files, as the Flatpak file chooser
+/// grants them, or where it is kept in another folder than the photo.
+pub(in crate::ui::library) struct PickedCompanions(Vec<PickedCompanion>);
+
+struct PickedCompanion {
+    path: PathBuf,
+    /// A photo of the import took it along.
+    used: bool,
+}
+
+impl PickedCompanions {
+    pub(in crate::ui::library) fn new(paths: Vec<PathBuf>) -> Self {
+        Self(
+            paths
+                .into_iter()
+                .map(|path| PickedCompanion { path, used: false })
+                .collect(),
+        )
+    }
+
+    /// How many were chosen without the photo they are named after.
+    pub(in crate::ui::library) fn without_photo(&self) -> usize {
+        self.0.iter().filter(|picked| !picked.used).count()
+    }
+
+    /// The files to import with `photo`, in the order of
+    /// [`imported_companion_paths`]: a chosen one named after it, which is not
+    /// beside another photo of that name, else the one beside it.
+    fn take_for(&mut self, photo: &Path) -> [Option<PathBuf>; 5] {
+        imported_companion_paths(photo).map(|beside| {
+            let (Some(name), Some(photo_name)) = (beside.file_name(), photo.file_name()) else {
+                return None;
+            };
+            let photo_beside = |picked: &PickedCompanion| picked.path.with_file_name(photo_name);
+            let chosen = self
+                .0
+                .iter_mut()
+                .filter(|picked| {
+                    let own_photo = photo_beside(picked);
+                    picked
+                        .path
+                        .file_name()
+                        .is_some_and(|picked| picked.eq_ignore_ascii_case(name))
+                        && (own_photo == photo || !own_photo.is_file())
+                })
+                .min_by_key(|picked| photo_beside(picked) != photo);
+            match chosen {
+                Some(picked) => {
+                    picked.used = true;
+                    Some(picked.path.clone())
+                }
+                None => beside.is_file().then_some(beside),
+            }
+        })
+    }
+}
+
+/// Copies the photo `source` into `folder` with its edits and the other files
+/// that belong to it ([`PickedCompanions::take_for`]), all under one new name
+/// where the photo's is taken. A name is also taken when `folder` holds a
+/// different file where one of them goes, so edits there are never replaced.
 pub(in crate::ui::library) fn import_raw_into_folder(
     source: &Path,
     folder: &Path,
+    picked: &mut PickedCompanions,
 ) -> Result<RawImportOutcome, String> {
     let original_name = source.file_name().map(OsString::from).ok_or_else(|| {
         tr_fmt(
@@ -264,6 +369,17 @@ pub(in crate::ui::library) fn import_raw_into_folder(
         .map(OsString::from)
         .unwrap_or_else(|| original_name.clone());
     let extension = source.extension().map(OsString::from);
+    let failed = |(source, error): FailedFile| {
+        tr_fmt(
+            "Could not import {source} into {folder}: {error}",
+            &[
+                ("source", &source.display()),
+                ("folder", &folder.display()),
+                ("error", &error),
+            ],
+        )
+    };
+    let companions = picked.take_for(source);
 
     for number in 0..=10_000usize {
         let file_name = numbered_file_name(&original_name, &stem, extension.as_deref(), number);
@@ -276,28 +392,14 @@ pub(in crate::ui::library) fn import_raw_into_folder(
             continue;
         }
 
-        match copy_file_create_new(source, &destination) {
-            Ok(()) => {
-                if let Err(error) = calibraw_core::file_ops::sync_parent_directory(folder) {
-                    log::warn!(
-                        "could not sync RAW import folder {} after copying {}: {error}",
-                        folder.display(),
-                        destination.display()
-                    );
-                }
-                return Ok(RawImportOutcome::Imported(destination));
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => {
-                return Err(tr_fmt(
-                    "Could not import {source} into {folder}: {error}",
-                    &[
-                        ("source", &source.display()),
-                        ("folder", &folder.display()),
-                        ("error", &error),
-                    ],
-                ));
-            }
+        let Some(new_companions) =
+            companions_to_copy(&companions, imported_companion_paths(&destination))
+                .map_err(failed)?
+        else {
+            continue;
+        };
+        if copy_raw_with_companions(source, &destination, &new_companions).map_err(failed)? {
+            return Ok(RawImportOutcome::Imported(destination));
         }
     }
 
@@ -305,6 +407,51 @@ pub(in crate::ui::library) fn import_raw_into_folder(
         "Could not find an unused name for {source} in {folder}",
         &[("source", &source.display()), ("folder", &folder.display())],
     ))
+}
+
+/// The `sources` still to be copied, each with its place in `destinations`.
+/// One that is there already with the same contents is left out: a photo's
+/// edits copied earlier, or an XMP sidecar shared with a photo imported
+/// before. `None` when a place holds a different file.
+fn companions_to_copy(
+    sources: &[Option<PathBuf>; 5],
+    destinations: [PathBuf; 5],
+) -> Result<Option<Vec<(PathBuf, PathBuf)>>, FailedFile> {
+    let mut new = Vec::new();
+    for (source, destination) in sources.iter().zip(destinations) {
+        let Some(source) = source else {
+            continue;
+        };
+        if !destination.exists() {
+            new.push((source.clone(), destination));
+        } else if !same_contents(source, &destination).map_err(|error| (source.clone(), error))? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(new))
+}
+
+/// Whether two files hold the same bytes, read a block at a time: an AI
+/// denoise result can be larger than memory should hold.
+fn same_contents(left: &Path, right: &Path) -> io::Result<bool> {
+    let (left, right) = (fs::File::open(left)?, fs::File::open(right)?);
+    if left.metadata()?.len() != right.metadata()?.len() {
+        return Ok(false);
+    }
+    let mut left = io::BufReader::with_capacity(COMPARED_BLOCK_BYTES, left);
+    let mut right = io::BufReader::with_capacity(COMPARED_BLOCK_BYTES, right);
+    loop {
+        let (left_block, right_block) = (left.fill_buf()?, right.fill_buf()?);
+        let length = left_block.len().min(right_block.len());
+        if length == 0 {
+            return Ok(left_block.len() == right_block.len());
+        }
+        if left_block[..length] != right_block[..length] {
+            return Ok(false);
+        }
+        left.consume(length);
+        right.consume(length);
+    }
 }
 
 pub(in crate::ui::library) fn same_existing_file(left: &Path, right: &Path) -> bool {
@@ -750,6 +897,20 @@ pub(in crate::ui::library) fn raw_import_status(result: &RawImportResult) -> Str
         } else {
             tr_fmt(
                 "ignored {count} unsupported or inaccessible items",
+                &[("count", &count)],
+            )
+        });
+    }
+    if result.without_photo > 0 {
+        let count = result.without_photo;
+        parts.push(if count == 1 {
+            tr_fmt(
+                "skipped {count} sidecar whose photo was not selected",
+                &[("count", &count)],
+            )
+        } else {
+            tr_fmt(
+                "skipped {count} sidecars whose photos were not selected",
                 &[("count", &count)],
             )
         });

@@ -19,6 +19,8 @@ interface LibraryStore {
     long MAX_SIDECAR_BYTES = 128L * 1024L * 1024L;
     // Matches calibraw_core::sidecar::xmp_review::MAX_XMP_BYTES; change both together.
     long MAX_XMP_BYTES = 64L * 1024L * 1024L;
+    /** The largest AI result kept beside a photo. */
+    long MAX_COMPANION_BYTES = 8L * 1024L * 1024L * 1024L;
     int MAX_FOLDERS = 10_000;
     int MAX_FOLDER_DEPTH = 64;
 
@@ -101,8 +103,14 @@ interface LibraryStore {
 
     InputStream openInput(Uri raw) throws Exception;
 
-    /** Copies {@code input} to a new photo in {@code folder}, numbering a name already taken. */
-    Stored store(InputStream input, String requestedName, String folder) throws Exception;
+    /**
+     * Copies {@code input} to a new photo in {@code folder}, numbering a name already taken. With
+     * {@code bringsCompanions}, a name is also taken while files kept beside a photo of that name
+     * are there: the caller saves the photo's own next, or deletes the photo with what is beside
+     * it when that fails, and neither may reach edits that were there before.
+     */
+    Stored store(InputStream input, String requestedName, String folder, boolean bringsCompanions)
+            throws Exception;
 
     /** Renames a verified photo and what is kept beside it to a validated, different name. */
     Uri rename(Uri raw, String displayName, String requestedName) throws Exception;

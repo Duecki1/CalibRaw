@@ -42,15 +42,21 @@ impl CalibRawApp {
     }
 
     /// Asks for photos to copy into `folder`, a folder of the open library.
+    /// Their sidecars can be chosen with them, for those the import does not
+    /// find beside its photos.
     pub(crate) fn open_library_import_dialog(&mut self, folder: PathBuf) {
         if self.ui.desktop_picker_receiver.is_some() {
             return;
         }
+        let companions = crate::sidecar::RAW_COMPANION_SUFFIXES
+            .iter()
+            .map(|suffix| suffix.trim_start_matches('.'));
         let extensions = crate::pipeline::supported_image_extensions()
+            .chain(companions)
             .flat_map(|extension| [extension.to_string(), extension.to_ascii_uppercase()])
             .collect::<Vec<_>>();
-        let dialog = crate::platform::FileDialog::new()
-            .add_filter(tr("RAW, TIFF, JPEG and PNG images"), &extensions);
+        let dialog =
+            crate::platform::FileDialog::new().add_filter(tr("Photos and sidecars"), &extensions);
         self.ui.desktop_picker_receiver = Some(spawn_ui_worker(&self.egui_ctx, move || {
             let photos = dialog.pick_files_on_worker();
             crate::app::DesktopPickerEvent::LibraryImport { folder, photos }

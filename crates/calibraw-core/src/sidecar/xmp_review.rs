@@ -80,7 +80,8 @@ impl XmpSidecarName {
         }
     }
 
-    fn path(self, raw_path: &Path) -> PathBuf {
+    /// Where the photo at `raw_path` keeps an XMP sidecar named this way.
+    pub fn path(self, raw_path: &Path) -> PathBuf {
         match self {
             Self::WithExtension => xmp_sidecar_path_for_raw(raw_path),
             Self::Basename => raw_path.with_extension("xmp"),

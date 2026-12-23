@@ -836,6 +836,8 @@ struct RawImportResult {
     imported_folders: Vec<PathBuf>,
     already_present: usize,
     ignored: usize,
+    /// Sidecars chosen without the photo they are named after.
+    without_photo: usize,
     failures: Vec<String>,
 }
 

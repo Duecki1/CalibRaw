@@ -232,10 +232,14 @@ final class FileLibraryStore implements LibraryStore {
     }
 
     @Override
-    public Stored store(InputStream input, String requestedName, String folder) throws Exception {
+    public Stored store(
+            InputStream input, String requestedName, String folder, boolean bringsCompanions)
+            throws Exception {
         File directory = directoryOf(folder);
-        File destination = AndroidStorageContract.uniqueFile(
-                directory, AndroidStorageContract.safeRawName(requestedName));
+        String name = AndroidStorageContract.safeRawName(requestedName);
+        File destination = bringsCompanions
+                ? AndroidStorageContract.uniqueFileWithCompanions(directory, name)
+                : AndroidStorageContract.uniqueFile(directory, name);
         File partial = AndroidStorageContract.uniqueFile(
                 directory,
                 AndroidStorageContract.importPartialName(destination.getName()));

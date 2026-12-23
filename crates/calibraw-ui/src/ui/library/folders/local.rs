@@ -209,8 +209,8 @@ impl LibraryState {
         self.start_raw_import(source_paths, root_folder, folder, status, context);
     }
 
-    /// Copies photos chosen in Import Photos into `folder`, a folder of the
-    /// open library.
+    /// Copies photos chosen in Import Photos, with any sidecars chosen beside
+    /// them, into `folder`, a folder of the open library.
     pub(crate) fn import_picked_photos(
         &mut self,
         source_paths: Vec<PathBuf>,
@@ -227,7 +227,10 @@ impl LibraryState {
         if source_paths.is_empty() {
             return;
         }
-        let count = source_paths.len();
+        let count = source_paths
+            .iter()
+            .filter(|path| !crate::sidecar::is_raw_companion_name(path))
+            .count();
         let status = if count == 1 {
             tr_fmt(
                 "Importing {count} photo into {folder}…",
@@ -244,7 +247,9 @@ impl LibraryState {
 
     /// Copies `source_paths`, photos and folders, into `folder` of the library
     /// at `root_folder` on a worker that [`Self::poll_dropped_raw_import`]
-    /// collects; `status` shows meanwhile.
+    /// collects; `status` shows meanwhile. Photos bring their edits and XMP
+    /// ([`import_raw_into_folder`]); sidecars among `source_paths` go with the
+    /// photo they are named after.
     fn start_raw_import(
         &mut self,
         source_paths: Vec<PathBuf>,
@@ -273,11 +278,18 @@ impl LibraryState {
                         imported_folders,
                         already_present,
                         ignored,
+                        without_photo: 0,
                         failures: vec![error],
                     });
                     repaint.request_repaint();
                     return;
                 }
+
+                let (companions, source_paths): (Vec<_>, Vec<_>) =
+                    source_paths.into_iter().partition(|path| {
+                        crate::sidecar::is_raw_companion_name(path) && path.is_file()
+                    });
+                let mut companions = PickedCompanions::new(companions);
 
                 for source in source_paths {
                     let source_key = fs::canonicalize(&source).unwrap_or_else(|_| source.clone());
@@ -297,7 +309,7 @@ impl LibraryState {
                         continue;
                     }
 
-                    match import_raw_into_folder(&source, &folder) {
+                    match import_raw_into_folder(&source, &folder, &mut companions) {
                         Ok(RawImportOutcome::Imported(destination)) => imported.push(destination),
                         Ok(RawImportOutcome::AlreadyPresent) => already_present += 1,
                         Err(error) => failures.push(error),
@@ -309,6 +321,7 @@ impl LibraryState {
                     imported_folders,
                     already_present,
                     ignored,
+                    without_photo: companions.without_photo(),
                     failures,
                 });
                 repaint.request_repaint();

@@ -42,7 +42,6 @@ final class TreeLibraryStore implements LibraryStore {
 
     private static final String LOG_TAG = "CalibRaw";
     private static final String MIME_UNKNOWN = "application/octet-stream";
-    private static final long MAX_COMPANION_BYTES = 8L * 1024L * 1024L * 1024L;
     private static final String MIRROR_DIRECTORY = "linked-companions";
     private static final String[] COLUMNS = {
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -413,10 +412,13 @@ final class TreeLibraryStore implements LibraryStore {
     }
 
     @Override
-    public Stored store(InputStream input, String requestedName, String folder) throws Exception {
+    public Stored store(
+            InputStream input, String requestedName, String folder, boolean bringsCompanions)
+            throws Exception {
         String normalized = normalizeFolder(folder);
         Map<String, Entry> entries = refresh(normalized);
-        String name = uniqueName(entries, AndroidStorageContract.safeRawName(requestedName));
+        String name = uniqueName(
+                entries, AndroidStorageContract.safeRawName(requestedName), bringsCompanions);
         storeNew(input, normalized, name, StorageManager.MAX_RAW_IMPORT_BYTES);
         return new Stored(photoUri(normalized, name), name);
     }
@@ -442,7 +444,8 @@ final class TreeLibraryStore implements LibraryStore {
         String name = uniqueName(
                 refresh(normalized),
                 AndroidStorageContract.safeImageName(
-                        requestedName, AndroidStorageContract.normalizeExportMimeType(mimeType)));
+                        requestedName, AndroidStorageContract.normalizeExportMimeType(mimeType)),
+                false);
         Entry stored;
         try (InputStream input = new FileInputStream(cached)) {
             // Exports have no import limit: a TIFF can pass 2 GB.
@@ -489,8 +492,10 @@ final class TreeLibraryStore implements LibraryStore {
         }
     }
 
-    private static String uniqueName(Map<String, Entry> entries, String name) {
-        if (!holdsName(entries, name)) {
+    /** {@code withCompanions} as in {@link LibraryStore#store}. */
+    private static String uniqueName(
+            Map<String, Entry> entries, String name, boolean withCompanions) {
+        if (!holdsPhotoName(entries, name, withCompanions)) {
             return name;
         }
         int dot = name.lastIndexOf('.');
@@ -498,10 +503,26 @@ final class TreeLibraryStore implements LibraryStore {
         String extension = dot > 0 ? name.substring(dot) : "";
         for (int suffix = 1; ; suffix++) {
             String candidate = stem + "-" + suffix + extension;
-            if (!holdsName(entries, candidate)) {
+            if (!holdsPhotoName(entries, candidate, withCompanions)) {
                 return candidate;
             }
         }
+    }
+
+    private static boolean holdsPhotoName(
+            Map<String, Entry> entries, String name, boolean withCompanions) {
+        if (holdsName(entries, name)) {
+            return true;
+        }
+        if (withCompanions) {
+            for (String existing : entries.keySet()) {
+                if (AndroidStorageContract.isCompanionOf(existing, name)
+                        && !AndroidStorageContract.isBasenameXmpOf(existing, name)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
