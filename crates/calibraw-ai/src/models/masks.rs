@@ -1,5 +1,6 @@
 //! The job behind generated masks: subject, sky and scene depth.
 
+use super::false_sky::DoubtfulSky;
 use super::{depth, sky, subject};
 use crate::config::CAPABILITIES;
 use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobKind};
@@ -59,7 +60,8 @@ pub struct AiMaskWorkerRequest {
     pub sky_quality: sky::SkyMaskQuality,
     /// Used by `AiMaskModel::Sky` only: the sky the photo's scene depth
     /// already holds (`SkyMaskQuality::sky_of`), which then only gets the
-    /// photo's edges and runs no model.
+    /// photo's edges. A model runs only to tell whether areas below the sky
+    /// are false, and where it is not on disk they stay.
     pub known_sky: Option<MaskImage>,
     /// Used by `AiMaskModel::Depth`: inference resolution quality.
     pub scene_depth_quality: depth::SceneDepthQuality,
@@ -104,9 +106,27 @@ pub fn spawn_ai_mask(
 ) -> mpsc::Receiver<AiMaskEvent> {
     spawn_job(&MASK_JOB, cancellation, move |job| {
         job.ensure_not_cancelled()?;
-        if let (AiMaskModel::Sky, Some(sky)) = (request.model, &request.known_sky) {
+        if let (AiMaskModel::Sky, Some(known)) = (request.model, &request.known_sky) {
             let image = photo(request.width, request.height, request.rgba)?;
-            let mask = sky::at_photo_edges(sky, &image)?;
+            let quality = request.sky_quality;
+            let settled = match DoubtfulSky::find(known) {
+                Some(doubtful) if quality.model_is_present(&request.model_path) => {
+                    let model = quality.ai_model().spec();
+                    job.install(model, &request.model_path, request.downloads.model)?;
+                    job.ensure_not_cancelled()?;
+                    job.progress(AiMaskProgress::Inferencing);
+                    initialize_runtime(request.downloads.runtime)?;
+                    Some(sky::settled_sky(
+                        &request.model_path,
+                        doubtful,
+                        known,
+                        &image,
+                    )?)
+                }
+                _ => None,
+            };
+            job.ensure_not_cancelled()?;
+            let mask = sky::at_photo_edges(settled.as_ref().unwrap_or(known), &image)?;
             return probability(&image, mask);
         }
         match request.model {

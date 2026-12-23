@@ -30,7 +30,8 @@ impl CalibRawApp {
     }
 
     /// The sky the photo's scene depth already holds, where the sky-mask
-    /// quality would find the same one: its mask then runs no model.
+    /// quality would find the same one: its mask then needs no model, and
+    /// runs one that is on disk only to check for false sky.
     pub(super) fn known_sky(&self) -> Option<MaskImage> {
         let depth = self.masks.depth_cache.as_ref()?;
         self.ai.sky_mask_quality.sky_of(depth).cloned()

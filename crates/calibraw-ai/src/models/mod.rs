@@ -4,6 +4,7 @@
 
 pub mod denoise;
 pub mod depth;
+mod false_sky;
 mod mask_refine;
 pub mod masks;
 pub mod object;

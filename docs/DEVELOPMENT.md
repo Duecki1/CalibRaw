@@ -218,8 +218,13 @@ scene depth model predicts beside the depth, at the largest size the device
 offers (1008 px, 756 px on phones and tablets) whatever the scene depth quality
 is, because at 504 px that model loses thin wires that SkySeg keeps. A photo
 whose scene depth was already made at that size gives its sky to the mask
-without running a model (`SkyMaskQuality::sky_of`), so an AI update makes the
-depth before the sky.
+(`SkyMaskQuality::sky_of`), so an AI update makes the depth before the sky.
+
+The depth model also takes mirrored sky in still water for sky. High therefore
+looks a second time, at 504 px, when an area lies below all other sky with a
+clear gap between, and drops the area if the model hardly sees it there
+(`models/false_sky.rs`). Low has no second look and keeps what SkySeg finds.
+Water that touches the sky at the horizon has no gap and is not checked.
 
 Settings and setup rate each Subject, People, Sky, Object and Scene depth quality
 for the device (`calibraw_ai::suitability`): green Recommended or Runs well,

@@ -16,7 +16,7 @@
 use super::masks::mask_model_retention;
 use super::{fitted_input_size, normalized_rgb_input};
 use crate::config::{MemoryClass, CAPABILITIES};
-use crate::placement::SessionOptions;
+use crate::placement::{FallbackSession, SessionOptions};
 use crate::registry::{AiModel, InputShape, ModelInfo};
 use crate::slot::with_model_session;
 use anyhow::{Context, Result};
@@ -169,7 +169,9 @@ pub(super) fn scene_depth(
         height: input_height,
         depth: raw_depth,
         sky: sky_coarse,
-    } = raw_scene(model_path, quality, image)?;
+    } = with_depth_model(model_path, quality, |model| {
+        raw_scene(model, quality, image)
+    })?;
     check_cancelled()?;
 
     let focal_35 = focal_length_35mm
@@ -222,12 +224,28 @@ pub(super) fn scene_depth(
 /// The sky of `image` at `quality`'s resolution, exactly as [`scene_depth`]
 /// stores it ([`SceneDepth::sky`]), without the depth's own work.
 pub(super) fn scene_sky(
-    model_path: &Path,
+    model: &mut FallbackSession,
     quality: SceneDepthQuality,
     image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
 ) -> Result<MaskImage> {
-    let scene = raw_scene(model_path, quality, image)?;
+    let scene = raw_scene(model, quality, image)?;
     sky_image(&scene.sky, scene.width, scene.height)
+}
+
+/// Runs `run` with the model, loaded for `quality`, the largest size it runs
+/// at.
+pub(super) fn with_depth_model<T>(
+    model_path: &Path,
+    quality: SceneDepthQuality,
+    run: impl FnOnce(&mut FallbackSession) -> Result<T>,
+) -> Result<T> {
+    with_model_session(
+        AiModel::Depth,
+        model_path,
+        quality.session_options(),
+        mask_model_retention(true),
+        run,
+    )
 }
 
 /// What the model predicts for a photo, by row at its input size.
@@ -241,7 +259,7 @@ struct RawScene {
 }
 
 fn raw_scene(
-    model_path: &Path,
+    model: &mut FallbackSession,
     quality: SceneDepthQuality,
     image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
 ) -> Result<RawScene> {
@@ -253,13 +271,7 @@ fn raw_scene(
     let (width, height) =
         fitted_input_size(quality.edge(), INPUT_MULTIPLE, source_width, source_height);
     let coarse_rgb = image::imageops::resize(image, width, height, FilterType::Lanczos3);
-    let (depth, raw_sky) = infer_da3(
-        model_path,
-        quality,
-        &coarse_rgb,
-        source_width,
-        source_height,
-    )?;
+    let (depth, raw_sky) = infer_da3(model, quality, &coarse_rgb, source_width, source_height)?;
     let sky = raw_sky
         .iter()
         .map(|&s| ((s - SKY_RAW_LOW) / (SKY_RAW_HIGH - SKY_RAW_LOW)).clamp(0.0, 1.0))
@@ -284,7 +296,7 @@ fn sky_image(sky: &[f32], width: u32, height: u32) -> Result<MaskImage> {
 /// Runs `DA3METRIC-LARGE` on `resized` and returns raw `predicted_depth` and
 /// `sky` at `(input_width, input_height)`.
 fn infer_da3(
-    model_path: &Path,
+    model: &mut FallbackSession,
     quality: SceneDepthQuality,
     resized: &ImageBuffer<Rgba<u8>, Vec<u8>>,
     source_width: u32,
@@ -298,38 +310,30 @@ fn infer_da3(
     ))
     .context("create depth input tensor")?;
     let started = std::time::Instant::now();
-    let (depth, sky) = with_model_session(
-        AiModel::Depth,
-        model_path,
-        quality.session_options(),
-        mask_model_retention(true),
-        |session| {
-            session.run_with_fallback("depth ONNX inference", |ort_session, _| {
-                let outputs = ort_session
-                    .run(ort::inputs!["pixel_values" => &input])
-                    .context("run depth inference")?;
-                let (depth_shape, depth_values) = outputs
-                    .get("predicted_depth")
-                    .context("depth model returned no predicted_depth output")?
-                    .try_extract_tensor::<f32>()
-                    .context("read predicted_depth tensor")?;
-                let (sky_shape, sky_values) = outputs
-                    .get("sky")
-                    .context("depth model returned no sky output")?
-                    .try_extract_tensor::<f32>()
-                    .context("read sky tensor")?;
-                Ok(validate_outputs(
-                    depth_shape,
-                    depth_values,
-                    sky_shape,
-                    sky_values,
-                    input_width,
-                    input_height,
-                )
-                .map(|()| (depth_values.to_vec(), sky_values.to_vec())))
-            })
-        },
-    )??;
+    let (depth, sky) = model.run_with_fallback("depth ONNX inference", |ort_session, _| {
+        let outputs = ort_session
+            .run(ort::inputs!["pixel_values" => &input])
+            .context("run depth inference")?;
+        let (depth_shape, depth_values) = outputs
+            .get("predicted_depth")
+            .context("depth model returned no predicted_depth output")?
+            .try_extract_tensor::<f32>()
+            .context("read predicted_depth tensor")?;
+        let (sky_shape, sky_values) = outputs
+            .get("sky")
+            .context("depth model returned no sky output")?
+            .try_extract_tensor::<f32>()
+            .context("read sky tensor")?;
+        Ok(validate_outputs(
+            depth_shape,
+            depth_values,
+            sky_shape,
+            sky_values,
+            input_width,
+            input_height,
+        )
+        .map(|()| (depth_values.to_vec(), sky_values.to_vec())))
+    })??;
     calibraw_core::diagnostics::record(format!(
         "AI {} ({}): {source_width}x{source_height} source, {input_width}x{input_height} depth in {:.3}s",
         MODEL.name,
