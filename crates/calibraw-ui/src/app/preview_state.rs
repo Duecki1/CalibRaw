@@ -618,6 +618,10 @@ pub(crate) struct PreviewState {
     pub(crate) navigation: Option<PreviewNavigation>,
     pub(crate) detail_pending_stage: Option<ProcessingStage>,
     pub(crate) navigation_pending_stage: Option<ProcessingStage>,
+    /// Whether an edit the full-frame previews still owe moves the tone
+    /// statistics a zoomed crop takes from them. Says nothing unless one of
+    /// them has the Raw or Tone stage pending (`owes_tone`).
+    pub(crate) tone_statistics_moved: bool,
     pub(crate) detail_urgent: bool,
     /// Why the zoomed crop is not being prepared, as last reported to the
     /// diagnostics, so each reason is reported once.

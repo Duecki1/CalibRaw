@@ -322,15 +322,19 @@ No step compiles a program ahead that the open edit does not use.
 A render of the sharp previews (fitted, zoomed crop, navigation proxy) goes to
 a paced worker, and the canvas shows a copy of the last frame meanwhile
 (`delegate_preview_render`): always on constrained devices, and elsewhere for
-a tier-dependent edit on an integrated or software adapter, or while an effect
-program the edit renders is not ready (`effect_programs_ready`). The workers
+a tier-dependent edit on an integrated or software adapter, while an effect
+program the edit renders is not ready (`effect_programs_ready`), or where the
+last batches of that preview took the GPU so long that the UI's frames fell
+behind (`PreviewDispatchGate::holds_up_frames`). The workers
 are `calibraw-fitted`, `calibraw-crop-render` and `calibraw-navigation`; the
 last one always builds the navigation proxy and its graph. The preview dispatch
 waits for a worker that holds the fitted graph or the navigation proxy. The
 reduced drag preview is rendered on the UI thread, so that it follows the
 pointer closely, except for a tier-dependent edit on an integrated or software
-adapter (`pace_heavy_edit`): the fitted or the crop worker then renders it
-(`preview/interactive_render.rs`).
+adapter (`pace_heavy_edit`) and where its batches hold up the UI's frames too:
+the fitted or the crop worker then renders it
+(`preview/interactive_render.rs`). A preview's submissions on a worker run for
+about 33 ms each (`PREVIEW_CHUNK_TARGET`), an export's for 100 ms.
 
 | Job | Queue | Cancellation | Document change | Failure / disconnect |
 |---|---|---|---|---|
@@ -338,7 +342,7 @@ adapter (`pace_heavy_edit`): the fitted or the crop worker then renders it
 | Camera match fit | runs inside the document load for a photo without a sidecar while the setting is on, and inside a camera-profile reload of a photo with a look; by hand, in the `ForegroundOperation` slot | the load's own; by hand, the slot's `AtomicBool` is not checked mid-fit and a cancelled result is discarded | a fit inside the load installs with it, before the new-photo preset and before the start settles; by hand, applied only if `document_id` equals the current `document_generation` | inside the load, no look and a diagnostics line; by hand, error dialog |
 | Neighbour prefetch (desktop) | one thread after each interactive load; prepares the library neighbours into `DecodedRawCache` | `AtomicBool` checked between steps and before and after waiting for the decode gate; a new load or a profile-settings change cancels it | results only fill caches; an open of a photo being prefetched waits for that decode | ignored; the open reports its own failure |
 | Preview rebuild / detail | single receiver each; latest request wins. A rebuild waits while content jobs hold the previews' memory ([Memory for AI models](#memory-for-ai-models)) | replaced receiver discards the stale result; `PreviewState::revision` rejects outdated detail renders. The zoomed crop's worker (`DetailRebuild`) also holds an `AtomicBool`, set when the view moves (`note_preview_motion`): it checks it every few rows it resamples (`build_region_proxy_until`) and ends with `Cancelled`; the next crop starts once that is reported and the view has settled. A finished crop is not installed while a drag is followed by the reduced preview. An edit of the shown crop that renders on a worker (`DetailWork::RenderingEdit`) takes the crop's own graph and holds the slot until it is installed; edits made meanwhile wait in `detail_pending_stage` | receivers cleared with the preview (`drop_detail_rebuild` also sets the flag) | disconnect clears the pending state |
-| Mobile scene adjustment compilation | One `calibraw-preview-compile` worker per preview dispatch gate. The worker shares only the missing programs selected by `StageIndices::visit_scene_adjustments` with the renderer. | The driver call runs to completion. The next frame rechecks the latest edit before submitting the pending stage. | No image or edit is returned. A replaced graph only reuses programs from its own template. | Dropping the job releases the slot and requests a frame, with a delay if the worker failed to start or unwound. |
+| First-use program compilation (`edit_programs_ready`) | One `calibraw-preview-compile` worker per preview dispatch gate, started when a preview the UI thread renders first needs a program no graph has compiled: Saturation, Texture, Dehaze, chromatic aberration, colour denoise, capture sharpening, or the demosaic variant Luminance denoise changes. The worker shares only the missing programs selected by `RawGpuProgramTemplate::pending_edit_programs` with the renderer. | The driver call runs to completion. The next frame rechecks the latest edit before submitting the pending stage. | No image or edit is returned. A replaced graph only reuses programs from its own template. | Dropping the job releases the slot and requests a frame, with a delay if the worker failed to start or unwound. |
 | Reduced preview warm-up | one receiver in `InteractiveState`, started when the editor is quiet and the GPU is slow | none; short | the result is used only while its source is still the fitted proxy or the zoomed crop's raw (`Arc::ptr_eq`); the graph is dropped when that changes (the fitted proxy, or the zoomed crop's raw), when an export starts, or when the GPU is no longer slow | a dead worker is an error dialog; a graph the budget cannot hold is skipped with a diagnostics line; neither is retried for that proxy |
 | Reduced preview render (`preview/interactive_render.rs`) | one worker at a time, which owns the reduced graph; edits made meanwhile merge into `InteractiveState::pending` and render next. The preview dispatch, and a new or finished sharp crop, wait for it | none; a graph no longer wanted is dropped once it is back (`maintain_interactive_graph`) | the receiver is dropped with the graph (`InteractiveState::reset`) | error dialog; the graph is dropped and not built again for that proxy |
 | Full-resolution preview (desktop) | one `RunningRender` in `PreviewState::full_resolution`, started after the editor has been idle; no second one starts until its result arrives | `AtomicBool`, set by `FullResolutionState::observe` when the fitted preview shows another `FittedOutput` (texture and `output_revision`), and at once by an edit, a moved view or a pressed pointer. The worker renders one stage at a time and waits for the GPU between them (`wait_for_gpu`), so a cancel is noticed before the next stage | the result is installed only when `FittedOutput` and `document_generation` still match | a photo whose graph does not fit the adapter's free memory or texture limit is skipped with a diagnostics line; a failed render is an error dialog; neither is retried for the document |
@@ -575,9 +579,25 @@ The editor's previews (fitted, zoomed crop, navigation proxy) render in
 batches: each frame submits every pending stage of each preview, at most one
 batch is in flight (`PreviewDispatchGate`, opened by `on_submitted_work_done`),
 and edits made meanwhile only update the target parameters, so the next batch
-renders the newest ones. While a control is dragged zoomed in and only the
-Output stage changes, the fitted preview and the navigation proxy wait until
-the pointer lifts (`defer_background_preview_processing`). A preview graph
+renders the newest ones. While a control is dragged zoomed in, the crop alone
+follows it and the fitted preview waits until the pointer lifts
+(`defer_background_preview_processing`). The navigation proxy follows an edit
+that moves the tone statistics the crop takes from it, and waits otherwise
+(`defer_navigation_preview`): for the Output stage, and for noise reduction,
+chromatic aberration and capture sharpening (`keeps_tone_statistics`), unless
+an effect is active. The crop then keeps the statistics and the haze map of the
+fitted preview, and renders again with the new ones once that has caught up.
+Where the edit moves the statistics and reads maps of the whole image (Dehaze or
+an effect, `reads_full_image_maps`), every preview follows the drag, as maps made
+from a smaller frame differ. A preview graph
+renders its RAW stage from the first of five parts that the change since its
+last render reaches (`pipeline/gpu/raw_parts.rs`): Reconstruction (highlights,
+demosaicing and luminance noise reduction), Chromatic Aberration, Color
+Denoise, Capture Sharpening or Remove. A part that a drag resumes at starts
+from a copy of the scene texture made before it, in a texture the graph
+allocates on the first such drag and leaves out when the GPU budget cannot
+hold it. Uploading another source, or a render of the whole stage, forgets the
+last render (`forget_raw`). A preview graph
 renders its Output stage from the first of three parts that the change since
 its last render reaches (`pipeline/gpu/output_parts.rs`): Scene (scene
 adjustments, scene effects and the blurs, Lens Blur among them), Creative
@@ -601,9 +621,9 @@ keeps merging the stage it owes and renders it when the drag ends or pauses;
 the reduced picture stays until that is done. The sharp preview does not start
 at the release or pause itself: the reduced preview keeps the edits for another
 `CATCH_UP_DELAY`, because the GPU cannot take back a batch it was given and a
-control grabbed again within that finds the GPU free. While a zoomed drag is followed,
-the navigation proxy still renders Raw and Tone changes, because the reduced
-crop takes its tone statistics from it. There is one reduced graph at a time,
+control grabbed again within that finds the GPU free. The navigation proxy
+follows a zoomed drag here too where it moves the tone statistics, as the
+reduced crop takes them from it. There is one reduced graph at a time,
 built from the sharp preview's source (the fitted proxy, or the crop's raw);
 it counts against the same GPU budget and is dropped when that source changes,
 when an export starts, or when the GPU is no longer slow.

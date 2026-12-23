@@ -408,7 +408,7 @@ impl CalibRawApp {
         )
         .with_vignette_geometry(self.develop.geometry)
         .with_look_lut(self.preview_look().as_ref());
-        if !self.scene_programs_ready(&params) {
+        if !self.edit_programs_ready(&params, &prepared.preview_raw) {
             self.preview.fitted_rebuild = Some(PreviewRebuild::Prepared(prepared));
             return;
         }
@@ -514,7 +514,7 @@ impl CalibRawApp {
                 options,
             )
         };
-        let delegated = self.delegate_preview_render(&render_state.device, &params);
+        let delegated = self.delegate_preview_render(&render_state.device, &params, Batch::Fitted);
         let previous_image = if delegated {
             self.preview.gpu_pipeline.as_mut().and_then(|graph| {
                 graph.snapshot(render_state, &self.preview.retired_textures);

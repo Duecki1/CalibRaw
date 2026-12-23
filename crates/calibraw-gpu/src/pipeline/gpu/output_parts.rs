@@ -465,11 +465,11 @@ fn next_build() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-fn bytes_equal<T: Pod>(a: &T, b: &T) -> bool {
+pub(super) fn bytes_equal<T: Pod>(a: &T, b: &T) -> bool {
     bytemuck::bytes_of(a) == bytemuck::bytes_of(b)
 }
 
-fn same_arc<T>(a: Option<&Arc<T>>, b: Option<&Arc<T>>) -> bool {
+pub(super) fn same_arc<T>(a: Option<&Arc<T>>, b: Option<&Arc<T>>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
         (None, None) => true,

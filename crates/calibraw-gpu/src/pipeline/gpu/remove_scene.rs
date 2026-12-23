@@ -111,11 +111,13 @@ impl RawGpuPipeline {
             source_origin,
             source_size,
         } = remove;
-        // The patches replace scene texels the output stage reads.
-        self.forget_output();
         if edits.is_empty() || source_size[0] <= 0.0 || source_size[1] <= 0.0 {
             return Ok(());
         }
+        // The patches replace scene texels the output stage reads, and the
+        // next RAW render must not start from.
+        self.forget_output();
+        self.lock_raw_resume().note_patched();
         let scale_x = self.width as f32 / source_size[0];
         let scale_y = self.height as f32 / source_size[1];
         if !scale_x.is_finite() || !scale_y.is_finite() || scale_x <= 0.0 || scale_y <= 0.0 {

@@ -404,6 +404,7 @@ impl CalibRawApp {
             exposure: self.develop.target_exposure,
             crop,
             started: Instant::now(),
+            rendering: Duration::ZERO,
             dropped: rebuild.dropped_flag(),
         };
         // The job renders every stage and uploads every mask layer of the edit
@@ -457,6 +458,7 @@ impl CalibRawApp {
             exposure: edit.exposure,
             crop,
             started: Instant::now(),
+            rendering: Duration::ZERO,
             dropped: rebuild.dropped_flag(),
         };
         if job.skips_raw_stage() {
@@ -557,7 +559,7 @@ impl CalibRawApp {
         if rebuild.rendering_edit() {
             self.preview
                 .dispatch_gate
-                .record_worker_render(Batch::Detail, job.started.elapsed());
+                .record_worker_render(Batch::Detail, job.time());
         } else {
             calibraw_core::diagnostics::record(format!(
                 "Zoom detail installed in {:.3}s: texture {}x{} for source crop {:?}",

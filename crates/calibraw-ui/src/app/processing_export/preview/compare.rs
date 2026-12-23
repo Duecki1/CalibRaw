@@ -248,7 +248,7 @@ impl CalibRawApp {
         )
         .with_vignette_geometry(self.develop.geometry);
         let mut edit = self.whole_fitted_job(&masks, raw, Arc::clone(full_raw));
-        let delegated = self.delegate_preview_render(device, &edit.params);
+        let delegated = self.delegate_preview_render(device, &edit.params, Batch::Fitted);
         let picture = self.original_picture([gpu.width, gpu.height], render_state);
         let (capture, rendered) = OriginalCapture::new(params, picture);
         if delegated {
@@ -325,7 +325,7 @@ impl CalibRawApp {
             return;
         };
         let (device, queue) = (&render_state.device, &render_state.queue);
-        if !self.delegate_preview_render(device, &params) {
+        if !self.delegate_preview_render(device, &params, Batch::Detail) {
             gpu.recompute(queue, device, &params);
             detail.pipeline.show_completed(device, queue);
             return;

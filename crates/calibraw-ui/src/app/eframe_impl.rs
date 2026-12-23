@@ -287,10 +287,14 @@ impl CalibRawApp {
         if let Some(graph) = self.preview.gpu_pipeline.as_mut() {
             match graph.poll() {
                 Ok(Some(timing)) => {
-                    if keeps_display_copy || timing.heavy_on_shared_gpu {
-                        self.preview
-                            .dispatch_gate
-                            .record_worker_render(Batch::Fitted, timing.elapsed);
+                    if keeps_display_copy
+                        || timing.heavy_on_shared_gpu
+                        || self.preview.dispatch_gate.holds_up_frames(Batch::Fitted)
+                    {
+                        self.preview.dispatch_gate.record_worker_render(
+                            Batch::Fitted,
+                            BatchTime::uninterrupted(timing.elapsed),
+                        );
                     }
                     if keeps_display_copy {
                         if let Some(render) = frame.wgpu_render_state() {

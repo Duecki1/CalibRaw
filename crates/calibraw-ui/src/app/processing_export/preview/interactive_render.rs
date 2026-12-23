@@ -3,7 +3,9 @@
 //! The reduced graph has a quarter of the pixels, but an edit with a scene
 //! light or Lens Blur still takes a GPU that shares the system's memory
 //! hundreds of milliseconds, and the UI thread waits once too much of it is
-//! queued. Such an edit (`pace_heavy_edit`) is therefore rendered as the sharp
+//! queued. A slow GPU takes that long for any edit, and the UI's frames wait
+//! behind it. Such an edit (`pace_heavy_edit`, or one measured to be slow,
+//! `PreviewDispatchGate::holds_up_frames`) is therefore rendered as the sharp
 //! previews render it (`fitted_render`, `detail_render`): the worker owns the
 //! graph meanwhile and the canvas paints a copy of its last completed render.
 //! Every other edit is encoded on the UI thread, which follows a drag with
@@ -119,6 +121,7 @@ impl CalibRawApp {
                     exposure,
                     crop: detail.without_pipeline(),
                     started: Instant::now(),
+                    rendering: Duration::ZERO,
                     dropped: Arc::default(),
                 };
                 let receiver = if job.skips_raw_stage() {
@@ -143,14 +146,14 @@ impl CalibRawApp {
         &self,
         render_state: &eframe::egui_wgpu::RenderState,
         graph: &mut ReducedGraph,
-    ) -> anyhow::Result<Option<Duration>> {
+    ) -> anyhow::Result<Option<BatchTime>> {
         let (detail, render) = match graph {
             ReducedGraph::Whole { graph, .. } => {
                 let timing = graph.poll()?;
                 if timing.is_some() {
                     graph.snapshot(render_state, &self.preview.retired_textures);
                 }
-                return Ok(timing.map(|timing| timing.elapsed));
+                return Ok(timing.map(|timing| BatchTime::uninterrupted(timing.elapsed)));
             }
             ReducedGraph::Crop { detail, render } => (detail, render),
         };
@@ -174,7 +177,7 @@ impl CalibRawApp {
                 detail
                     .pipeline
                     .show_completed(&render_state.device, &render_state.queue);
-                Ok(Some(job.started.elapsed()))
+                Ok(Some(job.time()))
             }
             // Only a render worker sends here, which reports its panics.
             Ok(PreviewDetailRebuildEvent::Finished(_) | PreviewDetailRebuildEvent::Cancelled)

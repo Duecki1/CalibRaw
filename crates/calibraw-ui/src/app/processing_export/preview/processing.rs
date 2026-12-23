@@ -11,40 +11,42 @@ impl CalibRawApp {
 
     /// Whether the fitted preview waits for the end of the current drag, which
     /// something else follows: the reduced preview of a dragged control
-    /// (`interactive`), or, zoomed in, the crop alone. That is when a control
-    /// or a mask is dragged while the sharp crop covers the view and the drag
-    /// changes only the Output stage. The fitted preview and the navigation
-    /// proxy keep their pending work until the pointer lifts.
+    /// (`interactive`), or, zoomed in, the sharp crop. It keeps its pending
+    /// work until the pointer lifts.
     ///
-    /// Raw and Tone changes still update every preview, because the crop
-    /// takes its tone statistics from a full-frame one.
+    /// The crop takes its tone statistics from a full-frame preview. The
+    /// fitted one has them unless the drag moves them; then the navigation
+    /// proxy follows the drag and supplies them. Its full-image maps would
+    /// differ from the fitted preview's, so an edit that reads them renders
+    /// the fitted preview as well.
     pub(in crate::app) fn defer_background_preview_processing(&self) -> bool {
-        self.interactive_following() || self.defer_for_zoomed_drag()
+        self.interactive_following()
+            || (self.crop_follows_drag()
+                && (self.preview.fitted_tone_is_current()
+                    || (self.preview.navigation.is_some() && !self.edit_reads_full_image_maps())))
+    }
+
+    /// Whether the previews render full-image maps for the edit.
+    fn edit_reads_full_image_maps(&self) -> bool {
+        reads_full_image_maps(&self.develop.target_exposure, &self.preview_mask_stack())
     }
 
     /// Whether the navigation proxy waits for the end of the current drag. It
-    /// only supplies the crop's tone statistics, which Raw and Tone changes
-    /// move: the reduced crop needs them too, so they are not waited for.
+    /// only supplies the tone statistics of the crop, sharp or reduced, that
+    /// follows the drag, so it waits unless the drag moves them.
     pub(in crate::app) fn defer_navigation_preview(&self) -> bool {
-        if self.interactive_following() && self.preview.zoomed_in() {
-            return self
-                .preview
-                .navigation_pending_stage
-                .is_none_or(|stage| stage == ProcessingStage::Output);
+        if !self.preview.zoomed_in() {
+            return self.interactive_following();
         }
-        self.defer_background_preview_processing()
+        (self.interactive_following() || self.crop_follows_drag())
+            && !self.preview.navigation_owes_statistics()
     }
 
-    fn defer_for_zoomed_drag(&self) -> bool {
-        self.preview.zoom > DETAIL_ZOOM_START
+    /// Whether a control or a mask is dragged while the sharp crop covers the
+    /// view.
+    fn crop_follows_drag(&self) -> bool {
+        self.preview.zoomed_in()
             && self.egui_ctx.input(|input| input.pointer.primary_down())
-            && [
-                self.preview.pending_stage,
-                self.preview.navigation_pending_stage,
-                self.preview.detail_pending_stage,
-            ]
-            .iter()
-            .all(|stage| stage.is_none_or(|stage| stage == ProcessingStage::Output))
             && self.preview_detail_is_current()
     }
 
@@ -95,9 +97,12 @@ impl CalibRawApp {
     /// Makes `exposure` what the previews render, queueing the stages it
     /// reaches.
     fn render_exposure(&mut self, exposure: ExposureParams) {
-        if let Some(stage) = affected_stage(&self.develop.target_exposure, &exposure) {
+        let before = self.develop.target_exposure;
+        if let Some(stage) = affected_stage(&before, &exposure) {
             self.develop.target_exposure = exposure;
-            self.queue_preview_processing(stage);
+            let keeps_statistics = keeps_tone_statistics(&before, &exposure)
+                && !self.preview_mask_stack().has_any_active_effect();
+            self.queue_preview_edit(stage, !keeps_statistics);
         }
     }
 
@@ -208,8 +213,8 @@ impl CalibRawApp {
         )
         .with_look_lut(self.develop.target_look.as_ref())
         .with_render_tier(render_tier);
-        let delegated = self.delegate_preview_render(&render_state.device, &params);
-        if stage == ProcessingStage::Output && !delegated && !self.scene_programs_ready(&params) {
+        let delegated = self.delegate_preview_render(&render_state.device, &params, Batch::Detail);
+        if !delegated && !self.edit_programs_ready(&params, &detail.raw) {
             return;
         }
         if delegated && self.preview.pending_stage.is_some() {
@@ -259,7 +264,7 @@ impl CalibRawApp {
                 .as_ref()
                 .and_then(FittedPipeline::presented),
             self.preview.navigation.as_ref(),
-            self.preview.pending_stage,
+            self.preview.fitted_tone_is_current(),
         );
         let Some(detail) = self.preview.detail.as_mut() else {
             return;
@@ -578,7 +583,10 @@ impl CalibRawApp {
         .with_vignette_geometry(self.develop.geometry)
         .with_look_lut(self.develop.target_look.as_ref())
         .with_render_tier(render_tier);
-        let delegated = self.delegate_preview_render(&render_state.device, &params);
+        let delegated = self.delegate_preview_render(&render_state.device, &params, Batch::Fitted);
+        if !delegated && !self.edit_programs_ready(&params, raw) {
+            return;
+        }
         if stage == ProcessingStage::Output
             && !delegated
             && self.masks.dirty_layers.iter().any(|dirty| *dirty)
@@ -685,18 +693,21 @@ impl CalibRawApp {
         }
     }
 
-    /// Whether a render of the sharp previews with `params` goes to a worker,
-    /// to keep a slow one off the event loop. Effects with a Draft path and
-    /// scene light bakes are costly even with warm programs on a shared GPU.
+    /// Whether a render of a sharp preview with `params`, timed as `batch`,
+    /// goes to a worker, to keep a slow one off the event loop. Effects with a
+    /// Draft path and scene light bakes are costly even with warm programs on a
+    /// shared GPU; how long any other edit takes is measured.
     /// The workers pace their submissions so presentation can use the GPU
     /// between chunks.
     pub(super) fn delegate_preview_render(
         &self,
         device: &wgpu::Device,
         params: &GpuParams,
+        batch: Batch,
     ) -> bool {
         self.caps().constrained_memory()
             || super::fitted_render::pace_heavy_edit(device, params)
+            || self.preview.dispatch_gate.holds_up_frames(batch)
             || self
                 .preview
                 .program_template

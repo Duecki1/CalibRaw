@@ -23,9 +23,9 @@
 //! Which GPUs need it is measured, not assumed (`gpu_is_slow`): the dispatch
 //! gate times the batches of the preview that is shown.
 //!
-//! An edit that takes a shared-memory GPU long even at that size is rendered on
-//! a worker (`processing_export::preview::interactive_render`); what is edited
-//! meanwhile is merged into its next render.
+//! An edit that takes the GPU long even at that size is rendered on a worker
+//! (`processing_export::preview::interactive_render`); what is edited meanwhile
+//! is merged into its next render.
 //!
 //! The reduced graph is built from the sharp one's source on a worker once the
 //! editor is quiet, so a drag finds it ready; one that starts earlier just
@@ -651,7 +651,8 @@ impl CalibRawApp {
         let reduction = self.reduction().filter(|_| wanted);
         let out_of_date =
             self.preview.interactive.graph.is_some() && !self.interactive_graph_current();
-        let waiting_for_render = self.caps().is_mobile() && self.preview.processing_pending();
+        let waiting_for_render = self.preview.dispatch_gate.compiling_edit()
+            || (self.caps().is_mobile() && self.preview.processing_pending());
         let state = &mut self.preview.interactive;
         let Some(reduction) = reduction else {
             if state.graph.is_some() || state.warm.is_some() {
@@ -884,10 +885,10 @@ impl CalibRawApp {
             Ok(completed) => {
                 graph.rendered |= completed.is_some();
                 self.preview.interactive.graph = Some(graph);
-                if let Some(elapsed) = completed {
+                if let Some(time) = completed {
                     self.preview
                         .dispatch_gate
-                        .record_worker_render(Batch::Interactive, elapsed);
+                        .record_worker_render(Batch::Interactive, time);
                     // Now, as the dispatch may hand the graph to a worker again.
                     self.update_preview_histogram(frame);
                     self.egui_ctx.request_repaint();
@@ -911,7 +912,7 @@ impl CalibRawApp {
     }
 
     /// Renders the next pending stage of the reduced graph here, or has a
-    /// worker render all of them (`pace_heavy_edit`).
+    /// worker render all of them (`pace_heavy_edit`, `holds_up_frames`).
     pub(in crate::app) fn advance_interactive_stage(&mut self, frame: &eframe::Frame) {
         let Some(stage) = self.preview.interactive.pending else {
             return;
@@ -931,12 +932,18 @@ impl CalibRawApp {
             self.preview.interactive.pending = None;
             return;
         };
-        let params = match &graph.reduced {
-            ReducedGraph::Whole { raw, .. } => self.interactive_whole_params(raw, &masks),
-            ReducedGraph::Crop { detail, .. } => self.interactive_crop_params(detail, &masks),
+        let (params, raw) = match &graph.reduced {
+            ReducedGraph::Whole { raw, .. } => (self.interactive_whole_params(raw, &masks), raw),
+            ReducedGraph::Crop { detail, .. } => {
+                (self.interactive_crop_params(detail, &masks), &detail.raw)
+            }
         };
-        let delegated = pace_heavy_edit(&render_state.device, &params);
-        if stage == ProcessingStage::Output && !delegated && !self.scene_programs_ready(&params) {
+        let delegated = pace_heavy_edit(&render_state.device, &params)
+            || self
+                .preview
+                .dispatch_gate
+                .holds_up_frames(Batch::Interactive);
+        if !delegated && !self.edit_programs_ready(&params, raw) {
             return;
         }
         // While the masks are pending all of them go up first, as the graph

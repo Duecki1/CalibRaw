@@ -50,6 +50,46 @@ pub fn affected_stage(before: &ExposureParams, after: &ExposureParams) -> Option
     }
 }
 
+/// Whether an edit from `before` to `after` leaves the tone statistics of the
+/// whole photo as they are: it changes nothing but noise reduction, chromatic
+/// aberration and capture sharpening, which move single pixels and not the
+/// distribution of brightness the statistics measure.
+///
+/// Measured with the tone sliders at strong settings, a crop rendered with the
+/// statistics from before each of these controls went through its range is
+/// identical to one with those from after it on photos at ISO 100 and 25600;
+/// at ISO 51200, 0.1% of its samples change by more than 1 of 255 levels.
+///
+/// Noise moves the haze map of Dehaze further. A preview that keeps the map
+/// until a drag of these controls ends still shows the released picture more
+/// closely than one that takes it from a smaller frame meanwhile: over nine
+/// photos at Dehaze +80 and -60, the mean difference was smaller in 85 of 90
+/// cases. The maps of the effects are not covered.
+pub fn keeps_tone_statistics(before: &ExposureParams, after: &ExposureParams) -> bool {
+    let detail_applied = ExposureParams {
+        luminance_denoise: after.luminance_denoise,
+        chroma_denoise: after.chroma_denoise,
+        denoise_detail: after.denoise_detail,
+        denoise_quality: after.denoise_quality,
+        chromatic_aberration: after.chromatic_aberration,
+        sharpen_amount: after.sharpen_amount,
+        sharpen_radius: after.sharpen_radius,
+        sharpen_detail: after.sharpen_detail,
+        sharpen_masking: after.sharpen_masking,
+        sharpen_method: after.sharpen_method,
+        ..*before
+    };
+    affected_stage(&detail_applied, after).is_none_or(|stage| stage == ProcessingStage::Output)
+}
+
+/// Whether rendering `exposure` with `masks` may read a map made from the whole
+/// photo: the haze map of Dehaze, or what an effect takes from the lights,
+/// contours or depth of the scene. These depend on the size of the frame they
+/// are made from, and on its noise.
+pub fn reads_full_image_maps(exposure: &ExposureParams, masks: &MaskStack) -> bool {
+    exposure.dehaze != 0.0 || masks.reads_full_image_maps()
+}
+
 /// The first stage a look changed from `before` to `after` reaches: tone
 /// analysis measures the scene with a camera look's exposure and balance, and
 /// the table is applied to the output. `None` when both render alike.

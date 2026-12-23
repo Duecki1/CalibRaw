@@ -102,7 +102,7 @@ impl RawGpuPipeline {
     /// RAW stage does, for compiling their programs: the encoder is never
     /// submitted, and the caller forgets what the stages mark as built.
     fn encode_every_stage(&self, encoder: &mut WorkEncoder<'_>, params: &GpuParams) {
-        self.encode_raw_stage(encoder, params, None);
+        self.encode_whole_raw_stage(encoder, params, None);
         self.encode_pass_range(
             encoder,
             self.indices.tone_prepare_pass_index,
@@ -212,6 +212,8 @@ impl RawGpuPipeline {
             ProcessingQuality::Preview => 0,
         };
         let dispatch_bands = DispatchBands::new(device, region_rows)?;
+        let stores_rcd_reference =
+            stores_rcd_reference(geometry.work_format, [raw.width, raw.height]);
         let groups = create_bind_groups(
             device,
             &layouts,
@@ -219,7 +221,7 @@ impl RawGpuPipeline {
             &surfaces,
             &dispatch_bands,
             raw.cfa_kind,
-            stores_rcd_reference(geometry.work_format),
+            stores_rcd_reference,
         );
         let effect_inputs = EffectInputs::new(
             device,
@@ -248,7 +250,6 @@ impl RawGpuPipeline {
             &groups,
             &shaders,
             raw.cfa_kind,
-            geometry.work_format,
             geometry.image_workgroups,
             geometry.tone_workgroups,
         )?;
@@ -318,6 +319,7 @@ impl RawGpuPipeline {
             post_blur_render_pass,
             output_image_in_tex2: AtomicBool::new(true),
             output_resume: Mutex::new(OutputResume::new()),
+            raw_resume: Mutex::new(RawResume::new()),
             unrendered: Mutex::default(),
             tone_build: BuildRevision::new(),
             inherited_tone: std::sync::atomic::AtomicU64::new(0),
@@ -340,6 +342,7 @@ impl RawGpuPipeline {
             binned_clipping_texture: surfaces.binned_clipping_texture,
             _xtrans_homogeneity: surfaces.xtrans_homogeneity,
             _xtrans_complete: surfaces.xtrans_complete,
+            stores_rcd_reference,
             _rcd_reference: surfaces.rcd_reference,
             scene_texture: surfaces.scene_texture,
             scene_format: geometry.demosaic_format,

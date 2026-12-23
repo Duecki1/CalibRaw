@@ -42,6 +42,7 @@ mod output_finish;
 mod output_parts;
 mod preview_budget;
 mod program_compile;
+mod raw_parts;
 mod readback;
 mod resources;
 mod scene;
@@ -66,6 +67,7 @@ mod work;
 pub(crate) use work::in_flight_summary;
 use work::{
     dispatch_band_entry, DispatchBands, DispatchRect, Pacing, PassDispatch, PassWork, WorkEncoder,
+    CHUNK_TARGET, PREVIEW_CHUNK_TARGET,
 };
 
 use builder::*;
@@ -93,6 +95,7 @@ pub use preview_budget::{
     preview_mask_layer_capacity, worker_graph_budget_bytes, MobilePreviewRole, PreviewResourceShape,
 };
 use program_compile::{compile_demands, ProgramDemand};
+use raw_parts::{RawInputs, RawPart, RawPlan, RawResume};
 pub(crate) use readback::NonFiniteReadback;
 use readback::*;
 pub(crate) use readback::{PendingSceneReadback, SceneRows, TileImage};
@@ -201,27 +204,24 @@ struct RemoveCompositeParams {
 }
 
 /// Specializations of `bayer_rcd_output`: demosaic mode (3) × sensor denoise
-/// (2), indexed by [`demosaic_variant`].
-const DEMOSAIC_VARIANT_COUNT: usize = 6;
+/// (2), then the same again reading the stored RCD reference, indexed by
+/// [`demosaic_variant`]. `bayer_dual_prepare` has those of the reference
+/// alone, at mode and denoise 0.
+const DEMOSAIC_VARIANT_COUNT: usize = 2 * STORED_REFERENCE_VARIANTS;
+/// The first variant that reads the stored RCD reference.
+const STORED_REFERENCE_VARIANTS: usize = 6;
 
-const fn demosaic_variant(mode: usize, denoise: bool) -> usize {
-    mode * 2 + denoise as usize
+const fn demosaic_variant(mode: usize, denoise: bool, stored_reference: bool) -> usize {
+    mode * 2 + denoise as usize + stored_reference as usize * STORED_REFERENCE_VARIANTS
 }
 
-fn demosaic_variant_for(camera: &CameraUniforms) -> usize {
+fn demosaic_variant_for(camera: &CameraUniforms, stored_reference: bool) -> usize {
     let mode = if camera.demosaic_mode >= 1.5 {
         2
     } else {
         usize::from(camera.demosaic_mode >= 0.5)
     };
-    demosaic_variant(mode, camera.noise_options[0] > 0.0)
-}
-
-fn demosaic_variant_constants(variant: usize) -> [(&'static str, f64); 2] {
-    [
-        ("BAYER_DEMOSAIC_MODE", (variant / 2) as f64),
-        ("BAYER_SENSOR_DENOISE", (variant % 2) as f64),
-    ]
+    demosaic_variant(mode, camera.noise_options[0] > 0.0, stored_reference)
 }
 
 // Templates share both compiled programs and deferred programs. Keep the explicit
@@ -231,8 +231,6 @@ struct ComputeProgram {
     shader: Arc<LazyShaderModule>,
     layouts: [wgpu::BindGroupLayout; 3],
     entry: String,
-    /// Override constants every compilation takes, before its variant's.
-    constants: Vec<(&'static str, f64)>,
     /// How the program's dispatches are measured and cut (`work`).
     work: PassWork,
     cache: Option<Arc<PersistentGpuPipelineCache>>,
@@ -249,43 +247,44 @@ impl ComputeProgram {
     }
 
     fn get(&self) -> &wgpu::ComputePipeline {
-        self.compiled.get_or_init(|| {
-            if self.is_bayer_demosaic() {
-                self.compile(&demosaic_variant_constants(0))
-            } else {
-                self.compile(&[])
-            }
-        })
+        self.compiled.get_or_init(|| self.compile(0))
     }
 
-    fn is_bayer_demosaic(&self) -> bool {
-        self.entry == "bayer_rcd_output"
-    }
-
-    fn for_demosaic_params(&self, camera: &CameraUniforms) -> &wgpu::ComputePipeline {
-        if !self.is_bayer_demosaic() {
-            return self.get();
-        }
-        self.demosaic_variant(demosaic_variant_for(camera))
+    /// Whether the program has the variants of [`demosaic_variant`]; every
+    /// other one is its variant 0.
+    fn has_demosaic_variants(&self) -> bool {
+        matches!(
+            self.entry.as_str(),
+            "bayer_rcd_output" | "bayer_dual_prepare"
+        )
     }
 
     fn demosaic_variant(&self, variant: usize) -> &wgpu::ComputePipeline {
-        if variant == 0 {
+        if variant == 0 || !self.has_demosaic_variants() {
             return self.get();
         }
-        self.demosaic_variants[variant - 1]
-            .get_or_init(|| self.compile(&demosaic_variant_constants(variant)))
+        self.demosaic_variants[variant - 1].get_or_init(|| self.compile(variant))
     }
 
-    /// Compiles the program with its own constants and `variant`'s.
-    fn compile(&self, variant: &[(&str, f64)]) -> wgpu::ComputePipeline {
+    /// The override constants of `variant` (pass4.wgsl).
+    fn variant_constants(&self, variant: usize) -> Vec<(&'static str, f64)> {
+        let mut constants = Vec::new();
+        if self.has_demosaic_variants() {
+            let stored = variant >= STORED_REFERENCE_VARIANTS;
+            constants.push(("RCD_STORED_REFERENCE", f64::from(u8::from(stored))));
+        }
+        if self.entry == "bayer_rcd_output" {
+            let variant = variant % STORED_REFERENCE_VARIANTS;
+            constants.push(("BAYER_DEMOSAIC_MODE", (variant / 2) as f64));
+            constants.push(("BAYER_SENSOR_DENOISE", (variant % 2) as f64));
+        }
+        constants
+    }
+
+    /// Compiles the program's `variant`.
+    fn compile(&self, variant: usize) -> wgpu::ComputePipeline {
         let started = std::time::Instant::now();
-        let constants: Vec<(&str, f64)> = self
-            .constants
-            .iter()
-            .copied()
-            .chain(variant.iter().copied())
-            .collect();
+        let constants = self.variant_constants(variant);
         let layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -547,6 +546,47 @@ impl StageIndices {
         visit(self.adjustment_effects_pass_index);
         true
     }
+
+    /// The passes whose programs a graph leaves out until an edit asks for
+    /// them, and that `params` runs: chromatic aberration and colour denoise
+    /// (where the scene has `colour`, as `encode_raw_stage` runs them), capture
+    /// sharpening, the scene adjustments and the maps of the whole image. The
+    /// effects have their own check
+    /// ([`RawGpuProgramTemplate::effect_programs_ready`]), and the demosaic
+    /// has variants ([`RawGpuProgramTemplate::pending_edit_programs`]).
+    fn visit_optional_passes(
+        &self,
+        params: &GpuParams,
+        colour: bool,
+        mut visit: impl FnMut(usize),
+    ) {
+        if colour && params.needs_chromatic_aberration_passes() {
+            visit(self.chromatic_aberration_prepare_pass_index);
+            visit(self.chromatic_aberration_fringe_pass_index);
+        }
+        if colour && params.camera.chroma_denoise > 1e-6 {
+            // As `encode_color_denoise` chooses them. Fast ends with the last
+            // scale's pass, which copies.
+            let start = self.color_denoise_start_index;
+            let quality = denoise_quality_from_uniform(params.camera.noise_options[2]);
+            (start..start + color_denoise_active_scales(quality)).for_each(&mut visit);
+            if quality == DenoiseQuality::Fast {
+                visit(start + COLOR_DENOISE_SCALE_REACH.len() - 1);
+            }
+        }
+        if params.capture_iterations() > 0 {
+            let start = self.capture_deconvolution_start_index;
+            (start..start + CAPTURE_DECONVOLUTION_ENTRIES.len()).for_each(&mut visit);
+        }
+        self.visit_scene_adjustments(params, &mut visit);
+        for map in FullImageMap::ALL {
+            if params.needs_full_image_map(map) {
+                let passes = self.full_image_map_passes(map);
+                visit(passes.accumulate);
+                passes.resolve.for_each(&mut visit);
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -570,30 +610,65 @@ impl RawGpuProgramTemplate {
             && self.pipelines.len() == expected_pass_count(raw.cfa_kind)
     }
 
-    /// Compiles the demosaic variant that rendering `params` selects.
+    /// Compiles the demosaic variant that rendering `params` selects in a
+    /// preview a photo opens with, which stores its RCD reference
+    /// (`stores_rcd_reference`).
     pub fn compile_for_params(&self, params: &GpuParams) {
-        for program in self.bayer_demosaic_programs() {
-            program.for_demosaic_params(&params.camera);
+        let variant = demosaic_variant_for(&params.camera, true);
+        for program in &self.pipelines {
+            if program.entry == "bayer_rcd_output" {
+                program.demosaic_variant(variant);
+            }
         }
     }
 
-    /// Work for a preview worker when an edit first needs a scene adjustment.
+    /// Work for a preview worker when an edit first needs programs the graphs
+    /// left out until then: optional passes
+    /// (`StageIndices::visit_optional_passes`) and the demosaic variant, which
+    /// Luminance denoise changes when it leaves or reaches zero. `raw` is the
+    /// photo of the graph that will render `params`.
     /// Checking a shared program never waits, even while another graph compiles
     /// it. The job owns only the missing programs, never the graph or the edit.
-    pub fn pending_scene_programs(
+    pub fn pending_edit_programs(
         &self,
         params: &GpuParams,
+        raw: &LoadedRaw,
     ) -> Option<impl FnOnce() + Send + 'static> {
+        let indices = StageIndices::plan(self.cfa_kind);
+        let layout = raw.pixel_layout();
+        let monochrome = self.cfa_kind == CfaKind::Monochrome;
         let mut missing = Vec::new();
-        StageIndices::plan(self.cfa_kind).visit_scene_adjustments(params, |index| {
-            let program = &self.pipelines[index];
-            if program.compiled.get().is_none() {
-                missing.push(Arc::clone(program));
+        let mut demand = |demand: ProgramDemand| {
+            if !demand.is_compiled() {
+                missing.push(demand);
             }
+        };
+        if layout == PixelLayout::Mosaic && !monochrome {
+            // As `encode_demosaic` chooses them.
+            let stored = stores_rcd_reference(
+                processing_work_format(self.processing_quality),
+                [raw.width, raw.height],
+            );
+            if params.needs_dual_demosaic_passes() {
+                let prepare = indices.demosaic_dual_start_index;
+                let variant = demosaic_variant(0, false, stored);
+                demand(ProgramDemand::demosaic(&self.pipelines[prepare], variant));
+                for program in &self.pipelines[prepare + 1..indices.demosaic_dual_end_index] {
+                    demand(ProgramDemand::base(program));
+                }
+            }
+            demand(ProgramDemand::demosaic(
+                &self.pipelines[indices.demosaic_finish_index],
+                demosaic_variant_for(&params.camera, stored),
+            ));
+        }
+        let colour = !monochrome || layout == PixelLayout::Raster;
+        indices.visit_optional_passes(params, colour, |index| {
+            demand(ProgramDemand::base(&self.pipelines[index]));
         });
         (!missing.is_empty()).then_some(move || {
-            for program in missing {
-                program.get();
+            for demand in missing {
+                demand.compile();
             }
         })
     }
@@ -638,13 +713,6 @@ impl RawGpuProgramTemplate {
             cache.persist_if_changed()?;
         }
         Ok(())
-    }
-
-    fn bayer_demosaic_programs(&self) -> impl Iterator<Item = &ComputeProgram> {
-        self.pipelines
-            .iter()
-            .filter(|program| program.is_bayer_demosaic())
-            .map(Arc::as_ref)
     }
 }
 
@@ -860,6 +928,10 @@ pub struct RawGpuPipeline {
     /// writes the work textures outside the output stage, or changes what it
     /// reads other than through its parameters, forgets it.
     output_resume: Mutex<OutputResume>,
+    /// The last RAW render, which the next starts from after the parts it
+    /// shares with (`raw_parts`). Every method that writes the scene outside
+    /// `dispatch_stage`, or changes the source, forgets it.
+    raw_resume: Mutex<RawResume>,
     /// Effects whose resources could not be allocated (`unrendered`).
     unrendered: Mutex<UnrenderedEffects>,
     /// This pipeline's tone statistics and full-image maps, built again by
@@ -893,7 +965,10 @@ pub struct RawGpuPipeline {
     _tex2: wgpu::Texture,
     _xtrans_homogeneity: Option<wgpu::Texture>,
     _xtrans_complete: Option<wgpu::Texture>,
-    /// A 16-bit graph's stored RCD reference (`stores_rcd_reference`).
+    /// Whether demosaicing stores the RCD reference for its last passes
+    /// ([`stores_rcd_reference`]).
+    stores_rcd_reference: bool,
+    /// A 16-bit graph's stored RCD reference.
     _rcd_reference: Option<wgpu::Texture>,
     rgb_source_texture: wgpu::Texture,
     binned_ai_texture: wgpu::Texture,
@@ -1249,16 +1324,17 @@ impl RawGpuPipeline {
         let mut encoder = self.work(device, queue, "calibraw complete recompute encoder");
         let timing = stage_timing::begin(device, || self.timed_stage_name("Recompute"));
         encoder.clear_buffer(&self.tone_histogram_buffer, 0, None);
-        self.encode_raw_stage(&mut encoder, params, None);
+        self.encode_whole_raw_stage(&mut encoder, params, None);
         self.encode_tone_stage(&mut encoder, params);
         self.encode_output_stage(&mut encoder, params, OutputStart::Scene, None);
         encoder.submit(timing);
     }
 
-    /// Renders `stage` of `params`. The output stage starts at the first of
-    /// its parts that what changed since this pipeline's last output render
-    /// reaches (`output_parts`), so a pipeline must be given every stage an
-    /// edit affects, as `affected_stage` names them.
+    /// Renders `stage` of `params`. The RAW and output stages start at the
+    /// first of their parts that what changed since this pipeline's last
+    /// render of the stage reaches (`raw_parts`, `output_parts`), so a
+    /// pipeline must be given every stage an edit affects, as
+    /// `affected_stage` names them.
     pub fn dispatch_stage(
         &self,
         queue: &wgpu::Queue,
@@ -1270,15 +1346,24 @@ impl RawGpuPipeline {
         let mut encoder = self.work(device, queue, stage.label());
 
         match stage {
-            ProcessingStage::Raw | ProcessingStage::Tone => {
+            ProcessingStage::Raw => {
+                let inputs = RawInputs::new(params, &uploaded);
+                let Some(plan) = self.plan_raw_stage(device, &inputs) else {
+                    return;
+                };
                 let timing =
-                    stage_timing::begin(device, || self.timed_stage_name(&format!("{stage:?}")));
-                if stage == ProcessingStage::Raw {
-                    self.encode_raw_stage(&mut encoder, params, None);
+                    stage_timing::begin(device, || self.timed_stage_name(plan.timing_label()));
+                if self.encode_raw_stage(&mut encoder, params, None, &plan) {
+                    self.lock_raw_resume().record(inputs, &plan);
                 } else {
-                    encoder.clear_buffer(&self.tone_histogram_buffer, 0, None);
-                    self.encode_tone_stage(&mut encoder, params);
+                    self.forget_raw();
                 }
+                encoder.submit(timing);
+            }
+            ProcessingStage::Tone => {
+                let timing = stage_timing::begin(device, || self.timed_stage_name("Tone"));
+                encoder.clear_buffer(&self.tone_histogram_buffer, 0, None);
+                self.encode_tone_stage(&mut encoder, params);
                 encoder.submit(timing);
             }
             ProcessingStage::Output => {
@@ -1301,6 +1386,30 @@ impl RawGpuPipeline {
                 encoder.submit(timing);
             }
         }
+    }
+
+    /// What a RAW render of `inputs` runs ([`RawResume::plan`]), `None` when
+    /// the scene is that render's already.
+    fn plan_raw_stage(&self, device: &wgpu::Device, inputs: &RawInputs) -> Option<RawPlan> {
+        if self.processing_quality != ProcessingQuality::Preview {
+            return Some(RawPlan::WHOLE);
+        }
+        self.lock_raw_resume()
+            .plan(inputs, device, &self.scene_texture)
+    }
+
+    fn lock_raw_resume(&self) -> std::sync::MutexGuard<'_, RawResume> {
+        // The state is replaced whole by each method, so a panic elsewhere
+        // cannot leave it half written.
+        self.raw_resume
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Forgets the last RAW render, whose scene or source something other
+    /// than `dispatch_stage` replaced: the next one is whole.
+    fn forget_raw(&self) {
+        self.lock_raw_resume().forget();
     }
 
     /// Encodes the tone stage: the tone statistics and guide, and the
@@ -1381,6 +1490,7 @@ impl RawGpuPipeline {
             ));
         }
         validate_raw(raw)?;
+        self.forget_raw();
         self.forget_output();
         anyhow::ensure!(
             raw.pixel_layout() == self.layout,
@@ -1733,7 +1843,7 @@ impl RawGpuPipeline {
         let _uploaded = self.upload_params(queue, params);
         let mut encoder = self.work(device, queue, ProcessingStage::Raw.label());
         let timing = stage_timing::begin(device, || self.timed_stage_name("Raw"));
-        self.encode_raw_stage(&mut encoder, params, Some(needed_scene));
+        self.encode_whole_raw_stage(&mut encoder, params, Some(needed_scene));
         encoder.submit(timing);
         self.upload_remove_scene_patches(queue, device, remove)?;
         Ok(())
@@ -1983,6 +2093,7 @@ impl RawGpuPipeline {
             self.width,
             self.height
         );
+        self.forget_raw();
         self.forget_output();
         let row_bytes = u64::from(width) * u64::from(self.tile_image_texel_bytes(image));
         let required = u64::from(bytes_per_row) * u64::from(height - 1) + row_bytes;
@@ -2086,12 +2197,29 @@ impl RawGpuPipeline {
         encoder.submit(timing);
     }
 
-    fn encode_raw_stage(
+    /// Encodes every part of the RAW stage outside `dispatch_stage`, for the
+    /// part of the scene `needed_scene` names or all of it.
+    fn encode_whole_raw_stage(
         &self,
         encoder: &mut WorkEncoder<'_>,
         params: &GpuParams,
         needed_scene: Option<[u32; 4]>,
     ) {
+        self.forget_raw();
+        self.encode_raw_stage(encoder, params, needed_scene, &RawPlan::WHOLE);
+    }
+
+    /// Encodes the parts of the RAW stage `plan` runs. A plan other than
+    /// [`RawPlan::WHOLE`] renders the whole scene (`needed_scene` is `None`).
+    /// Returns whether the scene is the render's: an AI-denoised source that
+    /// was overwritten leaves it as it is.
+    fn encode_raw_stage(
+        &self,
+        encoder: &mut WorkEncoder<'_>,
+        params: &GpuParams,
+        needed_scene: Option<[u32; 4]>,
+        plan: &RawPlan,
+    ) -> bool {
         self.forget_output();
         let monochrome = self.cfa_kind == CfaKind::Monochrome;
         let needed_after_cd =
@@ -2111,6 +2239,55 @@ impl RawGpuPipeline {
             }
         });
 
+        if let Some((_, scene)) = &plan.resume {
+            copy_whole_texture(encoder, scene, &self.scene_texture);
+        } else if !self.encode_reconstruction(encoder, params, needed_after_demosaic) {
+            return false;
+        }
+        // A grey scene has no colour to align or denoise: shifting red and
+        // blue would tint its edges.
+        let colour = !monochrome || self.layout == PixelLayout::Raster;
+        for part in [
+            RawPart::ChromaticAberration,
+            RawPart::ColorDenoise,
+            RawPart::CaptureSharpening,
+            RawPart::Remove,
+        ] {
+            if part < plan.start() {
+                continue;
+            }
+            if let Some((_, copy)) = plan.keep.as_ref().filter(|(kept, _)| *kept == part) {
+                copy_whole_texture(encoder, &self.scene_texture, copy);
+            }
+            match part {
+                RawPart::ChromaticAberration if colour => {
+                    self.encode_chromatic_aberration(encoder, params, needed_after_ca);
+                }
+                RawPart::ColorDenoise if colour => {
+                    self.encode_color_denoise(encoder, params, needed_after_cd);
+                }
+                RawPart::CaptureSharpening => {
+                    self.encode_capture_deconvolution(encoder, params, needed_scene);
+                }
+                // The caller composites the patches after the stage.
+                RawPart::Remove
+                | RawPart::Reconstruction
+                | RawPart::ChromaticAberration
+                | RawPart::ColorDenoise => {}
+            }
+        }
+        true
+    }
+
+    /// Encodes [`RawPart::Reconstruction`] of the source into the scene, for
+    /// `needed` of it. Returns whether it did ([`Self::encode_raw_stage`]).
+    fn encode_reconstruction(
+        &self,
+        encoder: &mut WorkEncoder<'_>,
+        params: &GpuParams,
+        needed: Option<[u32; 4]>,
+    ) -> bool {
+        let finish_rect = needed.map(|r| self.dispatch_bands.rect_for(r, self.width, self.height));
         if self.layout == PixelLayout::Raster {
             if self.camera_linear_raster {
                 // Highlight reconstruction writes highlight work A, which the
@@ -2121,26 +2298,18 @@ impl RawGpuPipeline {
                     encoder,
                     &self.highlight_finish_pass,
                     "camera raster finish",
-                    needed_after_demosaic
-                        .map(|r| self.dispatch_bands.rect_for(r, self.width, self.height)),
+                    finish_rect,
                 );
             } else {
-                self.encode_pass(
-                    encoder,
-                    self.indices.raster_finish_pass_index,
-                    needed_after_demosaic
-                        .map(|r| self.dispatch_bands.rect_for(r, self.width, self.height)),
-                );
+                self.encode_pass(encoder, self.indices.raster_finish_pass_index, finish_rect);
             }
-            self.encode_chromatic_aberration(encoder, params, needed_after_ca);
-            self.encode_color_denoise(encoder, params, needed_after_cd);
-            self.encode_capture_deconvolution(encoder, params, needed_scene);
-            return;
+            return true;
         }
         if self.has_ai_scene && params.uses_ai_denoise() {
             // A source overwritten by demosaicing leaves the scene as it is;
             // `immutable_ai_source_matches` asks for a new pipeline then.
-            if self.ai_scene_intact.load(Ordering::Acquire) {
+            let intact = self.ai_scene_intact.load(Ordering::Acquire);
+            if intact {
                 // The model's demosaiced camera RGB in highlight work A takes
                 // the binned finish: the profiled luminance denoise on the way
                 // into the scene, a plain copy at zero. It only reads
@@ -2149,14 +2318,10 @@ impl RawGpuPipeline {
                     encoder,
                     &self.highlight_finish_pass,
                     "AI scene finish",
-                    needed_after_demosaic
-                        .map(|r| self.dispatch_bands.rect_for(r, self.width, self.height)),
+                    finish_rect,
                 );
-                self.encode_chromatic_aberration(encoder, params, needed_after_ca);
-                self.encode_color_denoise(encoder, params, needed_after_cd);
-                self.encode_capture_deconvolution(encoder, params, needed_scene);
             }
-            return;
+            return intact;
         }
         // Highlight reconstruction and demosaicing write highlight work A.
         self.ai_scene_intact.store(false, Ordering::Release);
@@ -2166,10 +2331,9 @@ impl RawGpuPipeline {
                 encoder,
                 &self.highlight_finish_pass,
                 "binned finish",
-                needed_after_demosaic
-                    .map(|r| self.dispatch_bands.rect_for(r, self.width, self.height)),
+                finish_rect,
             );
-        } else if monochrome {
+        } else if self.cfa_kind == CfaKind::Monochrome {
             // The sensor's photosites go to highlight work A as camera RGB
             // with R = G = B, which the binned finish takes into the scene.
             self.encode_pass(encoder, self.indices.demosaic_start_index, None);
@@ -2177,19 +2341,12 @@ impl RawGpuPipeline {
                 encoder,
                 &self.highlight_finish_pass,
                 "monochrome finish",
-                needed_after_demosaic
-                    .map(|r| self.dispatch_bands.rect_for(r, self.width, self.height)),
+                finish_rect,
             );
         } else {
-            self.encode_demosaic(encoder, params, needed_after_demosaic);
+            self.encode_demosaic(encoder, params, needed);
         }
-        // A grey scene has no colour to align or denoise: shifting red and
-        // blue would tint its edges.
-        if !monochrome {
-            self.encode_chromatic_aberration(encoder, params, needed_after_ca);
-            self.encode_color_denoise(encoder, params, needed_after_cd);
-        }
-        self.encode_capture_deconvolution(encoder, params, needed_scene);
+        true
     }
 
     /// Reconstructs a mosaic's highlights and demosaics it into the scene.
@@ -2246,7 +2403,7 @@ impl RawGpuPipeline {
                 d + 2,
                 rect(self.expand_local_rect(r_ref, pad_chroma)),
             );
-            if stores_rcd_reference(self.scene_format) {
+            if self.stores_rcd_reference {
                 self.encode_pass(encoder, self.indices.rcd_reference_pass_index, rect(r_ref));
             }
         } else {
@@ -2256,32 +2413,51 @@ impl RawGpuPipeline {
                 self.indices.demosaic_start_index,
                 self.indices.demosaic_dual_start_index,
             );
-            if matches!(self.cfa_kind, CfaKind::Bayer) && stores_rcd_reference(self.scene_format) {
+            if matches!(self.cfa_kind, CfaKind::Bayer) && self.stores_rcd_reference {
                 self.encode_pass(encoder, self.indices.rcd_reference_pass_index, None);
             }
             if params.needs_dual_demosaic_passes() {
-                self.encode_pass_range(
+                let prepare = self.indices.demosaic_dual_start_index;
+                self.encode_demosaic_variant(
                     encoder,
-                    self.indices.demosaic_dual_start_index,
-                    self.indices.demosaic_dual_end_index,
+                    &self.passes[prepare],
+                    "dual demosaic prepare",
+                    demosaic_variant(0, false, self.stores_rcd_reference),
+                    None,
                 );
+                self.encode_pass_range(encoder, prepare + 1, self.indices.demosaic_dual_end_index);
             }
         }
-        let finish = &self.passes[self.indices.demosaic_finish_index];
-        let variant = demosaic_variant_for(&params.camera);
+        self.encode_demosaic_variant(
+            encoder,
+            &self.passes[self.indices.demosaic_finish_index],
+            "calibraw demosaic finish",
+            demosaic_variant_for(&params.camera, self.stores_rcd_reference),
+            finish_rect.map(|r| self.dispatch_bands.rect_for(r, self.width, self.height)),
+        );
+    }
+
+    /// Encodes `pass` with its program's `variant` ([`demosaic_variant`]).
+    fn encode_demosaic_variant(
+        &self,
+        encoder: &mut WorkEncoder<'_>,
+        pass: &Pass,
+        label: &str,
+        variant: usize,
+        region: Option<DispatchRect>,
+    ) {
         if let Some(demands) = encoder.program_demands() {
-            demands.push(ProgramDemand::demosaic(&finish.pipeline, variant));
+            demands.push(ProgramDemand::demosaic(&pass.pipeline, variant));
             return;
         }
-        let region = finish_rect.map(|r| self.dispatch_bands.rect_for(r, self.width, self.height));
         self.dispatch_pass(
             encoder,
             DispatchCall {
-                label: "calibraw demosaic finish",
-                pipeline: finish.pipeline.for_demosaic_params(&params.camera),
-                bind_group: &self.pass_bind_group(finish),
-                workgroups: finish.workgroups,
-                work: finish.pipeline.work,
+                label,
+                pipeline: pass.pipeline.demosaic_variant(variant),
+                bind_group: &self.pass_bind_group(pass),
+                workgroups: pass.workgroups,
+                work: pass.pipeline.work,
                 variant: variant as u64,
                 region,
             },
@@ -2997,13 +3173,27 @@ impl RawGpuPipeline {
             true if self.short_renders => Pacing::Chunks,
             true => Pacing::Bands,
         };
-        WorkEncoder::new(device, queue, label, &self.pending_submissions, pacing)
+        // Previews are rendered while a control may be dragged; an export's
+        // tiles are cut only as the driver and the UI's liveness require.
+        let chunk = match self.processing_quality {
+            ProcessingQuality::Preview if pacing != Pacing::None => PREVIEW_CHUNK_TARGET,
+            ProcessingQuality::Preview | ProcessingQuality::High => CHUNK_TARGET,
+        };
+        WorkEncoder::new(
+            device,
+            queue,
+            label,
+            &self.pending_submissions,
+            pacing,
+            chunk,
+        )
     }
 
-    /// Makes this pipeline's stages wait for the GPU whenever a tenth of a
-    /// second of their work is outstanding, so that the UI's frames reach
-    /// the GPU in between. For pipelines rendered on a worker thread (an
-    /// export's tiles); the UI thread must not wait.
+    /// Makes this pipeline's stages wait for the GPU whenever a short piece of
+    /// their work is outstanding (a thirtieth of a second for a preview, a
+    /// tenth for an export's tiles), so that the UI's frames reach the GPU in
+    /// between. For pipelines rendered on a worker thread; the UI thread must
+    /// not wait.
     pub fn pace_submissions(&self, paced: bool) {
         self.paced_submissions.store(paced, Ordering::Release);
     }

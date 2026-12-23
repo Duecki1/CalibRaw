@@ -259,7 +259,12 @@ impl CalibRawApp {
         let (device, queue) = (&render_state.device, &render_state.queue);
         let on_worker = match &self.preview.navigation {
             Some(PreviewNavigation(NavigationState::Ready(graph))) => {
-                self.delegate_preview_render(device, &job.params(&graph.raw))
+                let params = job.params(&graph.raw);
+                let delegated = self.delegate_preview_render(device, &params, Batch::Other);
+                if !delegated && !self.edit_programs_ready(&params, &graph.raw) {
+                    return;
+                }
+                delegated
             }
             _ => true,
         };

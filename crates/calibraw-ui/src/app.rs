@@ -1,11 +1,12 @@
 use crate::appearance::{PreviewBackdrop, UiDesign};
 use crate::pipeline::RawThumbnail;
 use crate::pipeline::{
-    affected_stage, build_proxy, build_region_proxy_until, load_raw_file_with_profile_selection,
-    preview_mask_layer_capacity, spawn_tiled_export, Area, BrushMode, CameraProfileChoice,
-    CameraProfileMode, ExportEvent, ExportFormat, ExportMetadata, ExportPlan, ExportSettings,
-    ExportStep, ExportStepProgress, ExportTileLayout, ExposureParams, GeometryTransform, GpuParams,
-    GpuProgramPrewarm, LensCorrection, LensfunCatalog, LensfunCorrections, LensfunLens, LoadedRaw,
+    affected_stage, build_proxy, build_region_proxy_until, keeps_tone_statistics,
+    load_raw_file_with_profile_selection, preview_mask_layer_capacity, reads_full_image_maps,
+    spawn_tiled_export, Area, BrushMode, CameraProfileChoice, CameraProfileMode, ExportEvent,
+    ExportFormat, ExportMetadata, ExportPlan, ExportSettings, ExportStep, ExportStepProgress,
+    ExportTileLayout, ExposureParams, GeometryTransform, GpuParams, GpuProgramPrewarm,
+    LensCorrection, LensfunCatalog, LensfunCorrections, LensfunLens, LoadedRaw,
     ManualLensCorrection, MaskGeometry, MaskImage, MaskKind, MaskRgbImage, MaskStack,
     MobilePreviewRole, NativeRect, PerspectiveGuide, PipelineOptions, PreviewResourceShape,
     ProcessingQuality, ProcessingStage, ProxySpec, RawGpuPipeline, RawGpuProgramTemplate,
@@ -442,7 +443,7 @@ mod preview_viewport;
 pub(crate) use full_resolution::FullResolutionState;
 pub(crate) use highlight_model_fit::HighlightModelFit;
 pub(crate) use interactive_preview::{shown_pipeline, InteractiveState};
-pub(crate) use preview_dispatch_gate::{Batch, PreviewDispatchGate};
+pub(crate) use preview_dispatch_gate::{Batch, BatchTime, PreviewDispatchGate};
 pub(crate) use preview_texture::{PreviewPipeline, ShownTexture, TextureRetirement};
 pub(crate) use preview_viewport::PreviewViewportAction;
 use processing_export::FittedPipeline;

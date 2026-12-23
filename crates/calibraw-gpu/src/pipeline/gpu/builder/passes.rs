@@ -326,9 +326,6 @@ struct PassAssembler<'a> {
     /// The modules of the programs compiled per effect set
     /// (`effect_programs`), shared by the programs assembled here.
     effect_modules: Option<Arc<EffectModules>>,
-    /// Whether the Bayer finish passes read the stored RCD reference
-    /// ([`stores_rcd_reference`]).
-    stores_rcd_reference: bool,
     next_program_index: usize,
 }
 
@@ -368,7 +365,6 @@ impl PassAssembler<'_> {
                 ),
                 layouts,
                 work: PassWork::for_entry(self.device, entry),
-                constants: program_constants(entry, self.stores_rcd_reference),
                 entry: entry.to_owned(),
                 cache: self.pipeline_cache.cloned(),
                 compiled: OnceLock::new(),
@@ -383,20 +379,6 @@ impl PassAssembler<'_> {
     }
 }
 
-/// The override constants every compilation of `entry` takes, before those of
-/// its variant ([`ComputeProgram::compile`]).
-fn program_constants(entry: &str, stores_rcd_reference: bool) -> Vec<(&'static str, f64)> {
-    match entry {
-        "bayer_dual_prepare" | "bayer_rcd_output" => {
-            vec![(
-                "RCD_STORED_REFERENCE",
-                f64::from(u8::from(stores_rcd_reference)),
-            )]
-        }
-        _ => Vec::new(),
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(in crate::pipeline::gpu) fn assemble_passes(
     device: &wgpu::Device,
@@ -406,7 +388,6 @@ pub(in crate::pipeline::gpu) fn assemble_passes(
     groups: &BindGroups,
     shaders: &ShaderSet,
     cfa_kind: CfaKind,
-    work_format: wgpu::TextureFormat,
     image_workgroups: [u32; 3],
     tone_workgroups: [u32; 3],
 ) -> Result<AssembledPasses> {
@@ -420,7 +401,6 @@ pub(in crate::pipeline::gpu) fn assemble_passes(
             .library
             .as_ref()
             .map(|lib| EffectModules::new(Arc::clone(lib))),
-        stores_rcd_reference: stores_rcd_reference(work_format),
         next_program_index: 0,
     };
     let single_workgroup = [1, 1, 1];
