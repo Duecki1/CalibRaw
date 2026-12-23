@@ -68,6 +68,16 @@ fn valid_baseline_exposure(value: f32) -> Option<f32> {
     (value.is_finite() && value > -999.0).then_some(value)
 }
 
+/// The BaselineExposure the opened file declares, in EV. A DNG without one
+/// declares zero; `None` for any other RAW without one.
+fn declared_baseline_exposure(
+    color: &ffi::libraw_colordata_t,
+    iparams: &ffi::libraw_iparams_t,
+) -> Option<f32> {
+    valid_baseline_exposure(color.dng_levels.baseline_exposure)
+        .or_else(|| (iparams.dng_version != 0).then_some(0.0))
+}
+
 fn resolve_default_exposure_ev(baseline_exposure: Option<f32>, profile_offset_ev: f32) -> f32 {
     let baseline = baseline_exposure.unwrap_or(MISSING_BASELINE_EXPOSURE_FALLBACK_EV);
     (baseline + profile_offset_ev).clamp(-5.0, 5.0)
@@ -897,8 +907,7 @@ fn loaded_raw_from_context(
         ),
         &mut raw_pixels,
     )?;
-    let baseline_exposure = valid_baseline_exposure(color.dng_levels.baseline_exposure)
-        .or_else(|| (iparams.dng_version != 0).then_some(0.0));
+    let baseline_exposure = declared_baseline_exposure(color, iparams);
     let (wb_coeffs, decoder_color, applied) = if monochrome {
         // No colour: no white balance and no camera profile.
         (

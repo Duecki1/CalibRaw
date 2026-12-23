@@ -81,11 +81,13 @@ fn rendered_cases_match_their_goldens() {
         );
         // Each render beside the golden it is compared with.
         let mut renders = Vec::new();
-        if let Some(stem) = input_name.strip_prefix("thumbnail-png-") {
+        if let Some(path) = input_name
+            .strip_prefix("thumbnail-")
+            .and_then(image_fixture)
+        {
             // Library thumbnails are already display encoded. Compare them
             // directly, without passing through a second view transform.
             let rendered = output.join(format!("{name}.png"));
-            let path = root.join("../formats/image").join(format!("{stem}.png"));
             let thumb = calibraw_core::pipeline::load_raw_thumbnail(&path, WIDTH / 2).unwrap();
             image::save_buffer(
                 &rendered,
@@ -265,6 +267,19 @@ const PROFILE_TONE_CURVE: [[f32; 2]; 7] = [
     [1.0, 1.0],
 ];
 
+/// The image in `data/formats/image` that `<format>-<stem>` names, or `None`
+/// for a synthetic photo's name.
+fn image_fixture(name: &str) -> Option<PathBuf> {
+    let (format @ ("png" | "jpg" | "tif" | "dng"), stem) = name.split_once('-')? else {
+        return None;
+    };
+    Some(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/formats/image")
+            .join(format!("{stem}.{format}")),
+    )
+}
+
 /// The synthetic photo a case develops:
 /// - `png-<stem>`, `jpg-<stem>`, `tif-<stem>` and `dng-<stem>`: the corresponding image in
 ///   `data/formats/image`;
@@ -310,10 +325,7 @@ fn input(name: &str) -> Input {
     }
     // File-backed cases exercise the same decode as the editor, including
     // colour metadata and DNG sensor corrections.
-    if let Some((format @ ("png" | "jpg" | "tif" | "dng"), stem)) = name.split_once('-') {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../data/formats/image")
-            .join(format!("{stem}.{format}"));
+    if let Some(path) = image_fixture(name) {
         return Input {
             raw: calibraw_core::pipeline::load_raw_file(&path)
                 .unwrap_or_else(|error| panic!("{}: {error:#}", path.display())),

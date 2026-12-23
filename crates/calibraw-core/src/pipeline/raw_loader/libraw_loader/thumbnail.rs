@@ -291,6 +291,11 @@ pub(super) fn validate_embedded_thumbnail_metadata(
     Ok(())
 }
 
+/// Develops a thumbnail from the sensor data, for a RAW without a usable
+/// embedded preview, at the exposure the editor opens the photo with. LibRaw's
+/// automatic brightening stays off: it scales every photo until 1% of its
+/// pixels clip, which makes the shots of an exposure bracket look alike. No
+/// camera profile is applied, so a profile's own exposure offset is not either.
 fn load_processed_thumbnail(
     path: &Path,
     maximum_edge: u32,
@@ -312,12 +317,18 @@ fn load_processed_thumbnail(
                 "embedded preview is unavailable and the {sensor_pixels}-pixel sensor exceeds the Android sensor safety limit"
             );
         }
+        let raw = ctx.data();
+        let default_exposure_ev =
+            resolve_default_exposure_ev(declared_baseline_exposure(&raw.color, &raw.idata), 0.0);
         let params = &mut ctx.data_mut().params;
         params.half_size = 1;
         params.use_camera_wb = 1;
         params.output_color = 1;
         params.output_bps = 8;
         params.user_flip = -1;
+        params.no_auto_bright = 1;
+        // A linear gain: LibRaw divides the white point of its output curve by it.
+        params.bright = default_exposure_ev.exp2();
         unpack(&ctx, "unpack RAW thumbnail fallback")?;
         Ok((ctx, display_metadata))
     })?;

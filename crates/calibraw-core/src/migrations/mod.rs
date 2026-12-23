@@ -81,9 +81,10 @@
 //!   `pipeline/tiff_loader.rs`): developed thumbnails saved with 1.6's salt
 //!   (`DevelopedThumbnailStamp::From1_6`, `sidecar.rs`, read by
 //!   `sidecar/desktop.rs`, `calibraw-ffi`'s `android/thumbnail_cache.rs` and
-//!   `calibraw-ui`'s `platform/ios_library.rs`), desktop previews stamped
-//!   with generation 3 (`STAMP_GENERATION_1_6`, `thumbnail_cache.rs`) and
-//!   Android previews stored as "raw-v4" (`load_cached_library_preview`).
+//!   `calibraw-ui`'s `platform/ios_library.rs`), and previews of rendered
+//!   images: on desktop those stamped with generation 3
+//!   (`STAMP_GENERATION_1_6`, `thumbnail_cache.rs`), on Android those stored
+//!   as "raw-v4" (`load_cached_library_preview`).
 //! - Depth Anything V2 Small, the depth model before Distill-Any-Depth
 //!   Small, removed from the model folder on start-up (`calibraw-ui`,
 //!   `app/ai/models.rs`), and Distill-Any-Depth Small and MoGe-2, retired when

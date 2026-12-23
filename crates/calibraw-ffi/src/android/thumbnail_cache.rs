@@ -9,7 +9,7 @@
 //! used.
 
 use super::*;
-use calibraw_core::pipeline::{RawDisplayMetadata, RawThumbnail};
+use calibraw_core::pipeline::{is_camera_raw_path, RawDisplayMetadata, RawThumbnail};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -55,15 +55,23 @@ fn cache_file(app: &AndroidApp, identity: &str, suffix: &str) -> Result<PathBuf,
 /// those a DNG's first, often 160-pixel, thumbnail or preview made in place of
 /// a preview covering the thumbnail edge. "raw-v5" refreshes rendered colour
 /// and lossy DNG samples. "raw-v6" applies TIFF orientation.
-/// "raw-v7" averages previews in linear light.
+/// "raw-v7" averages previews in linear light. "raw-v8", of camera RAWs only,
+/// drops those LibRaw brightened automatically, which hid the exposure of RAWs
+/// without an embedded preview.
 fn raw_preview_path(
     app: &AndroidApp,
     uri: &str,
+    display_name: &str,
     bytes: u64,
     modified_seconds: u64,
     maximum_edge: u32,
 ) -> Result<PathBuf, String> {
-    raw_preview_path_of(app, "raw-v7", uri, bytes, modified_seconds, maximum_edge)
+    let version = if is_camera_raw_path(Path::new(display_name)) {
+        "raw-v8"
+    } else {
+        "raw-v7"
+    };
+    raw_preview_path_of(app, version, uri, bytes, modified_seconds, maximum_edge)
 }
 
 fn raw_preview_path_of(
@@ -137,14 +145,25 @@ pub fn load_cached_library_preview(
     modified_seconds: u64,
     maximum_edge: u32,
 ) -> Result<Option<RawThumbnail>, String> {
-    let path = raw_preview_path(app, uri, bytes, modified_seconds, maximum_edge)?;
+    let path = raw_preview_path(
+        app,
+        uri,
+        display_name,
+        bytes,
+        modified_seconds,
+        maximum_edge,
+    )?;
     // migration: remove in v1.9.0, with rendered_as_in_1_6. Previews 1.6
-    // stored as "raw-v4" are kept for photos whose kind alone says they are
-    // unchanged; a DNG or TIFF is extracted again rather than read here.
+    // stored as "raw-v4" are kept for rendered images whose kind alone says
+    // they are unchanged. A TIFF is extracted again rather than read here, and
+    // a camera RAW because its preview may have been brightened automatically.
     if !path.is_file() {
         use calibraw_core::thumbnail_cache::{comparing_with_1_6_reads_file, rendered_as_in_1_6};
         let name = Path::new(display_name);
-        if !comparing_with_1_6_reads_file(name) && rendered_as_in_1_6(name, name).unwrap_or(false) {
+        if !is_camera_raw_path(name)
+            && !comparing_with_1_6_reads_file(name)
+            && rendered_as_in_1_6(name, name).unwrap_or(false)
+        {
             let old =
                 raw_preview_path_of(app, "raw-v4", uri, bytes, modified_seconds, maximum_edge)?;
             if old.is_file() {
@@ -176,7 +195,14 @@ pub fn extract_library_preview(
         }
         .map_err(|error| format!("{error:#}"))
     })?;
-    let cache_path = raw_preview_path(app, uri, bytes, modified_seconds, maximum_edge)?;
+    let cache_path = raw_preview_path(
+        app,
+        uri,
+        display_name,
+        bytes,
+        modified_seconds,
+        maximum_edge,
+    )?;
     match calibraw_core::thumbnail_cache::save_jpeg(&cache_path, &extracted.0) {
         Ok(()) => maintain_thumbnail_cache(app),
         Err(error) => log::warn!("could not persist Android RAW thumbnail: {error}"),

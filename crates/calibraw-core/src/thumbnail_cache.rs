@@ -12,20 +12,23 @@ use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
-/// Generation of the desktop thumbnail stamp for sensor RAWs; bump it to drop every cached
+/// Generation of the desktop thumbnail stamp for camera RAWs; bump it to drop every cached
 /// RAW thumbnail. Generation 2 drops thumbnails left unrotated because their embedded preview
 /// stated no orientation of its own; generation 3 those a DNG's first, often 160-pixel,
 /// thumbnail or preview made in place of a preview covering the thumbnail edge.
 /// Generation 4 refreshes rendered colour and lossy DNG samples.
 /// Generation 5 averages encoded previews in linear light.
-const RAW_STAMP_GENERATION: u32 = 5;
-/// Generation for TIFFs, which render through the float raster path. Generation 3 drops
+/// Generation 6 drops thumbnails LibRaw brightened automatically, which hid the exposure of
+/// RAWs without an embedded preview.
+const RAW_STAMP_GENERATION: u32 = 6;
+/// Generation for rendered images: TIFF, JPEG and PNG. Generation 3 drops TIFF
 /// thumbnails whose float downscale lifted black.
 /// Generation 4 preserves saturated colours in developed TIFFs.
 /// Generation 5 applies TIFF orientation before resizing.
-const TIFF_STAMP_GENERATION: u32 = 5;
-/// The generation 1.6 stamped RAW and TIFF thumbnails with. Such a thumbnail
-/// is kept, and stamped again, while [`rendered_as_in_1_6`] holds.
+const RENDERED_STAMP_GENERATION: u32 = 5;
+/// The generation 1.6 stamped thumbnails with. A rendered image's is kept, and
+/// stamped again, while [`rendered_as_in_1_6`] holds; a camera RAW's may have
+/// been brightened automatically and is dropped.
 ///
 /// migration: remove in v1.9.0, with `rendered_as_in_1_6`.
 const STAMP_GENERATION_1_6: u32 = 3;
@@ -396,7 +399,8 @@ pub fn load_desktop_raw_thumbnail(
     })?;
     if cached.trim() != expected {
         // migration: remove in v1.9.0, with STAMP_GENERATION_1_6.
-        let from_1_6 = cached.trim() == desktop_stamp(raw_path, STAMP_GENERATION_1_6)?
+        let from_1_6 = !crate::pipeline::is_camera_raw_path(raw_path)
+            && cached.trim() == desktop_stamp(raw_path, STAMP_GENERATION_1_6)?
             && rendered_as_in_1_6(raw_path, raw_path).unwrap_or(false);
         if !from_1_6 {
             let _ = fs::remove_file(&cache_path);
@@ -625,10 +629,10 @@ fn desktop_path_fingerprint(path: &Path) -> u64 {
 }
 
 fn desktop_raw_stamp(raw_path: &Path) -> Result<String, String> {
-    let generation = if crate::pipeline::is_tiff_path(raw_path) {
-        TIFF_STAMP_GENERATION
-    } else {
+    let generation = if crate::pipeline::is_camera_raw_path(raw_path) {
         RAW_STAMP_GENERATION
+    } else {
+        RENDERED_STAMP_GENERATION
     };
     desktop_stamp(raw_path, generation)
 }

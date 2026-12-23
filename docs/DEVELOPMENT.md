@@ -361,7 +361,7 @@ For cases that exercise decoding, `<format>-<stem>` loads
 `data/formats/image/<stem>.<format>` through the editor's loader and
 exports in sRGB. Supported formats are `png`, `jpg`, `tif` and `dng`. Append
 `-binned` to the input name to exercise preview reduction to a 144-pixel
-long edge. A `thumbnail-png-<stem>/default.json` case uses an empty
+long edge. A `thumbnail-<format>-<stem>/default.json` case uses an empty
 object and compares the library loader's 144-pixel sRGB thumbnail
 directly, before JPEG caching. A `masks-<input>` case exports the masks of
 its edit as the mask export writes them, one 16-bit greyscale golden per mask
