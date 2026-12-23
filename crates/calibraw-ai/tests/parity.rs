@@ -52,7 +52,7 @@ use calibraw_ai::models::people::{
     PeopleTarget,
 };
 use calibraw_ai::models::remove::{self, spawn_remove, RemoveRequest};
-use calibraw_ai::models::sky;
+use calibraw_ai::models::sky::SkyMaskQuality;
 use calibraw_ai::models::subject::{SubjectMaskQuality, SubjectModelPrecision};
 use calibraw_ai::pipeline::{
     crop_raw, load_raw_embedded_thumbnail, load_raw_file, CfaKind, ExposureParams,
@@ -174,9 +174,26 @@ fn subject_high_float32() {
 #[ignore = "needs CALIBRAW_PARITY_PHOTOS, the SkySeg model and ONNX Runtime"]
 fn sky() {
     let harness = Harness::lock();
-    let model_path = harness.models.join(sky::MODEL.cache_filename);
-    let output = harness.mask_job(AiMaskModel::Sky, model_path, Default::default());
+    let output = harness.sky_job(SkyMaskQuality::Low, None);
     harness.check("sky", Tolerance::MaskIou(0.995), &output);
+}
+
+/// DA3Metric-Large's sky at its largest input, then the same mask from scene
+/// depth the photo already has at that size, which runs no model.
+#[test]
+#[ignore = "needs CALIBRAW_PARITY_PHOTOS, the depth model and ONNX Runtime"]
+fn sky_high() {
+    let harness = Harness::lock();
+    let quality = SkyMaskQuality::High;
+    let output = harness.sky_job(quality, None);
+    harness.check("sky-high", Tolerance::MaskIou(0.995), &output);
+
+    let depth = harness.scene_depth(SceneDepthQuality::High);
+    let sky = quality.sky_of(&depth).expect("High depth holds High's sky");
+    let reused = harness.sky_job(quality, Some(sky.clone()));
+    harness.check("sky-high", Tolerance::MaskIou(0.995), &reused);
+    let coarse = harness.scene_depth(SceneDepthQuality::Low);
+    assert!(quality.sky_of(&coarse).is_none(), "Low depth is too coarse");
 }
 
 /// DA3Metric-Large at Low quality (504 px): disparity, sky, octahedral normals
@@ -463,6 +480,14 @@ struct Harness {
     bless: bool,
 }
 
+fn run_mask_job(request: AiMaskWorkerRequest) -> AiMaskResult {
+    let events = spawn_ai_mask(request, Arc::new(AtomicBool::new(false)));
+    finish(events, |event| match event {
+        AiJobEvent::Finished(result) => Some(result),
+        _ => None,
+    })
+}
+
 impl Harness {
     fn lock() -> Self {
         static SERIAL: Mutex<()> = Mutex::new(());
@@ -585,13 +610,26 @@ impl Harness {
         model_path: PathBuf,
         (subject_quality, subject_precision): (SubjectMaskQuality, SubjectModelPrecision),
     ) -> Output {
-        let AiMaskResult::Probability(mask) = self.ai_mask(
-            model,
-            model_path,
+        self.probability(AiMaskWorkerRequest {
             subject_quality,
             subject_precision,
-            SceneDepthQuality::default(),
-        ) else {
+            ..self.mask_request(model, model_path)
+        })
+    }
+
+    /// The sky job at `quality`, or from `known_sky` without a model.
+    fn sky_job(&self, sky_quality: SkyMaskQuality, known_sky: Option<MaskImage>) -> Output {
+        let model_path = self.models.join(sky_quality.model().cache_filename);
+        self.probability(AiMaskWorkerRequest {
+            sky_quality,
+            known_sky,
+            ..self.mask_request(AiMaskModel::Sky, model_path)
+        })
+    }
+
+    fn probability(&self, request: AiMaskWorkerRequest) -> Output {
+        let model = request.model;
+        let AiMaskResult::Probability(mask) = run_mask_job(request) else {
             panic!("a {} job returns a probability mask", model.noun());
         };
         Output::Mask(plane(&mask))
@@ -599,46 +637,37 @@ impl Harness {
 
     /// The depth job at `quality`, without EXIF focal length.
     fn depth_job(&self, quality: SceneDepthQuality) -> Output {
-        let AiMaskResult::SceneDepth(depth) = self.ai_mask(
-            AiMaskModel::Depth,
-            self.models.join(depth::MODEL.cache_filename),
-            Default::default(),
-            Default::default(),
-            quality,
-        ) else {
-            panic!("the depth job returns scene depth");
-        };
-        Output::scene_depth(&depth)
+        Output::scene_depth(&self.scene_depth(quality))
     }
 
-    fn ai_mask(
-        &self,
-        model: AiMaskModel,
-        model_path: PathBuf,
-        subject_quality: SubjectMaskQuality,
-        subject_precision: SubjectModelPrecision,
-        scene_depth_quality: SceneDepthQuality,
-    ) -> AiMaskResult {
+    fn scene_depth(&self, scene_depth_quality: SceneDepthQuality) -> SceneDepth {
+        let model_path = self.models.join(depth::MODEL.cache_filename);
+        let AiMaskResult::SceneDepth(depth) = run_mask_job(AiMaskWorkerRequest {
+            scene_depth_quality,
+            ..self.mask_request(AiMaskModel::Depth, model_path)
+        }) else {
+            panic!("the depth job returns scene depth");
+        };
+        depth
+    }
+
+    /// A `model` job on the scene at every default quality.
+    fn mask_request(&self, model: AiMaskModel, model_path: PathBuf) -> AiMaskWorkerRequest {
         let scene = self.scene();
-        let events = spawn_ai_mask(
-            AiMaskWorkerRequest {
-                model,
-                subject_quality,
-                subject_precision,
-                scene_depth_quality,
-                focal_length_35mm: None,
-                model_path,
-                downloads: self.downloads(),
-                width: scene.width(),
-                height: scene.height(),
-                rgba: scene.as_raw().clone(),
-            },
-            Arc::new(AtomicBool::new(false)),
-        );
-        finish(events, |event| match event {
-            AiJobEvent::Finished(result) => Some(result),
-            _ => None,
-        })
+        AiMaskWorkerRequest {
+            model,
+            subject_quality: Default::default(),
+            subject_precision: Default::default(),
+            sky_quality: Default::default(),
+            known_sky: None,
+            scene_depth_quality: Default::default(),
+            focal_length_35mm: None,
+            model_path,
+            downloads: self.downloads(),
+            width: scene.width(),
+            height: scene.height(),
+            rgba: scene.as_raw().clone(),
+        }
     }
 
     fn object_job(

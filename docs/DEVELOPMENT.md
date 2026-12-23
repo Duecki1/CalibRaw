@@ -213,12 +213,20 @@ AI denoise offers Greycard Fast by default and Greycard Best. Its cost
 depends on the number of RAW sensor tiles, so it has no fixed per-photo
 time rating. Each download covers both Bayer and X-Trans.
 
-Settings and setup rate each Subject, People, Object and Scene depth quality
+Sky masks default to Low, SkySeg, on every device. High takes the sky that the
+scene depth model predicts beside the depth, at the largest size the device
+offers (1008 px, 756 px on phones and tablets) whatever the scene depth quality
+is, because at 504 px that model loses thin wires that SkySeg keeps. A photo
+whose scene depth was already made at that size gives its sky to the mask
+without running a model (`SkyMaskQuality::sky_of`), so an AI update makes the
+depth before the sky.
+
+Settings and setup rate each Subject, People, Sky, Object and Scene depth quality
 for the device (`calibraw_ai::suitability`): green Recommended or Runs well,
 yellow Slow here, red Too heavy, with where it runs, about how long one use
 takes, its download and, where RAM limits it, the RAM it needs. Red qualities
 stay selectable. Setup preselects the recommended quality of every feature
-whose quality the user has not chosen.
+whose quality the user has not chosen, except Sky, which starts at Low.
 
 A use's time is the sum of its models' times, session loading included
 (a job of several models loads them again each time, unless they share a
@@ -238,7 +246,7 @@ AI run time: BiRefNet General-Lite 768 0.612 s on the GPU (subject-low)
 Delete `run-times.json` first, or the ratings show the old times. On Android
 read them with `adb logcat | grep 'AI run time'`. The limits (`Pace::limits`)
 are 5 s Good and 12 s Slow for an Object selection, and 8 s and 25 s for a
-Subject or People mask or a photo's scene depth.
+Subject, People or Sky mask or a photo's scene depth.
 
 ### Shader stability
 

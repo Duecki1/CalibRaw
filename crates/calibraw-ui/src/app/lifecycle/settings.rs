@@ -828,6 +828,7 @@ impl CalibRawApp {
             ignored_update_version: self.preferences.ignored_update_version.clone(),
             subject_mask_quality: self.ai.subject_mask_quality,
             people_mask_quality: self.ai.people_mask_quality,
+            sky_mask_quality: self.ai.sky_mask_quality,
             object_mask_quality: self.ai.object_mask_quality,
             ai_denoise_quality: self.ai.ai_denoise_quality,
             ai_remove_quality: self.ai.ai_remove_quality,

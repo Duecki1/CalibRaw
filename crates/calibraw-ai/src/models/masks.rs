@@ -55,6 +55,12 @@ pub struct AiMaskWorkerRequest {
     pub subject_quality: subject::SubjectMaskQuality,
     /// Used by `AiMaskModel::Subject` only.
     pub subject_precision: subject::SubjectModelPrecision,
+    /// Used by `AiMaskModel::Sky` only.
+    pub sky_quality: sky::SkyMaskQuality,
+    /// Used by `AiMaskModel::Sky` only: the sky the photo's scene depth
+    /// already holds (`SkyMaskQuality::sky_of`), which then only gets the
+    /// photo's edges and runs no model.
+    pub known_sky: Option<MaskImage>,
     /// Used by `AiMaskModel::Depth`: inference resolution quality.
     pub scene_depth_quality: depth::SceneDepthQuality,
     /// Used by `AiMaskModel::Depth`: the photo's 35 mm-equivalent focal
@@ -98,6 +104,11 @@ pub fn spawn_ai_mask(
 ) -> mpsc::Receiver<AiMaskEvent> {
     spawn_job(&MASK_JOB, cancellation, move |job| {
         job.ensure_not_cancelled()?;
+        if let (AiMaskModel::Sky, Some(sky)) = (request.model, &request.known_sky) {
+            let image = photo(request.width, request.height, request.rgba)?;
+            let mask = sky::at_photo_edges(sky, &image)?;
+            return probability(&image, mask);
+        }
         match request.model {
             AiMaskModel::Subject => {
                 run_times::declare_quality(QualityChoice::Subject(request.subject_quality));
@@ -105,11 +116,11 @@ pub fn spawn_ai_mask(
             AiMaskModel::Depth => {
                 run_times::declare_quality(QualityChoice::SceneDepth(request.scene_depth_quality));
             }
-            AiMaskModel::Sky => {}
+            AiMaskModel::Sky => run_times::declare_quality(request.sky_quality.into()),
         }
         let model = match request.model {
             AiMaskModel::Subject => request.subject_quality.ai_model(request.subject_precision),
-            AiMaskModel::Sky => AiModel::SkySeg,
+            AiMaskModel::Sky => request.sky_quality.ai_model(),
             AiMaskModel::Depth => AiModel::Depth,
         };
         job.install(model.spec(), &request.model_path, request.downloads.model)?;
@@ -119,22 +130,8 @@ pub fn spawn_ai_mask(
     })
 }
 
-fn infer_ai_mask(
-    request: AiMaskWorkerRequest,
-    check_cancelled: impl Fn() -> Result<()>,
-) -> Result<AiMaskResult> {
-    let AiMaskWorkerRequest {
-        model,
-        subject_quality,
-        subject_precision,
-        scene_depth_quality,
-        focal_length_35mm,
-        model_path,
-        downloads,
-        width,
-        height,
-        rgba,
-    } = request;
+/// The photo a mask is made of, from the request's pixels.
+fn photo(width: u32, height: u32, rgba: Vec<u8>) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>>> {
     const MAX_AI_MASK_PIXELS: u64 = 17_000_000;
     let pixels = u64::from(width)
         .checked_mul(u64::from(height))
@@ -152,12 +149,38 @@ fn infer_ai_mask(
         "AI-mask RGBA buffer has {} bytes, expected {expected_bytes}",
         rgba.len()
     );
+    ImageBuffer::from_raw(width, height, rgba).context("invalid preview image for AI mask")
+}
+
+/// `mask` as the result for `image`, one probability per pixel.
+fn probability(image: &ImageBuffer<Rgba<u8>, Vec<u8>>, mask: Vec<u8>) -> Result<AiMaskResult> {
+    MaskImage::new(image.width(), image.height(), mask)
+        .map(AiMaskResult::Probability)
+        .context("invalid mask image")
+}
+
+fn infer_ai_mask(
+    request: AiMaskWorkerRequest,
+    check_cancelled: impl Fn() -> Result<()>,
+) -> Result<AiMaskResult> {
+    let AiMaskWorkerRequest {
+        model,
+        subject_quality,
+        subject_precision,
+        sky_quality,
+        known_sky: _,
+        scene_depth_quality,
+        focal_length_35mm,
+        model_path,
+        downloads,
+        width,
+        height,
+        rgba,
+    } = request;
+    let image = photo(width, height, rgba)?;
     calibraw_core::diagnostics::record(format!("AI {} mask: preparing ONNX Runtime", model.noun()));
     initialize_runtime(downloads.runtime)?;
-    let image = ImageBuffer::<Rgba<u8>, _>::from_raw(width, height, rgba)
-        .context("invalid preview image for AI mask")?;
     let started = std::time::Instant::now();
-    let probability = |mask| MaskImage::new(width, height, mask).context("invalid mask image");
     let result = match model {
         AiMaskModel::Depth => AiMaskResult::SceneDepth(depth::scene_depth(
             &model_path,
@@ -167,14 +190,14 @@ fn infer_ai_mask(
             check_cancelled,
         )?),
         AiMaskModel::Sky => {
-            AiMaskResult::Probability(probability(sky::sky_mask(&model_path, &image)?)?)
+            let mask = sky::sky_mask(&model_path, sky_quality, &image, check_cancelled)?;
+            probability(&image, mask)?
         }
-        AiMaskModel::Subject => AiMaskResult::Probability(probability(subject::subject_mask(
-            &model_path,
-            &image,
-            subject_quality,
-            subject_precision,
-        )?)?),
+        AiMaskModel::Subject => {
+            let mask =
+                subject::subject_mask(&model_path, &image, subject_quality, subject_precision)?;
+            probability(&image, mask)?
+        }
     };
     calibraw_core::diagnostics::record(format!(
         "AI {} mask finished in {:.3}s",

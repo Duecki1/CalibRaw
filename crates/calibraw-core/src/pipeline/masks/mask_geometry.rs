@@ -85,7 +85,8 @@ pub enum MaskGeometry {
     },
     DepthRange {
         /// The stack's [`SceneDepth::selection_map`](crate::pipeline::SceneDepth::selection_map)
-        /// while the stack has depth, cropped with the stack; never stored.
+        /// for the range's scale while the stack has depth, cropped with the
+        /// stack; never stored.
         #[serde(skip)]
         depth: Option<crate::pipeline::DepthSelectionMap>,
         /// The canonical photo rendering used to guide depth-mask edges onto
@@ -114,6 +115,22 @@ pub enum MaskGeometry {
     Placeholder,
 }
 
+/// What the positions of a [`DepthRangeSettings`] measure, each 0 at the
+/// photo's nearest surface and 1 at its farthest. Serialized; keep the names
+/// stable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DepthRangeScale {
+    /// Even in the log of distance
+    /// ([`SceneCamera::control_depth`](crate::pipeline::SceneCamera::control_depth)),
+    /// as the depth sliders of effects are.
+    Distance,
+    /// Linear in disparity, for masks saved before the scale was chosen.
+    ///
+    /// migration: remove in v2.0.0, with `migrations::depth_range_scale`.
+    Disparity,
+}
+
 /// Relative-depth selection with independently softened near and far cutoffs.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(from = "crate::migrations::depth_range_feather::StoredDepthRange")]
@@ -125,6 +142,10 @@ pub struct DepthRangeSettings {
     #[serde(rename = "feather")]
     pub near_feather: f32,
     pub far_feather: f32,
+    /// Stays with the mask while its range is edited: another scale needs
+    /// another selection map ([`MaskStack::set_scene_depth`](crate::pipeline::MaskStack::set_scene_depth)).
+    #[serde(skip_serializing_if = "crate::migrations::depth_range_scale::is_left_out")]
+    pub scale: DepthRangeScale,
 }
 
 impl Default for DepthRangeSettings {
@@ -134,6 +155,7 @@ impl Default for DepthRangeSettings {
             far: 0.5,
             near_feather: 0.1,
             far_feather: 0.1,
+            scale: DepthRangeScale::Distance,
         }
     }
 }

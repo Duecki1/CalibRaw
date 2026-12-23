@@ -135,7 +135,7 @@ Where more than one graphics API works, such as Direct3D 12 and Vulkan on Window
 
 ### Masking & AI
 - **Masks:** Brush, Linear Gradient, Radial Gradient, and Shape masks with independent curves and adjustments.
-- **AI Masks:** Subject and background (BiRefNet), sky (SkySeg U2Net), depth range (experimental; Distill-Any-Depth, with MoGe-2 normals and sky), click-to-select objects (SAM 2.1), and people with their face, skin, hair, clothes, lips, teeth or glasses on desktop (RF-DETR-Seg and Sapiens2, with BiRefNet outlines at High quality).
+- **AI Masks:** Subject and background (BiRefNet), sky (SkySeg U2Net, or DA3Metric-Large at High quality), depth range (experimental; Distill-Any-Depth, with MoGe-2 normals and sky), click-to-select objects (SAM 2.1), and people with their face, skin, hair, clothes, lips, teeth or glasses on desktop (RF-DETR-Seg and Sapiens2, with BiRefNet outlines at High quality).
 - **AI Remove:** Big-LaMa is the default. On desktop, AI model quality also offers FLUX 512 and FLUX 1024. Both use a shared 4.35 GB download. Only selected pixels are filled, and the original photo supplies the grain.
 - **Clone & Heal:** Classic retouching brushes with aligned, fixed and registered source modes.
 - **AI Denoise:** Greycard works directly on Bayer and X-Trans sensor data. Choose Greycard Fast (default, 9.2 MB) or Greycard Best (37.8 MB) in Settings → AI → AI denoise quality. Saved results keep their pixels. To apply a different model to a photo, switch AI Denoise off and back on.

@@ -15,6 +15,27 @@ impl CalibRawApp {
         self.persist_performance_settings();
     }
 
+    /// Sky masks made from now on use `quality`'s model; existing masks keep
+    /// theirs until they are made again.
+    pub(crate) fn set_sky_mask_quality(
+        &mut self,
+        quality: calibraw_ai::models::sky::SkyMaskQuality,
+    ) {
+        if self.ai.sky_mask_quality == quality {
+            return;
+        }
+        self.ai.sky_mask_quality = quality;
+        self.masks.sky_cache = None;
+        self.persist_performance_settings();
+    }
+
+    /// The sky the photo's scene depth already holds, where the sky-mask
+    /// quality would find the same one: its mask then runs no model.
+    pub(super) fn known_sky(&self) -> Option<MaskImage> {
+        let depth = self.masks.depth_cache.as_ref()?;
+        self.ai.sky_mask_quality.sky_of(depth).cloned()
+    }
+
     /// Object masks made from now on use `quality`'s models; existing masks
     /// keep theirs until they are made again.
     pub(crate) fn set_object_mask_quality(
@@ -141,7 +162,7 @@ impl CalibRawApp {
     ) -> PathBuf {
         match model {
             AiMaskModel::Subject => self.birefnet_model_path(subject_precision),
-            AiMaskModel::Sky => self.skyseg_model_path(),
+            AiMaskModel::Sky => self.sky_model_path(),
             AiMaskModel::Depth => self.depth_model_path(),
         }
     }
@@ -158,7 +179,7 @@ impl CalibRawApp {
                 subject_precision,
                 path,
             ),
-            AiMaskModel::Sky => calibraw_ai::models::sky::skyseg_model_is_present(path),
+            AiMaskModel::Sky => self.ai.sky_mask_quality.model_is_present(path),
             AiMaskModel::Depth => calibraw_ai::models::depth::depth_model_is_present(path),
         }
     }
@@ -173,8 +194,17 @@ impl CalibRawApp {
                 "Preparing {download_label} download…",
                 &[("download_label", &self.subject_model().download_label)],
             ),
-            (AiMaskModel::Sky, true) => tr("Running SkySeg U2Net locally…").to_owned(),
-            (AiMaskModel::Sky, false) => tr("Preparing SkySeg U2Net download…").to_owned(),
+            (AiMaskModel::Sky, true) => tr_fmt(
+                "Running {name} locally…",
+                &[("name", &self.ai.sky_mask_quality.model().name)],
+            ),
+            (AiMaskModel::Sky, false) => tr_fmt(
+                "Preparing {download_label} download…",
+                &[(
+                    "download_label",
+                    &self.ai.sky_mask_quality.model().download_label,
+                )],
+            ),
             (AiMaskModel::Depth, true) => tr_fmt(
                 "Running {name} locally…",
                 &[("name", &calibraw_ai::models::depth::MODEL.name)],
@@ -212,12 +242,22 @@ impl CalibRawApp {
         // The consent gate checked the model just before: a download was
         // allowed exactly when it was missing.
         let model_present = !downloads.model;
+        let known_sky = (model == AiMaskModel::Sky)
+            .then(|| self.known_sky())
+            .flatten();
+        let progress = if known_sky.is_some() {
+            tr("Using the sky from the photo's scene depth…").to_owned()
+        } else {
+            self.generated_mask_progress(model, model_present)
+        };
         let cancellation = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let receiver = spawn_ai_mask(
             AiMaskWorkerRequest {
                 model,
                 subject_quality: self.ai.subject_mask_quality,
                 subject_precision,
+                sky_quality: self.ai.sky_mask_quality,
+                known_sky,
                 scene_depth_quality: self.ai.scene_depth_quality,
                 focal_length_35mm: self.known_focal_length(),
                 model_path,
@@ -232,9 +272,7 @@ impl CalibRawApp {
             kind: ForegroundOperationKind::Ai(generated_feature(model)),
             document_id: self.persistence.document_generation,
             cancellation,
-            progress: ForegroundProgress::indeterminate(
-                self.generated_mask_progress(model, model_present),
-            ),
+            progress: ForegroundProgress::indeterminate(progress),
             cancelling: false,
             receiver: ForegroundOperationReceiver::AiMask(receiver),
             context: ForegroundOperationContext::AiMask,

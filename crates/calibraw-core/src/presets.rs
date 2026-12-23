@@ -41,10 +41,12 @@ pub const PRESET_SUFFIX: &str = ".calibraw-preset";
 /// Schema 12 limits Highlights at middle grey.
 /// Schema 14 adds the Glow's Shape style and keeps mixer Hue from pushing the
 /// colours ahead of a move. It takes the sidecars' number, which the migrations
-/// of both share; schema 13 changed sidecars alone.
+/// of both share; schemas 13 and 15 changed sidecars alone.
+/// Schema 16 adds the scale of Depth Range masks
+/// (`migrations::depth_range_scale`).
 /// Presets use the oldest schema that holds them
 /// (`migrations::older_readers`).
-pub const PRESET_SCHEMA_VERSION: u32 = 14;
+pub const PRESET_SCHEMA_VERSION: u32 = 16;
 pub const DEFAULT_PRESET_GROUP: &str = "User Presets";
 pub const MAX_PRESET_NAME_CHARS: usize = 64;
 /// Largest preset read or written, including any embedded overlay images.
@@ -374,6 +376,8 @@ impl Preset {
             | migrations::older_readers::V11_SCHEMA_VERSION
             | migrations::older_readers::V12_SCHEMA_VERSION
             | migrations::older_readers::V13_SCHEMA_VERSION
+            | migrations::older_readers::V14_SCHEMA_VERSION
+            | migrations::older_readers::V15_SCHEMA_VERSION
             | PRESET_SCHEMA_VERSION => {
                 serde_json::from_slice::<PresetDocument>(bytes).map_err(|error| {
                     PresetError::Invalid(format!("invalid preset JSON: {error}"))

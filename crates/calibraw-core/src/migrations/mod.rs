@@ -88,6 +88,10 @@
 //!   Small, removed from the model folder on start-up (`calibraw-ui`,
 //!   `app/ai/models.rs`), and Distill-Any-Depth Small and MoGe-2, retired when
 //!   DA3Metric-Large replaced them.
+//! - Depth Range masks that select in disparity
+//!   (`DepthRangeScale::Disparity`, `pipeline/masks/mask_geometry.rs`), set by
+//!   `depth_range_scale` for masks saved through schema 15, and the selection
+//!   map they use (`SceneDepth::selection_map`, `pipeline/scene_depth.rs`).
 //! - Legacy XY-encoded `SceneNormals` (`SceneNormalEncoding::LegacyXy`,
 //!   `pipeline/masks/primitives.rs`) and its shader/ground/bake compatibility
 //!   branches (`calibraw-gpu`: `shaders/scene/bake_common.wgsl`,
@@ -107,6 +111,7 @@ pub(crate) mod added_haze;
 pub(crate) mod capture_sharpening;
 mod component_names;
 pub(crate) mod depth_range_feather;
+pub(crate) mod depth_range_scale;
 pub(crate) mod edit_fingerprints;
 mod effect_sliders;
 pub(crate) mod grading_luminance;

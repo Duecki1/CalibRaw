@@ -264,6 +264,7 @@ impl Sidebar {
         let mut controls = MaskPropertiesControls {
             brush_mode: app.masks.brush_mode,
             generation_idle: app.ai_mask_generation_idle(),
+            sky_model: app.ai.sky_mask_quality.model().name,
             refinement_active: app.masks.subject_refinement_active && selected_is_subject,
             refine_tool: app.masks.refine_tool,
             selected_refine_area: app.area_handle_part(crate::app::AreaOwner::Refine),

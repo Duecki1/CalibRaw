@@ -1309,7 +1309,6 @@
   "Position": "位置",
   "Precision": "精度",
   "Prepare {label}?": "{label}を準備しますか？",
-  "Preparing SkySeg U2Net download…": "SkySeg U2Netのダウンロードを準備中…",
   "Preparing batch export…": "一括書き出しを準備中…",
   "Preparing edit replay…": "編集リプレイを準備中…",
   "Preparing export…": "書き出しを準備中…",
@@ -1500,7 +1499,6 @@
   "Rotate 90° counter-clockwise": "反時計回りに90°回転",
   "Roughness": "粗さ",
   "Roundness": "丸み",
-  "Running SkySeg U2Net locally…": "SkySeg U2Netをローカルで実行中…",
   "Running {name} locally…": "{name}をローカルで実行中…",
   "Runs {model} locally.": "{model}をローカルで実行します。",
   "Runtime source": "ランタイムの提供元",
@@ -1584,7 +1582,6 @@
   "Size unavailable": "サイズを利用できません",
   "Sky": "空",
   "Sky model artifact": "空モデルファイル",
-  "SkySeg U2Net (~176 MB)": "SkySeg U2Net（約176 MB）",
   "Sliders, curves and pads": "スライダー、カーブ、パッド",
   "Small": "小",
   "Smallest first": "小さい順",
@@ -2515,5 +2512,8 @@
   "Interrupted: {task}": "中断: {task}",
   "CalibRaw was closed before this was done. Open it to start again.": "完了する前にCalibRawが終了しました。開いてやり直してください。",
   "Another version was kept": "別のバージョンを残しました",
-  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo}を開いている間に、保存済みの編集内容が変更されました（同期しているデバイスなど）。現在の編集内容は保存され、もう一方のバージョンは{location}として残されています。そのバージョンを使うには、「{import_edit}」を選んでこのファイルを指定してください。"
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo}を開いている間に、保存済みの編集内容が変更されました（同期しているデバイスなど）。現在の編集内容は保存され、もう一方のバージョンは{location}として残されています。そのバージョンを使うには、「{import_edit}」を選んでこのファイルを指定してください。",
+  "Sky mask quality": "空マスクの品質",
+  "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "新しく生成する空マスクに適用されます。\n低：SkySeg U2Net・最速\n高：シーンの奥行きモデル・木や建物の周りがよりきれいになります（写真のシーンの奥行きが最高品質で作成済みの場合を除き、時間がかかります）",
+  "Using the sky from the photo's scene depth…": "写真のシーンの奥行きから空を使用中…"
 }

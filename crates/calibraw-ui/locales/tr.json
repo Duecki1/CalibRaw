@@ -1278,7 +1278,6 @@
   "Position": "Konum",
   "Precision": "Hassasiyet",
   "Prepare {label}?": "{label} hazırlansın mı?",
-  "Preparing SkySeg U2Net download…": "SkySeg U2Net indirmesi hazırlanıyor…",
   "Preparing batch export…": "Toplu dışa aktarma hazırlanıyor…",
   "Preparing edit replay…": "Düzenleme tekrar oynatımı hazırlanıyor…",
   "Preparing export…": "Dışa aktarma hazırlanıyor…",
@@ -1471,7 +1470,6 @@
   "Rotate 90° counter-clockwise": "Saat yönünün tersine 90° döndür",
   "Roughness": "Pürüzlülük",
   "Roundness": "Yuvarlaklık",
-  "Running SkySeg U2Net locally…": "SkySeg U2Net bu cihazda çalıştırılıyor…",
   "Running {name} locally…": "{name} bu cihazda çalıştırılıyor…",
   "Runs {model} locally.": "{model} bu cihazda çalışır.",
   "Runtime source": "Çalışma ortamı kaynağı",
@@ -1558,7 +1556,6 @@
   "Size unavailable": "Boyut kullanılamıyor",
   "Sky": "Gökyüzü",
   "Sky model artifact": "Gökyüzü modeli dosyası",
-  "SkySeg U2Net (~176 MB)": "SkySeg U2Net (~176 MB)",
   "Sliders, curves and pads": "Kaydırıcılar, eğriler ve pedler",
   "Slides": "Slaytlar",
   "Small": "Küçük",
@@ -2515,5 +2512,8 @@
   "Interrupted: {task}": "Yarıda kaldı: {task}",
   "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw bu iş bitmeden kapandı. Yeniden başlatmak için uygulamayı açın.",
   "Another version was kept": "Başka bir sürüm saklandı",
-  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo} açıkken kayıtlı düzenlemeleri değişti; örneğin eşitlenen bir cihazda. Düzenlemeleriniz kaydedildi, diğer sürüm ise {location} olarak saklandı. O sürümü kullanmak için “{import_edit}” seçeneğini, ardından bu dosyayı seçin."
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo} açıkken kayıtlı düzenlemeleri değişti; örneğin eşitlenen bir cihazda. Düzenlemeleriniz kaydedildi, diğer sürüm ise {location} olarak saklandı. O sürümü kullanmak için “{import_edit}” seçeneğini, ardından bu dosyayı seçin.",
+  "Sky mask quality": "Gökyüzü maskesi kalitesi",
+  "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "Yeni oluşturulan gökyüzü maskelerine uygulanır.\nDüşük: SkySeg U2Net · en hızlı\nYüksek: sahne derinliği modeli · ağaçların ve binaların çevresinde daha temiz; fotoğrafın sahne derinliği en yüksek kalitede oluşturulmadıysa daha uzun sürer",
+  "Using the sky from the photo's scene depth…": "Fotoğrafın sahne derinliğindeki gökyüzü kullanılıyor…"
 }

@@ -1385,7 +1385,6 @@
   "Preparing people models…": "Se pregătesc modelele pentru persoane…",
   "Preparing preview…": "Se pregătește previzualizarea…",
   "Preparing sky mask": "Se pregătește masca cerului",
-  "Preparing SkySeg U2Net download…": "Se pregătește descărcarea SkySeg U2Net…",
   "Preparing subject mask": "Se pregătește masca subiectului",
   "Preparing tiled export: {waiting}": "Se pregătește exportul pe dale: {waiting}",
   "Preparing tiled export…": "Se pregătește exportul pe dale…",
@@ -1571,7 +1570,6 @@
   "Rotate 90° counter-clockwise": "Rotește cu 90° în sens invers acelor de ceasornic",
   "Roughness": "Rugozitate",
   "Roundness": "Rotunjime",
-  "Running SkySeg U2Net locally…": "Rulează SkySeg U2Net local…",
   "Running {name} locally…": "Rulează {name} local…",
   "Runs {model} locally.": "Rulează {model} local.",
   "Runtime source": "Sursa runtime-ului",
@@ -1659,7 +1657,6 @@
   "Sky": "Cer",
   "Sky model artifact": "Fișierul modelului pentru cer",
   "sky selection": "selecție a cerului",
-  "SkySeg U2Net (~176 MB)": "SkySeg U2Net (~176 MB)",
   "Sliders, curves and pads": "Glisoare, curbe și suprafețe de control",
   "Small": "Mic",
   "Smallest first": "Mai întâi cele mai mici",
@@ -2515,5 +2512,8 @@
   "Interrupted: {task}": "Întrerupt: {task}",
   "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw s-a închis înainte de finalizare. Deschide-l pentru a începe din nou.",
   "Another version was kept": "S-a păstrat o altă versiune",
-  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "Editările salvate ale fotografiei {photo} s-au schimbat cât timp era deschisă, de exemplu pe un dispozitiv sincronizat. Editările tale sunt salvate, iar cealaltă versiune a fost păstrată ca {location}. Pentru a folosi acea versiune, alege „{import_edit}” și selectează acest fișier."
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "Editările salvate ale fotografiei {photo} s-au schimbat cât timp era deschisă, de exemplu pe un dispozitiv sincronizat. Editările tale sunt salvate, iar cealaltă versiune a fost păstrată ca {location}. Pentru a folosi acea versiune, alege „{import_edit}” și selectează acest fișier.",
+  "Sky mask quality": "Calitatea măștilor de cer",
+  "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "Se aplică măștilor de cer nou generate.\nScăzut: SkySeg U2Net · cea mai rapidă\nRidicat: modelul de profunzime a scenei · mai curată în jurul copacilor și clădirilor; durează mai mult, cu excepția cazului în care profunzimea scenei fotografiei a fost creată la cea mai înaltă calitate",
+  "Using the sky from the photo's scene depth…": "Se folosește cerul din profunzimea scenei fotografiei…"
 }

@@ -1201,7 +1201,7 @@ impl Sidebar {
 
     fn generate_mask_row(ui: &mut Ui, is_sky: bool, edits: &mut PropertyEdits) {
         let (label, model) = if is_sky {
-            (tr("Generate sky mask"), "SkySeg U2Net")
+            (tr("Generate sky mask"), edits.controls.sky_model)
         } else {
             (tr("Generate subject mask"), "BiRefNet General-Lite")
         };

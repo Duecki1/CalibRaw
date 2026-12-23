@@ -47,7 +47,10 @@
 //!   Glow those readers know, without Self-illuminating, which they read as on.
 //! - Readers of schema 13 (v1.6.1) cannot decode the Glow's Shape style
 //!   and would apply a lens profile in place of a built-in lens correction.
-//!   Edits with either are written with the current schema.
+//!   Edits with either are written with schema 14.
+//! - Readers of schema 15, development builds after v1.6.1, read a Depth Range
+//!   mask's positions as disparity (`depth_range_scale`). Edits with a mask
+//!   that selects by distance are written with the current schema.
 
 use super::effect_sliders::GlobalSliders;
 use crate::pipeline::{
@@ -89,6 +92,8 @@ pub(crate) const V13_SCHEMA_VERSION: u32 = 13;
 /// Last schema whose scene depth used the retired depth/normal models and
 /// legacy XY-encoded normals without a `normals_encoding` tag.
 pub(crate) const V14_SCHEMA_VERSION: u32 = 14;
+/// Last schema whose Depth Range masks all select in disparity.
+pub(crate) const V15_SCHEMA_VERSION: u32 = 15;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -159,7 +164,8 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// decodes, need schema 11. Protected Highlights requires schema 12 and
 /// fitted Camera Match gains schema 13. Local Color Mixer Hue, the Glow's
 /// Shape style and a built-in lens correction, which no earlier reader
-/// decodes, need schema 14.
+/// decodes, need schema 14, scene depth from the current model schema 15 and
+/// Depth Range masks that select by distance `current`.
 pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {
@@ -180,8 +186,11 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
         .map(|component| &component.settings)
         .chain(masks.masks.iter().map(|mask| &mask.effect_settings))
         .any(|settings| settings.styled_glow.style == GlowStyle::Shape);
-    if masks.scene_depth.is_some() {
+    if super::depth_range_scale::uses_distance(masks) {
         return current;
+    }
+    if masks.scene_depth.is_some() {
+        return V15_SCHEMA_VERSION;
     }
     if shaped_glow
         || super::mixer_hue::uses(edits, MixerHueResponse::Local)

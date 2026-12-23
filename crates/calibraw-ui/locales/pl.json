@@ -1282,7 +1282,6 @@
   "Position": "Pozycja",
   "Precision": "Precyzja",
   "Prepare {label}?": "Przygotować {label}?",
-  "Preparing SkySeg U2Net download…": "Przygotowywanie pobierania SkySeg U2Net…",
   "Preparing batch export…": "Przygotowywanie eksportu wsadowego…",
   "Preparing edit replay…": "Przygotowywanie odtwarzania edycji…",
   "Preparing export…": "Przygotowywanie eksportu…",
@@ -1475,7 +1474,6 @@
   "Rotate 90° counter-clockwise": "Obróć o 90° w lewo",
   "Roughness": "Chropowatość",
   "Roundness": "Zaokrąglenie",
-  "Running SkySeg U2Net locally…": "Lokalne uruchamianie SkySeg U2Net…",
   "Running {name} locally…": "Lokalne uruchamianie {name}…",
   "Runs {model} locally.": "Uruchamia lokalnie {model}.",
   "Runtime source": "Źródło środowiska uruchomieniowego",
@@ -1559,7 +1557,6 @@
   "Size unavailable": "Rozmiar jest niedostępny",
   "Sky": "Niebo",
   "Sky model artifact": "Plik modelu nieba",
-  "SkySeg U2Net (~176 MB)": "Model SkySeg U2Net (~176 MB)",
   "Sliders, curves and pads": "Suwaki, krzywe i panele sterujące",
   "Slides": "Slajdy",
   "Small": "Mały",
@@ -2513,5 +2510,8 @@
   "Interrupted: {task}": "Przerwano: {task}",
   "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw został zamknięty przed ukończeniem. Otwórz go, aby zacząć od nowa.",
   "Another version was kept": "Zachowano inną wersję",
-  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "Zapisane edycje zdjęcia {photo} zmieniły się, gdy było otwarte, na przykład na zsynchronizowanym urządzeniu. Twoje edycje zostały zapisane, a druga wersja została zachowana jako {location}. Aby użyć tamtej wersji, wybierz „{import_edit}” i wskaż ten plik."
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "Zapisane edycje zdjęcia {photo} zmieniły się, gdy było otwarte, na przykład na zsynchronizowanym urządzeniu. Twoje edycje zostały zapisane, a druga wersja została zachowana jako {location}. Aby użyć tamtej wersji, wybierz „{import_edit}” i wskaż ten plik.",
+  "Sky mask quality": "Jakość masek nieba",
+  "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "Dotyczy nowo wygenerowanych masek nieba.\nNiska: SkySeg U2Net · najszybsza\nWysoka: model głębi sceny · czystsza wokół drzew i budynków; trwa dłużej, chyba że głębia sceny zdjęcia powstała w najwyższej jakości",
+  "Using the sky from the photo's scene depth…": "Używanie nieba z głębi sceny zdjęcia…"
 }

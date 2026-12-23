@@ -438,12 +438,18 @@ impl MaskStack {
     }
 
     /// Sets the photo's depth result, or clears it, and gives every Depth
-    /// Range component its selection map, or none.
+    /// Range component the selection map of its scale, or none.
     pub fn set_scene_depth(&mut self, depth: Option<SceneDepth>) {
-        let selection = depth.as_ref().map(|depth| depth.selection_map().clone());
         for component in self.masks.iter_mut().flat_map(|mask| &mut mask.components) {
-            if let MaskGeometry::DepthRange { depth, .. } = &mut component.geometry {
-                depth.clone_from(&selection);
+            if let MaskGeometry::DepthRange {
+                depth: selection,
+                range,
+                ..
+            } = &mut component.geometry
+            {
+                *selection = depth
+                    .as_ref()
+                    .map(|depth| depth.selection_map(range.scale).clone());
             }
         }
         self.scene_depth = depth;

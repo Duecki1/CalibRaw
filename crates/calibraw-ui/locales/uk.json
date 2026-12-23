@@ -1278,7 +1278,6 @@
   "Position": "Положення",
   "Precision": "Точність",
   "Prepare {label}?": "Підготувати {label}?",
-  "Preparing SkySeg U2Net download…": "Підготовка до завантаження SkySeg U2Net…",
   "Preparing batch export…": "Підготовка пакетного експорту…",
   "Preparing edit replay…": "Підготовка повтору редагування…",
   "Preparing export…": "Підготовка експорту…",
@@ -1471,7 +1470,6 @@
   "Rotate 90° counter-clockwise": "Повернути на 90° проти годинникової стрілки",
   "Roughness": "Шорсткість",
   "Roundness": "Округлість",
-  "Running SkySeg U2Net locally…": "Локальне виконання SkySeg U2Net…",
   "Running {name} locally…": "Локальне виконання {name}…",
   "Runs {model} locally.": "Запускає {model} локально.",
   "Runtime source": "Джерело середовища виконання",
@@ -1558,7 +1556,6 @@
   "Size unavailable": "Розмір недоступний",
   "Sky": "Небо",
   "Sky model artifact": "Файл моделі неба",
-  "SkySeg U2Net (~176 MB)": "SkySeg U2Net (~176 МБ)",
   "Sliders, curves and pads": "Повзунки, криві та панелі керування",
   "Slides": "Слайди",
   "Small": "Малий",
@@ -2515,5 +2512,8 @@
   "Interrupted: {task}": "Перервано: {task}",
   "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw закрився до завершення. Відкрийте його, щоб почати знову.",
   "Another version was kept": "Іншу версію збережено окремо",
-  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "Збережені корекції {photo} змінилися, поки фотографію було відкрито, наприклад на синхронізованому пристрої. Ваші корекції збережено, а іншу версію залишено у файлі {location}. Щоб використати її, виберіть «{import_edit}» і вкажіть цей файл."
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "Збережені корекції {photo} змінилися, поки фотографію було відкрито, наприклад на синхронізованому пристрої. Ваші корекції збережено, а іншу версію залишено у файлі {location}. Щоб використати її, виберіть «{import_edit}» і вкажіть цей файл.",
+  "Sky mask quality": "Якість маски неба",
+  "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "Застосовується до новостворених масок неба.\nНизька: SkySeg U2Net · найшвидше\nВисока: модель глибини сцени · чистіше навколо дерев і будівель; потребує більше часу, якщо глибину сцени фото не створено з найвищою якістю",
+  "Using the sky from the photo's scene depth…": "Використовується небо з глибини сцени фото…"
 }

@@ -1385,7 +1385,6 @@
   "Preparing people models…": "Forbereder personmodeller…",
   "Preparing preview…": "Forbereder forhåndsvisning…",
   "Preparing sky mask": "Forbereder himmelmaske",
-  "Preparing SkySeg U2Net download…": "Forbereder download af SkySeg U2Net…",
   "Preparing subject mask": "Forbereder motivmaske",
   "Preparing tiled export: {waiting}": "Forbereder eksport i felter: {waiting}",
   "Preparing tiled export…": "Forbereder eksport i felter…",
@@ -1571,7 +1570,6 @@
   "Rotate 90° counter-clockwise": "Rotér 90° mod uret",
   "Roughness": "Ruhed",
   "Roundness": "Rundhed",
-  "Running SkySeg U2Net locally…": "Kører SkySeg U2Net lokalt…",
   "Running {name} locally…": "Kører {name} lokalt…",
   "Runs {model} locally.": "Kører {model} lokalt.",
   "Runtime source": "Runtimekilde",
@@ -1659,7 +1657,6 @@
   "Sky": "Himmel",
   "Sky model artifact": "Himmelmodelartefakt",
   "sky selection": "himmelvalg",
-  "SkySeg U2Net (~176 MB)": "SkySeg U2Net (~176 MB)",
   "Sliders, curves and pads": "Skydere, kurver og felter",
   "Small": "Lille",
   "Smallest first": "Mindste først",
@@ -2515,5 +2512,8 @@
   "Interrupted: {task}": "Afbrudt: {task}",
   "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw blev lukket, før dette var færdigt. Åbn appen for at starte igen.",
   "Another version was kept": "En anden version blev bevaret",
-  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "De gemte redigeringer af {photo} blev ændret, mens fotoet var åbent, for eksempel på en synkroniseret enhed. Dine redigeringer er gemt, og den anden version blev bevaret som {location}. Hvis du vil bruge den version, skal du vælge “{import_edit}” og derefter denne fil."
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "De gemte redigeringer af {photo} blev ændret, mens fotoet var åbent, for eksempel på en synkroniseret enhed. Dine redigeringer er gemt, og den anden version blev bevaret som {location}. Hvis du vil bruge den version, skal du vælge “{import_edit}” og derefter denne fil.",
+  "Sky mask quality": "Kvalitet af himmelmaske",
+  "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "Gælder for nyoprettede himmelmasker.\nLav: SkySeg U2Net · hurtigst\nHøj: modellen for scenedybde · renere omkring træer og bygninger, tager længere tid, medmindre fotoets scenedybde er lavet i højeste kvalitet",
+  "Using the sky from the photo's scene depth…": "Bruger himlen fra fotoets scenedybde…"
 }

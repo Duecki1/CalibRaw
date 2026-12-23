@@ -59,18 +59,39 @@ impl CalibRawApp {
                     restore: None,
                 }
             }
-            AiFeature::Sky => AiJobDescription {
-                label: tr("sky selection"),
-                model: tr("SkySeg U2Net (~176 MB)").to_owned(),
-                purpose: tr("create sky masks"),
-                details_id: "sky-download-details",
-                artifact: (tr("Sky model artifact"), format!("{ARTIFACTS_URL}/skyseg")),
-                details: "SkySeg U2Net runs locally on a 320 × 320 image and produces a sky \
-                          probability mask. License: MIT."
-                    .to_owned(),
-                terms: None,
-                restore: None,
-            },
+            AiFeature::Sky => {
+                use calibraw_ai::models::sky::SkyMaskQuality;
+                let quality = self.ai.sky_mask_quality;
+                let model = quality.model();
+                let (folder, license) = match quality {
+                    SkyMaskQuality::Low => ("skyseg", "MIT"),
+                    SkyMaskQuality::High => ("da3", "Apache-2.0"),
+                };
+                AiJobDescription {
+                    label: tr("sky selection"),
+                    model: tr_fmt(
+                        "{name} (~{size} MB)",
+                        &[
+                            ("name", &model.name),
+                            ("size", &format!("{:.0}", megabytes(model.download_bytes))),
+                        ],
+                    ),
+                    purpose: tr("create sky masks"),
+                    details_id: "sky-download-details",
+                    artifact: (
+                        tr("Sky model artifact"),
+                        format!("{ARTIFACTS_URL}/{folder}"),
+                    ),
+                    details: format!(
+                        "{name} runs locally on the image scaled to {edge} pixels and produces \
+                         a sky probability mask. License: {license}.",
+                        name = model.name,
+                        edge = quality.input_edge(),
+                    ),
+                    terms: None,
+                    restore: None,
+                }
+            }
             AiFeature::SceneDepth => {
                 let depth_model = calibraw_ai::models::depth::MODEL;
                 let edge = self.ai.scene_depth_quality.edge();

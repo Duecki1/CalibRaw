@@ -269,7 +269,7 @@ from CalibRaw's GPL license; users must comply with the model terms for their us
 | Object selection | [SAM 2.1 Hiera Tiny ONNX encoder and decoder](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/sam2) | Apache-2.0 |
 | Object selection, Medium and High quality | [HQ-SAM 2 ONNX encoder and decoder](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/sam2) | Apache-2.0 |
 | Object selection, High quality: edge refinement | [CascadePSP ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/cascadepsp) | MIT |
-| Depth masks, fog, Relight and depth effects | [Depth Anything 3 Metric Large ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/da3) | Apache-2.0 |
+| Depth masks, fog, Relight and depth effects; sky selection at High quality | [Depth Anything 3 Metric Large ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/da3) | Apache-2.0 |
 | RAW denoise | [Greycard Fast and Best, Bayer and X-Trans](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/d602d7c85d44ec9ac598c9c689b3300fa84243b9/models/greycard) | GPL-3.0-or-later |
 | People selection: finding people | [RF-DETR-Seg Medium ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/rfdetr) | Apache-2.0 |
 | People selection: body parts | [Sapiens2 0.4B body-part segmentation ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/sapiens2) | [Sapiens2 License](https://github.com/facebookresearch/sapiens2/blob/main/LICENSE.md) |

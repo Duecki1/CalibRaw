@@ -22,6 +22,7 @@ use crate::config::{constrained_cpu_sessions, GpuIdentity, MemoryClass, CAPABILI
 use crate::models::depth::SceneDepthQuality;
 use crate::models::object::ObjectMaskQuality;
 use crate::models::people::{PeopleMaskQuality, PeopleSegmentation, FOREGROUND_QUALITY};
+use crate::models::sky::SkyMaskQuality;
 use crate::models::subject::{SubjectMaskQuality, SubjectModelPrecision};
 use crate::placement::{self, CpuReason, GpuBuffers, Placement};
 use crate::registry::AiModel;
@@ -38,6 +39,8 @@ pub enum QualityChoice {
     People(PeopleMaskQuality),
     Object(ObjectMaskQuality),
     SceneDepth(SceneDepthQuality),
+    /// A sky mask from SkySeg.
+    SkySeg,
 }
 
 impl From<SubjectMaskQuality> for QualityChoice {
@@ -64,13 +67,23 @@ impl From<SceneDepthQuality> for QualityChoice {
     }
 }
 
+impl From<SkyMaskQuality> for QualityChoice {
+    /// High's use is a run of the scene depth model, whose times it shares.
+    fn from(quality: SkyMaskQuality) -> Self {
+        match quality {
+            SkyMaskQuality::Low => Self::SkySeg,
+            SkyMaskQuality::High => Self::SceneDepth(SkyMaskQuality::DEPTH_QUALITY),
+        }
+    }
+}
+
 /// How often a feature's model work runs, which sets how long a use may
 /// take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pace {
     /// Object: on every new selection while painting.
     Interactive,
-    /// Subject, People and Scene depth: once per photo, then cached.
+    /// Subject, People, Sky and Scene depth: once per photo, then cached.
     PerPhoto,
 }
 
@@ -101,13 +114,16 @@ impl QualityChoice {
             Self::SceneDepth(SceneDepthQuality::Low) => "scene-depth-low",
             Self::SceneDepth(SceneDepthQuality::Medium) => "scene-depth-medium",
             Self::SceneDepth(SceneDepthQuality::High) => "scene-depth-high",
+            Self::SkySeg => "sky-low",
         }
     }
 
     const fn pace(self) -> Pace {
         match self {
             Self::Object(_) => Pace::Interactive,
-            Self::Subject(_) | Self::People(_) | Self::SceneDepth(_) => Pace::PerPhoto,
+            Self::Subject(_) | Self::People(_) | Self::SceneDepth(_) | Self::SkySeg => {
+                Pace::PerPhoto
+            }
         }
     }
 
@@ -140,6 +156,7 @@ impl QualityChoice {
             },
             Self::Object(quality) => quality.models().to_vec(),
             Self::SceneDepth(_) => vec![AiModel::Depth],
+            Self::SkySeg => vec![AiModel::SkySeg],
         }
     }
 }
@@ -205,6 +222,7 @@ const fn references(quality: QualityChoice) -> &'static [Reference] {
         QualityChoice::SceneDepth(SceneDepthQuality::Low) => SCENE_DEPTH_LOW,
         QualityChoice::SceneDepth(SceneDepthQuality::Medium) => SCENE_DEPTH_MEDIUM,
         QualityChoice::SceneDepth(SceneDepthQuality::High) => SCENE_DEPTH_HIGH,
+        QualityChoice::SkySeg => SKY_LOW,
     }
 }
 
@@ -264,6 +282,11 @@ const SCENE_DEPTH_MEDIUM: &[Reference] =
     &[reference(AiModel::Depth, 2.1, 6.7, 1250).phone(22.0, 22.0)];
 
 const SCENE_DEPTH_HIGH: &[Reference] = &[reference(AiModel::Depth, 2.5, 9.7, 1550)];
+
+// Phone times are estimates until measured on-device: on a Lenovo Tab M11's
+// CPU SkySeg took 7.1 s where BiRefNet Low took 31.6 s
+// (docs/M11_PERFORMANCE.md), so the same share of BiRefNet Low's 8.7 s here.
+const SKY_LOW: &[Reference] = &[reference(AiModel::SkySeg, 0.54, 0.43, 670).phone(2.0, 2.0)];
 
 /// Shares of the RAM a use's peak may take: Good up to the first, Slow up to
 /// the second, beyond it TooHeavy. Android ends apps that hold too much

@@ -211,6 +211,7 @@ pub(crate) enum AiConsentAnswer {
 pub(crate) struct AiState {
     pub(crate) subject_mask_quality: calibraw_ai::models::subject::SubjectMaskQuality,
     pub(crate) people_mask_quality: calibraw_ai::models::people::PeopleMaskQuality,
+    pub(crate) sky_mask_quality: calibraw_ai::models::sky::SkyMaskQuality,
     /// Object masks made from now on; Remove's parts always use Low.
     pub(crate) object_mask_quality: calibraw_ai::models::object::ObjectMaskQuality,
     pub(crate) ai_denoise_quality: calibraw_ai::models::denoise::AiDenoiseQuality,

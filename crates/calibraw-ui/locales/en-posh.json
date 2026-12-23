@@ -1282,7 +1282,6 @@
   "Position": "Position",
   "Precision": "Precision",
   "Prepare {label}?": "Prepare {label}?",
-  "Preparing SkySeg U2Net download…": "Preparing SkySeg U2Net download…",
   "Preparing batch export…": "Preparing batch export…",
   "Preparing edit replay…": "Preparing edit replay…",
   "Preparing export…": "Preparing export…",
@@ -1475,7 +1474,6 @@
   "Rotate 90° counter-clockwise": "Rotate 90° counter-clockwise",
   "Roughness": "Roughness",
   "Roundness": "Roundness",
-  "Running SkySeg U2Net locally…": "Executing SkySeg U2Net locally…",
   "Running {name} locally…": "Executing {name} locally…",
   "Runs {model} locally.": "Executes {model} locally.",
   "Runtime source": "Runtime source",
@@ -1559,7 +1557,6 @@
   "Size unavailable": "Size unavailable",
   "Sky": "Sky",
   "Sky model artifact": "Sky model artifact",
-  "SkySeg U2Net (~176 MB)": "SkySeg U2Net (~176 MB)",
   "Sliders, curves and pads": "Sliders, curves and pads",
   "Slides": "Slides",
   "Small": "Small",
@@ -2508,5 +2505,8 @@
   "Interrupted: {task}": "Interrupted: {task}",
   "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw was closed before this was concluded. Kindly open it to commence anew.",
   "Another version was kept": "Another version was retained",
-  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "The preserved edits of {photo} were altered whilst it was open, for instance upon a synchronised device. Your edits are preserved, and the other version was retained as {location}. Should one prefer that version, pray choose “{import_edit}” and select this file."
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "The preserved edits of {photo} were altered whilst it was open, for instance upon a synchronised device. Your edits are preserved, and the other version was retained as {location}. Should one prefer that version, pray choose “{import_edit}” and select this file.",
+  "Sky mask quality": "Sky mask quality",
+  "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "Applies to newly generated sky masks.\nLow: SkySeg U2Net · swiftest\nHigh: the scene depth model · rather cleaner around trees and buildings, takes longer unless the photograph's scene depth was made at its highest quality",
+  "Using the sky from the photo's scene depth…": "Employing the sky from the photograph's scene depth…"
 }

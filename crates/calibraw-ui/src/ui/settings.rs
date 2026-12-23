@@ -362,7 +362,26 @@ pub(crate) fn people_mask_quality_control(
     app.set_people_mask_quality(quality);
 }
 
-/// Object-mask quality, below the people-mask quality where the device
+/// Sky-mask quality, below the people-mask quality.
+pub(crate) fn sky_mask_quality_control(ui: &mut Ui, app: &mut CalibRawApp, id_salt: &'static str) {
+    use calibraw_ai::models::sky::SkyMaskQuality;
+    let help = tr("Applies to newly generated sky masks.\n\
+                Low: SkySeg U2Net · fastest\n\
+                High: the scene depth model · cleaner around trees and buildings, takes longer \
+                unless the photo's scene depth was made at its highest quality");
+    let quality = ai_quality_control(
+        ui,
+        app,
+        ("Sky mask quality", id_salt, help),
+        SkyMaskQuality::ALL,
+        app.ai.sky_mask_quality,
+        SkyMaskQuality::label,
+        QualityUse::Mask,
+    );
+    app.set_sky_mask_quality(quality);
+}
+
+/// Object-mask quality, below the sky-mask quality where the device
 /// offers a choice.
 pub(crate) fn object_mask_quality_control(
     ui: &mut Ui,

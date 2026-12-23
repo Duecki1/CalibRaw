@@ -14,6 +14,8 @@ pub(crate) struct MaskPropertiesControls {
     pub(crate) brush_mode: BrushMode,
     /// False while a subject, sky, or depth model is already running.
     pub(crate) generation_idle: bool,
+    /// The model a sky mask would run.
+    pub(crate) sky_model: &'static str,
     pub(crate) refinement_active: bool,
     /// The tool Refine picks its areas with.
     pub(crate) refine_tool: AreaTool,

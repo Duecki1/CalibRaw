@@ -1309,7 +1309,6 @@
   "Position": "स्थिति",
   "Precision": "सटीकता",
   "Prepare {label}?": "{label} तैयार करें?",
-  "Preparing SkySeg U2Net download…": "SkySeg U2Net डाउनलोड तैयार हो रहा है…",
   "Preparing batch export…": "बैच निर्यात तैयार हो रहा है…",
   "Preparing edit replay…": "संपादन रीप्ले तैयार हो रहा है…",
   "Preparing export…": "निर्यात तैयार हो रहा है…",
@@ -1500,7 +1499,6 @@
   "Rotate 90° counter-clockwise": "90° वामावर्त घुमाएँ",
   "Roughness": "खुरदरापन",
   "Roundness": "गोलाई",
-  "Running SkySeg U2Net locally…": "SkySeg U2Net स्थानीय रूप से चल रहा है…",
   "Running {name} locally…": "{name} स्थानीय रूप से चल रहा है…",
   "Runs {model} locally.": "{model} स्थानीय रूप से चलता है।",
   "Runtime source": "रनटाइम स्रोत",
@@ -1584,7 +1582,6 @@
   "Size unavailable": "आकार उपलब्ध नहीं है",
   "Sky": "आकाश",
   "Sky model artifact": "आकाश मॉडल आर्टिफ़ैक्ट",
-  "SkySeg U2Net (~176 MB)": "SkySeg U2Net (~176 MB)",
   "Sliders, curves and pads": "स्लाइडर, कर्व और पैड",
   "Small": "छोटा",
   "Smallest first": "सबसे छोटा पहले",
@@ -2515,5 +2512,8 @@
   "Interrupted: {task}": "रुक गया: {task}",
   "CalibRaw was closed before this was done. Open it to start again.": "यह पूरा होने से पहले CalibRaw बंद हो गया। फिर से शुरू करने के लिए इसे खोलें।",
   "Another version was kept": "दूसरा संस्करण सुरक्षित रखा गया",
-  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo} के खुले रहने के दौरान उसके सहेजे गए संपादन बदल गए, जैसे किसी सिंक किए गए डिवाइस पर। आपके संपादन सहेज लिए गए हैं और दूसरा संस्करण {location} के रूप में रखा गया है। उस संस्करण का उपयोग करने के लिए “{import_edit}” चुनें और यह फ़ाइल चुनें।"
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo} के खुले रहने के दौरान उसके सहेजे गए संपादन बदल गए, जैसे किसी सिंक किए गए डिवाइस पर। आपके संपादन सहेज लिए गए हैं और दूसरा संस्करण {location} के रूप में रखा गया है। उस संस्करण का उपयोग करने के लिए “{import_edit}” चुनें और यह फ़ाइल चुनें।",
+  "Sky mask quality": "आकाश मास्क की गुणवत्ता",
+  "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "नए बनाए गए आकाश के मास्क पर लागू होता है।\nकम: SkySeg U2Net · सबसे तेज़\nउच्च: दृश्य गहराई मॉडल · पेड़ों और इमारतों के आसपास अधिक साफ़; अधिक समय लगता है, जब तक कि फ़ोटो की दृश्य गहराई उच्चतम गुणवत्ता पर न बनी हो",
+  "Using the sky from the photo's scene depth…": "फ़ोटो की दृश्य गहराई से आकाश का उपयोग किया जा रहा है…"
 }

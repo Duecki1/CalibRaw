@@ -637,7 +637,9 @@ it reads in its registry row (`scene: [Geometry, LightBake, AirLight, Image]`), 
   its own, `scene_image` reads the photo with a footprint, `scene_trace` follows a ray
   through the visible surfaces and `scene_ground_*` give the ground plane fitted to the
   photo. The camera (`camera.wgsl`) maps the depth model's disparity to distance and
-  defines the control depth sliders use.
+  defines the control depth sliders use. Depth Range masks select on the same scale,
+  derived on the CPU (`SceneDepth::selection_map`), except those saved before schema
+  16, which keep selecting in disparity (`DepthRangeScale`).
 - **The light bake** (`scene/lights.rs`, `lights_common.wgsl`) holds a shadow cube per
   light, each surface's visibility of it and, for the air, the share of each light that
   reaches a view ray, past what blocks it by the light's Penetration.

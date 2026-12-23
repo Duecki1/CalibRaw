@@ -10,9 +10,9 @@
 //! - the camera ([`SceneCamera`]), which turns disparity into distance.
 //!
 //! Depth Range masks select on [`SceneDepth::selection_map`], derived from
-//! the disparity, the camera's anchors and the sky.
+//! the disparity, the camera and the sky.
 
-use super::{MaskImage, SceneNormals};
+use super::{DepthRangeScale, MaskImage, SceneNormals};
 use rayon::prelude::*;
 use std::sync::Arc;
 
@@ -161,16 +161,21 @@ impl SceneCamera {
         ((1.0 + (ratio - 1.0) * d).ln() / ratio.ln()).clamp(0.0, 1.0)
     }
 
-    /// What Depth Range masks select on, before the sky: 0 at the nearest
-    /// anchor and 1 at the farthest, linear in disparity and clamped.
-    pub fn selection(&self, disparity: f32) -> f32 {
-        let [near, far] = self.anchors;
-        (1.0 - (disparity - far) / (near - far)).clamp(0.0, 1.0)
+    /// What Depth Range masks select on in `scale`, before the sky: 0 at the
+    /// nearest anchor and 1 at the farthest, clamped.
+    pub fn selection(&self, scale: DepthRangeScale, disparity: f32) -> f32 {
+        match scale {
+            DepthRangeScale::Distance => self.control_depth(disparity),
+            DepthRangeScale::Disparity => {
+                let [near, far] = self.anchors;
+                (1.0 - (disparity - far) / (near - far)).clamp(0.0, 1.0)
+            }
+        }
     }
 }
 
-/// What Depth Range masks select on, derived from [`SceneDepth`] at the
-/// disparity's size: 16 bits, 0 nearest and [`Self::FARTHEST`] farthest/sky.
+/// What Depth Range masks of one scale select on, derived from [`SceneDepth`]
+/// at the disparity's size: 16 bits, 0 nearest and [`Self::FARTHEST`] farthest/sky.
 /// Held at runtime only (never stored in sidecars); 16-bit precision avoids
 /// contour banding on narrow Depth Range slices.
 #[derive(Clone, Debug, PartialEq)]
@@ -216,8 +221,9 @@ pub struct SceneDepth {
     sky: MaskImage,
     normals: SceneNormals,
     camera: SceneCamera,
-    /// Derived from the others when built (`selection_map`).
-    selection: DepthSelectionMap,
+    /// Derived from the others when built (`selection_map`), one per
+    /// [`DepthRangeScale`]: `Distance`, then `Disparity`.
+    selections: [DepthSelectionMap; 2],
 }
 
 impl SceneDepth {
@@ -232,13 +238,14 @@ impl SceneDepth {
         if !camera.is_valid() || sky.width == 0 || sky.height == 0 {
             return None;
         }
-        let selection = selection_map(&disparity, &sky, &camera);
+        let selections = [DepthRangeScale::Distance, DepthRangeScale::Disparity]
+            .map(|scale| selection_map(&disparity, &sky, &camera, scale));
         Some(Self {
             disparity,
             sky,
             normals,
             camera,
-            selection,
+            selections,
         })
     }
 
@@ -259,22 +266,27 @@ impl SceneDepth {
         &self.camera
     }
 
-    /// What Depth Range masks select on, at the disparity's size: 0 nearest,
-    /// 65535 farthest. It is [`SceneCamera::selection`], moved toward the
-    /// farthest by the sky's probability, at 16-bit precision so narrow depth
-    /// slices do not band. Shared by every clone of this result.
-    pub fn selection_map(&self) -> &DepthSelectionMap {
-        &self.selection
+    /// What Depth Range masks of `scale` select on, at the disparity's size:
+    /// 0 nearest, 65535 farthest. It is [`SceneCamera::selection`], moved
+    /// toward the farthest by the sky's probability, at 16-bit precision so
+    /// narrow depth slices do not band. Shared by every clone of this result.
+    pub fn selection_map(&self, scale: DepthRangeScale) -> &DepthSelectionMap {
+        let [distance, disparity] = &self.selections;
+        match scale {
+            DepthRangeScale::Distance => distance,
+            DepthRangeScale::Disparity => disparity,
+        }
     }
 }
 
-/// [`SceneDepth::selection_map`] of `disparity`, with `sky` sampled bilinearly
+/// [`SceneDepth::selection_map`] of `disparity` for `scale`, with `sky` sampled bilinearly
 /// at each disparity pixel's centre: exactly the sky's own pixel when both
 /// have the same size.
 fn selection_map(
     disparity: &DisparityMap,
     sky: &MaskImage,
     camera: &SceneCamera,
+    scale: DepthRangeScale,
 ) -> DepthSelectionMap {
     let width = disparity.width as usize;
     let mut values = vec![0u16; disparity.values.len()];
@@ -297,7 +309,7 @@ fn selection_map(
                 let bottom = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * fx;
                 let sky = (top + (bottom - top) * fy) / 255.0;
                 let near_far =
-                    camera.selection(DisparityMap::decode(disparity.values[y * width + x]));
+                    camera.selection(scale, DisparityMap::decode(disparity.values[y * width + x]));
                 let combined = (near_far + (1.0 - near_far) * sky).clamp(0.0, 1.0);
                 *pixel = (combined * f32::from(DepthSelectionMap::FARTHEST)).round() as u16;
             }

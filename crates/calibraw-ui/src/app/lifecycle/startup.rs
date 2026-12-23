@@ -266,6 +266,7 @@ impl CalibRawApp {
             ai: AiState {
                 subject_mask_quality: performance.subject_mask_quality,
                 people_mask_quality: performance.people_mask_quality,
+                sky_mask_quality: performance.sky_mask_quality,
                 object_mask_quality: performance.object_mask_quality,
                 ai_denoise_quality: performance.ai_denoise_quality,
                 ai_remove_quality: performance.ai_remove_quality,

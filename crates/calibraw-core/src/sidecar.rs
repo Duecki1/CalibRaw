@@ -54,8 +54,9 @@ pub use size_limits::*;
 // move (`migrations::mixer_hue`).
 // Schema 15 adds octahedral `SceneNormals` (`normals_encoding`) and marks older scene-depth
 // sidecars as needing an AI update (`migrations::scene_depth_model`).
+// Schema 16 adds the scale of Depth Range masks (`migrations::depth_range_scale`).
 // Edits use the oldest schema that holds them (`migrations::older_readers`).
-pub const SIDECAR_SCHEMA_VERSION: u32 = 15;
+pub const SIDECAR_SCHEMA_VERSION: u32 = 16;
 /// Mixed into a developed thumbnail's saved fingerprint. Changing it renders
 /// every edited thumbnail again, so a rendering change that is slight at
 /// thumbnail size, or limited to some photos, keeps it and decides per photo
@@ -765,6 +766,7 @@ fn decode_versioned_document(
         | migrations::older_readers::V12_SCHEMA_VERSION
         | migrations::older_readers::V13_SCHEMA_VERSION
         | migrations::older_readers::V14_SCHEMA_VERSION
+        | migrations::older_readers::V15_SCHEMA_VERSION
         | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
         version if version > SIDECAR_SCHEMA_VERSION => Err(SidecarError::Unsupported(format!(
             "sidecar schema {version} is newer than supported schema {SIDECAR_SCHEMA_VERSION}"

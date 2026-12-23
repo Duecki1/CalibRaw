@@ -164,13 +164,12 @@ pub(super) fn scene_depth(
     check_cancelled: impl Fn() -> Result<()>,
 ) -> Result<SceneDepth> {
     let (width, height) = image.dimensions();
-    anyhow::ensure!(width > 0 && height > 0, "empty depth-mask input");
-
-    let (input_width, input_height) =
-        fitted_input_size(quality.edge(), INPUT_MULTIPLE, width, height);
-    let coarse_rgb =
-        image::imageops::resize(image, input_width, input_height, FilterType::Lanczos3);
-    let (raw_depth, raw_sky) = infer_da3(model_path, quality, &coarse_rgb, width, height)?;
+    let RawScene {
+        width: input_width,
+        height: input_height,
+        depth: raw_depth,
+        sky: sky_coarse,
+    } = raw_scene(model_path, quality, image)?;
     check_cancelled()?;
 
     let focal_35 = focal_length_35mm
@@ -185,10 +184,6 @@ pub(super) fn scene_depth(
     let z_m: Vec<f32> = raw_depth
         .iter()
         .map(|&d| d.max(1e-4) * metric_scale)
-        .collect();
-    let sky_coarse: Vec<f32> = raw_sky
-        .iter()
-        .map(|&s| ((s - SKY_RAW_LOW) / (SKY_RAW_HIGH - SKY_RAW_LOW)).clamp(0.0, 1.0))
         .collect();
 
     let (camera, inv_z_hi) = build_camera(&z_m, &sky_coarse, focal_tan)?;
@@ -209,11 +204,7 @@ pub(super) fn scene_depth(
     let disparity =
         DisparityMap::new(input_width, input_height, disp_values).context("invalid disparity")?;
 
-    let sky_pixels: Vec<u8> = sky_coarse
-        .iter()
-        .map(|&s| (s.clamp(0.0, 1.0) * 255.0).round() as u8)
-        .collect();
-    let sky = MaskImage::new(input_width, input_height, sky_pixels).context("invalid sky mask")?;
+    let sky = sky_image(&sky_coarse, input_width, input_height)?;
 
     let normals = derive_normals(
         &z_m,
@@ -226,6 +217,68 @@ pub(super) fn scene_depth(
     check_cancelled()?;
 
     SceneDepth::new(disparity, sky, normals, camera).context("the depth result has no valid camera")
+}
+
+/// The sky of `image` at `quality`'s resolution, exactly as [`scene_depth`]
+/// stores it ([`SceneDepth::sky`]), without the depth's own work.
+pub(super) fn scene_sky(
+    model_path: &Path,
+    quality: SceneDepthQuality,
+    image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
+) -> Result<MaskImage> {
+    let scene = raw_scene(model_path, quality, image)?;
+    sky_image(&scene.sky, scene.width, scene.height)
+}
+
+/// What the model predicts for a photo, by row at its input size.
+struct RawScene {
+    width: u32,
+    height: u32,
+    /// Canonical metric depth.
+    depth: Vec<f32>,
+    /// Probability of sky, 0 to 1.
+    sky: Vec<f32>,
+}
+
+fn raw_scene(
+    model_path: &Path,
+    quality: SceneDepthQuality,
+    image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
+) -> Result<RawScene> {
+    let (source_width, source_height) = image.dimensions();
+    anyhow::ensure!(
+        source_width > 0 && source_height > 0,
+        "empty depth-mask input"
+    );
+    let (width, height) =
+        fitted_input_size(quality.edge(), INPUT_MULTIPLE, source_width, source_height);
+    let coarse_rgb = image::imageops::resize(image, width, height, FilterType::Lanczos3);
+    let (depth, raw_sky) = infer_da3(
+        model_path,
+        quality,
+        &coarse_rgb,
+        source_width,
+        source_height,
+    )?;
+    let sky = raw_sky
+        .iter()
+        .map(|&s| ((s - SKY_RAW_LOW) / (SKY_RAW_HIGH - SKY_RAW_LOW)).clamp(0.0, 1.0))
+        .collect();
+    Ok(RawScene {
+        width,
+        height,
+        depth,
+        sky,
+    })
+}
+
+/// The stored sky of probabilities `sky`.
+fn sky_image(sky: &[f32], width: u32, height: u32) -> Result<MaskImage> {
+    let pixels = sky
+        .iter()
+        .map(|&s| (s.clamp(0.0, 1.0) * 255.0).round() as u8)
+        .collect();
+    MaskImage::new(width, height, pixels).context("invalid sky mask")
 }
 
 /// Runs `DA3METRIC-LARGE` on `resized` and returns raw `predicted_depth` and

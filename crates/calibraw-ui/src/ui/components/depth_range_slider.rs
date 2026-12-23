@@ -116,8 +116,12 @@ impl FeatheredRange for DepthRangeSettings {
         DepthRangeSettings::weight(self, t)
     }
 
+    /// Keeps the scale the mask was made with.
     fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            scale: self.scale,
+            ..Self::default()
+        };
     }
 }
 

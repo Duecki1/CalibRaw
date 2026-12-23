@@ -35,10 +35,12 @@ impl AiUpdate {
 
 impl AiUpdateStep {
     fn plan(dependencies: &ContentDependencies) -> VecDeque<Self> {
+        // The sky after the depth, whose result may already hold it
+        // (`CalibRawApp::known_sky`).
         let generated = [
             (dependencies.subject, AiMaskModel::Subject),
-            (dependencies.sky, AiMaskModel::Sky),
             (dependencies.scene_depth, AiMaskModel::Depth),
+            (dependencies.sky, AiMaskModel::Sky),
         ];
         generated
             .into_iter()

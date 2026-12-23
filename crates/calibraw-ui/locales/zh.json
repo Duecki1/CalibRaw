@@ -1309,7 +1309,6 @@
   "Position": "位置",
   "Precision": "精度",
   "Prepare {label}?": "准备 {label}？",
-  "Preparing SkySeg U2Net download…": "正在准备 SkySeg U2Net 下载…",
   "Preparing batch export…": "正在准备批量导出…",
   "Preparing edit replay…": "正在准备编辑回放…",
   "Preparing export…": "正在准备导出…",
@@ -1500,7 +1499,6 @@
   "Rotate 90° counter-clockwise": "逆时针旋转 90°",
   "Roughness": "粗糙度",
   "Roundness": "圆度",
-  "Running SkySeg U2Net locally…": "正在本地运行 SkySeg U2Net…",
   "Running {name} locally…": "正在本地运行 {name}…",
   "Runs {model} locally.": "在本地运行 {model}。",
   "Runtime source": "运行环境来源",
@@ -1584,7 +1582,6 @@
   "Size unavailable": "大小不可用",
   "Sky": "天空",
   "Sky model artifact": "天空模型文件",
-  "SkySeg U2Net (~176 MB)": "SkySeg U2Net（约 176 MB）",
   "Sliders, curves and pads": "滑块、曲线和控制盘",
   "Small": "小",
   "Smallest first": "最小的优先",
@@ -2515,5 +2512,8 @@
   "Interrupted: {task}": "已中断：{task}",
   "CalibRaw was closed before this was done. Open it to start again.": "CalibRaw 在完成之前已关闭。请打开它重新开始。",
   "Another version was kept": "已保留另一个版本",
-  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo} 打开期间，其已保存的编辑发生了更改，例如在同步的设备上。你的编辑已保存，另一个版本已保留为 {location}。要使用该版本，请选择“{import_edit}”，然后选取此文件。"
+  "The saved edits of {photo} changed while it was open, for example on a synced device. Your edits are saved, and the other version was kept as {location}. To use that version, choose “{import_edit}” and pick this file.": "{photo} 打开期间，其已保存的编辑发生了更改，例如在同步的设备上。你的编辑已保存，另一个版本已保留为 {location}。要使用该版本，请选择“{import_edit}”，然后选取此文件。",
+  "Sky mask quality": "天空蒙版质量",
+  "Applies to newly generated sky masks.\nLow: SkySeg U2Net · fastest\nHigh: the scene depth model · cleaner around trees and buildings, takes longer unless the photo's scene depth was made at its highest quality": "应用于新生成的天空蒙版。\n低：SkySeg U2Net · 最快\n高：场景深度模型 · 树木和建筑物周围更干净；除非照片的场景深度已以最高质量生成，否则耗时更长",
+  "Using the sky from the photo's scene depth…": "正在使用照片场景深度中的天空…"
 }

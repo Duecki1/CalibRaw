@@ -284,9 +284,9 @@ impl CalibRawApp {
             .join(self.ai.subject_mask_quality.model(precision).cache_filename)
     }
 
-    pub(in crate::app) fn skyseg_model_path(&self) -> PathBuf {
+    pub(in crate::app) fn sky_model_path(&self) -> PathBuf {
         self.ai_model_root()
-            .join(calibraw_ai::models::sky::MODEL.cache_filename)
+            .join(self.ai.sky_mask_quality.model().cache_filename)
     }
 
     pub(in crate::app) fn depth_model_path(&self) -> PathBuf {

@@ -267,6 +267,10 @@ pub(crate) struct PerformanceSettings {
     pub ignored_update_version: Option<String>,
     pub subject_mask_quality: calibraw_ai::models::subject::SubjectMaskQuality,
     pub people_mask_quality: calibraw_ai::models::people::PeopleMaskQuality,
+    /// Missing in files written before the choice existed, which keep Low's
+    /// model.
+    #[serde(deserialize_with = "lenient")]
+    pub sky_mask_quality: calibraw_ai::models::sky::SkyMaskQuality,
     pub object_mask_quality: calibraw_ai::models::object::ObjectMaskQuality,
     #[serde(deserialize_with = "lenient")]
     pub ai_denoise_quality: calibraw_ai::models::denoise::AiDenoiseQuality,
@@ -887,6 +891,7 @@ impl PerformanceSettings {
             ignored_update_version: None,
             subject_mask_quality: calibraw_ai::models::subject::SubjectMaskQuality::default(),
             people_mask_quality: calibraw_ai::models::people::PeopleMaskQuality::default(),
+            sky_mask_quality: Default::default(),
             object_mask_quality: calibraw_ai::models::object::ObjectMaskQuality::default(),
             ai_denoise_quality: Default::default(),
             ai_remove_quality: Default::default(),

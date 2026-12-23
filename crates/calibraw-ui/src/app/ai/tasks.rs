@@ -106,6 +106,7 @@ impl CalibRawApp {
     /// before loading it.
     pub(in crate::app) fn model_download_needed(&self, feature: AiFeature) -> bool {
         match feature {
+            AiFeature::Sky if self.known_sky().is_some() => false,
             AiFeature::Subject | AiFeature::Sky | AiFeature::SceneDepth => {
                 let model = generated_model(feature).expect("generated feature has a model");
                 let precision = self.subject_model_precision();

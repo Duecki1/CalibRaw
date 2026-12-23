@@ -6,7 +6,8 @@
 //! was added beside it. Without `far_feather`, `feather` softens both ends.
 //! Once removed, `DepthRangeSettings` deserializes directly.
 
-use crate::pipeline::DepthRangeSettings;
+use super::depth_range_scale;
+use crate::pipeline::{DepthRangeScale, DepthRangeSettings};
 use serde::Deserialize;
 
 /// `DepthRangeSettings` as stored by any version. The near feather is always
@@ -19,6 +20,8 @@ pub(crate) struct StoredDepthRange {
     feather: Option<f32>,
     #[serde(default)]
     far_feather: Option<f32>,
+    #[serde(default)]
+    scale: Option<DepthRangeScale>,
 }
 
 impl From<StoredDepthRange> for DepthRangeSettings {
@@ -31,6 +34,7 @@ impl From<StoredDepthRange> for DepthRangeSettings {
             far: stored.far,
             near_feather,
             far_feather: stored.far_feather.unwrap_or(near_feather),
+            scale: depth_range_scale::stored(stored.scale),
         }
     }
 }

@@ -6,7 +6,7 @@ Reference outputs of `crates/calibraw-ai/tests/parity.rs`, from CPU sessions.
 
 | Files | Content |
 |---|---|
-| `subject-*.png`, `sky.png`, `object*.png`, `people-*.png` | Probability masks, 8-bit grayscale |
+| `subject-*.png`, `sky.png` (SkySeg), `sky-high.png` (DA3Metric-Large at 1008 px), `object*.png`, `people-*.png` | Probability masks, 8-bit grayscale |
 | `depth-low*`, `depth-medium*`, `depth-high*` | 16-bit scene disparity, 8-bit sky probability, octahedral `SceneNormals` (`round(127 e) + 128`) and camera from DA3Metric-Large at 504 / 756 / 1008 px |
 | `denoise-bayer.png`, `denoise-best-bayer.png` | Denoised RAW sensor codes, 16-bit grayscale |
 | `denoise-xtrans.png`, `denoise-best-xtrans.png` | Camera RGB; 16-bit samples are IEEE float16 bit patterns |
