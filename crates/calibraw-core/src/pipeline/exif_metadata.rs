@@ -264,11 +264,14 @@ fn is_preserved_tag(context: ExifContext, tag: u16) -> bool {
     match context {
         ExifContext::Tiff => !matches!(
             tag,
-            0x0100 // ImageWidth, written from the export dimensions
+            0x00fe // NewSubfileType: a RAW's first directory is often its thumbnail
+            | 0x00ff // SubfileType
+            | 0x0100 // ImageWidth, written from the export dimensions
             | 0x0101 // ImageLength
             | 0x0102 // BitsPerSample
             | 0x0103 // Compression
             | 0x0106 // PhotometricInterpretation
+            | 0x010a // FillOrder
             | 0x0111 // StripOffsets
             | 0x0112 // Orientation, exports are upright
             | 0x0115 // SamplesPerPixel
@@ -276,6 +279,8 @@ fn is_preserved_tag(context: ExifContext, tag: u16) -> bool {
             | 0x0117 // StripByteCounts
             | 0x0118 // MinSampleValue
             | 0x0119 // MaxSampleValue
+            | 0x0120 // FreeOffsets
+            | 0x0121 // FreeByteCounts
             | 0x011c // PlanarConfiguration
             | 0x013d // Predictor
             | 0x0140 // ColorMap
