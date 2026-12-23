@@ -961,7 +961,7 @@ pub fn load_raw_file_with_profile_selection(
     path: &Path,
     _mode: CameraProfileMode,
     _profile_folder: Option<&Path>,
-    _selected_profile: Option<&Path>,
+    _choice: &CameraProfileChoice,
 ) -> Result<LoadedRaw> {
     load_raw_file(path)
 }
