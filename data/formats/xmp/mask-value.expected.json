@@ -154,7 +154,7 @@
               "contrast": 0.0,
               "contrast_response": "rgb",
               "dehaze": 0.0,
-              "exposure": 0.5,
+              "exposure": 2.0,
               "highlights": 0.0,
               "hsl_hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
               "hsl_luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
