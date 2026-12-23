@@ -22,6 +22,12 @@ const PROFILE_HUE_SAT_MAP_ENCODING: u16 = 51107;
 const PROFILE_LOOK_TABLE_ENCODING: u16 = 51108;
 const BASELINE_EXPOSURE_OFFSET: u16 = 51109;
 const AS_SHOT_WHITE_XY: u16 = 50729;
+const NEW_SUBFILE_TYPE: u16 = 254;
+const SUB_IFDS: u16 = 330;
+const CFA_PLANE_COLOR: u16 = 50710;
+const NOISE_PROFILE: u16 = 51041;
+/// SubIFDs searched for a DNG's main image. Writers store a handful.
+const MAX_SUB_IFDS: usize = 64;
 
 /// The DNG AsShotWhiteXY chromaticity in `tags`; `None` without the tag.
 pub(super) fn as_shot_white_xy_from_tags(
@@ -36,6 +42,58 @@ pub(super) fn as_shot_white_xy_from_tags(
         bail!("AsShotWhiteXY has {} values; expected 2", values.len());
     };
     Ok(Some([x, y]))
+}
+
+/// The DNG NoiseProfile of the main image, as `(S, O)` for red, green and blue: a
+/// recorded linear signal x in 0..1 has the noise variance `S x + O` (DNG 1.4,
+/// NoiseProfile, tag 51041). `None` without the tag, and for one that breaks the
+/// specification or describes other colour planes than red, green and blue.
+pub(super) fn noise_profile_from_main_image(
+    reader: &mut TiffReader,
+) -> Result<Option<[(f32, f32); 3]>> {
+    let primary = reader.read_primary_ifd()?;
+    // The main image is the IFD whose NewSubFileType is 0: the first one, or, behind a
+    // preview, one of its SubIFDs.
+    let is_main = |reader: &mut TiffReader, tags: &[IfdEntry]| -> Result<bool> {
+        Ok(read_u32_tag(reader, tags, NEW_SUBFILE_TYPE)?
+            .first()
+            .is_none_or(|kind| *kind == 0))
+    };
+    let main = if is_main(reader, &primary)? {
+        primary
+    } else {
+        let mut found = None;
+        for offset in read_u32_tag(reader, &primary, SUB_IFDS)?
+            .into_iter()
+            .take(MAX_SUB_IFDS)
+        {
+            let tags = reader.read_ifd(u64::from(offset))?;
+            if is_main(reader, &tags)? {
+                found = Some(tags);
+                break;
+            }
+        }
+        let Some(found) = found else {
+            return Ok(None);
+        };
+        found
+    };
+    let planes = read_u32_tag(reader, &main, CFA_PLANE_COLOR)?;
+    if !planes.is_empty() && planes != [0, 1, 2] {
+        return Ok(None);
+    }
+    let values = read_f32_tag(reader, &main, NOISE_PROFILE)?;
+    // One pair describes every plane.
+    let pairs: [(f32, f32); 3] = match values[..] {
+        [scale, offset] => [(scale, offset); 3],
+        [s0, o0, s1, o1, s2, o2] => [(s0, o0), (s1, o1), (s2, o2)],
+        _ => return Ok(None),
+    };
+    // The specification requires S > 0 and O >= 0; a variance of the whole signal range
+    // or more is no measurement either.
+    let plausible =
+        |(scale, offset): &(f32, f32)| *scale > 0.0 && *offset >= 0.0 && scale + offset < 1.0;
+    Ok(pairs.iter().all(plausible).then_some(pairs))
 }
 
 fn has_profile_tags(tags: &[IfdEntry]) -> bool {
@@ -408,10 +466,14 @@ impl TiffReader {
     }
 
     pub(super) fn read_primary_ifd(&mut self) -> Result<Vec<IfdEntry>> {
-        if self.first_ifd == 0 || self.first_ifd >= self.file_len {
-            bail!("invalid TIFF first-IFD offset {}", self.first_ifd);
+        self.read_ifd(self.first_ifd)
+    }
+
+    fn read_ifd(&mut self, offset: u64) -> Result<Vec<IfdEntry>> {
+        if offset == 0 || offset >= self.file_len {
+            bail!("invalid TIFF IFD offset {offset}");
         }
-        self.file.seek(SeekFrom::Start(self.first_ifd))?;
+        self.file.seek(SeekFrom::Start(offset))?;
         let count = if self.big_tiff {
             read_u64(&mut self.file, self.endian)?
         } else {

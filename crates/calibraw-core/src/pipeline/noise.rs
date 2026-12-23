@@ -36,6 +36,14 @@ const RAW_MEASURED_LEVEL_LIMIT: f32 = 0.985;
 /// Summed sample weight at which a RAW channel's fit is fully trusted over the ISO-based
 /// fallback.
 const RAW_FULL_CONFIDENCE_WEIGHT: f32 = 2_000.0;
+/// Electrons a photosite holds at the white level at ISO 100, for the noise a photo is
+/// assumed to have where it cannot be measured. A signal of N electrons varies by N, so a
+/// normalised signal's shot noise is the reciprocal; how many codes the file spreads the
+/// range over does not enter it. The DNG specification gives 50 000 (NoiseProfile:
+/// S ≈ 2·10⁻⁵ at ISO 100 for a BaselineNoise of 1). Flat areas of sample photos measured
+/// about 40 000 to 100 000 on full frame, 30 000 to 40 000 on APS-C and 17 000 to 30 000
+/// on Four Thirds and phones; this is the low end, so small sensors are not understated.
+const FALLBACK_FULL_SCALE_ELECTRONS: f32 = 16_383.0;
 /// Signal bins a linear estimate sorts its variance samples into, and the
 /// samples a bin needs before it takes part in the fit.
 const BIN_COUNT: usize = 20;
@@ -60,6 +68,9 @@ pub struct NoiseProfile {
     pub read: [f32; 4],
     pub confidence: f32,
     pub green2_present: bool,
+    /// The file states this noise (a DNG's NoiseProfile); it was not estimated from the
+    /// pixels.
+    pub declared: bool,
 }
 
 impl Default for NoiseProfile {
@@ -70,11 +81,25 @@ impl Default for NoiseProfile {
             read: [quantization; 4],
             confidence: 0.0,
             green2_present: false,
+            declared: false,
         }
     }
 }
 
 impl NoiseProfile {
+    /// This profile with the shot and read variance the file declares for red, green and
+    /// blue in place of the estimated ones.
+    pub fn with_declared(self, [red, green, blue]: [(f32, f32); 3]) -> Self {
+        let rgbg = [red, green, blue, green];
+        Self {
+            shot: rgbg.map(|(shot, _)| shot),
+            read: rgbg.map(|(_, read)| read),
+            confidence: 1.0,
+            green2_present: self.green2_present,
+            declared: true,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn estimate(
         width: u32,
@@ -189,6 +214,7 @@ impl NoiseProfile {
             confidence: (channel_confidence[0] + channel_confidence[1] + channel_confidence[2])
                 / 3.0,
             green2_present,
+            declared: false,
         }
     }
 
@@ -271,6 +297,7 @@ impl NoiseProfile {
             read,
             confidence: channel_confidence.iter().sum::<f32>() / 3.0,
             green2_present: false,
+            declared: false,
         }
     }
 
@@ -344,6 +371,7 @@ impl NoiseProfile {
             read: rgbg.map(|sigma| (sigma * SRGB_TOE_SLOPE).powi(2)),
             confidence,
             green2_present: false,
+            declared: false,
         }
     }
 
@@ -357,13 +385,14 @@ impl NoiseProfile {
             read: std::array::from_fn(|channel| self.read[channel] * factors[channel]),
             confidence: self.confidence,
             green2_present: self.green2_present,
+            declared: self.declared,
         }
     }
 
     /// The Detail settings a photo with this noise opens with. The noise
     /// counted is at least what the ISO predicts for a sensor whose code
     /// ranges are `metadata_white_levels`; None counts this profile alone,
-    /// for a profile that has no sensor codes to scale the ISO by.
+    /// for one the file declares or that has no sensor codes.
     pub fn adaptive_detail_defaults(
         self,
         iso_speed: f32,
@@ -436,13 +465,16 @@ impl NoiseProfile {
         }
     }
 
+    /// The noise assumed at `iso_speed`: the shot noise of
+    /// [`FALLBACK_FULL_SCALE_ELECTRONS`], and a read noise of 0.75 codes at ISO 100 on a
+    /// scale of `white_levels` codes.
     fn iso_fallback(iso_speed: f32, white_levels: [f32; 4], green2_present: bool) -> Self {
         let iso_gain = (iso_speed.max(100.0) / 100.0).clamp(1.0, 1024.0);
         let mut shot = [0.0; 4];
         let mut read = [0.0; 4];
         for channel in 0..4 {
             let range = white_levels[channel].max(1_024.0);
-            shot[channel] = (iso_gain / range).clamp(0.0, 0.02);
+            shot[channel] = (iso_gain / FALLBACK_FULL_SCALE_ELECTRONS).min(0.02);
             let sigma_codes = 0.75 * iso_gain.sqrt();
             read[channel] = (sigma_codes / range).powi(2).clamp(1e-12, 0.005);
         }
@@ -455,6 +487,7 @@ impl NoiseProfile {
             read,
             confidence: 0.0,
             green2_present,
+            declared: false,
         }
     }
 }

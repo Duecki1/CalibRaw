@@ -11,7 +11,10 @@ use crate::color_math::{
     linear_srgb_to_oklab, oklab_to_linear_srgb, rec2020_to_linear_srgb, srgb_encode,
 };
 use crate::matrix::transform;
-use dcp::{as_shot_white_xy_from_tags, profile_from_tags, profile_identity_from_tags, TiffReader};
+use dcp::{
+    as_shot_white_xy_from_tags, noise_profile_from_main_image, profile_from_tags,
+    profile_identity_from_tags, TiffReader,
+};
 
 const PROFILE_TONE_LUT_SIZE: usize = 4096;
 const MAX_DCP_TAG_BYTES: u64 = 16 * 1024 * 1024;
@@ -226,6 +229,16 @@ pub(crate) fn dng_as_shot_white_xy(path: &Path) -> Result<Option<[f32; 2]>> {
     };
     let tags = tiff.read_primary_ifd()?;
     as_shot_white_xy_from_tags(&mut tiff, &tags)
+}
+
+/// The NoiseProfile the DNG at `path` declares for its main image
+/// ([`noise_profile_from_main_image`]); `None` for a file without a usable one or that
+/// is not a TIFF.
+pub(crate) fn dng_noise_profile(path: &Path) -> Result<Option<[(f32, f32); 3]>> {
+    let Some(mut tiff) = open_profile_tiff(path)? else {
+        return Ok(None);
+    };
+    noise_profile_from_main_image(&mut tiff)
 }
 
 fn open_profile_tiff(path: &Path) -> Result<Option<TiffReader>> {
