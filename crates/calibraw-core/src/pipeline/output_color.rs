@@ -124,6 +124,12 @@ impl OutputColorSpace {
         }
     }
 
+    /// The matrix from this space's linear RGB to the working space.
+    pub(super) fn linear_to_rec2020(self) -> Option<Matrix3> {
+        let space = self.chromaticities();
+        rgb_to_rec2020([space.white, space.red, space.green, space.blue])
+    }
+
     const fn chromaticities(self) -> Chromaticities {
         match self {
             Self::Srgb => Chromaticities {

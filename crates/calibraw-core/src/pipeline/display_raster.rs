@@ -2,11 +2,11 @@
 //! TIFF, JPEG and PNG): decoding encoded RGB into the scene-linear
 //! Rec.2020 working space, and encoding it back for library thumbnails.
 
-use super::output_color::{OutputColorSpace, OutputTransform};
+use super::output_color::{OutputColorSpace, OutputTransfer, OutputTransform};
 use super::raw_loader::RawThumbnail;
 use crate::color_math::{srgb_decode, LINEAR_DISPLAY_P3_TO_REC2020, LINEAR_SRGB_TO_REC2020};
 use crate::matrix::{transform, Matrix3};
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use image::metadata::Orientation;
 use rayon::prelude::*;
 
@@ -172,6 +172,57 @@ pub(super) fn encoded_rgb_to_scene_linear_rec2020(
             });
             Ok(())
         }
+    }
+}
+
+/// The embedded preview `preview`, whose samples are in `space`, as the sRGB a
+/// [`RawThumbnail`] holds.
+pub(super) fn preview_to_srgb(
+    preview: RawThumbnail,
+    space: OutputColorSpace,
+) -> Result<RawThumbnail> {
+    if space == OutputColorSpace::Srgb {
+        return Ok(preview);
+    }
+    let mut rgb: Vec<f32> = preview
+        .rgba
+        .chunks_exact(4)
+        .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+        .map(|value| f32::from(value) / 255.0)
+        .collect();
+    encoded_rgb_to_scene_linear_rec2020(
+        &mut rgb,
+        EncodedColorSpace::Coded {
+            primaries: Primaries::ToRec2020(
+                space
+                    .linear_to_rec2020()
+                    .context("preview colour space has no matrix")?,
+            ),
+            transfer: match space.transfer() {
+                OutputTransfer::Srgb => Transfer::Srgb,
+                OutputTransfer::Gamma { u8_fixed8 } => {
+                    Transfer::Gamma(f32::from(u8_fixed8) / 256.0)
+                }
+            },
+        },
+    )?;
+    Ok(scene_linear_thumbnail(
+        preview.width,
+        preview.height,
+        &rgb,
+        true,
+    ))
+}
+
+/// The colour space a DNG's PreviewColorSpace (tag 50970) names; `None` for
+/// one it leaves unknown. Its values are 1 (grey, gamma 2.2), 2 (sRGB), 3
+/// (Adobe RGB) and 4 (ProPhoto RGB).
+pub(super) fn dng_preview_color_space(value: u32) -> Option<OutputColorSpace> {
+    match value {
+        1 | 2 => Some(OutputColorSpace::Srgb),
+        3 => Some(OutputColorSpace::AdobeRgb),
+        4 => Some(OutputColorSpace::ProPhotoRgb),
+        _ => None,
     }
 }
 

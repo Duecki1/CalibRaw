@@ -11,7 +11,10 @@ use super::{
     RasterClipping, RawDisplayMetadata, RawThumbnail, SensorSaturation, MAX_RAW_FILE_BYTES,
     MAX_SENSOR_EDGE, MAX_SENSOR_PIXELS, MONOCHROME_COLOR_INDEX,
 };
-use crate::pipeline::{color_profile::DcpProfile, noise::NoiseProfile, LateralChromaticAberration};
+use crate::pipeline::display_raster::{dng_preview_color_space, preview_to_srgb};
+use crate::pipeline::{
+    color_profile::DcpProfile, noise::NoiseProfile, LateralChromaticAberration, OutputColorSpace,
+};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use rawler::decoders::{
     Decoder, FormatHint, Orientation, RawDecodeParams, RawMetadata, WellKnownIFD,
@@ -1400,6 +1403,7 @@ fn thumbnail_from_dynamic_image(
 /// IFD's thumbnail or a preview SubIFD.
 struct DngPreview<'a> {
     dimensions: [u32; 2],
+    color_space: OutputColorSpace,
     source: DngPreviewSource<'a>,
 }
 
@@ -1471,7 +1475,15 @@ fn dng_previews(root: &IFD) -> Vec<DngPreview<'_>> {
             } else {
                 rawler?
             };
-            Some(DngPreview { dimensions, source })
+            let color_space = ifd
+                .get_entry(DngTag::PreviewColorSpace)
+                .and_then(|entry| dng_preview_color_space(entry.force_u32(0)))
+                .unwrap_or_default();
+            Some(DngPreview {
+                dimensions,
+                color_space,
+                source,
+            })
         })
         .collect()
 }
@@ -1493,7 +1505,7 @@ fn is_jpeg_strip(ifd: &IFD) -> bool {
 /// Decodes the smallest of the DNG's thumbnail and previews whose long edge
 /// covers `maximum_edge` (with the largest's aspect ratio, so a letterboxed
 /// thumbnail is not taken), or the largest when none does.
-fn embedded_thumbnail(input: &Input, maximum_edge: u32) -> Result<image::DynamicImage> {
+fn embedded_thumbnail(input: &Input, maximum_edge: u32) -> Result<RawThumbnail> {
     let previews = dng_previews(&input.root);
     let Some((largest, largest_preview)) = previews
         .iter()
@@ -1510,18 +1522,17 @@ fn embedded_thumbnail(input: &Input, maximum_edge: u32) -> Result<image::Dynamic
     .unwrap_or(largest);
     let preview = &previews[chosen];
     let [width, height] = preview.dimensions;
-    preview
+    let image = preview
         .decode(input)
-        .with_context(|| format!("decode the {width}x{height} DNG preview"))
+        .with_context(|| format!("decode the {width}x{height} DNG preview"))?;
+    let thumbnail = thumbnail_from_dynamic_image(image, maximum_edge, input.geometry.orientation)?;
+    preview_to_srgb(thumbnail, preview.color_space)
 }
 
 pub(super) fn load_raw_embedded_thumbnail(path: &Path, maximum_edge: u32) -> Result<RawThumbnail> {
     guarded(|| {
         ensure!(maximum_edge > 0, "thumbnail edge must be non-zero");
-        let input = open(path)?;
-        let orientation = input.geometry.orientation;
-        let preview = embedded_thumbnail(&input, maximum_edge)?;
-        thumbnail_from_dynamic_image(preview, maximum_edge, orientation)
+        embedded_thumbnail(&open(path)?, maximum_edge)
     })
 }
 
@@ -1532,7 +1543,7 @@ pub(super) fn load_raw_thumbnail(path: &Path, maximum_edge: u32) -> Result<RawTh
         let orientation = input.geometry.orientation;
 
         match embedded_thumbnail(&input, maximum_edge) {
-            Ok(preview) => thumbnail_from_dynamic_image(preview, maximum_edge, orientation),
+            Ok(thumbnail) => Ok(thumbnail),
             Err(embedded_error) => {
                 // Rawler has no scaled-develop API. Only use its full intermediate
                 // for genuinely small sources; larger files return an error so the

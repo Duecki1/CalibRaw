@@ -1,7 +1,8 @@
 //! Embedded and processed RAW thumbnails, validated before decoding.
 
 use super::*;
-use crate::pipeline::RawDisplayMetadata;
+use crate::pipeline::display_raster::{dng_preview_color_space, preview_to_srgb};
+use crate::pipeline::{OutputColorSpace, RawDisplayMetadata};
 
 #[cfg(target_os = "android")]
 pub(super) const MAX_EMBEDDED_THUMBNAIL_BYTES: usize = 64 * 1024 * 1024;
@@ -56,20 +57,56 @@ fn load_embedded_thumbnail(
     maximum_edge: u32,
 ) -> Result<(RawThumbnail, Option<RawDisplayMetadata>)> {
     // File reads end with the in-memory copy; decoding runs outside the read gate.
-    let (image, orientation, display_metadata) =
-        crate::serialized_reads::run(|| unpack_embedded_preview(path, maximum_edge))?;
-    let thumbnail = thumbnail_from_processed(&image, maximum_edge, orientation)?;
-    Ok((thumbnail, display_metadata))
+    let preview = crate::serialized_reads::run(|| unpack_embedded_preview(path, maximum_edge))?;
+    let thumbnail = thumbnail_from_processed(&preview.image, maximum_edge, preview.orientation)?;
+    Ok((
+        preview_to_srgb(thumbnail, preview.color_space)?,
+        preview.display_metadata,
+    ))
+}
+
+/// An embedded preview copied out of a file, and what the file says about it.
+struct EmbeddedPreview {
+    image: ProcessedImage,
+    /// LibRaw's flip code.
+    orientation: i32,
+    color_space: OutputColorSpace,
+    display_metadata: Option<RawDisplayMetadata>,
+}
+
+/// The colour space of the file's previews: the one the camera was set to, which the
+/// preview's own JPEG often does not name. The maker notes come first, since Canon
+/// states sRGB in the interoperability tag of its Adobe RGB files (LibRaw's
+/// `parse_exif_interop`).
+fn preview_color_space(ctx: &LibRawContext) -> OutputColorSpace {
+    let data = ctx.data();
+    if data.idata.dng_version != 0 {
+        let stated = dng_preview_color_space(data.color.dng_levels.preview_colorspace);
+        if let Some(space) = stated {
+            return space;
+        }
+    }
+    let maker_notes = ffi::LibRaw_colorspace::from(data.makernotes.common.ColorSpace);
+    let exif = data.color.ExifColorSpace as ffi::LibRaw_colorspace;
+    let stated = [maker_notes, exif].into_iter().find(|space| {
+        !matches!(
+            *space,
+            ffi::LibRaw_colorspace_LIBRAW_COLORSPACE_NotFound
+                | ffi::LibRaw_colorspace_LIBRAW_COLORSPACE_Unknown
+        )
+    });
+    match stated {
+        Some(ffi::LibRaw_colorspace_LIBRAW_COLORSPACE_AdobeRGB) => OutputColorSpace::AdobeRgb,
+        Some(ffi::LibRaw_colorspace_LIBRAW_COLORSPACE_ProPhotoRGB) => OutputColorSpace::ProPhotoRgb,
+        _ => OutputColorSpace::Srgb,
+    }
 }
 
 /// Unpacks the smallest embedded preview that still covers `maximum_edge`, or
-/// LibRaw's default (usually the largest) when no smaller one qualifies, with
-/// the display metadata of the opened file.
-fn unpack_embedded_preview(
-    path: &Path,
-    maximum_edge: u32,
-) -> Result<(ProcessedImage, i32, Option<RawDisplayMetadata>)> {
+/// LibRaw's default (usually the largest) when no smaller one qualifies.
+fn unpack_embedded_preview(path: &Path, maximum_edge: u32) -> Result<EmbeddedPreview> {
     let ctx = open_libraw(path)?;
+    let color_space = preview_color_space(&ctx);
     let display_metadata = display_metadata_from_context(&ctx).ok();
     let (image, orientation) = match smaller_covering_preview(&ctx, maximum_edge) {
         None => unpack_preview(&ctx, None)?,
@@ -85,7 +122,12 @@ fn unpack_embedded_preview(
             }
         },
     };
-    Ok((image, orientation, display_metadata))
+    Ok(EmbeddedPreview {
+        image,
+        orientation,
+        color_space,
+        display_metadata,
+    })
 }
 
 /// Unpacks `thumbs_list[index]`, or LibRaw's default preview for `None`, and
