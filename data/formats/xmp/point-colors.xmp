@@ -1,0 +1,30 @@
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    crs:PresetType="Normal"
+    crs:Version="16.0"
+    crs:ProcessVersion="15.4"
+    crs:HasSettings="True">
+   <crs:Name>
+    <rdf:Alt>
+     <rdf:li xml:lang="x-default">Point colors</rdf:li>
+    </rdf:Alt>
+   </crs:Name>
+   <crs:PointColors>
+    <rdf:Seq>
+     <rdf:li>0.600000, 0.800000, 0.400000, 0.100000, -0.200000, 0.100000, 0.500000, 0.000000, 0.333333, 0.666667, 1.000000, 0.070000, 0.620000, 0.980000, 1.000000, 0.000000, 0.485205, 0.845205, 1.000000</rdf:li>
+     <rdf:li>3.900000, 0.300000, 0.900000, 0.000000, 0.250000, 0.000000, 0.500000, 0.000000, 0.333333, 0.666667, 1.000000, 0.000000, 0.120000, 0.480000, 1.000000, 0.224682, 0.774682, 1.000000, 1.000000</rdf:li>
+     <rdf:li>2.100000, 0.900000, 0.050000, -0.100000, 0.000000, 0.000000, 0.500000, 0.000000, 0.333333, 0.666667, 1.000000, 0.170000, 0.720000, 1.000000, 1.000000, 0.000000, 0.067826, 0.427826, 0.977826</rdf:li>
+    </rdf:Seq>
+   </crs:PointColors>
+   <crs:ColorVariance>
+    <rdf:Seq>
+     <rdf:li>0</rdf:li>
+     <rdf:li>0</rdf:li>
+     <rdf:li>0</rdf:li>
+    </rdf:Seq>
+   </crs:ColorVariance>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
