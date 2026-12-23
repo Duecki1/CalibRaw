@@ -221,7 +221,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
     let decoded = decode_cached(
         &decoded_raws,
         &source,
-        decode_request(&profile_request, &camera_profiles),
+        decode_request(profile_request.choice.clone(), &camera_profiles),
         &decode_gate,
         DecodePriority::Interactive,
         &cancelled,
@@ -665,7 +665,7 @@ pub(super) fn prepare_ahead_of_open(
     let decoded = decode_cached(
         &context.decoded_raws,
         &source,
-        decode_request(&profile_request, &context.camera_profiles),
+        decode_request(profile_request.choice, &context.camera_profiles),
         &context.decode_gate,
         DecodePriority::Background,
         &cancelled,
@@ -756,56 +756,36 @@ impl CameraProfileRequest {
         settings: &CameraProfileSettings,
         raw: &LoadedRaw,
     ) -> CameraProfileChoice {
-        let CameraProfileChoice::Dcp(requested) = &self.choice else {
-            return self.choice.clone();
+        let used = &raw.profile_color.profile_choice;
+        let applied = match (&self.choice, used) {
+            // The decoder substitutes the same-named profile of this camera for one saved
+            // with another camera (`position_of_same_style`).
+            (CameraProfileChoice::Dcp(requested), CameraProfileChoice::Dcp(used))
+                if requested != used =>
+            {
+                settings.folder.as_deref().is_some_and(|root| {
+                    crate::pipeline::profiles_share_style(root, requested, used)
+                })
+            }
+            (requested, used) => requested == used,
         };
-        let Some(used) = &raw.profile_color.camera_profile_source else {
-            return CameraProfileChoice::Automatic;
-        };
-        // The decoder substitutes the same-named profile of this camera for one saved
-        // with another camera (`position_of_same_style`).
-        let applied = used == requested
-            || settings
-                .folder
-                .as_deref()
-                .is_some_and(|root| crate::pipeline::profiles_share_style(root, requested, used));
         if applied {
-            CameraProfileChoice::Dcp(used.clone())
+            used.clone()
         } else {
             CameraProfileChoice::Automatic
         }
     }
 }
 
-/// The decoder inputs that choosing `choice` in the Camera profile card
-/// resolves to, as a reload for it requests them.
-pub(super) fn selection_decode_request(
+/// The decoder inputs that a camera profile `choice` resolves to.
+pub(super) fn decode_request(
     choice: CameraProfileChoice,
     settings: &CameraProfileSettings,
 ) -> DecodeRequest {
-    decode_request(
-        &CameraProfileRequest {
-            choice,
-            from_sidecar: false,
-        },
-        settings,
-    )
-}
-
-/// The decoder inputs that a camera-profile request resolves to.
-fn decode_request(
-    profile: &CameraProfileRequest,
-    settings: &CameraProfileSettings,
-) -> DecodeRequest {
     DecodeRequest {
-        // A decode for the matrix alone skips reading what only DCPs need.
-        mode: if profile.choice == CameraProfileChoice::EmbeddedMatrix {
-            CameraProfileMode::MatrixOnly
-        } else {
-            settings.mode
-        },
+        mode: settings.mode,
         folder: settings.folder.clone(),
-        profile: profile.choice.clone(),
+        profile: choice,
     }
 }
 

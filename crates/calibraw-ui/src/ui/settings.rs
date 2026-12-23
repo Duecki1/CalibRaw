@@ -1105,7 +1105,7 @@ impl Settings {
                 tr("Uses the RAW's embedded camera matrix by default. A DCP selected for an individual image remains explicit.")
             }
             CameraProfileMode::DcpProfiles => {
-                tr("Searches the configured folder for this camera. If no safe DCP match exists, CalibRaw falls back to the embedded camera matrix.")
+                tr("Searches the configured folder for this camera. If no safe DCP match exists, CalibRaw falls back to the profile embedded in a DNG, then to the embedded camera matrix.")
             }
             CameraProfileMode::MatrixOnly => {
                 tr("Ignores DCP look tables, hue/saturation maps, and profile tone curves and uses the camera/DNG/LibRaw matrix path.")

@@ -55,8 +55,7 @@ use declared_defects::{repair_declared_defects, ActiveArea};
 use profile_color_source::LibRawColorInputs;
 pub use profile_color_source::ProfileColorSource;
 pub(super) use profile_color_source::{
-    read_embedded_signature, CameraProfileSelection, DecoderColor, EmbeddedSignature,
-    RawlerColorInputs,
+    AppliedProfile, CameraProfileSelection, DecoderColor, EmbeddedProfile, RawlerColorInputs,
 };
 pub(super) use sensor::*;
 pub(super) use temperature_tint::*;
@@ -83,8 +82,8 @@ pub(super) fn apply_resolved_default_exposure(
 }
 
 /// The camera profile a decode of the RAW at `path` applies, as
-/// [`select_camera_profiles`] chooses it, with the embedded signature it was
-/// matched against.
+/// [`select_camera_profiles`] chooses it, with the embedded profile it was
+/// chosen beside.
 pub(super) fn resolve_camera_profiles(
     path: &Path,
     mode: CameraProfileMode,
@@ -92,34 +91,34 @@ pub(super) fn resolve_camera_profiles(
     choice: &CameraProfileChoice,
     camera_make: &str,
     camera_model: &str,
-) -> Result<(EmbeddedSignature, CameraProfileSelection)> {
-    let signature = read_embedded_signature(path, mode)?;
-    let raw_camera_signature = match &signature {
-        EmbeddedSignature::Read(signature) => signature.clone(),
-        EmbeddedSignature::Unread => None,
-    };
+) -> Result<(EmbeddedProfile, CameraProfileSelection)> {
+    let embedded = EmbeddedProfile::read(path, mode)?;
     let selection = select_camera_profiles(
         mode,
         profile_folder,
         choice,
         camera_make,
         camera_model,
-        raw_camera_signature,
+        embedded.profile(),
     );
-    Ok((signature, selection))
+    Ok((embedded, selection))
 }
 
-/// The DCP that `choice` and `mode` apply to a camera, or none for the photo's own
-/// colour data: the chosen DCP when it matches the camera, else the camera's profile of
-/// the same name, else the best match in DCP mode. [`CameraProfileMode::MatrixOnly`]
-/// applies none whatever is chosen. Matching DCPs take `raw_camera_signature`.
+/// The profile that `choice` and `mode` apply to a camera's photo, or none for its own
+/// matrices: the chosen one, for a DCP that matches another camera this camera's DCP of the
+/// same name, else in DCP mode the best matching DCP or, without one, the `embedded`
+/// profile. [`CameraProfileMode::MatrixOnly`] applies none whatever is chosen.
+///
+/// The `embedded` profile is offered when it has a look: its matrices are the photo's own
+/// and apply without it. Its calibration signature is what the calibration matrices of a
+/// DCP are matched to.
 pub(super) fn select_camera_profiles(
     mode: CameraProfileMode,
     profile_folder: Option<&Path>,
     choice: &CameraProfileChoice,
     camera_make: &str,
     camera_model: &str,
-    raw_camera_signature: Option<String>,
+    embedded: Option<&DcpProfile>,
 ) -> CameraProfileSelection {
     let mut matches = profile_folder
         .map(|folder| find_matching_dcp_profiles(folder, camera_make, camera_model))
@@ -134,13 +133,24 @@ pub(super) fn select_camera_profiles(
             None
         })
         .unwrap_or_default();
-    let candidates = matches
-        .iter()
-        .map(|candidate| CameraProfileCandidate {
-            path: candidate.path.clone(),
-            name: candidate.name.clone(),
+    let look = embedded.filter(|profile| profile.has_look());
+    let candidates = look
+        .map(|profile| CameraProfileCandidate {
+            choice: CameraProfileChoice::EmbeddedProfile,
+            name: dcp_profile_display_name(profile.name.as_deref(), Path::new("")),
         })
-        .collect::<Vec<_>>();
+        .into_iter()
+        .chain(matches.iter().map(|candidate| CameraProfileCandidate {
+            choice: CameraProfileChoice::Dcp(candidate.path.clone()),
+            name: candidate.name.clone(),
+        }))
+        .collect();
+    if mode == CameraProfileMode::MatrixOnly || *choice == CameraProfileChoice::EmbeddedMatrix {
+        return CameraProfileSelection {
+            applied: None,
+            candidates,
+        };
+    }
     let chosen = match choice {
         CameraProfileChoice::Dcp(requested) => matches
             .iter()
@@ -149,23 +159,31 @@ pub(super) fn select_camera_profiles(
                 profile_folder
                     .and_then(|folder| position_of_same_style(folder, requested, &matches))
             }),
-        CameraProfileChoice::Automatic | CameraProfileChoice::EmbeddedMatrix => None,
+        CameraProfileChoice::Automatic
+        | CameraProfileChoice::EmbeddedMatrix
+        | CameraProfileChoice::EmbeddedProfile => None,
     };
-    let own_colour =
-        mode == CameraProfileMode::MatrixOnly || *choice == CameraProfileChoice::EmbeddedMatrix;
-    let applied = chosen
-        .or_else(|| (mode.prefers_external_dcp() && !matches.is_empty()).then_some(0))
-        .filter(|_| !own_colour);
-    let (source, profile) = applied
-        .map(|index| matches.swap_remove(index))
-        .map(|mut candidate| {
-            candidate.profile.camera_calibration_signature = raw_camera_signature;
-            (Some(candidate.path), Some(candidate.profile))
+    let embedded_chosen = *choice == CameraProfileChoice::EmbeddedProfile && look.is_some();
+    let matching = chosen.or_else(|| {
+        (mode.uses_dcp_by_default() && !embedded_chosen && !matches.is_empty()).then_some(0)
+    });
+    let applied = if let Some(index) = matching {
+        let mut matched = matches.swap_remove(index);
+        matched.profile.camera_calibration_signature =
+            embedded.and_then(|profile| profile.camera_calibration_signature.clone());
+        Some(AppliedProfile {
+            dcp: matched.profile,
+            choice: CameraProfileChoice::Dcp(matched.path),
         })
-        .unwrap_or((None, None));
+    } else {
+        look.filter(|_| embedded_chosen || mode.uses_dcp_by_default())
+            .map(|profile| AppliedProfile {
+                dcp: profile.clone(),
+                choice: CameraProfileChoice::EmbeddedProfile,
+            })
+    };
     CameraProfileSelection {
-        profile,
-        source,
+        applied,
         candidates,
     }
 }
@@ -222,7 +240,7 @@ pub(super) fn load_raw_file_with_profile_selection(
     );
 
     let profile_started = Instant::now();
-    let (signature, selection) = resolve_camera_profiles(
+    let (embedded, selection) = resolve_camera_profiles(
         path,
         mode,
         profile_folder,
@@ -247,9 +265,8 @@ pub(super) fn load_raw_file_with_profile_selection(
         &ctx,
         &samples,
         as_shot_white_xy,
-        signature,
-        selection.profile,
-        selection.source,
+        embedded,
+        selection.applied,
     )?;
     merge_exif_capture_metadata(&mut loaded.capture_metadata, source_metadata);
     crate::diagnostics::record(format!(
@@ -264,13 +281,8 @@ pub(super) fn load_raw_file_with_profile_selection(
 
 pub(super) fn load_raw_file_with_dcp(path: &Path, profile_path: &Path) -> Result<LoadedRaw> {
     validate_input_file(path, MAX_RAW_FILE_BYTES, "RAW input")?;
-    let (selected, candidate, signature) = read_selected_dcp_profile(path, profile_path)?;
-    let mut loaded = load_raw_file_with_selected_profile(
-        path,
-        signature,
-        Some(selected),
-        Some(candidate.path.clone()),
-    )?;
+    let (applied, candidate, embedded) = read_selected_dcp_profile(path, profile_path)?;
+    let mut loaded = load_raw_file_with_selected_profile(path, embedded, applied)?;
     loaded.available_camera_profiles = vec![candidate];
     Ok(loaded)
 }
@@ -282,25 +294,28 @@ pub(super) fn load_raw_file_with_dcp(path: &Path, profile_path: &Path) -> Result
 pub(super) fn read_selected_dcp_profile(
     raw_path: &Path,
     profile_path: &Path,
-) -> Result<(DcpProfile, CameraProfileCandidate, EmbeddedSignature)> {
+) -> Result<(AppliedProfile, CameraProfileCandidate, EmbeddedProfile)> {
     validate_input_file(profile_path, MAX_DCP_FILE_BYTES, "DCP profile")?;
     let mut selected = DcpProfile::from_path(profile_path)
         .with_context(|| format!("read DCP profile {}", profile_path.display()))?
         .ok_or_else(|| anyhow!("{} is not a DNG camera profile", profile_path.display()))?;
 
-    let raw_signature = read_optional_profile(raw_path)?
-        .map(|raw_profile| raw_profile.camera_calibration_signature);
-    if let Some(signature) = &raw_signature {
-        selected.camera_calibration_signature = signature.clone();
+    let embedded = read_optional_profile(raw_path)?;
+    if let Some(profile) = &embedded {
+        selected.camera_calibration_signature = profile.camera_calibration_signature.clone();
     }
+    let choice = CameraProfileChoice::Dcp(profile_path.to_path_buf());
     let candidate = CameraProfileCandidate {
-        path: profile_path.to_path_buf(),
+        choice: choice.clone(),
         name: dcp_profile_display_name(selected.name.as_deref(), profile_path),
     };
     Ok((
-        selected,
+        AppliedProfile {
+            dcp: selected,
+            choice,
+        },
         candidate,
-        EmbeddedSignature::Read(raw_signature.flatten()),
+        EmbeddedProfile::Read(embedded.map(Arc::new)),
     ))
 }
 
@@ -367,9 +382,8 @@ pub(super) fn read_optional_profile(path: &Path) -> Result<Option<DcpProfile>> {
 
 fn load_raw_file_with_selected_profile(
     path: &Path,
-    signature: EmbeddedSignature,
-    dcp_profile: Option<DcpProfile>,
-    profile_source: Option<PathBuf>,
+    embedded: EmbeddedProfile,
+    applied: AppliedProfile,
 ) -> Result<LoadedRaw> {
     validate_input_file(path, MAX_RAW_FILE_BYTES, "RAW input")?;
     let (source_metadata, as_shot_white_xy, ctx) =
@@ -385,14 +399,8 @@ fn load_raw_file_with_selected_profile(
         })?;
     let samples = unpack_sensor(&ctx, path)?;
 
-    let mut loaded = loaded_raw_from_context(
-        &ctx,
-        &samples,
-        as_shot_white_xy,
-        signature,
-        dcp_profile,
-        profile_source,
-    )?;
+    let mut loaded =
+        loaded_raw_from_context(&ctx, &samples, as_shot_white_xy, embedded, Some(applied))?;
     merge_exif_capture_metadata(&mut loaded.capture_metadata, source_metadata);
     Ok(loaded)
 }
@@ -685,16 +693,15 @@ fn unpack_sensor(ctx: &LibRawContext, path: &Path) -> Result<UnpackedSensor> {
 }
 
 /// Builds the `LoadedRaw` from an opened context and the `samples` of its
-/// sensor ([`unpack_sensor`]), with `dcp_profile`, read from `profile_source` and matched against
-/// `signature`, or the RAW's own colour data. `as_shot_white_xy` is the
+/// sensor ([`unpack_sensor`]), with the camera profile `applied`, chosen beside
+/// the `embedded` one, or the RAW's own matrices. `as_shot_white_xy` is the
 /// DNG's AsShotWhiteXY ([`read_dng_as_shot_white_xy`]).
 fn loaded_raw_from_context(
     ctx: &LibRawContext,
     samples: &UnpackedSensor,
     as_shot_white_xy: Option<[f32; 2]>,
-    signature: EmbeddedSignature,
-    dcp_profile: Option<DcpProfile>,
-    profile_source: Option<PathBuf>,
+    embedded: EmbeddedProfile,
+    applied: Option<AppliedProfile>,
 ) -> Result<LoadedRaw> {
     let raw = ctx.data();
     let rawdata = &raw.rawdata;
@@ -892,12 +899,11 @@ fn loaded_raw_from_context(
     )?;
     let baseline_exposure = valid_baseline_exposure(color.dng_levels.baseline_exposure)
         .or_else(|| (iparams.dng_version != 0).then_some(0.0));
-    let (wb_coeffs, decoder_color, dcp_profile, profile_source) = if monochrome {
+    let (wb_coeffs, decoder_color, applied) = if monochrome {
         // No colour: no white balance and no camera profile.
         (
             [1.0; 4],
             DecoderColor::Monochrome { baseline_exposure },
-            None,
             None,
         )
     } else {
@@ -907,7 +913,7 @@ fn loaded_raw_from_context(
             color.cam_mul,
             as_shot_white_xy,
             cdesc,
-            dcp_profile.as_ref(),
+            applied.as_ref().map(|applied| &applied.dcp),
         );
         (
             canonicalize_f32x4(physical_wb, cfa_map),
@@ -918,17 +924,16 @@ fn loaded_raw_from_context(
                 baseline_exposure,
                 embedded_icc: embedded_camera_icc(color)?,
             })),
-            dcp_profile,
-            profile_source,
+            applied,
         )
     };
     let color_source = ProfileColorSource::new(
         &c_array_to_string(&iparams.make),
         &c_array_to_string(&iparams.model),
-        signature,
+        embedded,
         decoder_color,
     );
-    let profile_color = color_source.resolve(dcp_profile, profile_source)?;
+    let profile_color = color_source.resolve(applied)?;
     let (white_levels, sensor_saturation) = resolve_sensor_levels(
         nominal_white_levels,
         black_levels,

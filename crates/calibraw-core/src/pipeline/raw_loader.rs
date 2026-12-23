@@ -23,7 +23,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::ops::{Index, RangeInclusive};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 mod binned_sensor;
@@ -120,14 +120,16 @@ impl CameraProfileMode {
         }
     }
 
-    pub const fn prefers_external_dcp(self) -> bool {
+    /// Whether a photo without a chosen profile takes one that matches it.
+    pub const fn uses_dcp_by_default(self) -> bool {
         matches!(self, Self::DcpProfiles)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CameraProfileCandidate {
-    pub path: PathBuf,
+    /// A DCP or the DNG's own profile.
+    pub choice: CameraProfileChoice,
     pub name: String,
 }
 

@@ -28,7 +28,7 @@ use rawler::tags::{DngTag, TiffCommonTag};
 use std::{
     collections::HashMap,
     panic::{catch_unwind, AssertUnwindSafe},
-    path::{Path, PathBuf},
+    path::Path,
     rc::Rc,
     sync::Arc,
 };
@@ -725,12 +725,11 @@ fn metadata(decoder: &dyn Decoder, source: &RawSource) -> RawMetadata {
         })
 }
 
-/// The camera profile a decode applies, read from `source` and matched
-/// against `signature`; `None` for the photo's own colour data.
+/// The camera profile a decode applies, `None` for the photo's own matrices, and the
+/// `embedded` one it was chosen beside.
 struct ChosenProfile {
-    signature: shared::EmbeddedSignature,
-    profile: Option<DcpProfile>,
-    source: Option<PathBuf>,
+    embedded: shared::EmbeddedProfile,
+    applied: Option<shared::AppliedProfile>,
 }
 
 fn adapt(
@@ -808,8 +807,7 @@ fn adapt(
                 baseline_exposure: color.baseline_exposure,
             },
             ChosenProfile {
-                profile: None,
-                source: None,
+                applied: None,
                 ..chosen
             },
         )
@@ -834,7 +832,7 @@ fn adapt(
                 [1.0; 4],
                 *b"RGBG",
                 Some(&embedded),
-                chosen.profile.as_ref(),
+                chosen.applied.as_ref().map(|applied| &applied.dcp),
                 color.analog_balance,
             )
             .ok()
@@ -875,8 +873,8 @@ fn adapt(
         (wb_coeffs, decoder_color, chosen)
     };
     let color_source =
-        ProfileColorSource::new(&image.make, &image.model, chosen.signature, decoder_color);
-    let profile_color = color_source.resolve(chosen.profile, chosen.source)?;
+        ProfileColorSource::new(&image.make, &image.model, chosen.embedded, decoder_color);
+    let profile_color = color_source.resolve(chosen.applied)?;
     let capture_metadata = capture_metadata(path, &md);
     let [width, height] = geometry.dimensions();
     let pixels = validate_raw_dimensions(width, height)?;
@@ -1169,14 +1167,13 @@ pub(super) fn load_raw_file_with_profile_selection(
         let samples = validate_layout(&input)?;
         let opcodes = opcode_list_2(&input.raw)?;
         let image = decode(path, &input, samples)?;
-        let (signature, selection) =
+        let (embedded, selection) =
             shared::resolve_camera_profiles(path, mode, folder, choice, &image.make, &image.model)?;
         let color = CameraColor::from_dng(path, &input)?;
         let md = metadata(&*input.decoder, &input.source);
         let chosen = ChosenProfile {
-            signature,
-            profile: selection.profile,
-            source: selection.source,
+            embedded,
+            applied: selection.applied,
         };
         let mut loaded = adapt(image, input.geometry, opcodes, color, md, path, chosen)?;
         record_pentax_dng_lens(&mut loaded, &input.root);
@@ -1196,12 +1193,11 @@ pub(super) fn load_proprietary_raw_file_with_profile_selection(
 ) -> Result<LoadedRaw> {
     guarded(|| {
         let (image, geometry, color, md) = decode_proprietary(path)?;
-        let (signature, selection) =
+        let (embedded, selection) =
             shared::resolve_camera_profiles(path, mode, folder, choice, &image.make, &image.model)?;
         let chosen = ChosenProfile {
-            signature,
-            profile: selection.profile,
-            source: selection.source,
+            embedded,
+            applied: selection.applied,
         };
         let mut loaded = adapt(image, geometry, &[], color, md, path, chosen)?;
         set_profile_candidates(&mut loaded, selection.candidates);
@@ -1217,13 +1213,11 @@ pub(super) fn load_proprietary_raw_file_with_dcp(
     profile_path: &Path,
 ) -> Result<LoadedRaw> {
     guarded(|| {
-        let (profile, candidate, signature) =
-            shared::read_selected_dcp_profile(path, profile_path)?;
+        let (applied, candidate, embedded) = shared::read_selected_dcp_profile(path, profile_path)?;
         let (image, geometry, color, md) = decode_proprietary(path)?;
         let chosen = ChosenProfile {
-            signature,
-            profile: Some(profile),
-            source: Some(candidate.path.clone()),
+            embedded,
+            applied: Some(applied),
         };
         let mut loaded = adapt(image, geometry, &[], color, md, path, chosen)?;
         set_profile_candidates(&mut loaded, vec![candidate]);
@@ -1290,22 +1284,17 @@ pub(super) fn load_raw_file_with_dcp(path: &Path, profile_path: &Path) -> Result
         });
         let image = decode(path, &input, samples)?;
         let md = metadata(&*input.decoder, &input.source);
+        let choice = CameraProfileChoice::Dcp(profile_path.to_owned());
         let chosen = ChosenProfile {
-            signature: shared::EmbeddedSignature::Read(
-                color.embedded.camera_calibration_signature.clone(),
-            ),
-            profile: Some(profile),
-            source: Some(profile_path.to_owned()),
+            embedded: shared::EmbeddedProfile::Read(Some(Arc::new(color.embedded.clone()))),
+            applied: Some(shared::AppliedProfile {
+                dcp: profile,
+                choice: choice.clone(),
+            }),
         };
         let mut loaded = adapt(image, input.geometry, opcodes, color, md, path, chosen)?;
         record_pentax_dng_lens(&mut loaded, &input.root);
-        set_profile_candidates(
-            &mut loaded,
-            vec![CameraProfileCandidate {
-                path: profile_path.to_owned(),
-                name,
-            }],
-        );
+        set_profile_candidates(&mut loaded, vec![CameraProfileCandidate { choice, name }]);
         Ok(loaded)
     })
 }

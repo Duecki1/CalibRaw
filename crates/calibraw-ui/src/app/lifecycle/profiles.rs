@@ -199,11 +199,11 @@ impl CalibRawApp {
             self.ui.notice = Some(tr("Open a RAW before choosing a camera profile.").to_owned());
             return;
         };
-        if let CameraProfileChoice::Dcp(selected) = &selection {
+        if let CameraProfileChoice::Dcp(_) = &selection {
             let is_available = self.develop.loaded_raw.as_ref().is_some_and(|raw| {
                 raw.available_camera_profiles
                     .iter()
-                    .any(|candidate| candidate.path == *selected)
+                    .any(|candidate| candidate.choice == selection)
             });
             if !is_available {
                 self.report_error(ErrorKind::CameraProfile, tr("That DCP is no longer available for the current camera. Refresh the profile folder and reopen the RAW.")

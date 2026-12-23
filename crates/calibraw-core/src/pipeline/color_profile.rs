@@ -211,6 +211,14 @@ impl DcpProfile {
             == self.calibration_signature.as_deref().unwrap_or_default()
     }
 
+    /// Whether it renders a photo otherwise than its matrices alone do.
+    pub fn has_look(&self) -> bool {
+        self.hue_sat_maps.iter().any(Option::is_some)
+            || self.look_table.is_some()
+            || self.tone_curve.is_some()
+            || self.baseline_exposure_offset != 0.0
+    }
+
     pub fn interpolated_hue_sat_map(&self, weight: f32) -> Option<HsvMap> {
         match (&self.hue_sat_maps[0], &self.hue_sat_maps[1]) {
             (Some(a), Some(b)) => HsvMap::interpolate(a, b, weight)

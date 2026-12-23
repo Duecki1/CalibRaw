@@ -10,8 +10,8 @@
 //! A camera profile changes only how the samples' colour is read, so one
 //! entry serves every camera-profile request: the decode itself for the
 //! request it was decoded for, and a copy sharing its samples for another
-//! (`LoadedRaw::with_camera_profile_selection`). Only a decode that read the
-//! RAW's calibration signature can match DCPs; one decoded with the embedded
+//! (`LoadedRaw::with_camera_profile_selection`). Only a decode that read a
+//! DNG's own profile can give it or match DCPs; one decoded with the embedded
 //! matrix alone serves only requests for the embedded matrix.
 //!
 //! Decodes are single-flight: asking for an entry that another thread is
@@ -37,7 +37,7 @@ pub(crate) struct DecodeRequest {
 }
 
 impl DecodeRequest {
-    /// Whether the decode reads the RAW's calibration signature, which
+    /// Whether the decode reads a DNG's own profile, which applying it or
     /// matching a DCP needs.
     fn matches_dcps(&self) -> bool {
         self.mode != CameraProfileMode::MatrixOnly

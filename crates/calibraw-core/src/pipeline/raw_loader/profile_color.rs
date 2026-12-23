@@ -1,7 +1,7 @@
 //! The colour a camera profile gives a decoded photo, and changing it
 //! without decoding the photo again.
 //!
-//! A camera profile (a DCP, or the photo's own matrix) never changes the
+//! A camera profile (a DCP, a DNG's own, or the photo's matrix alone) never changes the
 //! sensor samples, only how their colour is read: the camera-to-working
 //! matrix, the profile's tables and tone curve, and the white-balance model.
 //! A decode keeps what it read the colour from ([`ProfileColorSource`]), so
@@ -17,8 +17,9 @@ pub struct ProfileColor {
     /// Camera RGB to linear Rec.2020 at the as-shot white.
     pub cam_to_srgb: [[f32; 4]; 3],
     pub camera_profile: CameraProfile,
-    /// The DCP file applied; `None` for the photo's own colour data.
-    pub camera_profile_source: Option<PathBuf>,
+    /// The choice that gives this colour in any profile mode, never
+    /// [`CameraProfileChoice::Automatic`].
+    pub profile_choice: CameraProfileChoice,
     /// Moves the matrix and the profile's table weight with the white
     /// balance; `None` where temperature and tint do not apply.
     pub white_balance_model: Option<CameraWhiteBalanceModel>,
@@ -35,7 +36,7 @@ impl Default for ProfileColor {
                 [0.0, 0.0, 1.0, 0.0],
             ],
             camera_profile: CameraProfile::default(),
-            camera_profile_source: None,
+            profile_choice: CameraProfileChoice::EmbeddedMatrix,
             white_balance_model: None,
         }
     }

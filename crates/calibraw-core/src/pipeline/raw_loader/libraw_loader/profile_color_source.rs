@@ -6,34 +6,48 @@
 use super::*;
 use crate::pipeline::raw_loader::ProfileColor;
 
-/// The calibration signature of a profile embedded in the RAW, which a chosen
-/// DCP's calibration matrices are matched to.
+/// The camera profile a DNG holds.
 #[derive(Clone, Debug)]
-pub(in crate::pipeline::raw_loader) enum EmbeddedSignature {
-    /// Not read, because the decode could not choose a DCP
+pub(in crate::pipeline::raw_loader) enum EmbeddedProfile {
+    /// Not read, because the decode could not choose a profile
     /// ([`CameraProfileMode::MatrixOnly`]).
     Unread,
-    Read(Option<String>),
+    Read(Option<Arc<DcpProfile>>),
 }
 
-/// The signature `mode` matches DCPs against for the RAW at `path`.
-pub(in crate::pipeline::raw_loader) fn read_embedded_signature(
-    path: &Path,
-    mode: CameraProfileMode,
-) -> Result<EmbeddedSignature> {
-    Ok(match mode {
-        CameraProfileMode::Automatic | CameraProfileMode::DcpProfiles => EmbeddedSignature::Read(
-            read_optional_profile(path)?.and_then(|profile| profile.camera_calibration_signature),
-        ),
-        CameraProfileMode::MatrixOnly => EmbeddedSignature::Unread,
-    })
+impl EmbeddedProfile {
+    /// Reads the profile of the RAW at `path` if `mode` can choose one.
+    pub(in crate::pipeline::raw_loader) fn read(
+        path: &Path,
+        mode: CameraProfileMode,
+    ) -> Result<Self> {
+        Ok(match mode {
+            CameraProfileMode::Automatic | CameraProfileMode::DcpProfiles => {
+                Self::Read(read_optional_profile(path)?.map(Arc::new))
+            }
+            CameraProfileMode::MatrixOnly => Self::Unread,
+        })
+    }
+
+    pub(in crate::pipeline::raw_loader) fn profile(&self) -> Option<&DcpProfile> {
+        match self {
+            Self::Unread => None,
+            Self::Read(profile) => profile.as_deref(),
+        }
+    }
+}
+
+/// A camera profile a decode applies, and the choice that names it.
+#[derive(Clone, Debug)]
+pub(in crate::pipeline::raw_loader) struct AppliedProfile {
+    pub(in crate::pipeline::raw_loader) dcp: DcpProfile,
+    pub(in crate::pipeline::raw_loader) choice: CameraProfileChoice,
 }
 
 /// The camera profile a decode applies, and the profiles it could apply.
 pub(in crate::pipeline::raw_loader) struct CameraProfileSelection {
-    pub(in crate::pipeline::raw_loader) profile: Option<DcpProfile>,
-    /// The file of `profile`.
-    pub(in crate::pipeline::raw_loader) source: Option<PathBuf>,
+    /// `None` for the photo's own matrices.
+    pub(in crate::pipeline::raw_loader) applied: Option<AppliedProfile>,
     pub(in crate::pipeline::raw_loader) candidates: Vec<CameraProfileCandidate>,
 }
 
@@ -79,7 +93,7 @@ pub(in crate::pipeline::raw_loader) enum DecoderColor {
 pub struct ProfileColorSource {
     camera_make: String,
     camera_model: String,
-    signature: EmbeddedSignature,
+    embedded: EmbeddedProfile,
     decoder: DecoderColor,
 }
 
@@ -87,24 +101,26 @@ impl ProfileColorSource {
     pub(in crate::pipeline::raw_loader) fn new(
         camera_make: &str,
         camera_model: &str,
-        signature: EmbeddedSignature,
+        embedded: EmbeddedProfile,
         decoder: DecoderColor,
     ) -> Self {
         Self {
             camera_make: camera_make.to_owned(),
             camera_model: camera_model.to_owned(),
-            signature,
+            embedded,
             decoder,
         }
     }
 
-    /// The colour `profile`, read from `source`, gives the photo; the
-    /// photo's own colour data without one.
+    /// The colour `applied` gives the photo; the photo's own matrices without one.
     pub(in crate::pipeline::raw_loader) fn resolve(
         &self,
-        profile: Option<DcpProfile>,
-        source: Option<PathBuf>,
+        applied: Option<AppliedProfile>,
     ) -> Result<ProfileColor> {
+        let (profile, profile_choice) = match applied {
+            Some(AppliedProfile { dcp, choice }) => (Some(dcp), choice),
+            None => (None, CameraProfileChoice::EmbeddedMatrix),
+        };
         let (cam_to_srgb, white_balance_model, camera_profile) = match &self.decoder {
             DecoderColor::LibRaw(inputs) => {
                 let LibRawColorInputs {
@@ -166,7 +182,7 @@ impl ProfileColorSource {
                 return Ok(ProfileColor {
                     cam_to_srgb: identity,
                     camera_profile,
-                    camera_profile_source: None,
+                    profile_choice: CameraProfileChoice::EmbeddedMatrix,
                     white_balance_model: None,
                 });
             }
@@ -174,14 +190,14 @@ impl ProfileColorSource {
         Ok(ProfileColor {
             cam_to_srgb,
             camera_profile,
-            camera_profile_source: source,
+            profile_choice,
             white_balance_model,
         })
     }
 
     /// The colour and profile list a decode with `mode`, `profile_folder`
     /// and `choice` gives the photo. `None` when the decode did not
-    /// read what that needs: the embedded signature, unread in
+    /// read what that needs: the embedded profile, unread in
     /// [`CameraProfileMode::MatrixOnly`].
     pub(in crate::pipeline::raw_loader) fn select(
         &self,
@@ -192,25 +208,24 @@ impl ProfileColorSource {
         if matches!(self.decoder, DecoderColor::Monochrome { .. }) {
             // No camera profile applies, so every mode gives the same colour.
             return Some(
-                self.resolve(None, None)
+                self.resolve(None)
                     .map(|color| (Arc::new(color), Vec::new())),
             );
         }
-        let signature = match (mode, &self.signature) {
-            (CameraProfileMode::MatrixOnly, _) => None,
-            (_, EmbeddedSignature::Read(signature)) => signature.clone(),
-            (_, EmbeddedSignature::Unread) => return None,
-        };
+        if mode != CameraProfileMode::MatrixOnly && matches!(self.embedded, EmbeddedProfile::Unread)
+        {
+            return None;
+        }
         let selection = select_camera_profiles(
             mode,
             profile_folder,
             choice,
             &self.camera_make,
             &self.camera_model,
-            signature,
+            self.embedded.profile(),
         );
         Some(
-            self.resolve(selection.profile, selection.source)
+            self.resolve(selection.applied)
                 .map(|color| (Arc::new(color), selection.candidates)),
         )
     }

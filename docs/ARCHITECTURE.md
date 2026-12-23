@@ -158,8 +158,10 @@ change that establishes a boundary, not in advance.
   memory (`LoadedRaw::with_camera_profile_selection`), sharing its
   `SensorSamples`, exactly as decoding with that profile would apply it. One
   `DecodedRawCache` entry therefore serves every camera-profile request; only
-  a decode with the embedded matrix alone, which did not read the RAW's
-  calibration signature, cannot serve requests that match DCPs.
+  a decode with the embedded matrix alone, which did not read a DNG's own
+  profile, cannot serve requests for that profile or a DCP. A DNG's own
+  profile, when it holds more than matrices, is offered beside the matching
+  DCPs (`CameraProfileChoice`) and is the fallback of DCP mode.
 - Camera match (`pipeline/camera_look/` in `calibraw-core`) fits a RAW to its
   embedded JPEG. It compares the as-shot fit with a fit using bounded red
   and blue gains relative to green. Both use the same held-out pixels.

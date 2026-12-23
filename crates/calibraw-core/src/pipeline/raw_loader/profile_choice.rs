@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 /// The saved form of [`CameraProfileChoice::EmbeddedMatrix`]: the profile folder itself.
 const SAVED_EMBEDDED_MATRIX: &str = ".";
+/// The saved form of [`CameraProfileChoice::EmbeddedProfile`]. No DCP file has this name.
+const SAVED_EMBEDDED_PROFILE: &str = "<embedded>";
 
 /// Where a photo's colour comes from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -13,6 +15,8 @@ pub enum CameraProfileChoice {
     Automatic,
     /// The photo's own camera matrices, in any profile mode.
     EmbeddedMatrix,
+    /// The camera profile a DNG holds, with its tables and tone curve.
+    EmbeddedProfile,
     /// A DCP file of the profile folder.
     Dcp(PathBuf),
 }
@@ -27,6 +31,9 @@ impl CameraProfileChoice {
         if saved == Path::new(SAVED_EMBEDDED_MATRIX) {
             return Self::EmbeddedMatrix;
         }
+        if saved == Path::new(SAVED_EMBEDDED_PROFILE) {
+            return Self::EmbeddedProfile;
+        }
         folder.map_or(Self::Automatic, |folder| Self::Dcp(folder.join(saved)))
     }
 
@@ -36,6 +43,7 @@ impl CameraProfileChoice {
         match self {
             Self::Automatic => None,
             Self::EmbeddedMatrix => Some(PathBuf::from(SAVED_EMBEDDED_MATRIX)),
+            Self::EmbeddedProfile => Some(PathBuf::from(SAVED_EMBEDDED_PROFILE)),
             Self::Dcp(path) => path
                 .strip_prefix(folder?)
                 .ok()

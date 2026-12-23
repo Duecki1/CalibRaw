@@ -1007,7 +1007,7 @@ impl Sidebar {
     }
 
     /// The Camera profile card: a dropdown of automatic selection, the RAW's
-    /// embedded matrix and the matching DCPs. Resting the pointer on one in
+    /// embedded matrix, a DNG's embedded profile and the matching DCPs. Resting the pointer on one in
     /// the open menu previews it. A profile with a tone curve adds a switch
     /// that renders with it or with the sigmoid.
     fn show_camera_profile_selector(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
@@ -1095,25 +1095,17 @@ const PROFILE_COMBO_WIDTH: f32 = 160.0;
 
 /// The rows of the Camera profile card for `raw` with `selected` chosen:
 /// automatic selection, which names the profile it applies, the embedded
-/// matrix, and each matching DCP.
+/// matrix, the DNG's own profile and each matching DCP.
 fn camera_profile_items(
     raw: &LoadedRaw,
     selected: &CameraProfileChoice,
 ) -> Vec<PreviewListItem<CameraProfileChoice>> {
     let candidates = &raw.available_camera_profiles;
     let automatic = if *selected == CameraProfileChoice::Automatic {
-        let active_name = raw
-            .profile_color
-            .camera_profile_source
-            .as_ref()
-            .and_then(|active| {
-                candidates
-                    .iter()
-                    .find(|candidate| candidate.path == *active)
-                    .map(|candidate| candidate.name.clone())
-            })
-            .or_else(|| raw.profile_color.camera_profile.name.clone())
-            .unwrap_or_else(|| tr("Embedded Matrix").to_owned());
+        let active_name = candidates
+            .iter()
+            .find(|candidate| candidate.choice == raw.profile_color.profile_choice)
+            .map_or(tr("Embedded Matrix"), |candidate| &candidate.name);
         tr_fmt("Automatic — {profile}", &[("profile", &active_name)])
     } else {
         tr("Automatic").to_owned()
@@ -1127,10 +1119,11 @@ fn camera_profile_items(
         item(CameraProfileChoice::EmbeddedMatrix, tr("Embedded Matrix")),
     ];
     items.extend(candidates.iter().map(|candidate| {
-        item(
-            CameraProfileChoice::Dcp(candidate.path.clone()),
-            &candidate.name,
-        )
+        let name = match &candidate.choice {
+            CameraProfileChoice::EmbeddedProfile => tr("Embedded Profile"),
+            _ => &candidate.name,
+        };
+        item(candidate.choice.clone(), name)
     }));
     items
 }

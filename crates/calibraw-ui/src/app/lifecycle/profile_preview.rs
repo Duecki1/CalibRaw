@@ -6,7 +6,7 @@
 //! decoding again (`DecodedRaw::original_for`), and its preview stays until
 //! the document has it, so the photo does not flash back meanwhile.
 
-use super::document_load::selection_decode_request;
+use super::document_load::decode_request;
 use super::*;
 use crate::app::hover_preview::HoverPreview;
 use crate::pipeline::{ProfileColor, PREVIEWED_PROFILE_BYTES};
@@ -147,7 +147,7 @@ impl CalibRawApp {
         let Some(raw) = self.develop.original_raw.clone() else {
             return;
         };
-        let request = selection_decode_request(choice.clone(), &self.camera_profile_settings());
+        let request = decode_request(choice.clone(), &self.camera_profile_settings());
         let receiver = spawn_ui_worker(&self.egui_ctx, move || previewable_color(&raw, &request));
         self.develop.profile_preview.loading = Some((choice, receiver));
     }

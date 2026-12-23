@@ -4,9 +4,9 @@ use super::{
     COLOR_DENOISE_ENTRY_POINTS, DETAIL_PYRAMID_LEVELS,
 };
 use crate::pipeline::{
-    build_proxy, AiDenoisedImage, CameraColorModel, CameraProfile, CameraWhiteBalanceModel,
-    CfaKind, CompactPixelMap, ExposureParams, LinearSampleFormat, LoadedRaw, MaskEffect, MaskStack,
-    ProfileColor, ProxySpec, RasterClipping, SensorSaturation,
+    build_proxy, AiDenoisedImage, CameraColorModel, CameraProfile, CameraProfileChoice,
+    CameraWhiteBalanceModel, CfaKind, CompactPixelMap, ExposureParams, LinearSampleFormat,
+    LoadedRaw, MaskEffect, MaskStack, ProfileColor, ProxySpec, RasterClipping, SensorSaturation,
 };
 
 /// Composes `shader` the way production does for `quality` with the effects
@@ -239,7 +239,7 @@ fn highlight_consistency_raw(width: u32, height: u32) -> LoadedRaw {
                 [0.0, 0.0, 1.0, 0.0],
             ],
             camera_profile: CameraProfile::default(),
-            camera_profile_source: None,
+            profile_choice: CameraProfileChoice::EmbeddedMatrix,
             white_balance_model: None,
         }),
         color_source: None,
