@@ -99,6 +99,12 @@ const PEOPLE_PHOTO: Photo = Photo {
     path: "../TestFiles/hair/1094425.RW2",
     sha256: "0bd06d1597fd467718629244fc561bed8ae56ea38ac65c1c7d079682c4459a44",
 };
+/// A lake that mirrors the sky, below hills: High's first look takes parts of
+/// it for sky. A Fujifilm RAW in the `TestFiles` folder.
+const LAKE_PHOTO: Photo = Photo {
+    path: "../TestFiles/5083704748.raf",
+    sha256: "cfc70904f37f2a60d5cc39246a09dd218f0d2d7c2e1cbdf8942fd72ba2f32e7a",
+};
 const BAYER_RAW: Photo = Photo {
     path: "Demo1/DSC00950.arw",
     sha256: "91762691cba4b6653848eef8deebf30d956bab9b7c44192272fc008ba9e4b5e4",
@@ -174,26 +180,42 @@ fn subject_high_float32() {
 #[ignore = "needs CALIBRAW_PARITY_PHOTOS, the SkySeg model and ONNX Runtime"]
 fn sky() {
     let harness = Harness::lock();
-    let output = harness.sky_job(SkyMaskQuality::Low, None);
+    let output = harness.sky_job(harness.scene(), SkyMaskQuality::Low, None);
     harness.check("sky", Tolerance::MaskIou(0.995), &output);
 }
 
 /// DA3Metric-Large's sky at its largest input, then the same mask from scene
-/// depth the photo already has at that size, which runs no model.
+/// depth the photo already has at that size.
 #[test]
 #[ignore = "needs CALIBRAW_PARITY_PHOTOS, the depth model and ONNX Runtime"]
 fn sky_high() {
     let harness = Harness::lock();
-    let quality = SkyMaskQuality::High;
-    let output = harness.sky_job(quality, None);
-    harness.check("sky-high", Tolerance::MaskIou(0.995), &output);
+    sky_high_case(&harness, "sky-high", harness.scene());
+    let coarse = harness.scene_depth(harness.scene(), SceneDepthQuality::Low);
+    assert!(
+        SkyMaskQuality::High.sky_of(&coarse).is_none(),
+        "Low depth is too coarse"
+    );
+}
 
-    let depth = harness.scene_depth(SceneDepthQuality::High);
+/// The same with false sky in a lake, which the second look removes.
+#[test]
+#[ignore = "needs CALIBRAW_PARITY_PHOTOS, the depth model and ONNX Runtime"]
+fn sky_high_lake() {
+    let harness = Harness::lock();
+    let lake = harness.raw_preview(&LAKE_PHOTO);
+    sky_high_case(&harness, "sky-high-lake", &lake);
+}
+
+fn sky_high_case(harness: &Harness, name: &str, scene: &RgbaImage) {
+    let quality = SkyMaskQuality::High;
+    let output = harness.sky_job(scene, quality, None);
+    harness.check(name, Tolerance::MaskIou(0.995), &output);
+
+    let depth = harness.scene_depth(scene, SceneDepthQuality::High);
     let sky = quality.sky_of(&depth).expect("High depth holds High's sky");
-    let reused = harness.sky_job(quality, Some(sky.clone()));
-    harness.check("sky-high", Tolerance::MaskIou(0.995), &reused);
-    let coarse = harness.scene_depth(SceneDepthQuality::Low);
-    assert!(quality.sky_of(&coarse).is_none(), "Low depth is too coarse");
+    let reused = harness.sky_job(scene, quality, Some(sky.clone()));
+    harness.check(name, Tolerance::MaskIou(0.995), &reused);
 }
 
 /// DA3Metric-Large at Low quality (504 px): disparity, sky, octahedral normals
@@ -555,18 +577,20 @@ impl Harness {
         SCENE.get_or_init(|| self.scaled(&SCENE_PHOTO))
     }
 
-    /// `PEOPLE_PHOTO`'s embedded preview at up to `SCENE_EDGE`, decoded
-    /// once per process: a RAW, whose preview the CPU decodes the same way
-    /// on every machine, unlike a GPU render.
+    /// `PEOPLE_PHOTO`'s preview, decoded once per process.
     fn people_scene(&self) -> &'static RgbaImage {
         static PEOPLE: OnceLock<RgbaImage> = OnceLock::new();
-        PEOPLE.get_or_init(|| {
-            let path = self.photo(&PEOPLE_PHOTO);
-            let preview = load_raw_embedded_thumbnail(&path, SCENE_EDGE)
-                .unwrap_or_else(|error| panic!("preview of {}: {error:#}", path.display()));
-            RgbaImage::from_raw(preview.width, preview.height, preview.rgba)
-                .expect("a preview holds width x height RGBA pixels")
-        })
+        PEOPLE.get_or_init(|| self.raw_preview(&PEOPLE_PHOTO))
+    }
+
+    /// A RAW's embedded preview at up to `SCENE_EDGE`, which the CPU decodes
+    /// the same way on every machine, unlike a GPU render.
+    fn raw_preview(&self, photo: &Photo) -> RgbaImage {
+        let path = self.photo(photo);
+        let preview = load_raw_embedded_thumbnail(&path, SCENE_EDGE)
+            .unwrap_or_else(|error| panic!("preview of {}: {error:#}", path.display()));
+        RgbaImage::from_raw(preview.width, preview.height, preview.rgba)
+            .expect("a preview holds width x height RGBA pixels")
     }
 
     fn scaled(&self, photo: &Photo) -> RgbaImage {
@@ -613,17 +637,22 @@ impl Harness {
         self.probability(AiMaskWorkerRequest {
             subject_quality,
             subject_precision,
-            ..self.mask_request(model, model_path)
+            ..self.mask_request(self.scene(), model, model_path)
         })
     }
 
-    /// The sky job at `quality`, or from `known_sky` without a model.
-    fn sky_job(&self, sky_quality: SkyMaskQuality, known_sky: Option<MaskImage>) -> Output {
+    /// The sky job at `quality`, or from `known_sky`.
+    fn sky_job(
+        &self,
+        scene: &RgbaImage,
+        sky_quality: SkyMaskQuality,
+        known_sky: Option<MaskImage>,
+    ) -> Output {
         let model_path = self.models.join(sky_quality.model().cache_filename);
         self.probability(AiMaskWorkerRequest {
             sky_quality,
             known_sky,
-            ..self.mask_request(AiMaskModel::Sky, model_path)
+            ..self.mask_request(scene, AiMaskModel::Sky, model_path)
         })
     }
 
@@ -637,23 +666,27 @@ impl Harness {
 
     /// The depth job at `quality`, without EXIF focal length.
     fn depth_job(&self, quality: SceneDepthQuality) -> Output {
-        Output::scene_depth(&self.scene_depth(quality))
+        Output::scene_depth(&self.scene_depth(self.scene(), quality))
     }
 
-    fn scene_depth(&self, scene_depth_quality: SceneDepthQuality) -> SceneDepth {
+    fn scene_depth(&self, scene: &RgbaImage, scene_depth_quality: SceneDepthQuality) -> SceneDepth {
         let model_path = self.models.join(depth::MODEL.cache_filename);
         let AiMaskResult::SceneDepth(depth) = run_mask_job(AiMaskWorkerRequest {
             scene_depth_quality,
-            ..self.mask_request(AiMaskModel::Depth, model_path)
+            ..self.mask_request(scene, AiMaskModel::Depth, model_path)
         }) else {
             panic!("the depth job returns scene depth");
         };
         depth
     }
 
-    /// A `model` job on the scene at every default quality.
-    fn mask_request(&self, model: AiMaskModel, model_path: PathBuf) -> AiMaskWorkerRequest {
-        let scene = self.scene();
+    /// A `model` job on `scene` at every default quality.
+    fn mask_request(
+        &self,
+        scene: &RgbaImage,
+        model: AiMaskModel,
+        model_path: PathBuf,
+    ) -> AiMaskWorkerRequest {
         AiMaskWorkerRequest {
             model,
             subject_quality: Default::default(),

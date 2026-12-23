@@ -2,9 +2,12 @@
 //! depth model predicts beside the depth at High.
 
 use super::depth::{self, SceneDepthQuality};
+use super::false_sky::{DoubtfulSky, SECOND_LOOK};
 use super::masks::mask_model_retention;
 use super::{mask_refine, normalized_rgb_input};
+use crate::placement::FallbackSession;
 use crate::registry::{AiModel, ModelInfo};
+use crate::run_times;
 use crate::slot::with_model_session;
 use anyhow::{Context, Result};
 use calibraw_core::pipeline::{MaskImage, SceneDepth, SceneNormalEncoding};
@@ -23,7 +26,8 @@ pub enum SkyMaskQuality {
     /// SkySeg U2Net at 320 px.
     #[default]
     Low,
-    /// The scene depth model at [`Self::DEPTH_QUALITY`].
+    /// The scene depth model at [`Self::DEPTH_QUALITY`], without the false
+    /// sky below the real one (`false_sky`).
     High,
 }
 
@@ -68,9 +72,9 @@ impl SkyMaskQuality {
         self.ai_model().spec().is_present(path)
     }
 
-    /// The sky this quality would predict, where `depth` of the same photo
-    /// already holds it: made by the current scene depth model, at least at
-    /// the size this quality runs at.
+    /// The sky this quality predicts at its first look, where `depth` of the
+    /// same photo already holds it: made by the current scene depth model, at
+    /// least at the size this quality runs at.
     pub fn sky_of(self, depth: &SceneDepth) -> Option<&MaskImage> {
         let sky = depth.sky();
         // Only results of retired models have the older normals
@@ -90,10 +94,46 @@ pub(super) fn sky_mask(
 ) -> Result<Vec<u8>> {
     let sky = match quality {
         SkyMaskQuality::Low => skyseg(model_path, image)?,
-        SkyMaskQuality::High => depth::scene_sky(model_path, SkyMaskQuality::DEPTH_QUALITY, image)?,
+        SkyMaskQuality::High => {
+            let quality = SkyMaskQuality::DEPTH_QUALITY;
+            // Both looks in one lease: phones unload the model after it.
+            depth::with_depth_model(model_path, quality, |model| {
+                let sky = depth::scene_sky(model, quality, image)?;
+                let Some(doubtful) = DoubtfulSky::find(&sky) else {
+                    return Ok(sky);
+                };
+                check_cancelled()?;
+                second_look(model, doubtful, &sky, image)
+            })?
+        }
     };
     check_cancelled()?;
     at_photo_edges(&sky, image)
+}
+
+/// `sky`, the photo's from [`SkyMaskQuality::sky_of`], as High makes it:
+/// without the `doubtful` areas found in it that are false. Loads the model.
+pub(super) fn settled_sky(
+    model_path: &Path,
+    doubtful: DoubtfulSky,
+    sky: &MaskImage,
+    image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
+) -> Result<MaskImage> {
+    depth::with_depth_model(model_path, SECOND_LOOK, |model| {
+        second_look(model, doubtful, sky, image)
+    })
+}
+
+/// The ratings share the time of High's first look with scene depth, which
+/// has no second one, so this one is not counted.
+fn second_look(
+    model: &mut FallbackSession,
+    doubtful: DoubtfulSky,
+    sky: &MaskImage,
+    image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
+) -> Result<MaskImage> {
+    let second = run_times::unrated(|| depth::scene_sky(model, SECOND_LOOK, image))?;
+    doubtful.settle(sky, second)
 }
 
 /// `sky` at the size of `image`, its edges moved onto the photo's.

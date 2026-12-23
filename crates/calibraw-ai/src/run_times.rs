@@ -95,6 +95,15 @@ pub(crate) fn note_run(model: AiModel, device: RunDevice, elapsed: Duration) {
     });
 }
 
+/// Runs `run` without adding its runs to the job on this thread, for work that
+/// only some jobs need and that is not part of its quality's time.
+pub(crate) fn unrated<T>(run: impl FnOnce() -> T) -> T {
+    let job = JOB.take();
+    let result = run();
+    JOB.set(job);
+    result
+}
+
 /// Collects the runs of the job on this thread while it lives.
 pub(crate) struct JobRuns(());
 
