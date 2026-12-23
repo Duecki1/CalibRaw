@@ -71,6 +71,9 @@ where
         }
     }
 
+    /// The value a double-click restores. The slider limits it to its range,
+    /// so a default outside it, such as one that stands for automatic, needs
+    /// the value the slider shows for it instead.
     pub(crate) fn reset_to(self, reset_value: Num) -> Self {
         Self {
             slider: self.slider.reset_to(reset_value),

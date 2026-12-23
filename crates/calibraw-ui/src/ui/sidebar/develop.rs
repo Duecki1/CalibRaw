@@ -750,14 +750,15 @@ impl Sidebar {
                 .step(1.0)
                 .reset_to(defaults.sharpen_amount)
                 .show(ui);
-        // The slider shows the radius the photo renders with; its reset, Radius
-        // 0 below the slider's range, returns to the photo's own.
-        let shown = if exposure.sharpen_radius > 0.0 {
+        // The slider shows the radius the photo renders with. Its reset is the
+        // photo's own, stored as the default Radius 0: a slider's reset stays
+        // within its range, which 0 is below.
+        let photo_radius = capture_radius.clamp(MIN_CAPTURE_RADIUS, MAX_CAPTURE_RADIUS);
+        let mut radius = if exposure.sharpen_radius > 0.0 {
             exposure.sharpen_radius
         } else {
-            capture_radius
+            photo_radius
         };
-        let mut radius = shown;
         if AdjustmentSlider::new(
             tr("Radius"),
             &mut radius,
@@ -765,12 +766,14 @@ impl Sidebar {
         )
         .decimals(2)
         .step(0.01)
-        .reset_to(defaults.sharpen_radius)
+        .reset_to(photo_radius)
         .show(ui)
-            && radius != shown
-            && radius != exposure.sharpen_radius
         {
-            exposure.sharpen_radius = radius;
+            exposure.sharpen_radius = if radius == photo_radius {
+                defaults.sharpen_radius
+            } else {
+                radius
+            };
             changed = true;
         }
         changed |= AdjustmentSlider::new(tr("Detail"), &mut exposure.sharpen_detail, 0.0..=100.0)

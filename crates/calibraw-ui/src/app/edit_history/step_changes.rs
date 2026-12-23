@@ -465,9 +465,25 @@ impl Changes {
             self,
             P::Detail,
             &["Capture sharpening"],
+            &[("Amount", |e| e.sharpen_amount, Format::plain(0))],
+        );
+        // Radius 0 is the photo's own, which its slider shows.
+        let radius = |exposure: &ExposureParams| match raw {
+            Some(raw) if exposure.sharpen_radius <= 0.0 => raw.capture_radius,
+            _ => exposure.sharpen_radius,
+        };
+        self.number(
+            P::Detail,
+            keys(&["Capture sharpening", "Radius"]),
+            radius(before),
+            radius(after),
+            Format::plain(2),
+        );
+        sliders(
+            self,
+            P::Detail,
+            &["Capture sharpening"],
             &[
-                ("Amount", |e| e.sharpen_amount, Format::plain(0)),
-                ("Radius", |e| e.sharpen_radius, Format::plain(2)),
                 ("Detail", |e| e.sharpen_detail, Format::plain(0)),
                 ("Masking", |e| e.sharpen_masking, Format::plain(0)),
             ],
