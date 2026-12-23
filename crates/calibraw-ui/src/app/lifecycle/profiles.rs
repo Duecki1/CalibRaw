@@ -174,7 +174,7 @@ impl CalibRawApp {
 
     pub(crate) fn select_camera_profile_for_current(
         &mut self,
-        selection: Option<PathBuf>,
+        selection: CameraProfileChoice,
         frame: &eframe::Frame,
     ) {
         if self.android_foreground_task_active() {
@@ -199,18 +199,13 @@ impl CalibRawApp {
             self.ui.notice = Some(tr("Open a RAW before choosing a camera profile.").to_owned());
             return;
         };
-        if let Some(selected) = selection.as_ref() {
-            let embedded_matrix = self
-                .preferences
-                .camera_profile_folder
-                .as_ref()
-                .is_some_and(|root| selected == root);
+        if let CameraProfileChoice::Dcp(selected) = &selection {
             let is_available = self.develop.loaded_raw.as_ref().is_some_and(|raw| {
                 raw.available_camera_profiles
                     .iter()
                     .any(|candidate| candidate.path == *selected)
             });
-            if !embedded_matrix && !is_available {
+            if !is_available {
                 self.report_error(ErrorKind::CameraProfile, tr("That DCP is no longer available for the current camera. Refresh the profile folder and reopen the RAW.")
                         .to_owned(),);
                 return;
@@ -219,12 +214,12 @@ impl CalibRawApp {
 
         self.keep_camera_profile_preview_for(&selection);
         self.develop.selected_camera_profile = selection.clone();
-        self.preferences.last_camera_profile = selection
-            .as_ref()
-            .zip(self.preferences.camera_profile_folder.as_ref())
-            .and_then(|(selected, root)| selected.strip_prefix(root).ok())
-            .filter(|relative| !relative.as_os_str().is_empty())
-            .map(std::path::Path::to_path_buf);
+        // Photos opened for the first time start with it. The embedded matrix is a choice
+        // for this photo alone.
+        self.preferences.last_camera_profile = match &selection {
+            CameraProfileChoice::EmbeddedMatrix => None,
+            choice => choice.to_saved(self.preferences.camera_profile_folder.as_deref()),
+        };
         self.persist_performance_settings();
         self.queue_explicit_sidecar_save();
         let edit_override = self.capture_sidecar_edit_state();

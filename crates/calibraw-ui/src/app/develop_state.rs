@@ -854,7 +854,7 @@ pub(crate) struct DevelopState {
     /// A hot pixel removal the source could not be prepared for, which is not
     /// tried again until the edit asks for the other.
     pub(crate) hot_pixels_failed: Option<bool>,
-    pub(crate) selected_camera_profile: Option<PathBuf>,
+    pub(crate) selected_camera_profile: CameraProfileChoice,
     /// The edit's LUT.
     pub(crate) look_lut: Option<crate::luts::LookLut>,
     /// The table of `look_lut` once read; `None` while it is read or when the

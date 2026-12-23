@@ -8,9 +8,9 @@ use super::super::chromatic_aberration::LateralChromaticAberration;
 use super::super::noise::NoiseProfile;
 use super::{
     validate_raw_dimensions, CameraColorModel, CameraProfile, CameraProfileCandidate,
-    CameraProfileMode, CameraWhiteBalanceModel, CfaKind, CompactPixelMap, DngColorEndpoint,
-    LoadedRaw, RasterClipping, RawThumbnail, SensorSaturation, WhiteBalanceRanges,
-    MAX_RAW_FILE_BYTES, MAX_SENSOR_EDGE, MAX_SENSOR_PIXELS,
+    CameraProfileChoice, CameraProfileMode, CameraWhiteBalanceModel, CfaKind, CompactPixelMap,
+    DngColorEndpoint, LoadedRaw, RasterClipping, RawThumbnail, SensorSaturation,
+    WhiteBalanceRanges, MAX_RAW_FILE_BYTES, MAX_SENSOR_EDGE, MAX_SENSOR_PIXELS,
 };
 use crate::matrix;
 use crate::pipeline::basicadj::{
@@ -89,7 +89,7 @@ pub(super) fn resolve_camera_profiles(
     path: &Path,
     mode: CameraProfileMode,
     profile_folder: Option<&Path>,
-    selected_profile: Option<&Path>,
+    choice: &CameraProfileChoice,
     camera_make: &str,
     camera_model: &str,
 ) -> Result<(EmbeddedSignature, CameraProfileSelection)> {
@@ -101,7 +101,7 @@ pub(super) fn resolve_camera_profiles(
     let selection = select_camera_profiles(
         mode,
         profile_folder,
-        selected_profile,
+        choice,
         camera_make,
         camera_model,
         raw_camera_signature,
@@ -109,13 +109,14 @@ pub(super) fn resolve_camera_profiles(
     Ok((signature, selection))
 }
 
-/// The DCP `mode` applies to a camera: `selected_profile` when it matches the
-/// camera, else the camera's profile of the same name, otherwise the best match in DCP mode, and none for the photo's own
-/// colour data. Matching DCPs take `raw_camera_signature`.
+/// The DCP that `choice` and `mode` apply to a camera, or none for the photo's own
+/// colour data: the chosen DCP when it matches the camera, else the camera's profile of
+/// the same name, else the best match in DCP mode. [`CameraProfileMode::MatrixOnly`]
+/// applies none whatever is chosen. Matching DCPs take `raw_camera_signature`.
 pub(super) fn select_camera_profiles(
     mode: CameraProfileMode,
     profile_folder: Option<&Path>,
-    selected_profile: Option<&Path>,
+    choice: &CameraProfileChoice,
     camera_make: &str,
     camera_model: &str,
     raw_camera_signature: Option<String>,
@@ -140,24 +141,23 @@ pub(super) fn select_camera_profiles(
             name: candidate.name.clone(),
         })
         .collect::<Vec<_>>();
-    let explicitly_selected = selected_profile.and_then(|requested| {
-        let position = matches
+    let chosen = match choice {
+        CameraProfileChoice::Dcp(requested) => matches
             .iter()
-            .position(|candidate| candidate.path == requested)
+            .position(|candidate| candidate.path == *requested)
             .or_else(|| {
                 profile_folder
                     .and_then(|folder| position_of_same_style(folder, requested, &matches))
-            });
-        position.map(|index| matches.remove(index))
-    });
-    let external_profile = if mode == CameraProfileMode::MatrixOnly {
-        None
-    } else {
-        explicitly_selected.or_else(|| {
-            (mode.prefers_external_dcp() && !matches.is_empty()).then(|| matches.remove(0))
-        })
+            }),
+        CameraProfileChoice::Automatic | CameraProfileChoice::EmbeddedMatrix => None,
     };
-    let (source, profile) = external_profile
+    let own_colour =
+        mode == CameraProfileMode::MatrixOnly || *choice == CameraProfileChoice::EmbeddedMatrix;
+    let applied = chosen
+        .or_else(|| (mode.prefers_external_dcp() && !matches.is_empty()).then_some(0))
+        .filter(|_| !own_colour);
+    let (source, profile) = applied
+        .map(|index| matches.swap_remove(index))
         .map(|mut candidate| {
             candidate.profile.camera_calibration_signature = raw_camera_signature;
             (Some(candidate.path), Some(candidate.profile))
@@ -194,7 +194,7 @@ pub(super) fn load_raw_file_with_profile_selection(
     path: &Path,
     mode: CameraProfileMode,
     profile_folder: Option<&Path>,
-    selected_profile: Option<&Path>,
+    choice: &CameraProfileChoice,
 ) -> Result<LoadedRaw> {
     validate_input_file(path, MAX_RAW_FILE_BYTES, "RAW input")?;
     // The RAW is read in two gated sections, header and payload, so DCP
@@ -226,7 +226,7 @@ pub(super) fn load_raw_file_with_profile_selection(
         path,
         mode,
         profile_folder,
-        selected_profile,
+        choice,
         &camera_make,
         &camera_model,
     )?;

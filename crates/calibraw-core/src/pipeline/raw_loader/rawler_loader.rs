@@ -6,10 +6,10 @@
 
 use super::libraw_loader as shared;
 use super::{
-    exif_date_seconds, validate_raw_dimensions, CameraProfileCandidate, CameraProfileMode,
-    CaptureMetadata, CfaKind, CompactPixelMap, LinearSampleFormat, LoadedRaw, ProfileColorSource,
-    RasterClipping, RawDisplayMetadata, RawThumbnail, SensorSaturation, MAX_RAW_FILE_BYTES,
-    MAX_SENSOR_EDGE, MAX_SENSOR_PIXELS, MONOCHROME_COLOR_INDEX,
+    exif_date_seconds, validate_raw_dimensions, CameraProfileCandidate, CameraProfileChoice,
+    CameraProfileMode, CaptureMetadata, CfaKind, CompactPixelMap, LinearSampleFormat, LoadedRaw,
+    ProfileColorSource, RasterClipping, RawDisplayMetadata, RawThumbnail, SensorSaturation,
+    MAX_RAW_FILE_BYTES, MAX_SENSOR_EDGE, MAX_SENSOR_PIXELS, MONOCHROME_COLOR_INDEX,
 };
 use crate::pipeline::display_raster::{dng_preview_color_space, preview_to_srgb};
 use crate::pipeline::{
@@ -1162,21 +1162,15 @@ pub(super) fn load_raw_file_with_profile_selection(
     path: &Path,
     mode: CameraProfileMode,
     folder: Option<&Path>,
-    selected: Option<&Path>,
+    choice: &CameraProfileChoice,
 ) -> Result<LoadedRaw> {
     guarded(|| {
         let input = open(path)?;
         let samples = validate_layout(&input)?;
         let opcodes = opcode_list_2(&input.raw)?;
         let image = decode(path, &input, samples)?;
-        let (signature, selection) = shared::resolve_camera_profiles(
-            path,
-            mode,
-            folder,
-            selected,
-            &image.make,
-            &image.model,
-        )?;
+        let (signature, selection) =
+            shared::resolve_camera_profiles(path, mode, folder, choice, &image.make, &image.model)?;
         let color = CameraColor::from_dng(path, &input)?;
         let md = metadata(&*input.decoder, &input.source);
         let chosen = ChosenProfile {
@@ -1198,18 +1192,12 @@ pub(super) fn load_proprietary_raw_file_with_profile_selection(
     path: &Path,
     mode: CameraProfileMode,
     folder: Option<&Path>,
-    selected: Option<&Path>,
+    choice: &CameraProfileChoice,
 ) -> Result<LoadedRaw> {
     guarded(|| {
         let (image, geometry, color, md) = decode_proprietary(path)?;
-        let (signature, selection) = shared::resolve_camera_profiles(
-            path,
-            mode,
-            folder,
-            selected,
-            &image.make,
-            &image.model,
-        )?;
+        let (signature, selection) =
+            shared::resolve_camera_profiles(path, mode, folder, choice, &image.make, &image.model)?;
         let chosen = ChosenProfile {
             signature,
             profile: selection.profile,

@@ -334,6 +334,7 @@ pub struct EditState {
     pub exposure: ExposureParams,
     #[serde(default)]
     pub geometry: GeometryTransform,
+    /// The saved form of a `CameraProfileChoice`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_profile: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

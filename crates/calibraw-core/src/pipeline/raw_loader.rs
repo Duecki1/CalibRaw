@@ -29,6 +29,7 @@ use std::sync::{Arc, RwLock};
 mod binned_sensor;
 mod compact_pixel_map;
 mod highlight_model;
+mod profile_choice;
 mod profile_color;
 mod raster_clipping;
 mod sensor_samples;
@@ -37,6 +38,7 @@ mod white_balance;
 pub use binned_sensor::{BinnedClipping, BinnedSensor};
 pub use compact_pixel_map::*;
 pub use highlight_model::*;
+pub use profile_choice::CameraProfileChoice;
 pub use profile_color::{ProfileColor, ProfileColorSource};
 pub use raster_clipping::{LinearSampleFormat, RasterClipping};
 pub use sensor_samples::SensorSamples;
@@ -1044,15 +1046,22 @@ pub fn load_raw_file_with_profile_config(
     mode: CameraProfileMode,
     profile_folder: Option<&Path>,
 ) -> Result<LoadedRaw> {
-    load_raw_file_with_profile_selection(path, mode, profile_folder, None)
+    load_raw_file_with_profile_selection(
+        path,
+        mode,
+        profile_folder,
+        &CameraProfileChoice::Automatic,
+    )
 }
 
+/// Decodes a photo as [`load_raw_file`] does, a sensor RAW with the camera profile that
+/// `choice` asks for: a DCP of `profile_folder`, or what `mode` picks.
 #[cfg(libraw_available)]
 pub fn load_raw_file_with_profile_selection(
     path: &Path,
     mode: CameraProfileMode,
     profile_folder: Option<&Path>,
-    selected_profile: Option<&Path>,
+    choice: &CameraProfileChoice,
 ) -> Result<LoadedRaw> {
     if let Some(raster) = RasterSource::detect(path)? {
         raster.load(path)
@@ -1065,7 +1074,7 @@ pub fn load_raw_file_with_profile_selection(
                     path,
                     mode,
                     profile_folder,
-                    selected_profile,
+                    choice,
                 )
             },
             || {
@@ -1073,7 +1082,7 @@ pub fn load_raw_file_with_profile_selection(
                     path,
                     mode,
                     profile_folder,
-                    selected_profile,
+                    choice,
                 )
             },
         )?;
@@ -1088,7 +1097,7 @@ pub fn load_raw_file_with_profile_selection(
                     path,
                     mode,
                     profile_folder,
-                    selected_profile,
+                    choice,
                 )
             },
             || {
@@ -1096,7 +1105,7 @@ pub fn load_raw_file_with_profile_selection(
                     path,
                     mode,
                     profile_folder,
-                    selected_profile,
+                    choice,
                 )
             },
         )

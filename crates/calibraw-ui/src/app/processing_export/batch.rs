@@ -201,11 +201,10 @@ fn prepare_desktop_library_export_item(
     let (mut edits, requested_camera_profile, use_adaptive_detail_defaults) =
         match crate::sidecar::load_desktop(&job.source) {
             Ok(Some(loaded)) if crate::sidecar::edit_state_has_adjustments(&loaded.edits) => {
-                let requested = loaded
-                    .edits
-                    .camera_profile
-                    .as_ref()
-                    .and_then(|relative| camera_profile_folder.map(|root| root.join(relative)));
+                let requested = CameraProfileChoice::from_saved(
+                    loaded.edits.camera_profile.as_deref(),
+                    camera_profile_folder,
+                );
                 let use_adaptive = false;
                 (loaded.edits, requested, use_adaptive)
             }
@@ -220,8 +219,8 @@ fn prepare_desktop_library_export_item(
                     None if context.camera_match => CameraMatch::PENDING_DEFAULT,
                     None => CameraMatch::Off,
                 };
-                let requested = last_camera_profile
-                    .and_then(|relative| camera_profile_folder.map(|root| root.join(relative)));
+                let requested =
+                    CameraProfileChoice::from_saved(last_camera_profile, camera_profile_folder);
                 (edits, requested, true)
             }
             Err(error) => {
@@ -231,8 +230,8 @@ fn prepare_desktop_library_export_item(
                 );
                 let mut edits = crate::sidecar::default_edit_state();
                 edits.exposure = default_exposure;
-                let requested = last_camera_profile
-                    .and_then(|relative| camera_profile_folder.map(|root| root.join(relative)));
+                let requested =
+                    CameraProfileChoice::from_saved(last_camera_profile, camera_profile_folder);
                 (edits, requested, true)
             }
         };
@@ -245,7 +244,7 @@ fn prepare_desktop_library_export_item(
             &job.source,
             camera_profile_mode,
             camera_profile_folder,
-            requested_camera_profile.as_deref(),
+            &requested_camera_profile,
         )
         .map(Arc::new)
         .map_err(|error| {

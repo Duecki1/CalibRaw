@@ -180,14 +180,14 @@ impl ProfileColorSource {
     }
 
     /// The colour and profile list a decode with `mode`, `profile_folder`
-    /// and `selected_profile` gives the photo. `None` when the decode did not
+    /// and `choice` gives the photo. `None` when the decode did not
     /// read what that needs: the embedded signature, unread in
     /// [`CameraProfileMode::MatrixOnly`].
     pub(in crate::pipeline::raw_loader) fn select(
         &self,
         mode: CameraProfileMode,
         profile_folder: Option<&Path>,
-        selected_profile: Option<&Path>,
+        choice: &CameraProfileChoice,
     ) -> Option<Result<(Arc<ProfileColor>, Vec<CameraProfileCandidate>)>> {
         if matches!(self.decoder, DecoderColor::Monochrome { .. }) {
             // No camera profile applies, so every mode gives the same colour.
@@ -204,7 +204,7 @@ impl ProfileColorSource {
         let selection = select_camera_profiles(
             mode,
             profile_folder,
-            selected_profile,
+            choice,
             &self.camera_make,
             &self.camera_model,
             signature,

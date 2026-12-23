@@ -113,7 +113,7 @@ impl CalibRawApp {
                 exposure,
                 decoded_raws: DecodedRawCache::new(performance.raw_cache_files),
                 neighbour_prefetch: Default::default(),
-                selected_camera_profile: None,
+                selected_camera_profile: CameraProfileChoice::Automatic,
                 look_lut: None,
                 look_lut_table: None,
                 camera_match: crate::pipeline::camera_look::CameraMatch::Off,

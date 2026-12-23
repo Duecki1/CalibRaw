@@ -15,10 +15,6 @@ use crate::pipeline::{ProfileColor, PREVIEWED_PROFILE_BYTES};
 /// RAW stage.
 const PROFILE_HOVER_DELAY: Duration = Duration::from_millis(250);
 
-/// A row of the camera profile dropdown: `None` for automatic selection, the
-/// profile folder for the embedded matrix, or a DCP file.
-pub(crate) type CameraProfileChoice = Option<PathBuf>;
-
 pub(crate) struct CameraProfilePreview {
     /// The row of the Camera profile card the pointer rests on.
     pub(crate) hover: HoverPreview<CameraProfileChoice>,
@@ -58,7 +54,7 @@ fn previewable_color(raw: &LoadedRaw, request: &DecodeRequest) -> Option<Arc<Pro
     let color = match raw.profile_color_for_selection(
         request.mode,
         request.folder.as_deref(),
-        request.profile.as_deref(),
+        &request.profile,
     )? {
         Ok(color) => color,
         Err(error) => {

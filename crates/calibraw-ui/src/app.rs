@@ -2,9 +2,9 @@ use crate::appearance::{PreviewBackdrop, UiDesign};
 use crate::pipeline::RawThumbnail;
 use crate::pipeline::{
     affected_stage, build_proxy, build_region_proxy_until, load_raw_file_with_profile_selection,
-    preview_mask_layer_capacity, spawn_tiled_export, Area, BrushMode, CameraProfileMode,
-    ExportEvent, ExportFormat, ExportMetadata, ExportPlan, ExportSettings, ExportStep,
-    ExportStepProgress, ExportTileLayout, ExposureParams, GeometryTransform, GpuParams,
+    preview_mask_layer_capacity, spawn_tiled_export, Area, BrushMode, CameraProfileChoice,
+    CameraProfileMode, ExportEvent, ExportFormat, ExportMetadata, ExportPlan, ExportSettings,
+    ExportStep, ExportStepProgress, ExportTileLayout, ExposureParams, GeometryTransform, GpuParams,
     GpuProgramPrewarm, LensCorrection, LensfunCatalog, LensfunCorrections, LensfunLens, LoadedRaw,
     ManualLensCorrection, MaskGeometry, MaskImage, MaskKind, MaskRgbImage, MaskStack,
     MobilePreviewRole, NativeRect, PerspectiveGuide, PipelineOptions, PreviewResourceShape,
@@ -468,11 +468,11 @@ mod ui_review_tests;
 pub(crate) use ai::ObjectTarget;
 use ai::{AiUpdate, MaskSourceCapture, ObjectJobTarget, PeopleState};
 pub(crate) use lifecycle::DocumentSource;
+pub(crate) use lifecycle::ProfileReload;
 use lifecycle::{
     masks_have_missing_range_sources, needs_canonical_mask_source,
     reconstruct_canonical_mask_source,
 };
-pub(crate) use lifecycle::{CameraProfileChoice, ProfileReload};
 use sidecar_persistence::sidecar_interaction_active;
 pub(crate) use sidecar_persistence::SaveStatus;
 

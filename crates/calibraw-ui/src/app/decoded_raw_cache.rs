@@ -21,7 +21,8 @@
 
 use crate::i18n::tr;
 use crate::pipeline::{
-    lensfun_catalog, CameraProfileMode, LensfunCatalog, LoadedRaw, SourceCorrections,
+    lensfun_catalog, CameraProfileChoice, CameraProfileMode, LensfunCatalog, LoadedRaw,
+    SourceCorrections,
 };
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -32,7 +33,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 pub(crate) struct DecodeRequest {
     pub(crate) mode: CameraProfileMode,
     pub(crate) folder: Option<PathBuf>,
-    pub(crate) profile: Option<PathBuf>,
+    pub(crate) profile: CameraProfileChoice,
 }
 
 impl DecodeRequest {
@@ -118,7 +119,7 @@ impl DecodedRaw {
                 .with_camera_profile_selection(
                     request.mode,
                     request.folder.as_deref(),
-                    request.profile.as_deref(),
+                    &request.profile,
                 )
                 .ok_or_else(|| {
                     anyhow::anyhow!(tr(
@@ -411,7 +412,7 @@ mod tests {
         DecodeRequest {
             mode: CameraProfileMode::Automatic,
             folder: None,
-            profile: None,
+            profile: CameraProfileChoice::Automatic,
         }
     }
 

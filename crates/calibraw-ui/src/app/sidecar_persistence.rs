@@ -54,15 +54,7 @@ impl CalibRawApp {
         let camera_profile = self
             .develop
             .selected_camera_profile
-            .as_ref()
-            .and_then(|selected| {
-                let root = self.preferences.camera_profile_folder.as_ref()?;
-                if selected == root {
-                    return Some(std::path::PathBuf::from("."));
-                }
-                let relative = selected.strip_prefix(root).ok()?;
-                (!relative.as_os_str().is_empty()).then(|| relative.to_path_buf())
-            });
+            .to_saved(self.preferences.camera_profile_folder.as_deref());
         SidecarEditState {
             exposure: self.develop.exposure,
             geometry: self.develop.geometry.sanitized(),

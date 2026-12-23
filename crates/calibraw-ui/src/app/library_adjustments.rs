@@ -216,12 +216,10 @@ impl CalibRawApp {
         }
 
         let previous_camera_profile = self.develop.selected_camera_profile.clone();
-        let pasted_camera_profile = merged.camera_profile.as_ref().and_then(|relative| {
-            self.preferences
-                .camera_profile_folder
-                .as_ref()
-                .map(|root| root.join(relative))
-        });
+        let pasted_camera_profile = CameraProfileChoice::from_saved(
+            merged.camera_profile.as_deref(),
+            self.preferences.camera_profile_folder.as_deref(),
+        );
 
         let selection = transfer.selection();
         let replacing = transfer.replaces_all_categories();
@@ -333,7 +331,7 @@ impl CalibRawApp {
     fn reload_current_after_edit_transfer(
         &mut self,
         frame: &eframe::Frame,
-        profile_selection: Option<PathBuf>,
+        profile_selection: CameraProfileChoice,
         edit_override: SidecarEditState,
         origin: EditTransferOrigin,
     ) {

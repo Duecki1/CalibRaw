@@ -55,19 +55,19 @@ pub enum ProfileColorSource {}
 
 impl LoadedRaw {
     /// This photo with the camera profile that decoding it with `mode`,
-    /// `profile_folder` and `selected_profile` would give it, sharing its
+    /// `profile_folder` and `choice` would give it, sharing its
     /// samples. `None` when the decode kept no colour source, or kept one for
     /// another profile mode; the photo must then be decoded again.
     pub fn with_camera_profile_selection(
         &self,
         mode: CameraProfileMode,
         profile_folder: Option<&Path>,
-        selected_profile: Option<&Path>,
+        choice: &CameraProfileChoice,
     ) -> Option<Result<Self>> {
         let source = self.color_source.as_ref()?;
         #[cfg(libraw_available)]
         {
-            let selection = source.select(mode, profile_folder, selected_profile)?;
+            let selection = source.select(mode, profile_folder, choice)?;
             Some(selection.map(|(color, candidates)| {
                 let mut recolored = self.with_profile_color(color);
                 recolored.available_camera_profiles = candidates;
@@ -76,30 +76,30 @@ impl LoadedRaw {
         }
         #[cfg(not(libraw_available))]
         {
-            let _ = (mode, profile_folder, selected_profile);
+            let _ = (mode, profile_folder, choice);
             match **source {}
         }
     }
 
     /// The colour that decoding this photo with `mode`, `profile_folder` and
-    /// `selected_profile` would give it, as
+    /// `choice` would give it, as
     /// [`Self::with_camera_profile_selection`] gives it, to preview that
     /// profile on views of the photo. `None` in the same cases.
     pub fn profile_color_for_selection(
         &self,
         mode: CameraProfileMode,
         profile_folder: Option<&Path>,
-        selected_profile: Option<&Path>,
+        choice: &CameraProfileChoice,
     ) -> Option<Result<Arc<ProfileColor>>> {
         let source = self.color_source.as_ref()?;
         #[cfg(libraw_available)]
         {
-            let selection = source.select(mode, profile_folder, selected_profile)?;
+            let selection = source.select(mode, profile_folder, choice)?;
             Some(selection.map(|(color, _)| color))
         }
         #[cfg(not(libraw_available))]
         {
-            let _ = (mode, profile_folder, selected_profile);
+            let _ = (mode, profile_folder, choice);
             match **source {}
         }
     }

@@ -55,8 +55,7 @@ impl DocumentSource {
 /// Reopens the current document with a different camera profile while keeping
 /// its in-memory edits instead of the saved sidecar.
 pub(crate) struct ProfileReload {
-    /// `None` requests automatic profile selection.
-    pub(crate) camera_profile: Option<PathBuf>,
+    pub(crate) camera_profile: CameraProfileChoice,
     pub(crate) edits: SidecarEditState,
     /// The view the reopened document is shown at; the UI thread keeps it
     /// and the decode worker ignores it.
@@ -357,8 +356,8 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         let selected_camera_profile =
             profile_request.applied_profile(&camera_profiles, &original_raw);
         if profile_request.from_sidecar
-            && profile_request.path.is_some()
-            && selected_camera_profile.is_none()
+            && profile_request.choice != CameraProfileChoice::Automatic
+            && selected_camera_profile == CameraProfileChoice::Automatic
         {
             sidecar_needs_rewrite = true;
             append_notice(
@@ -712,92 +711,81 @@ pub(super) fn prepare_ahead_of_open(
 
 /// The camera profile to request from the decoder.
 struct CameraProfileRequest {
-    path: Option<PathBuf>,
+    choice: CameraProfileChoice,
     /// The request came from the document's sidecar, so a mismatch is reported.
     from_sidecar: bool,
 }
 
 impl CameraProfileRequest {
     fn resolve(
-        reload_profile: Option<Option<PathBuf>>,
+        reload_profile: Option<CameraProfileChoice>,
         sidecar: &SidecarLookup,
         settings: &CameraProfileSettings,
     ) -> Self {
-        if let Some(path) = reload_profile {
+        let folder = settings.folder.as_deref();
+        if let Some(choice) = reload_profile {
             return Self {
-                path,
+                choice,
                 from_sidecar: false,
             };
         }
         match sidecar {
             Ok(Some(loaded)) if crate::sidecar::edit_state_has_adjustments(&loaded.edits) => Self {
-                // Sidecars store profiles relative to the profile folder; "." is the
-                // folder itself, which selects the embedded camera matrix.
-                path: loaded.edits.camera_profile.as_ref().and_then(|relative| {
-                    settings.folder.as_ref().map(|root| {
-                        if relative == Path::new(".") {
-                            root.clone()
-                        } else {
-                            root.join(relative)
-                        }
-                    })
-                }),
+                choice: CameraProfileChoice::from_saved(
+                    loaded.edits.camera_profile.as_deref(),
+                    folder,
+                ),
                 from_sidecar: loaded.edits.camera_profile.is_some(),
             },
             // No sidecar, or one without adjustments: start like a first import.
             Ok(_) => Self {
-                path: settings
-                    .last_used
-                    .as_ref()
-                    .and_then(|relative| settings.folder.as_ref().map(|root| root.join(relative))),
+                choice: CameraProfileChoice::from_saved(settings.last_used.as_deref(), folder),
                 from_sidecar: false,
             },
             Err(_) => Self {
-                path: None,
+                choice: CameraProfileChoice::Automatic,
                 from_sidecar: false,
             },
         }
     }
 
-    fn selects_embedded_matrix(&self, settings: &CameraProfileSettings) -> bool {
-        self.path
-            .as_ref()
-            .zip(settings.folder.as_ref())
-            .is_some_and(|(selected, root)| selected == root)
-    }
-
-    /// The profile the decoder actually used for the request, or `None` when it fell
-    /// back to automatic selection.
+    /// The choice as the decoder applied it to `raw`: automatic when it found no such
+    /// profile for the camera.
     fn applied_profile(
         &self,
         settings: &CameraProfileSettings,
         raw: &LoadedRaw,
-    ) -> Option<PathBuf> {
-        if self.selects_embedded_matrix(settings) {
-            return settings.folder.clone();
-        }
-        let requested = self.path.as_ref()?;
-        let used = raw.profile_color.camera_profile_source.as_ref()?;
+    ) -> CameraProfileChoice {
+        let CameraProfileChoice::Dcp(requested) = &self.choice else {
+            return self.choice.clone();
+        };
+        let Some(used) = &raw.profile_color.camera_profile_source else {
+            return CameraProfileChoice::Automatic;
+        };
         // The decoder substitutes the same-named profile of this camera for one saved
         // with another camera (`position_of_same_style`).
-        (used == requested
+        let applied = used == requested
             || settings
                 .folder
                 .as_deref()
-                .is_some_and(|root| crate::pipeline::profiles_share_style(root, requested, used)))
-        .then(|| used.clone())
+                .is_some_and(|root| crate::pipeline::profiles_share_style(root, requested, used));
+        if applied {
+            CameraProfileChoice::Dcp(used.clone())
+        } else {
+            CameraProfileChoice::Automatic
+        }
     }
 }
 
-/// The decoder inputs that choosing `selection` in the Camera profile card
+/// The decoder inputs that choosing `choice` in the Camera profile card
 /// resolves to, as a reload for it requests them.
 pub(super) fn selection_decode_request(
-    selection: Option<PathBuf>,
+    choice: CameraProfileChoice,
     settings: &CameraProfileSettings,
 ) -> DecodeRequest {
     decode_request(
         &CameraProfileRequest {
-            path: selection,
+            choice,
             from_sidecar: false,
         },
         settings,
@@ -809,15 +797,15 @@ fn decode_request(
     profile: &CameraProfileRequest,
     settings: &CameraProfileSettings,
 ) -> DecodeRequest {
-    let embedded_matrix = profile.selects_embedded_matrix(settings);
     DecodeRequest {
-        mode: if embedded_matrix {
+        // A decode for the matrix alone skips reading what only DCPs need.
+        mode: if profile.choice == CameraProfileChoice::EmbeddedMatrix {
             CameraProfileMode::MatrixOnly
         } else {
             settings.mode
         },
         folder: settings.folder.clone(),
-        profile: profile.path.clone().filter(|_| !embedded_matrix),
+        profile: profile.choice.clone(),
     }
 }
 
@@ -867,7 +855,7 @@ fn decode_cached(
                     &source.path,
                     request.mode,
                     request.folder.as_deref(),
-                    request.profile.as_deref(),
+                    &request.profile,
                 );
                 calibraw_core::diagnostics::record(format!(
                     "RAW decoded in {:.3}s",
@@ -1500,7 +1488,7 @@ mod tests {
         let request = DecodeRequest {
             mode: CameraProfileMode::Automatic,
             folder: None,
-            profile: None,
+            profile: CameraProfileChoice::Automatic,
         };
         let held = gate.write().unwrap();
         let result = std::thread::scope(|scope| {
