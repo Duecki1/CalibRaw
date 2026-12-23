@@ -81,17 +81,10 @@ fn bayer_rcd_green(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
         );
         let vh = select(vh_center, vh_neighbours,
             abs(0.5 - vh_center) < abs(0.5 - vh_neighbours));
+        // Kept as estimated, above or below the four green neighbours: a star centred on a
+        // red or blue photosite outshines them, and limiting green to their range would
+        // colour it. The low-pass ratio already limits a candidate to twice its neighbour.
         green = mix(vertical.x, horizontal.x, vh);
-
-        let lo = min(
-            min(RawSampling::raw_cfa_at(pos + vec2<i32>(-1, 0)), RawSampling::raw_cfa_at(pos + vec2<i32>(1, 0))),
-            min(RawSampling::raw_cfa_at(pos + vec2<i32>(0, -1)), RawSampling::raw_cfa_at(pos + vec2<i32>(0, 1)))
-        );
-        let hi = max(
-            max(RawSampling::raw_cfa_at(pos + vec2<i32>(-1, 0)), RawSampling::raw_cfa_at(pos + vec2<i32>(1, 0))),
-            max(RawSampling::raw_cfa_at(pos + vec2<i32>(0, -1)), RawSampling::raw_cfa_at(pos + vec2<i32>(0, 1)))
-        );
-        green = clamp(green, lo - 0.25 * max(hi - lo, 1e-5), hi + 0.25 * max(hi - lo, 1e-5));
     }
 
     let p_stat = max(1e-10, rcd_diagonal_stat(pos, vec2<i32>(1, 1)));
