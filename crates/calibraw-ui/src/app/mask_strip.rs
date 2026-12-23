@@ -3,6 +3,7 @@
 //! sub-mask moves. The strip returns `MaskStripActions` after drawing;
 //! `apply_mask_strip_actions` applies them within the same frame.
 
+use super::ai::MaskSourceUse;
 use super::*;
 use crate::i18n::tr;
 use crate::pipeline::{LocalMask, MaskCombineMode, MaskComponent};
@@ -306,9 +307,7 @@ impl CalibRawApp {
             MaskKind::Sky => self.request_sky_mask(frame),
             MaskKind::DepthRange => self.request_depth_mask(frame),
             MaskKind::Object => {
-                if let Err(error) = self.capture_mask_source(frame) {
-                    self.report_ai_mask_error(error);
-                }
+                self.mask_source_ready(MaskSourceUse::ObjectStrokes, frame);
             }
             MaskKind::Person => {
                 let stack = &self.masks.stack;
@@ -317,18 +316,7 @@ impl CalibRawApp {
                 }
             }
             MaskKind::LuminanceRange | MaskKind::ColorRange => {
-                if let Err(error) = self.capture_mask_source(frame) {
-                    self.ui.status = error;
-                    return;
-                }
-                let source = self.masks.source_cache.clone();
-                if let Some(component) = self.masks.stack.selected_component_mut() {
-                    match &mut component.geometry {
-                        MaskGeometry::LuminanceRange { source: target, .. }
-                        | MaskGeometry::ColorRange { source: target, .. } => *target = source,
-                        _ => {}
-                    }
-                }
+                self.request_range_mask_sources(frame);
             }
             _ => {}
         }

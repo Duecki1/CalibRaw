@@ -88,6 +88,11 @@ pub fn working_rec2020_to_canonical_remove_scene(
     pipeline_scene_to_canonical_remove_scene(raw, exposure, camera_wb)
 }
 
+/// Encodes a scene colour as the sRGB the fill models work in, inside `[0, 1]`.
+/// [`remove_model_srgb_to_canonical_scene`] undoes every step, so a fill the
+/// model copies from its surroundings has their colour, however vivid. The
+/// shoulder therefore follows the largest channel: one on luminance would leave
+/// bright saturated colours above 1, and their roll-off to white cannot be undone.
 pub fn remove_scene_to_model_srgb(
     raw: &LoadedRaw,
     scene_rgb: [f32; 3],
@@ -95,23 +100,24 @@ pub fn remove_scene_to_model_srgb(
 ) -> [f32; 3] {
     let working = pipeline_scene_to_working_rec2020(raw, scene_rgb);
     let scaled = working.map(|value| value.max(0.0) * view_gain.max(1e-6));
-    let luma = (scaled[0] * 0.2627 + scaled[1] * 0.6780 + scaled[2] * 0.0593).max(0.0);
-    let shoulder = 1.0 / (1.0 + luma);
-    display_linear_rec2020_to_model_srgb(scaled.map(|value| value * shoulder))
+    let srgb = linear_rec2020_to_unlimited_srgb(scaled);
+    let shoulder = 1.0 / (1.0 + srgb[0].max(srgb[1]).max(srgb[2]).max(0.0));
+    srgb.map(|value| srgb_encode(value * shoulder))
 }
 
+/// The canonical scene colour that [`remove_scene_to_model_srgb`] encodes as `srgb`.
 pub fn remove_model_srgb_to_canonical_scene(
     raw: &LoadedRaw,
     exposure: &ExposureParams,
     srgb: [f32; 3],
     view_gain: f32,
 ) -> [f32; 3] {
-    let mapped = model_srgb_to_display_linear_rec2020(srgb);
-    let mapped_luma =
-        (mapped[0] * 0.2627 + mapped[1] * 0.6780 + mapped[2] * 0.0593).clamp(0.0, 0.985);
-    let undo_shoulder = 1.0 / (1.0 - mapped_luma).max(0.015);
+    let mapped = srgb.map(srgb_decode);
+    let peak = mapped[0].max(mapped[1]).max(mapped[2]).clamp(0.0, 0.985);
+    let undo_shoulder = 1.0 / (1.0 - peak);
     let gain = view_gain.max(1e-6);
-    let working = mapped.map(|value| value * undo_shoulder / gain);
+    let working =
+        unlimited_srgb_to_linear_rec2020(mapped.map(|value| value * undo_shoulder / gain));
     working_rec2020_to_canonical_remove_scene(raw, exposure, working)
 }
 

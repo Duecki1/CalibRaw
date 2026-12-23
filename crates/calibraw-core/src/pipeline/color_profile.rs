@@ -8,10 +8,14 @@ mod dcp;
 mod icc;
 
 use crate::color_math::{
-    linear_srgb_to_oklab, oklab_to_linear_srgb, rec2020_to_linear_srgb, srgb_encode,
+    linear_srgb_to_oklab, linear_srgb_to_rec2020, oklab_to_linear_srgb, rec2020_to_linear_srgb,
+    srgb_encode,
 };
 use crate::matrix::transform;
-use dcp::{as_shot_white_xy_from_tags, profile_from_tags, profile_identity_from_tags, TiffReader};
+use dcp::{
+    as_shot_white_xy_from_tags, noise_profile_from_main_image, profile_from_tags,
+    profile_identity_from_tags, TiffReader,
+};
 
 const PROFILE_TONE_LUT_SIZE: usize = 4096;
 const MAX_DCP_TAG_BYTES: u64 = 16 * 1024 * 1024;
@@ -207,6 +211,14 @@ impl DcpProfile {
             == self.calibration_signature.as_deref().unwrap_or_default()
     }
 
+    /// Whether it renders a photo otherwise than its matrices alone do.
+    pub fn has_look(&self) -> bool {
+        self.hue_sat_maps.iter().any(Option::is_some)
+            || self.look_table.is_some()
+            || self.tone_curve.is_some()
+            || self.baseline_exposure_offset != 0.0
+    }
+
     pub fn interpolated_hue_sat_map(&self, weight: f32) -> Option<HsvMap> {
         match (&self.hue_sat_maps[0], &self.hue_sat_maps[1]) {
             (Some(a), Some(b)) => HsvMap::interpolate(a, b, weight)
@@ -226,6 +238,16 @@ pub(crate) fn dng_as_shot_white_xy(path: &Path) -> Result<Option<[f32; 2]>> {
     };
     let tags = tiff.read_primary_ifd()?;
     as_shot_white_xy_from_tags(&mut tiff, &tags)
+}
+
+/// The NoiseProfile the DNG at `path` declares for its main image
+/// ([`noise_profile_from_main_image`]); `None` for a file without a usable one or that
+/// is not a TIFF.
+pub(crate) fn dng_noise_profile(path: &Path) -> Result<Option<[(f32, f32); 3]>> {
+    let Some(mut tiff) = open_profile_tiff(path)? else {
+        return Ok(None);
+    };
+    noise_profile_from_main_image(&mut tiff)
 }
 
 fn open_profile_tiff(path: &Path) -> Result<Option<TiffReader>> {
@@ -588,6 +610,21 @@ fn sample_natural_cubic(points: &[[f32; 2]], second: &[f64], x: f32) -> f32 {
     value as f32
 }
 
+/// [`gamut_reach`] of sRGB.
+static SRGB_REACH: LazyLock<[f32; 3]> = LazyLock::new(|| gamut_reach(rec2020_to_linear_srgb));
+
+/// Linear Rec.2020 as non-negative linear sRGB of any brightness, its chroma
+/// moved into sRGB by [`compress_gamut_distances`].
+/// [`unlimited_srgb_to_linear_rec2020`] undoes it.
+pub(super) fn linear_rec2020_to_unlimited_srgb(rgb: [f32; 3]) -> [f32; 3] {
+    compress_gamut_distances(rec2020_to_linear_srgb(rgb), *SRGB_REACH)
+}
+
+/// Undoes [`linear_rec2020_to_unlimited_srgb`].
+pub(super) fn unlimited_srgb_to_linear_rec2020(rgb: [f32; 3]) -> [f32; 3] {
+    linear_srgb_to_rec2020(expand_gamut_distances(rgb, *SRGB_REACH))
+}
+
 /// Encodes display-linear Rec.2020 as sRGB: compressed into the sRGB cube by
 /// [`compress_display_brightness`] and then [`compress_gamut_distances`], and
 /// encoded and clamped to `[0, 1]`. Brightness comes first because it reads
@@ -596,7 +633,6 @@ fn sample_natural_cubic(points: &[[f32; 2]], second: &[f64], x: f32) -> f32 {
 /// the largest channel, so the colour stays within white. Mirrors
 /// `apply_output_encoding` in profile.wgsl so exports match the preview.
 pub(super) fn display_linear_rec2020_to_linear_srgb(rgb: [f32; 3]) -> [f32; 3] {
-    static SRGB_REACH: LazyLock<[f32; 3]> = LazyLock::new(|| gamut_reach(rec2020_to_linear_srgb));
     let within_white = compress_display_brightness(rec2020_to_linear_srgb(rgb), rgb_fits_display);
     compress_gamut_distances(within_white, *SRGB_REACH)
 }
@@ -688,6 +724,48 @@ pub(super) fn compress_gamut_distances(rgb: [f32; 3], reach: [f32; 3]) -> [f32; 
     distances.map(|distance| achromatic - factor * distance * achromatic)
 }
 
+/// Undoes [`compress_gamut_distances`] for a non-negative `rgb`. That map scales
+/// all distances by the smallest ratio a channel's curve asks for. The channel
+/// that set the ratio lies on its curve and every other one at or below its own,
+/// so the largest ratio the inverse curves ask for is the reciprocal.
+fn expand_gamut_distances(rgb: [f32; 3], reach: [f32; 3]) -> [f32; 3] {
+    let achromatic = rgb[0].max(rgb[1]).max(rgb[2]);
+    if achromatic <= 0.0 {
+        return rgb;
+    }
+    let distances = rgb.map(|value| (achromatic - value) / achromatic);
+    let factor = distances
+        .into_iter()
+        .zip(reach)
+        .filter(|&(distance, _)| distance > DISPLAY_GAMUT_THRESHOLD)
+        .map(|(distance, limit)| expand_gamut_distance(distance, limit) / distance)
+        .fold(1.0_f32, f32::max);
+    if factor <= 1.0 {
+        return rgb;
+    }
+    distances.map(|distance| achromatic - factor * distance * achromatic)
+}
+
+/// The scale `s` of [`compress_gamut_distances`]' curve that takes `limit`,
+/// above 1, to 1.
+fn gamut_curve_scale(limit: f32) -> f32 {
+    // Solving t + span / (1 + (span / s)³)^(1/3) = 1 for s, span = limit - t.
+    let span = limit - DISPLAY_GAMUT_THRESHOLD;
+    span / ((span / (1.0 - DISPLAY_GAMUT_THRESHOLD)).powi(3) - 1.0).cbrt()
+}
+
+/// Undoes [`compress_gamut_distance`] for a distance up to 1, which it takes to
+/// `limit`.
+fn expand_gamut_distance(distance: f32, limit: f32) -> f32 {
+    let threshold = DISPLAY_GAMUT_THRESHOLD;
+    if distance <= threshold || limit <= 1.0 + 1e-6 {
+        return distance;
+    }
+    let scale = gamut_curve_scale(limit);
+    let compressed = (distance.min(1.0) - threshold) / scale;
+    (threshold + scale * compressed / (1.0 - compressed.powi(3)).cbrt()).min(limit)
+}
+
 /// One channel's distance through [`compress_gamut_distances`]' curve, which
 /// takes `limit` to 1. A limit of 1 (a channel no Rec.2020 colour leaves)
 /// keeps every distance.
@@ -696,9 +774,7 @@ fn compress_gamut_distance(distance: f32, limit: f32) -> f32 {
     if distance <= threshold || limit <= 1.0 + 1e-6 {
         return distance;
     }
-    // Solving t + span / (1 + (span / s)³)^(1/3) = 1 for s, span = limit - t.
-    let span = limit - threshold;
-    let scale = span / ((span / (1.0 - threshold)).powi(3) - 1.0).cbrt();
+    let scale = gamut_curve_scale(limit);
     let excess = ((distance - threshold) / scale).min(DISPLAY_GAMUT_MAX_EXCESS);
     threshold + scale * excess / (1.0 + excess.powi(3)).cbrt()
 }

@@ -456,6 +456,8 @@ pub(crate) struct MaskState {
     pub(crate) thumbnail_component_mask: Option<usize>,
     pub(crate) thumbnail_component_textures: Vec<egui::TextureHandle>,
     pub(crate) source_cache: Option<MaskRgbImage>,
+    /// The capture that will fill `source_cache`.
+    pub(crate) source_capture: Option<MaskSourceCapture>,
     pub(crate) subject_cache: Option<MaskImage>,
     pub(crate) sky_cache: Option<MaskImage>,
     pub(crate) depth_cache: Option<SceneDepth>,

@@ -1,5 +1,5 @@
-//! Dense symmetric positive-definite solves for the camera match fit's
-//! normal equations, in `f64`.
+//! Numerics of the camera match fit: dense symmetric positive-definite solves
+//! for its normal equations, in `f64`, and the median.
 
 /// A symmetric matrix stored densely, row-major.
 pub(super) struct SymmetricMatrix {
@@ -79,4 +79,14 @@ impl SymmetricMatrix {
         }
         Some(())
     }
+}
+
+/// The upper median of `values`, which are reordered; zero when empty.
+pub(super) fn median(values: &mut [f32]) -> f32 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    let middle = values.len() / 2;
+    let (_, value, _) = values.select_nth_unstable_by(middle, f32::total_cmp);
+    *value
 }

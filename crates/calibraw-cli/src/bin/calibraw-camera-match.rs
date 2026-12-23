@@ -70,8 +70,15 @@ fn run() -> Result<()> {
         print!(" {:>11}", stage.label());
     }
     println!(
-        " {:>11} {:>13} {:>5} {:>5} {:>8} {:>16}",
-        "selected", "R/B EV", "folds", "fullF", "verdict", "setup/renders/fit ms"
+        " {:>11} {:>13} {:>5} {:>5} {:>8} {:>6} {:<25} {:>16}",
+        "selected",
+        "R/B EV",
+        "folds",
+        "fullF",
+        "verdict",
+        "fit by",
+        "worst colour share hue dE",
+        "setup/renders/fit ms"
     );
     println!("{:>69}  (held-out CIEDE2000 mean/p90)", "");
 
@@ -261,12 +268,23 @@ fn print_row(name: &str, fit: &CameraLookFit, preview: &RawThumbnail, timing: &T
         }
     }
     println!(
-        " {:>5.2}/{:<5.2} {red:+6.3}/{blue:+6.3} {:>5} {:>5} {:>8} {:>16}",
+        " {:>5.2}/{:<5.2} {red:+6.3}/{blue:+6.3} {:>5} {:>5} {:>8} {:>6} {:<25} {:>16}",
         fit.selected.mean,
         fit.selected.p90,
         fit.curve_matrix_bake.folded_cells,
         fit.full_bake.folded_cells,
         verdict_label(fit.verdict),
+        fit.approach.label(),
+        fit.worst_colour.map_or_else(
+            || "-".to_owned(),
+            |colour| format!(
+                "{:<8} {:>4.1}% {:>+5.1} {:>+5.2}",
+                colour.label,
+                colour.share * 100.0,
+                colour.hue_rise,
+                colour.delta_e_rise
+            )
+        ),
         format!(
             "{}/{}x{}/{}",
             timing.setup_ms, timing.renders, timing.render_ms, timing.fit_ms

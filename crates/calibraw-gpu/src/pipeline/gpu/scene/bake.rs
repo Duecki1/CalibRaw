@@ -11,8 +11,8 @@
 use super::super::shader_manager::ShaderManager;
 use super::super::{
     buffer_entry, create_bind_group, create_bind_group_layout, create_compute_pipeline,
-    dispatch_compute, sampler_entry, shaders, storage_buffer_entry, storage_texture_entry,
-    texture_entry, WORKGROUP_EDGE,
+    sampler_entry, shaders, storage_buffer_entry, storage_texture_entry, texture_entry,
+    WorkEncoder, WORKGROUP_EDGE,
 };
 use super::lights::SceneLightPrograms;
 use super::{SceneBake, SceneBakeInputs, SceneBakeUniforms, SCENE_BAKE_FORMAT, SCENE_LAYER_LEVELS};
@@ -383,25 +383,24 @@ impl SceneBakePrograms {
     pub(super) fn encode(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut WorkEncoder<'_>,
         bake: &SceneBake,
         inputs: &SceneBakeInputs,
         accumulated: bool,
     ) {
         let [width, height] = bake.size;
         let resources = Resources::new(bake, Some(inputs), &self.sampler);
-        let run = |encoder: &mut wgpu::CommandEncoder,
+        let run = |encoder: &mut WorkEncoder<'_>,
                    pass: Pass,
                    working: [u32; 2],
                    level: Option<&wgpu::Buffer>,
                    [x, y]: [u32; 2]| {
             let program = &self.programs[pass as usize];
             let bind_group = resources.bind_group(device, program, working, level);
-            dispatch_compute(
-                encoder,
+            encoder.dispatch_whole(
                 program.label,
                 &program.pipeline,
-                &[&bind_group],
+                &bind_group,
                 [x.div_ceil(WORKGROUP_EDGE), y.div_ceil(WORKGROUP_EDGE), 1],
             );
         };
@@ -415,11 +414,10 @@ impl SceneBakePrograms {
         encoder.clear_buffer(&bake.focus, 0, None);
         run(encoder, Pass::FocusSamples, [0, 0], None, size);
         let fit = &self.programs[Pass::FocusFit as usize];
-        dispatch_compute(
-            encoder,
+        encoder.dispatch_whole(
             fit.label,
             &fit.pipeline,
-            &[&resources.bind_group(device, fit, [0, 0], None)],
+            &resources.bind_group(device, fit, [0, 0], None),
             [1, 1, 1],
         );
         // Effects read the fit from the uniforms.
@@ -480,23 +478,22 @@ impl SceneBakePrograms {
     pub(super) fn encode_image(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut WorkEncoder<'_>,
         bake: &SceneBake,
         accumulated: bool,
     ) {
         let resources = Resources::new(bake, None, &self.sampler);
-        let run = |encoder: &mut wgpu::CommandEncoder,
+        let run = |encoder: &mut WorkEncoder<'_>,
                    pass: Pass,
                    working: [u32; 2],
                    level: Option<&wgpu::Buffer>,
                    [x, y]: [u32; 2]| {
             let program = &self.programs[pass as usize];
             let bind_group = resources.bind_group(device, program, working, level);
-            dispatch_compute(
-                encoder,
+            encoder.dispatch_whole(
                 program.label,
                 &program.pipeline,
-                &[&bind_group],
+                &bind_group,
                 [x.div_ceil(WORKGROUP_EDGE), y.div_ceil(WORKGROUP_EDGE), 1],
             );
         };

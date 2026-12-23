@@ -1,6 +1,7 @@
 //! Tiled TIFF writer.
 
 use super::*;
+use crate::pipeline::raw_merge::MasterSamples;
 use calibraw_core::pipeline::{ExifIfd, DEVELOP_TIFF_SOFTWARE};
 
 pub(super) fn export_tiled_tiff(
@@ -18,7 +19,18 @@ pub(super) fn export_tiled_tiff(
             let file = open_export_destination(output)
                 .with_context(|| format!("create TIFF {}", output.path.display()))?;
             let mut writer = BufWriter::new(file);
-            write_tiff_header(&mut writer, request, row_format, &profile)?;
+            write_tiff_header(
+                &mut writer,
+                &TiffImage {
+                    size: request.file_size(),
+                    row_format,
+                    profile: &profile,
+                    is_srgb: request.color.is_srgb(),
+                    software: Some(DEVELOP_TIFF_SOFTWARE),
+                    xmp_packet: request.xmp_packet,
+                    metadata: request.keep_metadata.then_some(request.metadata),
+                },
+            )?;
             Ok(writer)
         })
         .collect::<Result<Vec<_>>>()?;
@@ -133,25 +145,66 @@ pub(super) fn tiff_strip_layout(
     Ok((rows_per_strip, byte_counts))
 }
 
-pub(super) fn write_tiff_header<W: Write>(
-    output: &mut W,
-    request: ExportRequest<'_>,
+/// An uncompressed RGB TIFF to write.
+struct TiffImage<'a> {
+    /// Width and height.
+    size: (u32, u32),
     row_format: ExportRowFormat,
-    profile: &[u8],
+    /// The embedded ICC profile.
+    profile: &'a [u8],
+    /// Whether the pixels are sRGB, which EXIF states beside the profile.
+    is_srgb: bool,
+    /// The Software tag. [`DEVELOP_TIFF_SOFTWARE`] marks float samples as developed.
+    software: Option<&'a str>,
+    xmp_packet: Option<&'a str>,
+    /// The capture metadata to embed.
+    metadata: Option<&'a ExportMetadata>,
+}
+
+/// Writes everything of a merge master's TIFF that comes before its pixels, which the
+/// caller appends row by row: linear Rec.2020 in `samples`, little-endian, with the
+/// capture metadata of the merge's reference photo. It carries no Software tag, which
+/// would mark its scene radiance as developed.
+///
+/// The directories come first because readers look for them there: a master is larger
+/// than the EXIF reader takes in whole ([`calibraw_core::pipeline`]'s `ExifSummary`).
+pub(in crate::pipeline) fn write_master_tiff_header(
+    output: &mut impl Write,
+    size: (u32, u32),
+    samples: MasterSamples,
+    metadata: &ExportMetadata,
 ) -> Result<()> {
-    let bits = match row_format {
+    write_tiff_header(
+        output,
+        &TiffImage {
+            size,
+            row_format: match samples {
+                MasterSamples::Float => ExportRowFormat::RgbF32Le,
+                MasterSamples::Integer => ExportRowFormat::Rgb16Le,
+            },
+            profile: &linear_rec2020_icc(),
+            is_srgb: false,
+            software: None,
+            xmp_packet: None,
+            metadata: Some(metadata),
+        },
+    )
+}
+
+fn write_tiff_header<W: Write>(output: &mut W, image: &TiffImage<'_>) -> Result<()> {
+    let bits = match image.row_format {
         ExportRowFormat::Rgb8 => 8u16,
         ExportRowFormat::Rgb16Le => 16u16,
         ExportRowFormat::RgbF32Le => 32u16,
         _ => return Err(anyhow::anyhow!("unsupported TIFF row encoding")),
     };
-    let sample_format = if row_format == ExportRowFormat::RgbF32Le {
+    let sample_format = if image.row_format == ExportRowFormat::RgbF32Le {
         3u16
     } else {
         1u16
     };
     let bytes_per_pixel = u64::from(bits / 8) * 3;
-    let (width, height) = request.file_size();
+    let (width, height) = image.size;
     let pixel_bytes = u64::from(width)
         .checked_mul(u64::from(height))
         .and_then(|pixels| pixels.checked_mul(bytes_per_pixel))
@@ -170,8 +223,6 @@ pub(super) fn write_tiff_header<W: Write>(
             .checked_mul(std::mem::size_of::<u32>())
             .context("TIFF strip-offset array size overflow")?
     ];
-    let software = tiff_ascii_entry(305, DEVELOP_TIFF_SOFTWARE)?;
-
     let mut entries = vec![
         TiffEntry {
             tag: 256,
@@ -239,7 +290,6 @@ pub(super) fn write_tiff_header<W: Write>(
             count: 1,
             data: tiff_short(1),
         },
-        software,
         TiffEntry {
             tag: 339,
             field_type: 3,
@@ -254,14 +304,18 @@ pub(super) fn write_tiff_header<W: Write>(
         TiffEntry {
             tag: 34675,
             field_type: 7,
-            count: u32::try_from(profile.len()).context("ICC profile is too large for TIFF")?,
-            data: profile.to_vec(),
+            count: u32::try_from(image.profile.len())
+                .context("ICC profile is too large for TIFF")?,
+            data: image.profile.to_vec(),
         },
     ];
+    if let Some(software) = image.software {
+        entries.push(tiff_ascii_entry(305, software)?);
+    }
 
     // Outside Keep metadata, which the AI-edit mark does not follow. Before the
     // preserved source fields, so a source XMP packet does not replace it.
-    if let Some(packet) = request.xmp_packet {
+    if let Some(packet) = image.xmp_packet {
         entries.push(TiffEntry {
             tag: 700, // XMP, as bytes
             field_type: 1,
@@ -269,41 +323,36 @@ pub(super) fn write_tiff_header<W: Write>(
             data: packet.as_bytes().to_vec(),
         });
     }
-    if request.keep_metadata {
-        let description = request.metadata.description.trim();
+    if let Some(metadata) = image.metadata {
+        let description = metadata.description.trim();
         if !description.is_empty() {
             entries.push(tiff_ascii_entry(270, description)?);
         }
-        for (tag, value) in &request.metadata.exif_dates {
+        for (tag, value) in &metadata.exif_dates {
             if *tag == 0x0132 {
                 entries.push(tiff_ascii_entry(*tag, value)?);
             }
         }
-        if !request.metadata.camera_make.trim().is_empty() {
-            entries.push(tiff_ascii_entry(271, request.metadata.camera_make.trim())?);
+        if !metadata.camera_make.trim().is_empty() {
+            entries.push(tiff_ascii_entry(271, metadata.camera_make.trim())?);
         }
-        if !request.metadata.camera_model.trim().is_empty() {
-            entries.push(tiff_ascii_entry(272, request.metadata.camera_model.trim())?);
+        if !metadata.camera_model.trim().is_empty() {
+            entries.push(tiff_ascii_entry(272, metadata.camera_model.trim())?);
         }
-        if !request.metadata.artist.trim().is_empty() {
-            entries.push(tiff_ascii_entry(315, request.metadata.artist.trim())?);
+        if !metadata.artist.trim().is_empty() {
+            entries.push(tiff_ascii_entry(315, metadata.artist.trim())?);
         }
 
         // Reserve the EXIF and GPS IFDs before the layout pass. Their encoded
         // lengths do not depend on where they land, only their internal offsets do.
-        let exif_len = metadata::exif_ifd_encoded_len(
-            request.metadata,
-            width,
-            height,
-            request.color.is_srgb(),
-        );
+        let exif_len = metadata::exif_ifd_encoded_len(metadata, width, height, image.is_srgb);
         entries.push(TiffEntry {
             tag: 0x8769,
             field_type: 4,
             count: 1,
             data: vec![0; exif_len as usize],
         });
-        let gps_len = metadata::gps_ifd_encoded_len(request.metadata);
+        let gps_len = metadata::gps_ifd_encoded_len(metadata);
         if gps_len > 6 {
             entries.push(TiffEntry {
                 tag: 0x8825,
@@ -315,11 +364,15 @@ pub(super) fn write_tiff_header<W: Write>(
 
         // Fields CalibRaw does not interpret are copied from the source IFD0
         // as they are; GPS and the Exif IFD are written by their own builders.
-        for field in &request.metadata.preserved_exif {
+        for field in &metadata.preserved_exif {
             if field.ifd != ExifIfd::Primary || matches!(field.tag, 0x8769 | 0x8825) {
                 continue;
             }
             if entries.iter().any(|entry| entry.tag == field.tag) {
+                continue;
+            }
+            // The source's writer, not this file's.
+            if field.tag == 305 {
                 continue;
             }
             entries.push(TiffEntry {
@@ -364,19 +417,16 @@ pub(super) fn write_tiff_header<W: Write>(
         if !matches!(entry.tag, 0x8769 | 0x8825) {
             continue;
         }
+        let Some(metadata) = image.metadata else {
+            continue;
+        };
         let expected_len = entry.data.len();
         let offset = u32::try_from(offset.context("missing TIFF metadata IFD offset")?)
             .context("TIFF metadata IFD offset overflow")?;
         entry.data = if entry.tag == 0x8769 {
-            metadata::encode_exif_ifd(
-                request.metadata,
-                offset,
-                width,
-                height,
-                request.color.is_srgb(),
-            )
+            metadata::encode_exif_ifd(metadata, offset, width, height, image.is_srgb)
         } else {
-            metadata::encode_gps_ifd(request.metadata, offset)
+            metadata::encode_gps_ifd(metadata, offset)
         };
         anyhow::ensure!(
             entry.data.len() == expected_len,

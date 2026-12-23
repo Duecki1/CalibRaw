@@ -58,3 +58,33 @@ pub fn release_free_heap() {
     #[cfg(any(target_os = "android", all(target_os = "linux", target_env = "gnu")))]
     heap_purge::request();
 }
+
+/// While one lives, the heap returns freed memory to the system at once
+/// instead of keeping it for later allocations. For jobs that free and
+/// allocate large buffers all the time, as ONNX Runtime does for the tensors
+/// between a model's nodes.
+///
+/// Only Android's allocator keeps so much that it matters: on a Lenovo Tab
+/// M11 (Android 15) two BiRefNet runs in one session peaked at 1930 and
+/// 2233 MiB of heap, against 1283 MiB for both with this, with the same output
+/// and in the same time (99 and 96 s). Elsewhere it does nothing.
+///
+/// Starting and ending it can block for as long as a purge does
+/// ([`release_free_heap`]): for worker threads.
+#[must_use = "the heap keeps freed memory again once this is dropped"]
+pub struct PromptHeapRelease(());
+
+impl PromptHeapRelease {
+    pub fn begin() -> Self {
+        #[cfg(target_os = "android")]
+        heap_purge::begin_prompt_release();
+        Self(())
+    }
+}
+
+impl Drop for PromptHeapRelease {
+    fn drop(&mut self) {
+        #[cfg(target_os = "android")]
+        heap_purge::end_prompt_release();
+    }
+}

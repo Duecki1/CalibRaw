@@ -69,19 +69,19 @@
             },
             "hue_shift": 19.444445,
             "luminance_range": {
-              "inner_max": 0.17000002,
-              "inner_min": -0.16999999,
-              "max": 0.5,
-              "min": -0.5
+              "inner_max": -0.06535691,
+              "inner_min": -0.40535688,
+              "max": 0.26464295,
+              "min": -0.7353569
             },
-            "luminance_shift": 10.0,
+            "luminance_shift": 14.707138,
             "range": 50.0,
-            "sample_hsl": [0.0,0.0,0.5],
+            "sample_hsl": [0.0,0.0,0.7353569],
             "saturation_range": {
-              "inner_max": 0.17000002,
-              "inner_min": -0.16999999,
-              "max": 0.5,
-              "min": -0.5
+              "inner_max": 0.4956023,
+              "inner_min": 0.18707944,
+              "max": 1.0,
+              "min": 0.0
             },
             "saturation_shift": -50.0
           }

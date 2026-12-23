@@ -2,9 +2,9 @@ use crate::appearance::{PreviewBackdrop, UiDesign};
 use crate::pipeline::RawThumbnail;
 use crate::pipeline::{
     affected_stage, build_proxy, build_region_proxy_until, load_raw_file_with_profile_selection,
-    preview_mask_layer_capacity, spawn_tiled_export, Area, BrushMode, CameraProfileMode,
-    ExportEvent, ExportFormat, ExportMetadata, ExportPlan, ExportSettings, ExportStep,
-    ExportStepProgress, ExportTileLayout, ExposureParams, GeometryTransform, GpuParams,
+    preview_mask_layer_capacity, spawn_tiled_export, Area, BrushMode, CameraProfileChoice,
+    CameraProfileMode, ExportEvent, ExportFormat, ExportMetadata, ExportPlan, ExportSettings,
+    ExportStep, ExportStepProgress, ExportTileLayout, ExposureParams, GeometryTransform, GpuParams,
     GpuProgramPrewarm, LensCorrection, LensfunCatalog, LensfunCorrections, LensfunLens, LoadedRaw,
     ManualLensCorrection, MaskGeometry, MaskImage, MaskKind, MaskRgbImage, MaskStack,
     MobilePreviewRole, NativeRect, PerspectiveGuide, PipelineOptions, PreviewResourceShape,
@@ -157,7 +157,7 @@ pub struct CalibRawApp {
     gamepad: gamepad::GamepadKeys,
     egui_ctx: egui::Context,
     task_service: TaskServiceState,
-    adjustment_job: Option<library_adjustments::AdjustmentJob>,
+    adjustment_job: Option<(LibraryJob, library_adjustments::AdjustmentJob)>,
     foreground_operation: Option<ForegroundOperation>,
     pub(crate) android: AndroidState,
     pub(crate) platform: Arc<dyn Platform>,
@@ -412,6 +412,7 @@ pub(crate) use error_dialogs::{ErrorDialogQueue, ErrorKind};
 mod film_negative;
 pub(crate) use film_negative::FILM_NEGATIVE_CARD_TITLE;
 mod foreground;
+mod frame_watch;
 mod gpu_recovery;
 mod hover_preview;
 mod inpainting;
@@ -421,7 +422,7 @@ mod luts;
 mod manual_lens;
 mod presets;
 pub(crate) use library_adjustments::{
-    EditTransfer, EditTransferOrigin, LibraryEditTransferOutcome,
+    EditTransfer, EditTransferOrigin, LibraryEditTransferOutcome, LibraryJob,
 };
 pub(crate) use luts::{missing_look_lut_notice, LutState, LOOK_LUT_CARD_TITLE};
 use presets::{fade_preset_edits, PresetEndpoints};
@@ -445,6 +446,7 @@ pub(crate) use preview_dispatch_gate::{Batch, PreviewDispatchGate};
 pub(crate) use preview_texture::{PreviewPipeline, ShownTexture, TextureRetirement};
 pub(crate) use preview_viewport::PreviewViewportAction;
 use processing_export::FittedPipeline;
+use processing_export::PreviewNavigation;
 use processing_export::ProgramWarmup;
 mod geometry;
 mod processing_export;
@@ -464,13 +466,13 @@ mod sidecar_persistence;
 mod ui_review_tests;
 
 pub(crate) use ai::ObjectTarget;
-use ai::{AiUpdate, ObjectJobTarget, PeopleState};
+use ai::{AiUpdate, MaskSourceCapture, ObjectJobTarget, PeopleState};
 pub(crate) use lifecycle::DocumentSource;
+pub(crate) use lifecycle::ProfileReload;
 use lifecycle::{
     masks_have_missing_range_sources, needs_canonical_mask_source,
     reconstruct_canonical_mask_source,
 };
-pub(crate) use lifecycle::{CameraProfileChoice, ProfileReload};
 use sidecar_persistence::sidecar_interaction_active;
 pub(crate) use sidecar_persistence::SaveStatus;
 

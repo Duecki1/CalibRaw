@@ -438,11 +438,12 @@ impl SceneBake {
     /// Bakes what is outdated: after an accumulation, the working image and
     /// then the layers; after a new depth result, the layers. Without a depth
     /// result it bakes the working image alone. It encodes nothing without a
-    /// scene.
+    /// scene, and submits what it encoded before another pipeline that shares
+    /// the bake can take it for baked.
     pub(super) fn encode(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut super::WorkEncoder<'_>,
         programs: &SceneBakePrograms,
     ) {
         let mut state = self.lock();
@@ -459,6 +460,7 @@ impl SceneBake {
             // nothing says what to bake.
             None => return,
         }
+        encoder.cut();
         state.scene = WorkingScene::Current;
         state.baked = true;
         state.generation += 1;
@@ -784,9 +786,7 @@ impl super::RawGpuPipeline {
             let device = self.effect_inputs.device();
             match self.effect_inputs.scene_programs() {
                 Ok(programs) => {
-                    encoder.untracked(|encoder| {
-                        bake.encode_lights(device, encoder, programs.lights())
-                    });
+                    bake.encode_lights(device, encoder, programs.lights());
                     // In the tier of the lights it is lit by, which the last
                     // render that read them prepared.
                     if let Some(tier) = bake
@@ -796,14 +796,12 @@ impl super::RawGpuPipeline {
                         let region = self.air_light_region(tier, lights);
                         self.note_effect_allocation(
                             EffectResource::AirLight,
-                            encoder.untracked(|encoder| {
-                                self.effect_inputs.encode_air_light(
-                                    encoder,
-                                    &bake,
-                                    programs.lights(),
-                                    region,
-                                )
-                            }),
+                            self.effect_inputs.encode_air_light(
+                                encoder,
+                                &bake,
+                                programs.lights(),
+                                region,
+                            ),
                         );
                     }
                 }
@@ -853,13 +851,24 @@ impl super::RawGpuPipeline {
     pub(super) fn encode_scene_bake(&self, encoder: &mut super::WorkEncoder<'_>, bake: &SceneBake) {
         let device = self.effect_inputs.device();
         match self.effect_inputs.scene_programs() {
-            Ok(programs) => encoder.untracked(|encoder| bake.encode(device, encoder, &programs)),
+            Ok(programs) => bake.encode(device, encoder, &programs),
             Err(error) => log::error!("scene bake programs did not compile: {error:#}"),
         }
     }
 
+    /// Whether `params` reads no bake or this pipeline's is up to date.
+    pub(super) fn scene_bake_current(&self, params: &super::GpuParams) -> bool {
+        !params.needs_scene_bake()
+            || self
+                .effect_inputs
+                .scene_bake()
+                .is_some_and(|bake| bake.baked_generation().is_some())
+    }
+
     /// Shares the whole image's bake (`full_frame`'s) with this view of part
-    /// of it, first bringing it up to date.
+    /// of it, first bringing it up to date, but for its lights: the output
+    /// stage of the view encodes those in its own tier
+    /// (`ensure_output_inputs`), on the thread that renders it.
     pub(super) fn inherit_scene_bake(
         &self,
         encoder: &mut super::WorkEncoder<'_>,
@@ -869,7 +878,7 @@ impl super::RawGpuPipeline {
         if !params.needs_scene_bake() {
             return;
         }
-        full_frame.ensure_scene_bake(encoder, params, LightRead::Image);
+        full_frame.ensure_scene_bake(encoder, params, LightRead::Nothing);
         if let Some(bake) = full_frame.effect_inputs.scene_bake() {
             self.effect_inputs.share_scene_bake(&bake);
         }

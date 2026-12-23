@@ -152,25 +152,42 @@ fn nul_terminated_exif_ascii(value: &str) -> Vec<u8> {
     output
 }
 
+/// `value` as the first convergent of its continued fraction that is the same
+/// `f32`, or the last one a TIFF RATIONAL can hold. It returns the fraction a
+/// camera wrote: 1/4000 for an exposure time of 0.00025, 9/5 for f/1.8.
 fn exif_rational(value: f32) -> Option<(u32, u32)> {
     if !value.is_finite() || value <= 0.0 {
         return None;
     }
-    let denominator = 10_000u32;
-    let numerator = (f64::from(value) * f64::from(denominator))
-        .round()
-        .clamp(1.0, f64::from(u32::MAX)) as u32;
-    let divisor = greatest_common_divisor(numerator, denominator);
-    Some((numerator / divisor, denominator / divisor))
-}
-
-fn greatest_common_divisor(mut left: u32, mut right: u32) -> u32 {
-    while right != 0 {
-        let remainder = left % right;
-        left = right;
-        right = remainder;
+    let mut rest = f64::from(value);
+    let (mut previous, mut current) = ((0u64, 1u64), (1u64, 0u64));
+    let mut best = None;
+    loop {
+        // Saturates, and then no longer fits.
+        let whole = rest.floor() as u64;
+        let step = |last: u64, before: u64| whole.saturating_mul(last).saturating_add(before);
+        let next = (step(current.0, previous.0), step(current.1, previous.1));
+        let (Ok(numerator), Ok(denominator)) = (u32::try_from(next.0), u32::try_from(next.1))
+        else {
+            break;
+        };
+        if numerator > 0 {
+            best = Some((numerator, denominator));
+        }
+        let fraction = rest - rest.floor();
+        let same = (f64::from(numerator) / f64::from(denominator)) as f32 == value;
+        if same || fraction <= 0.0 {
+            break;
+        }
+        rest = 1.0 / fraction;
+        (previous, current) = (current, next);
     }
-    left.max(1)
+    // Beyond what the type can hold: its nearest value.
+    Some(best.unwrap_or(if value < 1.0 {
+        (1, u32::MAX)
+    } else {
+        (u32::MAX, 1)
+    }))
 }
 
 fn exif_value_parts(value: &ExifValue) -> (u16, u32, Vec<u8>) {

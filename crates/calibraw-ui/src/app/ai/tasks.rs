@@ -258,6 +258,7 @@ impl CalibRawApp {
     }
 
     fn start_content_job(&mut self, feature: AiFeature, downloads: AiDownloads) {
+        self.claim_preview_memory(feature);
         if let Some(model) = generated_model(feature) {
             self.start_generated_mask_worker(model, downloads);
         } else if feature == AiFeature::People {

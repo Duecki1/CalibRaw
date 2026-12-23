@@ -10,7 +10,7 @@ use super::basicadj::{
 };
 use super::chromatic_aberration::LateralChromaticAberration;
 use super::color_profile::CameraProfile;
-use super::exif_metadata::PreservedExifField;
+use super::exif_metadata::{ExifSummary, PreservedExifField};
 use super::geometry::LensGeometryMap;
 use super::lens_shading::LensShadingMap;
 use super::noise::NoiseProfile;
@@ -23,12 +23,13 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::ops::{Index, RangeInclusive};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 mod binned_sensor;
 mod compact_pixel_map;
 mod highlight_model;
+mod profile_choice;
 mod profile_color;
 mod raster_clipping;
 mod sensor_samples;
@@ -37,6 +38,7 @@ mod white_balance;
 pub use binned_sensor::{BinnedClipping, BinnedSensor};
 pub use compact_pixel_map::*;
 pub use highlight_model::*;
+pub use profile_choice::CameraProfileChoice;
 pub use profile_color::{ProfileColor, ProfileColorSource};
 pub use raster_clipping::{LinearSampleFormat, RasterClipping};
 pub use sensor_samples::SensorSamples;
@@ -118,14 +120,16 @@ impl CameraProfileMode {
         }
     }
 
-    pub const fn prefers_external_dcp(self) -> bool {
+    /// Whether a photo without a chosen profile takes one that matches it.
+    pub const fn uses_dcp_by_default(self) -> bool {
         matches!(self, Self::DcpProfiles)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CameraProfileCandidate {
-    pub path: PathBuf,
+    /// A DCP or the DNG's own profile.
+    pub choice: CameraProfileChoice,
     pub name: String,
 }
 
@@ -788,9 +792,12 @@ impl LoadedRaw {
             exposure.sharpen_amount = 0.0;
             return;
         }
-        // A linear DNG's white levels are 1 after decoding, not the codes of
-        // a sensor, and its profile was measured from its own pixels.
-        let metadata_white_levels = (!self.is_camera_linear_raster()).then_some(self.white_levels);
+        // A noise profile the file declares needs no estimate from the ISO beside it.
+        // Neither does a linear DNG, whose white levels are 1 after decoding, not the
+        // codes of a sensor, and whose profile was measured from its own pixels.
+        let metadata_white_levels = (!self.noise_profile.declared
+            && !self.is_camera_linear_raster())
+        .then_some(self.white_levels);
         let defaults = self.noise_profile.adaptive_detail_defaults(
             self.capture_metadata.iso_speed,
             metadata_white_levels,
@@ -847,10 +854,10 @@ impl RasterSource {
 
     fn display_metadata(self, path: &Path) -> Result<RawDisplayMetadata> {
         match self {
-            Self::Tiff => Ok(RawDisplayMetadata {
-                dimensions: super::tiff_loader::load_raster_tiff_dimensions(path)?,
-                ..Default::default()
-            }),
+            Self::Tiff => {
+                let dimensions = super::tiff_loader::load_raster_tiff_dimensions(path)?;
+                Ok(ExifSummary::read_tiff_head_or_default(path).display_metadata(dimensions))
+            }
             Self::Rendered(format) => {
                 super::rendered_loader::load_rendered_display_metadata(path, format)
             }
@@ -956,6 +963,20 @@ fn path_is_dng(path: &Path) -> bool {
     }
 }
 
+/// Replaces the noise estimated from the pixels of the DNG at `path` with the one the
+/// file declares, if any.
+#[cfg(libraw_available)]
+fn apply_declared_noise(path: &Path, raw: &mut LoadedRaw) {
+    match crate::serialized_reads::run(|| super::color_profile::dng_noise_profile(path)) {
+        Ok(Some(declared)) => raw.noise_profile = raw.noise_profile.with_declared(declared),
+        Ok(None) => {}
+        Err(error) => log::warn!(
+            "could not read the NoiseProfile of {}: {error:#}",
+            path.display()
+        ),
+    }
+}
+
 /// Runs `primary`, and `fallback` only when it fails. Both failures are kept
 /// in the returned error so the user sees why each backend refused the file.
 #[cfg(libraw_available)]
@@ -1027,20 +1048,27 @@ pub fn load_raw_file_with_profile_config(
     mode: CameraProfileMode,
     profile_folder: Option<&Path>,
 ) -> Result<LoadedRaw> {
-    load_raw_file_with_profile_selection(path, mode, profile_folder, None)
+    load_raw_file_with_profile_selection(
+        path,
+        mode,
+        profile_folder,
+        &CameraProfileChoice::Automatic,
+    )
 }
 
+/// Decodes a photo as [`load_raw_file`] does, a sensor RAW with the camera profile that
+/// `choice` asks for: a DCP of `profile_folder`, or what `mode` picks.
 #[cfg(libraw_available)]
 pub fn load_raw_file_with_profile_selection(
     path: &Path,
     mode: CameraProfileMode,
     profile_folder: Option<&Path>,
-    selected_profile: Option<&Path>,
+    choice: &CameraProfileChoice,
 ) -> Result<LoadedRaw> {
     if let Some(raster) = RasterSource::detect(path)? {
         raster.load(path)
     } else if path_is_dng(path) {
-        try_rawler_then_libraw(
+        let mut raw = try_rawler_then_libraw(
             path,
             "RAW decode",
             || {
@@ -1048,7 +1076,7 @@ pub fn load_raw_file_with_profile_selection(
                     path,
                     mode,
                     profile_folder,
-                    selected_profile,
+                    choice,
                 )
             },
             || {
@@ -1056,10 +1084,12 @@ pub fn load_raw_file_with_profile_selection(
                     path,
                     mode,
                     profile_folder,
-                    selected_profile,
+                    choice,
                 )
             },
-        )
+        )?;
+        apply_declared_noise(path, &mut raw);
+        Ok(raw)
     } else {
         try_libraw_then_rawler(
             path,
@@ -1069,7 +1099,7 @@ pub fn load_raw_file_with_profile_selection(
                     path,
                     mode,
                     profile_folder,
-                    selected_profile,
+                    choice,
                 )
             },
             || {
@@ -1077,7 +1107,7 @@ pub fn load_raw_file_with_profile_selection(
                     path,
                     mode,
                     profile_folder,
-                    selected_profile,
+                    choice,
                 )
             },
         )
@@ -1089,12 +1119,14 @@ pub fn load_raw_file_with_dcp(path: &Path, profile_path: &Path) -> Result<Loaded
     if let Some(raster) = RasterSource::detect(path)? {
         raster.load(path)
     } else if path_is_dng(path) {
-        try_rawler_then_libraw(
+        let mut raw = try_rawler_then_libraw(
             path,
             "DCP-backed RAW decode",
             || rawler_loader::load_raw_file_with_dcp(path, profile_path),
             || libraw_loader::load_raw_file_with_dcp(path, profile_path),
-        )
+        )?;
+        apply_declared_noise(path, &mut raw);
+        Ok(raw)
     } else {
         try_libraw_then_rawler(
             path,

@@ -34,6 +34,11 @@ const LOCAL_TONE_CURVES: [(&str, &str); 4] = [
     ("crs:GreenCurve", "green"),
     ("crs:BlueCurve", "blue"),
 ];
+/// EV of a stored local exposure of 1. Every local slider is stored as a fraction of its
+/// range, which is ±4 EV for Exposure: the local exposures of the presets Adobe ships with
+/// Camera Raw (0.0375, 0.0825, 0.2125) fall on the slider's hundredths only at this scale
+/// (0.15, 0.33, 0.85 EV).
+const LOCAL_EXPOSURE_RANGE_EV: f32 = 4.0;
 /// Local adjustments without an equivalent, with their neutral values.
 const UNSUPPORTED_LOCAL_SETTINGS: &[(&str, f32)] = &[
     ("LocalSharpness", 0.0),
@@ -267,11 +272,11 @@ fn local_adjustments(
 ) -> LocalAdjustments {
     let mut adjustments = LocalAdjustments::default();
 
-    // Local sliders are stored as -1..1, unlike the -100..100 global sliders.
-    // Exposure is already in EV, and hue scales to CalibRaw's hue rotation.
+    // Local sliders are stored as -1..1, unlike the global sliders, which are stored in
+    // the units they show. Hue scales to CalibRaw's hue rotation.
     if let Some(value) = properties.first_number(&["LocalExposure2012", "LocalExposure"], warnings)
     {
-        adjustments.exposure = value.clamp(-5.0, 5.0);
+        adjustments.exposure = (value * LOCAL_EXPOSURE_RANGE_EV).clamp(-5.0, 5.0);
     }
     if let Some(value) = properties.number("LocalHue", warnings) {
         adjustments.hue = (value * HUE_ROTATION_LIMIT_DEGREES)

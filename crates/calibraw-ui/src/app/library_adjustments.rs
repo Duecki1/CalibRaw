@@ -216,12 +216,10 @@ impl CalibRawApp {
         }
 
         let previous_camera_profile = self.develop.selected_camera_profile.clone();
-        let pasted_camera_profile = merged.camera_profile.as_ref().and_then(|relative| {
-            self.preferences
-                .camera_profile_folder
-                .as_ref()
-                .map(|root| root.join(relative))
-        });
+        let pasted_camera_profile = CameraProfileChoice::from_saved(
+            merged.camera_profile.as_deref(),
+            self.preferences.camera_profile_folder.as_deref(),
+        );
 
         let selection = transfer.selection();
         let replacing = transfer.replaces_all_categories();
@@ -255,7 +253,7 @@ impl CalibRawApp {
         if adjustments_changed {
             if merged.exposure.film != self.develop.exposure.film {
                 // The mask source develops the positive.
-                self.masks.source_cache = None;
+                self.masks.forget_source();
             }
             self.develop.exposure = merged.exposure;
             self.develop.exposure.sanitize_tone_curves();
@@ -333,7 +331,7 @@ impl CalibRawApp {
     fn reload_current_after_edit_transfer(
         &mut self,
         frame: &eframe::Frame,
-        profile_selection: Option<PathBuf>,
+        profile_selection: CameraProfileChoice,
         edit_override: SidecarEditState,
         origin: EditTransferOrigin,
     ) {
@@ -1018,6 +1016,37 @@ impl CalibRawApp {
     }
 }
 
+/// What a library job does, which its progress dialog says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LibraryJob {
+    /// Edits are read and written in one step that cannot be stopped.
+    Adjust,
+    CreateFolder,
+    Rename,
+    Delete,
+    ClearThumbnails,
+}
+
+impl LibraryJob {
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Self::Adjust => tr("Adjustments"),
+            Self::CreateFolder | Self::Rename | Self::Delete => tr("Library"),
+            Self::ClearThumbnails => tr("Thumbnail cache"),
+        }
+    }
+
+    pub(super) fn status(self) -> &'static str {
+        match self {
+            Self::Adjust => tr("Saving edits…"),
+            Self::CreateFolder => tr("Creating folder…"),
+            Self::Rename => tr("Renaming…"),
+            Self::Delete => tr("Deleting…"),
+            Self::ClearThumbnails => tr("Clearing…"),
+        }
+    }
+}
+
 type FinishAdjustment = Box<dyn FnOnce(&mut CalibRawApp, &eframe::Frame, &egui::Context) + Send>;
 type ReadAdjustments = Box<dyn FnOnce() -> FinishAdjustment + Send>;
 
@@ -1043,29 +1072,42 @@ impl CalibRawApp {
             finish(self, frame, &self.egui_ctx.clone(), read());
             return;
         }
-        self.adjustment_job = Some(AdjustmentJob::AfterSaves(Box::new(move || {
-            let result = read();
+        self.start_library_job(LibraryJob::Adjust, read, finish);
+    }
+
+    /// Runs `work` on a worker once the saves queued so far have been written,
+    /// then `finish` with its result between two frames. A dialog says what
+    /// `job` does and blocks the app until then.
+    pub(crate) fn start_library_job<T: Send + 'static>(
+        &mut self,
+        job: LibraryJob,
+        work: impl FnOnce() -> T + Send + 'static,
+        finish: impl FnOnce(&mut CalibRawApp, &eframe::Frame, &egui::Context, T) + Send + 'static,
+    ) {
+        let work = AdjustmentJob::AfterSaves(Box::new(move || {
+            let result = work();
             Box::new(move |app, frame, ctx| finish(app, frame, ctx, result))
-        })));
+        }));
+        self.adjustment_job = Some((job, work));
         self.egui_ctx.request_repaint();
     }
 
     pub(super) fn poll_adjustment_job(&mut self, frame: &eframe::Frame) {
         match self.adjustment_job.as_ref() {
-            Some(AdjustmentJob::AfterSaves(_))
+            Some((_, AdjustmentJob::AfterSaves(_)))
                 if !self.library.review_saves_pending()
                     && self.persistence.sidecar_in_flight.is_none()
                     && self.persistence.sidecar_pending.is_empty() =>
             {
-                let Some(AdjustmentJob::AfterSaves(work)) = self.adjustment_job.take() else {
+                let Some((job, AdjustmentJob::AfterSaves(work))) = self.adjustment_job.take()
+                else {
                     return;
                 };
-                self.adjustment_job = Some(AdjustmentJob::Running(spawn_ui_worker(
-                    &self.egui_ctx,
-                    work,
-                )));
+                let running = AdjustmentJob::Running(spawn_ui_worker(&self.egui_ctx, work));
+                self.adjustment_job = Some((job, running));
             }
-            Some(AdjustmentJob::Running(receiver)) => {
+            Some((job, AdjustmentJob::Running(receiver))) => {
+                let job = *job;
                 let result = receiver.try_recv();
                 if matches!(result, Err(mpsc::TryRecvError::Empty)) {
                     return;
@@ -1077,7 +1119,7 @@ impl CalibRawApp {
                         ErrorKind::LibraryAdjustments,
                         tr_fmt(
                             "The {action} worker stopped unexpectedly.",
-                            &[("action", &tr("Adjustments"))],
+                            &[("action", &job.title())],
                         ),
                     ),
                 }

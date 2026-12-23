@@ -666,8 +666,10 @@ impl CalibRawApp {
     pub(crate) fn observe_edit_history(&mut self, ctx: &egui::Context) {
         // A run of brush key presses, or a brush drag, makes one step.
         let now = ctx.input(|input| input.time);
-        let interaction_active =
-            edit_history_interaction_active(ctx) || self.preview.brush_adjust.holds_history(now);
+        // A range mask made just now is one step with the source it waits for.
+        let interaction_active = edit_history_interaction_active(ctx)
+            || self.preview.brush_adjust.holds_history(now)
+            || self.ranges_wait_for_mask_source();
         self.persistence.history.observe(
             &self.develop.exposure,
             self.develop.geometry,

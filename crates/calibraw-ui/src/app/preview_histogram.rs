@@ -15,14 +15,6 @@ struct HistogramKey {
     original: bool,
 }
 
-impl HistogramKey {
-    fn same_view(self, other: Self) -> bool {
-        self.texture == other.texture
-            && self.geometry == other.geometry
-            && self.original == other.original
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct HistogramState {
     pub(crate) visible_this_frame: bool,
@@ -53,16 +45,21 @@ impl CalibRawApp {
         })
     }
 
+    /// Whether the histogram of `key` is one of the photo as it is shown, also
+    /// while a worker renders the preview.
+    fn histogram_shows_view(&self, key: HistogramKey) -> bool {
+        self.preview.gpu_pipeline.as_ref().is_some_and(|graph| {
+            key.texture == graph.source_texture()
+                && key.geometry == self.develop.geometry
+                && key.original == self.preview.original_requested
+        })
+    }
+
     pub(crate) fn current_preview_histogram(&self) -> Option<&PreviewHistogram> {
-        let graph = self.preview.gpu_pipeline.as_ref()?;
         self.preview
             .histogram
             .displayed
-            .filter(|displayed| {
-                displayed.texture == graph.source_texture()
-                    && displayed.geometry == self.develop.geometry
-                    && displayed.original == self.preview.original_requested
-            })
+            .filter(|displayed| self.histogram_shows_view(*displayed))
             .and(self.preview.histogram.data.as_ref())
     }
 
@@ -74,7 +71,15 @@ impl CalibRawApp {
     pub(super) fn update_preview_histogram(&mut self, frame: &eframe::Frame) {
         let visible = std::mem::take(&mut self.preview.histogram.visible_this_frame);
         let key = self.histogram_key();
-        let rendering = self.preview.fitted_rendering();
+        // The canvas shows a copy of the last picture, and so the histogram stays.
+        let rendering = self.preview.fitted_rendering()
+            || self.preview.fitted_released()
+            || self.preview.interactive.rendering();
+        let requested_is_shown = self
+            .preview
+            .histogram
+            .requested
+            .is_some_and(|requested| self.histogram_shows_view(requested));
         let state = &mut self.preview.histogram;
         let Some(render_state) = frame.wgpu_render_state() else {
             return;
@@ -87,11 +92,7 @@ impl CalibRawApp {
             .and_then(|gpu| gpu.poll(&render_state.device))
         {
             state.pending = false;
-            if state
-                .requested
-                .zip(key)
-                .is_some_and(|(request, current)| request.same_view(current))
-            {
+            if requested_is_shown {
                 match result {
                     Ok(data) => {
                         state.data = Some(data);

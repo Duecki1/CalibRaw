@@ -6,7 +6,7 @@
 //! decoding again (`DecodedRaw::original_for`), and its preview stays until
 //! the document has it, so the photo does not flash back meanwhile.
 
-use super::document_load::selection_decode_request;
+use super::document_load::decode_request;
 use super::*;
 use crate::app::hover_preview::HoverPreview;
 use crate::pipeline::{ProfileColor, PREVIEWED_PROFILE_BYTES};
@@ -14,10 +14,6 @@ use crate::pipeline::{ProfileColor, PREVIEWED_PROFILE_BYTES};
 /// Longer than the other hover previews: a profile renders again from the
 /// RAW stage.
 const PROFILE_HOVER_DELAY: Duration = Duration::from_millis(250);
-
-/// A row of the camera profile dropdown: `None` for automatic selection, the
-/// profile folder for the embedded matrix, or a DCP file.
-pub(crate) type CameraProfileChoice = Option<PathBuf>;
 
 pub(crate) struct CameraProfilePreview {
     /// The row of the Camera profile card the pointer rests on.
@@ -58,7 +54,7 @@ fn previewable_color(raw: &LoadedRaw, request: &DecodeRequest) -> Option<Arc<Pro
     let color = match raw.profile_color_for_selection(
         request.mode,
         request.folder.as_deref(),
-        request.profile.as_deref(),
+        &request.profile,
     )? {
         Ok(color) => color,
         Err(error) => {
@@ -151,7 +147,7 @@ impl CalibRawApp {
         let Some(raw) = self.develop.original_raw.clone() else {
             return;
         };
-        let request = selection_decode_request(choice.clone(), &self.camera_profile_settings());
+        let request = decode_request(choice.clone(), &self.camera_profile_settings());
         let receiver = spawn_ui_worker(&self.egui_ctx, move || previewable_color(&raw, &request));
         self.develop.profile_preview.loading = Some((choice, receiver));
     }

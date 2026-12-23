@@ -245,7 +245,7 @@ mod tests {
             profile_color: std::sync::Arc::new(crate::pipeline::ProfileColor {
                 cam_to_srgb: [[0.0; 4]; 3],
                 camera_profile: CameraProfile::default(),
-                camera_profile_source: None,
+                profile_choice: crate::pipeline::CameraProfileChoice::EmbeddedMatrix,
                 white_balance_model: None,
             }),
             color_source: None,

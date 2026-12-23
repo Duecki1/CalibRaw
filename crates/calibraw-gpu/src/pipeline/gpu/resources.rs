@@ -1457,17 +1457,6 @@ pub(super) fn compile_compute_pipeline(
     pipeline
 }
 
-thread_local! {
-    /// The passes this thread encoded with [`dispatch_compute`].
-    static UNTRACKED_DISPATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// How many passes this thread has encoded with [`dispatch_compute`], which
-/// tells a `WorkEncoder` whether work it does not track joined its chunk.
-pub(super) fn untracked_dispatches() -> u64 {
-    UNTRACKED_DISPATCHES.get()
-}
-
 /// Encodes a compute pass outside the processing pipeline's stages, whose
 /// passes go through `WorkEncoder::dispatch` (work.rs).
 pub(super) fn dispatch_compute(
@@ -1477,7 +1466,6 @@ pub(super) fn dispatch_compute(
     bind_groups: &[&wgpu::BindGroup],
     workgroups: [u32; 3],
 ) {
-    UNTRACKED_DISPATCHES.set(UNTRACKED_DISPATCHES.get().wrapping_add(1));
     let timestamps = crate::stage_timing::next_pass(label);
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
         label: Some(label),

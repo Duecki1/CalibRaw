@@ -23,11 +23,12 @@
 //! drawn: no surface lies in their direction, so no receiver reads them.
 
 use super::super::shader_manager::ShaderManager;
+use super::super::work::{RowDraw, WorkEncoder};
 use super::super::RenderTier;
 use super::super::{
     buffer_entry, create_bind_group, create_bind_group_layout, create_compute_pipeline,
-    create_gpu_buffer, dispatch_compute, gpu_working_set_limit_bytes, shaders,
-    storage_texture_entry, texture_size, GpuBudgetReservation, WORKGROUP_EDGE,
+    create_gpu_buffer, gpu_working_set_limit_bytes, shaders, storage_texture_entry, texture_size,
+    GpuBudgetReservation, WORKGROUP_EDGE,
 };
 use super::{SceneBake, FULL_BAKE_BUDGET};
 use anyhow::Result;
@@ -721,12 +722,13 @@ impl SceneBake {
     }
 
     /// Encodes what of the light bake is outdated for the lights
-    /// `prepare_lights` uploaded (module docs). It encodes nothing while the
-    /// scene bake is not baked.
+    /// `prepare_lights` uploaded (module docs), and submits it before another
+    /// pipeline that shares the bake can take it for built. It encodes nothing
+    /// while the scene bake is not baked.
     pub(super) fn encode_lights(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut WorkEncoder<'_>,
         programs: &SceneLightPrograms,
     ) {
         let Some(generation) = self.baked_generation() else {
@@ -745,9 +747,11 @@ impl SceneBake {
             return;
         };
         let bake_views = self.light_bake_views();
+        let mut encoded = false;
         if lights.mesh_generation != Some(generation) {
             encode_mesh(device, encoder, programs, self, lights, &bake_views);
             lights.mesh_generation = Some(generation);
+            encoded = true;
         }
         let aspect = self.aspect();
         let keys: [Option<CubeKey>; SCENE_SHADOW_LIGHTS] = std::array::from_fn(|channel| {
@@ -776,6 +780,7 @@ impl SceneBake {
             };
             encode_cube(device, encoder, programs, self, lights, &draw);
             lights.cubes_built[channel] = Some(*key);
+            encoded = true;
         }
         for group in 0..lights.capacity.div_ceil(LIGHTS_PER_GROUP) {
             let channels = group * LIGHTS_PER_GROUP..(group + 1) * LIGHTS_PER_GROUP;
@@ -794,6 +799,10 @@ impl SceneBake {
             }
             encode_visibility(device, encoder, programs, self, lights, group, &bake_views);
             lights.visibility_built[group] = Some(key);
+            encoded = true;
+        }
+        if encoded {
+            encoder.cut();
         }
     }
 
@@ -864,17 +873,16 @@ fn view(view: &wgpu::TextureView) -> wgpu::BindingResource<'_> {
 
 fn run(
     device: &wgpu::Device,
-    encoder: &mut wgpu::CommandEncoder,
+    encoder: &mut WorkEncoder<'_>,
     program: &Compute,
     entries: &[wgpu::BindGroupEntry<'_>],
     [width, height]: [u32; 2],
 ) {
     let bind_group = create_bind_group(device, program.label, &program.layout, entries);
-    dispatch_compute(
-        encoder,
+    encoder.dispatch_whole(
         program.label,
         &program.pipeline,
-        &[&bind_group],
+        &bind_group,
         [
             width.div_ceil(WORKGROUP_EDGE),
             height.div_ceil(WORKGROUP_EDGE),
@@ -885,7 +893,7 @@ fn run(
 
 fn encode_mesh(
     device: &wgpu::Device,
-    encoder: &mut wgpu::CommandEncoder,
+    encoder: &mut WorkEncoder<'_>,
     programs: &SceneLightPrograms,
     bake: &SceneBake,
     lights: &SceneLightBake,
@@ -931,7 +939,7 @@ struct CubeDraw {
 
 fn encode_cube(
     device: &wgpu::Device,
-    encoder: &mut wgpu::CommandEncoder,
+    encoder: &mut WorkEncoder<'_>,
     programs: &SceneLightPrograms,
     bake: &SceneBake,
     lights: &SceneLightBake,
@@ -955,40 +963,53 @@ fn encode_cube(
         ],
     );
     let [width, height] = bake.size.map(|edge| (edge >> mesh_level).max(1));
-    // Two triangles per quad of texels, six vertices each (shadow_raster.wgsl).
-    let vertices = 2 * VERTICES_PER_TRIANGLE * width.saturating_sub(1) * height.saturating_sub(1);
+    // Two triangles per quad of texels, six vertices each, row by row
+    // (shadow_raster.wgsl).
+    let row_vertices = 2 * VERTICES_PER_TRIANGLE * width.saturating_sub(1);
+    let rows = height.saturating_sub(1);
     for face in 0..CUBE_FACES {
-        let layer = CUBE_FACES * channel as u32 + face;
-        let target = SceneLightBake::layer_view(&lights.cubes, layer, "calibraw scene shadow face");
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("scene shadow face"),
-            color_attachments: &[],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &target,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(0.0),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        if !faces[face as usize] || vertices == 0 {
+        let instance = CUBE_FACES * channel as u32 + face;
+        let target =
+            SceneLightBake::layer_view(&lights.cubes, instance, "calibraw scene shadow face");
+        if !faces[face as usize] || rows == 0 || row_vertices == 0 {
+            clear_face(encoder, &target);
             continue;
         }
-        pass.set_pipeline(&programs.raster);
-        pass.set_bind_group(0, &bind_group, &[]);
-        pass.set_viewport(0.0, 0.0, face_texels as f32, face_texels as f32, 0.0, 1.0);
-        let instance = CUBE_FACES * channel as u32 + face;
-        pass.draw(0..vertices, instance..instance + 1);
+        encoder.draw_rows(&RowDraw {
+            label: "scene_shadow_vertex",
+            pipeline: &programs.raster,
+            bind_group: &bind_group,
+            target: &target,
+            viewport: face_texels,
+            rows,
+            row_vertices,
+            instance,
+        });
     }
+}
+
+/// Clears a cube face that sees no part of the scene.
+fn clear_face(encoder: &mut WorkEncoder<'_>, target: &wgpu::TextureView) {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("scene shadow face"),
+        color_attachments: &[],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: target,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(0.0),
+                store: wgpu::StoreOp::Store,
+            }),
+            stencil_ops: None,
+        }),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
 }
 
 fn encode_visibility(
     device: &wgpu::Device,
-    encoder: &mut wgpu::CommandEncoder,
+    encoder: &mut WorkEncoder<'_>,
     programs: &SceneLightPrograms,
     bake: &SceneBake,
     lights: &SceneLightBake,
@@ -1170,7 +1191,7 @@ impl SceneBake {
     pub(in crate::pipeline::gpu) fn encode_air_light(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut WorkEncoder<'_>,
         programs: &SceneLightPrograms,
         target: &SceneAirLightTarget<'_>,
         region: SceneAirLightRegion,
@@ -1250,6 +1271,9 @@ impl SceneBake {
             ],
             region.size,
         );
+        // Before another pipeline that shares the bake can draw its cubes
+        // again.
+        encoder.cut();
         Some(key)
     }
 }

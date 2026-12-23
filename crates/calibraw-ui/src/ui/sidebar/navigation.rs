@@ -1,9 +1,9 @@
 use super::camera_match::CameraMatchAction;
 use super::film_negative::FilmNegativeAction;
 use super::*;
-use crate::app::{AreaPicker, CameraProfileChoice, FILM_NEGATIVE_CARD_TITLE};
+use crate::app::{AreaPicker, FILM_NEGATIVE_CARD_TITLE};
 use crate::i18n::{tr, tr_fmt};
-use crate::pipeline::{CardSwitch, ProfileToneCurve};
+use crate::pipeline::{CameraProfileChoice, CardSwitch, ProfileToneCurve};
 use crate::ui::components::preview_list::{preview_combo, PreviewListItem};
 use crate::ui::photo_contents;
 use moduwu_design::ScrollFade;
@@ -1007,7 +1007,7 @@ impl Sidebar {
     }
 
     /// The Camera profile card: a dropdown of automatic selection, the RAW's
-    /// embedded matrix and the matching DCPs. Resting the pointer on one in
+    /// embedded matrix, a DNG's embedded profile and the matching DCPs. Resting the pointer on one in
     /// the open menu previews it. A profile with a tone curve adds a switch
     /// that renders with it or with the sigmoid.
     fn show_camera_profile_selector(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
@@ -1028,11 +1028,7 @@ impl Sidebar {
             return;
         }
         let selected = app.develop.selected_camera_profile.clone();
-        let items = camera_profile_items(
-            raw,
-            &selected,
-            app.preferences.camera_profile_folder.as_ref(),
-        );
+        let items = camera_profile_items(raw, &selected);
         // Shown for the profile the photo renders with, not one previewed.
         let profile_tone_curve = raw
             .profile_color
@@ -1099,44 +1095,35 @@ const PROFILE_COMBO_WIDTH: f32 = 160.0;
 
 /// The rows of the Camera profile card for `raw` with `selected` chosen:
 /// automatic selection, which names the profile it applies, the embedded
-/// matrix, which the profile folder `root` stands for, and each matching DCP.
+/// matrix, the DNG's own profile and each matching DCP.
 fn camera_profile_items(
     raw: &LoadedRaw,
     selected: &CameraProfileChoice,
-    root: Option<&std::path::PathBuf>,
 ) -> Vec<PreviewListItem<CameraProfileChoice>> {
     let candidates = &raw.available_camera_profiles;
-    let automatic = if selected.is_none() {
-        let active_name = raw
-            .profile_color
-            .camera_profile_source
-            .as_ref()
-            .and_then(|active| {
-                candidates
-                    .iter()
-                    .find(|candidate| candidate.path == *active)
-                    .map(|candidate| candidate.name.clone())
-            })
-            .or_else(|| raw.profile_color.camera_profile.name.clone())
-            .unwrap_or_else(|| tr("Embedded Matrix").to_owned());
+    let automatic = if *selected == CameraProfileChoice::Automatic {
+        let active_name = candidates
+            .iter()
+            .find(|candidate| candidate.choice == raw.profile_color.profile_choice)
+            .map_or(tr("Embedded Matrix"), |candidate| &candidate.name);
         tr_fmt("Automatic — {profile}", &[("profile", &active_name)])
     } else {
         tr("Automatic").to_owned()
     };
-    let mut items = vec![PreviewListItem::choice(None, automatic, selected.is_none())];
-    if let Some(root) = root {
-        items.push(PreviewListItem::choice(
-            Some(root.clone()),
-            tr("Embedded Matrix"),
-            selected.as_ref() == Some(root),
-        ));
-    }
+    let item = |choice: CameraProfileChoice, name: &str| {
+        let chosen = choice == *selected;
+        PreviewListItem::choice(choice, name, chosen)
+    };
+    let mut items = vec![
+        item(CameraProfileChoice::Automatic, &automatic),
+        item(CameraProfileChoice::EmbeddedMatrix, tr("Embedded Matrix")),
+    ];
     items.extend(candidates.iter().map(|candidate| {
-        PreviewListItem::choice(
-            Some(candidate.path.clone()),
-            &candidate.name,
-            selected.as_ref() == Some(&candidate.path),
-        )
+        let name = match &candidate.choice {
+            CameraProfileChoice::EmbeddedProfile => tr("Embedded Profile"),
+            _ => &candidate.name,
+        };
+        item(candidate.choice.clone(), name)
     }));
     items
 }

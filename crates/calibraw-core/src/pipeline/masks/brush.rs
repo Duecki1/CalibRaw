@@ -181,7 +181,7 @@ fn brush_raster_specs(space: MaskRasterSpace, dabs: &[BrushDab]) -> Vec<BrushRas
     // Cropping to an export tile or a zoomed view enlarged the dabs' sizes, so
     // the limit grows with them: a dab covers the same part of the photo there
     // as in the whole image.
-    let largest = MAX_DAB_RADIUS * space.image.crop_scale;
+    let largest = MAX_DAB_RADIUS * space.image.crop_scale();
     let mut specs = Vec::with_capacity(dabs.len());
     for dab in dabs {
         let radius_image = dab.size.clamp(f32::EPSILON, largest) * image_min;

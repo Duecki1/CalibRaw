@@ -439,7 +439,7 @@ impl CalibRawApp {
         self.develop_ui.cancel_area_picker();
         self.develop.current_path = None;
         self.develop.current_label = None;
-        self.develop.selected_camera_profile = None;
+        self.develop.selected_camera_profile = CameraProfileChoice::Automatic;
         self.develop.camera_match = crate::pipeline::camera_look::CameraMatch::Off;
         self.develop.camera_preview = None;
         self.develop.camera_match_requested = None;

@@ -105,7 +105,8 @@ pub(crate) struct PeopleCompose {
     base: PersonChoice,
     /// The choice the mask is of, which the component takes with the mask.
     target: PersonChoice,
-    receiver: mpsc::Receiver<Result<Option<PersonMask>, String>>,
+    /// `None` while it waits for the mask source.
+    receiver: Option<mpsc::Receiver<Result<Option<PersonMask>, String>>>,
 }
 
 impl PeopleCompose {
@@ -150,6 +151,16 @@ impl PeopleState {
         self.chips = None;
         self.highlight = None;
         self.hovered = None;
+    }
+
+    /// Drops the masks that wait for a mask source which will not come.
+    pub(in crate::app) fn drop_waiting_composes(&mut self) {
+        self.composes.retain(|compose| compose.receiver.is_some());
+    }
+
+    /// Shows no thumbnails for the people found.
+    pub(in crate::app) fn show_no_chips(&mut self) {
+        self.chips = Some(Vec::new());
     }
 
     fn cancel_compose(&mut self, location: (usize, usize)) {
@@ -208,8 +219,7 @@ impl CalibRawApp {
         if needs_job.is_empty() || !self.people_job_may_start() {
             return;
         }
-        if let Err(error) = self.capture_mask_source(frame) {
-            self.report_ai_mask_error(error);
+        if !self.mask_source_ready(MaskSourceUse::People(needs_job.clone()), frame) {
             return;
         }
         self.ai.people.pending = needs_job;
@@ -392,39 +402,58 @@ impl CalibRawApp {
         frame: &eframe::Frame,
     ) {
         self.ai.people.cancel_compose(location);
-        let (Some(people), Some(analysis)) = (
-            self.segmented_people(&target.anchors),
-            self.ai.people.analysis.clone(),
-        ) else {
-            return;
-        };
-        if let Err(error) = self.capture_mask_source(frame) {
-            self.report_ai_mask_error(error);
-            return;
-        }
-        let Some(source) = self.masks.source_cache.as_ref().map(PeopleSource::from) else {
-            return;
-        };
-        let parts = target.parts.clone();
-        let segmentation = self.people_segmentation();
-        let receiver = spawn_ui_worker(&self.egui_ctx, move || {
-            analysis
-                .person_mask(&source, &people, &parts, segmentation)
-                .map_err(|error| format!("{error:#}"))
-        });
         self.ai.people.composes.push(PeopleCompose {
             location,
             base,
             target,
-            receiver,
+            receiver: None,
         });
+        self.start_waiting_people_composes(frame);
+    }
+
+    /// Starts the people masks that waited for the mask source once it is
+    /// there.
+    fn start_waiting_people_composes(&mut self, frame: &eframe::Frame) {
+        let waits = |compose: &PeopleCompose| compose.receiver.is_none();
+        if !self.ai.people.composes.iter().any(waits)
+            || !self.mask_source_ready(MaskSourceUse::PeopleComposes, frame)
+        {
+            return;
+        }
+        let segmentation = self.people_segmentation();
+        let mut composes = std::mem::take(&mut self.ai.people.composes);
+        composes.retain_mut(|compose| {
+            if compose.receiver.is_some() {
+                return true;
+            }
+            let (Some(people), Some(analysis), Some(source)) = (
+                self.segmented_people(&compose.target.anchors),
+                self.ai.people.analysis.clone(),
+                self.masks.source_cache.as_ref().map(PeopleSource::from),
+            ) else {
+                return false;
+            };
+            let parts = compose.target.parts.clone();
+            compose.receiver = Some(spawn_ui_worker(&self.egui_ctx, move || {
+                analysis
+                    .person_mask(&source, &people, &parts, segmentation)
+                    .map_err(|error| format!("{error:#}"))
+            }));
+            true
+        });
+        self.ai.people.composes = composes;
     }
 
     /// Gives each component whose people mask is ready its mask and choice.
-    pub(in crate::app) fn poll_people_composes(&mut self) {
+    pub(in crate::app) fn poll_people_composes(&mut self, frame: &eframe::Frame) {
+        self.start_waiting_people_composes(frame);
         let mut index = 0;
         while index < self.ai.people.composes.len() {
-            let result = match self.ai.people.composes[index].receiver.try_recv() {
+            let Some(receiver) = &self.ai.people.composes[index].receiver else {
+                index += 1;
+                continue;
+            };
+            let result = match receiver.try_recv() {
                 Ok(result) => result,
                 Err(mpsc::TryRecvError::Empty) => {
                     index += 1;
@@ -882,13 +911,10 @@ impl CalibRawApp {
         if self.ai.people.chips.is_some() {
             return;
         }
-        if !analysis.people().is_empty() {
-            if let Err(error) = self.capture_mask_source(frame) {
-                // Reported once; the panel offers to find people instead.
-                self.ai.people.chips = Some(Vec::new());
-                self.report_ai_mask_error(error);
-                return;
-            }
+        if !analysis.people().is_empty()
+            && !self.mask_source_ready(MaskSourceUse::PeopleChips, frame)
+        {
+            return;
         }
         let chips = match (&self.masks.source_cache, &self.ai.people.analysis) {
             (Some(source), Some(analysis)) => person_chips(&self.egui_ctx, source, analysis),

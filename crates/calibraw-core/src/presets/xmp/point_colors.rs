@@ -3,17 +3,24 @@
 //! A swatch is 19 numbers: the sampled hue (in sixths of a turn), saturation
 //! and value; the hue, saturation and value shifts (±1 at the slider ends);
 //! the range amount (0–1); then the hue, saturation and luminance ranges,
-//! each four points from "no effect" through "full effect" and back, as
-//! fractions (0–1) of a window around the sample. Unused slots hold -1. The
-//! sample is HSV of linear ProPhoto RGB.
+//! each four points from "no effect" through "full effect" and back. The hue
+//! points are fractions (0–1) of a window around the sample. The saturation
+//! points are saturations and the luminance points sRGB-encoded values, both
+//! absolute: in the presets Adobe ships with Camera Raw they lie 0.18 (full)
+//! and 0.73 (none) to either side of the sample, cut off at 0 and 1. Unused
+//! slots hold -1. The sample is HSV of linear ProPhoto RGB.
 //!
-//! CalibRaw samples HSL of the display-linear Rec.2020 colour and shifts it
-//! in its own units, so the translation is approximate: the sample colour is
-//! converted exactly, the shifts and ranges are rescaled to CalibRaw's
-//! slider ranges, and the per-swatch variance is not imported.
+//! CalibRaw samples HSL of the sRGB-encoded colour (`point_color_hsl` in
+//! `view_transform.wgsl`) and shifts it in its own units, so the translation is
+//! approximate: the sample colour is converted exactly, the saturation and
+//! luminance ranges along the sample's own saturation and value, the hue range
+//! and the shifts are rescaled to CalibRaw's sliders, and the per-swatch
+//! variance is not imported.
 
 use super::document::{parse_number, Element, Warnings};
-use crate::color_math::LINEAR_PROPHOTO_TO_REC2020;
+use crate::color_math::{
+    rec2020_to_linear_srgb, srgb_decode, srgb_encode, LINEAR_PROPHOTO_TO_REC2020,
+};
 use crate::matrix::transform;
 use crate::pipeline::{PointColor, PointColorRange, PointColors, MAX_POINT_COLORS};
 
@@ -25,9 +32,6 @@ const CALIBRAW_HUE_SHIFT_PER_TURN: f32 = 200.0;
 /// Half the hue window, in turns, that a 0–1 hue range spans: the outer
 /// edge of CalibRaw's default hue range.
 const HUE_WINDOW: f32 = 0.125;
-/// Half the saturation and luminance window that a 0–1 range spans: the
-/// outer edge of CalibRaw's default channel ranges.
-const CHANNEL_WINDOW: f32 = 0.5;
 
 /// The swatches of the `rdf:Seq` property `swatches`. `variances` is the
 /// matching variance list, and `owner` names where the swatches are, such
@@ -87,27 +91,49 @@ fn point_color(values: &[f32; SWATCH_VALUES]) -> Option<PointColor> {
     if hue >= 6.0 {
         return None;
     }
-    let prophoto = hsv_to_rgb(hue, saturation.clamp(0.0, 1.0), value.max(0.0));
-    let rec2020 = transform(LINEAR_PROPHOTO_TO_REC2020, prophoto).map(|channel| channel.max(0.0));
-    // `from_srgb` takes the HSL of any RGB triple; Point Color compares in
-    // display-linear Rec.2020.
-    let mut color = PointColor::from_srgb(rec2020);
+    let mut color = swatch_color(hue, saturation, value);
+    let [_, sample_saturation, sample_lightness] = color.sample_hsl;
     color.hue_shift = values[3] * HUE_SHIFT_TURNS * CALIBRAW_HUE_SHIFT_PER_TURN;
     color.saturation_shift = values[4] * 100.0;
     // The format scales the value, CalibRaw adds to the lightness: the
     // same scale moves the lightness by the sample's own lightness.
-    color.luminance_shift = values[5] * 100.0 * color.sample_hsl[2];
+    color.luminance_shift = values[5] * 100.0 * sample_lightness;
     color.range = values[6] * 100.0;
-    color.hue_range = window(&values[7..11], HUE_WINDOW);
-    color.saturation_range = window(&values[11..15], CHANNEL_WINDOW);
-    color.luminance_range = window(&values[15..19], CHANNEL_WINDOW);
+    color.hue_range = hue_window(&values[7..11]);
+    let saturations: [f32; 4] = std::array::from_fn(|index| values[11 + index].clamp(0.0, 1.0));
+    let encoded_values: [f32; 4] = std::array::from_fn(|index| values[15 + index].clamp(0.0, 1.0));
+    // The middle of the fully selected values is the sample's own, except beside white and
+    // black, where a colour of any saturation has an HSL saturation near 1.
+    let middle = srgb_decode(0.5 * (encoded_values[1] + encoded_values[2]));
+    color.saturation_range = offsets(
+        saturations.map(|saturation| swatch_color(hue, saturation, middle).sample_hsl[1]),
+        sample_saturation,
+    );
+    color.luminance_range = offsets(
+        encoded_values
+            .map(|encoded| swatch_color(hue, saturation, srgb_decode(encoded)).sample_hsl[2]),
+        sample_lightness,
+    );
     Some(color.sanitized())
 }
 
-/// Maps four 0–1 positions in a window onto offsets within `±half_width`.
-fn window(points: &[f32], half_width: f32) -> PointColorRange {
+/// The Point Color that samples the swatch colour `hue`, `saturation` and `value`.
+fn swatch_color(hue: f32, saturation: f32, value: f32) -> PointColor {
+    let prophoto = hsv_to_rgb(hue, saturation.clamp(0.0, 1.0), value.max(0.0));
+    let rec2020 = transform(LINEAR_PROPHOTO_TO_REC2020, prophoto);
+    PointColor::from_srgb(rec2020_to_linear_srgb(rec2020).map(srgb_encode))
+}
+
+/// Maps four 0–1 positions in the hue window onto offsets in turns.
+fn hue_window(points: &[f32]) -> PointColorRange {
     let [min, inner_min, inner_max, max] =
-        std::array::from_fn(|index| (2.0 * points[index].clamp(0.0, 1.0) - 1.0) * half_width);
+        std::array::from_fn(|index| (2.0 * points[index].clamp(0.0, 1.0) - 1.0) * HUE_WINDOW);
+    PointColorRange::new(min, inner_min, inner_max, max)
+}
+
+/// The range from absolute `points` of a channel whose sample is `sample`.
+fn offsets(points: [f32; 4], sample: f32) -> PointColorRange {
+    let [min, inner_min, inner_max, max] = points.map(|point| point - sample);
     PointColorRange::new(min, inner_min, inner_max, max)
 }
 

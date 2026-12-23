@@ -6,12 +6,15 @@
 
 use super::libraw_loader as shared;
 use super::{
-    exif_date_seconds, validate_raw_dimensions, CameraProfileCandidate, CameraProfileMode,
-    CaptureMetadata, CfaKind, CompactPixelMap, LinearSampleFormat, LoadedRaw, ProfileColorSource,
-    RasterClipping, RawDisplayMetadata, RawThumbnail, SensorSaturation, MAX_RAW_FILE_BYTES,
-    MAX_SENSOR_EDGE, MAX_SENSOR_PIXELS, MONOCHROME_COLOR_INDEX,
+    exif_date_seconds, validate_raw_dimensions, CameraProfileCandidate, CameraProfileChoice,
+    CameraProfileMode, CaptureMetadata, CfaKind, CompactPixelMap, LinearSampleFormat, LoadedRaw,
+    ProfileColorSource, RasterClipping, RawDisplayMetadata, RawThumbnail, SensorSaturation,
+    MAX_RAW_FILE_BYTES, MAX_SENSOR_EDGE, MAX_SENSOR_PIXELS, MONOCHROME_COLOR_INDEX,
 };
-use crate::pipeline::{color_profile::DcpProfile, noise::NoiseProfile, LateralChromaticAberration};
+use crate::pipeline::display_raster::{dng_preview_color_space, preview_to_srgb};
+use crate::pipeline::{
+    color_profile::DcpProfile, noise::NoiseProfile, LateralChromaticAberration, OutputColorSpace,
+};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use rawler::decoders::{
     Decoder, FormatHint, Orientation, RawDecodeParams, RawMetadata, WellKnownIFD,
@@ -25,7 +28,7 @@ use rawler::tags::{DngTag, TiffCommonTag};
 use std::{
     collections::HashMap,
     panic::{catch_unwind, AssertUnwindSafe},
-    path::{Path, PathBuf},
+    path::Path,
     rc::Rc,
     sync::Arc,
 };
@@ -722,12 +725,11 @@ fn metadata(decoder: &dyn Decoder, source: &RawSource) -> RawMetadata {
         })
 }
 
-/// The camera profile a decode applies, read from `source` and matched
-/// against `signature`; `None` for the photo's own colour data.
+/// The camera profile a decode applies, `None` for the photo's own matrices, and the
+/// `embedded` one it was chosen beside.
 struct ChosenProfile {
-    signature: shared::EmbeddedSignature,
-    profile: Option<DcpProfile>,
-    source: Option<PathBuf>,
+    embedded: shared::EmbeddedProfile,
+    applied: Option<shared::AppliedProfile>,
 }
 
 fn adapt(
@@ -805,8 +807,7 @@ fn adapt(
                 baseline_exposure: color.baseline_exposure,
             },
             ChosenProfile {
-                profile: None,
-                source: None,
+                applied: None,
                 ..chosen
             },
         )
@@ -831,7 +832,7 @@ fn adapt(
                 [1.0; 4],
                 *b"RGBG",
                 Some(&embedded),
-                chosen.profile.as_ref(),
+                chosen.applied.as_ref().map(|applied| &applied.dcp),
                 color.analog_balance,
             )
             .ok()
@@ -872,8 +873,8 @@ fn adapt(
         (wb_coeffs, decoder_color, chosen)
     };
     let color_source =
-        ProfileColorSource::new(&image.make, &image.model, chosen.signature, decoder_color);
-    let profile_color = color_source.resolve(chosen.profile, chosen.source)?;
+        ProfileColorSource::new(&image.make, &image.model, chosen.embedded, decoder_color);
+    let profile_color = color_source.resolve(chosen.applied)?;
     let capture_metadata = capture_metadata(path, &md);
     let [width, height] = geometry.dimensions();
     let pixels = validate_raw_dimensions(width, height)?;
@@ -1159,27 +1160,20 @@ pub(super) fn load_raw_file_with_profile_selection(
     path: &Path,
     mode: CameraProfileMode,
     folder: Option<&Path>,
-    selected: Option<&Path>,
+    choice: &CameraProfileChoice,
 ) -> Result<LoadedRaw> {
     guarded(|| {
         let input = open(path)?;
         let samples = validate_layout(&input)?;
         let opcodes = opcode_list_2(&input.raw)?;
         let image = decode(path, &input, samples)?;
-        let (signature, selection) = shared::resolve_camera_profiles(
-            path,
-            mode,
-            folder,
-            selected,
-            &image.make,
-            &image.model,
-        )?;
+        let (embedded, selection) =
+            shared::resolve_camera_profiles(path, mode, folder, choice, &image.make, &image.model)?;
         let color = CameraColor::from_dng(path, &input)?;
         let md = metadata(&*input.decoder, &input.source);
         let chosen = ChosenProfile {
-            signature,
-            profile: selection.profile,
-            source: selection.source,
+            embedded,
+            applied: selection.applied,
         };
         let mut loaded = adapt(image, input.geometry, opcodes, color, md, path, chosen)?;
         record_pentax_dng_lens(&mut loaded, &input.root);
@@ -1195,22 +1189,15 @@ pub(super) fn load_proprietary_raw_file_with_profile_selection(
     path: &Path,
     mode: CameraProfileMode,
     folder: Option<&Path>,
-    selected: Option<&Path>,
+    choice: &CameraProfileChoice,
 ) -> Result<LoadedRaw> {
     guarded(|| {
         let (image, geometry, color, md) = decode_proprietary(path)?;
-        let (signature, selection) = shared::resolve_camera_profiles(
-            path,
-            mode,
-            folder,
-            selected,
-            &image.make,
-            &image.model,
-        )?;
+        let (embedded, selection) =
+            shared::resolve_camera_profiles(path, mode, folder, choice, &image.make, &image.model)?;
         let chosen = ChosenProfile {
-            signature,
-            profile: selection.profile,
-            source: selection.source,
+            embedded,
+            applied: selection.applied,
         };
         let mut loaded = adapt(image, geometry, &[], color, md, path, chosen)?;
         set_profile_candidates(&mut loaded, selection.candidates);
@@ -1226,13 +1213,11 @@ pub(super) fn load_proprietary_raw_file_with_dcp(
     profile_path: &Path,
 ) -> Result<LoadedRaw> {
     guarded(|| {
-        let (profile, candidate, signature) =
-            shared::read_selected_dcp_profile(path, profile_path)?;
+        let (applied, candidate, embedded) = shared::read_selected_dcp_profile(path, profile_path)?;
         let (image, geometry, color, md) = decode_proprietary(path)?;
         let chosen = ChosenProfile {
-            signature,
-            profile: Some(profile),
-            source: Some(candidate.path.clone()),
+            embedded,
+            applied: Some(applied),
         };
         let mut loaded = adapt(image, geometry, &[], color, md, path, chosen)?;
         set_profile_candidates(&mut loaded, vec![candidate]);
@@ -1299,22 +1284,17 @@ pub(super) fn load_raw_file_with_dcp(path: &Path, profile_path: &Path) -> Result
         });
         let image = decode(path, &input, samples)?;
         let md = metadata(&*input.decoder, &input.source);
+        let choice = CameraProfileChoice::Dcp(profile_path.to_owned());
         let chosen = ChosenProfile {
-            signature: shared::EmbeddedSignature::Read(
-                color.embedded.camera_calibration_signature.clone(),
-            ),
-            profile: Some(profile),
-            source: Some(profile_path.to_owned()),
+            embedded: shared::EmbeddedProfile::Read(Some(Arc::new(color.embedded.clone()))),
+            applied: Some(shared::AppliedProfile {
+                dcp: profile,
+                choice: choice.clone(),
+            }),
         };
         let mut loaded = adapt(image, input.geometry, opcodes, color, md, path, chosen)?;
         record_pentax_dng_lens(&mut loaded, &input.root);
-        set_profile_candidates(
-            &mut loaded,
-            vec![CameraProfileCandidate {
-                path: profile_path.to_owned(),
-                name,
-            }],
-        );
+        set_profile_candidates(&mut loaded, vec![CameraProfileCandidate { choice, name }]);
         Ok(loaded)
     })
 }
@@ -1400,6 +1380,7 @@ fn thumbnail_from_dynamic_image(
 /// IFD's thumbnail or a preview SubIFD.
 struct DngPreview<'a> {
     dimensions: [u32; 2],
+    color_space: OutputColorSpace,
     source: DngPreviewSource<'a>,
 }
 
@@ -1471,7 +1452,15 @@ fn dng_previews(root: &IFD) -> Vec<DngPreview<'_>> {
             } else {
                 rawler?
             };
-            Some(DngPreview { dimensions, source })
+            let color_space = ifd
+                .get_entry(DngTag::PreviewColorSpace)
+                .and_then(|entry| dng_preview_color_space(entry.force_u32(0)))
+                .unwrap_or_default();
+            Some(DngPreview {
+                dimensions,
+                color_space,
+                source,
+            })
         })
         .collect()
 }
@@ -1493,7 +1482,7 @@ fn is_jpeg_strip(ifd: &IFD) -> bool {
 /// Decodes the smallest of the DNG's thumbnail and previews whose long edge
 /// covers `maximum_edge` (with the largest's aspect ratio, so a letterboxed
 /// thumbnail is not taken), or the largest when none does.
-fn embedded_thumbnail(input: &Input, maximum_edge: u32) -> Result<image::DynamicImage> {
+fn embedded_thumbnail(input: &Input, maximum_edge: u32) -> Result<RawThumbnail> {
     let previews = dng_previews(&input.root);
     let Some((largest, largest_preview)) = previews
         .iter()
@@ -1510,18 +1499,17 @@ fn embedded_thumbnail(input: &Input, maximum_edge: u32) -> Result<image::Dynamic
     .unwrap_or(largest);
     let preview = &previews[chosen];
     let [width, height] = preview.dimensions;
-    preview
+    let image = preview
         .decode(input)
-        .with_context(|| format!("decode the {width}x{height} DNG preview"))
+        .with_context(|| format!("decode the {width}x{height} DNG preview"))?;
+    let thumbnail = thumbnail_from_dynamic_image(image, maximum_edge, input.geometry.orientation)?;
+    preview_to_srgb(thumbnail, preview.color_space)
 }
 
 pub(super) fn load_raw_embedded_thumbnail(path: &Path, maximum_edge: u32) -> Result<RawThumbnail> {
     guarded(|| {
         ensure!(maximum_edge > 0, "thumbnail edge must be non-zero");
-        let input = open(path)?;
-        let orientation = input.geometry.orientation;
-        let preview = embedded_thumbnail(&input, maximum_edge)?;
-        thumbnail_from_dynamic_image(preview, maximum_edge, orientation)
+        embedded_thumbnail(&open(path)?, maximum_edge)
     })
 }
 
@@ -1532,7 +1520,7 @@ pub(super) fn load_raw_thumbnail(path: &Path, maximum_edge: u32) -> Result<RawTh
         let orientation = input.geometry.orientation;
 
         match embedded_thumbnail(&input, maximum_edge) {
-            Ok(preview) => thumbnail_from_dynamic_image(preview, maximum_edge, orientation),
+            Ok(thumbnail) => Ok(thumbnail),
             Err(embedded_error) => {
                 // Rawler has no scaled-develop API. Only use its full intermediate
                 // for genuinely small sources; larger files return an error so the

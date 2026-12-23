@@ -192,8 +192,9 @@ impl CalibRawApp {
             self.persistence.developed_thumbnail_pending = None;
             return;
         }
-        // A fitted render wakes the UI when its output is ready to copy.
-        if self.preview.fitted_rendering() {
+        // A fitted render wakes the UI when its output is ready to copy, also
+        // the one that follows a release.
+        if self.preview.fitted_rendering() || self.preview.fitted_released() {
             return;
         }
         if self.preview.quality_dirty
@@ -223,12 +224,11 @@ impl CalibRawApp {
                 .pipeline()
                 .map(|pipeline| pipeline.output_snapshot(&render_state.device, &render_state.queue))
         } else if self.preview.navigation_pending_stage.is_none() {
-            self.preview.navigation.as_ref().map(|preview| {
-                preview
-                    .pipeline
-                    .gpu()
-                    .output_snapshot(&render_state.device, &render_state.queue)
-            })
+            self.preview
+                .navigation
+                .as_ref()
+                .and_then(PreviewNavigation::gpu)
+                .map(|gpu| gpu.output_snapshot(&render_state.device, &render_state.queue))
         } else {
             None
         };

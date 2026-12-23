@@ -9,6 +9,7 @@
 //! Area parts are mask components in native normalized coordinates, edited
 //! with the mask tool's geometry editors (`geometry_edit`).
 
+use super::ai::MaskSourceUse;
 use super::geometry_edit::{
     drag_linear, drag_path, drag_radial, extend_object_strokes, paint_brush_dabs, MAX_STROKE_POINTS,
 };
@@ -604,9 +605,8 @@ impl CalibRawApp {
                     // SAM reads the canonical rendering of the photo, which
                     // masks render when their first Object component is
                     // made; an area may be the first to need it.
-                    match self.capture_mask_source(frame) {
-                        Ok(()) => self.request_object_mask(target),
-                        Err(error) => self.report_ai_mask_error(error),
+                    if self.mask_source_ready(MaskSourceUse::Object(target), frame) {
+                        self.request_object_mask(target);
                     }
                 }
             }

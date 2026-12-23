@@ -14,6 +14,9 @@
 //!   row to its invocation (`dispatch_id` in common.wgsl), so the pass
 //!   writes the same texels whatever its bands.
 //! - A pass that was never measured runs in bands of [`PROBE_WORKGROUPS`].
+//! - The scene bake's passes ([`WorkEncoder::dispatch_whole`]) take no bands,
+//!   and its shadow faces ([`WorkEncoder::draw_rows`]) are drawn in ranges of
+//!   mesh rows. Both are measured and share chunks like any other pass.
 //! - Every chunk's time is measured when the GPU reports it done and kept
 //!   per pass for the process ([`Costs`]).
 //!
@@ -21,7 +24,7 @@
 //! many as its speed requires.
 
 use super::program_compile::ProgramDemand;
-use super::resources::GpuBudgetReservation;
+use super::resources::{dispatch_compute, GpuBudgetReservation};
 use super::wait::{wait_for_submission, GpuWait};
 use crate::stage_timing::{self, StageTiming};
 use std::collections::{HashMap, VecDeque};
@@ -77,6 +80,10 @@ const SAME_POLL: Duration = Duration::from_millis(1);
 /// each pass: a later, larger render regroups them.
 const LOWER_BELOW: Duration = Duration::from_millis(25);
 
+/// The vertices in one range of a draw that was never measured: as many
+/// shader invocations as a probe band has ([`PROBE_WORKGROUPS`]).
+const PROBE_VERTICES: u64 = PROBE_WORKGROUPS * 64;
+
 /// The invocation rows of a workgroup of every banded pass.
 const WORKGROUP_ROWS: u32 = 8;
 
@@ -92,7 +99,8 @@ pub(super) struct PassWork {
     banded: bool,
     /// Driver-specific execution bound, independent of timing estimates.
     max_band_workgroups: u64,
-    /// A paced worker must finish this band before queueing another.
+    /// A worker must finish this band before queueing another
+    /// ([`Pacing::Bands`]).
     pace_each_band: bool,
 }
 
@@ -171,12 +179,17 @@ pub(super) fn submit_tracked(
     submission
 }
 
+/// Identifies entry point `entry` in [`Costs`].
+fn cost_key(entry: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    entry.hash(&mut hasher);
+    hasher.finish()
+}
+
 impl PassWork {
     /// The work of entry point `entry`, banded when its shader says so
     /// ([`super::shaders::entry_reads_dispatch_band`]).
     pub(super) fn for_entry(device: &wgpu::Device, entry: &str) -> Self {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        entry.hash(&mut hasher);
         let adapter = device.adapter_info();
         let pace_each_band = entry == "gather_defocus"
             && adapter.backend == wgpu::Backend::Vulkan
@@ -200,7 +213,7 @@ impl PassWork {
             driver_workgroup_limit(&adapter).unwrap_or(u64::MAX)
         };
         Self {
-            key: hasher.finish(),
+            key: cost_key(entry),
             banded: super::shaders::entry_reads_dispatch_band(entry),
             max_band_workgroups,
             pace_each_band,
@@ -381,7 +394,34 @@ pub(super) fn dispatch_band_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 #[derive(Clone, Copy)]
 struct Share {
     key: u64,
+    /// The workgroups dispatched, or the vertices of a draw.
     workgroups: u64,
+}
+
+impl Share {
+    /// How long the share is expected to run; `None` when its program was
+    /// never measured.
+    fn estimate(self) -> Option<Duration> {
+        costs()
+            .per_workgroup(self.key)
+            .map(|nanoseconds| Duration::from_nanos((nanoseconds * self.workgroups as f64) as u64))
+    }
+}
+
+/// A draw without vertex buffers whose image does not depend on the order of
+/// its primitives, cut between rows of vertices ([`WorkEncoder::draw_rows`]).
+pub(super) struct RowDraw<'a> {
+    /// The render pass and the draw's cost.
+    pub(super) label: &'static str,
+    pub(super) pipeline: &'a wgpu::RenderPipeline,
+    pub(super) bind_group: &'a wgpu::BindGroup,
+    /// The depth target, cleared to 0 first.
+    pub(super) target: &'a wgpu::TextureView,
+    /// Edge of the square viewport at the target's origin.
+    pub(super) viewport: u32,
+    pub(super) rows: u32,
+    pub(super) row_vertices: u32,
+    pub(super) instance: u32,
 }
 
 /// One compute pass of the processing pipeline: group 0 is the pass's own
@@ -409,19 +449,49 @@ pub(super) struct PassDispatch<'a> {
 /// (800 MB) behind after one export, and the driver then failed to allocate.
 const MAX_IN_FLIGHT: usize = 12;
 
+/// When an encoder waits for the GPU, besides at [`MAX_IN_FLIGHT`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pacing {
+    /// Never: the UI thread.
+    None,
+    /// Whenever [`CHUNK_TARGET`] of work is outstanding, which a worker thread
+    /// does so that the UI's frames reach the GPU between its chunks.
+    Chunks,
+    /// Also after each band of a pass that asks for it
+    /// ([`PassWork::pace_each_band`]).
+    Bands,
+}
+
 /// Where a [`WorkEncoder`]'s chunks go.
 enum Target<'a> {
-    /// Each chunk is submitted when it closes. `paced` also waits whenever
-    /// [`CHUNK_TARGET`] of work is outstanding, which a worker thread does so
-    /// that the UI's frames reach the GPU between its chunks.
+    /// Each chunk is submitted when it closes.
     Queue {
         queue: &'a wgpu::Queue,
         submissions: &'a Mutex<VecDeque<wgpu::SubmissionIndex>>,
-        paced: bool,
+        pacing: Pacing,
     },
     /// Nothing is submitted: one command buffer that is dropped, to compile
     /// the programs a stage uses.
     Discard,
+}
+
+/// The rows of `left`, expected to run for `rest`, that run for at most
+/// [`CHUNK_TARGET`]; at least one.
+fn fitting_rows(left: u32, rest: Duration) -> u32 {
+    let target = chunk_target();
+    if rest <= target {
+        return left;
+    }
+    let share = target.as_secs_f64() / rest.as_secs_f64();
+    ((f64::from(left) * share) as u32).clamp(1, left)
+}
+
+/// The rows of `left` that hold `probe` units of work, `per_row` in each; at
+/// least one.
+fn probe_rows(probe: u64, per_row: u64, left: u32) -> u32 {
+    u32::try_from(probe / per_row.max(1))
+        .unwrap_or(u32::MAX)
+        .clamp(1, left)
 }
 
 /// Encodes a stage as chunks and submits each as soon as it is closed.
@@ -458,21 +528,20 @@ impl DerefMut for WorkEncoder<'_> {
 }
 
 impl<'a> WorkEncoder<'a> {
-    /// A stage whose chunks go to `queue`. `paced` is for a worker thread
-    /// ([`Target::Queue`]); the UI thread waits only at [`MAX_IN_FLIGHT`].
+    /// A stage whose chunks go to `queue`.
     pub(super) fn new(
         device: &'a wgpu::Device,
         queue: &'a wgpu::Queue,
         label: &'static str,
         submissions: &'a Mutex<VecDeque<wgpu::SubmissionIndex>>,
-        paced: bool,
+        pacing: Pacing,
     ) -> Self {
         Self::with_target(
             device,
             Target::Queue {
                 queue,
                 submissions,
-                paced,
+                pacing,
             },
             label,
         )
@@ -551,7 +620,7 @@ impl<'a> WorkEncoder<'a> {
         let Target::Queue {
             queue,
             submissions,
-            paced,
+            pacing,
         } = self.target
         else {
             return;
@@ -580,7 +649,7 @@ impl<'a> WorkEncoder<'a> {
                 in_flight.finish(ran);
             });
         }
-        if paced && (wait_if_paced || self.outstanding >= chunk_target()) {
+        if pacing != Pacing::None && (wait_if_paced || self.outstanding >= chunk_target()) {
             if self.wait_for_chunk(&submission, "paced GPU work") {
                 pending.clear();
                 self.outstanding = Duration::ZERO;
@@ -602,20 +671,146 @@ impl<'a> WorkEncoder<'a> {
         }
     }
 
-    /// Encodes passes whose cost is not tracked (the scene bake, with
-    /// `dispatch_compute`). Where `encode` dispatched any, the chunk ends
-    /// with them and its estimate is unknown.
-    pub(super) fn untracked<R>(
-        &mut self,
-        encode: impl FnOnce(&mut wgpu::CommandEncoder) -> R,
-    ) -> R {
-        let before = super::resources::untracked_dispatches();
-        let result = encode(&mut self.encoder);
-        if super::resources::untracked_dispatches() != before {
-            self.open_estimate = None;
+    /// Closes the open chunk unless work expected to run for `estimate` fits
+    /// into it.
+    fn make_room(&mut self, estimate: Option<Duration>) {
+        let fits = matches!(
+            (self.open_estimate, estimate),
+            (Some(open), Some(next)) if open + next <= chunk_target()
+        );
+        if !fits && !self.open.is_empty() {
             self.cut();
         }
-        result
+    }
+
+    /// Counts work just encoded, `description` for diagnostics, toward the
+    /// open chunk.
+    fn add_share(
+        &mut self,
+        share: Share,
+        estimate: Option<Duration>,
+        description: std::fmt::Arguments<'_>,
+    ) {
+        self.open.push(share);
+        if !self.open_description.is_empty() {
+            self.open_description.push_str(", ");
+        }
+        let _ = self.open_description.write_fmt(description);
+        self.open_estimate = match (self.open_estimate, estimate) {
+            (Some(open), Some(next)) => Some(open + next),
+            _ => None,
+        };
+    }
+
+    /// Encodes a pass of a shader that reads no dispatch band (the scene
+    /// bake), so it is one dispatch however long it runs. `label` is its
+    /// entry point.
+    pub(super) fn dispatch_whole(
+        &mut self,
+        label: &str,
+        pipeline: &wgpu::ComputePipeline,
+        bind_group: &wgpu::BindGroup,
+        workgroups: [u32; 3],
+    ) {
+        let share = Share {
+            key: cost_key(label),
+            workgroups: workgroups.map(u64::from).iter().product(),
+        };
+        if share.workgroups == 0 || crate::gpu_errors::device_was_lost() {
+            return;
+        }
+        let estimate = share.estimate();
+        self.make_room(estimate);
+        dispatch_compute(
+            &mut self.encoder,
+            label,
+            pipeline,
+            &[bind_group],
+            workgroups,
+        );
+        let [columns, rows, layers] = workgroups;
+        self.add_share(
+            share,
+            estimate,
+            format_args!("{label} {columns}x{rows}x{layers}"),
+        );
+        if estimate.is_none() {
+            self.cut();
+        }
+    }
+
+    /// Encodes `draw`, in ranges of its rows where it is expected to run
+    /// longer than [`CHUNK_TARGET`] as a whole. Every range after the first
+    /// keeps the depth of the ones before it, so the target ends the same
+    /// whatever its ranges.
+    pub(super) fn draw_rows(&mut self, draw: &RowDraw<'_>) {
+        let key = cost_key(draw.label);
+        let share = |rows: u32| Share {
+            key,
+            workgroups: u64::from(rows) * u64::from(draw.row_vertices),
+        };
+        let cuts = !matches!(self.target, Target::Discard);
+        let mut row = 0;
+        while row < draw.rows {
+            if crate::gpu_errors::device_was_lost() {
+                return;
+            }
+            let left = draw.rows - row;
+            let range = if cuts {
+                match share(left).estimate() {
+                    Some(rest) => fitting_rows(left, rest),
+                    None => probe_rows(PROBE_VERTICES, u64::from(draw.row_vertices), left),
+                }
+            } else {
+                left
+            };
+            let estimate = share(range).estimate();
+            self.make_room(estimate);
+            self.encode_draw(draw, row..row + range);
+            self.add_share(
+                share(range),
+                estimate,
+                format_args!("{} rows {row}..{}", draw.label, row + range),
+            );
+            if range < draw.rows || estimate.is_none() {
+                self.cut();
+            }
+            row += range;
+        }
+    }
+
+    fn encode_draw(&mut self, draw: &RowDraw<'_>, rows: std::ops::Range<u32>) {
+        let timestamps = stage_timing::next_pass(draw.label);
+        let load = if rows.start == 0 {
+            wgpu::LoadOp::Clear(0.0)
+        } else {
+            wgpu::LoadOp::Load
+        };
+        let mut pass = self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(draw.label),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: draw.target,
+                depth_ops: Some(wgpu::Operations {
+                    load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: timestamps
+                .as_ref()
+                .map(stage_timing::PassTimestamps::render_writes),
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(draw.pipeline);
+        pass.set_bind_group(0, draw.bind_group, &[]);
+        let edge = draw.viewport as f32;
+        pass.set_viewport(0.0, 0.0, edge, edge, 0.0, 1.0);
+        pass.draw(
+            rows.start * draw.row_vertices..rows.end * draw.row_vertices,
+            draw.instance..draw.instance + 1,
+        );
     }
 
     /// Encodes `pass`, in bands where it is expected to run longer than
@@ -654,24 +849,14 @@ impl<'a> WorkEncoder<'a> {
                 .offset(row, x_slab)
                 .expect("dispatch band table covers every supported 2D texture row");
             let left = row_end - row;
-            let cost = costs().per_workgroup(key);
-            let estimate = |band_rows: u32| {
-                cost.map(|nanoseconds| {
-                    Duration::from_nanos(
-                        (nanoseconds * (row_workgroups * u64::from(band_rows)) as f64) as u64,
-                    )
-                })
+            let share = |band_rows: u32| Share {
+                key,
+                workgroups: row_workgroups * u64::from(band_rows),
             };
             let mut band = if banded {
-                match estimate(left) {
-                    Some(rest) if rest <= target => left,
-                    Some(rest) => {
-                        let share = target.as_secs_f64() / rest.as_secs_f64();
-                        ((f64::from(left) * share) as u32).clamp(1, left)
-                    }
-                    None => u32::try_from(PROBE_WORKGROUPS / row_workgroups)
-                        .unwrap_or(u32::MAX)
-                        .clamp(1, left),
+                match share(left).estimate() {
+                    Some(rest) => fitting_rows(left, rest),
+                    None => probe_rows(PROBE_WORKGROUPS, row_workgroups, left),
                 }
             } else {
                 left
@@ -680,7 +865,7 @@ impl<'a> WorkEncoder<'a> {
                 let limit = (pass.work.max_band_workgroups / row_workgroups).max(1);
                 band = band.min(u32::try_from(limit).unwrap_or(u32::MAX));
             }
-            let band_estimate = estimate(band);
+            let band_estimate = share(band).estimate();
             let whole_pass = row == row_start && band == rows;
             // A band is a chunk of its own; whole passes share a chunk until
             // it reaches the target.
@@ -688,7 +873,13 @@ impl<'a> WorkEncoder<'a> {
             // ahead of presentation, even if a previous band was empty.
             let paced_band = banded
                 && pass.work.pace_each_band
-                && matches!(self.target, Target::Queue { paced: true, .. });
+                && matches!(
+                    self.target,
+                    Target::Queue {
+                        pacing: Pacing::Bands,
+                        ..
+                    }
+                );
             let fits = !paced_band
                 && match (self.open_estimate, band_estimate) {
                     (Some(open), Some(band)) => whole_pass && open + band <= target,
@@ -698,22 +889,11 @@ impl<'a> WorkEncoder<'a> {
                 self.cut();
             }
             self.encode_band(&pass, offset, [columns, band, layers]);
-            self.open.push(Share {
-                key,
-                workgroups: row_workgroups * u64::from(band),
-            });
-            if !self.open_description.is_empty() {
-                self.open_description.push_str(", ");
-            }
-            let _ = write!(
-                self.open_description,
-                "{} {columns}x{band}x{layers}",
-                pass.label
+            self.add_share(
+                share(band),
+                band_estimate,
+                format_args!("{} {columns}x{band}x{layers}", pass.label),
             );
-            self.open_estimate = match (self.open_estimate, band_estimate) {
-                (Some(open), Some(band)) => Some(open + band),
-                _ => None,
-            };
             if paced_band || !whole_pass || band_estimate.is_none() {
                 self.cut_chunk(paced_band);
             }

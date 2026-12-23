@@ -117,20 +117,18 @@ impl CalibRawApp {
             return false;
         }
         if let Some(result) = self.masks.generated_cache(model) {
-            if model == AiMaskModel::Depth && self.masks.source_cache.is_none() {
-                let _ = self.capture_mask_source(frame);
-            }
             self.apply_generated_mask(model, result);
+            if model == AiMaskModel::Depth {
+                self.request_range_mask_sources(frame);
+            }
             return true;
         }
         if !self.ai_runtime_ready() {
             return false;
         }
-        if let Err(error) = self.capture_mask_source(frame) {
-            self.report_ai_mask_error(error);
-            return false;
+        if self.mask_source_ready(MaskSourceUse::Generated(model), frame) {
+            self.request_content_job(generated_feature(model));
         }
-        self.request_content_job(generated_feature(model));
         true
     }
 

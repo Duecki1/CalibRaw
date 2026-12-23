@@ -63,14 +63,50 @@ impl PreviewState {
         self.zoom > DETAIL_ZOOM_START
     }
 
+    /// The graph a crop takes its tone statistics and maps from
+    /// (`full_frame_tone_pipeline`).
+    pub(super) fn full_frame(&self) -> Option<&RawGpuPipeline> {
+        full_frame_tone_pipeline(
+            self.gpu_pipeline
+                .as_ref()
+                .and_then(FittedPipeline::presented),
+            self.navigation.as_ref(),
+            self.pending_stage,
+        )
+    }
+
+    /// Whether a worker renders an edit in the graph of the crop in view.
+    pub(in crate::app) fn crop_edit_rendering(&self) -> bool {
+        self.detail_rebuild
+            .as_ref()
+            .is_some_and(DetailRebuild::rendering_edit)
+    }
+
+    /// Whether a worker renders an edit of one of the previews.
+    pub(in crate::app) fn worker_rendering(&self) -> bool {
+        self.fitted_rendering()
+            || self.navigation_rendering()
+            || self.crop_edit_rendering()
+            || self.interactive.rendering()
+    }
+
+    /// Whether a worker has the fitted graph.
     pub(in crate::app) fn fitted_rendering(&self) -> bool {
         self.gpu_pipeline
             .as_ref()
-            .is_some_and(|graph| graph.presented().is_none())
+            .is_some_and(FittedPipeline::rendering)
+    }
+
+    /// Whether the fitted graph is released, or will be once its worker is
+    /// done with it: its last picture stands in until it is built again.
+    pub(in crate::app) fn fitted_released(&self) -> bool {
+        self.gpu_pipeline
+            .as_ref()
+            .is_some_and(FittedPipeline::released)
     }
 
     pub(crate) fn processing_pending(&self) -> bool {
-        self.fitted_rendering()
+        self.worker_rendering()
             || self.detail_pending_stage.is_some()
             || self.navigation_pending_stage.is_some()
             || self.pending_stage.is_some()
@@ -127,7 +163,7 @@ pub(in crate::app) fn full_frame_tone_pipeline<'a>(
     pending_stage: Option<ProcessingStage>,
 ) -> Option<&'a RawGpuPipeline> {
     let fitted = fitted.map(PreviewPipeline::gpu);
-    let navigation = navigation.map(|navigation| navigation.pipeline.gpu());
+    let navigation = navigation.and_then(PreviewNavigation::gpu);
     let fitted_tone_is_current = !matches!(
         pending_stage,
         Some(ProcessingStage::Raw | ProcessingStage::Tone)
@@ -221,6 +257,12 @@ impl CalibRawApp {
     pub(crate) fn queue_preview_processing(&mut self, stage: ProcessingStage) {
         self.preview.interactive.note_edit(stage);
         self.note_preview_edit();
+        if self.preview.fitted_released() {
+            // The graph that replaces it renders the whole edit.
+            self.preview.quality_dirty = true;
+            self.egui_ctx.request_repaint();
+            return;
+        }
         self.preview.pending_stage = Some(match self.preview.pending_stage {
             Some(existing) => existing.min(stage),
             None => stage,
@@ -268,6 +310,47 @@ impl CalibRawApp {
         self.refresh_original_preview();
     }
 
+    /// The render of every stage of what the fitted preview shows, in the
+    /// graph of `raw`: the original while it is requested, else the edit with
+    /// `edit_masks`, whose layers the graph holds.
+    pub(super) fn whole_fitted_job(
+        &self,
+        edit_masks: &MaskStack,
+        raw: &LoadedRaw,
+        source: Arc<LoadedRaw>,
+    ) -> FittedJob {
+        let (params, remove, exposure) = if self.preview.original_requested {
+            // The original shows the photo's own camera profile.
+            let exposure = self.preview.original_exposure;
+            let params = GpuParams::new_with_profile_color(
+                &exposure,
+                &MaskStack::default(),
+                raw,
+                &raw.profile_color,
+            );
+            (params, None, exposure)
+        } else {
+            let exposure = self.develop.target_exposure;
+            let params = GpuParams::new_with_profile_color(
+                &exposure,
+                edit_masks,
+                raw,
+                self.preview_profile_color(raw),
+            )
+            .with_look_lut(self.develop.target_look.as_ref());
+            (params, Some(Arc::clone(&self.inpaint.edits)), exposure)
+        };
+        FittedJob {
+            params: params.with_vignette_geometry(self.develop.geometry),
+            first: ProcessingStage::Raw,
+            remove,
+            source,
+            exposure,
+            masks: None,
+            before: None,
+        }
+    }
+
     pub(crate) fn sync_original_preview(&mut self, frame: &eframe::Frame) {
         let preview_masks = self.preview_mask_stack();
         let preview_source = self.develop.loaded_raw.clone();
@@ -279,34 +362,19 @@ impl CalibRawApp {
         let Some(render_state) = frame.wgpu_render_state() else {
             return;
         };
-        let empty_masks = MaskStack::default();
-        let exposure = if self.preview.original_requested {
+        let original = self.preview.original_requested;
+        let exposure = if original {
             &self.preview.original_exposure
         } else {
             &self.develop.target_exposure
         };
-        let masks = if self.preview.original_requested {
-            &empty_masks
-        } else {
-            &preview_masks
-        };
-        let look = if self.preview.original_requested {
-            None
-        } else {
-            self.develop.target_look.as_ref()
-        };
-        // The original shows the photo's own camera profile.
-        let previewed_profile = self
-            .develop
-            .target_profile_color
-            .as_ref()
-            .filter(|_| !self.preview.original_requested);
-        let profile_color = |raw: &'_ LoadedRaw| -> Arc<crate::pipeline::ProfileColor> {
-            Arc::clone(previewed_profile.unwrap_or(&raw.profile_color))
-        };
         if let Some(full_raw) = preview_source.as_ref() {
-            if full_raw.uses_highlight_model(exposure) {
-                full_raw.prime_highlight_model(exposure);
+            if !self
+                .preview
+                .highlight_fit
+                .ready(&self.egui_ctx, full_raw, exposure)
+            {
+                return;
             }
         }
         let mut fitted_job = None;
@@ -317,30 +385,16 @@ impl CalibRawApp {
             self.preview.pipeline(),
             &preview_source,
         ) {
-            let params =
-                GpuParams::new_with_profile_color(exposure, masks, raw, &profile_color(raw))
-                    .with_vignette_geometry(self.develop.geometry)
-                    .with_look_lut(look);
-            // The navigation and crop graphs below share these programs and
-            // restore the edit synchronously when the original is dismissed.
-            if !self.scene_programs_ready(&params) {
-                return;
-            }
-            if self.delegate_fitted_render(&render_state.device, &params) {
-                fitted_job = Some(FittedJob {
-                    first: ProcessingStage::Raw,
-                    params,
-                    remove: (!self.preview.original_requested)
-                        .then(|| Arc::clone(&self.inpaint.edits)),
-                    source: Arc::clone(full_raw),
-                    exposure: *exposure,
-                });
-            } else if self.preview.original_requested {
-                pipeline.recompute(&render_state.queue, &render_state.device, &params);
+            let job = self.whole_fitted_job(&preview_masks, raw, Arc::clone(full_raw));
+            let delegated = self.delegate_preview_render(&render_state.device, &job.params);
+            if delegated {
+                fitted_job = Some(job);
+            } else if original {
+                pipeline.recompute(&render_state.queue, &render_state.device, &job.params);
             } else if let Err(error) = pipeline.recompute_with_remove(
                 &render_state.queue,
                 &render_state.device,
-                &params,
+                &job.params,
                 RemoveSceneContext::full_frame(&self.inpaint.edits, full_raw, exposure),
             ) {
                 remove_errors.push(tr_fmt(
@@ -349,93 +403,26 @@ impl CalibRawApp {
                 ));
             }
         }
-        if let (Some(navigation), Some(full_raw)) =
-            (self.preview.navigation.as_ref(), preview_source.as_ref())
-        {
-            let params = GpuParams::new_with_profile_color(
-                exposure,
-                masks,
-                &navigation.raw,
-                &profile_color(&navigation.raw),
-            )
-            .with_vignette_geometry(self.develop.geometry)
-            .with_look_lut(look);
-            if self.preview.original_requested {
-                navigation.pipeline.gpu().recompute(
-                    &render_state.queue,
-                    &render_state.device,
-                    &params,
-                );
-            } else if let Err(error) = navigation.pipeline.gpu().recompute_with_remove(
-                &render_state.queue,
-                &render_state.device,
-                &params,
-                RemoveSceneContext::full_frame(&self.inpaint.edits, full_raw, exposure),
+        if original {
+            self.show_original_crop(frame);
+        } else {
+            // The navigation proxy always shows the edit, and the dispatch
+            // renders it and the crop with the full frame's statistics.
+            if self.preview.navigation.is_some() {
+                self.preview.navigation_pending_stage = Some(ProcessingStage::Raw);
+            }
+            self.queue_crop_refresh(ProcessingStage::Raw);
+        }
+        if let Some(mut job) = fitted_job {
+            if let (false, false, Some(raw)) = (
+                original,
+                self.fitted_mask_capacity_stale(),
+                &self.develop.preview_raw,
             ) {
-                remove_errors.push(tr_fmt(
-                    "Could not apply Remove to navigation preview: {error}",
-                    &[("error", &format!("{error:#}"))],
-                ));
+                // It renders every change of the edit that is pending.
+                job.masks = DirtyMasks::take(&mut self.masks.dirty_layers, &preview_masks, raw);
+                self.preview.pending_stage = None;
             }
-        }
-        // A crop whose graph a worker is rendering is recomputed once it is
-        // installed, which forgets `original_rendered_state`.
-        if let Some((detail, gpu)) = self
-            .preview
-            .detail
-            .as_ref()
-            .filter(|detail| detail.revision == self.preview.revision)
-            .and_then(|detail| detail.pipeline.gpu().map(|gpu| (detail, gpu)))
-        {
-            let mut params = GpuParams::new_for_tile_with_profile_color(
-                exposure,
-                masks,
-                &detail.raw,
-                &profile_color(&detail.raw),
-                detail.virtual_origin,
-                detail.virtual_full_size,
-            )
-            .with_vignette_geometry(self.develop.geometry)
-            .with_look_lut(look);
-            if let Some(full_raw) = preview_source.as_ref() {
-                params = params.with_mask_uv_rect_and_extent(
-                    mask_source_region_uv(
-                        detail.mask_source_region,
-                        full_raw.width,
-                        full_raw.height,
-                    ),
-                    detail.mask_texture_extent,
-                );
-            }
-            if self.preview.original_requested {
-                gpu.recompute(&render_state.queue, &render_state.device, &params);
-            } else if let Some(full_raw) = preview_source.as_ref() {
-                if let Err(error) = gpu.recompute_with_remove(
-                    &render_state.queue,
-                    &render_state.device,
-                    &params,
-                    RemoveSceneContext::new(
-                        &self.inpaint.edits,
-                        full_raw,
-                        exposure,
-                        [
-                            detail.source_origin[0] as f32,
-                            detail.source_origin[1] as f32,
-                        ],
-                        [detail.source_size[0] as f32, detail.source_size[1] as f32],
-                    ),
-                ) {
-                    remove_errors.push(tr_fmt(
-                        "Could not apply Remove to zoomed preview: {error}",
-                        &[("error", &format!("{error:#}"))],
-                    ));
-                }
-            }
-            detail
-                .pipeline
-                .show_completed(&render_state.device, &render_state.queue);
-        }
-        if let Some(job) = fitted_job {
             self.start_fitted_render(job, render_state);
         }
         for error in remove_errors {

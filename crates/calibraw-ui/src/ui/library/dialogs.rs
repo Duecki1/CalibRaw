@@ -437,7 +437,7 @@ pub(super) fn show_unlink_folder_dialog(ui: &mut Ui, app: &mut CalibRawApp) {
         moduwu_design::DialogAction::Cancel => app.library.media.unlink_dialog = None,
         moduwu_design::DialogAction::Confirm => {
             app.library.media.unlink_dialog = None;
-            app.unlink_android_library_folder(&folder.key);
+            app.unlink_android_library_folder(folder.key);
         }
         moduwu_design::DialogAction::None => {}
     }
@@ -485,19 +485,27 @@ pub(super) fn show_android_library_folder_dialog(ui: &mut Ui, app: &mut CalibRaw
         app.library.media.folder_name_dialog = None;
     }
     if let Some((parent, name)) = create {
-        match app.library.platform.create_library_folder(&parent, &name) {
-            Ok(folder) => {
-                app.library.media.folder_name_dialog = None;
-                app.library.media.shown_tree_mut().expanded.insert(parent);
-                app.library.status = tr_fmt("Created folder {folder}", &[("folder", &folder)]);
-                app.library.refresh(ui.ctx());
-            }
-            Err(error) => {
-                if let Some(dialog) = app.library.media.folder_name_dialog.as_mut() {
-                    dialog.error = Some(error);
+        let platform = Arc::clone(&app.library.platform);
+        app.start_library_job(
+            LibraryJob::CreateFolder,
+            move || {
+                let created = platform.create_library_folder(&parent, &name);
+                (parent, created)
+            },
+            |app, _, ctx, (parent, created)| match created {
+                Ok(folder) => {
+                    app.library.media.folder_name_dialog = None;
+                    app.library.media.shown_tree_mut().expanded.insert(parent);
+                    app.library.status = tr_fmt("Created folder {folder}", &[("folder", &folder)]);
+                    app.library.refresh(ctx);
                 }
-            }
-        }
+                Err(error) => {
+                    if let Some(dialog) = app.library.media.folder_name_dialog.as_mut() {
+                        dialog.error = Some(error);
+                    }
+                }
+            },
+        );
     }
 }
 
@@ -706,30 +714,27 @@ pub(super) fn show_library_raw_name_dialog(
         return;
     };
 
-    let current_path = asset.desktop_path().and_then(|path| {
-        (app.develop.current_path.as_deref() == Some(path)).then(|| path.to_path_buf())
-    });
+    let path = match &asset.locator {
+        LibraryLocator::Desktop(path) => path.clone(),
+        LibraryLocator::Android { uri } => {
+            let uri = uri.clone();
+            rename_media_library_photo(app, asset, uri, name);
+            return;
+        }
+    };
+    let current_path = (app.develop.current_path.as_deref() == Some(&path)).then(|| path.clone());
     if let Some(path) = current_path.as_deref() {
         app.detach_current_file_for_library_action(path);
         app.develop.current_path = None;
     }
 
-    match rename_asset(app, &asset, &name) {
+    match rename_desktop_asset(&asset, &path, &name) {
         Ok(renamed_asset) => {
-            if let Some(clipboard) = app.library.image_clipboard.as_mut() {
-                for clipboard_asset in &mut clipboard.assets {
-                    if clipboard_asset.id == asset.id {
-                        *clipboard_asset = renamed_asset.clone();
-                    }
-                }
-            }
-            app.library.raw_name_dialog = None;
-            app.library.clear_selection();
-            app.library.refresh(ui.ctx());
-            app.library.status = tr_fmt("Renamed photo to {name}.", &[("name", &name)]);
+            let destination = renamed_asset.desktop_path().map(Path::to_path_buf);
+            photo_renamed(app, ui.ctx(), &asset, renamed_asset, &name);
 
             if current_path.is_some() {
-                if let Some(destination) = renamed_asset.desktop_path().map(Path::to_path_buf) {
+                if let Some(destination) = destination {
                     app.open_document(
                         crate::app::DocumentSource::desktop(destination, name),
                         frame,
@@ -738,9 +743,7 @@ pub(super) fn show_library_raw_name_dialog(
             }
         }
         Err(error) => {
-            if let Some(dialog) = app.library.raw_name_dialog.as_mut() {
-                dialog.error = Some(error);
-            }
+            photo_not_renamed(app, error);
             if let Some(source) = current_path.filter(|path| path.is_file()) {
                 let label = source
                     .file_name()
@@ -751,4 +754,65 @@ pub(super) fn show_library_raw_name_dialog(
             }
         }
     }
+}
+
+/// Shows `asset` as `renamed` and closes the dialog.
+fn photo_renamed(
+    app: &mut CalibRawApp,
+    ctx: &egui::Context,
+    asset: &LibraryAsset,
+    renamed: LibraryAsset,
+    name: &str,
+) {
+    if let Some(clipboard) = app.library.image_clipboard.as_mut() {
+        for clipboard_asset in &mut clipboard.assets {
+            if clipboard_asset.id == asset.id {
+                *clipboard_asset = renamed.clone();
+            }
+        }
+    }
+    app.library.raw_name_dialog = None;
+    app.library.clear_selection();
+    app.library.refresh(ctx);
+    app.library.status = tr_fmt("Renamed photo to {name}.", &[("name", &name)]);
+}
+
+fn photo_not_renamed(app: &mut CalibRawApp, error: String) {
+    if let Some(dialog) = app.library.raw_name_dialog.as_mut() {
+        dialog.error = Some(error);
+    }
+}
+
+/// Renames a media-library photo on a worker, where its provider can take as
+/// long as it needs. The open photo is closed for it and opened again.
+fn rename_media_library_photo(
+    app: &mut CalibRawApp,
+    asset: LibraryAsset,
+    uri: String,
+    name: String,
+) {
+    let was_open = app.close_android_document_for_library_job(&uri, &asset.display_name);
+    let platform = Arc::clone(&app.library.platform);
+    app.start_library_job(
+        LibraryJob::Rename,
+        move || {
+            let renamed = platform.rename_library_document(&uri, &asset.display_name, &name);
+            (asset, uri, name, renamed)
+        },
+        move |app, _, ctx, (asset, uri, name, renamed)| match renamed {
+            Ok(renamed_uri) => {
+                if was_open {
+                    app.open_android_library_document(&renamed_uri, &name);
+                }
+                let renamed = renamed_media_library_asset(&asset, renamed_uri, &name);
+                photo_renamed(app, ctx, &asset, renamed, &name);
+            }
+            Err(error) => {
+                if was_open {
+                    app.open_android_library_document(&uri, &asset.display_name);
+                }
+                photo_not_renamed(app, error);
+            }
+        },
+    );
 }

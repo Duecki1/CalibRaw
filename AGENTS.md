@@ -44,6 +44,13 @@ This codebase is yours. What it's for and how it's built are your call, and you 
 - Previews render costly work in the Draft `RenderTier` while a control, handle or the view is dragged, and in Final once it is released; exports always render Final. An effect too slow for a drag gets a Draft path (`draft: true` in its registry row) that only coarsens detail, never the look, and leaves Final bit-identical; no effect gets a drag mode of its own.
 - A preview's Output stage starts at the first part a change reaches (`output_parts.rs`). Code that writes the work textures, or changes what the stage reads other than through `GpuParams`, calls `forget_output()`; a value read only by a later part is classified by the shaders that read it.
 
+## UI thread
+
+- The UI never gets stuck. The UI thread does not wait for the GPU, storage, a JNI call that reaches storage, a thread, a channel, or a lock held during any of these, and does not compute over a whole photo. Android ends an app that leaves input unanswered for five seconds (ANR). The contract and its few bounded exceptions: [The UI thread does not wait](docs/ARCHITECTURE.md#the-ui-thread-does-not-wait).
+- A feature that needs such work starts it on a worker, polls the result each frame (`try_recv`), shows progress and handles a document that changed meanwhile. Add its row to the [background-job table](docs/ARCHITECTURE.md#background-jobs) in the same change.
+- Preview renders ask `delegate_preview_render` whether they go to a worker. Workers submit GPU work in short, paced pieces (`WorkEncoder`, `pace_submissions`): one long submission blocks the UI's next frame as well.
+- Plan for a slow tablet with a large RAW, a heavy edit and a slow storage provider, not for the desktop. Before finishing, use the feature that way and look for `UI thread held for` in the diagnostics; each such line is a bug to fix. Tell the user when no slow device was available to check.
+
 ## UI
 
 - Use icon-library glyphs for UI icons, with Phosphor as the default.

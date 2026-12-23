@@ -154,7 +154,7 @@
               "contrast": 25.0,
               "contrast_response": "rgb",
               "dehaze": 80.0,
-              "exposure": 0.5,
+              "exposure": 2.0,
               "highlights": -50.0,
               "hsl_hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
               "hsl_luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
@@ -354,7 +354,7 @@
               "contrast": 0.0,
               "contrast_response": "rgb",
               "dehaze": 0.0,
-              "exposure": -0.5,
+              "exposure": -2.0,
               "highlights": 0.0,
               "hsl_hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
               "hsl_luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
@@ -633,19 +633,19 @@
                   },
                   "hue_shift": 0.0,
                   "luminance_range": {
-                    "inner_max": 0.17000002,
-                    "inner_min": -0.16999999,
-                    "max": 0.5,
-                    "min": -0.5
+                    "inner_max": -0.23633164,
+                    "inner_min": -0.5763316,
+                    "max": 0.09366822,
+                    "min": -0.90633166
                   },
                   "luminance_shift": 0.0,
                   "range": 50.0,
-                  "sample_hsl": [0.33333334,4.47035e-7,0.8000001],
+                  "sample_hsl": [0.38888887,9.545057e-7,0.90633166],
                   "saturation_range": {
-                    "inner_max": 0.17000002,
-                    "inner_min": -0.16999999,
-                    "max": 0.5,
-                    "min": -0.5
+                    "inner_max": 0.49560136,
+                    "inner_min": 0.18707849,
+                    "max": 0.99999905,
+                    "min": -9.545057e-7
                   },
                   "saturation_shift": 10.0
                 }

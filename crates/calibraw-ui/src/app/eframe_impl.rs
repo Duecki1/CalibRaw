@@ -1,3 +1,4 @@
+use super::frame_watch::FrameWatch;
 use super::*;
 use crate::app::ResizablePanel;
 use crate::i18n::{tr, tr_fmt};
@@ -66,7 +67,7 @@ impl CalibRawApp {
         if self.ai.update.is_some() {
             self.cancel_ai_update();
         }
-        self.masks.source_cache = None;
+        self.masks.forget_source();
         self.ai.object_cache = None;
         if self.caps().gpu_ai != GpuAi::Unavailable && self.ai.gpu_acceleration {
             self.set_ai_gpu_acceleration(false);
@@ -243,7 +244,7 @@ impl CalibRawApp {
             self.resume_android_library_batch_export_if_possible(frame);
         }
         self.poll_foreground_operation(frame);
-        self.poll_people_composes();
+        self.poll_people_composes(frame);
         self.poll_library_ai_mask_refresh(frame);
         self.poll_merge(frame);
         self.poll_library_review_saves();
@@ -289,7 +290,7 @@ impl CalibRawApp {
                     if keeps_display_copy || timing.heavy_on_shared_gpu {
                         self.preview
                             .dispatch_gate
-                            .record_fitted_render(timing.elapsed);
+                            .record_worker_render(Batch::Fitted, timing.elapsed);
                     }
                     if keeps_display_copy {
                         if let Some(render) = frame.wgpu_render_state() {
@@ -312,6 +313,9 @@ impl CalibRawApp {
                 }
             }
         }
+        // Before the dispatch, which would keep the fitted graph busy.
+        self.advance_mask_source_capture(frame);
+        self.yield_preview_memory_to_ai(frame);
         self.apply_pending_preview_quality(frame);
         self.render_fitted_exposure();
         if !self.preview.fitted_rendering() {
@@ -331,7 +335,8 @@ impl CalibRawApp {
         self.update_preview_histogram(frame);
         self.refresh_preview_clipping(frame);
 
-        if !self.preview.fitted_rendering()
+        // A preview worker requests the frame that takes its render.
+        if !self.preview.worker_rendering()
             && self.preview.processing_pending()
             && !self.defer_background_preview_processing()
         {
@@ -342,7 +347,7 @@ impl CalibRawApp {
             || self.export.publishing.is_some()
             || self.preview.fitted_rebuild.is_some()
             || self.preview.detail_rebuild.is_some()
-            || self.preview.fitted_rendering()
+            || self.preview.worker_rendering()
             || self.inpaint_processing()
         {
             ctx.request_repaint_after(Duration::from_millis(80));
@@ -371,16 +376,16 @@ impl CalibRawApp {
         crate::ui::presets::show_dialogs(ctx, self);
         self.show_error_dialog(ctx);
         self.show_foreground_operation_dialog(ctx);
+        self.show_mask_source_dialog(ctx);
         self.show_background_task_dialog(ctx);
         self.show_remove_progress_dialog(ctx);
-        if self.adjusting_photos() {
+        if let Some(job) = self.adjustment_job.as_ref().map(|(job, _)| *job) {
             let tip = self.progress_tip(ctx);
-            // Edits are read and written in one step that cannot be stopped.
             crate::ui::progress_dialog::ProgressDialog {
                 id: "library-adjustment-progress",
-                title: tr("Adjustments"),
+                title: job.title(),
                 tiles: None,
-                progress: &ForegroundProgress::indeterminate(tr("Saving edits…")),
+                progress: &ForegroundProgress::indeterminate(job.status()),
                 cancel: crate::ui::progress_dialog::ProgressCancel::Unavailable,
                 warning: None,
                 tip,
@@ -416,6 +421,7 @@ impl eframe::App for CalibRawApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let mut watch = FrameWatch::start();
         let caps = self.caps();
         if caps.tasks_run_in_service {
             self.begin_task_service_frame(ui.ctx());
@@ -448,7 +454,9 @@ impl eframe::App for CalibRawApp {
             self.handle_android_platform_events(ui, frame);
         }
 
+        watch.end_part("events");
         self.poll_workers(frame);
+        watch.end_part("results of workers");
         crate::ui::keyboard_focus::begin_frame(ui.ctx());
         self.handle_keyboard_shortcuts(ui.ctx(), frame);
         self.settle_brush_adjust(ui.ctx());
@@ -748,7 +756,9 @@ impl eframe::App for CalibRawApp {
             crate::ui::library::show_develop_adjustment_feedback(ui, self);
         }
 
+        watch.end_part("the views");
         self.advance_background_work(ui.ctx(), frame);
+        watch.end_part("the previews");
         if raw_drop_hovered {
             show_raw_drop_overlay(ui, self.library.folder());
         }
@@ -757,7 +767,9 @@ impl eframe::App for CalibRawApp {
         if self.ui.active_tab == laid_out_tab {
             self.ui.tab_transition.end_frame(ui.ctx());
         }
+        watch.end_part("the dialogs");
         self.sync_persistence(ui.ctx(), frame);
+        watch.end_part("saving");
         if caps.tasks_run_in_service {
             self.sync_task_service(ui.ctx(), shown_progress);
         }

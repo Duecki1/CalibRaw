@@ -13,8 +13,8 @@ use crate::pipeline::camera_look::CameraMatch;
 use crate::pipeline::ExposureParams;
 use crate::pipeline::{
     build_proxy, load_raw_file_with_profile_selection, transform_thumbnail_geometry_with_lens,
-    CameraProfileMode, CardSwitch, GpuParams, GpuProgramPrewarm, LoadedRaw, MaskStack, ProxySpec,
-    RawGpuPipeline, RawThumbnail, RemoveSceneContext, SourceCorrections,
+    CameraProfileChoice, CameraProfileMode, CardSwitch, GpuParams, GpuProgramPrewarm, LoadedRaw,
+    MaskStack, ProxySpec, RawGpuPipeline, RawThumbnail, RemoveSceneContext, SourceCorrections,
 };
 use crate::platform::Platform;
 use crate::sidecar::{EditState, SidecarError};
@@ -163,16 +163,14 @@ impl EditedPhoto {
         camera_preview: bool,
     ) -> Result<(LoadedRaw, Option<Arc<RawThumbnail>>), String> {
         let profile_folder = settings.camera_profile_folder.as_deref();
-        let requested_profile = edits
-            .camera_profile
-            .as_ref()
-            .and_then(|relative| profile_folder.map(|root| root.join(relative)));
+        let camera_profile =
+            CameraProfileChoice::from_saved(edits.camera_profile.as_deref(), profile_folder);
         let decode = |path: &Path| {
             let raw = load_raw_file_with_profile_selection(
                 path,
                 settings.camera_profile_mode,
                 profile_folder,
-                requested_profile.as_deref(),
+                &camera_profile,
             )
             .map_err(|error| {
                 tr_fmt(

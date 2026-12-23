@@ -67,7 +67,10 @@ impl CalibRawApp {
     }
 
     pub(crate) fn ai_update_busy(&self) -> bool {
-        self.ai.update.is_some() || self.content_job_active() || self.content_consent_open()
+        self.ai.update.is_some()
+            || self.content_job_active()
+            || self.content_consent_open()
+            || self.mask_source_pending()
     }
 
     /// Model runs left in the current update, including the one in flight.
@@ -104,11 +107,15 @@ impl CalibRawApp {
         self.masks.source_cache = None;
         self.masks.clear_generated_caches();
         self.ai.object_cache = None;
-        if let Err(error) = self.capture_mask_source(frame) {
-            self.report_error(ErrorKind::AiUpdate, error);
-            return;
+        if self.mask_source_ready(MaskSourceUse::AiUpdate, frame) {
+            self.start_ai_update();
         }
-        self.refresh_range_mask_sources();
+    }
+
+    /// Updates every content result from the mask source just captured.
+    pub(super) fn start_ai_update(&mut self) {
+        let dependencies = self.masks.stack.content_dependencies();
+        self.set_range_mask_sources(|_| true);
 
         if !dependencies.needs_ai() {
             self.save_completed_ai_update();
@@ -121,7 +128,20 @@ impl CalibRawApp {
         self.continue_ai_update();
     }
 
-    fn refresh_range_mask_sources(&mut self) {
+    /// Gives range components made without a mask source the photo's, once it
+    /// is there.
+    pub(in crate::app) fn request_range_mask_sources(&mut self, frame: &eframe::Frame) {
+        if self.mask_source_ready(MaskSourceUse::Ranges, frame) {
+            self.fill_range_mask_sources();
+        }
+    }
+
+    pub(super) fn fill_range_mask_sources(&mut self) {
+        self.set_range_mask_sources(Option::is_none);
+    }
+
+    /// Gives the range components whose source `replaces` the captured one.
+    fn set_range_mask_sources(&mut self, replaces: impl Fn(&Option<MaskRgbImage>) -> bool) {
         let source = self.masks.source_cache.clone();
         let mut changed_layers = Vec::new();
         for (mask_index, mask) in self.masks.stack.masks.iter_mut().enumerate() {
@@ -131,8 +151,10 @@ impl CalibRawApp {
                 | MaskGeometry::ColorRange { source: target, .. }
                 | MaskGeometry::DepthRange { source: target, .. } = &mut component.geometry
                 {
-                    *target = source.clone();
-                    changed = true;
+                    if replaces(target) {
+                        *target = source.clone();
+                        changed = true;
+                    }
                 }
             }
             if changed {
@@ -254,6 +276,7 @@ impl CalibRawApp {
     /// or its mask stack is replaced.
     pub(in crate::app) fn reset_ai_update_state(&mut self) {
         self.ai.update = None;
+        self.masks.source_capture = None;
         if self.content_consent_open() {
             self.ai.consent = None;
         }

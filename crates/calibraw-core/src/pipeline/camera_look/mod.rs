@@ -20,6 +20,7 @@
 
 mod bake;
 mod camera_match;
+mod colour_groups;
 mod delta_e;
 mod fit;
 mod image;
@@ -28,10 +29,11 @@ mod solve;
 use bake::BakeCache;
 pub use bake::{BakeCheck, BAKED_LUT_SIZE};
 pub use camera_match::CameraMatch;
+pub use colour_groups::ColourGroupChange;
 pub use delta_e::{ciede2000, linear_srgb_to_lab};
 pub use fit::{
-    fit_camera_look, CameraLookFit, CameraLookFitError, FitAlignment, FitStage, FitVerdict,
-    StageScore, MIN_PREVIEW_EDGE,
+    fit_camera_look, CameraLookFit, CameraLookFitError, FitAlignment, FitApproach, FitStage,
+    FitVerdict, StageScore, MIN_PREVIEW_EDGE,
 };
 
 use crate::color_math::{srgb_decode_signed, srgb_encode_signed};

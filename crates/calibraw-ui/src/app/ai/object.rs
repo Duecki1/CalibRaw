@@ -123,10 +123,7 @@ impl CalibRawApp {
             return;
         }
         if self.masks.source_cache.is_none() {
-            self.report_ai_mask_error(
-                tr("The original image source is not ready for object selection. Re-open the Object mask or create it again.")
-                    .to_owned(),
-            );
+            self.queue_mask_source(MaskSourceUse::Object(target));
             return;
         }
         if self.foreground_operation_active() {

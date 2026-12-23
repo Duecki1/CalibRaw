@@ -64,7 +64,9 @@ use styled_glow::{
 mod wait;
 mod work;
 pub(crate) use work::in_flight_summary;
-use work::{dispatch_band_entry, DispatchBands, DispatchRect, PassDispatch, PassWork, WorkEncoder};
+use work::{
+    dispatch_band_entry, DispatchBands, DispatchRect, Pacing, PassDispatch, PassWork, WorkEncoder,
+};
 
 use builder::*;
 pub use clipping::{PreviewClippingGpu, PreviewClippingProgram};
@@ -426,6 +428,7 @@ struct RawGpuPipelineConfig {
     mask_atlas_edge_override: Option<u32>,
     mask_layer_capacity_override: Option<usize>,
     profile_capacity_bytes: u64,
+    short_renders: bool,
 }
 
 /// Room for the tables of a camera profile previewed on a graph built for
@@ -454,6 +457,11 @@ pub struct PipelineOptions<'a> {
     /// profiles, so parameters with another profile of the same photo
     /// ([`GpuParams::new_with_profile_color`]) render without a rebuild.
     pub profile_preview: bool,
+    /// Every render of the pipeline is short on any GPU (the reduced drag
+    /// preview, the navigation proxy). A paced one then does not wait after each band of a pass
+    /// whose bands a driver limits, only for each tenth of a second of work:
+    /// the waits would take longer than the render.
+    pub short_renders: bool,
 }
 
 impl<'a> PipelineOptions<'a> {
@@ -465,6 +473,7 @@ impl<'a> PipelineOptions<'a> {
             programs: None,
             pipeline_cache: None,
             profile_preview: false,
+            short_renders: false,
         }
     }
 
@@ -495,6 +504,12 @@ impl<'a> PipelineOptions<'a> {
     #[must_use]
     pub const fn profile_preview(mut self, enabled: bool) -> Self {
         self.profile_preview = enabled;
+        self
+    }
+
+    #[must_use]
+    pub const fn short_renders(mut self) -> Self {
+        self.short_renders = true;
         self
     }
 }
@@ -792,6 +807,8 @@ pub struct RawGpuPipeline {
     /// Whether this pipeline's stages wait for the GPU between chunks
     /// ([`Self::pace_submissions`]).
     paced_submissions: AtomicBool,
+    /// [`PipelineOptions::short_renders`].
+    short_renders: bool,
     /// Fences for this graph's submitted processing chunks, oldest first.
     pending_submissions: Mutex<VecDeque<wgpu::SubmissionIndex>>,
     effects_bind_group: wgpu::BindGroup,
@@ -1612,6 +1629,18 @@ impl RawGpuPipeline {
         if !self.full_image_map_current(map).load(Ordering::Acquire) {
             self.encode_full_image_map(encoder, map);
         }
+    }
+
+    /// Whether a view of part of this whole image takes the maps and the scene
+    /// bake `params` reads as they are ([`Self::inherit_full_frame_tone`],
+    /// [`Self::inherit_tone_statistics`]). Otherwise the inheritance builds
+    /// them first, which can take seconds on a slow GPU; this pipeline's own
+    /// render of `params` builds them too.
+    pub fn holds_shared_inputs(&self, params: &GpuParams) -> bool {
+        FullImageMap::ALL.into_iter().all(|map| {
+            !params.needs_full_image_map(map)
+                || self.full_image_map_current(map).load(Ordering::Acquire)
+        }) && self.scene_bake_current(params)
     }
 
     /// Takes the full frame's maps that `params` reads, so a cropped or
@@ -2963,13 +2992,12 @@ impl RawGpuPipeline {
         queue: &'a wgpu::Queue,
         label: &'static str,
     ) -> WorkEncoder<'a> {
-        WorkEncoder::new(
-            device,
-            queue,
-            label,
-            &self.pending_submissions,
-            self.paced_submissions.load(Ordering::Acquire),
-        )
+        let pacing = match self.paced_submissions.load(Ordering::Acquire) {
+            false => Pacing::None,
+            true if self.short_renders => Pacing::Chunks,
+            true => Pacing::Bands,
+        };
+        WorkEncoder::new(device, queue, label, &self.pending_submissions, pacing)
     }
 
     /// Makes this pipeline's stages wait for the GPU whenever a tenth of a

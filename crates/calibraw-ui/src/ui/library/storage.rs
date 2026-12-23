@@ -19,35 +19,36 @@ pub(super) fn android_targets(assets: &[LibraryAsset]) -> Vec<(String, String)> 
         .collect()
 }
 
-pub(super) fn rename_asset(
-    app: &mut CalibRawApp,
+/// Renames the folder photo at `path`, with the files beside it.
+pub(super) fn rename_desktop_asset(
     asset: &LibraryAsset,
+    path: &Path,
     requested_name: &str,
 ) -> Result<LibraryAsset, String> {
-    match &asset.locator {
-        LibraryLocator::Desktop(path) => {
-            let destination = rename_raw_bundle(path, requested_name)?;
-            let mut renamed = asset.clone();
-            renamed.id = LibraryAssetId::Desktop(destination.clone());
-            renamed.display_name = requested_name.to_owned();
-            renamed.display_path = destination.display().to_string();
-            renamed.locator = LibraryLocator::Desktop(destination);
-            Ok(renamed)
-        }
-        LibraryLocator::Android { uri } => {
-            let renamed_uri =
-                app.rename_android_library_item(uri, &asset.display_name, requested_name)?;
-            let mut renamed = asset.clone();
-            renamed.id = LibraryAssetId::Android(renamed_uri.clone());
-            renamed.display_name = requested_name.to_owned();
-            renamed.display_path = Path::new(&asset.display_path)
-                .parent()
-                .map(|parent| parent.join(requested_name).display().to_string())
-                .unwrap_or_else(|| requested_name.to_owned());
-            renamed.locator = LibraryLocator::Android { uri: renamed_uri };
-            Ok(renamed)
-        }
-    }
+    let destination = rename_raw_bundle(path, requested_name)?;
+    let mut renamed = asset.clone();
+    renamed.id = LibraryAssetId::Desktop(destination.clone());
+    renamed.display_name = requested_name.to_owned();
+    renamed.display_path = destination.display().to_string();
+    renamed.locator = LibraryLocator::Desktop(destination);
+    Ok(renamed)
+}
+
+/// The media-library photo `asset` under its new name and address.
+pub(super) fn renamed_media_library_asset(
+    asset: &LibraryAsset,
+    renamed_uri: String,
+    name: &str,
+) -> LibraryAsset {
+    let mut renamed = asset.clone();
+    renamed.id = LibraryAssetId::Android(renamed_uri.clone());
+    renamed.display_name = name.to_owned();
+    renamed.display_path = Path::new(&asset.display_path)
+        .parent()
+        .map(|parent| parent.join(name).display().to_string())
+        .unwrap_or_else(|| name.to_owned());
+    renamed.locator = LibraryLocator::Android { uri: renamed_uri };
+    renamed
 }
 
 /// Why a confirmed delete left a photo in place.
@@ -59,26 +60,19 @@ pub(super) enum DeleteAssetError {
     Failed(String),
 }
 
-pub(super) fn delete_library_asset(
+pub(super) fn delete_desktop_asset(
     app: &mut CalibRawApp,
-    asset: &LibraryAsset,
+    path: &Path,
 ) -> Result<(), DeleteAssetError> {
-    match &asset.locator {
-        LibraryLocator::Desktop(path) => {
-            let was_current = app.develop.current_path.as_deref() == Some(path.as_path());
-            if was_current {
-                app.detach_current_file_for_library_action(path);
-            }
-            recycle_local_raw_bundle(path).map_err(DeleteAssetError::NotRecycled)?;
-            if was_current {
-                app.develop.current_path = None;
-            }
-            Ok(())
-        }
-        LibraryLocator::Android { uri } => app
-            .delete_android_library_item(uri, &asset.display_name)
-            .map_err(DeleteAssetError::Failed),
+    let was_current = app.develop.current_path.as_deref() == Some(path);
+    if was_current {
+        app.detach_current_file_for_library_action(path);
     }
+    recycle_local_raw_bundle(path).map_err(DeleteAssetError::NotRecycled)?;
+    if was_current {
+        app.develop.current_path = None;
+    }
+    Ok(())
 }
 
 /// Deletes a folder photo, its companions and developed thumbnail without the

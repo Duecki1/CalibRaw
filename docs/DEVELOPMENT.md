@@ -867,12 +867,17 @@ folders against its embedded preview, as the editor does, and prints the
 held-out CIEDE2000 (mean and 90th percentile) after each model stage, the
 alignment, fitted red and blue gains in EV, folded cells of the baked tables
 and the guard's verdict. The `selected` column scores the accepted look or
-the canonical render on rejection. `--dump DIRECTORY` writes the camera
+the canonical render on rejection. `fit by` names the approach that led to
+the verdict: `area` first, then `colour` and `curve` when the guard refused a
+look for spoiling a group of colours. `worst colour` is the group served
+worst, with its share of the compared pixels and the rise of its hue error in
+degrees and of its mean CIEDE2000 over the canonical render. With
+`RUST_LOG=calibraw_core=debug` every refused approach is logged. `--dump DIRECTORY` writes the camera
 preview, the canonical render and that selected render. It neither reads
 nor writes sidecars. Run it in release with
 `cargo run --release -p calibraw-cli --bin calibraw-camera-match -- FOLDER`.
-The guard's thresholds in `pipeline/camera_look/fit.rs` were set from its
-numbers; measure again before changing them.
+The guard's thresholds in `pipeline/camera_look/fit.rs` and
+`colour_groups.rs` were set from its numbers; measure again before changing them.
 
 The workspace crates are application-internal and explicitly set
 `publish = false`; their package manifests intentionally retain repository
@@ -1143,6 +1148,12 @@ launching Android with the extra
 `--ez de.duecki.calibraw.GPU_STAGE_TIMING true`.
 
 While a control or a mask is dragged, a slow GPU shows a half-size preview that the full one replaces on release, fitted or zoomed in (`interactive_preview.rs`); a mask drag rasterizes only the layers it changes, at the reduced graph's mask atlas. The editor chooses by timing the batches of the preview that is shown. The Settings toggle "Fall back to lower quality when the GPU is too slow" (`interactive_preview_fallback`, on by default on Android, off on desktop) allows this path at all; on the desktop `CALIBRAW_INTERACTIVE_PREVIEW=always`, `auto` or `off` overrides the setting to compare the paths. After every control drag the diagnostics line `Control drag: …` (`Control drag (zoomed in): …` when zoomed) logs how many GPU batches each preview ran and their median times, which is how to compare the two paths on a device.
+
+A part of a frame that takes the UI thread longer than 250 ms logs
+`UI thread held for 0.42s by the previews` (`app/frame_watch.rs`), in every
+build. Look for it after using a new feature with a large photo and a heavy
+edit, on a slow device where possible
+([The UI thread does not wait](ARCHITECTURE.md#the-ui-thread-does-not-wait)).
 
 `cargo xtask android-bench LABEL` measures the connected device. It installs
 the profiling APK (`--apk PATH`, or `--no-install`), copies the scenario's

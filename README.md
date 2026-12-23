@@ -182,6 +182,7 @@ of the frame) are not marked, and neither are Clone and Heal. The Remove and Exp
 
 **Where does CalibRaw get the DCP profiles?**
 On start, CalibRaw tries to automatically detect DCP files on your machine (windows, macOS only).
+A DNG that holds a camera profile of its own offers it as Embedded Profile in the Profile list.
 
 **Which cameras and files are supported?**
 Anything LibRaw or Rawler supports, as well as JPEG, PNG and TIFF; see [Supported Formats](#supported-formats).

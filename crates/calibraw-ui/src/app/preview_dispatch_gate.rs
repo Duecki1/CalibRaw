@@ -187,11 +187,15 @@ impl PreviewDispatchGate {
         });
     }
 
-    pub(crate) fn record_fitted_render(&self, elapsed: std::time::Duration) {
-        self.latency
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)[0]
-            .record(elapsed.as_secs_f32() * 1000.0);
+    /// Notes the time of a batch a worker rendered, which this gate did not
+    /// wait for.
+    pub(crate) fn record_worker_render(&self, batch: Batch, elapsed: std::time::Duration) {
+        if let Some(window) = Self::window(batch) {
+            self.latency
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)[window]
+                .record(elapsed.as_secs_f32() * 1000.0);
+        }
     }
 
     fn window(batch: Batch) -> Option<usize> {

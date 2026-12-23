@@ -632,17 +632,17 @@ fn sample_rgb<T: Copy + Default + Send>(
 #[derive(Clone, Copy)]
 pub(super) struct RasterImage {
     pub(super) size: [u32; 2],
-    /// How much the crop enlarged sizes measured against the shorter edge
-    /// ([`RegionCrop::image_scale`]); 1 for a whole photo. A limit on such a
-    /// size grows by it too.
-    pub(super) crop_scale: f32,
+    /// The whole photo's size.
+    pub(super) full: [u32; 2],
+    crop: Option<RegionCrop>,
 }
 
 impl RasterImage {
     pub(super) const fn whole(width: u32, height: u32) -> Self {
         Self {
             size: [width, height],
-            crop_scale: 1.0,
+            full: [width, height],
+            crop: None,
         }
     }
 
@@ -650,8 +650,21 @@ impl RasterImage {
     pub(super) fn region(region: [u32; 4], full: [u32; 2]) -> Self {
         Self {
             size: [region[2].max(1), region[3].max(1)],
-            crop_scale: RegionCrop::new(region, full).image_scale(),
+            full,
+            crop: (region != [0, 0, full[0], full[1]]).then(|| RegionCrop::new(region, full)),
         }
+    }
+
+    /// The crop that made a region of the photo; `None` for the whole photo.
+    pub(super) fn crop(self) -> Option<RegionCrop> {
+        self.crop
+    }
+
+    /// How much the crop enlarged sizes measured against the shorter edge
+    /// ([`RegionCrop::image_scale`]); 1 for a whole photo. A limit on such a
+    /// size grows by it too.
+    pub(super) fn crop_scale(self) -> f32 {
+        self.crop.map_or(1.0, RegionCrop::image_scale)
     }
 }
 

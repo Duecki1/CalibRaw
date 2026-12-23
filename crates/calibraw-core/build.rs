@@ -420,7 +420,7 @@ fn find_libraw_header(include_paths: &[PathBuf]) -> Option<PathBuf> {
 fn generate_bindings(header: &Path, include_paths: &[PathBuf], android_min_sdk: Option<u32>) {
     let mut builder = binding_builder(header, include_paths)
         .allowlist_function("libraw_.*")
-        .allowlist_type("libraw_.*")
+        .allowlist_type("libraw_.*|LibRaw_colorspace")
         .allowlist_var("LIBRAW_.*")
         .layout_tests(false);
 

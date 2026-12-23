@@ -30,11 +30,11 @@
 use calibraw_core::luts::ResolvedLook;
 use calibraw_core::sidecar::{self, EditState};
 use calibraw_gpu::pipeline::{
-    build_proxy, export_mask_pngs, spawn_tiled_export, CameraColorModel, CameraWhiteBalanceModel,
-    CfaKind, CompactPixelMap, ExportBitDepth, ExportEvent, ExportFiles, ExportFormat,
-    ExportMetadata, ExportSettings, ExportTarget, LinearSampleFormat, LoadedRaw, MaskPngJob,
-    OutputColorSpace, ProfileColor, ProxySpec, RasterClipping, SourceCorrections, TileSpec,
-    TiledExportJob, ToneCurve,
+    build_proxy, export_mask_pngs, spawn_tiled_export, CameraColorModel, CameraProfileChoice,
+    CameraProfileMode, CameraWhiteBalanceModel, CfaKind, CompactPixelMap, ExportBitDepth,
+    ExportEvent, ExportFiles, ExportFormat, ExportMetadata, ExportSettings, ExportTarget,
+    LinearSampleFormat, LoadedRaw, MaskPngJob, OutputColorSpace, ProfileColor, ProxySpec,
+    RasterClipping, SourceCorrections, TileSpec, TiledExportJob, ToneCurve,
 };
 use calibraw_gpu::{request_headless_device, wgpu, HeadlessAdapter, HeadlessDeviceRequest};
 use image::{ImageBuffer, Rgb, RgbImage};
@@ -113,11 +113,12 @@ fn rendered_cases_match_their_goldens() {
             renders.extend(files);
         } else {
             let rendered = output.join(format!("{name}.png"));
+            let edits = edits(&case);
             render(
                 &gpu.device,
                 &gpu.queue,
-                input(&input_name),
-                edits(&case),
+                with_camera_profile(input(&input_name), &edits),
+                edits,
                 TileSpec::default(),
                 &rendered,
             );
@@ -211,6 +212,21 @@ struct Input {
     binned: bool,
     /// The colour space the case is exported in.
     color_space: OutputColorSpace,
+}
+
+/// The input with the camera profile the edit chooses, applied to the decode as the app
+/// applies it. The cases have no profile folder, so a DCP cannot be chosen.
+fn with_camera_profile(mut input: Input, edits: &EditState) -> Input {
+    let choice = CameraProfileChoice::from_saved(edits.camera_profile.as_deref(), None);
+    if choice != CameraProfileChoice::Automatic {
+        input.raw = input
+            .raw
+            .with_camera_profile_selection(CameraProfileMode::Automatic, None, &choice)
+            .expect("the input keeps what its colour was read from")
+            .unwrap();
+        assert_eq!(input.raw.profile_color.profile_choice, choice);
+    }
+    input
 }
 
 /// Photosites of the `-hot` inputs that read far too bright, as `(x, y,

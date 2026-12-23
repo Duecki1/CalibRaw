@@ -60,6 +60,7 @@ pub use masks::{export_mask_pngs, MaskPngJob};
 pub use ratio::OutputRatio;
 use raw_stage_store::*;
 use resize::*;
+pub(super) use tiff::write_master_tiff_header;
 use tiff::*;
 
 mod rows;
@@ -212,8 +213,7 @@ impl ExportRequest<'_> {
 }
 
 mod color;
-pub(super) use color::linear_rec2020_icc;
-use color::{built_in_srgb_icc, resolve_export_color, ResolvedExportColor};
+use color::{built_in_srgb_icc, linear_rec2020_icc, resolve_export_color, ResolvedExportColor};
 
 mod metadata;
 use metadata::{add_png_text_metadata, build_exif_payload};

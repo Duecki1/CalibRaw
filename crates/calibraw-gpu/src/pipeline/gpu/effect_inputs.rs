@@ -1282,7 +1282,7 @@ impl EffectInputs {
     /// may refuse, which leaves the placeholder bound and no air light).
     pub(super) fn encode_air_light(
         &self,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut super::WorkEncoder<'_>,
         bake: &SceneBake,
         programs: &SceneLightPrograms,
         region: SceneAirLightRegion,

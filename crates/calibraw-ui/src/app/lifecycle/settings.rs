@@ -394,11 +394,22 @@ impl CalibRawApp {
         self.ui.thumbnail_cache_size_receiver = None;
         self.library.prepare_for_thumbnail_cache_clear();
         let decode_gate = self.library.decode_gate();
-        let result = match decode_gate.write() {
-            Ok(_decode_guard) => self.platform.clear_thumbnail_cache(),
-            Err(_) => Err(tr("thumbnail decode gate was poisoned").to_owned()),
-        };
+        let platform = Arc::clone(&self.platform);
+        self.start_library_job(
+            LibraryJob::ClearThumbnails,
+            // The gate opens once the decodes that run have ended.
+            move || match decode_gate.write() {
+                Ok(_decode_guard) => platform.clear_thumbnail_cache(),
+                Err(_) => Err(tr("thumbnail decode gate was poisoned").to_owned()),
+            },
+            |app, _, _, result| app.finish_thumbnail_cache_clear(result),
+        );
+    }
 
+    fn finish_thumbnail_cache_clear(&mut self, result: Result<(), String>) {
+        // A size measured meanwhile may count what is gone.
+        self.ui.thumbnail_cache_size = None;
+        self.ui.thumbnail_cache_size_receiver = None;
         match result {
             Ok(()) => {
                 self.ui.thumbnail_cache_size = Some(Ok(0));
