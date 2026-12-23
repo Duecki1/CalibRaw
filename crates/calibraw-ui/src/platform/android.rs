@@ -447,12 +447,20 @@ impl Platform for AndroidPlatform {
         calibraw_ffi::take_lut_files_result().map(staged_files_result)
     }
 
+    fn take_preset_files_result(&self) -> Option<StagedFilesResult> {
+        calibraw_ffi::take_preset_files_result().map(staged_files_result)
+    }
+
     fn take_watermark_image_result(&self) -> Option<StagedFilesResult> {
         calibraw_ffi::take_watermark_image_result().map(staged_files_result)
     }
 
     fn open_lut_files(&self) -> Result<(), String> {
         calibraw_ffi::open_lut_files(&self.app)
+    }
+
+    fn open_preset_files(&self) -> Result<(), String> {
+        calibraw_ffi::open_preset_files(&self.app)
     }
 
     fn open_watermark_image(&self) -> Result<(), String> {

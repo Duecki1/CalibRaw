@@ -149,10 +149,10 @@ impl Sidebar {
                 ) {
                     app.open_group_dialog(crate::app::GroupDialogMode::Create);
                 }
-                if app.caps().has_folders()
+                if app.caps().preset_import
                     && item(
                         ui,
-                        app.presets.is_available(),
+                        app.presets.can_import(),
                         icons::DOWNLOAD_SIMPLE.into(),
                         tr("Import presets"),
                     )

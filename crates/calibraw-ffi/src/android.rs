@@ -143,8 +143,8 @@ pub enum CameraProfileFolderResult {
     Failed(String),
 }
 
-/// Files picked into app storage: `.cube` files for the LUT library or the
-/// watermark image.
+/// Files picked into app storage, such as `.cube` files for the LUT library,
+/// presets or the watermark image.
 #[derive(Debug)]
 pub enum StagedFilesResult {
     /// The picked files, copied into this folder in the app's cache. The
@@ -170,6 +170,7 @@ static EXTERNAL_OPEN_RESULTS: OnceLock<Mutex<VecDeque<PickerResult>>> = OnceLock
 static CAMERA_PROFILE_FOLDER_RESULTS: OnceLock<Mutex<VecDeque<CameraProfileFolderResult>>> =
     OnceLock::new();
 static LUT_FILES_RESULTS: OnceLock<Mutex<VecDeque<StagedFilesResult>>> = OnceLock::new();
+static PRESET_FILES_RESULTS: OnceLock<Mutex<VecDeque<StagedFilesResult>>> = OnceLock::new();
 static WATERMARK_IMAGE_RESULTS: OnceLock<Mutex<VecDeque<StagedFilesResult>>> = OnceLock::new();
 /// Text fonts and Image pictures, one picker open at a time.
 static EFFECT_GRAPHIC_RESULTS: OnceLock<Mutex<VecDeque<StagedFilesResult>>> = OnceLock::new();
@@ -218,6 +219,10 @@ fn camera_profile_folder_results() -> &'static Mutex<VecDeque<CameraProfileFolde
 
 fn lut_files_results() -> &'static Mutex<VecDeque<StagedFilesResult>> {
     LUT_FILES_RESULTS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn preset_files_results() -> &'static Mutex<VecDeque<StagedFilesResult>> {
+    PRESET_FILES_RESULTS.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
 fn watermark_image_results() -> &'static Mutex<VecDeque<StagedFilesResult>> {
@@ -385,6 +390,10 @@ pub fn take_lut_files_result() -> Option<StagedFilesResult> {
     take_queued(lut_files_results())
 }
 
+pub fn take_preset_files_result() -> Option<StagedFilesResult> {
+    take_queued(preset_files_results())
+}
+
 pub fn take_watermark_image_result() -> Option<StagedFilesResult> {
     take_queued(watermark_image_results())
 }
@@ -533,6 +542,19 @@ pub fn open_lut_files(app: &AndroidApp) -> Result<(), String> {
         Ok(())
     })
     .map_err(|error| format!("could not open Android's LUT file picker: {error:#}"))
+}
+
+pub fn open_preset_files(app: &AndroidApp) -> Result<(), String> {
+    with_activity(app, |env, activity| {
+        env.call_method(
+            activity,
+            jni::jni_str!("openPresetFiles"),
+            jni::jni_sig!(() -> void),
+            &[],
+        )?;
+        Ok(())
+    })
+    .map_err(|error| format!("could not open Android's preset file picker: {error:#}"))
 }
 
 pub fn open_watermark_image(app: &AndroidApp) -> Result<(), String> {

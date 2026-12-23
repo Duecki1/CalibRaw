@@ -276,12 +276,12 @@ impl CalibRawApp {
     }
 }
 
-/// The file a platform picker staged in `folder`. Android's
-/// `StagedFileImporter.stageFiles` names each staged file
+/// The files a platform picker staged in `folder`, in the order they were
+/// picked. Android's `StagedFileImporter.stageFiles` names each staged file
 /// `<index>-<picked name>`, the name with `/`, `\` and NUL replaced by `-`
 /// and cut to its last 120 characters; [`staged_file_name`] undoes the prefix.
-pub(super) fn staged_file(folder: &Path) -> Result<PathBuf, String> {
-    std::fs::read_dir(folder)
+pub(super) fn staged_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
         .map_err(|error| {
             tr_fmt(
                 "could not read the picked file: {error}",
@@ -289,12 +289,30 @@ pub(super) fn staged_file(folder: &Path) -> Result<PathBuf, String> {
             )
         })?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .find(|path| path.is_file())
+        .filter(|path| path.is_file())
+        .collect();
+    files.sort_by_cached_key(|path| {
+        path.file_name().and_then(|name| {
+            name.to_string_lossy()
+                .split_once('-')?
+                .0
+                .parse::<u32>()
+                .ok()
+        })
+    });
+    Ok(files)
+}
+
+/// The only file a platform picker staged in `folder`.
+pub(super) fn staged_file(folder: &Path) -> Result<PathBuf, String> {
+    staged_files(folder)?
+        .into_iter()
+        .next()
         .ok_or_else(|| tr("the picked file could not be read").to_owned())
 }
 
-/// The name the file [`staged_file`] returned was picked as: its file name
-/// without the `<index>-` prefix staging adds.
+/// The name a file of [`staged_files`] was picked as: its file name without
+/// the `<index>-` prefix staging adds.
 pub(super) fn staged_file_name(path: &Path) -> String {
     let name = path
         .file_name()

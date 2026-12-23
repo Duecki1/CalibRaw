@@ -1,14 +1,16 @@
 //! Preset storage, editing and application for the open photo.
 use super::*;
 use crate::i18n::{tr, tr_fmt};
-use crate::presets::{Preset, PresetError, StoredPreset};
+use crate::presets::{Preset, PresetFolderContents, StoredPreset};
 
 mod amount;
+mod import;
 mod preview;
 mod thumbnails;
 use amount::AppliedPreset;
 pub(crate) use amount::PresetAmount;
 pub(super) use amount::{fade_preset_edits, PresetEndpoints};
+use import::PresetImport;
 use preview::PresetHoverPreview;
 use thumbnails::PresetThumbnails;
 
@@ -39,6 +41,11 @@ pub(crate) struct PresetState {
     applied: Option<AppliedPreset>,
     /// Thumbnails of the open photo in each preset's look.
     thumbnails: PresetThumbnails,
+    /// The running import of preset files.
+    import: Option<PresetImport>,
+    /// Counts what [`Self::install`] listed, so an import notices presets
+    /// that were changed while it ran.
+    revision: u64,
 }
 
 impl PresetState {
@@ -57,16 +64,17 @@ impl PresetState {
         let Some(folder) = self.folder.as_deref() else {
             return Ok(());
         };
-        let contents = crate::presets::load_preset_folder(folder).map_err(|error| {
-            tr_fmt(
-                "Could not read presets in {folder}: {error}",
-                &[("folder", &folder.display()), ("error", &error)],
-            )
-        })?;
+        let contents = read_preset_folder(folder)?;
+        self.install(contents);
+        Ok(())
+    }
+
+    /// Lists `contents`, what the preset folder holds now.
+    fn install(&mut self, contents: PresetFolderContents) {
         self.presets = contents.presets;
         self.groups = contents.groups;
         self.load_failures = contents.failures;
-        Ok(())
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub(crate) fn is_available(&self) -> bool {
@@ -147,16 +155,30 @@ impl PresetState {
             tr("Presets are unavailable because CalibRaw has no settings folder.").to_owned()
         })
     }
+}
 
-    /// A name for `preset` that does not collide with an existing preset in
-    /// its group: "Name", then "Name 2", "Name 3", …
-    fn unique_name(&self, preset: &Preset) -> String {
-        let base = preset.name();
-        std::iter::once(base.to_owned())
-            .chain((2..).map(|index| format!("{base} {index}")))
-            .find(|name| self.find_named(name, preset.group(), None).is_none())
-            .unwrap_or_else(|| base.to_owned())
-    }
+/// Reads the presets in `folder`, with an error to show.
+fn read_preset_folder(folder: &Path) -> Result<PresetFolderContents, String> {
+    crate::presets::load_preset_folder(folder).map_err(|error| {
+        tr_fmt(
+            "Could not read presets in {folder}: {error}",
+            &[("folder", &folder.display()), ("error", &error)],
+        )
+    })
+}
+
+/// A name for `preset` that does not collide with one of `presets` in its
+/// group: "Name", then "Name 2", "Name 3", …
+fn unique_name(presets: &[StoredPreset], preset: &Preset) -> String {
+    let base = preset.name();
+    std::iter::once(base.to_owned())
+        .chain((2..).map(|index| format!("{base} {index}")))
+        .find(|name| {
+            !presets
+                .iter()
+                .any(|stored| stored.preset.is_named(name, preset.group()))
+        })
+        .unwrap_or_else(|| base.to_owned())
 }
 
 pub(crate) enum PresetEditorMode {
@@ -282,7 +304,7 @@ impl CalibRawApp {
                         ))
                     }
                     None => {
-                        let name = self.presets.unique_name(&preset);
+                        let name = unique_name(self.presets.all(), &preset);
                         let preset = preset
                             .renamed(&name, preset.group())
                             .map_err(|error| sentence_case(&error.to_string()))?;
@@ -522,88 +544,6 @@ impl CalibRawApp {
         });
     }
 
-    /// Copies preset files into the preset folder. Imported presets whose
-    /// name is taken in their group get a numbered name. An XMP preset is
-    /// copied as an XMP, keeping settings CalibRaw cannot translate yet.
-    /// Settings without an equivalent are reported as warnings in the notice.
-    pub(crate) fn import_preset_files(&mut self, paths: &[PathBuf]) {
-        let folder = match self.presets.folder() {
-            Ok(folder) => folder.to_owned(),
-            Err(error) => {
-                self.report_error(ErrorKind::Presets, error);
-                return;
-            }
-        };
-        let mut imported = 0usize;
-        let mut failures = Vec::new();
-        let mut warnings = Vec::new();
-        for path in paths {
-            let label = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            let result = read_preset_for_import(path).and_then(|imported| {
-                let name = self.presets.unique_name(&imported.preset);
-                let preset = imported.preset.renamed(&name, imported.preset.group())?;
-                match imported.source {
-                    Some(source) => {
-                        crate::presets::save_new_xmp_preset(&folder, &preset, &source)?;
-                    }
-                    None => {
-                        crate::presets::save_new_preset(&folder, &preset)?;
-                    }
-                }
-                Ok(imported.warnings)
-            });
-            match result {
-                Ok(file_warnings) => {
-                    imported += 1;
-                    for warning in file_warnings {
-                        log::warn!("{label}: {warning}");
-                        warnings.push(format!("{label}: {warning}"));
-                    }
-                    // Later files in this import must see the new names.
-                    if let Err(error) = self.presets.reload() {
-                        failures.push(error);
-                    }
-                }
-                Err(error) => failures.push(format!("{label}: {error}")),
-            }
-        }
-        let summary = if imported == 1 {
-            tr_fmt("Imported {count} preset.", &[("count", &imported)])
-        } else {
-            tr_fmt("Imported {count} presets.", &[("count", &imported)])
-        };
-        let warning_text = warnings.join(" ");
-        if failures.is_empty() {
-            self.ui.notice = Some(if warning_text.is_empty() {
-                summary
-            } else {
-                format!("{summary} {warning_text}")
-            });
-        } else {
-            let mut message = format!("{summary} {}", failures.join(" · "));
-            if !warning_text.is_empty() {
-                message.push(' ');
-                message.push_str(&warning_text);
-            }
-            self.report_error(ErrorKind::Presets, message);
-        }
-    }
-
-    pub(crate) fn choose_preset_files_to_import(&mut self) {
-        if self.ui.desktop_picker_receiver.is_some() || !self.presets.is_available() {
-            return;
-        }
-        let dialog =
-            crate::platform::FileDialog::new().add_filter(tr("Presets"), PRESET_IMPORT_EXTENSIONS);
-        self.ui.desktop_picker_receiver = Some(spawn_ui_worker(&self.egui_ctx, move || {
-            DesktopPickerEvent::PresetFiles(dialog.pick_files_on_worker())
-        }));
-    }
-
     pub(crate) fn export_preset(&mut self, path: &Path) {
         let Some(preset) = self.presets.get(path).cloned() else {
             return;
@@ -659,36 +599,6 @@ impl CalibRawApp {
 const PRESET_FILE_EXTENSIONS: &[&str] = &["calibraw-preset"];
 /// [`crate::presets::xmp::XMP_PRESET_SUFFIX`] without its dot.
 const XMP_FILE_EXTENSIONS: &[&str] = &["xmp"];
-/// Both preset formats in one import filter, so users see every preset file
-/// at once. Some tools export `.XMP`; Linux pickers match case-sensitively.
-const PRESET_IMPORT_EXTENSIONS: &[&str] = &["calibraw-preset", "xmp", "XMP"];
-
-struct ImportedPreset {
-    preset: Preset,
-    warnings: Vec<String>,
-    /// The bytes of an XMP preset, kept as the copied source.
-    source: Option<Vec<u8>>,
-}
-
-/// Reads a native or XMP preset file, with the warnings of an XMP
-/// translation and the XMP source when there is one.
-fn read_preset_for_import(path: &Path) -> Result<ImportedPreset, PresetError> {
-    if crate::presets::xmp::is_xmp_preset_file(path) {
-        let (import, source) = crate::presets::xmp::read_xmp_preset_file(path)?;
-        Ok(ImportedPreset {
-            preset: import.preset,
-            warnings: import.warnings,
-            source: Some(source),
-        })
-    } else {
-        Ok(ImportedPreset {
-            preset: crate::presets::read_preset_file(path)?,
-            warnings: Vec::new(),
-            source: None,
-        })
-    }
-}
-
 pub(crate) fn sentence_case(message: &str) -> String {
     let mut characters = message.chars();
     match characters.next() {

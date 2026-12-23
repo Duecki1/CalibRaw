@@ -72,8 +72,17 @@ pub fn is_xmp_preset_file(path: &Path) -> bool {
 /// preset source, so settings that cannot be translated yet survive. The
 /// file name is the fallback preset name.
 pub fn read_xmp_preset_file(path: &Path) -> Result<(XmpImport, Vec<u8>), PresetError> {
+    read_xmp_preset_file_as(path, path)
+}
+
+/// As [`read_xmp_preset_file`], for a file at `path` that was picked as
+/// `picked`, whose file name is the fallback preset name.
+pub fn read_xmp_preset_file_as(
+    path: &Path,
+    picked: &Path,
+) -> Result<(XmpImport, Vec<u8>), PresetError> {
     let bytes = read_preset_bytes(path)?;
-    let fallback = path
+    let fallback = picked
         .file_stem()
         .and_then(|stem| stem.to_str())
         .filter(|stem| !stem.trim().is_empty())

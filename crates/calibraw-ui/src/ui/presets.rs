@@ -173,6 +173,9 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
     }
 
     let mut notes = Vec::new();
+    if app.presets.shows_import_progress(ui.ctx()) {
+        notes.push((tr("Importing…").to_owned(), ui.visuals().text_color(), None));
+    }
     if !app.presets.is_available() {
         notes.push((
             tr("Presets are unavailable because CalibRaw has no settings folder.").to_owned(),

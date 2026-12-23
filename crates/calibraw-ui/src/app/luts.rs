@@ -9,6 +9,7 @@
 //! render the hovered LUT once its table is read, and saved edits, history
 //! and export never contain it.
 use super::*;
+use crate::app::effect_graphics::{staged_file_name, staged_files};
 use crate::app::hover_preview::HoverPreview;
 use crate::i18n::{tr, tr_fmt};
 use crate::luts::{
@@ -501,8 +502,20 @@ impl CalibRawApp {
         }
     }
 
-    /// Adds the `.cube` files at `paths` to the library.
+    /// Adds the `.cube` files at `paths`, which a desktop picker chose, to the
+    /// library.
     pub(crate) fn import_lut_files(&mut self, paths: &[PathBuf]) {
+        self.import_luts_named(paths, |path| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        });
+    }
+
+    /// Adds the `.cube` files at `paths` to the library. `picked_name` gives
+    /// the file name each was picked as, which a staged copy does not have.
+    fn import_luts_named(&mut self, paths: &[PathBuf], picked_name: fn(&Path) -> String) {
         let apply = std::mem::take(&mut self.luts.apply_next_import);
         let Some(library) = self.luts.library.as_mut() else {
             return;
@@ -510,12 +523,10 @@ impl CalibRawApp {
         let mut imported = Vec::new();
         let mut failures = Vec::new();
         for path in paths {
-            match library.import_file(path) {
+            let name = picked_name(path);
+            match library.import_file(path, &name) {
                 Ok(import) => imported.push(import.entry),
-                Err(error) => failures.push(format!(
-                    "{}: {error}",
-                    path.file_name().unwrap_or_default().to_string_lossy()
-                )),
+                Err(error) => failures.push(format!("{name}: {error}")),
             }
         }
         if apply && self.develop.loaded_raw.is_some() {
@@ -540,25 +551,18 @@ impl CalibRawApp {
 
     /// Imports the files a platform picker copied into `folder`, then deletes it.
     pub(in crate::app) fn import_staged_lut_files(&mut self, folder: &Path) {
-        let mut paths: Vec<PathBuf> = match std::fs::read_dir(folder) {
-            Ok(entries) => entries
-                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-                .collect(),
+        let paths = match staged_files(folder) {
+            Ok(paths) => paths,
             Err(error) => {
                 self.luts.apply_next_import = false;
                 self.report_error(
                     ErrorKind::Luts,
-                    tr_fmt(
-                        "Could not read the picked LUT files: {error}",
-                        &[("error", &error)],
-                    ),
+                    tr_fmt("Could not import LUTs: {error}", &[("error", &error)]),
                 );
                 return;
             }
         };
-        // Staged names start with their position in the selection.
-        paths.sort();
-        self.import_lut_files(&paths);
+        self.import_luts_named(&paths, staged_file_name);
         if let Err(error) = std::fs::remove_dir_all(folder) {
             log::warn!("could not delete the LUT import folder: {error}");
         }

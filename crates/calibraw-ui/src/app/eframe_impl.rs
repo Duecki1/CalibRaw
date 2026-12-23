@@ -454,6 +454,7 @@ impl eframe::App for CalibRawApp {
         self.poll_watermark();
         self.poll_effect_graphics();
         self.poll_edit_packages(frame);
+        self.poll_preset_import();
         self.poll_frame();
         self.poll_preset_amount();
         self.poll_export_settings();

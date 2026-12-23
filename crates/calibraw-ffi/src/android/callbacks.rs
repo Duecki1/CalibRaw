@@ -366,6 +366,25 @@ pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnLutFiles
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnPresetFilesPicked<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    staging_directory: JString<'local>,
+    error: JString<'local>,
+) {
+    unowned_env
+        .with_env(|_env| -> jni::errors::Result<()> {
+            queue_staged_files(preset_files_results(), &staging_directory, &error);
+            Ok(())
+        })
+        .resolve_with::<LogContextErrorAndDefault, _>(|| {
+            "CalibRawActivity.nativeOnPresetFilesPicked".to_owned()
+        });
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnWatermarkImagePicked<
     'local,
 >(

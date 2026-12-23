@@ -228,8 +228,8 @@ pub(crate) enum CameraProfileFolderResult {
     Failed(String),
 }
 
-/// Files a platform picker copied into app storage: `.cube` files for the
-/// LUT library or the watermark image.
+/// Files a platform picker copied into app storage, such as `.cube` files for
+/// the LUT library, presets or the watermark image.
 #[cfg_attr(
     not(target_os = "android"),
     allow(dead_code, reason = "constructed only by the Android backend")
@@ -538,6 +538,10 @@ pub(crate) trait Platform: Send + Sync {
     fn take_lut_files_result(&self) -> Option<StagedFilesResult> {
         None
     }
+    /// The presets [`Self::open_preset_files`] asked for.
+    fn take_preset_files_result(&self) -> Option<StagedFilesResult> {
+        None
+    }
     fn take_watermark_image_result(&self) -> Option<StagedFilesResult> {
         None
     }
@@ -561,6 +565,12 @@ pub(crate) trait Platform: Send + Sync {
     /// [`Self::take_lut_files_result`]. Folder storage uses `FileDialog`.
     fn open_lut_files(&self) -> Result<(), String> {
         Err(unavailable("the LUT file picker"))
+    }
+
+    /// Asks for preset files to import; the result arrives through
+    /// [`Self::take_preset_files_result`]. Folder storage uses `FileDialog`.
+    fn open_preset_files(&self) -> Result<(), String> {
+        Err(unavailable("the preset file picker"))
     }
 
     /// Asks for one image; the result arrives through

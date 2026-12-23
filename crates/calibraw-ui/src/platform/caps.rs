@@ -35,6 +35,8 @@ pub(crate) struct PlatformCaps {
     /// An edit can be saved as an edit file anywhere the person chooses and
     /// imported from one (`app::edit_package`).
     pub(crate) edit_files: bool,
+    /// Preset files can be picked and imported (`app::presets`).
+    pub(crate) preset_import: bool,
     /// Touch slides explain what the effect picker offers (`ui::guide::slides`).
     /// A desktop, whose popups do, would need a view of its own for them.
     pub(crate) picker_slides: bool,
@@ -108,6 +110,7 @@ impl PlatformCaps {
         edited_thumbnails: true,
         xmp_reviews: true,
         edit_files: true,
+        preset_import: true,
         picker_slides: false,
     };
 
@@ -124,6 +127,7 @@ impl PlatformCaps {
         edited_thumbnails: true,
         xmp_reviews: true,
         edit_files: true,
+        preset_import: true,
         picker_slides: true,
     };
 
@@ -141,6 +145,7 @@ impl PlatformCaps {
         edited_thumbnails: false,
         xmp_reviews: false,
         edit_files: false,
+        preset_import: false,
         picker_slides: false,
     };
 

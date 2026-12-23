@@ -208,7 +208,7 @@ impl CalibRawApp {
                 self.report_error(ErrorKind::AiRuntime, error);
             }
             crate::app::DesktopPickerEvent::PresetFiles(Some(paths)) => {
-                self.import_preset_files(&paths);
+                self.import_preset_files(paths);
             }
             crate::app::DesktopPickerEvent::LutFiles(Some(paths)) => {
                 self.import_lut_files(&paths);
@@ -369,6 +369,8 @@ impl CalibRawApp {
                 }
             }
         }
+
+        self.poll_staged_presets();
 
         while let Some(result) = self.platform.take_watermark_image_result() {
             match result {

@@ -48,6 +48,11 @@ final class StagedFileImporter {
     // The size matches MAX_CUBE_FILE_BYTES in calibraw-core.
     static final Spec LUTS = new Spec(
             "LUT", "*/*", 256, 32L * 1024L * 1024L, "lut-import-", "LUT.cube");
+    // Neither preset format has a MIME type every file app knows, so any file
+    // can be picked. The count matches MAX_PRESET_FILES and the size
+    // MAX_PRESET_BYTES in calibraw-core.
+    static final Spec PRESETS = new Spec(
+            "preset", "*/*", 4096, 4L * 1024L * 1024L, "preset-import-", "preset.calibraw-preset");
     // The size matches MAX_WATERMARK_FILE_BYTES in calibraw-ui.
     static final Spec WATERMARK = new Spec(
             "watermark", "image/*", 1, 64L * 1024L * 1024L, "watermark-import-", "watermark.png");

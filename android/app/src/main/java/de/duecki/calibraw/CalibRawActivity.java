@@ -58,6 +58,7 @@ public final class CalibRawActivity extends NativeActivity {
     private static final int OPEN_EXPORT_FOLDER = 1009;
     private static final int OPEN_EDIT_PACKAGE = 1010;
     private static final int SAVE_DOCUMENT = 1011;
+    private static final int OPEN_PRESET_FILES = 1012;
     // A launch with this extra set to true times GPU processing stages
     // (`cargo xtask android-bench`).
     private static final String EXTRA_GPU_STAGE_TIMING = "de.duecki.calibraw.GPU_STAGE_TIMING";
@@ -65,6 +66,7 @@ public final class CalibRawActivity extends NativeActivity {
     private StorageManager storageManager;
     private ProfileImporter profileImporter;
     private StagedFileImporter lutImporter;
+    private StagedFileImporter presetImporter;
     private StagedFileImporter watermarkImporter;
     private StagedFileImporter effectImageImporter;
     private StagedFileImporter fontImporter;
@@ -183,6 +185,8 @@ public final class CalibRawActivity extends NativeActivity {
         });
         lutImporter = new StagedFileImporter(
                 this, StagedFileImporter.LUTS, CalibRawActivity::nativeOnLutFilesPicked);
+        presetImporter = new StagedFileImporter(
+                this, StagedFileImporter.PRESETS, CalibRawActivity::nativeOnPresetFilesPicked);
         watermarkImporter = new StagedFileImporter(
                 this,
                 StagedFileImporter.WATERMARK,
@@ -558,6 +562,7 @@ public final class CalibRawActivity extends NativeActivity {
     private static native void nativeOnCameraProfileFolderPicked(
             String cachedPath, String displayName, int profileCount, String error);
     private static native void nativeOnLutFilesPicked(String stagingDirectory, String error);
+    private static native void nativeOnPresetFilesPicked(String stagingDirectory, String error);
     private static native void nativeOnWatermarkImagePicked(
             String stagingDirectory, String error);
     private static native void nativeOnEffectGraphicPicked(String stagingDirectory, String error);
@@ -591,6 +596,11 @@ public final class CalibRawActivity extends NativeActivity {
     public void openLutFiles() {
         runOnUiThread(() -> startActivityForResult(
                 lutImporter.createFilePickerIntent(), OPEN_LUT_FILES));
+    }
+
+    public void openPresetFiles() {
+        runOnUiThread(() -> startActivityForResult(
+                presetImporter.createFilePickerIntent(), OPEN_PRESET_FILES));
     }
 
     public void openWatermarkImage() {
@@ -627,6 +637,8 @@ public final class CalibRawActivity extends NativeActivity {
             profileImporter.handleFolderPickerResult(resultCode, data);
         } else if (requestCode == OPEN_LUT_FILES) {
             lutImporter.handleFilePickerResult(resultCode, data);
+        } else if (requestCode == OPEN_PRESET_FILES) {
+            presetImporter.handleFilePickerResult(resultCode, data);
         } else if (requestCode == OPEN_WATERMARK_IMAGE) {
             watermarkImporter.handleFilePickerResult(resultCode, data);
         } else if (requestCode == OPEN_EFFECT_IMAGE) {

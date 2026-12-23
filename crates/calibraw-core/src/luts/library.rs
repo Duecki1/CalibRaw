@@ -276,14 +276,15 @@ impl LutLibrary {
         Ok(LutImport { entry, added: true })
     }
 
-    /// Imports the `.cube` file at `path`, as [`Self::import`].
-    pub fn import_file(&mut self, path: &Path) -> Result<LutImport, LutLibraryError> {
+    /// Imports the `.cube` file at `path`, which was picked as `file_name`, as
+    /// [`Self::import`].
+    pub fn import_file(
+        &mut self,
+        path: &Path,
+        file_name: &str,
+    ) -> Result<LutImport, LutLibraryError> {
         let bytes = read_bounded(path, MAX_CUBE_FILE_BYTES)?;
-        let file_name = path
-            .file_name()
-            .map(|name| name.to_string_lossy())
-            .unwrap_or_default();
-        self.import(&bytes, &file_name)
+        self.import(&bytes, file_name)
     }
 
     /// Renames the LUT `id` and returns the name it got.
