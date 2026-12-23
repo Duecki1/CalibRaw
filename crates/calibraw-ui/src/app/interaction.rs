@@ -14,3 +14,19 @@ pub(crate) fn pointer_engaged(ctx: &egui::Context) -> bool {
 pub(crate) fn control_dragged(ctx: &egui::Context) -> bool {
     ctx.dragged_id().is_some()
 }
+
+/// An arrow key is held while a control has the keyboard focus, stepping a
+/// slider, a dial or a curve point: the keyboard's counterpart of a drag.
+pub(crate) fn focused_control_stepped(ctx: &egui::Context) -> bool {
+    ctx.memory(|memory| memory.focused().is_some())
+        && ctx.input(|input| {
+            [
+                egui::Key::ArrowUp,
+                egui::Key::ArrowDown,
+                egui::Key::ArrowLeft,
+                egui::Key::ArrowRight,
+            ]
+            .into_iter()
+            .any(|key| input.key_down(key))
+        })
+}

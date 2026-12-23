@@ -27,18 +27,7 @@ const EDIT_HISTORY_LIMIT: usize = if crate::platform::PlatformCaps::CURRENT.cons
 };
 
 fn edit_history_interaction_active(ctx: &egui::Context) -> bool {
-    super::interaction::pointer_engaged(ctx)
-        || (ctx.memory(|memory| memory.focused().is_some())
-            && ctx.input(|input| {
-                [
-                    egui::Key::ArrowUp,
-                    egui::Key::ArrowDown,
-                    egui::Key::ArrowLeft,
-                    egui::Key::ArrowRight,
-                ]
-                .into_iter()
-                .any(|key| input.key_down(key))
-            }))
+    super::interaction::pointer_engaged(ctx) || super::interaction::focused_control_stepped(ctx)
 }
 
 #[derive(Clone, Debug, PartialEq)]

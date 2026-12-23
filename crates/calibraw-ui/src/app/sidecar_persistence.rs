@@ -36,8 +36,14 @@ pub(super) fn autosave_deadline(
         })
 }
 
+/// The edit is still changing, so autosave waits: a gesture, an arrow key held
+/// on a focused control, or a text or number field being typed in. A control
+/// that only has the focus does not hold it, as sliders, and buttons used from
+/// the keyboard or a screen reader, keep the focus after the edit.
 pub(super) fn sidecar_interaction_active(ctx: &egui::Context) -> bool {
-    super::interaction::pointer_engaged(ctx) || ctx.egui_wants_keyboard_input()
+    super::interaction::pointer_engaged(ctx)
+        || super::interaction::focused_control_stepped(ctx)
+        || ctx.text_edit_focused()
 }
 
 fn edited_preview_is_current_for_thumbnail(
