@@ -185,12 +185,16 @@ fn feather_edges(
 
 /// Shapes the binary coverage of a drawn path by its signed distance to the
 /// outline. The outline stays the outer edge of a feather, which fades inwards.
+/// `short_edge` is the photo's shorter edge in raster pixels. `depth` is how deep
+/// the whole shape is, in raster pixels, for a raster that covers only a part of
+/// the photo; a raster of the whole photo measures it itself.
 pub(super) fn shape_path_coverage(
     mask: &mut [f32],
     width: u32,
     height: u32,
-    grow: f32,
-    feather: f32,
+    short_edge: f32,
+    [grow, feather]: [f32; 2],
+    depth: Option<f32>,
 ) {
     if width == 0 || height == 0 || mask.is_empty() {
         return;
@@ -204,11 +208,10 @@ pub(super) fn shape_path_coverage(
     let Some(contour) = raster_cache::prepared_contour(binary, width, height) else {
         return;
     };
-    let edge = width.min(height) as f32;
-    let grow_radius = mask_grow_radius(edge, grow);
-    let mut feather_radius = mask_feather_radius(edge, feather);
+    let grow_radius = mask_grow_radius(short_edge, grow);
+    let mut feather_radius = mask_feather_radius(short_edge, feather);
     if feather_radius > 0.0 {
-        feather_radius = feather_radius.min(contour.deepest_inside * 0.8);
+        feather_radius = feather_radius.min(depth.unwrap_or(contour.deepest_inside) * 0.8);
     }
 
     mask.par_iter_mut().enumerate().for_each(|(index, value)| {

@@ -331,7 +331,9 @@ impl RegionCrop {
 
 impl MaskGeometry {
     /// Remaps the geometry to `crop`. Scene depth stays in full-image
-    /// coordinates; a Depth Range's selection map is cropped with the rest.
+    /// coordinates; a Depth Range's selection map is cropped with the rest. A
+    /// Path stays in them too, because how far its feather may reach depends on
+    /// the whole shape; [`rasterize_path`] places it in the crop.
     pub(super) fn crop(&mut self, crop: RegionCrop) {
         let RegionCrop {
             u0,
@@ -341,7 +343,7 @@ impl MaskGeometry {
             image_scale,
         } = crop;
         match self {
-            Self::Fullscreen | Self::Placeholder => {}
+            Self::Fullscreen | Self::Placeholder | Self::Path { .. } => {}
             Self::Brush { size, dabs, .. } => {
                 *size *= image_scale;
                 for dab in dabs {
@@ -357,21 +359,6 @@ impl MaskGeometry {
             Self::Linear { start, end, .. } => {
                 crop.point(start);
                 crop.point(end);
-            }
-            Self::Path {
-                points,
-                grow,
-                feather,
-            } => {
-                for point in points {
-                    crop.point(&mut point.position);
-                    point.handle_in[0] /= du.max(f32::EPSILON);
-                    point.handle_in[1] /= dv.max(f32::EPSILON);
-                    point.handle_out[0] /= du.max(f32::EPSILON);
-                    point.handle_out[1] /= dv.max(f32::EPSILON);
-                }
-                *grow *= image_scale;
-                *feather *= image_scale.powf(1.0 / 1.30);
             }
             Self::Ai {
                 mask,
