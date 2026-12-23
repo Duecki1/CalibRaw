@@ -60,6 +60,8 @@ pub(in crate::app) struct DetailRenderJob {
     /// The crop without its graph: placement, revision and source.
     pub crop: PreviewDetail<()>,
     pub started: Instant,
+    /// How long the workers have rendered it so far ([`BatchTime::rendering`]).
+    pub rendering: Duration,
     /// Set once the UI thread forgot the crop (`DetailRebuild::dropped_flag`):
     /// its result goes nowhere, so the steps not yet started are skipped and
     /// the graph is released as soon as the worker ends.
@@ -84,6 +86,14 @@ impl DetailRenderJob {
     /// Whether step 1 has nothing to do in the crop's own graph.
     pub(in crate::app) fn skips_raw_stage(&self) -> bool {
         self.first > ProcessingStage::Raw && self.dirty_layers.is_none() && self.before.is_none()
+    }
+
+    /// How long the render took, once it is back on the UI thread.
+    pub(in crate::app) fn time(&self) -> BatchTime {
+        BatchTime {
+            elapsed: self.started.elapsed(),
+            rendering: self.rendering,
+        }
     }
 
     fn dropped(&self) -> bool {
@@ -195,6 +205,7 @@ fn render_raw_stage(graph: CropGraph, mut job: DetailRenderJob) -> Result<Detail
     if job.dropped() {
         return Err("zoomed crop dropped".to_owned());
     }
+    let started = Instant::now();
     let gpu = match graph {
         CropGraph::Current(gpu) => gpu,
         CropGraph::Refilled(gpu) => {
@@ -264,11 +275,13 @@ fn render_raw_stage(graph: CropGraph, mut job: DetailRenderJob) -> Result<Detail
     // Back on the UI thread the graph must not wait for the GPU.
     gpu.pace_submissions(false);
     rendered?;
+    job.rendering += started.elapsed();
     Ok(DetailRender::after_raw_stage(gpu, job))
 }
 
 /// Step 3: the tone guide and the output stage, run to completion on the GPU.
-fn render_remaining_stages(render: DetailRender) -> DetailRender {
+fn render_remaining_stages(mut render: DetailRender) -> DetailRender {
+    let started = Instant::now();
     let DetailRender {
         gpu,
         job,
@@ -294,6 +307,7 @@ fn render_remaining_stages(render: DetailRender) -> DetailRender {
     );
     wait_for_queue(&job.device, &job.queue);
     gpu.pace_submissions(false);
+    render.job.rendering += started.elapsed();
     render
 }
 

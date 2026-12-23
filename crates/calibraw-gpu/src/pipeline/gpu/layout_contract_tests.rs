@@ -11,6 +11,10 @@ use super::output_parts::{
     effects_before_creative, effects_before_view, scene_tone_before_creative,
     scene_tone_before_view, slot_before_view, OutputPart,
 };
+use super::raw_parts::{
+    camera_before_capture_sharpening, camera_before_chromatic_aberration,
+    camera_before_color_denoise, RawPart,
+};
 use super::{
     effect_programs::{dispatched_effects, effect_def, EffectSet},
     processing_work_format, scene_emission_light_rows,
@@ -1449,6 +1453,92 @@ fn inputs_left_out_of_a_part_are_not_read_by_it() {
                 "{label}: {} ({part:?} part) reads {wrong:?}, which output_parts.rs counts as read by later parts only",
                 entry.name
             );
+        }
+    }
+}
+
+/// The part of the RAW stage the entry points of the module `label` run in,
+/// `None` for a module of another stage.
+fn raw_part_of_module(label: &str) -> Option<RawPart> {
+    let is = |shader: &shaders::EntryShader| label.starts_with(shader.label);
+    if is(&shaders::CHROMATIC_ABERRATION_ENTRY) {
+        Some(RawPart::ChromaticAberration)
+    } else if is(&shaders::COLOR_DENOISE_ENTRY) {
+        Some(RawPart::ColorDenoise)
+    } else if is(&shaders::CAPTURE_DECONVOLUTION_ENTRY) {
+        Some(RawPart::CaptureSharpening)
+    } else {
+        [
+            shaders::HIGHLIGHTS_ENTRY,
+            shaders::BAYER_RCD_P1_ENTRY,
+            shaders::BAYER_RCD_P2_ENTRY,
+            shaders::BAYER_RCD_P3_ENTRY,
+            shaders::BAYER_RCD_P4_ENTRY,
+            shaders::DUAL_DEMOSAIC_DETAIL_ENTRY,
+            shaders::XTRANS_DEMOSAIC_ENTRY,
+            shaders::XTRANS_FINISH_ENTRY,
+            shaders::RASTER_FINISH_ENTRY,
+        ]
+        .iter()
+        .any(is)
+        .then_some(RawPart::Reconstruction)
+    }
+}
+
+/// `raw_parts` starts a RAW render at the first part whose inputs changed, so
+/// no part may read a value counted as read by later parts only, and none may
+/// read a buffer other than the camera uniforms, whose change it would miss.
+/// The chromatic aberration amount, one lane of its member, is not covered.
+#[test]
+fn raw_inputs_left_out_of_a_part_are_not_read_by_it() {
+    let modules = production_modules();
+    for (label, module) in &modules {
+        let Some(part) = raw_part_of_module(label) else {
+            continue;
+        };
+        let left_out = match part {
+            RawPart::Reconstruction => {
+                members_stripped(module, "CameraUniforms", camera_before_chromatic_aberration)
+            }
+            RawPart::ChromaticAberration => {
+                members_stripped(module, "CameraUniforms", camera_before_color_denoise)
+            }
+            RawPart::ColorDenoise => {
+                members_stripped(module, "CameraUniforms", camera_before_capture_sharpening)
+            }
+            RawPart::CaptureSharpening | RawPart::Remove => BTreeSet::new(),
+        };
+        assert!(part >= RawPart::CaptureSharpening || !left_out.is_empty());
+        for entry in &module.entry_points {
+            let functions = entry_functions(module, entry);
+            let read = output_inputs_read(module, &functions);
+            let wrong: Vec<_> = read.intersection(&left_out).collect();
+            assert!(
+                wrong.is_empty(),
+                "{label}: {} ({part:?}) reads {wrong:?}, which raw_parts.rs counts as read by later parts only",
+                entry.name
+            );
+            for function in functions {
+                for (_, expression) in function.expressions.iter() {
+                    let naga::Expression::GlobalVariable(global) = *expression else {
+                        continue;
+                    };
+                    let global = &module.global_variables[global];
+                    if !matches!(
+                        global.space,
+                        naga::AddressSpace::Uniform | naga::AddressSpace::Storage { .. }
+                    ) {
+                        continue;
+                    }
+                    let ty = module.types[global.ty].name.as_deref().map(undecorated);
+                    assert!(
+                        matches!(ty, Some("CameraUniforms" | "DispatchBand")),
+                        "{label}: {} reads the buffer {:?}, which raw_parts.rs does not compare",
+                        entry.name,
+                        global.name
+                    );
+                }
+            }
         }
     }
 }

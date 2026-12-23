@@ -71,8 +71,20 @@ impl PreviewState {
                 .as_ref()
                 .and_then(FittedPipeline::presented),
             self.navigation.as_ref(),
-            self.pending_stage,
+            self.fitted_tone_is_current(),
         )
+    }
+
+    /// Whether the fitted preview has rendered every edit that moves its tone
+    /// statistics.
+    pub(super) fn fitted_tone_is_current(&self) -> bool {
+        !owes_tone(self.pending_stage) || !self.tone_statistics_moved
+    }
+
+    /// Whether the navigation proxy owes an edit that moves the tone
+    /// statistics.
+    pub(super) fn navigation_owes_statistics(&self) -> bool {
+        owes_tone(self.navigation_pending_stage) && self.tone_statistics_moved
     }
 
     /// Whether a worker renders an edit in the graph of the crop in view.
@@ -153,21 +165,23 @@ impl DispatchProgress {
     }
 }
 
+/// Whether a preview with this stage pending has its tone statistics to render.
+fn owes_tone(pending: Option<ProcessingStage>) -> bool {
+    pending.is_some_and(|stage| stage <= ProcessingStage::Tone)
+}
+
 /// The full-frame pipeline whose tone statistics a zoomed detail crop
-/// inherits: the fitted preview while its tone is current, otherwise the
-/// navigation preview. Takes fields rather than `&PreviewState` so callers can
+/// inherits: the fitted preview while its tone is current
+/// (`PreviewState::fitted_tone_is_current`), otherwise the navigation
+/// preview. Takes fields rather than `&PreviewState` so callers can
 /// hold `PreviewState::detail` mutably at the same time.
 pub(in crate::app) fn full_frame_tone_pipeline<'a>(
     fitted: Option<&'a PreviewPipeline>,
     navigation: Option<&'a PreviewNavigation>,
-    pending_stage: Option<ProcessingStage>,
+    fitted_tone_is_current: bool,
 ) -> Option<&'a RawGpuPipeline> {
     let fitted = fitted.map(PreviewPipeline::gpu);
     let navigation = navigation.and_then(PreviewNavigation::gpu);
-    let fitted_tone_is_current = !matches!(
-        pending_stage,
-        Some(ProcessingStage::Raw | ProcessingStage::Tone)
-    );
     if fitted_tone_is_current {
         fitted.or(navigation)
     } else {
@@ -254,7 +268,17 @@ impl CalibRawApp {
         self.ui.notice = None;
     }
 
+    /// Queues the previews from `stage` on.
     pub(crate) fn queue_preview_processing(&mut self, stage: ProcessingStage) {
+        self.queue_preview_edit(stage, owes_tone(Some(stage)));
+    }
+
+    /// Queues the previews from `stage` on for an edit that moves the tone
+    /// statistics of the whole photo or not.
+    pub(super) fn queue_preview_edit(&mut self, stage: ProcessingStage, moves_statistics: bool) {
+        let preview = &mut self.preview;
+        let owed = owes_tone(preview.pending_stage) || owes_tone(preview.navigation_pending_stage);
+        preview.tone_statistics_moved = moves_statistics || (owed && preview.tone_statistics_moved);
         self.preview.interactive.note_edit(stage);
         self.note_preview_edit();
         if self.preview.fitted_released() {
@@ -386,7 +410,8 @@ impl CalibRawApp {
             &preview_source,
         ) {
             let job = self.whole_fitted_job(&preview_masks, raw, Arc::clone(full_raw));
-            let delegated = self.delegate_preview_render(&render_state.device, &job.params);
+            let delegated =
+                self.delegate_preview_render(&render_state.device, &job.params, Batch::Fitted);
             if delegated {
                 fitted_job = Some(job);
             } else if original {

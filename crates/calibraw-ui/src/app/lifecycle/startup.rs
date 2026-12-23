@@ -160,6 +160,7 @@ impl CalibRawApp {
                 navigation: None,
                 detail_pending_stage: None,
                 navigation_pending_stage: None,
+                tone_statistics_moved: false,
                 detail_urgent: false,
                 detail_block: None,
                 detail_failed: None,

@@ -8,7 +8,8 @@
 //!
 //! - A stage is encoded through a [`WorkEncoder`], which closes a command
 //!   buffer (a *chunk*) whenever the passes in it are expected to run for
-//!   [`CHUNK_TARGET`], and submits each chunk as it closes.
+//!   [`CHUNK_TARGET`] ([`PREVIEW_CHUNK_TARGET`] where the UI's frames wait
+//!   behind them), and submits each chunk as it closes.
 //! - A pass expected to run longer on its own is dispatched in bands of
 //!   workgroup rows, one chunk each. Its entry point adds the band's first
 //!   row to its invocation (`dispatch_id` in common.wgsl), so the pass
@@ -37,22 +38,29 @@ use std::time::{Duration, Instant};
 /// The GPU time one submission is sized for. A twentieth of the shortest
 /// driver limit known (Adreno's two seconds), because an estimate is only
 /// corrected after a chunk ran longer than expected.
-const CHUNK_TARGET: Duration = Duration::from_millis(100);
+pub(super) const CHUNK_TARGET: Duration = Duration::from_millis(100);
 
-/// [`CHUNK_TARGET`], or `CALIBRAW_GPU_CHUNK_MS` milliseconds (fractions
-/// allowed), which makes a fast GPU cut its work like a slow one to check
-/// that bands render the same picture.
-fn chunk_target() -> Duration {
-    static TARGET: OnceLock<Duration> = OnceLock::new();
-    *TARGET.get_or_init(|| {
-        std::env::var("CALIBRAW_GPU_CHUNK_MS")
-            .ok()
-            .and_then(|value| value.parse::<f64>().ok())
-            .filter(|milliseconds| *milliseconds > 0.0)
-            .map_or(CHUNK_TARGET, |milliseconds| {
-                Duration::from_secs_f64(milliseconds / 1_000.0)
-            })
-    })
+/// The GPU time one submission of a preview is sized for while a worker renders
+/// it. A UI frame waits for the submission the GPU runs, so this is how far a
+/// dragged control falls behind the pointer: two frames of a 60 Hz screen. The
+/// extra waits made renders 8% slower on a Mali-G52, and 16 ms made them 15%
+/// slower there and up to 50% on a Mali-G710.
+pub(super) const PREVIEW_CHUNK_TARGET: Duration = Duration::from_millis(33);
+
+/// `target`, or `CALIBRAW_GPU_CHUNK_MS` milliseconds (fractions allowed),
+/// which makes a fast GPU cut its work like a slow one to check that bands
+/// render the same picture.
+fn chunk_target(target: Duration) -> Duration {
+    static FORCED: OnceLock<Option<Duration>> = OnceLock::new();
+    FORCED
+        .get_or_init(|| {
+            std::env::var("CALIBRAW_GPU_CHUNK_MS")
+                .ok()
+                .and_then(|value| value.parse::<f64>().ok())
+                .filter(|milliseconds| *milliseconds > 0.0)
+                .map(|milliseconds| Duration::from_secs_f64(milliseconds / 1_000.0))
+        })
+        .unwrap_or(target)
 }
 
 /// The workgroups in one band of a pass that was never measured: 16,000
@@ -454,7 +462,7 @@ const MAX_IN_FLIGHT: usize = 12;
 pub(super) enum Pacing {
     /// Never: the UI thread.
     None,
-    /// Whenever [`CHUNK_TARGET`] of work is outstanding, which a worker thread
+    /// Whenever a chunk's worth of work is outstanding, which a worker thread
     /// does so that the UI's frames reach the GPU between its chunks.
     Chunks,
     /// Also after each band of a pass that asks for it
@@ -476,9 +484,8 @@ enum Target<'a> {
 }
 
 /// The rows of `left`, expected to run for `rest`, that run for at most
-/// [`CHUNK_TARGET`]; at least one.
-fn fitting_rows(left: u32, rest: Duration) -> u32 {
-    let target = chunk_target();
+/// `target`; at least one.
+fn fitting_rows(left: u32, rest: Duration, target: Duration) -> u32 {
     if rest <= target {
         return left;
     }
@@ -500,6 +507,8 @@ fn probe_rows(probe: u64, per_row: u64, left: u32) -> u32 {
 pub(super) struct WorkEncoder<'a> {
     device: &'a wgpu::Device,
     target: Target<'a>,
+    /// The GPU time one chunk is sized for.
+    chunk_target: Duration,
     label: &'static str,
     encoder: wgpu::CommandEncoder,
     open: Vec<Share>,
@@ -528,23 +537,28 @@ impl DerefMut for WorkEncoder<'_> {
 }
 
 impl<'a> WorkEncoder<'a> {
-    /// A stage whose chunks go to `queue`.
+    /// A stage whose chunks go to `queue`, each sized for `chunk` of GPU time
+    /// ([`CHUNK_TARGET`] or [`PREVIEW_CHUNK_TARGET`]).
     pub(super) fn new(
         device: &'a wgpu::Device,
         queue: &'a wgpu::Queue,
         label: &'static str,
         submissions: &'a Mutex<VecDeque<wgpu::SubmissionIndex>>,
         pacing: Pacing,
+        chunk: Duration,
     ) -> Self {
-        Self::with_target(
-            device,
-            Target::Queue {
-                queue,
-                submissions,
-                pacing,
-            },
-            label,
-        )
+        Self {
+            chunk_target: chunk_target(chunk),
+            ..Self::with_target(
+                device,
+                Target::Queue {
+                    queue,
+                    submissions,
+                    pacing,
+                },
+                label,
+            )
+        }
     }
 
     /// A stage that is encoded and dropped ([`Target::Discard`]).
@@ -578,6 +592,7 @@ impl<'a> WorkEncoder<'a> {
         Self {
             device,
             target,
+            chunk_target: chunk_target(CHUNK_TARGET),
             label,
             encoder: Self::begin(device, label),
             open: Vec::new(),
@@ -641,7 +656,7 @@ impl<'a> WorkEncoder<'a> {
         }
         let submission = queue.submit(Some(encoder.finish()));
         if !shares.is_empty() {
-            self.outstanding += estimate.unwrap_or_else(chunk_target);
+            self.outstanding += estimate.unwrap_or(self.chunk_target);
             let submitted = Instant::now();
             let in_flight = InFlight::begin(description, submitted);
             queue.on_submitted_work_done(move || {
@@ -649,7 +664,7 @@ impl<'a> WorkEncoder<'a> {
                 in_flight.finish(ran);
             });
         }
-        if pacing != Pacing::None && (wait_if_paced || self.outstanding >= chunk_target()) {
+        if pacing != Pacing::None && (wait_if_paced || self.outstanding >= self.chunk_target) {
             if self.wait_for_chunk(&submission, "paced GPU work") {
                 pending.clear();
                 self.outstanding = Duration::ZERO;
@@ -676,7 +691,7 @@ impl<'a> WorkEncoder<'a> {
     fn make_room(&mut self, estimate: Option<Duration>) {
         let fits = matches!(
             (self.open_estimate, estimate),
-            (Some(open), Some(next)) if open + next <= chunk_target()
+            (Some(open), Some(next)) if open + next <= self.chunk_target
         );
         if !fits && !self.open.is_empty() {
             self.cut();
@@ -740,7 +755,7 @@ impl<'a> WorkEncoder<'a> {
     }
 
     /// Encodes `draw`, in ranges of its rows where it is expected to run
-    /// longer than [`CHUNK_TARGET`] as a whole. Every range after the first
+    /// longer than a chunk as a whole. Every range after the first
     /// keeps the depth of the ones before it, so the target ends the same
     /// whatever its ranges.
     pub(super) fn draw_rows(&mut self, draw: &RowDraw<'_>) {
@@ -758,7 +773,7 @@ impl<'a> WorkEncoder<'a> {
             let left = draw.rows - row;
             let range = if cuts {
                 match share(left).estimate() {
-                    Some(rest) => fitting_rows(left, rest),
+                    Some(rest) => fitting_rows(left, rest, self.chunk_target),
                     None => probe_rows(PROBE_VERTICES, u64::from(draw.row_vertices), left),
                 }
             } else {
@@ -813,8 +828,8 @@ impl<'a> WorkEncoder<'a> {
         );
     }
 
-    /// Encodes `pass`, in bands where it is expected to run longer than
-    /// [`CHUNK_TARGET`] as a whole. Each band is sized from what is known
+    /// Encodes `pass`, in bands where it is expected to run longer than a
+    /// chunk as a whole. Each band is sized from what is known
     /// when it is encoded, so a pass measured while its first bands ran
     /// takes the rest in bands of the right size.
     pub(super) fn dispatch(&mut self, pass: PassDispatch<'_>) {
@@ -830,7 +845,6 @@ impl<'a> WorkEncoder<'a> {
         if columns == 0 || rows == 0 || layers == 0 {
             return;
         }
-        let target = chunk_target();
         let key = pass.work.variant(pass.variant);
         let row_workgroups = u64::from(columns) * u64::from(layers);
         let banded = pass.work.banded && !matches!(self.target, Target::Discard);
@@ -855,7 +869,7 @@ impl<'a> WorkEncoder<'a> {
             };
             let mut band = if banded {
                 match share(left).estimate() {
-                    Some(rest) => fitting_rows(left, rest),
+                    Some(rest) => fitting_rows(left, rest, self.chunk_target),
                     None => probe_rows(PROBE_WORKGROUPS, row_workgroups, left),
                 }
             } else {
@@ -882,7 +896,7 @@ impl<'a> WorkEncoder<'a> {
                 );
             let fits = !paced_band
                 && match (self.open_estimate, band_estimate) {
-                    (Some(open), Some(band)) => whole_pass && open + band <= target,
+                    (Some(open), Some(band)) => whole_pass && open + band <= self.chunk_target,
                     _ => false,
                 };
             if !fits && !self.open.is_empty() {

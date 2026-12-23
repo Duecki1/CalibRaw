@@ -378,19 +378,19 @@ fn preview_scene_compilation_follows_the_latest_edit() -> anyhow::Result<()> {
     });
     let compile = reduced
         .program_template()
-        .pending_scene_programs(&drag)
+        .pending_edit_programs(&drag, &raw)
         .expect("the neutral preview did not need scene effects");
     drop(reduced);
-    assert!(template.pending_scene_programs(&initial).is_none());
+    assert!(template.pending_edit_programs(&initial, &raw).is_none());
     let worker = std::thread::spawn(compile);
     let next = template
-        .pending_scene_programs(&latest)
+        .pending_edit_programs(&latest, &raw)
         .expect("saturation never compiles the clarity pyramid");
     worker.join().unwrap();
-    assert!(template.pending_scene_programs(&drag).is_none());
-    assert!(template.pending_scene_programs(&latest).is_some());
+    assert!(template.pending_edit_programs(&drag, &raw).is_none());
+    assert!(template.pending_edit_programs(&latest, &raw).is_some());
     std::thread::spawn(next).join().unwrap();
-    assert!(template.pending_scene_programs(&latest).is_none());
+    assert!(template.pending_edit_programs(&latest, &raw).is_none());
     fitted.recompute(&queue, &device, &latest);
     let actual = fitted.read_output_region_blocking(&device, &queue, 0, 0, 96, 96)?;
     let direct = RawGpuPipeline::new(&device, &queue, &raw, &latest, options)?;

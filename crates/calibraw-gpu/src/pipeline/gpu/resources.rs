@@ -300,7 +300,7 @@ pub(super) fn graphics_atlas_texture_bytes(width: u32, height: u32) -> Result<u6
     texture_allocation_bytes(width, height, 1, 1, GRAPHICS_ATLAS_FORMAT)
 }
 
-fn texture_allocation_bytes(
+pub(super) fn texture_allocation_bytes(
     width: u32,
     height: u32,
     depth_or_layers: u32,
@@ -841,16 +841,23 @@ pub(super) const RCD_REFERENCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat
 ///
 /// A 32-bit work format keeps it in highlight work A, which is free once RCD
 /// has run, so storing it costs no memory. A 16-bit preview keeps it in a
-/// texture of its own ([`rcd_reference_extent`]), 16 bytes a pixel: a phone or
-/// tablet stores it, as its previews are bounded to its screen and its GPU is
-/// what a drag waits for; a computer, whose idle preview can be the native
+/// texture of its own ([`rcd_reference_extent`]), 16 bytes a pixel, up to
+/// [`MAX_STORED_REFERENCE_PIXELS`]: recomputing it is most of the RAW stage
+/// with luminance denoise on, which a drag of a denoise, white balance or
+/// black point control waits for. A larger one, the idle preview of the native
 /// photo, recomputes it. The value is the same either way.
-///
-/// Program templates are shared by every graph of a work format, so this may
-/// depend on nothing else.
-pub(super) fn stores_rcd_reference(work_format: wgpu::TextureFormat) -> bool {
-    work_format == RCD_REFERENCE_FORMAT || gpu_working_set_is_limited()
+pub(super) fn stores_rcd_reference(
+    work_format: wgpu::TextureFormat,
+    [width, height]: [u32; 2],
+) -> bool {
+    work_format == RCD_REFERENCE_FORMAT
+        || u64::from(width) * u64::from(height) <= MAX_STORED_REFERENCE_PIXELS
 }
+
+/// The largest 16-bit graph that stores its RCD reference: a 4K screen, whose
+/// reference takes 127 MiB. Every preview a control is dragged in is bounded
+/// to the screen.
+const MAX_STORED_REFERENCE_PIXELS: u64 = 3840 * 2160;
 
 /// The extent of a graph's own RCD reference texture, or `None` where
 /// highlight work A holds the reference (a 32-bit work format). Only a Bayer
@@ -869,7 +876,7 @@ pub(super) fn rcd_reference_extent(
     }
     let stored = cfa_kind == CfaKind::Bayer
         && layout == PixelLayout::Mosaic
-        && stores_rcd_reference(work_format);
+        && stores_rcd_reference(work_format, [width, height]);
     Some(if stored { [width, height] } else { [1, 1] })
 }
 
@@ -1455,6 +1462,20 @@ pub(super) fn compile_compute_pipeline(
         started.elapsed().as_secs_f64()
     ));
     pipeline
+}
+
+/// Copies the whole of `source` into `destination`, a texture of the same
+/// format and size.
+pub(super) fn copy_whole_texture(
+    encoder: &mut wgpu::CommandEncoder,
+    source: &wgpu::Texture,
+    destination: &wgpu::Texture,
+) {
+    encoder.copy_texture_to_texture(
+        source.as_image_copy(),
+        destination.as_image_copy(),
+        source.size(),
+    );
 }
 
 /// Encodes a compute pass outside the processing pipeline's stages, whose

@@ -28,9 +28,9 @@ pub(super) struct ProgramDemand {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DemandKind {
     /// The program itself: for a program that dispatches effects the one
-    /// with every effect, for the Bayer demosaic finish its variant 0.
+    /// with every effect, for one with demosaic variants its variant 0.
     Base,
-    /// A Bayer demosaic finish variant other than 0 (`demosaic_variant`).
+    /// A Bayer demosaic variant other than 0 (`demosaic_variant`).
     DemosaicVariant(usize),
     /// The program for an effect set (`effect_programs`).
     Effects(EffectSet),
@@ -45,9 +45,9 @@ impl ProgramDemand {
     }
 
     /// Demosaic variant `variant` of `program`, or the program itself for
-    /// one other than the Bayer demosaic finish (`for_demosaic_params`).
+    /// one without them (`ComputeProgram::has_demosaic_variants`).
     pub(super) fn demosaic(program: &Arc<ComputeProgram>, variant: usize) -> Self {
-        let kind = if program.is_bayer_demosaic() && variant != 0 {
+        let kind = if program.has_demosaic_variants() && variant != 0 {
             DemandKind::DemosaicVariant(variant)
         } else {
             DemandKind::Base
@@ -96,7 +96,7 @@ impl ProgramDemand {
         }
     }
 
-    fn compile(&self) {
+    pub(super) fn compile(&self) {
         match self.kind {
             DemandKind::Base => {
                 self.program.get();

@@ -1003,7 +1003,7 @@ impl RawGpuPipeline {
         }
         self.upload_params(queue, params);
         let mut encoder = self.work(device, queue, "calibraw camera scene readback encoder");
-        self.encode_raw_stage(&mut encoder, params, None);
+        self.encode_whole_raw_stage(&mut encoder, params, None);
         encoder.submit(None);
         self.read_scene_texture_blocking(device, queue, GpuWait::Limited)
     }

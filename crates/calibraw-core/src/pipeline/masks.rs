@@ -469,6 +469,22 @@ impl MaskStack {
         self.has_active_effect(|component| component.effect == effect)
     }
 
+    /// Whether any global effect, or any effect of an enabled, visible mask, is
+    /// active.
+    pub fn has_any_active_effect(&self) -> bool {
+        self.has_active_effect(|_| true)
+    }
+
+    /// Whether an effect is active or a mask applies Dehaze
+    /// ([`super::reads_full_image_maps`]).
+    pub(super) fn reads_full_image_maps(&self) -> bool {
+        self.has_any_active_effect()
+            || self
+                .masks
+                .iter()
+                .any(|mask| mask.enabled && mask.adjustments.dehaze != 0.0)
+    }
+
     /// An active effect asks for scene depth
     /// ([`EffectSettings::wants_scene_depth`]).
     pub fn has_scene_depth_effect(&self) -> bool {

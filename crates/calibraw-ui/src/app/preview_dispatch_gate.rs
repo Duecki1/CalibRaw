@@ -9,14 +9,15 @@
 //! obsolete render is ever queued.
 //!
 //! The gate also times the batches it waits for, which tells how fast the GPU
-//! is at the size the preview is rendered (`median_latency_ms`).
+//! is at the size the preview is rendered (`median_latency_ms`), and whether
+//! the UI's frames would wait too long behind them (`holds_up_frames`).
 
 use super::CalibRawApp;
-use crate::pipeline::GpuParams;
+use crate::pipeline::{GpuParams, LoadedRaw};
 use eframe::{egui, wgpu};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The batches the median is taken over.
 const LATENCY_WINDOW: usize = 5;
@@ -24,34 +25,80 @@ const LATENCY_WINDOW: usize = 5;
 /// wait for shader programs to compile.
 const MIN_LATENCY_SAMPLES: usize = 3;
 
+/// Batches with a median above this go to a worker, which leaves the GPU to
+/// the UI's frames in between: more than two frames of a 60 Hz screen, behind
+/// which a dragged control visibly trails the pointer. A batch of the UI thread
+/// is timed when the next frame polls the device, so one of up to two frames
+/// counts as 33.3 ms and the next longer one as 50 ms; this lies between them.
+const HOLDS_UP_FRAMES_ABOVE_MS: f32 = 40.0;
+
+/// A median below this lets the UI thread render the batches again. The gap
+/// covers what a worker adds to them, its thread and the pauses between its
+/// submissions, and keeps a drag from switching back and forth.
+const HOLDS_UP_FRAMES_BELOW_MS: f32 = 20.0;
+
 /// The kinds of batch that are timed: all but `Batch::Other`.
 const TIMED_BATCH_KINDS: usize = 3;
+
+/// How long a batch took.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BatchTime {
+    /// From the request until the picture was there.
+    pub elapsed: Duration,
+    /// The part of `elapsed` that went into rendering. A worker's steps also
+    /// wait for the UI thread's next frame to hand the graph on, which is no
+    /// load on the GPU and would make any batch look slow.
+    pub rendering: Duration,
+}
+
+impl BatchTime {
+    /// A batch that was rendered in one go.
+    pub(crate) fn uninterrupted(elapsed: Duration) -> Self {
+        Self {
+            elapsed,
+            rendering: elapsed,
+        }
+    }
+}
 
 /// The last few batch times, in milliseconds.
 #[derive(Debug, Default)]
 struct LatencyWindow {
     samples: [f32; LATENCY_WINDOW],
+    /// [`BatchTime::rendering`] of the same batches.
+    rendering: [f32; LATENCY_WINDOW],
     len: usize,
     next: usize,
     /// Every batch timed so far.
     total: u64,
+    /// See [`PreviewDispatchGate::holds_up_frames`].
+    holds_up_frames: bool,
 }
 
 impl LatencyWindow {
-    fn record(&mut self, milliseconds: f32) {
-        self.samples[self.next] = milliseconds;
+    fn record(&mut self, time: BatchTime) {
+        self.samples[self.next] = time.elapsed.as_secs_f32() * 1_000.0;
+        self.rendering[self.next] = time.rendering.as_secs_f32() * 1_000.0;
         self.next = (self.next + 1) % LATENCY_WINDOW;
         self.len = (self.len + 1).min(LATENCY_WINDOW);
         self.total += 1;
+        if let Some(median) = self.median_of(&self.rendering) {
+            self.holds_up_frames = median > HOLDS_UP_FRAMES_ABOVE_MS
+                || (self.holds_up_frames && median >= HOLDS_UP_FRAMES_BELOW_MS);
+        }
+    }
+
+    fn median(&self) -> Option<f32> {
+        self.median_of(&self.samples)
     }
 
     /// The median, which one slow batch (a shader compiling, a window moving)
     /// does not move, once there are enough samples.
-    fn median(&self) -> Option<f32> {
+    fn median_of(&self, samples: &[f32; LATENCY_WINDOW]) -> Option<f32> {
         if self.len < MIN_LATENCY_SAMPLES {
             return None;
         }
-        let mut sorted = self.samples;
+        let mut sorted = *samples;
         let sorted = &mut sorted[..self.len];
         sorted.sort_by(f32::total_cmp);
         Some(sorted[sorted.len() / 2])
@@ -75,7 +122,7 @@ pub(crate) enum Batch {
 #[derive(Clone, Debug)]
 pub(crate) struct PreviewDispatchGate {
     open: Arc<AtomicBool>,
-    compiling_scene: Arc<AtomicBool>,
+    compiling_edit: Arc<AtomicBool>,
     /// The windows of the timed kinds (`Batch::window`).
     latency: Arc<Mutex<[LatencyWindow; TIMED_BATCH_KINDS]>>,
 }
@@ -84,7 +131,7 @@ impl Default for PreviewDispatchGate {
     fn default() -> Self {
         Self {
             open: Arc::new(AtomicBool::new(true)),
-            compiling_scene: Arc::default(),
+            compiling_edit: Arc::default(),
             latency: Arc::default(),
         }
     }
@@ -92,41 +139,40 @@ impl Default for PreviewDispatchGate {
 
 /// Release the slot even if the worker unwinds or fails to start. Back off
 /// on failure so a system short on threads does not spin trying to start one.
-struct SceneCompile {
+struct EditCompile {
     running: Arc<AtomicBool>,
     repaint: egui::Context,
     finished: bool,
 }
 
-impl Drop for SceneCompile {
+impl Drop for EditCompile {
     fn drop(&mut self) {
         self.running.store(false, Ordering::Release);
         if self.finished {
             self.repaint.request_repaint();
         } else {
-            self.repaint
-                .request_repaint_after(std::time::Duration::from_secs(1));
+            self.repaint.request_repaint_after(Duration::from_secs(1));
         }
     }
 }
 
 impl CalibRawApp {
-    /// Android's pause callback waits for this thread. A cold scene pass can
-    /// spend seconds inside the driver, including during a reduced preview
-    /// drag. Leave the stage pending and recheck the latest edit on wakeup.
-    pub(super) fn scene_programs_ready(&self, params: &GpuParams) -> bool {
-        if !self.caps().is_mobile() {
-            return true;
-        }
+    /// Whether this thread may render `params` in a graph of `raw`: the driver
+    /// compiles a program the first time an edit needs it (Saturation, Texture,
+    /// Dehaze, ...), which takes from tenths of a second to seconds and would
+    /// freeze the dragged control, and on Android the pause callback, which
+    /// waits for this thread. Until then the caller leaves its stage pending: a
+    /// worker compiles, and the frame it requests rechecks the latest edit.
+    pub(super) fn edit_programs_ready(&self, params: &GpuParams, raw: &LoadedRaw) -> bool {
         let Some(template) = self.preview.program_template.as_ref() else {
             return true;
         };
-        let Some(compile) = template.pending_scene_programs(params) else {
+        let Some(compile) = template.pending_edit_programs(params, raw) else {
             return true;
         };
-        let running = &self.preview.dispatch_gate.compiling_scene;
+        let running = &self.preview.dispatch_gate.compiling_edit;
         if !running.swap(true, Ordering::AcqRel) {
-            let job = SceneCompile {
+            let job = EditCompile {
                 running: Arc::clone(running),
                 repaint: self.egui_ctx.clone(),
                 finished: false,
@@ -147,6 +193,12 @@ impl CalibRawApp {
 }
 
 impl PreviewDispatchGate {
+    /// Whether a worker compiles programs a pending stage waits for
+    /// (`CalibRawApp::edit_programs_ready`).
+    pub(super) fn compiling_edit(&self) -> bool {
+        self.compiling_edit.load(Ordering::Acquire)
+    }
+
     /// Whether the previous batch has finished, so the next may be submitted.
     /// Polls `device` without blocking first: wgpu reports finished work only
     /// when the device is maintained, and an idle app submits nothing else.
@@ -180,7 +232,7 @@ impl PreviewDispatchGate {
                 latency
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)[window]
-                    .record(started.elapsed().as_secs_f32() * 1_000.0);
+                    .record(BatchTime::uninterrupted(started.elapsed()));
             }
             open.store(true, Ordering::Release);
             repaint.request_repaint();
@@ -189,12 +241,12 @@ impl PreviewDispatchGate {
 
     /// Notes the time of a batch a worker rendered, which this gate did not
     /// wait for.
-    pub(crate) fn record_worker_render(&self, batch: Batch, elapsed: std::time::Duration) {
+    pub(crate) fn record_worker_render(&self, batch: Batch, time: BatchTime) {
         if let Some(window) = Self::window(batch) {
             self.latency
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)[window]
-                .record(elapsed.as_secs_f32() * 1000.0);
+                .record(time);
         }
     }
 
@@ -232,6 +284,19 @@ impl PreviewDispatchGate {
         } else {
             window.median()
         }
+    }
+
+    /// Whether a batch of this kind keeps the GPU busy for so long that the
+    /// UI's frames, which run behind it, fall behind the pointer. Such a batch
+    /// is rendered on a worker, in pieces the frames get between. `Other` never
+    /// does: it is not timed.
+    pub(crate) fn holds_up_frames(&self, batch: Batch) -> bool {
+        Self::window(batch).is_some_and(|window| {
+            self.latency
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)[window]
+                .holds_up_frames
+        })
     }
 
     /// The replacement graph has a different workload. A callback for the
