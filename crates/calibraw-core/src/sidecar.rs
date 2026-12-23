@@ -208,17 +208,25 @@ pub enum LensSource {
     /// A photo without one, such as one an edit was pasted to, takes the
     /// profile.
     Embedded,
+    /// The correction a first open gives the photo: the one it carries when
+    /// geometry is corrected, otherwise the profile matched to it. The Library
+    /// leaves the choice so on photos it edits without reading them; opening
+    /// the photo replaces it with what was chosen.
+    Automatic,
 }
 
 /// How a [`LensSource`] is stored: the `manual` field sidecars have always
-/// had, and `embedded`, written only when set. A file with both, which
-/// CalibRaw never writes, keeps the manual corrections.
+/// had, and `embedded` and `automatic`, written only when set. A file with
+/// several, which CalibRaw never writes, keeps the first. Versions that do not
+/// know `automatic` read it as a profile without a name.
 #[derive(Default, Deserialize, Serialize)]
 struct LensSourceFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     manual: Option<ManualLensCorrection>,
     #[serde(default, skip_serializing_if = "is_false")]
     embedded: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    automatic: bool,
 }
 
 impl From<LensSourceFields> for LensSource {
@@ -229,6 +237,9 @@ impl From<LensSourceFields> for LensSource {
                 ..
             } => Self::Manual(manual),
             LensSourceFields { embedded: true, .. } => Self::Embedded,
+            LensSourceFields {
+                automatic: true, ..
+            } => Self::Automatic,
             LensSourceFields { .. } => Self::Profile,
         }
     }
@@ -240,11 +251,15 @@ impl From<LensSource> for LensSourceFields {
             LensSource::Profile => Self::default(),
             LensSource::Manual(manual) => Self {
                 manual: Some(manual),
-                embedded: false,
+                ..Self::default()
             },
             LensSource::Embedded => Self {
-                manual: None,
                 embedded: true,
+                ..Self::default()
+            },
+            LensSource::Automatic => Self {
+                automatic: true,
+                ..Self::default()
             },
         }
     }
@@ -264,6 +279,19 @@ impl Default for LensEditState {
 }
 
 impl LensEditState {
+    /// The lens edit of a photo that has not been opened
+    /// ([`LensSource::Automatic`]), under the automatic correction `enabled`
+    /// with `corrections`.
+    pub fn automatic(enabled: bool, corrections: LensfunCorrections) -> Self {
+        Self {
+            enabled,
+            geometry: corrections.geometry,
+            vignetting: corrections.vignetting,
+            source: LensSource::Automatic,
+            ..Self::default()
+        }
+    }
+
     pub fn corrections(&self) -> LensfunCorrections {
         LensfunCorrections {
             geometry: self.geometry,
@@ -287,7 +315,11 @@ impl LensEditState {
             LensSource::Embedded if raw.embedded_lens_warp.is_some() => {
                 return Some(LensCorrection::Embedded);
             }
-            LensSource::Embedded | LensSource::Profile => {}
+            // The built-in correction corrects only geometry.
+            LensSource::Automatic if self.geometry && raw.embedded_lens_warp.is_some() => {
+                return Some(LensCorrection::Embedded);
+            }
+            LensSource::Embedded | LensSource::Automatic | LensSource::Profile => {}
         }
         let catalog = lensfun_catalog(raw);
         if !catalog.available {

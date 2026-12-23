@@ -429,6 +429,70 @@ fn encode_value(value: &Value) -> Option<(u16, u32, Vec<u8>)> {
     Some(encoded)
 }
 
+/// Whether `payload`, a JPEG's EXIF, says its samples are Adobe RGB, which
+/// cameras record there instead of embedding an ICC profile.
+///
+/// Exif's ColorSpace names only sRGB (1) and otherwise "Uncalibrated"
+/// (0xFFFF). DCF 2.0 then marks its optional colour space, Adobe RGB, with
+/// the InteroperabilityIndex "R03" (CIPA DC-008-2016, InteroperabilityIndex:
+/// "DCF Option File"). Some software writes ColorSpace 2, which Exif does not
+/// define, for Adobe RGB (ExifTool's EXIF tag table). Canon states "R98",
+/// sRGB, in some Adobe RGB files and the actual space only in its maker note
+/// (LibRaw's `parse_exif_interop`).
+pub(super) fn exif_names_adobe_rgb(payload: Vec<u8>) -> bool {
+    let mut reader = exif::Reader::new();
+    reader.continue_on_error(true);
+    let Ok(exif) = reader
+        .read_raw(payload)
+        .or_else(|error| error.distill_partial_result(|_| {}))
+    else {
+        return false;
+    };
+    let field = |tag| exif.get_field(tag, In::PRIMARY);
+    match field(Tag::ColorSpace).and_then(|field| field.value.get_uint(0)) {
+        Some(2) => true,
+        Some(0xffff) => {
+            field(Tag::InteroperabilityIndex)
+                .and_then(ascii)
+                .is_some_and(|index| index == "R03")
+                || canon_note_names_adobe_rgb(&exif)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a Canon maker note says the photo is Adobe RGB. The note is an IFD
+/// in the byte order of the EXIF around it; its ColorSpace, tag 0x00b4, is a
+/// SHORT that is 2 for Adobe RGB (ExifTool's Canon tag table, LibRaw's
+/// `parseCanonMakernotes`).
+fn canon_note_names_adobe_rgb(exif: &Exif) -> bool {
+    const COLOR_SPACE: u16 = 0x00b4;
+    const SHORT: u16 = 3;
+    let field = |tag| exif.get_field(tag, In::PRIMARY);
+    let is_canon = field(Tag::Make)
+        .and_then(ascii)
+        .is_some_and(|make| make.starts_with("Canon"));
+    let Some(Value::Undefined(note, _)) = field(Tag::MakerNote).map(|field| &field.value) else {
+        return false;
+    };
+    let short = |bytes: &[u8]| {
+        let bytes = [bytes[0], bytes[1]];
+        if exif.little_endian() {
+            u16::from_le_bytes(bytes)
+        } else {
+            u16::from_be_bytes(bytes)
+        }
+    };
+    is_canon
+        && note.len() > 2
+        && note[2..]
+            .chunks_exact(12)
+            .take(usize::from(short(note)))
+            .find(|entry| short(entry) == COLOR_SPACE && short(&entry[2..]) == SHORT)
+            // A SHORT sits inline in its entry.
+            .is_some_and(|entry| short(&entry[8..]) == 2)
+}
+
 fn ascii(field: &Field) -> Option<String> {
     let Value::Ascii(values) = &field.value else {
         return None;

@@ -3,10 +3,11 @@
 //! an unedited photo renders as it was captured.
 
 use super::display_raster::{
-    encoded_rgb_to_scene_linear_rec2020, ensure_finite, oriented_dimensions,
+    coding_of, encoded_rgb_to_scene_linear_rec2020, ensure_finite, oriented_dimensions,
     scene_linear_thumbnail, EncodedColorSpace, Primaries, Transfer,
 };
-use super::exif_metadata::ExifSummary;
+use super::exif_metadata::{exif_names_adobe_rgb, ExifSummary};
+use super::output_color::OutputColorSpace;
 use super::processing::AreaFilter;
 use super::raw_loader::{
     validate_raw_dimensions, LoadedRaw, RawDisplayMetadata, RawThumbnail, MAX_RAW_EDGE,
@@ -176,18 +177,34 @@ fn decode_with_image(path: &Path, format: RenderedImageFormat) -> Result<Decoded
     let (width, height) = decoder.dimensions();
     validate_raw_dimensions(width, height)?;
     let icc = decoder.icc_profile().ok().flatten();
-    let color = if format == RenderedImageFormat::Png {
-        png_color(path, icc)?
-    } else {
-        SourceColor {
-            icc,
-            ..SourceColor::SRGB
-        }
+    let color = match format {
+        RenderedImageFormat::Png => png_color(path, icc)?,
+        RenderedImageFormat::Jpeg => jpeg_color(decoder.exif_metadata().ok().flatten(), icc),
     };
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut pixels = DynamicImage::from_decoder(decoder)?;
     pixels.apply_orientation(orientation);
     Ok(DecodedImage { pixels, color })
+}
+
+/// A JPEG's ICC profile states its colour. Without one it is sRGB, unless its
+/// EXIF says that the camera recorded Adobe RGB.
+fn jpeg_color(exif: Option<Vec<u8>>, icc: Option<Vec<u8>>) -> SourceColor {
+    let adobe_rgb = exif
+        .is_some_and(exif_names_adobe_rgb)
+        .then(|| coding_of(OutputColorSpace::AdobeRgb))
+        .flatten();
+    match adobe_rgb {
+        Some((primaries, transfer)) => SourceColor {
+            icc,
+            primaries,
+            transfer,
+        },
+        None => SourceColor {
+            icc,
+            ..SourceColor::SRGB
+        },
+    }
 }
 
 /// The image decoder exposes the ICC profile and orientation but not all

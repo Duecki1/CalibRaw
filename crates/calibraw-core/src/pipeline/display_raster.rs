@@ -175,6 +175,16 @@ pub(super) fn encoded_rgb_to_scene_linear_rec2020(
     }
 }
 
+/// How samples encoded in `space` map to colour; `None` if its primaries
+/// have no matrix.
+pub(super) fn coding_of(space: OutputColorSpace) -> Option<(Primaries, Transfer)> {
+    let transfer = match space.transfer() {
+        OutputTransfer::Srgb => Transfer::Srgb,
+        OutputTransfer::Gamma { u8_fixed8 } => Transfer::Gamma(f32::from(u8_fixed8) / 256.0),
+    };
+    Some((Primaries::ToRec2020(space.linear_to_rec2020()?), transfer))
+}
+
 /// The embedded preview `preview`, whose samples are in `space`, as the sRGB a
 /// [`RawThumbnail`] holds.
 pub(super) fn preview_to_srgb(
@@ -184,6 +194,7 @@ pub(super) fn preview_to_srgb(
     if space == OutputColorSpace::Srgb {
         return Ok(preview);
     }
+    let (primaries, transfer) = coding_of(space).context("preview colour space has no matrix")?;
     let mut rgb: Vec<f32> = preview
         .rgba
         .chunks_exact(4)
@@ -193,17 +204,8 @@ pub(super) fn preview_to_srgb(
     encoded_rgb_to_scene_linear_rec2020(
         &mut rgb,
         EncodedColorSpace::Coded {
-            primaries: Primaries::ToRec2020(
-                space
-                    .linear_to_rec2020()
-                    .context("preview colour space has no matrix")?,
-            ),
-            transfer: match space.transfer() {
-                OutputTransfer::Srgb => Transfer::Srgb,
-                OutputTransfer::Gamma { u8_fixed8 } => {
-                    Transfer::Gamma(f32::from(u8_fixed8) / 256.0)
-                }
-            },
+            primaries,
+            transfer,
         },
     )?;
     Ok(scene_linear_thumbnail(

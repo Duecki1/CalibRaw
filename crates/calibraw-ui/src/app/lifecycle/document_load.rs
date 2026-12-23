@@ -318,14 +318,11 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             editing_time_ms,
             mut sidecar_warning,
             mut sidecar_needs_rewrite,
-            use_adaptive_detail_defaults,
             starts_unedited,
             start,
             mut camera_match,
         } = edits;
-        if use_adaptive_detail_defaults {
-            original_raw.apply_adaptive_detail_defaults(&mut exposure);
-        }
+        original_raw.settle_detail(&mut exposure);
         // The form this photo keeps (`LoadedRaw::resolve_white_balance`): as
         // shot without a white-balance model, where older versions left pasted
         // shifts hidden, and a custom white balance limited to this camera.
@@ -400,6 +397,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
                 crate::luts::ResolvedLook::creative(Arc::clone(table), look.amount)
             });
 
+        let (saved_lens, automatic_lens) = lens_to_open(saved_lens, automatic_lens);
         let lens_state_saved = saved_lens.is_some();
         let hot_pixels_removed = source_removes_hot_pixels(&exposure, &original_raw);
         stop_if_replaced()?;
@@ -683,19 +681,15 @@ pub(super) fn prepare_ahead_of_open(
     let InitialEdits {
         mut exposure,
         saved_lens,
-        use_adaptive_detail_defaults,
         ..
     } = InitialEdits::resolve(None, None, loaded_sidecar, context.initial_exposure);
-    if use_adaptive_detail_defaults {
-        decoded
-            .original
-            .apply_adaptive_detail_defaults(&mut exposure);
-    }
+    decoded.original.settle_detail(&mut exposure);
+    let (saved_lens, automatic_lens) = lens_to_open(saved_lens, context.automatic_lens);
     let (lens_correction, full_raw) = apply_saved_source_corrections(
         &decoded,
         source_removes_hot_pixels(&exposure, &decoded.original),
         saved_lens,
-        context.automatic_lens,
+        automatic_lens,
         &mut None,
     );
     if cancelled() {
@@ -901,6 +895,8 @@ fn prepare_highlight_analysis(full_raw: &LoadedRaw, exposure: &ExposureParams) {
 /// The edit state a document opens with: a profile reload's in-memory edits,
 /// the saved sidecar, or defaults.
 struct InitialEdits {
+    /// Documents without saved edits, and those the Library edited unread,
+    /// still take the photo's own detail defaults (`LoadedRaw::settle_detail`).
     exposure: ExposureParams,
     masks: MaskStack,
     remove: RemoveEditState,
@@ -911,8 +907,6 @@ struct InitialEdits {
     editing_time_ms: u64,
     sidecar_warning: Option<String>,
     sidecar_needs_rewrite: bool,
-    /// Documents without saved edits adopt camera-specific detail defaults.
-    use_adaptive_detail_defaults: bool,
     starts_unedited: bool,
     /// `None` for a reload, which keeps the open photo's start.
     start: Option<DocumentStart>,
@@ -975,6 +969,9 @@ impl InitialEdits {
         sidecar_warning: Option<String>,
         sidecar_needs_rewrite: bool,
     ) -> Self {
+        // What the Library left to the first open is saved as settled.
+        let settles_on_open = edits.exposure.detail_pending
+            || edits.lens.source == crate::sidecar::LensSource::Automatic;
         Self {
             exposure: edits.exposure,
             masks: Arc::unwrap_or_clone(edits.masks),
@@ -986,8 +983,7 @@ impl InitialEdits {
             geometry: edits.geometry.sanitized(),
             editing_time_ms,
             sidecar_warning,
-            sidecar_needs_rewrite,
-            use_adaptive_detail_defaults: false,
+            sidecar_needs_rewrite: sidecar_needs_rewrite || settles_on_open,
             starts_unedited: false,
             start: Some(DocumentStart::Settled(SidecarStart::Keep)),
         }
@@ -995,7 +991,10 @@ impl InitialEdits {
 
     fn defaults(exposure: ExposureParams) -> Self {
         Self {
-            exposure,
+            exposure: ExposureParams {
+                detail_pending: true,
+                ..exposure
+            },
             masks: MaskStack::default(),
             remove: RemoveEditState::default(),
             look_lut: None,
@@ -1006,7 +1005,6 @@ impl InitialEdits {
             editing_time_ms: 0,
             sidecar_warning: None,
             sidecar_needs_rewrite: false,
-            use_adaptive_detail_defaults: true,
             starts_unedited: true,
             start: Some(DocumentStart::Opening),
         }
@@ -1027,6 +1025,26 @@ fn record_edit_state(exposure: &ExposureParams, masks: &MaskStack) {
         exposure.highlight_method,
         masks.masks.len(),
     ));
+}
+
+/// The lens edit to restore and the automatic correction of a photo without
+/// one. An edit the Library left automatic is none to restore: the photo opens
+/// as if for the first time, under the choice the edit holds instead of the
+/// `settings`'.
+fn lens_to_open(
+    saved: Option<crate::sidecar::LensEditState>,
+    settings: AutomaticLensCorrection,
+) -> (
+    Option<crate::sidecar::LensEditState>,
+    AutomaticLensCorrection,
+) {
+    match saved
+        .as_ref()
+        .and_then(AutomaticLensCorrection::of_unopened_edit)
+    {
+        Some(automatic) => (None, automatic),
+        None => (saved, settings),
+    }
 }
 
 /// Restores the sidecar's lens selection and applies it at full resolution,

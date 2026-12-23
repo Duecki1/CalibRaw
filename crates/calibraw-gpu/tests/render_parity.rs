@@ -266,7 +266,8 @@ const PROFILE_TONE_CURVE: [[f32; 2]; 7] = [
 ];
 
 /// The synthetic photo a case develops:
-/// - `png-<stem>`, `tif-<stem>` and `dng-<stem>`: the corresponding image in `data/formats/image`;
+/// - `png-<stem>`, `jpg-<stem>`, `tif-<stem>` and `dng-<stem>`: the corresponding image in
+///   `data/formats/image`;
 /// - `scene`: the test scene as scene-linear Rec.2020, which skips the sensor
 ///   stages;
 /// - `bayer` and `xtrans`: the scene seen through an RGGB or X-Trans mosaic,
@@ -309,7 +310,7 @@ fn input(name: &str) -> Input {
     }
     // File-backed cases exercise the same decode as the editor, including
     // colour metadata and DNG sensor corrections.
-    if let Some((format @ ("png" | "tif" | "dng"), stem)) = name.split_once('-') {
+    if let Some((format @ ("png" | "jpg" | "tif" | "dng"), stem)) = name.split_once('-') {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../data/formats/image")
             .join(format!("{stem}.{format}"));

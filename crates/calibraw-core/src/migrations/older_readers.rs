@@ -48,6 +48,10 @@
 //! - Readers of schema 13 (v1.6.1) cannot decode the Glow's Shape style
 //!   and would apply a lens profile in place of a built-in lens correction.
 //!   Edits with either are written with schema 14.
+//! - Every reader up to v1.6.1 ignores what the library leaves to a photo's
+//!   first open (`LensSource::Automatic`, `ExposureParams::detail_pending`):
+//!   it applies the matched lens profile and keeps the detail settings as
+//!   stored. No edit is lost, so these keep the schema they had.
 //! - Readers of schema 15, development builds after v1.6.1, read a Depth Range
 //!   mask's positions as disparity (`depth_range_scale`). Edits with a mask
 //!   that selects by distance are written with the current schema.

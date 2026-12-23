@@ -193,7 +193,7 @@ impl TopBar {
             // never jumps when switching between Library and Develop.
             Self::show_settings_button(ui, app);
             if app.ui.active_tab == AppTab::Develop {
-                Self::show_develop_controls(ui, app, toolbar_width);
+                Self::show_develop_controls(ui, app, toolbar_width, tabs_width);
             }
 
             app.show_background_tasks(ui);
@@ -295,7 +295,12 @@ impl TopBar {
     /// The open photo's save state ([`CalibRawApp::save_status`]) as a quiet
     /// button that saves now; a failed save shows in the warning colour and
     /// retries. Nothing shows while the photo cannot be saved.
-    fn show_save_status(ui: &mut Ui, app: &mut CalibRawApp) {
+    ///
+    /// `beside` is the width in points the rest of the row needs, item
+    /// spacing included. Where the text does not fit next to it the icon
+    /// shows alone, as wide as an icon button if there is room; where not
+    /// even the icon fits, nothing shows.
+    fn show_save_status(ui: &mut Ui, app: &mut CalibRawApp, beside: f32) {
         use egui_phosphor::bold as icons;
         use moduwu_design::{Glyph, Icon};
         let status = app.save_status();
@@ -339,25 +344,38 @@ impl TopBar {
         let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
         const ICON: f32 = 14.0;
         let gap = ui.spacing().item_spacing.x;
-        let size = egui::vec2(ICON + gap + galley.size().x, ui.spacing().interact_size.y);
+        let labelled_width = ICON + gap + galley.size().x;
+        let room = ui.available_width() - beside;
+        if room < ICON {
+            return;
+        }
+        let labelled = labelled_width <= room;
+        let width = if labelled {
+            labelled_width
+        } else {
+            Self::icon_edge(ui).x.min(room)
+        };
+        let size = egui::vec2(width, ui.spacing().interact_size.y);
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
         if ui.is_rect_visible(rect) {
             let painter = ui.painter();
-            icon.paint(
-                painter,
-                egui::pos2(rect.left() + ICON * 0.5, rect.center().y),
-                ICON,
-                color,
-            );
-            painter.galley(
-                egui::pos2(
-                    rect.right() - galley.size().x,
-                    rect.center().y - galley.size().y * 0.5,
-                ),
-                galley,
-                color,
-            );
+            let icon_x = if labelled {
+                rect.left() + ICON * 0.5
+            } else {
+                rect.center().x
+            };
+            icon.paint(painter, egui::pos2(icon_x, rect.center().y), ICON, color);
+            if labelled {
+                painter.galley(
+                    egui::pos2(
+                        rect.right() - galley.size().x,
+                        rect.center().y - galley.size().y * 0.5,
+                    ),
+                    galley,
+                    color,
+                );
+            }
         }
         if response.on_hover_text(tooltip).clicked() {
             app.dispatch_action(AppAction::SaveEdits);
@@ -373,16 +391,18 @@ impl TopBar {
             Self::show_portrait_menu(ui, app, frame);
             // Back, Undo and Redo keep the left end; Export gives up its
             // label when a long translation or a large interface size
-            // leaves it no room beside them.
-            let edge = Self::icon_edge(ui).x;
-            let history = 3.0 * (edge + ui.spacing().item_spacing.x);
+            // leaves it no room beside them and a failed save's icon.
+            let icon_button = Self::icon_edge(ui).x + ui.spacing().item_spacing.x;
+            let history = 3.0 * icon_button;
+            let save_failed = app.save_status() == SaveStatus::Failed;
+            let beside = history + if save_failed { icon_button } else { 0.0 };
             let label_width = moduwu_design::labelled_icon_button_width(ui, tr("Export"));
             let labelled =
-                ui.available_width() - history >= label_width + ui.spacing().item_spacing.x;
+                ui.available_width() - beside >= label_width + ui.spacing().item_spacing.x;
             Self::show_export_button(ui, app, labelled);
             app.show_background_tasks(ui);
-            if app.save_status() == SaveStatus::Failed {
-                Self::show_save_status(ui, app);
+            if save_failed {
+                Self::show_save_status(ui, app, history);
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if Self::back_icon_button(ui, Self::icon_edge(ui)).clicked() {
@@ -782,8 +802,14 @@ impl TopBar {
     /// toolbar row, rightmost first: the panel and window controls (editing
     /// sidebar, History, Full screen), a divider, Export, View options
     /// (histogram, clipping, preview background), zoom, the rating where the
-    /// row is wide, Compare, Redo, Undo and the save status.
-    fn show_develop_controls(ui: &mut Ui, app: &mut CalibRawApp, toolbar_width: f32) {
+    /// row is wide, Compare, Redo, Undo and the save status, which leaves
+    /// room for the destination tabs, `tabs_width` wide, and the photo title.
+    fn show_develop_controls(
+        ui: &mut Ui,
+        app: &mut CalibRawApp,
+        toolbar_width: f32,
+        tabs_width: f32,
+    ) {
         Self::show_sidebar_toggle(ui, app);
         Self::show_history_panel_button(ui, app);
         Self::show_full_screen_button(ui, app);
@@ -804,7 +830,10 @@ impl TopBar {
         }
         Self::show_compare_toggle(ui, app, toolbar_width >= TOOLBAR_COMPACT_COMPARE_WIDTH);
         Self::show_history_controls(ui, app, app.caps().is_desktop());
-        Self::show_save_status(ui, app);
+        // A cut-off photo title keeps at least an icon button's width.
+        let title = Self::group_gap(ui) + Self::icon_edge(ui).x;
+        let beside = tabs_width + title + 2.0 * ui.spacing().item_spacing.x;
+        Self::show_save_status(ui, app, beside);
     }
 
     /// A subtle vertical rule separating window/panel chrome from photo

@@ -212,10 +212,11 @@ struct Edit {
 /// develops (`SourceCorrections`). A creative LUT is not loaded.
 fn saved_edits(path: &Path, raw: &mut LoadedRaw) -> Result<Edit> {
     let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
-    let edits = sidecar::decode(&bytes)
+    let mut edits = sidecar::decode(&bytes)
         .map_err(|error| anyhow!("decode {}: {error}", path.display()))?
-        .edits
-        .into_applied();
+        .edits;
+    raw.settle_detail(&mut edits.exposure);
+    let edits = edits.into_applied();
     let corrections = SourceCorrections {
         hot_pixels: edits.exposure.removes_hot_pixels(),
         lens: edits.lens.requested_correction(raw),

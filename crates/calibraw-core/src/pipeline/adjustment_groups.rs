@@ -188,6 +188,7 @@ impl ExposureParams {
             ai_denoise_enabled,
             ai_denoise_amount,
             hot_pixel_removal,
+            detail_pending,
             demosaic_mode,
             dual_threshold,
             frequency_chroma,
@@ -269,6 +270,7 @@ impl ExposureParams {
                 self.ai_denoise_enabled = ai_denoise_enabled;
                 self.ai_denoise_amount = ai_denoise_amount;
                 self.hot_pixel_removal = hot_pixel_removal;
+                self.detail_pending = detail_pending;
                 self.sharpen_amount = sharpen_amount;
                 self.sharpen_radius = sharpen_radius;
                 self.sharpen_detail = sharpen_detail;

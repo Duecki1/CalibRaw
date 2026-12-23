@@ -84,16 +84,8 @@ fn tiff_long_values(values: &[u32]) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-fn tiff_ascii(value: &str) -> Vec<u8> {
-    let mut bytes = value.as_bytes().to_vec();
-    if bytes.last().copied() != Some(0) {
-        bytes.push(0);
-    }
-    bytes
-}
-
 fn tiff_ascii_entry(tag: u16, value: &str) -> Result<TiffEntry> {
-    let data = tiff_ascii(value);
+    let data = metadata::nul_terminated_exif_text(value);
     Ok(TiffEntry {
         tag,
         field_type: 2,

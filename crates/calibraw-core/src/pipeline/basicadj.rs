@@ -492,6 +492,15 @@ pub struct ExposureParams {
     /// [`remove_hot_pixels`]: super::remove_hot_pixels
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hot_pixel_removal: bool,
+    /// The noise reduction, and a rendered photo's sharpening, still wait for
+    /// the photo's own defaults, which depend on its camera and ISO: the
+    /// Library edits photos without reading them. They are set when the photo
+    /// is next decoded ([`LoadedRaw::settle_detail`]). Left out of files once
+    /// they are, which stay as they were.
+    ///
+    /// [`LoadedRaw::settle_detail`]: super::LoadedRaw::settle_detail
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub detail_pending: bool,
     pub demosaic_mode: DemosaicMode,
     pub dual_threshold: f32,
     pub frequency_chroma: f32,
@@ -685,6 +694,7 @@ impl Default for ExposureParams {
             ai_denoise_enabled: false,
             ai_denoise_amount: default_ai_denoise_amount(),
             hot_pixel_removal: false,
+            detail_pending: false,
             demosaic_mode: DemosaicMode::Reference,
             dual_threshold: 20.0,
             frequency_chroma: 1.0,

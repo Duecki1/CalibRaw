@@ -108,6 +108,13 @@ change that establishes a boundary, not in advance.
   from v1.4 and older have no fingerprint, so a change from one such sidecar
   to another goes unnoticed. The library's own writers (reset, paste, import)
   replace the edits on purpose and do not check.
+- The library edits photos without decoding them. What a first open takes from
+  the file, and a paste, preset or film did not set, stays open in the sidecar:
+  the automatic lens correction (`LensSource::Automatic`) and the detail
+  defaults of the photo's camera and ISO (`ExposureParams::detail_pending`).
+  Whatever decodes the photo next settles them (`lens_to_open`,
+  `LensEditState::requested_correction`, `LoadedRaw::settle_detail`), and
+  opening it saves the result.
 - A sidecar that cannot be read, damaged or saved by a newer version, is never
   replaced on its own: a save of its photo fails, and the failure dialog offers
   to copy the sidecar to a backup beside the photo and save a new one

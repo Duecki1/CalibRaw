@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::i18n::tr;
-use crate::sidecar::LensSource;
+use crate::sidecar::{LensEditState, LensSource};
 
 type DevelopThumbnailResult = (PathBuf, Result<Option<RawThumbnail>, String>);
 
@@ -441,7 +441,8 @@ pub(crate) struct LensCorrectionState {
     /// yet ([`Self::choose_maker`]). It is no part of the edit.
     browsed: Option<BrowsedMaker>,
     /// What is applied: the selected profile, or instead of it hand-set or
-    /// built-in corrections.
+    /// built-in corrections. Never [`LensSource::Automatic`], which an open
+    /// photo has settled ([`Self::settled`]).
     pub source: LensSource,
     /// Whether the photo carries a built-in lens correction
     /// (`LoadedRaw::embedded_lens_warp`).
@@ -490,6 +491,23 @@ impl Default for AutomaticLensCorrection {
     }
 }
 
+impl AutomaticLensCorrection {
+    /// The lens edit of a photo that has not been opened, which its first
+    /// open settles ([`LensSource::Automatic`]).
+    pub(crate) fn unopened_edit(self) -> LensEditState {
+        LensEditState::automatic(self.enabled, self.corrections)
+    }
+
+    /// The choice an edit left automatic holds ([`Self::unopened_edit`]);
+    /// `None` for any other edit.
+    pub(crate) fn of_unopened_edit(lens: &LensEditState) -> Option<Self> {
+        (lens.source == LensSource::Automatic).then(|| Self {
+            enabled: lens.enabled,
+            corrections: lens.corrections(),
+        })
+    }
+}
+
 impl LensCorrectionState {
     /// The state of a photo with no saved lens edits: its built-in
     /// correction when it has one (`built_in_available`) and `automatic`
@@ -501,26 +519,52 @@ impl LensCorrectionState {
         automatic: AutomaticLensCorrection,
         built_in_available: bool,
     ) -> Self {
+        let lens = Self::automatic_edit(&catalog, automatic, built_in_available);
+        Self {
+            enabled: lens.enabled,
+            applied: false,
+            corrections: automatic.corrections,
+            selected_maker: lens.maker,
+            selected_model: lens.model,
+            browsed: None,
+            catalog,
+            source: lens.source,
+            built_in_available,
+        }
+    }
+
+    /// The lens edit [`Self::automatic`] gives a photo with `catalog`.
+    fn automatic_edit(
+        catalog: &LensfunCatalog,
+        automatic: AutomaticLensCorrection,
+        built_in_available: bool,
+    ) -> LensEditState {
         let source = Self::automatic_source(automatic, built_in_available);
         let selected = catalog.auto_match.as_ref();
         let correctable =
             source == LensSource::Embedded || (catalog.available && selected.is_some());
-        Self {
+        let (maker, model) = selected.map_or_else(Default::default, |lens| {
+            (lens.maker.clone(), lens.model.clone())
+        });
+        LensEditState {
             enabled: automatic.enabled && correctable,
-            applied: false,
-            corrections: automatic.corrections,
-            selected_maker: selected
-                .as_ref()
-                .map(|lens| lens.maker.clone())
-                .unwrap_or_default(),
-            selected_model: selected
-                .as_ref()
-                .map(|lens| lens.model.clone())
-                .unwrap_or_default(),
-            browsed: None,
-            catalog,
+            maker,
+            model,
+            geometry: automatic.corrections.geometry,
+            vignetting: automatic.corrections.vignetting,
             source,
-            built_in_available,
+        }
+    }
+
+    /// `lens` as this photo takes it: an edit copied from a photo that was
+    /// not opened yet ([`LensSource::Automatic`]) becomes this photo's own
+    /// automatic correction.
+    pub(crate) fn settled(&self, lens: LensEditState) -> LensEditState {
+        match AutomaticLensCorrection::of_unopened_edit(&lens) {
+            Some(automatic) => {
+                Self::automatic_edit(&self.catalog, automatic, self.built_in_available)
+            }
+            None => lens,
         }
     }
 
@@ -560,7 +604,7 @@ impl LensCorrectionState {
         match self.source {
             LensSource::Manual(_) => LensMode::Manual,
             LensSource::Embedded if self.built_in_available => LensMode::BuiltIn,
-            LensSource::Embedded | LensSource::Profile => LensMode::Profile,
+            LensSource::Embedded | LensSource::Profile | LensSource::Automatic => LensMode::Profile,
         }
     }
 
@@ -582,7 +626,7 @@ impl LensCorrectionState {
     pub(crate) fn manual(&self) -> Option<ManualLensCorrection> {
         match self.source {
             LensSource::Manual(manual) => Some(manual),
-            LensSource::Profile | LensSource::Embedded => None,
+            LensSource::Profile | LensSource::Embedded | LensSource::Automatic => None,
         }
     }
 
@@ -600,10 +644,10 @@ impl LensCorrectionState {
                 (!manual.is_identity()).then_some(LensCorrection::Manual(manual))
             }
             LensSource::Embedded if self.built_in_available => Some(LensCorrection::Embedded),
-            LensSource::Embedded | LensSource::Profile if self.catalog.available => {
-                self.selected_lens().map(LensCorrection::Profile)
-            }
-            LensSource::Embedded | LensSource::Profile => None,
+            LensSource::Embedded | LensSource::Profile | LensSource::Automatic => self
+                .selected_lens()
+                .filter(|_| self.catalog.available)
+                .map(LensCorrection::Profile),
         }
     }
 

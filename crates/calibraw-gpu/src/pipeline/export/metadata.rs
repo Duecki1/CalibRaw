@@ -137,17 +137,12 @@ struct ExifEntry {
     value: ExifValue,
 }
 
-fn nul_terminated_exif_ascii(value: &str) -> Vec<u8> {
-    let mut output = value
-        .chars()
-        .map(|character| {
-            if character.is_ascii() && character != '\0' {
-                character as u8
-            } else {
-                b'?'
-            }
-        })
-        .collect::<Vec<_>>();
+/// `value` as an EXIF or TIFF ASCII field, in UTF-8. Exif limits the type to
+/// 7-bit ASCII, but the Metadata Working Group's guidelines ask for UTF-8 in
+/// it, which ExifTool and other readers expect (ExifTool's MWG tag table).
+/// A NUL would end the field early.
+pub(super) fn nul_terminated_exif_text(value: &str) -> Vec<u8> {
+    let mut output = value.replace('\0', "?").into_bytes();
     output.push(0);
     output
 }
@@ -312,39 +307,39 @@ fn ifd0_entries(
         },
         ExifEntry {
             tag: 0x0131,
-            value: ExifValue::Ascii(nul_terminated_exif_ascii("CalibRaw 2.0")),
+            value: ExifValue::Ascii(nul_terminated_exif_text("CalibRaw 2.0")),
         },
     ];
     if !metadata.description.trim().is_empty() {
         entries.push(ExifEntry {
             tag: 0x010e,
-            value: ExifValue::Ascii(nul_terminated_exif_ascii(metadata.description.trim())),
+            value: ExifValue::Ascii(nul_terminated_exif_text(metadata.description.trim())),
         });
     }
     for (tag, value) in &metadata.exif_dates {
         if *tag == 0x0132 {
             entries.push(ExifEntry {
                 tag: *tag,
-                value: ExifValue::Ascii(nul_terminated_exif_ascii(value)),
+                value: ExifValue::Ascii(nul_terminated_exif_text(value)),
             });
         }
     }
     if !metadata.camera_make.trim().is_empty() {
         entries.push(ExifEntry {
             tag: 0x010f,
-            value: ExifValue::Ascii(nul_terminated_exif_ascii(&metadata.camera_make)),
+            value: ExifValue::Ascii(nul_terminated_exif_text(&metadata.camera_make)),
         });
     }
     if !metadata.camera_model.trim().is_empty() {
         entries.push(ExifEntry {
             tag: 0x0110,
-            value: ExifValue::Ascii(nul_terminated_exif_ascii(&metadata.camera_model)),
+            value: ExifValue::Ascii(nul_terminated_exif_text(&metadata.camera_model)),
         });
     }
     if !metadata.artist.trim().is_empty() {
         entries.push(ExifEntry {
             tag: 0x013b,
-            value: ExifValue::Ascii(nul_terminated_exif_ascii(&metadata.artist)),
+            value: ExifValue::Ascii(nul_terminated_exif_text(&metadata.artist)),
         });
     }
     add_preserved(&mut entries, metadata, ExifIfd::Primary);
@@ -437,13 +432,13 @@ fn exif_ifd_entries(
     if !metadata.lens_make.trim().is_empty() {
         entries.push(ExifEntry {
             tag: 0xa433,
-            value: ExifValue::Ascii(nul_terminated_exif_ascii(&metadata.lens_make)),
+            value: ExifValue::Ascii(nul_terminated_exif_text(&metadata.lens_make)),
         });
     }
     if !metadata.lens_model.trim().is_empty() {
         entries.push(ExifEntry {
             tag: 0xa434,
-            value: ExifValue::Ascii(nul_terminated_exif_ascii(&metadata.lens_model)),
+            value: ExifValue::Ascii(nul_terminated_exif_text(&metadata.lens_model)),
         });
     }
     entries.extend(date_entries(metadata));
@@ -610,7 +605,7 @@ fn date_entries(metadata: &ExportMetadata) -> Vec<ExifEntry> {
         .filter(|(tag, _)| matches!(tag, 0x9003 | 0x9004 | 0x9010..=0x9012 | 0x9290..=0x9292))
         .map(|(tag, value)| ExifEntry {
             tag: *tag,
-            value: ExifValue::Ascii(nul_terminated_exif_ascii(value)),
+            value: ExifValue::Ascii(nul_terminated_exif_text(value)),
         })
         .collect()
 }

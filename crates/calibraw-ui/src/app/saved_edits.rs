@@ -353,6 +353,9 @@ fn render_saved_edits(render: SavedEditsRender<'_>) -> Result<(RawThumbnail, boo
         mut camera_match,
         ..
     } = edits;
+    // What the Library left to the photo's first open renders as that open
+    // will settle it.
+    full_raw.settle_detail(&mut exposure);
     let mut look = settings.look(&exposure, look_lut.as_ref(), &camera_match);
     let complete = applied_lut(&exposure, look_lut.as_ref()).is_none() || look.is_some();
     // As the editor opens a photo: the source corrections change single

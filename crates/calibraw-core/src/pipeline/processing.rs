@@ -206,6 +206,8 @@ impl RawStageControls {
             // Renderers receive the settings with every card on
             // (`ExposureParams::applied`).
             cards_off: _,
+            // Settled before anything renders (`LoadedRaw::settle_detail`).
+            detail_pending: _,
         } = *params;
         Self {
             black_point,

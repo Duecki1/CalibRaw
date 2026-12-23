@@ -1,6 +1,7 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
-use crate::pipeline::{FilmSettlement, FilmSource, WhiteBalance};
+use crate::pipeline::{AdjustmentGroup, FilmSettlement, FilmSource, WhiteBalance};
+use crate::sidecar::{LensEditState, LensSource};
 use crate::ui::library::{LibraryAsset, LibraryAssetId, LibraryLocator};
 
 /// Settings to apply to one or more photos.
@@ -58,8 +59,9 @@ impl EditTransfer<'_> {
     /// takes the form that photo keeps (`LoadedRaw::resolve_white_balance`).
     /// A photo without a white-balance model shows no white-balance controls
     /// and renders none, so it stays as shot instead of carrying a hidden
-    /// white balance into later copies. A film negative to estimate is
-    /// estimated on an open photo, and when a closed one is next decoded.
+    /// white balance into later copies. A film negative to estimate and
+    /// pasted detail settings that wait for a photo's own are settled on an
+    /// open photo, and when a closed one is next decoded.
     fn apply(
         self,
         destination: &mut SidecarEditState,
@@ -90,6 +92,7 @@ impl EditTransfer<'_> {
         let settlement = match photo {
             TransferDestination::Open(raw) => {
                 exposure.white_balance = raw.resolve_white_balance(exposure.white_balance);
+                raw.settle_detail(exposure);
                 exposure.settle_film(raw, destination.geometry)
             }
             TransferDestination::Closed { raster: true } => {
@@ -198,6 +201,7 @@ impl CalibRawApp {
             settlement: film,
             preset: preset_endpoints,
         } = transfer.apply(&mut merged, TransferDestination::Open(&raw));
+        merged.lens = self.develop.lens_correction.settled(merged.lens);
         if film == FilmSettlement::NotFound {
             self.report_error(
                 ErrorKind::Sampling,
@@ -412,6 +416,7 @@ impl CalibRawApp {
         LibraryEditReader {
             platform: Arc::clone(&self.platform),
             camera_match: self.camera_match_enabled(),
+            automatic_lens: self.preferences.automatic_lens_correction,
             open,
         }
     }
@@ -426,6 +431,7 @@ struct OpenEdit {
 pub(crate) struct LibraryEditReader {
     platform: Arc<dyn Platform>,
     camera_match: bool,
+    automatic_lens: AutomaticLensCorrection,
     open: Option<OpenEdit>,
 }
 
@@ -467,8 +473,14 @@ impl LibraryEditReader {
         for asset in assets {
             let saved = (|| {
                 let mut edits = self.read(&asset)?;
+                let first_open = FirstOpenDefaults::awaited_by(&edits, self.automatic_lens);
                 let raster = library_asset_is_raster(&asset);
                 transfer.apply(&mut edits, TransferDestination::Closed { raster });
+                // Without edits the photo would still open as if for the
+                // first time.
+                if crate::sidecar::edit_state_has_adjustments(&edits) {
+                    first_open.leave_to_open(&mut edits, transfer.selection());
+                }
                 let refresh = edits.ai_masks_need_update
                     || (edits.exposure.ai_denoise_enabled
                         && !raster
@@ -501,6 +513,46 @@ impl LibraryEditReader {
             }
         }
         outcome
+    }
+}
+
+/// What a photo still takes from its first open, because it depends on the
+/// file, which the Library does not decode: all of it while the photo has no
+/// edits, afterwards what earlier transfers left.
+struct FirstOpenDefaults {
+    /// The automatic lens correction ([`LensSource::Automatic`]).
+    lens: Option<LensEditState>,
+    /// The detail defaults of its camera and ISO
+    /// (`ExposureParams::detail_pending`).
+    detail: bool,
+}
+
+impl FirstOpenDefaults {
+    fn awaited_by(edits: &SidecarEditState, automatic_lens: AutomaticLensCorrection) -> Self {
+        let unopened = !crate::sidecar::edit_state_has_adjustments(edits);
+        Self {
+            lens: if unopened {
+                Some(automatic_lens.unopened_edit())
+            } else {
+                (edits.lens.source == LensSource::Automatic).then(|| edits.lens.clone())
+            },
+            detail: unopened || edits.exposure.detail_pending,
+        }
+    }
+
+    /// Leaves to the photo's first open what `selection`, just transferred to
+    /// `edits`, did not set.
+    fn leave_to_open(self, edits: &mut SidecarEditState, selection: EditSelection) {
+        if let Some(lens) = self.lens.filter(|_| !selection.lens_correction) {
+            edits.lens = lens;
+        }
+        if self.detail
+            && !selection
+                .adjustment_groups
+                .contains(AdjustmentGroup::Detail)
+        {
+            edits.exposure.detail_pending = true;
+        }
     }
 }
 

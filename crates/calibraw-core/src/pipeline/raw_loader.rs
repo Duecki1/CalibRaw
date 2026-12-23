@@ -783,7 +783,19 @@ impl LoadedRaw {
         self.capture_metadata.iso_speed
     }
 
+    /// Gives an edit made before this photo was read the photo's own detail
+    /// defaults ([`ExposureParams::detail_pending`]). Returns whether it was
+    /// waiting for them.
+    pub fn settle_detail(&self, exposure: &mut ExposureParams) -> bool {
+        let pending = exposure.detail_pending;
+        if pending {
+            self.apply_adaptive_detail_defaults(exposure);
+        }
+        pending
+    }
+
     pub fn apply_adaptive_detail_defaults(&self, exposure: &mut ExposureParams) {
+        exposure.detail_pending = false;
         if self.is_display_referred_raster() {
             // Rendered photos were already denoised and sharpened when they
             // were developed; start them untouched, as other editors do.

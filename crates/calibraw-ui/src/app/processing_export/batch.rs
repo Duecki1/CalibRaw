@@ -7,7 +7,7 @@ use crate::pipeline::FilmSettlement;
 use super::batch_edits::unreadable_edits_failure;
 use super::export::{ai_denoise_phase, run_export_item};
 use crate::platform::ExportPublishResult;
-use crate::sidecar::SidecarTarget;
+use crate::sidecar::{LensSource, SidecarTarget};
 use crate::ui::library::LibraryLocator;
 
 pub(in crate::app) fn batch_export_overall_fraction(
@@ -57,6 +57,9 @@ struct DesktopLibraryExportContext {
     camera_profile_folder: Option<PathBuf>,
     last_camera_profile: Option<PathBuf>,
     default_exposure: ExposureParams,
+    /// The lens correction of photos without edits, as their first open
+    /// would give it.
+    automatic_lens: AutomaticLensCorrection,
     /// Whether photos without a sidecar get Camera match, as their first
     /// open would give it.
     camera_match: bool,
@@ -64,6 +67,20 @@ struct DesktopLibraryExportContext {
     luts: Option<crate::luts::LutStore>,
     decode_gate: Arc<std::sync::RwLock<()>>,
     cancellation: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl DesktopLibraryExportContext {
+    /// The edits a photo without any would first open with.
+    fn first_open_edits(&self) -> SidecarEditState {
+        SidecarEditState {
+            exposure: ExposureParams {
+                detail_pending: true,
+                ..self.default_exposure
+            },
+            lens: self.automatic_lens.unopened_edit(),
+            ..crate::sidecar::default_edit_state()
+        }
+    }
 }
 
 /// Exports the photos of `request`, those in `without_edits` without their
@@ -196,7 +213,6 @@ fn prepare_desktop_library_export_item(
     let camera_profile_mode = context.camera_profile_mode;
     let camera_profile_folder = context.camera_profile_folder.as_deref();
     let last_camera_profile = context.last_camera_profile.as_deref();
-    let default_exposure = context.default_exposure;
     let decode_gate = &context.decode_gate;
     let cancellation = &context.cancellation;
     use std::sync::atomic::Ordering;
@@ -205,47 +221,42 @@ fn prepare_desktop_library_export_item(
         return Err("batch export cancelled".to_owned());
     }
 
-    let (mut edits, requested_camera_profile, use_adaptive_detail_defaults) =
-        match crate::sidecar::load_desktop(&job.source) {
-            Ok(Some(loaded)) if crate::sidecar::edit_state_has_adjustments(&loaded.edits) => {
-                let requested = CameraProfileChoice::from_saved(
-                    loaded.edits.camera_profile.as_deref(),
-                    camera_profile_folder,
-                );
-                let use_adaptive = false;
-                (loaded.edits, requested, use_adaptive)
+    let (mut edits, requested_camera_profile) = match crate::sidecar::load_desktop(&job.source) {
+        Ok(Some(loaded)) if crate::sidecar::edit_state_has_adjustments(&loaded.edits) => {
+            let requested = CameraProfileChoice::from_saved(
+                loaded.edits.camera_profile.as_deref(),
+                camera_profile_folder,
+            );
+            (loaded.edits, requested)
+        }
+        // No sidecar, or one without adjustments: export like a first import,
+        // with the Camera match such a sidecar may keep, or the one a
+        // first open fits.
+        Ok(loaded) => {
+            let mut edits = context.first_open_edits();
+            edits.camera_match = match loaded {
+                Some(loaded) => loaded.edits.camera_match,
+                None if context.camera_match => CameraMatch::PENDING_DEFAULT,
+                None => CameraMatch::Off,
+            };
+            let requested =
+                CameraProfileChoice::from_saved(last_camera_profile, camera_profile_folder);
+            (edits, requested)
+        }
+        Err(error) => {
+            // The check before the batch could still read a sidecar the
+            // person was not asked about.
+            if !without_edits.contains(&job.sidecar_target()) {
+                return Err(unreadable_edits_failure(
+                    &job.source.display().to_string(),
+                    &error.to_string(),
+                ));
             }
-            // No sidecar, or one without adjustments: export like a first import,
-            // with the Camera match such a sidecar may keep, or the one a
-            // first open fits.
-            Ok(loaded) => {
-                let mut edits = crate::sidecar::default_edit_state();
-                edits.exposure = default_exposure;
-                edits.camera_match = match loaded {
-                    Some(loaded) => loaded.edits.camera_match,
-                    None if context.camera_match => CameraMatch::PENDING_DEFAULT,
-                    None => CameraMatch::Off,
-                };
-                let requested =
-                    CameraProfileChoice::from_saved(last_camera_profile, camera_profile_folder);
-                (edits, requested, true)
-            }
-            Err(error) => {
-                // The check before the batch could still read a sidecar the
-                // person was not asked about.
-                if !without_edits.contains(&job.sidecar_target()) {
-                    return Err(unreadable_edits_failure(
-                        &job.source.display().to_string(),
-                        &error.to_string(),
-                    ));
-                }
-                let mut edits = crate::sidecar::default_edit_state();
-                edits.exposure = default_exposure;
-                let requested =
-                    CameraProfileChoice::from_saved(last_camera_profile, camera_profile_folder);
-                (edits, requested, true)
-            }
-        };
+            let requested =
+                CameraProfileChoice::from_saved(last_camera_profile, camera_profile_folder);
+            (context.first_open_edits(), requested)
+        }
+    };
 
     let original_raw = {
         let _decode_guard = decode_gate
@@ -268,9 +279,7 @@ fn prepare_desktop_library_export_item(
             )
         })?
     };
-    if use_adaptive_detail_defaults {
-        original_raw.apply_adaptive_detail_defaults(&mut edits.exposure);
-    }
+    original_raw.settle_detail(&mut edits.exposure);
     context.export_override.apply(&mut edits);
 
     if cancellation.load(Ordering::Acquire) {
@@ -281,16 +290,34 @@ fn prepare_desktop_library_export_item(
         hot_pixels: edits.exposure.removes_hot_pixels(),
         lens: edits.lens.requested_correction(&original_raw),
     };
-    // Only the lens correction fails.
-    let raw = corrections.apply_shared(&original_raw).map_err(|error| {
-        tr_fmt(
-            "{source}: lens correction failed: {error}",
-            &[
-                ("source", &job.source.display()),
-                ("error", &format!("{error:#}")),
-            ],
-        )
-    })?;
+    // Only the lens correction fails. One nobody chose is left out then, as
+    // the photo's first open leaves it out.
+    let raw = corrections
+        .apply_shared(&original_raw)
+        .or_else(|error| {
+            if edits.lens.source != LensSource::Automatic {
+                return Err(error);
+            }
+            log::warn!(
+                "exporting {} without its automatic lens correction, which failed: {error:#}",
+                job.source.display()
+            );
+            edits.lens.enabled = false;
+            SourceCorrections {
+                lens: None,
+                ..corrections
+            }
+            .apply_shared(&original_raw)
+        })
+        .map_err(|error| {
+            tr_fmt(
+                "{source}: lens correction failed: {error}",
+                &[
+                    ("source", &job.source.display()),
+                    ("error", &format!("{error:#}")),
+                ],
+            )
+        })?;
     // A film negative the Library marked exports as its estimate, as opening
     // the photo would settle it, unless its card is switched off.
     if edits.exposure.settle_film(&raw, edits.geometry) == FilmSettlement::NotFound
@@ -1075,6 +1102,7 @@ impl CalibRawApp {
                 camera_profile_folder: self.preferences.camera_profile_folder.clone(),
                 last_camera_profile: self.preferences.last_camera_profile.clone(),
                 default_exposure: self.new_image_exposure(),
+                automatic_lens: self.preferences.automatic_lens_correction,
                 camera_match: self.camera_match_enabled(),
                 export_override: export_override.clone(),
                 luts: self.luts.store(),
