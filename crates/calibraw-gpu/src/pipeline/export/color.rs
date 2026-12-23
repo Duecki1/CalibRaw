@@ -225,7 +225,7 @@ fn build_matrix_shaper_icc(
     profile
 }
 
-pub(in crate::pipeline) fn linear_rec2020_icc() -> Vec<u8> {
+pub(super) fn linear_rec2020_icc() -> Vec<u8> {
     build_matrix_shaper_icc(
         "Linear Rec.2020",
         calibraw_core::pipeline::linear_rec2020_icc_colorants(),

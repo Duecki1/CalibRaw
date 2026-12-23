@@ -7,10 +7,10 @@
 //! output, mapped back. The panorama is then composited strip by strip straight into the
 //! TIFF, so it never has to fit in memory whole.
 
-use super::export::{intermediate_allowance, linear_rec2020_icc};
+use super::export::{intermediate_allowance, write_master_tiff_header};
 use super::raw_merge::{
-    ensure_distinct_sources, integer_samples, MasterSamples, MergeCamera, MergeOptions,
-    MergeSourceKind, RasterSources, SourceDenoiser, SourceDeveloper,
+    ensure_distinct_sources, MergeCamera, MergeOptions, MergeSourceKind, RasterSources,
+    SourceDenoiser, SourceDeveloper,
 };
 use super::GpuProgramPrewarm;
 use anyhow::{ensure, Context, Result};
@@ -22,25 +22,17 @@ use calibraw_core::pipeline::{
     load_focal_length_35mm, load_raw_display_metadata, PerspectiveCorrection,
 };
 use std::fs::{self, OpenOptions};
-use std::io::{BufWriter, Seek, Write};
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tiff::encoder::{
-    colortype::{ColorType, RGB32Float, RGB16},
-    TiffEncoder,
-};
-use tiff::tags::Tag;
 
 /// What a panorama merge chooses beyond the develop options.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PanoramaOptions {
     pub projection: ProjectionChoice,
 }
-
-/// Target bytes per TIFF strip, as the TIFF export writes them.
-const TIFF_STRIP_BYTES: usize = 1024 * 1024;
 
 /// Working memory compositing keeps at least, where the device's allowance is smaller
 /// or unknown.
@@ -76,67 +68,32 @@ impl PanoramaMaster {
     }
 
     /// Composites the panorama into a linear Rec.2020 TIFF, tagged and sampled like the
-    /// other merges' masters ([`MergeSourceKind::master_samples`]). The callback reports
-    /// progress and returns false to cancel between parts.
+    /// other merges' masters ([`MergeSourceKind::master_samples`]), with the reference
+    /// frame's capture metadata. The callback reports progress and returns false to
+    /// cancel between parts.
     pub fn write_tiff(
         &self,
-        writer: impl Write + Seek,
+        writer: impl Write,
         progress: impl FnMut(String) -> bool,
     ) -> Result<()> {
-        match self.camera.sources().master_samples() {
-            MasterSamples::Float => {
-                self.write_samples::<RGB32Float>(writer, progress, |strip| strip.to_vec())
-            }
-            MasterSamples::Integer => {
-                self.write_samples::<RGB16>(writer, progress, integer_samples)
-            }
-        }
-    }
-
-    /// [`Self::write_tiff`] in samples of `C`, which `encode` turns working Rec.2020 into.
-    fn write_samples<C: ColorType>(
-        &self,
-        writer: impl Write + Seek,
-        progress: impl FnMut(String) -> bool,
-        encode: impl Fn(&[f32]) -> Vec<C::Inner>,
-    ) -> Result<()>
-    where
-        [C::Inner]: tiff::encoder::TiffValue,
-    {
-        let row_values = self.width() as usize * 3;
-        // About as large as the TIFF export's strips: libtiff refuses an uncompressed
-        // final strip shorter than its rows per strip once a strip exceeds 100 MB.
-        let sample_bytes = std::mem::size_of::<C::Inner>();
-        let strip_rows =
-            (TIFF_STRIP_BYTES / (row_values * sample_bytes)).clamp(1, self.height() as usize);
-        let mut encoder = TiffEncoder::new(writer)?;
-        let mut image = encoder.new_image::<C>(self.width(), self.height())?;
-        image.rows_per_strip(strip_rows as u32)?;
-        image
-            .encoder()
-            .write_tag(Tag::IccProfile, linear_rec2020_icc().as_slice())?;
-        // Composited rows waiting for a whole TIFF strip.
-        let mut pending: Vec<f32> = Vec::new();
+        let mut writer = BufWriter::new(writer);
+        let samples = self.camera.sources().master_samples();
+        let size = (self.width(), self.height());
+        write_master_tiff_header(&mut writer, size, samples, self.camera.metadata())?;
+        let mut converted: Vec<f32> = Vec::new();
         self.layout.composite(
             &self.frames,
             self.composite_memory,
             |rows| {
-                pending.extend_from_slice(rows);
-                let whole = pending.len() / (strip_rows * row_values) * strip_rows * row_values;
-                self.camera.to_working_rec2020(&mut pending[..whole]);
-                for strip in pending[..whole].chunks_exact(strip_rows * row_values) {
-                    image.write_strip(&encode(strip))?;
-                }
-                pending.drain(..whole);
+                converted.clear();
+                converted.extend_from_slice(rows);
+                self.camera.to_working_rec2020(&mut converted);
+                writer.write_all(&samples.encode(&converted))?;
                 Ok(())
             },
             progress,
         )?;
-        if !pending.is_empty() {
-            self.camera.to_working_rec2020(&mut pending);
-            image.write_strip(&encode(&pending))?;
-        }
-        image.finish()?;
+        writer.flush()?;
         Ok(())
     }
 }

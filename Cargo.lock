@@ -749,7 +749,6 @@ dependencies = [
  "pollster 0.4.0",
  "rayon",
  "serde_json",
- "tiff",
  "wgpu",
  "windows",
  "zune-core",

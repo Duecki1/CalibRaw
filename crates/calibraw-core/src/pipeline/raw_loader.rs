@@ -10,7 +10,7 @@ use super::basicadj::{
 };
 use super::chromatic_aberration::LateralChromaticAberration;
 use super::color_profile::CameraProfile;
-use super::exif_metadata::PreservedExifField;
+use super::exif_metadata::{ExifSummary, PreservedExifField};
 use super::geometry::LensGeometryMap;
 use super::lens_shading::LensShadingMap;
 use super::noise::NoiseProfile;
@@ -850,10 +850,10 @@ impl RasterSource {
 
     fn display_metadata(self, path: &Path) -> Result<RawDisplayMetadata> {
         match self {
-            Self::Tiff => Ok(RawDisplayMetadata {
-                dimensions: super::tiff_loader::load_raster_tiff_dimensions(path)?,
-                ..Default::default()
-            }),
+            Self::Tiff => {
+                let dimensions = super::tiff_loader::load_raster_tiff_dimensions(path)?;
+                Ok(ExifSummary::read_tiff_head_or_default(path).display_metadata(dimensions))
+            }
             Self::Rendered(format) => {
                 super::rendered_loader::load_rendered_display_metadata(path, format)
             }

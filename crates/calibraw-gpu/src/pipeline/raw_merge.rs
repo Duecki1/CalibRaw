@@ -2,14 +2,15 @@
 //! camera RGB with the tiled demosaicer, or takes a rendered photo's linear pixels as
 //! decoded, registers them to a reference frame and writes the master. Source sidecar
 //! edits are deliberately excluded: merging needs linear measurements.
+use super::export::write_master_tiff_header;
 use super::*;
 use anyhow::{ensure, Context, Result};
 use calibraw_core::pipeline::alignment::{
     correct_lens_distortion, Alignment, AlignmentReference, Registration,
 };
-use image::ImageEncoder;
 use rayon::prelude::*;
-use std::io::{Seek, Write};
+use std::borrow::Cow;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,28 +24,22 @@ pub struct MergedImage {
     /// profile matched the reference source.
     pub lens_corrected: bool,
     sources: MergeSourceKind,
+    metadata: ExportMetadata,
 }
 
 impl MergedImage {
     /// Linear Rec.2020, explicitly tagged, in the samples [`MergeSourceKind::master_samples`]
-    /// chooses: floating point without range compression, or 16-bit integers.
-    pub fn write_tiff(&self, writer: impl Write + Seek) -> Result<()> {
-        let mut encoder = image::codecs::tiff::TiffEncoder::new(writer);
-        encoder.set_icc_profile(super::export::linear_rec2020_icc())?;
-        match self.sources.master_samples() {
-            MasterSamples::Float => encoder.write_image(
-                bytemuck::cast_slice(&self.rgb),
-                self.width,
-                self.height,
-                image::ExtendedColorType::Rgb32F,
-            )?,
-            MasterSamples::Integer => encoder.write_image(
-                bytemuck::cast_slice(&integer_samples(&self.rgb)),
-                self.width,
-                self.height,
-                image::ExtendedColorType::Rgb16,
-            )?,
+    /// chooses: floating point without range compression, or 16-bit integers. Carries the
+    /// reference photo's capture metadata.
+    pub fn write_tiff(&self, writer: impl Write) -> Result<()> {
+        let mut writer = BufWriter::new(writer);
+        let samples = self.sources.master_samples();
+        let size = (self.width, self.height);
+        write_master_tiff_header(&mut writer, size, samples, &self.metadata)?;
+        for rows in self.rgb.chunks((self.width as usize * 3).max(1) * 64) {
+            writer.write_all(&samples.encode(rows))?;
         }
+        writer.flush()?;
         Ok(())
     }
 }
@@ -92,10 +87,24 @@ pub(super) enum MasterSamples {
     Integer,
 }
 
+impl MasterSamples {
+    /// `rgb` as the bytes the master's TIFF stores, little-endian like every
+    /// platform CalibRaw runs on.
+    pub(super) fn encode(self, rgb: &[f32]) -> Cow<'_, [u8]> {
+        const { assert!(cfg!(target_endian = "little")) };
+        match self {
+            Self::Float => Cow::Borrowed(bytemuck::cast_slice(rgb)),
+            Self::Integer => {
+                Cow::Owned(bytemuck::cast_slice::<u16, u8>(&integer_samples(rgb)).to_vec())
+            }
+        }
+    }
+}
+
 /// `rgb` in [`MasterSamples::Integer`] samples: clamped to `[0, 1]`, which a rendered
 /// source's pixels fill, and rounded. A step is 1/65535, finer than an 8-bit photo's
 /// darkest sRGB step (about 20 steps).
-pub(super) fn integer_samples(rgb: &[f32]) -> Vec<u16> {
+fn integer_samples(rgb: &[f32]) -> Vec<u16> {
     rgb.par_iter()
         .map(|value| (value.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16)
         .collect()
@@ -186,6 +195,8 @@ pub(super) struct MergeCamera {
     /// knows the camera.
     crop_factor: Option<f32>,
     sources: MergeSourceKind,
+    /// The reference's capture metadata, which the master carries.
+    metadata: ExportMetadata,
 }
 
 impl MergeCamera {
@@ -224,12 +235,18 @@ impl MergeCamera {
             lens,
             crop_factor,
             sources,
+            metadata: ExportMetadata::from_raw(raw, None),
         }
     }
 
     /// What the merge's sources are: the reference's kind, which every source shares.
     pub(super) fn sources(&self) -> MergeSourceKind {
         self.sources
+    }
+
+    /// The reference's capture metadata.
+    pub(super) fn metadata(&self) -> &ExportMetadata {
+        &self.metadata
     }
 
     /// The master of merged camera RGB `rgb` (reference units, sensor coordinates):
@@ -246,6 +263,7 @@ impl MergeCamera {
             rgb,
             lens_corrected: self.lens_corrected(),
             sources: self.sources,
+            metadata: self.metadata.clone(),
         }
     }
 

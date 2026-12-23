@@ -7,8 +7,9 @@ use exif::{Context as ExifContext, Exif, Field, In, Tag, Value};
 use std::io::{Read, Seek};
 use std::path::Path;
 
-/// Files larger than this are not scanned for EXIF, so a damaged or hostile
-/// file cannot force a huge metadata read.
+/// Files larger than this are not scanned for EXIF beyond their first
+/// [`TIFF_HEAD_BYTES`], so a damaged or hostile file cannot force a huge
+/// metadata read.
 const MAX_EXIF_SCAN_BYTES: u64 = 256_000_000;
 
 /// How much of a TIFF is read to find its directories before all of it is.
@@ -95,16 +96,18 @@ pub(super) struct ExifSummary {
 
 impl ExifSummary {
     pub(super) fn read(path: &Path) -> Result<Self> {
-        let bytes = std::fs::metadata(path)
+        let mut file = std::fs::File::open(path)
+            .with_context(|| format!("open EXIF source {}", path.display()))?;
+        // Bounded whatever the file's size: a merge master is larger than the limit.
+        if let Some(exif) = read_tiff_head(&mut file) {
+            return Ok(Self::from_exif(&exif));
+        }
+        let bytes = file
+            .metadata()
             .with_context(|| format!("inspect EXIF source {}", path.display()))?
             .len();
         if bytes > MAX_EXIF_SCAN_BYTES {
             return Ok(Self::default());
-        }
-        let mut file = std::fs::File::open(path)
-            .with_context(|| format!("open EXIF source {}", path.display()))?;
-        if let Some(exif) = read_tiff_head(&mut file) {
-            return Ok(Self::from_exif(&exif));
         }
         file.rewind()
             .with_context(|| format!("rewind EXIF source {}", path.display()))?;
@@ -124,6 +127,16 @@ impl ExifSummary {
             log::debug!("no EXIF metadata in {}: {error:#}", path.display());
             Self::default()
         })
+    }
+
+    /// The EXIF within the first [`TIFF_HEAD_BYTES`] of a TIFF, where CalibRaw
+    /// writes it, and empty metadata otherwise: a library lists hundreds of files,
+    /// so it does not read a whole one for this.
+    pub(super) fn read_tiff_head_or_default(path: &Path) -> Self {
+        std::fs::File::open(path)
+            .ok()
+            .and_then(|mut file| read_tiff_head(&mut file))
+            .map_or_else(Self::default, |exif| Self::from_exif(&exif))
     }
 
     fn from_exif(exif: &Exif) -> Self {
