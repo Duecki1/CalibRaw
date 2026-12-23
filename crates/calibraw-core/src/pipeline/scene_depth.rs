@@ -222,8 +222,8 @@ pub struct SceneDepth {
     normals: SceneNormals,
     camera: SceneCamera,
     /// Derived from the others when built (`selection_map`), one per
-    /// [`DepthRangeScale`]: `Distance`, then `Disparity`.
-    selections: [DepthSelectionMap; 2],
+    /// [`DepthRangeScale`]: `Distance`, then `Disparity`. Shared by clones.
+    selections: Arc<[DepthSelectionMap; 2]>,
 }
 
 impl SceneDepth {
@@ -239,7 +239,8 @@ impl SceneDepth {
             return None;
         }
         let selections = [DepthRangeScale::Distance, DepthRangeScale::Disparity]
-            .map(|scale| selection_map(&disparity, &sky, &camera, scale));
+            .map(|scale| selection_map(&disparity, &sky, &camera, scale))
+            .into();
         Some(Self {
             disparity,
             sky,
@@ -271,7 +272,7 @@ impl SceneDepth {
     /// toward the farthest by the sky's probability, at 16-bit precision so
     /// narrow depth slices do not band. Shared by every clone of this result.
     pub fn selection_map(&self, scale: DepthRangeScale) -> &DepthSelectionMap {
-        let [distance, disparity] = &self.selections;
+        let [distance, disparity] = &*self.selections;
         match scale {
             DepthRangeScale::Distance => distance,
             DepthRangeScale::Disparity => disparity,
