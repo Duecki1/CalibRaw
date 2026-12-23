@@ -132,3 +132,53 @@ A separate program ran the models with the app's ONNX Runtime library and option
 | SAM 2.1 Tiny encoder | – | 787 MiB | – | – |
 
 The results are unchanged. The old code finished an edit of the same photo with only the depth and object masks, and every pixel of its depth, sky, normals and two object masks equals the new code's. It never finished the subject mask, not even as the only mask without effects, so for that one the evidence is the same captured source and the matching model outputs above. After the update the photo (1200 × 500 screenshot pixels) matched a fresh open of the saved edit byte for byte. No run of the final build logged `UI thread held for`, including one that left the app during the model, returned, cancelled and dragged exposure.
+
+## AI mask speed
+
+On December 23 the AI masks were timed again with GPU AI off in Settings, the state the tablet was in. Most of the wait is loading and running the model. Phones unload a model after its job, so every mask loads it again.
+
+"Before" is the previous build, for Subject from its log of December 22 on the same photo. The model's time includes loading it.
+
+| Mask, model | Model before | Model after | Job before | Job after |
+| --- | ---: | ---: | ---: | ---: |
+| Subject Medium, BiRefNet 1024 | 57.1–68.5 s | 36.7–43.3 s | 59.0–70.6 s | 38.5–45.2 s |
+| Object Low, SAM 2.1 Tiny | 23.1 s | 15.7–16.4 s | 24.3 s | 16.5–17.3 s |
+| Sky Low, SkySeg | 6.7 s | 4.6 s | 7.7 s | 5.7 s |
+| Depth Low, DA3Metric-Large | 44.3–44.5 s | 27.8–29.0 s | 49.1–49.7 s | 32.3–33.7 s |
+
+"Update AI results" on the heavy edit of the previous section (subject, depth, two objects) took 107 s with at most 1813 MiB of RSS and swap and 441 MiB available. Android ended two background apps. The 158 s of the previous section are not comparable: that run needed two subject passes, this one, with the photo tilted slightly, needed one. No run logged `UI thread held for`.
+
+Two session settings changed (`ConstrainedCpuSessions` in calibraw-ai):
+
+- **Threads.** The RAM limit held devices below 6 GiB to two threads. On the Helio G88 the six Cortex-A55s have half the capacity of the two A75s (`cpu_capacity` 516 and 1024), so eight threads finish sooner than two on the fast cores alone. The SAM encoder ran slower with six or seven threads than with eight.
+- **Weight packing.** Without prepacking, ONNX Runtime packs the constant weights for its matrix kernels on every run. ONNX Runtime frees each original once it is packed, and with freed pages returned at once (`PromptHeapRelease`) the peak does not grow.
+
+A separate program ran the models with the app's ONNX Runtime library on the CPU, without arena and with freed pages returned at once:
+
+| Model | 2 threads, no packing: run, peak RSS | 8 threads, packing: run, peak RSS |
+| --- | ---: | ---: |
+| SkySeg | 5.9 s, 408 MiB | 3.3 s, 409 MiB |
+| SAM 2.1 Tiny encoder | 17.3 s, 834 MiB | 9.1 s, 831 MiB |
+| BiRefNet 768 | 24.6 s, 874 MiB | 13.5 s, 870 MiB |
+| BiRefNet 1024 | 41.8 s, 1316 MiB (December 2) | 22.6–24.0 s, 1315–1330 MiB |
+
+**Quality.** The object mask of the new build equals the old build's pixel for pixel. The model outputs differ by rounding only: at most 0.00014 in BiRefNet 768's logits, 0.00001 in SAM's features and 0.0000003 in SkySeg's sky probability on a photo with 29% sky. The thresholded masks of BiRefNet 768 and SkySeg are identical.
+
+In the app the fastest measured BiRefNet 1024 run took 27.2 s without loading, about 5 s longer than in the separate program. During the model the progress dialog's animation keeps the UI thread, SurfaceFlinger and the Mali driver busy for about half a core. In the slowest run (34.1 s) Android ended 19 background apps while the model loaded and ran.
+
+### Models with folded constants
+
+BiRefNet's 14,780 nodes and SAM's 2,720 are mostly shape arithmetic and tables that ONNX Runtime computes on every load. `packaging/models/fold_graph.py` computes them once and stores the result. The outputs are identical on the desktop, and BiRefNet 1024's also on the tablet. **The app does not use these files yet:** they have to be published and entered in the registry first.
+
+| Model | Load, published file | Load, folded file | Run, folded file | File size |
+| --- | ---: | ---: | ---: | ---: |
+| BiRefNet 1024 | 9.4 s | 2.2–3.9 s | 22.1–22.7 s | 244 MB instead of 224 MB |
+| BiRefNet 768 | 9.6 s | 2.6 s | 12.6 s | 215 MB instead of 205 MB |
+| SAM 2.1 Tiny encoder | 4.4 s | 0.8 s | 9.0 s | 134 MB instead of 109 MB |
+
+### Tried and not used
+
+- **fp16 BiRefNet 768 on the CPU:** 15.6 s, slower than float32, and its mask overlaps the float32 one by 0.965 (IoU).
+- **ONNX Runtime with NCHWc convolutions:** SkySeg fell to 2.6 s, but BiRefNet 1024 rose to 25.2 s and 1549 MiB.
+- **8-bit MatMul weights:** SAM ran in 7.4 s (18% less) with features off by 1.7–4% (relative RMS), BiRefNet 768 in 11.8 s with an IoU of 0.9975. It needs extra model files for the CPU only.
+- **Spinning threads and dynamic block sizes:** no gain.

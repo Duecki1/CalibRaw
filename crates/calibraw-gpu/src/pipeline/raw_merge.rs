@@ -300,7 +300,6 @@ pub(super) struct MergeFrame<'a> {
     pub(super) rgb: &'a [f32],
     /// As [`DevelopedSource::peak`].
     pub(super) peak: &'a [f32],
-    pub(super) saturation: SensorSaturation,
     /// Exposure relative to the reference.
     pub(super) exposure: f32,
     /// Collected light relative to the reference.
@@ -373,7 +372,6 @@ pub(super) fn merge_sources(
             MergeFrame {
                 rgb: &developed.rgb,
                 peak: &developed.peak,
-                saturation: developed.saturation,
                 exposure,
                 light: source.light / reference_light,
                 registration,
@@ -392,8 +390,6 @@ pub(super) struct DevelopedSource {
     /// Per pixel, how close it came to clipping: 1 is sensor saturation
     /// ([`sensor_footprint_peak`]).
     pub(super) peak: Vec<f32>,
-    /// Sensor saturation in the white-normalized units of the developed RGB.
-    pub(super) saturation: SensorSaturation,
     /// This source's distortion correction, which the develop leaves to a later
     /// geometry pass. Sources shot at other focal lengths than the reference have
     /// their own.
@@ -509,7 +505,6 @@ impl<'a, 'd> SourceDeveloper<'a, 'd> {
         // vignetting correction brightens the corners past white. The lens
         // correction moves no sample further than lateral chromatic
         // aberration, well inside the peak's demosaic footprint.
-        let saturation = raw.sensor_saturation;
         let peak = sensor_footprint_peak(&raw);
         if let Some(lens) = &lens {
             raw = apply_lens_correction(&raw, &LensCorrection::Profile(lens.clone()))
@@ -529,7 +524,6 @@ impl<'a, 'd> SourceDeveloper<'a, 'd> {
             return Ok(DevelopedSource {
                 rgb,
                 peak,
-                saturation,
                 lens_geometry,
                 focal_length_mm,
             });
@@ -567,7 +561,6 @@ impl<'a, 'd> SourceDeveloper<'a, 'd> {
         Ok(DevelopedSource {
             rgb,
             peak,
-            saturation,
             lens_geometry,
             focal_length_mm,
         })

@@ -195,36 +195,57 @@ pub fn gpu_ai_memory_sufficient() -> bool {
 /// How CPU sessions run on `MemoryClass::Constrained`, where every model runs
 /// beside the RAW preview and the system ends apps that grow too large.
 /// Chosen once per process from the device (`constrained_cpu_sessions`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ConstrainedCpuSessions {
     /// Intra-op threads of a session, the calling thread included.
     pub(crate) threads: usize,
     /// Whether the CPU provider keeps its arena allocator, which saves
     /// allocations on every run but holds a session's peak until it ends.
     pub(crate) arena: bool,
+    /// Whether constant weights are packed for the matrix kernels once, at
+    /// load, instead of on every run. ONNX Runtime frees each original once
+    /// it is packed, so where freed pages return at once
+    /// (`PromptHeapRelease`) the peak stays the same: SAM 2.1 Tiny and
+    /// BiRefNet on a Tab M11, the HQ-SAM 2 encoder on Linux.
+    pub(crate) prepacking: bool,
+    /// How many times longer than on the phone the quality ratings refer to
+    /// (`suitability`, four threads) a model is assumed to take, until it
+    /// has run here.
+    pub(crate) slowdown: f32,
 }
 
+/// More threads than any phone has cores.
+const MAX_CPU_THREADS: usize = 16;
+
 impl ConstrainedCpuSessions {
-    /// Two threads, as many as the Tab M11's Helio G88 has fast cores (two
-    /// Cortex-A75s beside six A55s), and no arena. For devices whose RAM or
-    /// cores are not known, and iOS.
+    /// Two threads, as many as the smallest phones have fast cores, no arena
+    /// and no prepacking. For devices whose RAM or cores are not known, and
+    /// iOS, whose memory admission (`placement::memory`) was measured so.
     const ENTRY: Self = Self {
         threads: 2,
         arena: false,
+        prepacking: false,
+        slowdown: 2.0,
     };
 
     /// The sessions for a device with `memory` bytes of RAM and `fast_cores`
-    /// fast cores: one thread per fast core, as slow cores hold the others
-    /// back, up to a cap by RAM, as every thread holds its own scratch
-    /// buffers and the preview needs cores too. The arena only from 10 GiB,
-    /// what a phone sold with 12 GB reports (a Galaxy S25 Ultra 10.9 GiB).
-    /// A phone sold with 6 GB reports about 5.5 GiB, one with 8 GB about 7.3.
+    /// fast cores (`fast_core_count`): one thread per fast core, as slower
+    /// cores hold the others back. The arena only from 10 GiB, what a phone
+    /// sold with 12 GB reports (a Galaxy S25 Ultra 10.9 GiB). A phone sold
+    /// with 6 GB reports about 5.5 GiB, one with 8 GB about 7.3.
+    ///
+    /// Below 6 GiB the threads have no cap of their own: they add no memory
+    /// that shows beside a model's tensors. On a Tab M11 (3.7 GiB, eight
+    /// cores that all count as fast) eight threads instead of two took the
+    /// SAM 2.1 Tiny encoder from 17.3 to 10.7 s, SkySeg from 5.8 to 3.4 s, at
+    /// the same peak RSS (833 and 406 MiB); prepacking took SAM to 9.1 s.
+    /// The caps above 6 GiB are not measured against more threads.
     const fn for_device(memory: Option<u64>, fast_cores: Option<usize>) -> Self {
         let Some(memory) = memory else {
             return Self::ENTRY;
         };
         let (max_threads, arena) = if memory < 6 * GIB {
-            (2, false)
+            (MAX_CPU_THREADS, false)
         } else if memory < 10 * GIB {
             (4, false)
         } else {
@@ -235,9 +256,21 @@ impl ConstrainedCpuSessions {
             Some(_) => max_threads,
             None => Self::ENTRY.threads,
         };
+        let threads = if threads == 0 { 1 } else { threads };
+        let slowdown = if memory < 6 * GIB {
+            // The Tab M11's time over the Pixel 7 Pro's: 2.5 for BiRefNet at
+            // 768 px and SAM 2.1 Tiny, 2.6 for BiRefNet at 1024 px.
+            2.5
+        } else if threads < 4 {
+            4.0 / threads as f32
+        } else {
+            1.0
+        };
         Self {
-            threads: if threads == 0 { 1 } else { threads },
+            threads,
             arena,
+            prepacking: true,
+            slowdown,
         }
     }
 }
@@ -257,9 +290,10 @@ pub(crate) fn constrained_cpu_sessions() -> ConstrainedCpuSessions {
         };
         let sessions = ConstrainedCpuSessions::for_device(memory, fast_cores);
         calibraw_core::diagnostics::record(format!(
-            "AI CPU sessions: {} threads, arena {} ({} MiB RAM, {} fast cores)",
+            "AI CPU sessions: {} threads, arena {}, prepacking {} ({} MiB RAM, {} fast cores)",
             sessions.threads,
             if sessions.arena { "on" } else { "off" },
+            if sessions.prepacking { "on" } else { "off" },
             memory.map_or_else(|| "unknown".to_owned(), |bytes| (bytes >> 20).to_string()),
             fast_cores.map_or_else(|| "unknown".to_owned(), |cores| cores.to_string()),
         ));
@@ -269,7 +303,9 @@ pub(crate) fn constrained_cpu_sessions() -> ConstrainedCpuSessions {
 
 /// How many cores have at least half the capacity of the fastest, from the
 /// kernel's `cpu_capacity` (1024 for the fastest core). Clock speeds do not
-/// tell: the Helio G88's slow Cortex-A55s run at 90% of its A75s' clock.
+/// tell. On the Helio G88 these are all eight: its six Cortex-A55s have a
+/// capacity of 516 beside the two A75s' 1024, so eight equal shares of the
+/// work still end about twice as early as two on the A75s alone.
 /// `None` where the kernel reports no capacities.
 fn fast_core_count() -> Option<usize> {
     let capacities: Vec<u32> = (0..)

@@ -14,12 +14,20 @@
 //!
 //! Motion between shots (flames, leaves, people) is rejected against the reference frame
 //! block by block, after the robust temporal merge of HDR+ (Hasinoff et al., "Burst
-//! photography for high dynamic range and low-light imaging on mobile cameras", 2016):
-//! a frame whose local brightness disagrees with the reference, or which reports a
-//! clipped reference highlight as darker than the clip, fades out there.
+//! photography for high dynamic range and low-light imaging on mobile cameras", 2016,
+//! equation 6): where a frame's local brightness disagrees with the reference, its
+//! measurement is interpolated towards the reference's and keeps its weight. Lowering the
+//! weight instead would not fade the frame out where the reference clipped: with no other
+//! weight in the sum, any remainder normalizes back to a full contribution, and the
+//! frame switches off at the edge of a block.
+//!
+//! A clipped reference pixel only tells that the scene was at least as bright as the clip.
+//! A frame that measured the pixel counts there unless it is darker than that. Rejecting
+//! it then replaces its brightness but keeps its color, which the reference did not
+//! measure.
 
 use super::alignment::{warp, Alignment, Registration, Warped};
-use super::raw_loader::{validate_raw_dimensions, SensorSaturation};
+use super::raw_loader::validate_raw_dimensions;
 use anyhow::{ensure, Result};
 use rayon::prelude::*;
 
@@ -79,12 +87,9 @@ const NOISE_SHOT: f32 = 1e-3;
 const NOISE_READ: f32 = 1e-6;
 const NOISE_SIGMAS: f32 = 4.0;
 /// Brightness difference between a frame and the reference that is still accepted as
-/// residual vignetting or flicker; a frame fades out between one and two times this.
+/// residual vignetting or flicker; a frame fades out between one and two times this. Where
+/// the reference clipped, it applies to how far the frame stays below the clip.
 const RELATIVE_TOLERANCE: f32 = 0.1;
-/// A frame contradicts a clipped reference when it measures less than this share of the
-/// clip; the cell fades out as 10 % to 30 % of its samples contradict.
-const CONTRADICTION: f32 = 0.7;
-const CONTRADICTION_SHARE: (f32, f32) = (0.1, 0.3);
 
 /// darktable's envelope, applied to `peak + ENVELOPE_OFFSET`: a quadratic rise to one at
 /// half range, then a smoothstep fall to zero at saturation.
@@ -114,6 +119,11 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// `a` at 0, `b` at 1.
+fn mix(a: [f32; 3], b: [f32; 3], amount: f32) -> [f32; 3] {
+    std::array::from_fn(|c| (1.0 - amount) * a[c] + amount * b[c])
+}
+
 /// One developed bracket frame.
 pub struct HdrFrame<'a> {
     /// Black-subtracted, white-normalized camera RGB without white balance, row-major.
@@ -122,8 +132,6 @@ pub struct HdrFrame<'a> {
     /// Per pixel, the brightest normalized sensor sample (saturation = 1) of the footprint the
     /// demosaicer interpolated it from.
     pub peak: &'a [f32],
-    /// Sensor saturation in the white-normalized units of `rgb`.
-    pub saturation: SensorSaturation,
     /// Exposure (light × sensor gain) relative to the reference, from metadata.
     pub exposure: f32,
     /// Light collected (shutter × aperture area) relative to the reference. Shot noise,
@@ -140,7 +148,7 @@ pub struct HdrFrame<'a> {
 pub struct HdrAccumulator {
     width: usize,
     height: usize,
-    /// Fade out frames that disagree with the reference ([`Reference::consistency`]).
+    /// Replace frames that disagree with the reference by it ([`Reference::agreement`]).
     /// Without it every frame counts wherever it measured the pixel, which suits a
     /// static scene whose brightness differences are not motion.
     reject_motion: bool,
@@ -151,9 +159,9 @@ pub struct HdrAccumulator {
 
 /// What the reference measured, in reference units.
 struct Reference {
-    luminance: Vec<f32>,
+    /// Camera RGB.
+    rgb: Vec<[f32; 3]>,
     peak: Vec<f32>,
-    saturation: SensorSaturation,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -165,7 +173,7 @@ struct MergePixel {
 }
 
 impl HdrAccumulator {
-    /// `reject_motion` deghosts: frames fade out where they disagree with the reference.
+    /// `reject_motion` deghosts: the reference replaces frames where they disagree with it.
     pub fn new(width: u32, height: u32, reject_motion: bool) -> Result<Self> {
         let count = validate_raw_dimensions(width, height)?;
         Ok(Self {
@@ -213,61 +221,50 @@ impl HdrAccumulator {
             frame.registration.alignment,
             Some(frame.peak),
         );
-        let luminance: Vec<f32> = warped
-            .rgb
-            .par_iter()
-            .map(|&rgb| luminance(rgb) / frame.exposure)
-            .collect();
-        let (gain, consistency) = match &self.reference {
-            Some(reference) => {
-                let gain = reference
-                    .relative_gain(&warped, &luminance)
-                    .unwrap_or(frame.registration.gain);
-                let consistency = self.reject_motion.then(|| {
-                    reference.consistency(
-                        [self.width, self.height],
-                        &warped,
-                        &luminance,
-                        frame.exposure,
-                        gain,
-                        frame.saturation,
-                    )
-                });
-                (gain, consistency)
-            }
-            None => (1.0, None),
+        let gain = match &self.reference {
+            Some(reference) => reference
+                .relative_gain(&warped, frame.exposure)
+                .unwrap_or(frame.registration.gain),
+            None => 1.0,
         };
-        let scale = 1.0 / (frame.exposure * gain);
+        // Converts reference units to the frame's normalized sensor units.
+        let exposure = frame.exposure * gain;
+        let agreement = self
+            .reference
+            .as_ref()
+            .filter(|_| self.reject_motion)
+            .map(|reference| reference.agreement([self.width, self.height], &warped, exposure));
+        let scale = 1.0 / exposure;
         let fallback_preference = frame.exposure.powi(-FALLBACK_SELECTIVITY);
         self.pixels
             .par_iter_mut()
             .enumerate()
             .filter(|(i, _)| warped.covered[*i])
             .for_each(|(i, merged)| {
-                let agreement = consistency.as_ref().map_or(1.0, |c| c[i]);
-                let value = warped.rgb[i].map(|v| v * scale);
-                let weight = frame.light * envelope(warped.peak[i]) * agreement;
-                let fallback = fallback_preference * agreement;
+                let mut value = warped.rgb[i].map(|v| v * scale);
+                if let Some(agreement) = &agreement {
+                    value = agreement.apply(i, value);
+                }
+                let weight = frame.light * envelope(warped.peak[i]);
                 for (c, value) in value.into_iter().enumerate() {
                     merged.sum[c] += weight * value;
-                    merged.fallback[c] += fallback * value;
+                    merged.fallback[c] += fallback_preference * value;
                 }
                 merged.weight += weight;
-                merged.fallback_weight += fallback;
+                merged.fallback_weight += fallback_preference;
             });
         self.min_light = self.min_light.min(frame.light);
         if self.reference.is_none() {
             self.reference = Some(Reference {
-                luminance,
+                rgb: warped.rgb,
                 peak: warped.peak,
-                saturation: frame.saturation,
             });
         }
         Ok(())
     }
 
     /// Returns merged camera RGB in reference units. Pixels no frame measured unclipped
-    /// take the shortest consistent exposure, whose highlights the caller reconstructed.
+    /// take the shortest exposure, whose highlights the caller reconstructed.
     pub fn finish(self) -> Result<Vec<f32>> {
         ensure!(
             self.pixels.par_iter().all(|p| p.fallback_weight > 0.0),
@@ -295,14 +292,14 @@ impl Reference {
     /// The frame's brightness relative to the reference after exposure normalization: the
     /// median luminance ratio over pixels both frames expose well, or `None` when too few
     /// do. The median ignores moving subjects.
-    fn relative_gain(&self, frame: &Warped, luminance: &[f32]) -> Option<f32> {
+    fn relative_gain(&self, frame: &Warped, exposure: f32) -> Option<f32> {
         let usable = |peak: f32| GAIN_SAMPLE_RANGE.contains(&peak);
         let bin_width = 2.0 * GAIN_LOG_RANGE / GAIN_BINS as f32;
-        let histogram = (0..luminance.len())
+        let histogram = (0..self.rgb.len())
             .into_par_iter()
             .filter(|&i| frame.covered[i] && usable(frame.peak[i]) && usable(self.peak[i]))
             .filter_map(|i| {
-                let ratio = (luminance[i] / self.luminance[i]).ln();
+                let ratio = (luminance(frame.rgb[i]) / exposure / luminance(self.rgb[i])).ln();
                 // Bins are centered on multiples of the bin width, so equal frames
                 // measure a ratio of exactly one.
                 (ratio.abs() < GAIN_LOG_RANGE).then(|| {
@@ -339,23 +336,14 @@ impl Reference {
         Some(((bin as f32 - 0.5 + fraction) * bin_width - GAIN_LOG_RANGE).exp())
     }
 
-    /// Per pixel, how well the frame agrees with the reference, from 1 (consistent) to 0
-    /// (motion). `luminance` is the frame's, divided by its metadata `exposure` but not
-    /// yet by its measured `gain`.
-    fn consistency(
+    /// How well the frame agrees with the reference, compared cell by cell. `exposure`
+    /// converts reference units to the frame's normalized sensor units.
+    fn agreement(
         &self,
         [width, height]: [usize; 2],
         frame: &Warped,
-        luminance: &[f32],
         exposure: f32,
-        gain: f32,
-        saturation: SensorSaturation,
-    ) -> Vec<f32> {
-        // Converts reference units to the frame's normalized sensor units.
-        let exposure = exposure * gain;
-        // Peaks use each frame's saturation as their unit. The exposure ratio
-        // alone relates RGB measurements, which use metadata white instead.
-        let peak_exposure = exposure * (self.saturation.level() / saturation.level());
+    ) -> Agreement<'_> {
         let (cells_x, cells_y) = (width.div_ceil(CELL), height.div_ceil(CELL));
         let cells: Vec<f32> = (0..cells_x * cells_y)
             .into_par_iter()
@@ -363,23 +351,14 @@ impl Reference {
                 let (cx, cy) = (cell % cells_x, cell / cells_x);
                 let mut both = 0usize;
                 let (mut frame_sum, mut reference_sum) = (0.0f32, 0.0f32);
-                let (mut clipped, mut contradicting) = (0usize, 0usize);
                 for y in cy * CELL..((cy + 1) * CELL).min(height) {
                     for x in cx * CELL..((cx + 1) * CELL).min(width) {
                         let i = y * width + x;
-                        if !frame.covered[i] || saturated(frame.peak[i]) {
-                            continue;
-                        }
-                        if saturated(self.peak[i]) {
-                            clipped += 1;
-                            let frame_peak = frame.peak[i] / peak_exposure;
-                            if frame_peak < CONTRADICTION * (1.0 - ENVELOPE_OFFSET) {
-                                contradicting += 1;
-                            }
-                        } else {
+                        if frame.covered[i] && !saturated(frame.peak[i]) && !saturated(self.peak[i])
+                        {
                             both += 1;
-                            frame_sum += luminance[i] / gain;
-                            reference_sum += self.luminance[i];
+                            frame_sum += luminance(frame.rgb[i]) / exposure;
+                            reference_sum += luminance(self.rgb[i]);
                         }
                     }
                 }
@@ -400,17 +379,12 @@ impl Reference {
                             (frame_mean - reference_mean).abs(),
                         );
                 }
-                if clipped >= MIN_CELL_SAMPLES {
-                    let share = contradicting as f32 / clipped as f32;
-                    agreement = agreement
-                        .min(1.0 - smoothstep(CONTRADICTION_SHARE.0, CONTRADICTION_SHARE.1, share));
-                }
                 agreement
             })
             .collect();
         // Motion rarely stops at a cell edge: spread a rejection into the neighbors, then
         // interpolate between cell centers so the frame fades instead of switching.
-        let eroded: Vec<f32> = (0..cells.len())
+        let cells = (0..cells.len())
             .into_par_iter()
             .map(|cell| {
                 let (cx, cy) = (cell % cells_x, cell / cells_x);
@@ -423,21 +397,68 @@ impl Reference {
                 minimum
             })
             .collect();
+        Agreement {
+            reference: self,
+            width,
+            cells_x,
+            cells_y,
+            cells,
+        }
+    }
+}
+
+/// Where a frame agrees with the reference ([`Reference::agreement`]).
+struct Agreement<'a> {
+    reference: &'a Reference,
+    width: usize,
+    cells_x: usize,
+    cells_y: usize,
+    /// Per cell, from 1 (consistent) to 0 (motion).
+    cells: Vec<f32>,
+}
+
+impl Agreement<'_> {
+    /// The frame's camera RGB `value` at pixel `i`, in reference units, interpolated
+    /// towards the reference as far as they disagree.
+    fn apply(&self, i: usize, value: [f32; 3]) -> [f32; 3] {
+        let reference = self.reference.rgb[i];
+        let clipped = smoothstep(
+            GAIN_SAMPLE_RANGE.end,
+            1.0 - ENVELOPE_OFFSET,
+            self.reference.peak[i],
+        );
+        let ratio = luminance(value) / luminance(reference);
+        if clipped == 0.0 || !ratio.is_finite() {
+            return mix(reference, value, self.cell(i));
+        }
+        // A clipped reference tells how bright the scene was at least, but not its color.
+        // The frame's own color stands in for it, as far as the frame's light reaches.
+        let measured = if ratio > 1.0 {
+            value.map(|v| v / ratio)
+        } else {
+            let missing = 1.0 - ratio.max(0.0);
+            std::array::from_fn(|c| value[c] + missing * reference[c])
+        };
+        let darker = smoothstep(RELATIVE_TOLERANCE, 2.0 * RELATIVE_TOLERANCE, 1.0 - ratio);
+        mix(
+            mix(reference, measured, clipped),
+            value,
+            self.cell(i) * (1.0 - clipped * darker),
+        )
+    }
+
+    /// The agreement at pixel `i`, interpolated between the centers of the cells around it.
+    fn cell(&self, i: usize) -> f32 {
         let center = |pixel: usize, cells: usize| {
             let position =
                 ((pixel as f32 + 0.5) / CELL as f32 - 0.5).clamp(0.0, (cells - 1) as f32);
             let low = position.floor() as usize;
             (low, (low + 1).min(cells - 1), position - low as f32)
         };
-        (0..width * height)
-            .into_par_iter()
-            .map(|i| {
-                let (x0, x1, fx) = center(i % width, cells_x);
-                let (y0, y1, fy) = center(i / width, cells_y);
-                let at = |x: usize, y: usize| eroded[y * cells_x + x];
-                (1.0 - fy) * ((1.0 - fx) * at(x0, y0) + fx * at(x1, y0))
-                    + fy * ((1.0 - fx) * at(x0, y1) + fx * at(x1, y1))
-            })
-            .collect()
+        let (x0, x1, fx) = center(i % self.width, self.cells_x);
+        let (y0, y1, fy) = center(i / self.width, self.cells_y);
+        let at = |x: usize, y: usize| self.cells[y * self.cells_x + x];
+        (1.0 - fy) * ((1.0 - fx) * at(x0, y0) + fx * at(x1, y0))
+            + fy * ((1.0 - fx) * at(x0, y1) + fx * at(x1, y1))
     }
 }

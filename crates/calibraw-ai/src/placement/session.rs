@@ -152,18 +152,18 @@ fn configure_cpu_builder(
 ) -> Result<SessionBuilder> {
     if CAPABILITIES.memory == MemoryClass::Constrained {
         // Every model runs beside the RAW preview here, where the system
-        // ends apps that grow too large. Bound the thread pool, keep idle
-        // threads from spinning, and keep no second, packed copy of the
-        // model's weights. `cpu_provider` decides the arena allocator.
+        // ends apps that grow too large. Bound the thread pool and keep idle
+        // threads from spinning. `cpu_provider` decides the arena allocator.
+        let sessions = constrained_cpu_sessions();
         builder = builder
             .with_parallel_execution(false)
             .map_err(|error| anyhow::anyhow!("force sequential CPU execution: {error}"))?
-            .with_intra_threads(constrained_cpu_sessions().threads)
+            .with_intra_threads(sessions.threads)
             .map_err(|error| anyhow::anyhow!("limit CPU inference threads: {error}"))?
             .with_intra_op_spinning(false)
             .map_err(|error| anyhow::anyhow!("disable CPU thread spinning: {error}"))?
-            .with_prepacking(false)
-            .map_err(|error| anyhow::anyhow!("disable CPU weight prepacking: {error}"))?;
+            .with_prepacking(sessions.prepacking)
+            .map_err(|error| anyhow::anyhow!("configure CPU weight prepacking: {error}"))?;
     }
     if (options.cpu_fallback_profile == CpuFallbackProfile::SamEncoder
         && quirks::sam_encoder_cpu_needs_unfused_graph())

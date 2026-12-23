@@ -399,17 +399,16 @@ fn gpu_factor(gpu: Option<&GpuIdentity>) -> f32 {
 }
 
 /// How much slower than the reference CPU this device's CPU sessions are
-/// assumed to be: by their thread count, assuming cores as fast as the
-/// reference's. Phones against the phone reference's 4 threads.
+/// assumed to be: phones by `ConstrainedCpuSessions::slowdown`, others by
+/// their thread count, assuming cores as fast as the reference's.
 fn cpu_factor() -> f32 {
-    let (reference, threads) = match CAPABILITIES.memory {
-        MemoryClass::Constrained => (4, constrained_cpu_sessions().threads),
-        MemoryClass::Standard => (
-            16,
-            std::thread::available_parallelism().map_or(4, usize::from),
-        ),
-    };
-    (reference as f32 / threads.max(1) as f32).max(1.0)
+    match CAPABILITIES.memory {
+        MemoryClass::Constrained => constrained_cpu_sessions().slowdown,
+        MemoryClass::Standard => {
+            let threads = std::thread::available_parallelism().map_or(4, usize::from);
+            (16.0 / threads as f32).max(1.0)
+        }
+    }
 }
 
 /// Rates `qualities`, the qualities of one feature from lowest to highest,
