@@ -78,11 +78,3 @@ fn composite_patch_into_linear_region_with_opacity(
         }
     }
 }
-
-pub fn display_linear_rec2020_to_model_srgb(rgb: [f32; 3]) -> [f32; 3] {
-    display_linear_rec2020_to_srgb(rgb)
-}
-
-pub fn model_srgb_to_display_linear_rec2020(rgb: [f32; 3]) -> [f32; 3] {
-    linear_srgb_to_rec2020(rgb.map(srgb_decode))
-}

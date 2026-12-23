@@ -1,5 +1,6 @@
-use super::{color_profile::display_linear_rec2020_to_srgb, ExposureParams, LoadedRaw, MaskKind};
-use crate::color_math::{linear_srgb_to_rec2020, srgb_decode};
+use super::color_profile::{linear_rec2020_to_unlimited_srgb, unlimited_srgb_to_linear_rec2020};
+use super::{ExposureParams, LoadedRaw, MaskKind};
+use crate::color_math::{srgb_decode, srgb_encode};
 use crate::matrix;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::{Arc, OnceLock};
