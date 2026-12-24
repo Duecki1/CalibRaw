@@ -20,7 +20,8 @@ pub(crate) enum WebGpuCpuNodes {
     None,
     /// BiRefNet's decoder splits feature maps 32 ways in `/decoder/Split` to
     /// `/decoder/Split_32` and 16 ways in `/decoder/Split_33` to `_49`, in
-    /// every published export and precision.
+    /// the exports not folded by `packaging/models/fold_graph.py`: the
+    /// float16 one at 1024 pixels.
     BiRefNetDecoderSplits,
 }
 

@@ -281,6 +281,12 @@ and [weight registry](https://github.com/jessolmstead/greycard/blob/8a40035f71b4
 give the same licence for the models. The downloads include the original
 FP32 ONNX files, licence, model card and training and export scripts.
 
+The float32 BiRefNet models and the SAM 2.1 Hiera Tiny encoder are the
+published ONNX files with constant nodes computed ahead of time by
+`packaging/models/fold_graph.py`; their weights are unchanged. The float16
+BiRefNet model at 768 pixels is converted from the folded one by
+`packaging/models/birefnet_fp16.py`.
+
 The people models are exported by `packaging/models/rfdetr_seg_export.py`
 from Roboflow's RF-DETR-Seg Medium COCO checkpoint (`rfdetr` 1.11.2) and by
 `packaging/models/sapiens2_seg_export.py` from Meta's

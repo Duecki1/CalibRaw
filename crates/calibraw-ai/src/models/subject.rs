@@ -98,7 +98,7 @@ impl SubjectMaskQuality {
     /// provider. On the WebGPU provider of `registry::measured_peak`'s
     /// machine, Low's masks reached an IoU of 0.995 against the float32 CPU
     /// goldens and Medium's 0.984, where the harness asks for 0.995. Float16
-    /// takes about 10% less time per mask and 60% of the GPU memory.
+    /// takes 60% of the GPU memory and is about as fast.
     const fn float16_on_gpu(self) -> bool {
         matches!(self, Self::Low)
     }

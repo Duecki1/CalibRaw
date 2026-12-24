@@ -235,7 +235,7 @@ const DENOISE_DOWNLOAD: DownloadOptions = DownloadOptions {
 /// `SessionOptions::gpu_memory_bytes`. Measured on an NVIDIA GeForce RTX
 /// 4070 Ti (driver 615.71, Linux, Vulkan) with ONNX Runtime 1.30.0 and its
 /// WebGPU plugin 0.4.0, set up as `placement` sets up sessions (bucketed
-/// buffer cache, BiRefNet's decoder splits on the CPU): the most GPU memory
+/// buffer cache, `quirks::WebGpuCpuNodes` on the CPU): the most GPU memory
 /// the process held while creating the session and running it three times,
 /// sampled through NVML every 5 ms, less the 15 MiB it held with only the
 /// provider's device, rounded up to 100 MiB. Direct3D 12 and Metal are
@@ -252,23 +252,24 @@ const fn birefnet_session(peak: u64, released_peak: u64) -> SessionOptions {
     SessionOptions::new("BiRefNet")
         .with_gpu_memory(peak)
         .with_released_gpu_memory(released_peak)
-        .with_webgpu_cpu_nodes(WebGpuCpuNodes::BiRefNetDecoderSplits)
 }
 
-/// The BiRefNet General-Lite subject model: 1024 x 1024 input, 224 MB.
+/// The BiRefNet General-Lite subject model: 1024 x 1024 input, 244 MB.
 /// `birefnet-lowQ.onnx` with its deformable convolutions rewritten by
-/// `packaging/models/birefnet_gridsample.py`. The original export peaks near
-/// 6.5 GB and overruns GPU memory under DirectML; this one peaks near 2 GB and
-/// matches it to float32 rounding. The cache filename predates the rewrite;
-/// the changed SHA-256 replaces older downloads.
+/// `packaging/models/birefnet_gridsample.py` and its constants folded by
+/// `fold_graph.py`. The original export peaks near 6.5 GB and overruns GPU
+/// memory under DirectML; the rewritten one peaks near 2 GB and matches it to
+/// float32 rounding. Folding keeps the output, apart from rounding on some
+/// CPUs, and cuts a load from 10 to 3 s on a Tab M11. The cache filename
+/// predates both; the changed SHA-256 replaces older downloads.
 const BIREFNET: ModelSpec = ModelSpec {
     id: AiModel::BiRefNet,
     feature: AiFeature::Subject,
     artifact: ModelArtifact {
         name: "BiRefNet General-Lite",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/b12d8cade706ecc856ac22b9685e26e7e37a48b5/models/briefnet/birefnet-lowQ-gridsample.onnx"),
-        sha256: "7c0194fad87cc56371054c14e3cff16ee40b095dcae1183321e6c4b5bb8e21d4",
-        bytes: 223_665_266,
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/1b36c7392c8b0017312595f831ec9d73a112c412/models/briefnet/birefnet-lowQ-gridsample-folded.onnx"),
+        sha256: "a2eaae2859c41b3a7bb44203daea05adfa7594c5ba3d74124d458717fc42ae35",
+        bytes: 243_991_469,
         cache_filename: "birefnet-general-lite.onnx",
     },
     source: ModelSource::Download {
@@ -276,28 +277,30 @@ const BIREFNET: ModelSpec = ModelSpec {
         progress_label: "BiRefNet General-Lite",
     },
     input: InputShape::Square { edge: 1024 },
-    // Measured 4557 MiB, 3536 MiB with released buffers.
-    // CPU peak: 5093 MiB with ONNX Runtime 1.24.2 on Apple Silicon,
-    // sequential execution, two threads, no arena or weight prepacking and
-    // memory patterns disabled. Rounded up; placement adds a margin before
-    // admitting the session against iOS's process memory allowance.
-    session: birefnet_session(measured_peak(4600), measured_peak(3600))
+    // The file before folding measured 4557 MiB, 3536 MiB with released
+    // buffers; beside it the folded one needs 73 and 92 MiB more.
+    // CPU peak, also before folding: 5093 MiB with ONNX Runtime 1.24.2 on
+    // Apple Silicon, sequential execution, two threads, no arena or weight
+    // prepacking and memory patterns disabled. Rounded up; placement adds a
+    // margin before admitting the session against iOS's process memory
+    // allowance.
+    session: birefnet_session(measured_peak(4700), measured_peak(3700))
         .with_cpu_memory(5300 * MIB),
     retention: ModelRetention::WhileWarm,
 };
 
 /// The same checkpoint exported at 768 x 768 by
-/// `packaging/models/birefnet_export.py` and rewritten by
-/// `birefnet_gridsample.py`, so its operators match `BIREFNET`'s. About half
-/// the inference cost; boundaries are softer and small details may drop.
+/// `packaging/models/birefnet_export.py` and then rewritten and folded like
+/// `BIREFNET`, so its operators match. About half the inference cost;
+/// boundaries are softer and small details may drop.
 const BIREFNET_LOW: ModelSpec = ModelSpec {
     id: AiModel::BiRefNetLow,
     feature: AiFeature::Subject,
     artifact: ModelArtifact {
         name: "BiRefNet General-Lite 768",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/1d4cf8f8978a66d142c9564a8d0d7547f1d87051/models/briefnet/birefnet-lite-768-gridsample.onnx"),
-        sha256: "f5c9e0044d82d9ce8023b2f3ce4b7879621361630da3ee6a78315f27f1238b85",
-        bytes: 204_958_552,
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/1b36c7392c8b0017312595f831ec9d73a112c412/models/briefnet/birefnet-lite-768-gridsample-folded.onnx"),
+        sha256: "2b4ac2a22dfe411d3ba572c29d7f078b6da7cc9b0f3cd68f880888f2b15662e5",
+        bytes: 215_510_255,
         cache_filename: "birefnet-general-lite-768.onnx",
     },
     source: ModelSource::Download {
@@ -305,16 +308,18 @@ const BIREFNET_LOW: ModelSpec = ModelSpec {
         progress_label: "BiRefNet General-Lite 768",
     },
     input: InputShape::Square { edge: 768 },
-    // Measured 3018 MiB, 2192 MiB with released buffers.
+    // The file before folding measured 3018 MiB, 2192 MiB with released
+    // buffers; beside it the folded one needs 38 and 15 MiB more.
     // CPU peak: 4643 MiB under the same configuration as BIREFNET above.
-    session: birefnet_session(measured_peak(3100), measured_peak(2200))
+    session: birefnet_session(measured_peak(3100), measured_peak(2300))
         .with_cpu_memory(4800 * MIB),
     retention: ModelRetention::WhileWarm,
 };
 
-/// `BIREFNET` converted by `packaging/models/birefnet_fp16.py` for GPU
-/// sessions. Needs about two thirds of the GPU memory on WebGPU; on CUDA its
-/// masks matched float32 with an IoU of 0.9989.
+/// `BIREFNET` before folding, converted by
+/// `packaging/models/birefnet_fp16.py` for GPU sessions. Needs about two
+/// thirds of the GPU memory on WebGPU; on CUDA its masks matched float32 with
+/// an IoU of 0.9989. No quality uses it (`SubjectMaskQuality::float16_on_gpu`).
 const BIREFNET_FP16: ModelSpec = ModelSpec {
     id: AiModel::BiRefNetFp16,
     feature: AiFeature::Subject,
@@ -331,20 +336,22 @@ const BIREFNET_FP16: ModelSpec = ModelSpec {
     },
     input: InputShape::Square { edge: 1024 },
     // Measured 2886 MiB, 2623 MiB with released buffers.
-    session: birefnet_session(measured_peak(2900), measured_peak(2700)),
+    session: birefnet_session(measured_peak(2900), measured_peak(2700))
+        .with_webgpu_cpu_nodes(WebGpuCpuNodes::BiRefNetDecoderSplits),
     retention: ModelRetention::WhileWarm,
 };
 
 /// `BIREFNET_LOW` converted by `packaging/models/birefnet_fp16.py` for GPU
-/// sessions; masks match float32 with an IoU of 0.9982.
+/// sessions; masks match float32 with an IoU of 0.9982. Its output equals
+/// that of the conversion made before folding, on the CPU and on WebGPU.
 const BIREFNET_LOW_FP16: ModelSpec = ModelSpec {
     id: AiModel::BiRefNetLowFp16,
     feature: AiFeature::Subject,
     artifact: ModelArtifact {
         name: "BiRefNet General-Lite 768",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/921ca44f562a5987306a1024d4db6ae77aa0fe86/models/briefnet/birefnet-lite-768-gridsample-fp16.onnx"),
-        sha256: "d6d1c6dc4cb451fa1e56f3cbb1035dd803e6a4fc04e5c71ca0f373d0a71f7b44",
-        bytes: 104_756_493,
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/4229da45f87c6739f8ffc999d76e976d4b6146c9/models/briefnet/birefnet-lite-768-gridsample-folded-fp16.onnx"),
+        sha256: "2e13ab18531ed31551bdab03e1c5fd2a7eb8aa00a3a2303bb4496959e746a655",
+        bytes: 108_349_015,
         cache_filename: "birefnet-general-lite-768-fp16.onnx",
     },
     source: ModelSource::Download {
@@ -352,8 +359,8 @@ const BIREFNET_LOW_FP16: ModelSpec = ModelSpec {
         progress_label: "BiRefNet General-Lite 768 (GPU)",
     },
     input: InputShape::Square { edge: 768 },
-    // Measured 1713 MiB, 1495 MiB with released buffers.
-    session: birefnet_session(measured_peak(1800), measured_peak(1500)),
+    // Measured 1751 MiB, 1556 MiB with released buffers.
+    session: birefnet_session(measured_peak(1800), measured_peak(1600)),
     retention: ModelRetention::WhileWarm,
 };
 
@@ -418,6 +425,9 @@ const DEPTH: ModelSpec = ModelSpec {
     retention: ModelRetention::WhileWarm,
 };
 
+/// SAM 2.1 Hiera Tiny's image encoder with its constants folded by
+/// `packaging/models/fold_graph.py`, which keeps its output, apart from
+/// rounding on some CPUs, and cuts a load from 4.5 to 0.9 s on a Tab M11.
 const SAM_ENCODER: ModelSpec = ModelSpec {
     id: AiModel::SamEncoder,
     feature: AiFeature::Object,
@@ -425,11 +435,11 @@ const SAM_ENCODER: ModelSpec = ModelSpec {
         name: "SAM 2.1 encoder",
         url: Some(concat!(
             "https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/",
-            "91085ce0ec322a4a7cbd20059688690218e52f9a/",
-            "models/sam2/sam2.1-hiera-tiny.encoder.onnx"
+            "1b36c7392c8b0017312595f831ec9d73a112c412/",
+            "models/sam2/sam2.1-hiera-tiny.encoder-folded.onnx"
         )),
-        sha256: "667384d1e686de6828b841ac8a24db0fafa2b3452494225f82eeedac56141230",
-        bytes: 109_471_931,
+        sha256: "af3c299ddac56d8a338b9c1210cb36b1c8f54eece428c59efe0a12b66b3f09e0",
+        bytes: 134_226_874,
         cache_filename: "sam2.1-hiera-tiny.encoder.onnx",
     },
     source: ModelSource::Download {
@@ -437,11 +447,12 @@ const SAM_ENCODER: ModelSpec = ModelSpec {
         progress_label: "SAM 2.1 encoder",
     },
     input: InputShape::Square { edge: 1024 },
-    // Measured 2088 MiB; with released buffers 1388 MiB, the decoder's
-    // session included.
+    // The file before folding measured 2088 MiB; with released buffers
+    // 1388 MiB, the decoder's session included. Beside it the folded one
+    // needs 16 and 60 MiB more.
     session: SessionOptions::new("SAM 2.1 encoder")
-        .with_gpu_memory(measured_peak(2100))
-        .with_released_gpu_memory(measured_peak(1400))
+        .with_gpu_memory(measured_peak(2200))
+        .with_released_gpu_memory(measured_peak(1500))
         .with_cpu_fallback_profile(CpuFallbackProfile::SamEncoder),
     retention: ModelRetention::WhileWarm,
 };

@@ -137,16 +137,16 @@ The results are unchanged. The old code finished an edit of the same photo with 
 
 On December 23 the AI masks were timed again with GPU AI off in Settings, the state the tablet was in. Most of the wait is loading and running the model. Phones unload a model after its job, so every mask loads it again.
 
-"Before" is the previous build, for Subject from its log of December 22 on the same photo. The model's time includes loading it.
+"Before" is the previous build, for Subject from its log of December 22 on the same photo. "After" has the session settings below, "folded" also the [models with folded constants](#models-with-folded-constants). The model's time includes loading it.
 
-| Mask, model | Model before | Model after | Job before | Job after |
-| --- | ---: | ---: | ---: | ---: |
-| Subject Medium, BiRefNet 1024 | 57.1–68.5 s | 36.7–43.3 s | 59.0–70.6 s | 38.5–45.2 s |
-| Object Low, SAM 2.1 Tiny | 23.1 s | 15.7–16.4 s | 24.3 s | 16.5–17.3 s |
-| Sky Low, SkySeg | 6.7 s | 4.6 s | 7.7 s | 5.7 s |
-| Depth Low, DA3Metric-Large | 44.3–44.5 s | 27.8–29.0 s | 49.1–49.7 s | 32.3–33.7 s |
+| Mask, model | Model before | Model after | Model folded | Job before | Job after | Job folded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Subject Medium, BiRefNet 1024 | 57.1–68.5 s | 36.7–43.3 s | 29.5–33.0 s | 59.0–70.6 s | 38.5–45.2 s | 30.4–33.7 s |
+| Object Low, SAM 2.1 Tiny | 23.1 s | 15.7–16.4 s | 12.5–13.4 s | 24.3 s | 16.5–17.3 s | 12.8–13.7 s |
+| Sky Low, SkySeg | 6.7 s | 4.6 s | – | 7.7 s | 5.7 s | – |
+| Depth Low, DA3Metric-Large | 44.3–44.5 s | 27.8–29.0 s | – | 49.1–49.7 s | 32.3–33.7 s | – |
 
-"Update AI results" on the heavy edit of the previous section (subject, depth, two objects) took 107 s with at most 1813 MiB of RSS and swap and 441 MiB available. Android ended two background apps. The 158 s of the previous section are not comparable: that run needed two subject passes, this one, with the photo tilted slightly, needed one. No run logged `UI thread held for`.
+Before the folded models, "Update AI results" on the heavy edit of the previous section (subject, depth, two objects) took 107 s with at most 1813 MiB of RSS and swap and 441 MiB available. Android ended two background apps. The 158 s of the previous section are not comparable: that run needed two subject passes, this one, with the photo tilted slightly, needed one. No run logged `UI thread held for`.
 
 Two session settings changed (`ConstrainedCpuSessions` in calibraw-ai):
 
@@ -168,13 +168,44 @@ In the app the fastest measured BiRefNet 1024 run took 27.2 s without loading, a
 
 ### Models with folded constants
 
-BiRefNet's 14,780 nodes and SAM's 2,720 are mostly shape arithmetic and tables that ONNX Runtime computes on every load. `packaging/models/fold_graph.py` computes them once and stores the result. The outputs are identical on the desktop, and BiRefNet 1024's also on the tablet. **The app does not use these files yet:** they have to be published and entered in the registry first.
+BiRefNet's 14,780 nodes and SAM's 2,720 are mostly shape arithmetic and tables that ONNX Runtime computes on every load. `packaging/models/fold_graph.py` computes them once and stores the result; the app downloads those files since December 24. The separate program loaded and ran them on the tablet:
 
-| Model | Load, published file | Load, folded file | Run, folded file | File size |
-| --- | ---: | ---: | ---: | ---: |
-| BiRefNet 1024 | 9.4 s | 2.2–3.9 s | 22.1–22.7 s | 244 MB instead of 224 MB |
-| BiRefNet 768 | 9.6 s | 2.6 s | 12.6 s | 215 MB instead of 205 MB |
-| SAM 2.1 Tiny encoder | 4.4 s | 0.8 s | 9.0 s | 134 MB instead of 109 MB |
+| Model | Load, before | Load, folded | Run, before | Run, folded | Peak RSS | File size |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| BiRefNet 1024 | 10.2 s | 2.9–3.6 s | 22.6 s | 23.2 s | 1231 instead of 1315 MiB | 244 instead of 224 MB |
+| BiRefNet 768 | 8.7 s | 3.5 s | 13.0 s | 12.9 s | – | 215 instead of 205 MB |
+| SAM 2.1 Tiny encoder | 4.5–4.8 s | 0.9–1.5 s | 9.3–9.6 s | 9.0–9.3 s | 790 instead of 836 MiB | 134 instead of 109 MB |
+
+On the tablet BiRefNet 768's output is identical and SAM's features differ by at most 0.00001. On the desktop CPU the subject and object parity cases are bit-identical.
+
+The script switches ONNX Runtime's operator fusions off, so the files keep the published operators and Windows can still run the SAM encoder unfused (`sam_encoder_cpu_needs_unfused_graph`). Files with the fusions stored loaded 0.6 s (BiRefNet) and 0.1 s (SAM) sooner.
+
+On the desktop GPU (RTX 4070 Ti, WebGPU) BiRefNet no longer cuts its patches on the CPU:
+
+| Model time with loading, desktop GPU | Before | Folded |
+| --- | ---: | ---: |
+| Subject Low (float16) | 2.6 s | 0.9 s |
+| Subject Medium | 2.7 s | 1.1 s |
+| Subject High | 3.4 s | 1.2 s |
+| SAM 2.1 Tiny encoder | 1.2–1.3 s | 0.4 s |
+
+Subject Low's float16 file is converted from the folded float32 one. Its output equals the previous file's on the CPU and the GPU. The HQ-SAM encoder is not folded: it would save 1.9 s on the desktop for a new download of 850 MB.
+
+Limited to two cores of the desktop's Ryzen 7 5700X3D, the models took:
+
+| Model time with loading, two cores | Before | Folded |
+| --- | ---: | ---: |
+| Subject Low, CPU | 2.9–3.3 s | 1.9–2.0 s |
+| Subject Medium, CPU | 4.2–4.6 s | 3.2 s |
+| SAM 2.1 Tiny encoder, CPU | 1.9 s | 0.9 s |
+| Subject Low, GPU | 2.6–2.7 s | 0.9 s |
+| Subject Medium, GPU | 2.8 s | 1.1 s |
+
+No integrated GPU has been measured.
+
+### One SAM load per object job
+
+An object whose mask reaches the edge of its crop runs again on a larger crop, up to three times. Phones unloaded the encoder and the decoder after each run, so each crop loaded both again. The job now keeps its CPU sessions until it ends (`SamSessions`). An object with three crops loaded each model once instead of three times, 1.8 s instead of 4.5 s of loading with the folded encoder. The decoder beside the encoder raised the app's peak from 1768 to 1805 MiB.
 
 ### Tried and not used
 

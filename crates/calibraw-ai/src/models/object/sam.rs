@@ -2,19 +2,61 @@
 
 use super::{
     mask_model_retention, normalized_rgb_input, select_sam_candidate, ObjectCropRect,
-    ObjectInferenceCache, ObjectMaskQuality, ObjectPromptSet, SamTensorData, SAM21_MASK_INPUT_SIZE,
+    ObjectInferenceCache, ObjectModels, ObjectPromptSet, SamTensorData, SAM21_MASK_INPUT_SIZE,
     SAM21_MAX_PROMPTS, SAM21_MODEL_SIZE,
 };
+use crate::config::{MemoryClass, CAPABILITIES};
 use crate::placement::{quirks, FallbackSession};
-use crate::slot::with_model_session;
+use crate::registry::AiModel;
+use crate::slot::{acquire_model_session, ModelSessionGuard};
 use anyhow::{Context, Result};
 use image::{ImageBuffer, Rgba};
 use ort::value::Tensor;
 use std::path::Path;
 
+/// The SAM sessions of one object job. Drop it before the job runs a model
+/// outside SAM: a lease it holds keeps the model slot locked.
+pub(super) struct SamSessions<'a> {
+    models: &'a ObjectModels,
+    held: Option<ModelSessionGuard>,
+}
+
+impl<'a> SamSessions<'a> {
+    pub(super) fn new(models: &'a ObjectModels) -> Self {
+        Self { models, held: None }
+    }
+
+    /// Runs `run` on the session of `model`. Where mask models unload after
+    /// each lease (phones), CPU sessions stay leased until the job ends, so a
+    /// crop that grows does not load the encoder and the decoder again. The
+    /// decoder adds 37 MiB to the encoder's peak on a Tab M11. A GPU session
+    /// is released after its run, so the next one is placed with its memory
+    /// free.
+    fn run<T>(
+        &mut self,
+        model: AiModel,
+        path: &Path,
+        run: impl FnOnce(&mut FallbackSession) -> Result<T>,
+    ) -> Result<T> {
+        let options = model.spec().session;
+        let retention = mask_model_retention(quirks::sam_sessions_may_stay_warm());
+        let mut lease = match self.held.take() {
+            Some(mut lease) => {
+                lease.switch_to(model, path, options, retention)?;
+                lease
+            }
+            None => acquire_model_session(model, path, options, retention)?,
+        };
+        let output = run(&mut lease)?;
+        if CAPABILITIES.memory == MemoryClass::Constrained && !lease.on_gpu() {
+            self.held = Some(lease);
+        }
+        Ok(output)
+    }
+}
+
 pub(super) fn encode_sam_image(
-    quality: ObjectMaskQuality,
-    encoder_path: &Path,
+    sessions: &mut SamSessions<'_>,
     resized: &ImageBuffer<Rgba<u8>, Vec<u8>>,
     source_width: u32,
     source_height: u32,
@@ -31,14 +73,11 @@ pub(super) fn encode_sam_image(
     ))
     .context("create SAM 2.1 encoder input")?;
 
-    let encoder = quality.encoder();
-    let tensors = with_model_session(
-        encoder,
-        encoder_path,
-        encoder.spec().session,
-        mask_model_retention(quirks::sam_sessions_may_stay_warm()),
-        |session| run_sam_encoder(session, input),
-    )?;
+    let models = sessions.models;
+    let quality = models.quality;
+    let tensors = sessions.run(quality.encoder(), &models.encoder, |session| {
+        run_sam_encoder(session, input)
+    })?;
 
     Ok(ObjectInferenceCache {
         quality,
@@ -168,8 +207,7 @@ pub(super) struct DecodedSamMask {
 }
 
 pub(super) fn decode_sam_mask(
-    quality: ObjectMaskQuality,
-    decoder_path: &Path,
+    sessions: &mut SamSessions<'_>,
     cache: &ObjectInferenceCache,
     prompt_set: &ObjectPromptSet,
     use_previous_mask: bool,
@@ -220,27 +258,21 @@ pub(super) fn decode_sam_mask(
     let has_mask = Tensor::from_array(([1usize], vec![if use_previous_mask { 1.0 } else { 0.0 }]))
         .context("create SAM previous-mask flag")?;
 
-    let decoder = quality.decoder();
-    let (masks, scores) = with_model_session(
-        decoder,
-        decoder_path,
-        decoder.spec().session,
-        mask_model_retention(quirks::sam_sessions_may_stay_warm()),
-        |session| {
-            run_sam_decoder(
-                session,
-                SamDecoderInputs {
-                    image_embedding,
-                    high_res_0,
-                    high_res_1,
-                    point_coords,
-                    point_labels,
-                    mask_input,
-                    has_mask,
-                },
-            )
-        },
-    )?;
+    let models = sessions.models;
+    let (masks, scores) = sessions.run(models.quality.decoder(), &models.decoder, |session| {
+        run_sam_decoder(
+            session,
+            SamDecoderInputs {
+                image_embedding,
+                high_res_0,
+                high_res_1,
+                point_coords,
+                point_labels,
+                mask_input,
+                has_mask,
+            },
+        )
+    })?;
     select_sam_candidate(masks, scores, prompt_set, cache)
 }
 

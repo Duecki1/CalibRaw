@@ -9,14 +9,17 @@ as nodes. ONNX Runtime folds them each time it creates a session, and a phone
 creates one for every job. On a Lenovo Tab M11 (Helio G88, ONNX Runtime 1.30.0)
 session creation falls
 
-- from 9.4 to 2.2 s for BiRefNet General-Lite (14,780 nodes to 2,196),
-- from 4.3 to 0.8 s for the SAM 2.1 Tiny encoder (2,720 nodes to 512).
+- from 10 to 3 s for BiRefNet General-Lite (14,780 nodes to 2,198),
+- from 4.5 to 0.9 s for the SAM 2.1 Tiny encoder (2,720 nodes to 505).
 
 Two steps, neither of which changes a weight:
 
-1. ONNX Runtime's basic graph optimizations: constant folding, removal of
-   redundant nodes and MatMul + Add as Gemm. They write standard ONNX
-   operators only, so every execution provider can still run the result.
+1. ONNX Runtime's basic graph optimizations without those that change the
+   arithmetic or the layout (`FUSIONS`): constant folding and the removal of
+   redundant nodes. The result keeps the published model's own operators, so
+   each device fuses them for its provider as before, or not at all:
+   CalibRaw's Windows CPU sessions of the SAM encoder run unfused
+   (`quirks::sam_encoder_cpu_needs_unfused_graph`).
 2. BiRefNet's decoder cuts the photo into a grid of patches with a Split per
    column, a Split per row, an Unsqueeze per patch and one Concat
    (`get_patches_batch` in BiRefNet's models/birefnet.py), 1,361 patches in
@@ -41,25 +44,49 @@ import onnx
 import onnxruntime
 from onnx import helper, numpy_helper, shape_inference
 
+# ONNX Runtime's basic optimizations that fuse operators or move transposes, by
+# the names their classes give in onnxruntime/core/optimizer (1.30.0); it
+# ignores unknown names. Leaving them to each load costs a Tab M11 0.6 s for
+# BiRefNet and 0.1 s for the SAM encoder.
+FUSIONS = [
+    "MatMulAddFusion",
+    "TransposeOptimizer",
+    "SliceConcatToSpaceToDepthFusion",
+    "GeluFusionL1",
+    "LayerNormFusionL1",
+    "DivMulFusion",
+    "FuseReluClip",
+    "GemmSumFusion",
+    "GemmTransposeFusion",
+    "ConvAddFusion",
+    "ConvMulFusion",
+    "ConvBNFusion",
+    "Pad_Fusion",
+    "MatMul_BatchNormalization_Fusion",
+]
+
 # Largest difference accepted between the outputs of both files, relative to
 # the largest magnitude of the output.
 TOLERANCE = 1e-4
 
 
-def cpu_session(path, level, optimized_path=None):
+def cpu_session(path, level, optimized_path=None, disabled=()):
     options = onnxruntime.SessionOptions()
     options.graph_optimization_level = level
     options.log_severity_level = 3
     if optimized_path is not None:
         options.optimized_model_filepath = optimized_path
-    return onnxruntime.InferenceSession(path, options, providers=["CPUExecutionProvider"])
+    return onnxruntime.InferenceSession(
+        path, options, providers=["CPUExecutionProvider"], disabled_optimizers=list(disabled)
+    )
 
 
 def fold_constants(source):
-    """The model at `source` after ONNX Runtime's basic optimizations."""
+    """The model at `source` with its constant nodes folded."""
     with tempfile.TemporaryDirectory() as folder:
         folded = os.path.join(folder, "folded.onnx")
-        cpu_session(source, onnxruntime.GraphOptimizationLevel.ORT_ENABLE_BASIC, folded)
+        level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_BASIC
+        cpu_session(source, level, folded, FUSIONS)
         return onnx.load(folded)
 
 
@@ -202,6 +229,24 @@ def drop_unused_domains(model):
     model.opset_import.extend(imports)
 
 
+def operators(graph):
+    """The operators of `graph` and of the branches of its If nodes."""
+    found = set()
+    for node in graph.node:
+        found.add(node.op_type)
+        for attribute in node.attribute:
+            if attribute.type == onnx.AttributeProto.GRAPH:
+                found |= operators(attribute.g)
+    return found
+
+
+def check_operators(source, model):
+    """Fails when a fusion missing from `FUSIONS` added an operator."""
+    added = operators(model.graph) - operators(source.graph) - {"Reshape", "Transpose"}
+    if added:
+        raise ValueError(f"the folded graph has operators the source has not: {added}")
+
+
 def check_outputs(source, result):
     level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
     sessions = [cpu_session(path, level) for path in (source, result)]
@@ -223,14 +268,15 @@ def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     source, result = sys.argv[1:]
-    before = len(onnx.load(source, load_external_data=False).graph.node)
+    published = onnx.load(source, load_external_data=False)
     model = fold_constants(source)
     cuts = rewrite_patch_cuts(model)
     drop_unused_domains(model)
+    check_operators(published, model)
     del model.graph.value_info[:]
     onnx.checker.check_model(model)
     onnx.save(model, result)
-    print(f"{before} nodes to {len(model.graph.node)}, {cuts} patch cuts rewritten")
+    print(f"{len(published.graph.node)} nodes to {len(model.graph.node)}, {cuts} patch cuts rewritten")
     check_outputs(source, result)
 
 

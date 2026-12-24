@@ -319,6 +319,7 @@ fn infer_object_mask(
     );
     let prompts = &prompt_set.prompts;
     let supplied_cache = request.cache;
+    let mut sessions = SamSessions::new(models);
     let mut last_result = None;
 
     for expansion in 0..3 {
@@ -353,8 +354,7 @@ fn infer_object_mask(
         } else {
             (
                 encode_sam_image(
-                    models.quality,
-                    &models.encoder,
+                    &mut sessions,
                     &resized,
                     request.source_width,
                     request.source_height,
@@ -363,13 +363,7 @@ fn infer_object_mask(
                 false,
             )
         };
-        let decoded = decode_sam_mask(
-            models.quality,
-            &models.decoder,
-            &features,
-            &prompt_set,
-            previous_logits,
-        )?;
+        let decoded = decode_sam_mask(&mut sessions, &features, &prompt_set, previous_logits)?;
         let touches_border =
             mask_touches_crop_border(&decoded.probabilities, decoded.width, decoded.height);
         last_result = Some((crop, resized, features, decoded));
@@ -380,6 +374,7 @@ fn infer_object_mask(
             break;
         }
     }
+    drop(sessions);
 
     let (crop, resized_guidance, mut cache, decoded) =
         last_result.context("SAM 2.1 produced no object-mask candidate")?;

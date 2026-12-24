@@ -59,10 +59,12 @@ pub(crate) enum ModelRetention {
 /// The models the slot holds together: they load beside each other and
 /// unload as one. SAM's encoder and decoder are one unit: an object job runs
 /// the encoder for each new crop and the decoder after it, so held apart
-/// they would unload and load each other on every crop. FLUX's three models
-/// are one unit so that a Remove job with GPU room for all of them keeps them
-/// loaded through its passes ([`ModelSessionGuard::switch_to`]); its leases
-/// are otherwise one-shot, so each model still loads alone.
+/// they would unload and load each other on every crop; where leases are
+/// one-shot, the job keeps one for its CPU sessions (`SamSessions`). FLUX's
+/// three models are one unit so that a Remove job with GPU room for all of
+/// them keeps them loaded through its passes
+/// ([`ModelSessionGuard::switch_to`]); its leases are otherwise one-shot, so
+/// each model still loads alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LoadUnit {
     Model(AiModel),

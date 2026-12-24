@@ -4,7 +4,9 @@
 Usage: python3 packaging/models/birefnet_fp16.py INPUT.onnx OUTPUT.onnx
 
 INPUT is the output of birefnet_gridsample.py (birefnet-lowQ-gridsample.onnx or
-birefnet-lite-768-gridsample.onnx). Weights and activations become float16,
+birefnet-lite-768-gridsample.onnx), or that file after fold_graph.py, which
+loads and runs faster and gives the same output. Fold before converting: ONNX
+Runtime has few float16 kernels for the CPU and would store casts. Weights and activations become float16,
 which halves the GPU memory a subject mask needs and lets RTX tensor cores run
 it. Inputs and outputs stay float32, so CalibRaw feeds both precisions the
 same tensors.
@@ -19,7 +21,7 @@ and the mask matches float32 with an IoU of 0.9989 (mean alpha difference
 this model only for GPU sessions.
 
 Requires: onnx 1.22, onnxconverter-common 1.16.0. Output is deterministic;
-record its size and SHA-256 in crates/calibraw-ai/src/ai_masks.rs.
+record its size and SHA-256 in crates/calibraw-ai/src/registry/mod.rs.
 """
 
 import sys
