@@ -26,7 +26,7 @@ use std::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AiDownloads {
     /// The job's own models.
-    pub model: bool,
+    pub models: ModelFiles,
     /// The automatic ONNX Runtime.
     pub runtime: bool,
 }
@@ -34,9 +34,29 @@ pub struct AiDownloads {
 impl AiDownloads {
     /// For a job that runs without asking: nothing downloads.
     pub const NONE: Self = Self {
-        model: false,
+        models: ModelFiles::Installed,
         runtime: false,
     };
+}
+
+/// Which files an AI job may run its models from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModelFiles {
+    /// The current files, which must be installed.
+    #[default]
+    Installed,
+    /// The current files, downloading those that are missing.
+    Download,
+    /// Installed files only, also those that current files replaced, which
+    /// the user chose to keep using.
+    /// migration: remove in v1.9.0, with `registry::previous`.
+    Previous,
+}
+
+impl ModelFiles {
+    pub fn may_download(self) -> bool {
+        self == Self::Download
+    }
 }
 
 /// What a running AI job reports: `T` is its result, `P` its own progress.
@@ -84,17 +104,12 @@ impl<T, P> JobContext<T, P> {
         let _ = self.events.send(AiJobEvent::Progress(progress));
     }
 
-    /// Makes sure a verified copy of `spec`'s model is at `path`, downloading
-    /// it when allowed and stopping when the job is cancelled.
-    pub(crate) fn install(
-        &self,
-        spec: &ModelSpec,
-        path: &Path,
-        allow_download: bool,
-    ) -> Result<()> {
+    /// Makes sure a verified copy of `spec`'s model that `files` allows is at
+    /// `path`, stopping when the job is cancelled.
+    pub(crate) fn install(&self, spec: &ModelSpec, path: &Path, files: ModelFiles) -> Result<()> {
         spec.ensure_installed(
             path,
-            allow_download,
+            files,
             |progress| self.download_progress(progress),
             || self.ensure_not_cancelled(),
         )
@@ -105,11 +120,11 @@ impl<T, P> JobContext<T, P> {
         &self,
         package: &ModelInstallSpec,
         path: &Path,
-        allow_download: bool,
+        files: ModelFiles,
     ) -> Result<()> {
         package.ensure_installed(
             path,
-            allow_download,
+            files.may_download(),
             |progress| self.download_progress(progress),
             || self.ensure_not_cancelled(),
         )

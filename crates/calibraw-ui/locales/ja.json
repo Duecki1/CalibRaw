@@ -2523,5 +2523,7 @@
   "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "{photo}の保存済み編集内容を読み取れません。続行すると、編集内容なしで書き出されます。",
   "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "{count}枚の写真の保存済み編集内容を読み取れません。続行すると、編集内容なしで書き出されます。",
   "{name}: the saved edits could not be read: {error}": "{name}：保存済みの編集内容を読み取れませんでした：{error}",
-  "Could not save edits": "編集内容を保存できませんでした"
+  "Could not save edits": "編集内容を保存できませんでした",
+  "Use old model for now": "今は古いモデルを使用",
+  "This model was updated to load faster. If you are offline, you can use the old one for now.": "このモデルは、より速く読み込めるように更新されました。オフラインの場合は、当面は古いモデルを使用できます。"
 }

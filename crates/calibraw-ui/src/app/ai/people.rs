@@ -612,7 +612,7 @@ impl CalibRawApp {
         });
         // The consent gate checked the models just before: a download was
         // allowed exactly when they were missing.
-        let phase = if downloads.model {
+        let phase = if downloads.models.may_download() {
             tr("Preparing people models…")
         } else if analysis.is_none() {
             tr("Finding people…")

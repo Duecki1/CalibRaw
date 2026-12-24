@@ -2523,5 +2523,7 @@
   "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "无法读取 {photo} 已保存的编辑。如果继续，将不应用这些编辑导出该照片。",
   "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "无法读取 {count} 张照片已保存的编辑。如果继续，将不应用这些编辑导出这些照片。",
   "{name}: the saved edits could not be read: {error}": "{name}：无法读取已保存的编辑：{error}",
-  "Could not save edits": "无法保存编辑"
+  "Could not save edits": "无法保存编辑",
+  "Use old model for now": "暂时使用旧模型",
+  "This model was updated to load faster. If you are offline, you can use the old one for now.": "此模型已更新，加载更快。如果你处于离线状态，可以暂时使用旧模型。"
 }

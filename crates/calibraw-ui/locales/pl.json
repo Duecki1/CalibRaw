@@ -2521,5 +2521,7 @@
   "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "Nie można odczytać zapisanych edycji zdjęcia {photo}. Jeśli będziesz kontynuować, zostanie ono wyeksportowane bez nich.",
   "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "Nie można odczytać zapisanych edycji zdjęć (liczba: {count}). Jeśli będziesz kontynuować, zostaną one wyeksportowane bez nich.",
   "{name}: the saved edits could not be read: {error}": "{name}: nie udało się odczytać zapisanych edycji: {error}",
-  "Could not save edits": "Nie udało się zapisać edycji"
+  "Could not save edits": "Nie udało się zapisać edycji",
+  "Use old model for now": "Na razie użyj starego modelu",
+  "This model was updated to load faster. If you are offline, you can use the old one for now.": "Ten model zaktualizowano, aby wczytywał się szybciej. Jeśli jesteś offline, możesz na razie używać starego."
 }

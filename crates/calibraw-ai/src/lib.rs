@@ -18,12 +18,12 @@ pub use config::{
     configure, gpu_ai_memory_sufficient, update, AiConfig, AiConfigChange, GpuIdentity,
     RuntimeSource, Sha256,
 };
-pub use jobs::{AiDownloads, AiJobEvent};
+pub use jobs::{AiDownloads, AiJobEvent, ModelFiles};
 pub use placement::{
     ai_acceleration_enabled, ai_session_statuses, end_gpu_job_records, gpu_ai_activity,
     gpu_job_in_progress, take_ai_gpu_device_loss, AiSessionStatus, CpuReason, GpuAiActivity,
     GpuBuffers, GpuProvider, Placement,
 };
-pub use registry::install::ModelDownloadProgress;
+pub use registry::install::{ModelDownloadProgress, ModelPresence};
 pub use registry::{AiFeature, InputShape, ModelInfo};
 pub use slot::{release_idle_gpu_session, set_warm_ai_features, AiFeatureSet};

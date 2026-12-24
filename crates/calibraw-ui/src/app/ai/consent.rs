@@ -1,6 +1,6 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
-use calibraw_ai::AiFeature;
+use calibraw_ai::{AiDownloads, AiFeature, ModelFiles, ModelPresence};
 
 const ARTIFACTS_URL: &str = "https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models";
 
@@ -20,6 +20,16 @@ struct AiJobDescription {
     terms: Option<(&'static str, &'static str)>,
     /// Wording for re-running the model behind an edit that is already on.
     restore: Option<AiRestorePrompt>,
+}
+
+/// The button pressed in the consent dialog.
+#[derive(Clone, Copy)]
+enum ConsentChoice {
+    Accept,
+    /// Run the models' previous files instead of downloading.
+    /// migration: remove in v1.9.0, with `AiState::previous_models`.
+    UsePrevious,
+    Decline,
 }
 
 struct AiRestorePrompt {
@@ -288,7 +298,7 @@ impl CalibRawApp {
     ) {
         let Some(AiConsent {
             feature,
-            model_download_needed,
+            model,
             runtime_download_needed,
             origin,
             requester,
@@ -296,6 +306,9 @@ impl CalibRawApp {
         else {
             return;
         };
+        let model_download_needed = model != ModelPresence::Current;
+        // Without the runtime, the old model does not run either.
+        let previous_usable = model == ModelPresence::Previous && !runtime_download_needed;
         let description = self.describe_ai_job(feature);
         let download_needed = model_download_needed || runtime_download_needed;
         let restore = description
@@ -317,7 +330,7 @@ impl CalibRawApp {
         // Validated before asking; this only follows a runtime choice the
         // dialog's warning asks for, without probing or reporting every frame.
         let runtime_ready = self.ai_runtime_selected();
-        let mut action = moduwu_design::DialogAction::None;
+        let mut choice = None;
         moduwu_design::Dialog::new("ai-consent", title)
             .size(moduwu_design::DialogSize::Wide)
             .show_with_footer(
@@ -334,6 +347,11 @@ impl CalibRawApp {
                             model_download_needed,
                             runtime_download_needed,
                         );
+                    }
+                    if previous_usable {
+                        ui.label(tr(
+                            "This model was updated to load faster. If you are offline, you can use the old one for now.",
+                        ));
                     }
                     if let Some((license, url)) =
                         description.terms.filter(|_| model_download_needed)
@@ -363,19 +381,53 @@ impl CalibRawApp {
                         None => tr("Continue"),
                     };
                     let decline = restore.map_or(tr("Cancel"), |restore| restore.decline);
-                    action = Self::show_ai_consent_buttons(ui, decline, accept, runtime_ready);
+                    let accept = ui.add_enabled_ui(runtime_ready, |ui| {
+                        moduwu_design::primary_action_button(ui, accept)
+                    });
+                    if accept.inner.clicked() {
+                        choice = Some(ConsentChoice::Accept);
+                    }
+                    if previous_usable
+                        && moduwu_design::secondary_button_enabled(
+                            ui,
+                            runtime_ready,
+                            tr("Use old model for now"),
+                        )
+                        .clicked()
+                    {
+                        choice = Some(ConsentChoice::UsePrevious);
+                    }
+                    if moduwu_design::secondary_button(ui, decline).clicked()
+                        || moduwu_design::dialog_keyboard_action(
+                            ui,
+                            moduwu_design::DialogKeyboard::CLOSE_ONLY,
+                            runtime_ready,
+                        ) == moduwu_design::DialogAction::Cancel
+                    {
+                        choice = Some(ConsentChoice::Decline);
+                    }
                 },
             );
-        let answer = match action {
+        let answer = match choice {
             // The job may download exactly what the dialog showed.
-            moduwu_design::DialogAction::Confirm => AiConsentAnswer::Accepted {
-                downloads: calibraw_ai::AiDownloads {
-                    model: model_download_needed,
+            Some(ConsentChoice::Accept) => AiConsentAnswer::Accepted {
+                downloads: AiDownloads {
+                    models: if model_download_needed {
+                        ModelFiles::Download
+                    } else {
+                        self.installed_models(feature).models
+                    },
                     runtime: runtime_download_needed,
                 },
             },
-            moduwu_design::DialogAction::Cancel => AiConsentAnswer::Declined,
-            moduwu_design::DialogAction::None => return,
+            Some(ConsentChoice::UsePrevious) => {
+                self.ai.previous_models = self.ai.previous_models.with(feature);
+                AiConsentAnswer::Accepted {
+                    downloads: self.installed_models(feature),
+                }
+            }
+            Some(ConsentChoice::Decline) => AiConsentAnswer::Declined,
+            None => return,
         };
         match (requester, answer) {
             (AiConsentRequester::Editor, AiConsentAnswer::Accepted { downloads }) => {

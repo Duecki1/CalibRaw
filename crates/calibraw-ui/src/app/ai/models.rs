@@ -177,24 +177,6 @@ impl CalibRawApp {
         }
     }
 
-    /// The decline and accept buttons of the local-AI consent dialog; accept is
-    /// enabled only while the runtime is usable.
-    pub(in crate::app) fn show_ai_consent_buttons(
-        ui: &mut egui::Ui,
-        decline_label: &str,
-        accept_label: &str,
-        accept_enabled: bool,
-    ) -> moduwu_design::DialogAction {
-        moduwu_design::dialog_confirmation_actions(
-            ui,
-            decline_label,
-            accept_label,
-            accept_enabled,
-            false,
-            moduwu_design::DialogKeyboard::CLOSE_ONLY,
-        )
-    }
-
     /// Privacy statement and links shared by all four local-AI consent dialogs.
     pub(in crate::app) fn show_hugging_face_privacy(
         ui: &mut egui::Ui,

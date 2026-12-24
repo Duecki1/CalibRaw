@@ -322,7 +322,11 @@ impl CalibRawApp {
         self.inpaint.pending_remove = Some(RemoveSelection::Area(self.inpaint.draft.clone()));
         self.inpaint.pending_retouch = None;
         if self.ai_job_may_start(AiFeature::Remove) {
-            self.start_ai_job(AiFeature::Remove, AiDownloads::NONE, frame);
+            self.start_ai_job(
+                AiFeature::Remove,
+                self.installed_models(AiFeature::Remove),
+                frame,
+            );
         }
     }
 
@@ -607,14 +611,11 @@ impl CalibRawApp {
                 Err(error) => {
                     if error.contains("consent to its download again") {
                         self.inpaint.pending_remove = pending_remove;
-                        let runtime_download_needed = self.automatic_onnx_runtime_download_needed();
-                        self.ai.consent = Some(AiConsent {
-                            feature: AiFeature::Remove,
-                            model_download_needed: self.model_download_needed(AiFeature::Remove),
-                            runtime_download_needed,
-                            origin: AiJobOrigin::Requested,
-                            requester: AiConsentRequester::Editor,
-                        });
+                        self.ai.consent = Some(self.ai_consent(
+                            AiFeature::Remove,
+                            AiJobOrigin::Requested,
+                            AiConsentRequester::Editor,
+                        ));
                         self.ui.notice = Some(
                             tr_fmt("{model} needs to be installed or re-verified before Remove can continue.", &[("model", &self.ai.ai_remove_quality.label())]),
                         );
@@ -667,7 +668,7 @@ mod tests {
             app.inpaint.selected_strokes.select_all(&[0]);
             app.ai.consent = Some(AiConsent {
                 feature: AiFeature::Remove,
-                model_download_needed: false,
+                model: calibraw_ai::ModelPresence::Current,
                 runtime_download_needed: false,
                 origin: AiJobOrigin::Requested,
                 requester: AiConsentRequester::Editor,

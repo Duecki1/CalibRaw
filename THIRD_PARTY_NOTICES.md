@@ -285,7 +285,9 @@ The float32 BiRefNet models and the SAM 2.1 Hiera Tiny encoder are the
 published ONNX files with constant nodes computed ahead of time by
 `packaging/models/fold_graph.py`; their weights are unchanged. The float16
 BiRefNet model at 768 pixels is converted from the folded one by
-`packaging/models/birefnet_fp16.py`.
+`packaging/models/birefnet_fp16.py`. Big-LaMa is the Carve LaMa-ONNX file with
+its batch size fixed at 1 and constant nodes computed ahead of time by
+`packaging/models/fold_graph.py`; its weights are unchanged.
 
 The people models are exported by `packaging/models/rfdetr_seg_export.py`
 from Roboflow's RF-DETR-Seg Medium COCO checkpoint (`rfdetr` 1.11.2) and by

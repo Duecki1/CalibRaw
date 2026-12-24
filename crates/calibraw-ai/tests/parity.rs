@@ -60,8 +60,8 @@ use calibraw_ai::pipeline::{
     RemoveBrushStroke, RemoveEditState, RemoveSelection, SceneCamera, SceneDepth,
 };
 use calibraw_ai::{
-    AiConfigChange, AiDownloads, AiJobEvent, AiSessionStatus, CpuReason, Placement, RuntimeSource,
-    Sha256,
+    AiConfigChange, AiDownloads, AiJobEvent, AiSessionStatus, CpuReason, ModelFiles, Placement,
+    RuntimeSource, Sha256,
 };
 use calibraw_gpu::wgpu;
 use calibraw_gpu::{
@@ -553,7 +553,11 @@ impl Harness {
     /// ONNX Runtime; otherwise both must be installed.
     fn downloads(&self) -> AiDownloads {
         AiDownloads {
-            model: self.download,
+            models: if self.download {
+                ModelFiles::Download
+            } else {
+                ModelFiles::Installed
+            },
             runtime: self.download,
         }
     }

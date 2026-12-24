@@ -2523,5 +2523,7 @@
   "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "No se pueden leer las ediciones guardadas de {photo}. Si continúas, la foto se exportará sin ellas.",
   "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "No se pueden leer las ediciones guardadas de {count} fotos. Si continúas, se exportarán sin ellas.",
   "{name}: the saved edits could not be read: {error}": "{name}: no se pudieron leer las ediciones guardadas: {error}",
-  "Could not save edits": "Ediciones no guardadas"
+  "Could not save edits": "Ediciones no guardadas",
+  "Use old model for now": "Usar el modelo anterior por ahora",
+  "This model was updated to load faster. If you are offline, you can use the old one for now.": "Este modelo se ha actualizado para cargarse más rápido. Si no tienes conexión, puedes usar el anterior por ahora."
 }

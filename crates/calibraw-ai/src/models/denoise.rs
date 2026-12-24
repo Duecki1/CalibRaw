@@ -1,7 +1,7 @@
 //! Greycard denoising of Bayer and X-Trans RAWs, and the result saved next to
 //! the RAW.
 
-use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobContext, JobKind};
+use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobContext, JobKind, ModelFiles};
 use crate::registry::artifact::install_artifact_from_reader;
 use crate::registry::{
     AiModel, ModelSource, ModelSpec, GREYCARD_BEST_PACKAGE, GREYCARD_FAST_PACKAGE,
@@ -175,7 +175,7 @@ pub fn spawn_ai_denoise(
             total: 0,
         });
         let model_dir = model_dir.join(quality.cache_folder());
-        ensure_models(quality, &model_dir, downloads.model, job)?;
+        ensure_models(quality, &model_dir, downloads.models, job)?;
         job.ensure_not_cancelled()?;
         job.progress(AiDenoiseProgress::Phase {
             phase: "Starting AI runtime",
@@ -282,7 +282,7 @@ fn ensure_not_cancelled(cancellation: &AtomicBool) -> Result<()> {
 fn ensure_models(
     quality: AiDenoiseQuality,
     model_dir: &Path,
-    allow_download: bool,
+    files: ModelFiles,
     job: &JobContext<AiDenoisedImage, AiDenoiseProgress>,
 ) -> Result<()> {
     let models = quality.models().map(AiModel::spec);
@@ -296,7 +296,7 @@ fn ensure_models(
         .with_context(|| format!("create AI denoise model cache {}", model_dir.display()))?;
 
     let package = model_dir.join(quality.package().artifact.cache_filename);
-    job.install_package(quality.package(), &package, allow_download)?;
+    job.install_package(quality.package(), &package, files)?;
     job.ensure_not_cancelled()?;
     job.progress(AiDenoiseProgress::Phase {
         phase: "Extracting AI denoise models",

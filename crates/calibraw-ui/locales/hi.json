@@ -2523,5 +2523,7 @@
   "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "{photo} के सहेजे गए संपादन पढ़े नहीं जा सकते। जारी रखने पर फ़ोटो उनके बिना निर्यात होगी।",
   "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "{count} फ़ोटो के सहेजे गए संपादन पढ़े नहीं जा सकते। जारी रखने पर वे उनके बिना निर्यात होंगी।",
   "{name}: the saved edits could not be read: {error}": "{name}: सहेजे गए संपादन पढ़े नहीं जा सके: {error}",
-  "Could not save edits": "संपादन सहेजे नहीं जा सके"
+  "Could not save edits": "संपादन सहेजे नहीं जा सके",
+  "Use old model for now": "अभी पुराने मॉडल का उपयोग करें",
+  "This model was updated to load faster. If you are offline, you can use the old one for now.": "इस मॉडल को तेज़ी से लोड होने के लिए अपडेट किया गया है। अगर आप ऑफ़लाइन हैं, तो अभी पुराने मॉडल का उपयोग कर सकते हैं।"
 }

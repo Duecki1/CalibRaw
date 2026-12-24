@@ -5,6 +5,7 @@ use super::masks::mask_model_retention;
 use super::{normalized_rgb_input, sigmoid_probability};
 use crate::config::{MemoryClass, CAPABILITIES};
 use crate::placement::FallbackSession;
+use crate::registry::install::ModelPresence;
 use crate::registry::{AiModel, ModelInfo};
 use crate::slot::with_model_session;
 use anyhow::{Context, Result};
@@ -108,13 +109,14 @@ impl SubjectMaskQuality {
     }
 }
 
-/// Whether the model is on disk, without hashing it (`ModelSpec::is_present`).
-pub fn birefnet_model_is_present(
+/// Which of the model's files is on disk, without hashing it
+/// (`ModelSpec::is_present`).
+pub fn birefnet_model_presence(
     quality: SubjectMaskQuality,
     precision: SubjectModelPrecision,
     path: &Path,
-) -> bool {
-    quality.ai_model(precision).spec().is_present(path)
+) -> ModelPresence {
+    quality.ai_model(precision).spec().presence(path)
 }
 
 /// Runs BiRefNet over the full frame, then once more over the subject's

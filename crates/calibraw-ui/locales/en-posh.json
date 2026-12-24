@@ -2516,5 +2516,7 @@
   "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "The preserved edits of {photo} cannot be read, most regrettably. Should one continue, it shall be exported without them.",
   "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "The preserved edits of {count} photographs cannot be read, most regrettably. Should one continue, they shall be exported without them.",
   "{name}: the saved edits could not be read: {error}": "{name}: the preserved edits could not be read: {error}",
-  "Could not save edits": "Could not preserve edits"
+  "Could not save edits": "Could not preserve edits",
+  "Use old model for now": "Employ the former model for the present",
+  "This model was updated to load faster. If you are offline, you can use the old one for now.": "This model has been refined to load more swiftly. Should one be offline, one may employ the former one for the present."
 }

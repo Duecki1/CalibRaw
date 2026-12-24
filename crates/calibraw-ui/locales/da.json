@@ -2523,5 +2523,7 @@
   "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "De gemte redigeringer af {photo} kan ikke læses. Hvis du fortsætter, eksporteres fotoet uden dem.",
   "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "De gemte redigeringer af {count} fotos kan ikke læses. Hvis du fortsætter, eksporteres de uden dem.",
   "{name}: the saved edits could not be read: {error}": "{name}: de gemte redigeringer kunne ikke læses: {error}",
-  "Could not save edits": "Kunne ikke gemme redigeringer"
+  "Could not save edits": "Kunne ikke gemme redigeringer",
+  "Use old model for now": "Brug den gamle model indtil videre",
+  "This model was updated to load faster. If you are offline, you can use the old one for now.": "Denne model er opdateret, så den indlæses hurtigere. Hvis du er offline, kan du bruge den gamle indtil videre."
 }

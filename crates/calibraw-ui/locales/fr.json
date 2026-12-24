@@ -2523,5 +2523,7 @@
   "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "Les retouches enregistrées de {photo} sont illisibles. Si vous continuez, la photo sera exportée sans elles.",
   "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "Les retouches enregistrées de {count} photos sont illisibles. Si vous continuez, ces photos seront exportées sans elles.",
   "{name}: the saved edits could not be read: {error}": "{name} : impossible de lire les retouches enregistrées : {error}",
-  "Could not save edits": "Retouches non enregistrées"
+  "Could not save edits": "Retouches non enregistrées",
+  "Use old model for now": "Utiliser l’ancien modèle pour l’instant",
+  "This model was updated to load faster. If you are offline, you can use the old one for now.": "Ce modèle a été mis à jour pour se charger plus rapidement. Si vous êtes hors ligne, vous pouvez utiliser l’ancien pour l’instant."
 }

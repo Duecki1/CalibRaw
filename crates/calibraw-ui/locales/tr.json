@@ -2523,5 +2523,7 @@
   "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "{photo} fotoğrafının kayıtlı düzenlemeleri okunamıyor. Devam ederseniz fotoğraf bunlar olmadan dışa aktarılır.",
   "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "{count} fotoğrafın kayıtlı düzenlemeleri okunamıyor. Devam ederseniz fotoğraflar bunlar olmadan dışa aktarılır.",
   "{name}: the saved edits could not be read: {error}": "{name}: kayıtlı düzenlemeler okunamadı: {error}",
-  "Could not save edits": "Düzenlemeler kaydedilemedi"
+  "Could not save edits": "Düzenlemeler kaydedilemedi",
+  "Use old model for now": "Şimdilik eski modeli kullan",
+  "This model was updated to load faster. If you are offline, you can use the old one for now.": "Bu model daha hızlı yüklenecek şekilde güncellendi. Çevrimdışıysanız şimdilik eskisini kullanabilirsiniz."
 }

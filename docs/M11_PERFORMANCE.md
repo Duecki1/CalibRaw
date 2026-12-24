@@ -175,8 +175,11 @@ BiRefNet's 14,780 nodes and SAM's 2,720 are mostly shape arithmetic and tables t
 | BiRefNet 1024 | 10.2 s | 2.9–3.6 s | 22.6 s | 23.2 s | 1231 instead of 1315 MiB | 244 instead of 224 MB |
 | BiRefNet 768 | 8.7 s | 3.5 s | 13.0 s | 12.9 s | – | 215 instead of 205 MB |
 | SAM 2.1 Tiny encoder | 4.5–4.8 s | 0.9–1.5 s | 9.3–9.6 s | 9.0–9.3 s | 790 instead of 836 MiB | 134 instead of 109 MB |
+| Big-LaMa | 20.7–21.1 s | 1.8 s | 21.5 s | 17.5–18.0 s | 523 instead of 548 MiB | 209 instead of 208 MB |
 
-On the tablet BiRefNet 768's output is identical and SAM's features differ by at most 0.00001. On the desktop CPU the subject and object parity cases are bit-identical.
+Big-LaMa had 17,480 nodes and has 3,024. It stays loaded while the Retouch panel is open, so only the first fill waits for the load. In the app the model time of the first fill, load included, fell from 45.8–48.1 to 22.8 s on the tablet.
+
+On the tablet BiRefNet 768's output is identical and SAM's features differ by at most 0.00001. 4 of Big-LaMa's 786,432 output values round to another 8-bit value. On the desktop CPU the subject and object parity cases are bit-identical.
 
 The script switches ONNX Runtime's operator fusions off, so the files keep the published operators and Windows can still run the SAM encoder unfused (`sam_encoder_cpu_needs_unfused_graph`). Files with the fusions stored loaded 0.6 s (BiRefNet) and 0.1 s (SAM) sooner.
 
@@ -189,7 +192,11 @@ On the desktop GPU (RTX 4070 Ti, WebGPU) BiRefNet no longer cuts its patches on 
 | Subject High | 3.4 s | 1.2 s |
 | SAM 2.1 Tiny encoder | 1.2–1.3 s | 0.4 s |
 
-Subject Low's float16 file is converted from the folded float32 one. Its output equals the previous file's on the CPU and the GPU. The HQ-SAM encoder is not folded: it would save 1.9 s on the desktop for a new download of 850 MB.
+Subject Low's float16 file is converted from the folded float32 one. Its output equals the previous file's on the CPU and the GPU.
+
+Big-LaMa's load fell from 7.4 to 1.1 s on the desktop GPU (ONNX Runtime 1.31.1) and from 4.5 to 0.33 s on the desktop CPU (1.30.0). Its GPU peak rose from 805 to 865 MiB.
+
+The HQ-SAM encoder (Object Medium and High) is not folded. On the tablet, folding cut its load from 14.7 to 9.0 s, but its run takes about 49 s either way, so a mask would take 9% less time. On the desktop it saved 1.2 s on the GPU and 1.4 s on the CPU. The new download would be 889 MB.
 
 Limited to two cores of the desktop's Ryzen 7 5700X3D, the models took:
 

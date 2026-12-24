@@ -119,7 +119,7 @@ pub fn spawn_ai_mask(
             let settled = match DoubtfulSky::find(known) {
                 Some(doubtful) if quality.model_is_present(&request.model_path) => {
                     let model = quality.ai_model().spec();
-                    job.install(model, &request.model_path, request.downloads.model)?;
+                    job.install(model, &request.model_path, request.downloads.models)?;
                     job.ensure_not_cancelled()?;
                     job.progress(AiMaskProgress::Inferencing);
                     initialize_runtime(request.downloads.runtime)?;
@@ -153,7 +153,7 @@ pub fn spawn_ai_mask(
             AiMaskModel::Sky => request.sky_quality.ai_model(),
             AiMaskModel::Depth => AiModel::Depth,
         };
-        job.install(model.spec(), &request.model_path, request.downloads.model)?;
+        job.install(model.spec(), &request.model_path, request.downloads.models)?;
         job.ensure_not_cancelled()?;
         job.progress(AiMaskProgress::Inferencing);
         infer_ai_mask(request, || job.ensure_not_cancelled())

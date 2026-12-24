@@ -669,7 +669,10 @@ canvases, mask cards, and colour controls in their existing components.
   `AiDownloads` (its models, the automatic ONNX Runtime), which only an
   accepted dialog fills with what it showed. Work that runs without asking,
   such as an export's AI denoise, passes `AiDownloads::NONE`, and whatever is
-  missing fails the job.
+  missing fails the job. Where a model was updated and its previous file is
+  still on disk, the dialog also offers "Use old model for now"; that
+  feature's jobs then use the previous file (`ModelFiles::Previous`) without
+  asking until the app closes.
 - Report every failure the user should know about with
   `CalibRawApp::report_error(ErrorKind, message)` (`app/error_dialogs.rs`). It
   queues the shared error dialog, keeps the message in the status line and logs

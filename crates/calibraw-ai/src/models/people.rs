@@ -15,6 +15,7 @@ use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobContext, JobKind};
 use crate::models::masks::mask_model_retention;
 use crate::models::subject::{SubjectMaskQuality, SubjectModelPrecision};
 use crate::pipeline::{LoadedRaw, MaskImage, MaskRgbImage, PersonPart, RemoveEditState};
+use crate::registry::install::ModelPresence;
 use crate::registry::{AiModel, ModelInfo};
 use crate::run_times;
 use crate::runtime::initialize_runtime;
@@ -225,16 +226,20 @@ impl PeopleModels {
         }
     }
 
-    /// Whether every model is on disk, without hashing them
+    /// Which of the models' files are on disk, without hashing them
     /// (`ModelSpec::is_present`).
-    pub fn are_present(&self) -> bool {
-        AiModel::PersonDetector.spec().is_present(self.detector())
-            && self
-                .body_parts()
-                .is_none_or(|path| AiModel::BodyParts.spec().is_present(path))
-            && self
-                .foreground()
-                .is_none_or(|model| model.ai_model().spec().is_present(&model.path))
+    pub fn presence(&self) -> ModelPresence {
+        let body_parts = self.body_parts().map_or(ModelPresence::Current, |path| {
+            AiModel::BodyParts.spec().presence(path)
+        });
+        let foreground = self.foreground().map_or(ModelPresence::Current, |model| {
+            model.ai_model().spec().presence(&model.path)
+        });
+        AiModel::PersonDetector
+            .spec()
+            .presence(self.detector())
+            .max(body_parts)
+            .max(foreground)
     }
 }
 
@@ -771,13 +776,13 @@ pub fn spawn_people_mask(worker: PeopleMaskWorkerRequest) -> mpsc::Receiver<Peop
         job.install(
             AiModel::PersonDetector.spec(),
             models.detector(),
-            downloads.model,
+            downloads.models,
         )?;
         if let Some(path) = models.body_parts() {
-            job.install(AiModel::BodyParts.spec(), path, downloads.model)?;
+            job.install(AiModel::BodyParts.spec(), path, downloads.models)?;
         }
         if let Some(model) = models.foreground() {
-            job.install(model.ai_model().spec(), &model.path, downloads.model)?;
+            job.install(model.ai_model().spec(), &model.path, downloads.models)?;
         }
         job.ensure_not_cancelled()?;
         infer_people_masks(job, &models, request, downloads.runtime)

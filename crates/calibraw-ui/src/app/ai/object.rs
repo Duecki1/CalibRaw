@@ -229,7 +229,7 @@ impl CalibRawApp {
         self.ai.object_pending_target = None;
         // The consent gate checked the models just before: a download was
         // allowed exactly when they were missing.
-        let needs_download = downloads.model;
+        let needs_download = downloads.models.may_download();
         let cancellation = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let receiver = spawn_object_mask(ObjectMaskWorkerRequest {
             models,

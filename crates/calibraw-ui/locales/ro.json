@@ -2523,5 +2523,7 @@
   "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "Editările salvate ale fotografiei {photo} nu pot fi citite. Dacă continui, fotografia va fi exportată fără ele.",
   "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "Editările salvate nu pot fi citite (fotografii: {count}). Dacă continui, acestea vor fi exportate fără editări.",
   "{name}: the saved edits could not be read: {error}": "{name}: editările salvate nu au putut fi citite: {error}",
-  "Could not save edits": "Editările nu au fost salvate"
+  "Could not save edits": "Editările nu au fost salvate",
+  "Use old model for now": "Folosește deocamdată modelul vechi",
+  "This model was updated to load faster. If you are offline, you can use the old one for now.": "Acest model a fost actualizat pentru a se încărca mai repede. Dacă ești offline, poți folosi deocamdată modelul vechi."
 }

@@ -6,6 +6,7 @@ use super::masks::mask_model_retention;
 use super::normalized_rgb_input;
 use crate::config::{AiCapabilities, MemoryClass, CAPABILITIES};
 use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobKind};
+use crate::registry::install::ModelPresence;
 use crate::registry::{AiModel, InputShape};
 use crate::run_times;
 use crate::runtime::initialize_runtime;
@@ -158,16 +159,22 @@ impl ObjectModels {
         cache.quality == self.quality && self.refiner.is_none()
     }
 
-    /// Whether every model is on disk, without hashing them
+    /// Which of the models' files are on disk, without hashing them
     /// (`ModelSpec::is_present`).
-    pub fn are_present(&self) -> bool {
-        self.quality.encoder().spec().is_present(&self.encoder)
-            && self.quality.decoder().spec().is_present(&self.decoder)
-            && self
-                .quality
-                .refiner()
-                .zip(self.refiner.as_deref())
-                .is_none_or(|(model, path)| model.spec().is_present(path))
+    pub fn presence(&self) -> ModelPresence {
+        let refiner = self
+            .quality
+            .refiner()
+            .zip(self.refiner.as_deref())
+            .map_or(ModelPresence::Current, |(model, path)| {
+                model.spec().presence(path)
+            });
+        self.quality
+            .encoder()
+            .spec()
+            .presence(&self.encoder)
+            .max(self.quality.decoder().spec().presence(&self.decoder))
+            .max(refiner)
     }
 }
 
@@ -251,10 +258,10 @@ pub fn spawn_object_mask(worker: ObjectMaskWorkerRequest) -> mpsc::Receiver<Obje
     spawn_job(&OBJECT_JOB, cancellation, move |job| {
         let quality = models.quality;
         run_times::declare_quality(QualityChoice::Object(quality));
-        job.install(quality.encoder().spec(), &models.encoder, downloads.model)?;
-        job.install(quality.decoder().spec(), &models.decoder, downloads.model)?;
+        job.install(quality.encoder().spec(), &models.encoder, downloads.models)?;
+        job.install(quality.decoder().spec(), &models.decoder, downloads.models)?;
         if let Some((model, path)) = quality.refiner().zip(models.refiner.as_deref()) {
-            job.install(model.spec(), path, downloads.model)?;
+            job.install(model.spec(), path, downloads.models)?;
         }
         job.ensure_not_cancelled()?;
         let decoder_only = inference

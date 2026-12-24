@@ -5,7 +5,7 @@
 //! sensor sites become a patch.
 
 use super::{ensure_not_cancelled, RemoveProgress, RemoveQuality};
-use crate::jobs::JobContext;
+use crate::jobs::{JobContext, ModelFiles};
 use crate::pipeline::{NativeRect, RemoveStroke};
 use crate::placement::{fit_together_on_dedicated_gpu, FallbackSession, SessionOptions};
 use crate::registry::artifact::artifact_is_present;
@@ -67,18 +67,18 @@ impl<'a> Flux<'a> {
     pub(super) fn prepare(
         root: &Path,
         quality: RemoveQuality,
-        download: bool,
+        files: ModelFiles,
         job: &'a JobContext<RemoveStroke, RemoveProgress>,
     ) -> Result<Self> {
         let dir = root.join(FOLDER);
         std::fs::create_dir_all(&dir).context("create FLUX model directory")?;
         for model in MODELS {
             let spec = model.spec();
-            job.install(spec, &dir.join(spec.artifact.cache_filename), download)?;
+            job.install(spec, &dir.join(spec.artifact.cache_filename), files)?;
         }
         // Verify external data too, before ORT resolves it beside the graph.
         for file in [FLUX_PROMPT, FLUX_WEIGHTS] {
-            job.install_package(&file, &dir.join(file.artifact.cache_filename), download)?;
+            job.install_package(&file, &dir.join(file.artifact.cache_filename), files)?;
         }
         let bytes = std::fs::read(dir.join(FLUX_PROMPT.artifact.cache_filename))
             .context("read FLUX instruction")?;

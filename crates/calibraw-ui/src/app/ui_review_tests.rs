@@ -299,6 +299,9 @@ enum Setup {
     ExportWatermark,
     /// The Subject mask's model downloading, in the blocking progress dialog.
     AiProgress,
+    /// The consent dialog for an updated subject model whose previous file is
+    /// still on disk: the dialog with the most buttons.
+    AiConsent,
     /// The open photo's sidecar is damaged, so its edits were not saved.
     DamagedSidecar,
     /// A batch export of a photo whose sidecar is damaged.
@@ -351,7 +354,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 92] = [
+const CASES: [Case; 93] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -790,6 +793,10 @@ const CASES: [Case; 92] = [
         ..case("ai-progress", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
+        setup: Setup::AiConsent,
+        ..case("ai-consent", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
         setup: Setup::DamagedSidecar,
         ..case("damaged-sidecar", AppTab::Develop, SidebarTab::Adjustments)
     },
@@ -868,6 +875,7 @@ impl Case {
                 | Setup::MasksEmpty
                 | Setup::RetouchStrokes => true,
                 Setup::AiProgress
+                | Setup::AiConsent
                 | Setup::DamagedSidecar
                 | Setup::UnreadableBatchEdits
                 | Setup::FormatNotSupported
@@ -1614,6 +1622,15 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             context: ForegroundOperationContext::AiMask,
                         });
                     }
+                    Setup::AiConsent => {
+                        app.ai.consent = Some(AiConsent {
+                            feature: calibraw_ai::AiFeature::Subject,
+                            model: calibraw_ai::ModelPresence::Previous,
+                            runtime_download_needed: false,
+                            origin: AiJobOrigin::Requested,
+                            requester: AiConsentRequester::Editor,
+                        });
+                    }
                     Setup::DamagedSidecar => {
                         app.persistence.sidecar_target =
                             Some(crate::sidecar::SidecarTarget::Desktop {
@@ -2239,6 +2256,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     ));
                 }
                 app.foreground_operation = None;
+                app.ai.consent = None;
                 drop(ai_progress_sender);
                 if matches!(case.setup, Setup::FirstRun(_)) {
                     app.preferences.onboarding_completed = true;

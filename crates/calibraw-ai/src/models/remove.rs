@@ -13,6 +13,7 @@ use crate::pipeline::{
     RemoveEditState, RemoveMask, RemovePass, RemovePatch, RemoveSelection, RemoveStroke,
     ResizedRemoveSceneCrop, RetouchAlignment, RetouchStroke, RetouchTool, BIG_LAMA_INPUT_EDGE,
 };
+use crate::registry::install::ModelPresence;
 use crate::registry::{AiModel, ModelInfo};
 use crate::runtime::initialize_runtime;
 use crate::slot::with_model_session;
@@ -148,12 +149,14 @@ impl RemoveQuality {
         }
     }
 
-    pub fn models_are_present(self, root: &Path) -> bool {
+    /// Which of this quality's files the model folder `root` holds, without
+    /// hashing them (`ModelSpec::is_present`).
+    pub fn model_presence(self, root: &Path) -> ModelPresence {
         match self {
             Self::BigLama => AiModel::BigLama
                 .spec()
-                .is_present(&root.join(MODEL.cache_filename)),
-            Self::Flux512 | Self::Flux1024 => flux::present(root),
+                .presence(&root.join(MODEL.cache_filename)),
+            Self::Flux512 | Self::Flux1024 => ModelPresence::current_if(flux::present(root)),
         }
     }
 
@@ -219,7 +222,7 @@ fn run_remove(
     let mut model = match request.quality {
         RemoveQuality::BigLama => {
             let path = request.model_root.join(MODEL.cache_filename);
-            job.install(AiModel::BigLama.spec(), &path, request.downloads.model)?;
+            job.install(AiModel::BigLama.spec(), &path, request.downloads.models)?;
             FillModel::BigLama(path)
         }
         quality => {
@@ -230,7 +233,7 @@ fn run_remove(
             FillModel::Flux(flux::Flux::prepare(
                 &request.model_root,
                 quality,
-                request.downloads.model,
+                request.downloads.models,
                 job,
             )?)
         }

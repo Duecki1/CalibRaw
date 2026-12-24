@@ -14,7 +14,7 @@
 
 use super::*;
 use crate::i18n::tr;
-use calibraw_ai::{AiDownloads, AiFeature, AiFeatureSet};
+use calibraw_ai::{AiDownloads, AiFeature, AiFeatureSet, ModelFiles, ModelPresence};
 
 /// Features whose results are derived from image content (masks and scene
 /// depth). They go stale together when the source image changes.
@@ -101,28 +101,49 @@ impl CalibRawApp {
             .is_some_and(|consent| is_content_feature(consent.feature))
     }
 
-    /// Whether `feature`'s models are missing from disk. Asked on the UI
-    /// thread, so it reads file metadata only; the job hashes each model
-    /// before loading it.
-    pub(in crate::app) fn model_download_needed(&self, feature: AiFeature) -> bool {
-        match feature {
-            AiFeature::Sky if self.known_sky().is_some() => false,
+    /// What a job of `feature` finds of its models on disk: anything but
+    /// `Current` needs a download. Previous files the user chose to keep
+    /// using count as current. Asked on the UI thread, so it reads file
+    /// metadata only; the job hashes each model before loading it.
+    fn model_presence(&self, feature: AiFeature) -> ModelPresence {
+        let presence = match feature {
+            AiFeature::Sky if self.known_sky().is_some() => ModelPresence::Current,
             AiFeature::Subject | AiFeature::Sky | AiFeature::SceneDepth => {
                 let model = generated_model(feature).expect("generated feature has a model");
                 let precision = self.subject_model_precision();
-                !self.generated_model_is_present(
+                self.generated_model_presence(
                     model,
                     precision,
                     &self.generated_model_path(model, precision),
                 )
             }
-            AiFeature::Object => !self.object_models().are_present(),
-            AiFeature::People => !self.people_models().are_present(),
-            AiFeature::Remove => !self
+            AiFeature::Object => self.object_models().presence(),
+            AiFeature::People => self.people_models().presence(),
+            AiFeature::Remove => self
                 .ai
                 .ai_remove_quality
-                .models_are_present(&self.ai_model_root()),
-            AiFeature::Denoise => !self.ai.ai_denoise_quality.models_are_present(),
+                .model_presence(&self.ai_model_root()),
+            AiFeature::Denoise => {
+                ModelPresence::current_if(self.ai.ai_denoise_quality.models_are_present())
+            }
+        };
+        if presence == ModelPresence::Previous && self.ai.previous_models.contains(feature) {
+            ModelPresence::Current
+        } else {
+            presence
+        }
+    }
+
+    /// For a `feature` job that runs without asking: nothing downloads, and
+    /// it uses the models' previous files where the user chose that.
+    pub(in crate::app) fn installed_models(&self, feature: AiFeature) -> AiDownloads {
+        AiDownloads {
+            models: if self.ai.previous_models.contains(feature) {
+                ModelFiles::Previous
+            } else {
+                ModelFiles::Installed
+            },
+            ..AiDownloads::NONE
         }
     }
 
@@ -209,16 +230,27 @@ impl CalibRawApp {
         origin: AiJobOrigin,
         requester: AiConsentRequester,
     ) -> Option<AiConsent> {
-        let runtime_download_needed = self.automatic_onnx_runtime_download_needed();
-        let model_download_needed = self.model_download_needed(feature);
-        (runtime_download_needed || model_download_needed || origin == AiJobOrigin::Restore)
-            .then_some(AiConsent {
-                feature,
-                model_download_needed,
-                runtime_download_needed,
-                origin,
-                requester,
-            })
+        let consent = self.ai_consent(feature, origin, requester);
+        (consent.runtime_download_needed
+            || consent.model != ModelPresence::Current
+            || origin == AiJobOrigin::Restore)
+            .then_some(consent)
+    }
+
+    /// The question about a `feature` job, with what it must download now.
+    pub(in crate::app) fn ai_consent(
+        &self,
+        feature: AiFeature,
+        origin: AiJobOrigin,
+        requester: AiConsentRequester,
+    ) -> AiConsent {
+        AiConsent {
+            feature,
+            model: self.model_presence(feature),
+            runtime_download_needed: self.automatic_onnx_runtime_download_needed(),
+            origin,
+            requester,
+        }
     }
 
     /// Opens the consent dialog on `consent`, replacing a question it showed.
@@ -231,7 +263,7 @@ impl CalibRawApp {
     /// Gate and start for a content job; these need no GPU frame.
     pub(in crate::app) fn request_content_job(&mut self, feature: AiFeature) {
         if self.ai_job_may_start(feature) {
-            self.start_content_job(feature, AiDownloads::NONE);
+            self.start_content_job(feature, self.installed_models(feature));
         }
     }
 
@@ -377,7 +409,7 @@ mod tests {
         app.ai.update = Some(AiUpdate::planned(&app.masks.stack.content_dependencies()));
         app.ai.consent = Some(AiConsent {
             feature: AiFeature::Sky,
-            model_download_needed: false,
+            model: ModelPresence::Current,
             runtime_download_needed: true,
             origin: AiJobOrigin::Requested,
             requester: AiConsentRequester::Editor,

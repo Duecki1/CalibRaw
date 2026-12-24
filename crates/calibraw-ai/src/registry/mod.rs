@@ -4,6 +4,7 @@
 
 pub(crate) mod artifact;
 pub(crate) mod install;
+mod previous;
 
 use crate::config::{MemoryClass, CAPABILITIES};
 use crate::pipeline::BIG_LAMA_INPUT_EDGE;
@@ -248,10 +249,14 @@ const fn measured_peak(mib: u64) -> u64 {
     mib * MIB
 }
 
+/// The CPU nodes are for `BIREFNET_FP16` and the files folded ones replaced
+/// (`previous`); folded graphs have none of them. migration: remove in v1.9.0
+/// here, and set them in `BIREFNET_FP16` alone.
 const fn birefnet_session(peak: u64, released_peak: u64) -> SessionOptions {
     SessionOptions::new("BiRefNet")
         .with_gpu_memory(peak)
         .with_released_gpu_memory(released_peak)
+        .with_webgpu_cpu_nodes(WebGpuCpuNodes::BiRefNetDecoderSplits)
 }
 
 /// The BiRefNet General-Lite subject model: 1024 x 1024 input, 244 MB.
@@ -336,8 +341,7 @@ const BIREFNET_FP16: ModelSpec = ModelSpec {
     },
     input: InputShape::Square { edge: 1024 },
     // Measured 2886 MiB, 2623 MiB with released buffers.
-    session: birefnet_session(measured_peak(2900), measured_peak(2700))
-        .with_webgpu_cpu_nodes(WebGpuCpuNodes::BiRefNetDecoderSplits),
+    session: birefnet_session(measured_peak(2900), measured_peak(2700)),
     retention: ModelRetention::WhileWarm,
 };
 
@@ -570,15 +574,18 @@ const CASCADE_PSP: ModelSpec = ModelSpec {
     retention: ModelRetention::OneShot,
 };
 
-/// Carve/LaMa-ONNX's port of the original PyTorch big-lama inpainting model.
+/// Carve/LaMa-ONNX's port of the original PyTorch big-lama inpainting model,
+/// with its batch size fixed at 1 and its constants folded by
+/// `packaging/models/fold_graph.py`: the output matches to float32 rounding,
+/// and a CPU load falls from 4.5 to 0.3 s on a desktop.
 const BIG_LAMA: ModelSpec = ModelSpec {
     id: AiModel::BigLama,
     feature: AiFeature::Remove,
     artifact: ModelArtifact {
         name: "Big-LaMa Places2 ONNX",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/91085ce0ec322a4a7cbd20059688690218e52f9a/models/lama/lama_fp32.onnx"),
-        sha256: "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6",
-        bytes: 208_044_816,
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/b7d55c683ba1bf1e8502de53c8b905f9a4aca22b/models/lama/lama_fp32-folded.onnx"),
+        sha256: "b01e35df38407b1893436a02fd8a5e1e695196c63c724fdb986e0184f7f90cd4",
+        bytes: 209_075_706,
         cache_filename: "big-lama-places2-fp32-512.onnx",
     },
     source: ModelSource::Download {
@@ -588,8 +595,8 @@ const BIG_LAMA: ModelSpec = ModelSpec {
     input: InputShape::Square {
         edge: BIG_LAMA_INPUT_EDGE,
     },
-    // Measured 773 MiB; the Remove job's own wgpu memory is not included.
-    session: SessionOptions::new("Big-LaMa Remove").with_gpu_memory(measured_peak(800)),
+    // Measured 850 MiB; the Remove job's own wgpu memory is not included.
+    session: SessionOptions::new("Big-LaMa Remove").with_gpu_memory(measured_peak(900)),
     retention: ModelRetention::WhileWarm,
 };
 

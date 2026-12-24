@@ -2523,5 +2523,7 @@
   "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "Die gespeicherten Bearbeitungen von {photo} können nicht gelesen werden. Wenn du fortfährst, wird das Foto ohne sie exportiert.",
   "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "Die gespeicherten Bearbeitungen von {count} Fotos können nicht gelesen werden. Wenn du fortfährst, werden diese Fotos ohne sie exportiert.",
   "{name}: the saved edits could not be read: {error}": "{name}: Die gespeicherten Bearbeitungen konnten nicht gelesen werden: {error}",
-  "Could not save edits": "Speichern fehlgeschlagen"
+  "Could not save edits": "Speichern fehlgeschlagen",
+  "Use old model for now": "Vorerst altes Modell verwenden",
+  "This model was updated to load faster. If you are offline, you can use the old one for now.": "Dieses Modell wurde aktualisiert und lädt jetzt schneller. Wenn du offline bist, kannst du vorerst das alte verwenden."
 }

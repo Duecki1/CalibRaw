@@ -291,6 +291,7 @@ impl CalibRawApp {
                 library_mask_refresh: None,
                 consent: None,
                 consent_answer: None,
+                previous_models: calibraw_ai::AiFeatureSet::EMPTY,
                 object_pending_target: None,
                 object_cache: None,
                 people: PeopleState::default(),

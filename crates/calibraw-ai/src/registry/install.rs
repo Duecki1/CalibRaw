@@ -2,6 +2,7 @@ use super::artifact::{
     artifact_is_present, ensure_artifact, verify_artifact, DownloadOptions, ModelArtifact,
 };
 use super::{ModelSource, ModelSpec};
+use crate::jobs::ModelFiles;
 use anyhow::Result;
 use std::path::Path;
 
@@ -17,6 +18,28 @@ pub struct ModelDownloadProgress {
     pub label: &'static str,
     pub downloaded: u64,
     pub total: u64,
+}
+
+/// What the model folder holds of a model, or of the models of one feature:
+/// the one that is furthest from current.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ModelPresence {
+    Current,
+    /// The file the current one replaced ([`ModelFiles::Previous`]).
+    /// migration: remove in v1.9.0, with `registry::previous`.
+    Previous,
+    Missing,
+}
+
+impl ModelPresence {
+    /// For models without a previous file.
+    pub const fn current_if(present: bool) -> Self {
+        if present {
+            Self::Current
+        } else {
+            Self::Missing
+        }
+    }
 }
 
 impl ModelSpec {
@@ -36,12 +59,30 @@ impl ModelSpec {
         artifact_is_present(path, self.artifact)
     }
 
-    /// Downloads the model to `path` unless a verified copy is there. A model
-    /// extracted from a package is only verified.
+    /// [`Self::is_present`], telling the model's previous file apart from no
+    /// usable file.
+    pub(crate) fn presence(&self, path: &Path) -> ModelPresence {
+        if self.previous_present(path).is_some() {
+            ModelPresence::Previous
+        } else {
+            ModelPresence::current_if(self.is_present(path))
+        }
+    }
+
+    /// The previous file, where `path` holds it: its size differs from the
+    /// current one's.
+    fn previous_present(&self, path: &Path) -> Option<ModelArtifact> {
+        self.previous_artifact()
+            .filter(|&previous| artifact_is_present(path, previous))
+    }
+
+    /// Makes sure `path` holds a verified copy `files` allows, which
+    /// downloads only with [`ModelFiles::Download`]. A model extracted from a
+    /// package is only verified.
     pub(crate) fn ensure_installed<F, C>(
         &self,
         path: &Path,
-        allow_download: bool,
+        files: ModelFiles,
         progress: F,
         cancellation: C,
     ) -> Result<()>
@@ -49,6 +90,15 @@ impl ModelSpec {
         F: FnMut(ModelDownloadProgress),
         C: FnMut() -> Result<()>,
     {
+        if files == ModelFiles::Previous {
+            if let Some(previous) = self.previous_present(path) {
+                calibraw_core::diagnostics::record(format!(
+                    "{} runs from the file it had before its update",
+                    previous.name
+                ));
+                return verify_installed(path, previous);
+            }
+        }
         let (download, progress_label) = match self.source {
             ModelSource::Download {
                 options,
@@ -61,7 +111,7 @@ impl ModelSpec {
             download,
             progress_label,
         }
-        .ensure_installed(path, allow_download, progress, cancellation)
+        .ensure_installed(path, files.may_download(), progress, cancellation)
     }
 }
 

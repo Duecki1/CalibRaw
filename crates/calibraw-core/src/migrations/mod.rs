@@ -89,6 +89,11 @@
 //!   Small, removed from the model folder on start-up (`calibraw-ui`,
 //!   `app/ai/models.rs`), and Distill-Any-Depth Small and MoGe-2, retired when
 //!   DA3Metric-Large replaced them.
+//! - The model files that v1.5.1 to v1.6.1 downloaded for the subject models,
+//!   the SAM 2.1 encoder and Big-LaMa, which the user may keep using until
+//!   the app closes instead of downloading the updated ones (`calibraw-ai`,
+//!   `registry/previous.rs`; `calibraw-ui`, `AiState::previous_models` and
+//!   the consent dialog, `app/ai/consent.rs`).
 //! - Depth Range masks that select in disparity
 //!   (`DepthRangeScale::Disparity`, `pipeline/masks/mask_geometry.rs`), set by
 //!   `depth_range_scale` for masks saved through schema 15, and the selection

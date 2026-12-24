@@ -12,15 +12,19 @@ session creation falls
 - from 10 to 3 s for BiRefNet General-Lite (14,780 nodes to 2,198),
 - from 4.5 to 0.9 s for the SAM 2.1 Tiny encoder (2,720 nodes to 505).
 
-Two steps, neither of which changes a weight:
+Big-LaMa's falls from 4.5 to 0.3 s on a desktop CPU (17,480 nodes to 3,024).
 
-1. ONNX Runtime's basic graph optimizations without those that change the
+Three steps, none of which changes a weight:
+
+1. A batch size left open in the export becomes 1, the only one CalibRaw runs.
+   Big-LaMa's shape arithmetic depends on it and cannot be folded otherwise.
+2. ONNX Runtime's basic graph optimizations without those that change the
    arithmetic or the layout (`FUSIONS`): constant folding and the removal of
    redundant nodes. The result keeps the published model's own operators, so
    each device fuses them for its provider as before, or not at all:
    CalibRaw's Windows CPU sessions of the SAM encoder run unfused
    (`quirks::sam_encoder_cpu_needs_unfused_graph`).
-2. BiRefNet's decoder cuts the photo into a grid of patches with a Split per
+3. BiRefNet's decoder cuts the photo into a grid of patches with a Split per
    column, a Split per row, an Unsqueeze per patch and one Concat
    (`get_patches_batch` in BiRefNet's models/birefnet.py), 1,361 patches in
    all. Each cut becomes the Reshape, Transpose and Reshape it stands for. The
@@ -81,12 +85,24 @@ def cpu_session(path, level, optimized_path=None, disabled=()):
     )
 
 
+def fix_batch_size(model):
+    """Sets a first dimension of an input or output that is open to 1."""
+    for tensor in [*model.graph.input, *model.graph.output]:
+        batch = tensor.type.tensor_type.shape.dim[0]
+        if not batch.HasField("dim_value"):
+            batch.dim_value = 1
+
+
 def fold_constants(source):
-    """The model at `source` with its constant nodes folded."""
+    """The model at `source` for a batch of 1, with its constant nodes folded."""
     with tempfile.TemporaryDirectory() as folder:
+        fixed = os.path.join(folder, "fixed.onnx")
         folded = os.path.join(folder, "folded.onnx")
+        model = onnx.load(source)
+        fix_batch_size(model)
+        onnx.save(model, fixed)
         level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_BASIC
-        cpu_session(source, level, folded, FUSIONS)
+        cpu_session(fixed, level, folded, FUSIONS)
         return onnx.load(folded)
 
 
@@ -253,7 +269,7 @@ def check_outputs(source, result):
     generator = np.random.default_rng(0)
     feeds = {
         tensor.name: generator.standard_normal(tensor.shape).astype(np.float32)
-        for tensor in sessions[0].get_inputs()
+        for tensor in sessions[1].get_inputs()
     }
     names = [tensor.name for tensor in sessions[0].get_outputs()]
     expected, actual = (session.run(names, feeds) for session in sessions)

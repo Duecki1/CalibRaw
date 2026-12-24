@@ -2523,5 +2523,7 @@
   "The saved edits of {photo} cannot be read. If you continue, it is exported without them.": "Не удаётся прочитать сохранённые коррекции фотографии {photo}. Если продолжить, она будет экспортирована без них.",
   "The saved edits of {count} photos cannot be read. If you continue, they are exported without them.": "Не удаётся прочитать сохранённые коррекции фотографий ({count}). Если продолжить, они будут экспортированы без коррекций.",
   "{name}: the saved edits could not be read: {error}": "{name}: не удалось прочитать сохранённые коррекции: {error}",
-  "Could not save edits": "Коррекции не сохранены"
+  "Could not save edits": "Коррекции не сохранены",
+  "Use old model for now": "Пока использовать старую модель",
+  "This model was updated to load faster. If you are offline, you can use the old one for now.": "Эта модель обновлена и теперь загружается в память быстрее. Если вы не в сети, пока можно использовать старую."
 }

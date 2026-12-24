@@ -164,10 +164,10 @@ pub(crate) enum AiJobOrigin {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AiConsent {
     pub(crate) feature: calibraw_ai::AiFeature,
-    /// Whether the model and the ONNX Runtime had to be downloaded when the
-    /// question was asked. Checking hashes the files, so the dialog shows
-    /// these rather than checking again every frame.
-    pub(crate) model_download_needed: bool,
+    /// The model and whether the ONNX Runtime had to be downloaded when the
+    /// question was asked; the dialog shows these rather than checking the
+    /// files again every frame.
+    pub(crate) model: calibraw_ai::ModelPresence,
     pub(crate) runtime_download_needed: bool,
     pub(crate) origin: AiJobOrigin,
     pub(crate) requester: AiConsentRequester,
@@ -202,7 +202,8 @@ pub(crate) enum AiConsentCheck {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AiConsentAnswer {
     Declined,
-    /// The user accepted; the job may download what the dialog showed.
+    /// The user accepted; the job may download what the dialog showed, or
+    /// uses the models' previous files.
     Accepted {
         downloads: calibraw_ai::AiDownloads,
     },
@@ -239,6 +240,10 @@ pub(crate) struct AiState {
     /// The answer to a requester other than the editor, until it takes it
     /// (`CalibRawApp::take_ai_consent_answer`).
     pub(crate) consent_answer: Option<(AiConsentRequester, AiConsentAnswer)>,
+    /// Features whose updated models the user did not want to download yet:
+    /// until the app closes, their jobs use the previous files without asking.
+    /// migration: remove in v1.9.0, with `registry::previous` in calibraw-ai.
+    pub(crate) previous_models: calibraw_ai::AiFeatureSet,
     pub(crate) object_pending_target: Option<ObjectTarget>,
     pub(crate) object_cache: Option<(ObjectTarget, ObjectInferenceCache)>,
     pub(crate) people: PeopleState,

@@ -1,6 +1,6 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
-use calibraw_ai::AiDownloads;
+use calibraw_ai::{AiDownloads, ModelPresence};
 
 impl CalibRawApp {
     pub(crate) fn set_subject_mask_quality(
@@ -170,20 +170,24 @@ impl CalibRawApp {
         }
     }
 
-    pub(super) fn generated_model_is_present(
+    pub(super) fn generated_model_presence(
         &self,
         model: AiMaskModel,
         subject_precision: SubjectModelPrecision,
         path: &std::path::Path,
-    ) -> bool {
+    ) -> ModelPresence {
         match model {
-            AiMaskModel::Subject => calibraw_ai::models::subject::birefnet_model_is_present(
+            AiMaskModel::Subject => calibraw_ai::models::subject::birefnet_model_presence(
                 self.ai.subject_mask_quality,
                 subject_precision,
                 path,
             ),
-            AiMaskModel::Sky => self.ai.sky_mask_quality.model_is_present(path),
-            AiMaskModel::Depth => calibraw_ai::models::depth::depth_model_is_present(path),
+            AiMaskModel::Sky => {
+                ModelPresence::current_if(self.ai.sky_mask_quality.model_is_present(path))
+            }
+            AiMaskModel::Depth => {
+                ModelPresence::current_if(calibraw_ai::models::depth::depth_model_is_present(path))
+            }
         }
     }
 
@@ -244,7 +248,7 @@ impl CalibRawApp {
         let model_path = self.generated_model_path(model, subject_precision);
         // The consent gate checked the model just before: a download was
         // allowed exactly when it was missing.
-        let model_present = !downloads.model;
+        let model_present = !downloads.models.may_download();
         let known_sky = (model == AiMaskModel::Sky)
             .then(|| self.known_sky())
             .flatten();
