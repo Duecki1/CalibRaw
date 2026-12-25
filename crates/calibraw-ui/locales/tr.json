@@ -222,6 +222,7 @@
   "Calculating size…": "Boyut hesaplanıyor…",
   "CalibRaw Android UI initialized": "CalibRaw Android arayüzü başlatıldı",
   "CalibRaw can {action} if you allow it.": "İzin verirseniz CalibRaw {action}.",
+  "CalibRaw closed unexpectedly last time {when}. AI tools now use the CPU.": "CalibRaw son seferinde {when} beklenmedik şekilde kapandı. Yapay zekâ araçları artık CPU'yu kullanıyor.",
   "CalibRaw closed unexpectedly last time {when}. AI tools now use the CPU; you can turn GPU acceleration back on in Settings.": "CalibRaw son seferinde {when} beklenmedik şekilde kapandı. Yapay zekâ araçları artık CPU'yu kullanıyor; GPU hızlandırmasını Ayarlar'dan yeniden açabilirsiniz.",
   "CalibRaw could not move the ONNX Runtime selection from {legacy} to {selection} ({error}). Select the ONNX Runtime library again in Settings.": "CalibRaw, ONNX Runtime seçimini {legacy} konumundan {selection} konumuna taşıyamadı ({error}). ONNX Runtime kitaplığını Ayarlar'dan yeniden seçin.",
   "CalibRaw could not save your tutorial preferences.": "CalibRaw öğretici tercihlerinizi kaydedemedi.",

@@ -15,8 +15,8 @@ pub mod suitability;
 #[cfg(not(target_os = "android"))]
 pub use config::desktop_model_root;
 pub use config::{
-    configure, gpu_ai_memory_sufficient, update, AiConfig, AiConfigChange, GpuIdentity,
-    RuntimeSource, Sha256,
+    configure, gpu_ai_supported, update, AiConfig, AiConfigChange, GpuIdentity, RuntimeSource,
+    Sha256,
 };
 pub use jobs::{AiDownloads, AiJobEvent, ModelFiles};
 pub use placement::{

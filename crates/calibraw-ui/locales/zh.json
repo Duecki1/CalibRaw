@@ -220,6 +220,7 @@
   "Calculating size…": "正在计算大小…",
   "CalibRaw Android UI initialized": "CalibRaw Android 界面已初始化",
   "CalibRaw can {action} if you allow it.": "如果你允许，CalibRaw 可以{action}。",
+  "CalibRaw closed unexpectedly last time {when}. AI tools now use the CPU.": "CalibRaw 上次于 {when} 意外关闭。AI 工具现在使用 CPU。",
   "CalibRaw closed unexpectedly last time {when}. AI tools now use the CPU; you can turn GPU acceleration back on in Settings.": "CalibRaw 上次于 {when} 意外关闭。AI 工具现在使用 CPU；你可以在设置中重新启用 GPU 加速。",
   "CalibRaw could not move the ONNX Runtime selection from {legacy} to {selection} ({error}). Select the ONNX Runtime library again in Settings.": "CalibRaw 无法将 ONNX Runtime 选择从 {legacy} 移至 {selection}（{error}）。请在设置中重新选择 ONNX Runtime 库。",
   "CalibRaw could not save your tutorial preferences.": "CalibRaw 无法保存你的教程偏好设置。",

@@ -386,6 +386,7 @@
   "Calculating size…": "Se calculează dimensiunea…",
   "CalibRaw Android UI initialized": "Interfața Android CalibRaw a fost inițializată",
   "CalibRaw can {action} if you allow it.": "CalibRaw poate {action}, dacă îi permiteți.",
+  "CalibRaw closed unexpectedly last time {when}. AI tools now use the CPU.": "CalibRaw s-a închis în mod neașteptat ultima dată {when}. Instrumentele IA folosesc acum CPU-ul.",
   "CalibRaw closed unexpectedly last time {when}. AI tools now use the CPU; you can turn GPU acceleration back on in Settings.": "CalibRaw s-a închis în mod neașteptat ultima dată {when}. Instrumentele IA folosesc acum CPU-ul; puteți reactiva accelerarea GPU din Setări.",
   "CalibRaw could not move the ONNX Runtime selection from {legacy} to {selection} ({error}). Select the ONNX Runtime library again in Settings.": "CalibRaw nu a putut muta selecția ONNX Runtime din {legacy} în {selection} ({error}). Selectați din nou biblioteca ONNX Runtime în Setări.",
   "CalibRaw desktop UI initialized": "Interfața desktop CalibRaw a fost inițializată",

@@ -222,6 +222,7 @@
   "Calculating size…": "Вычисляется размер…",
   "CalibRaw Android UI initialized": "Интерфейс CalibRaw для Android инициализирован",
   "CalibRaw can {action} if you allow it.": "CalibRaw может выполнить действие «{action}», если вы разрешите.",
+  "CalibRaw closed unexpectedly last time {when}. AI tools now use the CPU.": "В прошлый раз CalibRaw неожиданно закрылся {when}. Инструменты ИИ теперь используют ЦП.",
   "CalibRaw closed unexpectedly last time {when}. AI tools now use the CPU; you can turn GPU acceleration back on in Settings.": "В прошлый раз CalibRaw неожиданно закрылся {when}. Инструменты ИИ теперь используют ЦП; включить ускорение на графическом процессоре снова можно в настройках.",
   "CalibRaw could not move the ONNX Runtime selection from {legacy} to {selection} ({error}). Select the ONNX Runtime library again in Settings.": "CalibRaw не удалось переместить выбранную среду ONNX Runtime из {legacy} в {selection} ({error}). Снова выберите библиотеку ONNX Runtime в настройках.",
   "CalibRaw could not save your tutorial preferences.": "CalibRaw не удалось сохранить настройки обучения.",
