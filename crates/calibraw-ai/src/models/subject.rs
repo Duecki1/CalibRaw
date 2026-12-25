@@ -11,6 +11,7 @@ use crate::slot::with_model_session;
 use anyhow::{Context, Result};
 use image::{imageops::FilterType, ImageBuffer, Luma, Rgba};
 use ort::value::Tensor;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -281,17 +282,14 @@ fn restore_birefnet_output(
         logits.len() == output_elements,
         "BiRefNet logits do not match the declared output dimensions"
     );
-    let mut probabilities = Vec::new();
-    probabilities
-        .try_reserve_exact(output_elements)
-        .context("reserve BiRefNet probability map")?;
-    for &logit in logits {
-        anyhow::ensure!(
-            logit.is_finite(),
-            "BiRefNet output contains a non-finite logit"
-        );
-        probabilities.push(sigmoid_probability(logit));
-    }
+    anyhow::ensure!(
+        logits.par_iter().all(|value| value.is_finite()),
+        "BiRefNet output contains a non-finite logit"
+    );
+    let probabilities: Vec<f32> = logits
+        .par_iter()
+        .map(|&logit| sigmoid_probability(logit))
+        .collect();
     let output =
         ImageBuffer::<Luma<f32>, Vec<f32>>::from_raw(output_width, output_height, probabilities)
             .context("invalid BiRefNet output buffer")?;
@@ -299,7 +297,7 @@ fn restore_birefnet_output(
         image::imageops::resize(&output, target_width, target_height, FilterType::Lanczos3);
     Ok(resized
         .into_raw()
-        .into_iter()
-        .map(|probability| (probability.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
+        .par_iter()
+        .map(|&probability| (probability.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
         .collect())
 }

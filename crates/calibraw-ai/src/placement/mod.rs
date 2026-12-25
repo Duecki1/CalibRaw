@@ -5,6 +5,7 @@
 mod failure;
 mod job_record;
 mod memory;
+mod ort_cache;
 mod out_of_memory;
 mod place;
 mod providers;

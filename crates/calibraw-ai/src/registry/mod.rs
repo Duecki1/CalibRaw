@@ -595,8 +595,11 @@ const BIG_LAMA: ModelSpec = ModelSpec {
     input: InputShape::Square {
         edge: BIG_LAMA_INPUT_EDGE,
     },
-    // Measured 850 MiB; the Remove job's own wgpu memory is not included.
-    session: SessionOptions::new("Big-LaMa Remove").with_gpu_memory(measured_peak(900)),
+    // Measured 850 MiB cached (699 MiB with released buffers); the Remove
+    // job's own wgpu memory is not included.
+    session: SessionOptions::new("Big-LaMa Remove")
+        .with_gpu_memory(measured_peak(900))
+        .with_released_gpu_memory(measured_peak(700)),
     retention: ModelRetention::WhileWarm,
 };
 
@@ -655,7 +658,11 @@ const BODY_PARTS: ModelSpec = ModelSpec {
     },
     // Measured 3436 MiB as the device's used memory above idle with
     // RF-DETR-Seg loaded beside it; 4550 MiB with whole score tensors.
-    session: SessionOptions::new("Sapiens2 0.4B body parts").with_gpu_memory(measured_peak(3500)),
+    // CPU sessions keep float16 weights unfolded (`UnfoldedWeights`), cutting
+    // load time and peak CPU RAM by over 1 GiB.
+    session: SessionOptions::new("Sapiens2 0.4B body parts")
+        .with_gpu_memory(measured_peak(3500))
+        .with_cpu_fallback_profile(CpuFallbackProfile::UnfoldedWeights),
     retention: ModelRetention::WhileWarm,
 };
 

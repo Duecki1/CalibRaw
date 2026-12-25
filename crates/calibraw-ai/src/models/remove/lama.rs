@@ -14,6 +14,7 @@
 //! resolution.
 
 use super::*;
+use rayon::prelude::*;
 
 mod blend;
 mod grain;
@@ -325,30 +326,32 @@ fn gaussian_blur_rgb(rgb: &[f32], width: usize, height: usize, sigma: f32) -> Ve
         .collect::<Vec<_>>();
     let pass = |source: &[f32], horizontal: bool| {
         let mut out = vec![0.0f32; source.len()];
-        for y in 0..height {
-            for x in 0..width {
-                let mut sum = [0.0f32; 3];
-                for (tap, weight) in kernel.iter().enumerate() {
-                    let offset = tap as isize - radius;
-                    let (sample_x, sample_y) = if horizontal {
-                        (
-                            (x as isize + offset).clamp(0, width as isize - 1) as usize,
-                            y,
-                        )
-                    } else {
-                        (
-                            x,
-                            (y as isize + offset).clamp(0, height as isize - 1) as usize,
-                        )
-                    };
-                    let index = (sample_y * width + sample_x) * 3;
-                    for channel in 0..3 {
-                        sum[channel] += source[index + channel] * weight;
+        out.par_chunks_mut(width * 3)
+            .enumerate()
+            .for_each(|(y, out_row)| {
+                for x in 0..width {
+                    let mut sum = [0.0f32; 3];
+                    for (tap, weight) in kernel.iter().enumerate() {
+                        let offset = tap as isize - radius;
+                        let (sample_x, sample_y) = if horizontal {
+                            (
+                                (x as isize + offset).clamp(0, width as isize - 1) as usize,
+                                y,
+                            )
+                        } else {
+                            (
+                                x,
+                                (y as isize + offset).clamp(0, height as isize - 1) as usize,
+                            )
+                        };
+                        let index = (sample_y * width + sample_x) * 3;
+                        for channel in 0..3 {
+                            sum[channel] += source[index + channel] * weight;
+                        }
                     }
+                    out_row[x * 3..x * 3 + 3].copy_from_slice(&sum);
                 }
-                out[(y * width + x) * 3..(y * width + x) * 3 + 3].copy_from_slice(&sum);
-            }
-        }
+            });
         out
     };
     pass(&pass(rgb, true), false)
@@ -399,52 +402,62 @@ fn denoise_model_input(planar: &mut [f32], model_mask: &[bool], size: [usize; 2]
             (-(distance * distance) / (2.0 * DENOISE_SPATIAL_SIGMA * DENOISE_SPATIAL_SIGMA)).exp()
         })
         .collect::<Vec<_>>();
-    for y in 0..height {
-        for x in 0..width {
-            let index = y * width + x;
-            if model_mask[index] {
-                continue;
-            }
-            let center = [
-                source[index],
-                source[plane + index],
-                source[2 * plane + index],
-            ];
-            let mut sum = [0.0f32; 3];
-            let mut total = 0.0f32;
-            for neighbor_y in y.saturating_sub(DENOISE_RADIUS)..(y + DENOISE_RADIUS + 1).min(height)
-            {
-                for neighbor_x in
-                    x.saturating_sub(DENOISE_RADIUS)..(x + DENOISE_RADIUS + 1).min(width)
-                {
-                    let neighbor = neighbor_y * width + neighbor_x;
-                    if model_mask[neighbor] {
-                        continue;
-                    }
-                    let value = [
-                        source[neighbor],
-                        source[plane + neighbor],
-                        source[2 * plane + neighbor],
-                    ];
-                    // Mean over channels, comparable to the per-channel noise.
-                    let difference = (0..3)
-                        .map(|channel| (value[channel] - center[channel]).powi(2))
-                        .sum::<f32>()
-                        / 3.0;
-                    let weight = spatial[neighbor_x + DENOISE_RADIUS - x]
-                        * spatial[neighbor_y + DENOISE_RADIUS - y]
-                        * (-difference / (2.0 * range_sigma * range_sigma)).exp();
-                    for channel in 0..3 {
-                        sum[channel] += value[channel] * weight;
-                    }
-                    total += weight;
+    let (plane_r, rest) = planar.split_at_mut(plane);
+    let (plane_g, plane_b) = rest.split_at_mut(plane);
+    let inv_two_range_sq = 1.0 / (2.0 * range_sigma * range_sigma);
+    plane_r
+        .par_chunks_mut(width)
+        .zip(plane_g.par_chunks_mut(width))
+        .zip(plane_b.par_chunks_mut(width))
+        .enumerate()
+        .for_each(|(y, ((row_r, row_g), row_b))| {
+            let y_min = y.saturating_sub(DENOISE_RADIUS);
+            let y_max = (y + DENOISE_RADIUS + 1).min(height);
+            for x in 0..width {
+                let index = y * width + x;
+                if model_mask[index] {
+                    continue;
                 }
+                let center = [
+                    source[index],
+                    source[plane + index],
+                    source[2 * plane + index],
+                ];
+                let mut sum = [0.0f32; 3];
+                let mut total = 0.0f32;
+                let x_min = x.saturating_sub(DENOISE_RADIUS);
+                let x_max = (x + DENOISE_RADIUS + 1).min(width);
+                for neighbor_y in y_min..y_max {
+                    let wy = spatial[neighbor_y + DENOISE_RADIUS - y];
+                    for neighbor_x in x_min..x_max {
+                        let neighbor = neighbor_y * width + neighbor_x;
+                        if model_mask[neighbor] {
+                            continue;
+                        }
+                        let value = [
+                            source[neighbor],
+                            source[plane + neighbor],
+                            source[2 * plane + neighbor],
+                        ];
+                        // Mean over channels, comparable to the per-channel noise.
+                        let difference = ((value[0] - center[0]).powi(2)
+                            + (value[1] - center[1]).powi(2)
+                            + (value[2] - center[2]).powi(2))
+                            / 3.0;
+                        let weight = spatial[neighbor_x + DENOISE_RADIUS - x]
+                            * wy
+                            * (-difference * inv_two_range_sq).exp();
+                        sum[0] += value[0] * weight;
+                        sum[1] += value[1] * weight;
+                        sum[2] += value[2] * weight;
+                        total += weight;
+                    }
+                }
+                row_r[x] = sum[0] / total;
+                row_g[x] = sum[1] / total;
+                row_b[x] = sum[2] / total;
             }
-            for channel in 0..3 {
-                planar[channel * plane + index] = sum[channel] / total;
-            }
-        }
-    }
+        });
 }
 
 /// Grows a binary mask by `radius` pixels in every direction (square

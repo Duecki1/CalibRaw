@@ -15,6 +15,7 @@ pub use builtin::{
     probe_runtime_subprocess, run_runtime_probe_process, runtime_loaded_in_process,
 };
 pub use load::initialize_runtime;
+pub(crate) use load::loaded_runtime_cache_tag;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use load::runtime_loaded_in_process;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

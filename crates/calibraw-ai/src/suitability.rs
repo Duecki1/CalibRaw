@@ -243,14 +243,14 @@ const SUBJECT_HIGH: &[Reference] = &[
 
 const PEOPLE_MEDIUM: &[Reference] = &[
     reference(AiModel::PersonDetector, 0.62, 0.45, 400).phone(1.5, 1.74),
-    reference(AiModel::BodyParts, 3.3, 9.0, 8700).phone(9.0, 37.8),
+    reference(AiModel::BodyParts, 3.3, 9.0, 2700).phone(9.0, 37.8),
 ];
 
 const PEOPLE_HIGH: &[Reference] = &[
     reference(AiModel::PersonDetector, 0.6, 0.47, 400),
     reference(AiModel::BiRefNet, 2.6, 4.7, 1900),
     reference(AiModel::BiRefNetFp16, 2.6, 4.7, 1900),
-    reference(AiModel::BodyParts, 3.1, 10.7, 8700),
+    reference(AiModel::BodyParts, 3.1, 10.7, 2700),
 ];
 
 const OBJECT_LOW: &[Reference] = &[

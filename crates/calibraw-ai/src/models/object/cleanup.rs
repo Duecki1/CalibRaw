@@ -334,8 +334,8 @@ pub(super) fn resize_probability_u8(
     target_height: u32,
 ) -> Vec<u8> {
     resize_f32(values, width, height, target_width, target_height)
-        .into_iter()
-        .map(|value| (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
+        .par_iter()
+        .map(|&value| (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
         .collect()
 }
 
@@ -349,25 +349,31 @@ pub(super) fn resize_f32(
     if width == 0 || height == 0 || target_width == 0 || target_height == 0 {
         return Vec::new();
     }
-    let mut output = vec![0.0; target_width as usize * target_height as usize];
-    for y in 0..target_height {
-        let source_y = ((y as f32 + 0.5) * height as f32 / target_height as f32 - 0.5)
-            .clamp(0.0, height.saturating_sub(1) as f32);
-        let y0 = source_y.floor() as usize;
-        let y1 = (y0 + 1).min(height as usize - 1);
-        let fy = source_y - y0 as f32;
-        for x in 0..target_width {
-            let source_x = ((x as f32 + 0.5) * width as f32 / target_width as f32 - 0.5)
-                .clamp(0.0, width.saturating_sub(1) as f32);
-            let x0 = source_x.floor() as usize;
-            let x1 = (x0 + 1).min(width as usize - 1);
-            let fx = source_x - x0 as f32;
-            let top = values[y0 * width as usize + x0]
-                + (values[y0 * width as usize + x1] - values[y0 * width as usize + x0]) * fx;
-            let bottom = values[y1 * width as usize + x0]
-                + (values[y1 * width as usize + x1] - values[y1 * width as usize + x0]) * fx;
-            output[y as usize * target_width as usize + x as usize] = top + (bottom - top) * fy;
-        }
-    }
+    let width_usize = width as usize;
+    let height_usize = height as usize;
+    let target_width_usize = target_width as usize;
+    let mut output = vec![0.0; target_width_usize * target_height as usize];
+    output
+        .par_chunks_mut(target_width_usize)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let source_y = ((y as f32 + 0.5) * height as f32 / target_height as f32 - 0.5)
+                .clamp(0.0, height.saturating_sub(1) as f32);
+            let y0 = source_y.floor() as usize;
+            let y1 = (y0 + 1).min(height_usize - 1);
+            let fy = source_y - y0 as f32;
+            let row0 = &values[y0 * width_usize..(y0 + 1) * width_usize];
+            let row1 = &values[y1 * width_usize..(y1 + 1) * width_usize];
+            for (x, out) in row.iter_mut().enumerate() {
+                let source_x = ((x as f32 + 0.5) * width as f32 / target_width as f32 - 0.5)
+                    .clamp(0.0, width.saturating_sub(1) as f32);
+                let x0 = source_x.floor() as usize;
+                let x1 = (x0 + 1).min(width_usize - 1);
+                let fx = source_x - x0 as f32;
+                let top = row0[x0] + (row0[x1] - row0[x0]) * fx;
+                let bottom = row1[x0] + (row1[x1] - row1[x0]) * fx;
+                *out = top + (bottom - top) * fy;
+            }
+        });
     output
 }

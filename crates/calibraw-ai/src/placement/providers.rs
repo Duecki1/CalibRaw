@@ -25,8 +25,13 @@ const PLATFORM_PROVIDERS: &[GpuProvider] = &[GpuProvider::WebGpu];
 const WEBGPU_EP: &str = "WebGpuExecutionProvider";
 
 /// Whether the GPU shares the system's memory, so that sessions always
-/// release their buffers (`ProviderOffer::shared_memory`): on Android.
-const SHARED_GPU_MEMORY: bool = cfg!(target_os = "android");
+/// release their buffers (`ProviderOffer::shared_memory`): on Android, and on
+/// desktop integrated GPUs (Intel UHD/Iris/Arc iGPUs, AMD APUs, Apple Silicon)
+/// whose buffers come out of system RAM.
+fn shares_system_memory(gpu: Option<&GpuIdentity>) -> bool {
+    cfg!(target_os = "android")
+        || gpu.is_some_and(|gpu| gpu.device_type() == wgpu::DeviceType::IntegratedGpu)
+}
 
 /// PCI vendor and device ID of the hardware `device` stands for.
 #[cfg(not(target_os = "android"))]
@@ -126,7 +131,7 @@ pub(super) fn offered_providers(gpu: Option<&GpuIdentity>) -> Vec<ProviderOffer>
                     .and_then(GpuIdentity::memory)
                     .map(|memory| memory.available()),
                 adapter: editor_gpu.map(|gpu| gpu.name().to_owned()),
-                shared_memory: SHARED_GPU_MEMORY,
+                shared_memory: shares_system_memory(editor_gpu),
             })
         })
         .collect()
@@ -154,7 +159,7 @@ pub(super) fn forecast_providers(gpu: Option<&GpuIdentity>) -> Vec<ProviderOffer
                     .and_then(GpuIdentity::memory)
                     .map(|memory| memory.available()),
                 adapter: gpu.map(|gpu| gpu.name().to_owned()),
-                shared_memory: SHARED_GPU_MEMORY,
+                shared_memory: shares_system_memory(gpu),
             })
             .collect()
     };

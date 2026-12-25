@@ -117,13 +117,16 @@ pub(super) fn guided_filter_color(
     epsilon: f32,
 ) -> Result<()> {
     let mut values = alpha
-        .iter()
+        .par_iter()
         .map(|&value| value as f32 / 255.0)
         .collect::<Vec<_>>();
     guided_filter(rgba, &mut values, width, height, radius, epsilon)?;
-    for (alpha, value) in alpha.iter_mut().zip(values) {
-        *alpha = (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-    }
+    alpha
+        .par_iter_mut()
+        .zip(values.par_iter())
+        .for_each(|(alpha, &value)| {
+            *alpha = (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        });
     Ok(())
 }
 
@@ -160,7 +163,7 @@ pub(super) fn guided_filter(
 /// The perceptual luminance, in [0, 1], of 8-bit RGBA pixels: the guide
 /// `guided_filter` models values against.
 pub(super) fn luminance_guide(rgba: &[u8]) -> Vec<f32> {
-    rgba.chunks_exact(4)
+    rgba.par_chunks_exact(4)
         .map(|pixel| {
             (0.2126 * pixel[0] as f32 + 0.7152 * pixel[1] as f32 + 0.0722 * pixel[2] as f32) / 255.0
         })
@@ -190,12 +193,15 @@ pub(super) fn guided_filter_by_luminance(
     box_mean_in_place(&mut mean_values, &mut workspace, width, height, radius);
     let mut mean_guide = guide.to_vec();
     box_mean_in_place(&mut mean_guide, &mut workspace, width, height, radius);
-    let mut corr_guide = guide.iter().map(|value| value * value).collect::<Vec<_>>();
+    let mut corr_guide = guide
+        .par_iter()
+        .map(|&value| value * value)
+        .collect::<Vec<_>>();
     box_mean_in_place(&mut corr_guide, &mut workspace, width, height, radius);
     let mut corr_guide_values = guide
-        .iter()
-        .zip(values.iter())
-        .map(|(guide, value)| guide * value)
+        .par_iter()
+        .zip(values.par_iter())
+        .map(|(&guide, &value)| guide * value)
         .collect::<Vec<_>>();
     box_mean_in_place(
         &mut corr_guide_values,
@@ -204,13 +210,18 @@ pub(super) fn guided_filter_by_luminance(
         height,
         radius,
     );
-    for index in 0..pixels {
-        let variance = (corr_guide[index] - mean_guide[index] * mean_guide[index]).max(0.0);
-        let a = (corr_guide_values[index] - mean_guide[index] * mean_values[index])
-            / (variance + epsilon.max(1e-8));
-        corr_guide[index] = a;
-        corr_guide_values[index] = mean_values[index] - a * mean_guide[index];
-    }
+    let eps = epsilon.max(1e-8);
+    corr_guide
+        .par_iter_mut()
+        .zip(corr_guide_values.par_iter_mut())
+        .zip(mean_guide.par_iter())
+        .zip(mean_values.par_iter())
+        .for_each(|(((cg, cgv), &mg), &mv)| {
+            let variance = (*cg - mg * mg).max(0.0);
+            let a = (*cgv - mg * mv) / (variance + eps);
+            *cg = a;
+            *cgv = mv - a * mg;
+        });
     box_mean_in_place(&mut corr_guide, &mut workspace, width, height, radius);
     box_mean_in_place(
         &mut corr_guide_values,
@@ -219,9 +230,14 @@ pub(super) fn guided_filter_by_luminance(
         height,
         radius,
     );
-    for (index, value) in values.iter_mut().enumerate() {
-        *value = corr_guide[index] * guide[index] + corr_guide_values[index];
-    }
+    values
+        .par_iter_mut()
+        .zip(corr_guide.par_iter())
+        .zip(corr_guide_values.par_iter())
+        .zip(guide.par_iter())
+        .for_each(|(((value, &a), &b), &g)| {
+            *value = a * g + b;
+        });
     Ok(())
 }
 
@@ -229,11 +245,11 @@ pub(super) fn guided_filter_by_luminance(
 /// anti-aliased boundary. This happens at the native mask resolution, before
 /// the preview atlas can introduce visible stair-steps.
 pub(super) fn harden_model_alpha(alpha: &mut [u8]) {
-    for value in alpha {
+    alpha.par_iter_mut().for_each(|value| {
         let probability = *value as f32 / 255.0;
         let hardened = smoothstep(0.20, 0.80, probability);
         *value = (hardened * 255.0 + 0.5) as u8;
-    }
+    });
 }
 
 fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
@@ -269,30 +285,45 @@ fn box_mean_in_place(
                 }
             }
         });
-    let mut sums = vec![0.0f32; width];
-    for y in 0..=radius.min(height - 1) {
-        for (sum, value) in sums.iter_mut().zip(&workspace[y * width..(y + 1) * width]) {
-            *sum += value;
-        }
-    }
-    for y in 0..height {
-        let top = y.saturating_sub(radius);
-        let bottom = (y + radius).min(height - 1);
-        let count = (bottom - top + 1) as f32;
-        for (mean, sum) in values[y * width..(y + 1) * width].iter_mut().zip(&sums) {
-            *mean = sum / count;
-        }
-        if y >= radius {
-            let leaving = &workspace[(y - radius) * width..(y - radius + 1) * width];
-            for (sum, value) in sums.iter_mut().zip(leaving) {
-                *sum -= value;
+    // Parallelize the vertical pass in row bands: each band warms up its own
+    // `width`-element running sum and streams `workspace` in sequential row
+    // order, keeping L1 locality while scaling across CPU cores.
+    const VERTICAL_BAND_ROWS: usize = 256;
+    let band_rows = VERTICAL_BAND_ROWS.max(radius.saturating_mul(2).saturating_add(1));
+    values
+        .par_chunks_mut(band_rows * width)
+        .enumerate()
+        .for_each(|(band_index, band_values)| {
+            let y_start = band_index * band_rows;
+            let y_end = y_start + band_values.len() / width;
+            let mut sums = vec![0.0f32; width];
+            let init_top = y_start.saturating_sub(radius);
+            let init_bottom = (y_start + radius).min(height - 1);
+            for y in init_top..=init_bottom {
+                for (sum, value) in sums.iter_mut().zip(&workspace[y * width..(y + 1) * width]) {
+                    *sum += value;
+                }
             }
-        }
-        if y + radius + 1 < height {
-            let entering = &workspace[(y + radius + 1) * width..(y + radius + 2) * width];
-            for (sum, value) in sums.iter_mut().zip(entering) {
-                *sum += value;
+            for (local_y, y) in (y_start..y_end).enumerate() {
+                let top = y.saturating_sub(radius);
+                let bottom = (y + radius).min(height - 1);
+                let count = (bottom - top + 1) as f32;
+                let dst = &mut band_values[local_y * width..(local_y + 1) * width];
+                for (mean, sum) in dst.iter_mut().zip(&sums) {
+                    *mean = sum / count;
+                }
+                if y >= radius {
+                    let leaving = &workspace[(y - radius) * width..(y - radius + 1) * width];
+                    for (sum, value) in sums.iter_mut().zip(leaving) {
+                        *sum -= value;
+                    }
+                }
+                if y + radius + 1 < height {
+                    let entering = &workspace[(y + radius + 1) * width..(y + radius + 2) * width];
+                    for (sum, value) in sums.iter_mut().zip(entering) {
+                        *sum += value;
+                    }
+                }
             }
-        }
-    }
+        });
 }

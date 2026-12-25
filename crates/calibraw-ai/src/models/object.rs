@@ -345,10 +345,9 @@ fn infer_object_mask(
                     && cache.crop == crop
             })
             .cloned();
-        let crop_image =
-            image::imageops::crop_imm(&source, crop.x, crop.y, crop.width, crop.height).to_image();
+        let crop_view = image::imageops::crop_imm(&source, crop.x, crop.y, crop.width, crop.height);
         let resized = image::imageops::resize(
-            &crop_image,
+            &*crop_view,
             SAM21_MODEL_SIZE,
             SAM21_MODEL_SIZE,
             FilterType::Lanczos3,

@@ -134,9 +134,9 @@ pub(crate) struct ProviderOffer {
     pub(crate) free_memory: Option<u64>,
     /// The editor's adapter name, when the provider runs on it.
     pub(crate) adapter: Option<String>,
-    /// The adapter's memory is the system's (Android), which ends apps that
-    /// hold too much: sessions on it always release their buffers, so that
-    /// between runs and models they hold only what a run needs.
+    /// The adapter's memory is the system's (Android or a desktop integrated
+    /// GPU): sessions on it always release their buffers, so that between runs
+    /// and models they do not pin gigabytes of system RAM in bucket caches.
     pub(crate) shared_memory: bool,
 }
 

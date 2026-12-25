@@ -6,6 +6,7 @@ use super::failure::{
 };
 use super::job_record::{GpuJobRecord, GpuSessionRecord};
 use super::memory::ensure_cpu_memory_available;
+use super::ort_cache::{self, OrtCacheEntry};
 use super::out_of_memory;
 use super::place::{CpuReason, GpuBuffers, GpuProvider, Placement, ProviderOffer};
 use super::providers::{cpu_provider, offered_providers, with_gpu_provider};
@@ -33,8 +34,9 @@ pub(crate) enum CpuFallbackProfile {
     /// Disables graph optimizations on CPU sessions so float16 weights stay
     /// unfolded instead of constant-folding into a full float32 copy in RAM.
     /// For DA3Metric-Large this cuts peak CPU RAM above idle from 2.2–3.1 GiB
-    /// to 1.0–1.5 GiB across 504/756/1008 px and halves session load time,
-    /// keeping GPU sessions fully optimized.
+    /// to 1.0–1.5 GiB across 504/756/1008 px and halves session load time, and
+    /// for Sapiens2 0.4B it cuts peak CPU RAM to ~2.7 GiB while keeping GPU
+    /// sessions fully optimized.
     UnfoldedWeights,
 }
 
@@ -146,6 +148,12 @@ fn configure_common_builder(mut builder: SessionBuilder) -> Result<SessionBuilde
     Ok(builder)
 }
 
+fn cpu_optimizations_disabled(options: &SessionOptions) -> bool {
+    (options.cpu_fallback_profile == CpuFallbackProfile::SamEncoder
+        && quirks::sam_encoder_cpu_needs_unfused_graph())
+        || options.cpu_fallback_profile == CpuFallbackProfile::UnfoldedWeights
+}
+
 fn configure_cpu_builder(
     mut builder: SessionBuilder,
     options: &SessionOptions,
@@ -165,10 +173,7 @@ fn configure_cpu_builder(
             .with_prepacking(sessions.prepacking)
             .map_err(|error| anyhow::anyhow!("configure CPU weight prepacking: {error}"))?;
     }
-    if (options.cpu_fallback_profile == CpuFallbackProfile::SamEncoder
-        && quirks::sam_encoder_cpu_needs_unfused_graph())
-        || options.cpu_fallback_profile == CpuFallbackProfile::UnfoldedWeights
-    {
+    if cpu_optimizations_disabled(options) {
         builder = builder
             .with_optimization_level(GraphOptimizationLevel::Disable)
             .map_err(|error| anyhow::anyhow!("disable ONNX CPU graph optimizations: {error}"))?;
@@ -182,14 +187,61 @@ fn commit_model(builder: &mut SessionBuilder, source: &Path) -> Result<Session> 
         .with_context(|| format!("load ONNX model from {}", source.display()))
 }
 
-fn create_cpu_session_inner(source: &Path, options: &SessionOptions) -> Result<Session> {
-    // Check before loading: the peak already includes the model's weights.
-    ensure_cpu_memory_available(options)?;
+fn build_cpu_session_builder(options: &SessionOptions) -> Result<SessionBuilder> {
     let builder = Session::builder().context("create CPU ONNX Runtime session")?;
     let builder = configure_common_builder(builder)?;
-    let mut builder = configure_cpu_builder(builder, options)?
+    configure_cpu_builder(builder, options)?
         .with_execution_providers([cpu_provider(options).error_on_failure()])
-        .map_err(|error| anyhow::anyhow!("configure ONNX CPU execution provider: {error}"))?;
+        .map_err(|error| anyhow::anyhow!("configure ONNX CPU execution provider: {error}"))
+}
+
+fn create_cpu_session_inner(
+    model: AiModel,
+    source: &Path,
+    options: &SessionOptions,
+) -> Result<Session> {
+    // Check before loading: the peak already includes the model's weights.
+    ensure_cpu_memory_available(options)?;
+    let cache = OrtCacheEntry::resolve(model, source, cpu_optimizations_disabled(options));
+    if let Some(entry) = &cache {
+        if let Some(cached_path) = entry.existing_path() {
+            match build_cpu_session_builder(options)
+                .and_then(ort_cache::configure_mmap_load)
+                .and_then(|mut builder| commit_model(&mut builder, cached_path))
+            {
+                Ok(session) => return Ok(session),
+                Err(error) => {
+                    log::warn!(
+                        "AI {}: cached ORT model {} failed to load ({error:#}); rebuilding from ONNX",
+                        options.model_name,
+                        cached_path.display()
+                    );
+                    entry.invalidate();
+                }
+            }
+        }
+        if entry.may_create() {
+            if let Some(pending) = entry.begin_write() {
+                let saved = build_cpu_session_builder(options)
+                    .and_then(|builder| ort_cache::configure_ort_save(builder, pending.temp_path()))
+                    .and_then(|mut builder| commit_model(&mut builder, source));
+                match saved {
+                    Ok(session) => {
+                        pending.finish();
+                        return Ok(session);
+                    }
+                    Err(error) => {
+                        log::warn!(
+                            "AI {}: saving ORT cache for {} failed ({error:#}); retrying plain ONNX load",
+                            options.model_name,
+                            source.display()
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let mut builder = build_cpu_session_builder(options)?;
     commit_model(&mut builder, source)
 }
 
@@ -336,8 +388,8 @@ impl FallbackSession {
             "AI {model_name}: {failed} inference failed ({reason}); switching to CPU fallback"
         ));
 
-        let cpu_session =
-            create_cpu_session_inner(&self.source, &self.options).with_context(|| {
+        let cpu_session = create_cpu_session_inner(self.model, &self.source, &self.options)
+            .with_context(|| {
                 format!(
                     "rebuild {model_name} on CPU after {failed} inference failure: {gpu_error:#}"
                 )
@@ -411,7 +463,7 @@ pub(crate) fn create_session_with_fallback(
 
     calibraw_core::diagnostics::record(format!("AI {} creating CPU session", options.model_name));
     let started = std::time::Instant::now();
-    let session = create_cpu_session_inner(&source, &options).with_context(|| {
+    let session = create_cpu_session_inner(model, &source, &options).with_context(|| {
         if setup_failures.is_empty() {
             format!("create CPU ONNX session for {}", options.model_name)
         } else {

@@ -204,8 +204,11 @@ const SHARED_MEMORY_GPU_AI_MEMORY: u64 = 7 * GIB;
 /// - Adreno 750 (Galaxy S24 Ultra): the shader compiler crashes and ends the
 ///   app before a session can fall back to the CPU, with the driver frames of
 ///   <https://github.com/google-ai-edge/LiteRT-LM/issues/3867>.
-/// - Arm Mali: reported to lose the device
-///   (<https://github.com/microsoft/onnxruntime/issues/34104>).
+/// - Arm Mali (checked on Pixel 7 Pro Mali-G710): loses the device unless
+///   Dawn's `use_spirv_reconvergence_mode` toggle is disabled
+///   (<https://github.com/microsoft/onnxruntime/issues/34104>); even with that
+///   toggle disabled, BiRefNet still loses the device and Mali-G710 WebGPU is
+///   slower with 2x–4x higher RAM than 4-core CPU.
 const ANDROID_GPU_AI_ADRENO: u32 = 829;
 
 /// Whether GPU AI is offered on this device, whose editor renders on `gpu`.

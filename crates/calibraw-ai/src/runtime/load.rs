@@ -205,6 +205,21 @@ pub fn runtime_loaded_in_process() -> bool {
     DESKTOP_RUNTIME_IDENTITY.get().is_some()
 }
 
+/// Identifies the loaded ONNX Runtime binary for invalidating cached `.ort`
+/// files whenever the runtime changes.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) fn loaded_runtime_cache_tag() -> String {
+    DESKTOP_RUNTIME_IDENTITY.get().map_or_else(
+        || format!("ort:{}", ort::info()),
+        |(_, sha256)| format!("sha256:{}", sha256.as_str()),
+    )
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn loaded_runtime_cache_tag() -> String {
+    format!("builtin:{}:{}", env!("CARGO_PKG_VERSION"), ort::info())
+}
+
 #[cfg(any(target_os = "android", target_os = "ios"))]
 fn load(_source: &RuntimeSource, _allow_download: bool) -> Result<()> {
     if RUNTIME_INITIALIZED.get().is_some() {
