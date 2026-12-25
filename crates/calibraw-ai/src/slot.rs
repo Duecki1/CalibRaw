@@ -226,6 +226,8 @@ impl<S> RuntimeSlot<S> {
             for model in active.model_ids() {
                 log::info!("{message}: {model:?}");
             }
+            drop(active);
+            calibraw_core::system_memory::release_free_heap();
         }
     }
 
@@ -235,7 +237,10 @@ impl<S> RuntimeSlot<S> {
         let active = self
             .active
             .take_if(|active| active.models.iter().any(|loaded| unload(&loaded.session)))?;
-        Some(active.model_ids())
+        let models = active.model_ids();
+        drop(active);
+        calibraw_core::system_memory::release_free_heap();
+        Some(models)
     }
 }
 

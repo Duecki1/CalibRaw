@@ -111,6 +111,17 @@ impl SceneDepthQuality {
         }
     }
 
+    /// Total system-RAM peak on a shared-memory GPU (host-side fp16→fp32
+    /// weight unfolding plus WebGPU buffers, both drawn from system RAM:
+    /// measured 3862 MiB at 504 px on Intel Iris Xe WebGPU).
+    pub(crate) const fn shared_memory_gpu_bytes(self) -> u64 {
+        match self {
+            Self::Low => 3800 * MIB,
+            Self::Medium => 4600 * MIB,
+            Self::High => 5600 * MIB,
+        }
+    }
+
     /// Measured CPU peak RAM above idle with unfolded float16 weights
     /// (1015 / 1213 / 1545 MiB, rounded up to 100 MiB).
     pub(crate) const fn cpu_memory_bytes(self) -> u64 {
@@ -126,6 +137,7 @@ impl SceneDepthQuality {
         AiModel::Depth
             .session_options()
             .with_gpu_memory(self.gpu_memory_bytes())
+            .with_shared_memory_gpu_memory(self.shared_memory_gpu_bytes())
             .with_cpu_memory(self.cpu_memory_bytes())
     }
 }

@@ -98,16 +98,22 @@ impl Axis {
             .collect()
     }
 
-    /// The non-overlapping, real sensor sites in a tile's output.
-    pub(super) fn output(
+    /// The non-overlapping, real sensor sites in a tile's output:
+    /// `(tile_start, image_start, count)` where tile coordinate `tile_start + k`
+    /// maps to image coordinate `image_start + k` for `0 <= k < count`.
+    pub(super) fn output_span(
         &self,
         tile: usize,
         core: usize,
         margin: usize,
-    ) -> impl Iterator<Item = (usize, usize)> {
+    ) -> (usize, usize, usize) {
         let start = tile * core;
         let pad = self.padding;
-        (start.max(pad)..(start + core).min(self.length + pad))
-            .map(move |p| (p - start + margin, p - pad))
+        let p_start = start.max(pad);
+        let p_end = (start + core).min(self.length + pad);
+        if p_end <= p_start {
+            return (0, 0, 0);
+        }
+        (p_start - start + margin, p_start - pad, p_end - p_start)
     }
 }

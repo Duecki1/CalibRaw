@@ -30,15 +30,36 @@ pub fn total_memory_bytes() -> Option<u64> {
 }
 
 /// Memory the system can give to new allocations without swapping, in bytes
-/// (Linux and Android `MemAvailable`, which counts reclaimable caches), or
-/// `None` when the platform does not report it. It changes from moment to
+/// (Linux and Android `MemAvailable`, Windows `GlobalMemoryStatusEx::ullAvailPhys`),
+/// or `None` when the platform does not report it. It changes from moment to
 /// moment; read it when sizing work, not once per process.
 pub fn available_memory_bytes() -> Option<u64> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let bytes = procfs::available_memory_bytes();
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    #[cfg(windows)]
+    let bytes = win32::available_memory_bytes();
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
     let bytes = None;
     bytes
+}
+
+/// Number of physical CPU cores (excluding SMT/Hyper-Threading siblings), or
+/// `None` when the platform does not report topology.
+pub fn physical_core_count() -> Option<usize> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let cores = procfs::physical_core_count();
+    #[cfg(windows)]
+    let cores = win32::physical_core_count();
+    #[cfg(target_os = "macos")]
+    let cores = sysctl::physical_core_count();
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        windows,
+        target_os = "macos"
+    )))]
+    let cores = None;
+    cores
 }
 
 /// Asks a background thread to return the heap's free pages to the system.

@@ -113,8 +113,10 @@ pub(super) fn refine(
     }
 
     let (width, height) = (INPUT_WIDTH as usize, INPUT_HEIGHT as usize);
-    let band = Band::new(&person, &foreground.probabilities, BAND);
-    let (_, likely) = nearest_seeds(width, height, |index| person[index] >= SHARE_FLOOR);
+    let (band, (_, likely)) = rayon::join(
+        || Band::new(&person, &foreground.probabilities, BAND),
+        || nearest_seeds(width, height, |index| person[index] >= SHARE_FLOOR),
+    );
 
     let refined = (0..INPUT_PIXELS)
         .into_par_iter()
@@ -215,9 +217,15 @@ struct Band {
 impl Band {
     fn new(person: &[u8], foreground: &[u8], width: f32) -> Self {
         let (columns, rows) = (INPUT_WIDTH as usize, INPUT_HEIGHT as usize);
-        let (to_outside, _) = nearest_seeds(columns, rows, |index| person[index] < 128);
-        let (to_inside, _) = nearest_seeds(columns, rows, |index| person[index] >= 128);
-        let (to_found, _) = nearest_seeds(columns, rows, |index| foreground[index] >= 128);
+        let ((to_outside, _), ((to_inside, _), (to_found, _))) = rayon::join(
+            || nearest_seeds(columns, rows, |index| person[index] < 128),
+            || {
+                rayon::join(
+                    || nearest_seeds(columns, rows, |index| person[index] >= 128),
+                    || nearest_seeds(columns, rows, |index| foreground[index] >= 128),
+                )
+            },
+        );
         Self {
             width,
             to_outside,

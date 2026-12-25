@@ -400,13 +400,18 @@ fn gpu_factor(gpu: Option<&GpuIdentity>) -> f32 {
 
 /// How much slower than the reference CPU this device's CPU sessions are
 /// assumed to be: phones by `ConstrainedCpuSessions::slowdown`, others by
-/// their thread count, assuming cores as fast as the reference's.
+/// their physical core count against the reference's 8 physical cores
+/// (Ryzen 7 5700X3D), assuming cores as fast as the reference's.
 fn cpu_factor() -> f32 {
     match CAPABILITIES.memory {
         MemoryClass::Constrained => constrained_cpu_sessions().slowdown,
         MemoryClass::Standard => {
-            let threads = std::thread::available_parallelism().map_or(4, usize::from);
-            (16.0 / threads as f32).max(1.0)
+            if let Some(cores) = calibraw_core::system_memory::physical_core_count() {
+                (8.0 / cores.max(1) as f32).max(1.0)
+            } else {
+                let threads = std::thread::available_parallelism().map_or(4, usize::from);
+                (16.0 / threads as f32).max(1.0)
+            }
         }
     }
 }
@@ -416,10 +421,20 @@ fn cpu_factor() -> f32 {
 pub fn rate(qualities: &[QualityChoice]) -> Vec<QualityRating> {
     let snapshot = snapshot();
     let gpu = placement::editor_gpu();
+    let shared_memory_gpu = CAPABILITIES.memory == MemoryClass::Constrained
+        || gpu.is_some_and(|gpu| gpu.device_type() == wgpu::DeviceType::IntegratedGpu);
     let (gpu_factor, cpu_factor) = (gpu_factor(gpu), cpu_factor());
     let mut ratings: Vec<QualityRating> = qualities
         .iter()
-        .map(|&quality| rate_one(quality, &snapshot, gpu_factor, cpu_factor))
+        .map(|&quality| {
+            rate_one(
+                quality,
+                &snapshot,
+                shared_memory_gpu,
+                gpu_factor,
+                cpu_factor,
+            )
+        })
         .collect();
     let recommended = ratings
         .iter()
@@ -434,11 +449,12 @@ pub fn rate(qualities: &[QualityChoice]) -> Vec<QualityRating> {
 fn rate_one(
     quality: QualityChoice,
     snapshot: &Snapshot,
+    shared_memory_gpu: bool,
     gpu_factor: f32,
     cpu_factor: f32,
 ) -> QualityRating {
     let root = crate::config::model_root();
-    let shared_memory = CAPABILITIES.memory == MemoryClass::Constrained;
+    let constrained = CAPABILITIES.memory == MemoryClass::Constrained;
     let mut seconds = 0.0;
     let mut measured = true;
     let mut download_bytes = 0;
@@ -453,7 +469,7 @@ fn rate_one(
         let reference = references(quality)
             .iter()
             .find(|reference| reference.model == model);
-        let times = reference.map(|reference| match (shared_memory, reference.phone) {
+        let times = reference.map(|reference| match (constrained, reference.phone) {
             (true, Some(phone)) => phone,
             _ => reference.desktop,
         });
@@ -467,9 +483,9 @@ fn rate_one(
         let device = match placement {
             Placement::Gpu { buffers, .. } => {
                 on_gpu = true;
-                if shared_memory {
+                if shared_memory_gpu {
                     let peak = options
-                        .gpu_peak(buffers)
+                        .gpu_peak_for(buffers, true)
                         .or(options.gpu_peak(GpuBuffers::Cached));
                     ram_needed = ram_needed.max(peak.unwrap_or(0));
                 }

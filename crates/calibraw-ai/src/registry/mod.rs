@@ -424,8 +424,9 @@ const DEPTH: ModelSpec = ModelSpec {
     // override these peaks via `SceneDepthQuality::session_options`.
     session: SessionOptions::new("DA3Metric-Large")
         .with_gpu_memory(measured_peak(3600))
+        .with_shared_memory_gpu_memory(measured_peak(5200))
         .with_cpu_memory(1600 * MIB)
-        .with_cpu_fallback_profile(CpuFallbackProfile::UnfoldedWeights),
+        .with_cpu_fallback_profile(CpuFallbackProfile::UnfoldedWeightsBasic),
     retention: ModelRetention::WhileWarm,
 };
 
@@ -483,8 +484,10 @@ const SAM_DECODER: ModelSpec = ModelSpec {
         edge: SAM_ENCODER.input.edge(),
         mask_edge: 256,
     },
-    // Measured 94 MiB.
-    session: SessionOptions::new("SAM 2.1 decoder").with_gpu_memory(measured_peak(100)),
+    // Runs ~2.5x–3x faster on CPU (40–100 ms) than WebGPU even on discrete
+    // GPUs (see `suitability.rs`), avoids WebGPU hangs on integrated Vulkan
+    // drivers, and consumes no GPU memory beside the encoder.
+    session: SessionOptions::new("SAM 2.1 decoder").cpu_only(),
     retention: ModelRetention::WhileWarm,
 };
 
@@ -536,8 +539,10 @@ const SAM_HQ_DECODER: ModelSpec = ModelSpec {
         edge: SAM_HQ_ENCODER.input.edge(),
         mask_edge: 256,
     },
-    // Measured 160 MiB.
-    session: SessionOptions::new("HQ-SAM 2 decoder").with_gpu_memory(measured_peak(200)),
+    // Runs ~2.4x faster on CPU (50–130 ms) than WebGPU even on discrete GPUs
+    // (see `suitability.rs`), avoids WebGPU hangs on integrated Vulkan
+    // drivers, and consumes no GPU memory beside the encoder.
+    session: SessionOptions::new("HQ-SAM 2 decoder").cpu_only(),
     retention: ModelRetention::WhileWarm,
 };
 
@@ -658,11 +663,14 @@ const BODY_PARTS: ModelSpec = ModelSpec {
     },
     // Measured 3436 MiB as the device's used memory above idle with
     // RF-DETR-Seg loaded beside it; 4550 MiB with whole score tensors.
-    // CPU sessions keep float16 weights unfolded (`UnfoldedWeights`), cutting
-    // load time and peak CPU RAM by over 1 GiB.
+    // On shared-memory GPUs, host-side fp16→fp32 weight unfolding (~1.6 GiB)
+    // and GPU buffers (~3.5 GiB) draw from the same system RAM (~5.1 GiB).
+    // CPU sessions keep float16 weights unfolded (`UnfoldedWeightsAll`),
+    // cutting load time and peak CPU RAM by over 1 GiB.
     session: SessionOptions::new("Sapiens2 0.4B body parts")
         .with_gpu_memory(measured_peak(3500))
-        .with_cpu_fallback_profile(CpuFallbackProfile::UnfoldedWeights),
+        .with_shared_memory_gpu_memory(measured_peak(5100))
+        .with_cpu_fallback_profile(CpuFallbackProfile::UnfoldedWeightsAll),
     retention: ModelRetention::WhileWarm,
 };
 
@@ -713,7 +721,14 @@ const GREYCARD_FAST_BAYER: ModelSpec = ModelSpec {
         member: "denoise-v19.onnx",
     },
     input: GREYCARD_INPUT,
-    session: SessionOptions::new("Greycard Fast Bayer").with_gpu_memory(400 * MIB),
+    // Measured on WebGPU: ~460 MiB cached (`bucket`), ~790 MiB released
+    // (`disabled`). Fixed-shape one-shot tiles prefer `bucket` on GPU and a
+    // small ~275 MiB arena on CPU.
+    session: SessionOptions::new("Greycard Fast Bayer")
+        .with_gpu_memory(measured_peak(500))
+        .with_released_gpu_memory(measured_peak(800))
+        .with_prefer_cached_gpu_buffers()
+        .with_prefer_cpu_arena(),
     retention: ModelRetention::OneShot,
 };
 
@@ -731,7 +746,13 @@ const GREYCARD_FAST_XTRANS: ModelSpec = ModelSpec {
         member: "xtrans-fast.onnx",
     },
     input: GREYCARD_INPUT,
-    session: SessionOptions::new("Greycard Fast X-Trans").with_gpu_memory(400 * MIB),
+    // Measured on WebGPU: ~560 MiB cached (`bucket`), ~1050 MiB released
+    // (`disabled`).
+    session: SessionOptions::new("Greycard Fast X-Trans")
+        .with_gpu_memory(measured_peak(600))
+        .with_released_gpu_memory(measured_peak(1100))
+        .with_prefer_cached_gpu_buffers()
+        .with_prefer_cpu_arena(),
     retention: ModelRetention::OneShot,
 };
 
@@ -749,7 +770,12 @@ const GREYCARD_BEST_BAYER: ModelSpec = ModelSpec {
         member: "denoise-v20.onnx",
     },
     input: GREYCARD_INPUT,
-    session: SessionOptions::new("Greycard Best Bayer").with_gpu_memory(800 * MIB),
+    // Measured on WebGPU: ~1470–1570 MiB cached (`bucket`), ~1620–1810 MiB
+    // released (`disabled`).
+    session: SessionOptions::new("Greycard Best Bayer")
+        .with_gpu_memory(measured_peak(1600))
+        .with_released_gpu_memory(measured_peak(1900))
+        .with_prefer_cached_gpu_buffers(),
     retention: ModelRetention::OneShot,
 };
 
@@ -767,7 +793,12 @@ const GREYCARD_BEST_XTRANS: ModelSpec = ModelSpec {
         member: "xtrans-best.onnx",
     },
     input: GREYCARD_INPUT,
-    session: SessionOptions::new("Greycard Best X-Trans").with_gpu_memory(800 * MIB),
+    // Measured on WebGPU: ~1780–1810 MiB cached (`bucket`), ~1950–2200 MiB
+    // released (`disabled`).
+    session: SessionOptions::new("Greycard Best X-Trans")
+        .with_gpu_memory(measured_peak(1900))
+        .with_released_gpu_memory(measured_peak(2200))
+        .with_prefer_cached_gpu_buffers(),
     retention: ModelRetention::OneShot,
 };
 

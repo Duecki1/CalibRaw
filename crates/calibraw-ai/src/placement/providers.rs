@@ -115,9 +115,46 @@ fn webgpu_offered(gpu: Option<&GpuIdentity>) -> Option<bool> {
     offered
 }
 
+const MIB: u64 = 1 << 20;
+const GIB: u64 = 1 << 30;
+
+/// System RAM left free beside a GPU session when the adapter shares system
+/// memory (Linux/Windows integrated GPUs, Android): driver heap budgets often
+/// reflect installed RAM rather than currently available RAM, so clamping to
+/// `available_memory_bytes() - reserve` prevents paging freezes and OOM kills.
+const SHARED_MEMORY_SYSTEM_RESERVE: u64 = match CAPABILITIES.memory {
+    MemoryClass::Standard => 1024 * MIB,
+    MemoryClass::Constrained => 512 * MIB,
+};
+
+/// Desktop systems with at most this much physical RAM disable ONNX Runtime's
+/// CPU arena allocator on large/warm models so freed activation buffers
+/// (0.6–1.8 GiB per warm session) return to the OS immediately.
+const LEAN_CPU_ARENA_MAX_RAM: u64 = 16 * GIB;
+
+/// Effective free memory for an adapter offer. On shared-memory adapters,
+/// clamps the driver's reported heap budget by live available system RAM minus
+/// `SHARED_MEMORY_SYSTEM_RESERVE`.
+fn effective_free_memory(adapter_free: Option<u64>, shared_memory: bool) -> Option<u64> {
+    if !shared_memory {
+        return adapter_free;
+    }
+    let system_free = calibraw_core::system_memory::available_memory_bytes()
+        .map(|available| available.saturating_sub(SHARED_MEMORY_SYSTEM_RESERVE));
+    match (adapter_free, system_free) {
+        (Some(adapter), Some(system)) => Some(adapter.min(system)),
+        (Some(adapter), None) => Some(adapter),
+        (None, Some(system)) => Some(system),
+        (None, None) => None,
+    }
+}
+
 /// The GPU providers the loaded runtime offers, most preferred first, with
 /// the free memory of `gpu`, the editor's adapter, for those that run on it.
 pub(super) fn offered_providers(gpu: Option<&GpuIdentity>) -> Vec<ProviderOffer> {
+    if gpu.is_some_and(quirks::webgpu_unreliable_on_adapter) {
+        return Vec::new();
+    }
     PLATFORM_PROVIDERS
         .iter()
         .filter_map(|&provider| {
@@ -125,13 +162,15 @@ pub(super) fn offered_providers(gpu: Option<&GpuIdentity>) -> Vec<ProviderOffer>
                 GpuProvider::WebGpu => webgpu_offered(gpu)?,
             };
             let editor_gpu = gpu.filter(|_| on_editor_adapter);
+            let shared_memory = shares_system_memory(editor_gpu);
+            let adapter_free = editor_gpu
+                .and_then(GpuIdentity::memory)
+                .map(|memory| memory.available());
             Some(ProviderOffer {
                 provider,
-                free_memory: editor_gpu
-                    .and_then(GpuIdentity::memory)
-                    .map(|memory| memory.available()),
+                free_memory: effective_free_memory(adapter_free, shared_memory),
                 adapter: editor_gpu.map(|gpu| gpu.name().to_owned()),
-                shared_memory: shares_system_memory(editor_gpu),
+                shared_memory,
             })
         })
         .collect()
@@ -148,18 +187,23 @@ const EDITOR_GPU_RESERVE: u64 = 1536 << 20;
 /// every runtime with a GPU build offers. Free memory leaves the editor
 /// `EDITOR_GPU_RESERVE`.
 pub(super) fn forecast_providers(gpu: Option<&GpuIdentity>) -> Vec<ProviderOffer> {
+    if gpu.is_some_and(quirks::webgpu_unreliable_on_adapter) {
+        return Vec::new();
+    }
     let mut offers = if crate::runtime::runtime_loaded_in_process() {
         offered_providers(gpu)
     } else {
+        let shared_memory = shares_system_memory(gpu);
+        let adapter_free = gpu
+            .and_then(GpuIdentity::memory)
+            .map(|memory| memory.available());
         PLATFORM_PROVIDERS
             .iter()
             .map(|&provider| ProviderOffer {
                 provider,
-                free_memory: gpu
-                    .and_then(GpuIdentity::memory)
-                    .map(|memory| memory.available()),
+                free_memory: effective_free_memory(adapter_free, shared_memory),
                 adapter: gpu.map(|gpu| gpu.name().to_owned()),
-                shared_memory: shares_system_memory(gpu),
+                shared_memory,
             })
             .collect()
     };
@@ -256,8 +300,12 @@ pub(super) fn with_gpu_provider(
 }
 
 pub(super) fn cpu_provider(options: &SessionOptions) -> ExecutionProviderDispatch {
-    let disable_arena = (CAPABILITIES.memory == MemoryClass::Constrained
-        && !constrained_cpu_sessions().arena)
+    let lean_desktop_arena = CAPABILITIES.memory == MemoryClass::Standard
+        && !options.prefer_cpu_arena
+        && calibraw_core::system_memory::total_memory_bytes()
+            .is_some_and(|total| total <= LEAN_CPU_ARENA_MAX_RAM);
+    let disable_arena = lean_desktop_arena
+        || (CAPABILITIES.memory == MemoryClass::Constrained && !constrained_cpu_sessions().arena)
         || (options.cpu_fallback_profile == CpuFallbackProfile::SamEncoder
             && quirks::sam_encoder_cpu_needs_unfused_graph());
     ort::ep::CPU::default()

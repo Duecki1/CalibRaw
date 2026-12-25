@@ -38,10 +38,17 @@ const CACHE_DIR_NAME: &str = "ort-cache";
 const MAX_CACHEABLE_SOURCE_BYTES: u64 = 1 << 30;
 
 /// Total size cap of `.ort` files in a cache directory before older entries
-/// are pruned.
+/// are pruned. Sized on desktop to hold a full active model set without
+/// evicting recently-used models in a FIFO cascade.
 const MAX_CACHE_BYTES: u64 = match CAPABILITIES.memory {
     MemoryClass::Constrained => 1536 * MIB,
-    MemoryClass::Standard => 3072 * MIB,
+    MemoryClass::Standard => 5120 * MIB,
+};
+
+/// System RAM kept free beyond the `.ort` flatbuffer serialization peak.
+const CREATE_MEMORY_RESERVE: u64 = match CAPABILITIES.memory {
+    MemoryClass::Constrained => 512 * MIB,
+    MemoryClass::Standard => 1024 * MIB,
 };
 
 /// Age after which an orphaned `.tmp.*.ort` file from a crashed process is
@@ -61,12 +68,9 @@ pub(super) struct OrtCacheEntry {
 impl OrtCacheEntry {
     /// Resolves the `.ort` cache entry for `model` at `source`, or `None` if
     /// this model should not be cached (external data, too large, already
-    /// `.ort`, or unreadable metadata).
-    pub(super) fn resolve(
-        model: AiModel,
-        source: &Path,
-        optimizations_disabled: bool,
-    ) -> Option<Self> {
+    /// `.ort`, or unreadable metadata). `opt_tag` distinguishes CPU graph
+    /// optimization profiles so each produces its own immutable `.ort` file.
+    pub(super) fn resolve(model: AiModel, source: &Path, opt_tag: &'static str) -> Option<Self> {
         if model == AiModel::FluxTransformer {
             return None;
         }
@@ -86,11 +90,6 @@ impl OrtCacheEntry {
         let file_name = source.file_name()?.to_string_lossy();
         let stem = sanitize_stem(source.file_stem()?.to_string_lossy().as_ref());
         let runtime_tag = crate::runtime::loaded_runtime_cache_tag();
-        let opt_tag = if optimizations_disabled {
-            "opt0"
-        } else {
-            "opt3"
-        };
         let key = cache_key(
             &file_name,
             source_bytes,
@@ -122,14 +121,16 @@ impl OrtCacheEntry {
     }
 
     /// Whether this device has enough free memory to serialize the `.ort`
-    /// flatbuffer alongside loading the `.onnx` model. On constrained devices,
-    /// ORT's `FlatBufferBuilder` transiently allocates roughly `source_bytes`
-    /// while saving, bringing peak load RSS to ~2x `source_bytes`.
+    /// flatbuffer alongside loading the `.onnx` model. ORT's
+    /// `FlatBufferBuilder` transiently holds the full graph while saving on
+    /// top of the loaded session (measured up to 4.1 GiB peak RSS for an
+    /// 850 MiB HQ-SAM 2 `.onnx` file), so low-RAM desktops as well as mobile
+    /// devices skip creation when free memory is tight.
     pub(super) fn may_create(&self) -> bool {
-        if CAPABILITIES.memory == MemoryClass::Standard {
-            return true;
-        }
-        let needed = self.source_bytes.saturating_mul(2);
+        let needed = self
+            .source_bytes
+            .saturating_mul(4)
+            .saturating_add(CREATE_MEMORY_RESERVE);
         calibraw_core::system_memory::available_memory_bytes()
             .is_none_or(|available| available >= needed)
     }

@@ -270,9 +270,11 @@ fn is_gpu_memory_failure(message: &str) -> bool {
 }
 
 /// Whether `message`, in lowercase, reports a lost WebGPU device (Dawn names
-/// the object in brackets: `[Device] is lost.`), Vulkan's
-/// `VK_ERROR_DEVICE_LOST`, or DXGI's device-removed, -hung and -reset codes
-/// and their messages, which Direct3D 12 reports after a driver reset.
+/// the object in brackets: `[Device] is lost.`, and ONNX Runtime's
+/// `webgpu/buffer_manager.cc` logs `Failed to wait for the operation:2` when
+/// `WGPUWaitStatus_Error = 2` follows a lost Vulkan device during `Download`),
+/// Vulkan's `VK_ERROR_DEVICE_LOST`, or DXGI's device-removed, -hung and -reset
+/// codes and their messages, which Direct3D 12 reports after a driver reset.
 fn is_gpu_device_lost(message: &str) -> bool {
     [
         "device lost",
@@ -281,6 +283,7 @@ fn is_gpu_device_lost(message: &str) -> bool {
         "device was lost",
         "devicelost",
         "error_device_lost",
+        "failed to wait for the operation:2",
         "887a0005",
         "887a0006",
         "887a0007",

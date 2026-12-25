@@ -31,13 +31,19 @@ pub(crate) enum CpuFallbackProfile {
     /// Where `quirks::sam_encoder_cpu_needs_unfused_graph`: no graph
     /// optimizations and no arena allocator.
     SamEncoder,
-    /// Disables graph optimizations on CPU sessions so float16 weights stay
-    /// unfolded instead of constant-folding into a full float32 copy in RAM.
-    /// For DA3Metric-Large this cuts peak CPU RAM above idle from 2.2–3.1 GiB
-    /// to 1.0–1.5 GiB across 504/756/1008 px and halves session load time, and
-    /// for Sapiens2 0.4B it cuts peak CPU RAM to ~2.7 GiB while keeping GPU
-    /// sessions fully optimized.
-    UnfoldedWeights,
+    /// Keeps float16 weights unfolded by disabling `ConstantFolding` while
+    /// still running basic (`Level1`) graph optimizations on CPU sessions.
+    /// For DA3Metric-Large this keeps peak CPU RAM at ~0.9–1.5 GiB across
+    /// 504/756/1008 px (instead of unfolding into a full float32 copy in RAM),
+    /// runs ~16% faster than `GraphOptimizationLevel::Disable` with
+    /// bit-identical outputs, and avoids ORT's `NchwcTransformer` bicubic
+    /// `Resize` error at higher optimization levels.
+    UnfoldedWeightsBasic,
+    /// Keeps float16 weights unfolded by disabling `ConstantFolding` while
+    /// running full (`Level3`) graph optimizations on CPU sessions. For
+    /// Sapiens2 0.4B this runs faster than `Disable` while lowering peak CPU
+    /// RAM (~2.0 GiB with `.ort` mmap, ~2.3 GiB from `.onnx`).
+    UnfoldedWeightsAll,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -54,12 +60,25 @@ pub(crate) struct SessionOptions {
     /// bytes, where it is lower than `gpu_memory_bytes`; `place` releases
     /// buffers only for models that have one.
     pub(crate) released_gpu_memory_bytes: Option<u64>,
+    /// Total system-RAM peak of one GPU inference on an adapter that shares
+    /// system memory (`ProviderOffer::shared_memory`), where CPU-side weight
+    /// unfolding plus GPU buffers draw from the same pool (fp16-weight models
+    /// like DA3Metric-Large and Sapiens2).
+    pub(crate) shared_memory_gpu_bytes: Option<u64>,
     /// Peak CPU memory of creating and running a fresh session, in bytes.
     /// On iOS it must fit in the process allowance, with a margin, before
     /// loading the model. Unknown peaks are not subject to admission.
     pub(crate) cpu_memory_bytes: Option<u64>,
     /// Nodes its WebGPU sessions run on the CPU (`quirks::WebGpuCpuNodes`).
     pub(crate) webgpu_cpu_nodes: WebGpuCpuNodes,
+    /// Prefer `GpuBuffers::Cached` (`bucket`) even on shared-memory adapters:
+    /// for one-shot fixed-shape tiled models (Greycard) that run dozens of
+    /// identical tiles and unload immediately after the job.
+    pub(crate) prefer_cached_gpu_buffers: bool,
+    /// Keep the CPU arena allocator enabled on desktop for small one-shot
+    /// tiled models whose peak arena fits easily in memory (~275 MiB) and
+    /// speeds up repeated tile runs.
+    pub(crate) prefer_cpu_arena: bool,
 }
 
 impl SessionOptions {
@@ -70,8 +89,11 @@ impl SessionOptions {
             cpu_fallback_profile: CpuFallbackProfile::Default,
             gpu_memory_bytes: None,
             released_gpu_memory_bytes: None,
+            shared_memory_gpu_bytes: None,
             cpu_memory_bytes: None,
             webgpu_cpu_nodes: WebGpuCpuNodes::None,
+            prefer_cached_gpu_buffers: false,
+            prefer_cpu_arena: false,
         }
     }
 
@@ -85,6 +107,11 @@ impl SessionOptions {
         self
     }
 
+    pub(crate) const fn with_shared_memory_gpu_memory(mut self, bytes: u64) -> Self {
+        self.shared_memory_gpu_bytes = Some(bytes);
+        self
+    }
+
     /// The measured peak of a GPU session handling released buffers as
     /// `buffers` says.
     pub(crate) const fn gpu_peak(&self, buffers: GpuBuffers) -> Option<u64> {
@@ -92,6 +119,21 @@ impl SessionOptions {
             (GpuBuffers::Released, Some(peak)) => Some(peak),
             _ => self.gpu_memory_bytes,
         }
+    }
+
+    /// The measured peak of a GPU session on `offer` (accounting for
+    /// CPU+GPU double allocation on shared-memory adapters when known).
+    pub(crate) const fn gpu_peak_for(
+        &self,
+        buffers: GpuBuffers,
+        shared_memory: bool,
+    ) -> Option<u64> {
+        if shared_memory {
+            if let Some(peak) = self.shared_memory_gpu_bytes {
+                return Some(peak);
+            }
+        }
+        self.gpu_peak(buffers)
     }
 
     pub(crate) const fn with_cpu_memory(mut self, bytes: u64) -> Self {
@@ -106,6 +148,16 @@ impl SessionOptions {
 
     pub(crate) const fn with_cpu_fallback_profile(mut self, profile: CpuFallbackProfile) -> Self {
         self.cpu_fallback_profile = profile;
+        self
+    }
+
+    pub(crate) const fn with_prefer_cached_gpu_buffers(mut self) -> Self {
+        self.prefer_cached_gpu_buffers = true;
+        self
+    }
+
+    pub(crate) const fn with_prefer_cpu_arena(mut self) -> Self {
+        self.prefer_cpu_arena = true;
         self
     }
 
@@ -148,35 +200,120 @@ fn configure_common_builder(mut builder: SessionBuilder) -> Result<SessionBuilde
     Ok(builder)
 }
 
-fn cpu_optimizations_disabled(options: &SessionOptions) -> bool {
-    (options.cpu_fallback_profile == CpuFallbackProfile::SamEncoder
-        && quirks::sam_encoder_cpu_needs_unfused_graph())
-        || options.cpu_fallback_profile == CpuFallbackProfile::UnfoldedWeights
+/// CPU graph optimization strategy for a session, together with the stable
+/// tag mixed into `.ort` cache keys (`OrtCacheEntry::resolve`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CpuGraphOpt {
+    Disable,
+    BasicNoConstantFolding,
+    AllNoConstantFolding,
+    All,
+}
+
+impl CpuGraphOpt {
+    const fn of(options: &SessionOptions) -> Self {
+        match options.cpu_fallback_profile {
+            CpuFallbackProfile::SamEncoder if quirks::sam_encoder_cpu_needs_unfused_graph() => {
+                Self::Disable
+            }
+            CpuFallbackProfile::UnfoldedWeightsBasic => Self::BasicNoConstantFolding,
+            CpuFallbackProfile::UnfoldedWeightsAll => Self::AllNoConstantFolding,
+            CpuFallbackProfile::Default | CpuFallbackProfile::SamEncoder => Self::All,
+        }
+    }
+
+    const fn cache_tag(self) -> &'static str {
+        match self {
+            Self::Disable => "opt0",
+            Self::BasicNoConstantFolding => "opt1-nocf",
+            Self::AllNoConstantFolding => "opt3-nocf",
+            Self::All => "opt3",
+        }
+    }
+}
+
+/// Physical CPU cores to run desktop CPU inference on: matching physical cores
+/// avoids SMT/Hyper-Threading contention on AVX2/AVX-512 SIMD units (measured
+/// 10–25% faster than logical threads across Greycard, BiRefNet, Big-LaMa and
+/// RF-DETR on a 4c/8t Core i5-1135G7).
+fn desktop_cpu_threads() -> usize {
+    static THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *THREADS.get_or_init(|| {
+        let cores = calibraw_core::system_memory::physical_core_count()
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, usize::from))
+            .max(1);
+        calibraw_core::diagnostics::record(format!(
+            "AI desktop CPU sessions: {cores} intra-op threads"
+        ));
+        cores
+    })
 }
 
 fn configure_cpu_builder(
     mut builder: SessionBuilder,
     options: &SessionOptions,
 ) -> Result<SessionBuilder> {
-    if CAPABILITIES.memory == MemoryClass::Constrained {
-        // Every model runs beside the RAW preview here, where the system
-        // ends apps that grow too large. Bound the thread pool and keep idle
-        // threads from spinning. `cpu_provider` decides the arena allocator.
-        let sessions = constrained_cpu_sessions();
-        builder = builder
-            .with_parallel_execution(false)
-            .map_err(|error| anyhow::anyhow!("force sequential CPU execution: {error}"))?
-            .with_intra_threads(sessions.threads)
-            .map_err(|error| anyhow::anyhow!("limit CPU inference threads: {error}"))?
-            .with_intra_op_spinning(false)
-            .map_err(|error| anyhow::anyhow!("disable CPU thread spinning: {error}"))?
-            .with_prepacking(sessions.prepacking)
-            .map_err(|error| anyhow::anyhow!("configure CPU weight prepacking: {error}"))?;
+    // Sets `session.set_denormal_as_zero=1` (MXCSR FTZ+DAZ on x86, FPCR FZ on
+    // ARM; ONNX Runtime `onnxruntime_session_options_config_keys.h`). Prevents
+    // 100x+ x86 microcode penalties on subnormal weights/activations: cut
+    // CascadePSP 720x720 CPU time from ~359 s to ~18 s (~20x speedup) with
+    // bit-identical outputs (`max_diff = 0`) across all 14 published models.
+    builder = builder
+        .with_flush_to_zero()
+        .map_err(|error| anyhow::anyhow!("enable ONNX Runtime flush-to-zero: {error}"))?;
+    match CAPABILITIES.memory {
+        MemoryClass::Constrained => {
+            // Every model runs beside the RAW preview here, where the system
+            // ends apps that grow too large. Bound the thread pool and keep idle
+            // threads from spinning. `cpu_provider` decides the arena allocator.
+            let sessions = constrained_cpu_sessions();
+            builder = builder
+                .with_parallel_execution(false)
+                .map_err(|error| anyhow::anyhow!("force sequential CPU execution: {error}"))?
+                .with_intra_threads(sessions.threads)
+                .map_err(|error| anyhow::anyhow!("limit CPU inference threads: {error}"))?
+                .with_intra_op_spinning(false)
+                .map_err(|error| anyhow::anyhow!("disable CPU thread spinning: {error}"))?
+                .with_prepacking(sessions.prepacking)
+                .map_err(|error| anyhow::anyhow!("configure CPU weight prepacking: {error}"))?;
+        }
+        MemoryClass::Standard => {
+            builder = builder
+                .with_parallel_execution(false)
+                .map_err(|error| anyhow::anyhow!("force sequential CPU execution: {error}"))?
+                .with_intra_threads(desktop_cpu_threads())
+                .map_err(|error| anyhow::anyhow!("limit CPU inference threads: {error}"))?;
+        }
     }
-    if cpu_optimizations_disabled(options) {
-        builder = builder
-            .with_optimization_level(GraphOptimizationLevel::Disable)
-            .map_err(|error| anyhow::anyhow!("disable ONNX CPU graph optimizations: {error}"))?;
+    match CpuGraphOpt::of(options) {
+        CpuGraphOpt::Disable => {
+            builder = builder
+                .with_optimization_level(GraphOptimizationLevel::Disable)
+                .map_err(|error| {
+                    anyhow::anyhow!("disable ONNX CPU graph optimizations: {error}")
+                })?;
+        }
+        CpuGraphOpt::BasicNoConstantFolding => {
+            builder = builder
+                .with_optimization_level(GraphOptimizationLevel::Level1)
+                .map_err(|error| {
+                    anyhow::anyhow!("set basic ONNX CPU graph optimizations: {error}")
+                })?
+                .with_disabled_optimizers("ConstantFolding")
+                .map_err(|error| {
+                    anyhow::anyhow!("disable ConstantFolding for unfolded weights: {error}")
+                })?;
+        }
+        CpuGraphOpt::AllNoConstantFolding => {
+            builder = builder
+                .with_optimization_level(GraphOptimizationLevel::Level3)
+                .map_err(|error| anyhow::anyhow!("set full ONNX CPU graph optimizations: {error}"))?
+                .with_disabled_optimizers("ConstantFolding")
+                .map_err(|error| {
+                    anyhow::anyhow!("disable ConstantFolding for unfolded weights: {error}")
+                })?;
+        }
+        CpuGraphOpt::All => {}
     }
     Ok(builder)
 }
@@ -202,7 +339,7 @@ fn create_cpu_session_inner(
 ) -> Result<Session> {
     // Check before loading: the peak already includes the model's weights.
     ensure_cpu_memory_available(options)?;
-    let cache = OrtCacheEntry::resolve(model, source, cpu_optimizations_disabled(options));
+    let cache = OrtCacheEntry::resolve(model, source, CpuGraphOpt::of(options).cache_tag());
     if let Some(entry) = &cache {
         if let Some(cached_path) = entry.existing_path() {
             match build_cpu_session_builder(options)
@@ -278,6 +415,77 @@ pub(crate) struct FallbackSession {
     gpu_record: Option<GpuSessionRecord>,
 }
 
+/// RAII guard enabling x86 SSE flush-to-zero (FTZ, MXCSR bit 15) and
+/// denormals-are-zero (DAZ, MXCSR bit 6) on the calling thread during a CPU
+/// inference call, restoring the previous MXCSR on drop.
+///
+/// Primary sources:
+/// - Intel 64 and IA-32 Architectures Software Developer's Manual, Vol. 1,
+///   §10.2.3 (MXCSR Control and Status Register): bit 6 = DAZ (`0x0040`),
+///   bit 15 = FTZ (`0x8000`).
+/// - ONNX Runtime `session.set_denormal_as_zero=1` sets FTZ+DAZ on its
+///   intra-op pool workers (`onnxruntime/core/platform/threadpool.cc`), but
+///   leaves the calling thread's MXCSR untouched when executing its partition
+///   of parallel ops. On CascadePSP with a real photo mask, that left the
+///   calling thread stuck at 98% CPU for >90 s while the 3 ORT workers sat
+///   idle at 10%.
+struct ScopedDenormalAsZero {
+    #[cfg(target_arch = "x86_64")]
+    previous_mxcsr: u32,
+}
+
+impl ScopedDenormalAsZero {
+    fn enter() -> Self {
+        #[cfg(target_arch = "x86_64")]
+        {
+            const MXCSR_DAZ: u32 = 1 << 6;
+            const MXCSR_FTZ: u32 = 1 << 15;
+            let mut prev: u32 = 0;
+            // SAFETY: SSE/MXCSR is baseline on x86_64. `stmxcsr`/`ldmxcsr`
+            // read and write only the calling thread's MXCSR control register
+            // through valid stack slots; `Drop` restores `prev`.
+            unsafe {
+                std::arch::asm!(
+                    "stmxcsr [{slot}]",
+                    slot = in(reg) &raw mut prev,
+                    options(nostack, preserves_flags),
+                );
+                let next = prev | MXCSR_DAZ | MXCSR_FTZ;
+                std::arch::asm!(
+                    "ldmxcsr [{slot}]",
+                    slot = in(reg) &raw const next,
+                    options(nostack, preserves_flags),
+                );
+            }
+            Self {
+                previous_mxcsr: prev,
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            Self {}
+        }
+    }
+}
+
+impl Drop for ScopedDenormalAsZero {
+    fn drop(&mut self) {
+        #[cfg(target_arch = "x86_64")]
+        {
+            let prev = self.previous_mxcsr;
+            // SAFETY: Restores the calling thread's exact MXCSR saved in
+            // `enter` from a valid stack slot.
+            unsafe {
+                std::arch::asm!(
+                    "ldmxcsr [{slot}]",
+                    slot = in(reg) &raw const prev,
+                    options(nostack, preserves_flags),
+                );
+            }
+        }
+    }
+}
+
 impl FallbackSession {
     /// Records this session's GPU job while the returned value lives; `None`
     /// for CPU sessions.
@@ -326,11 +534,12 @@ impl FallbackSession {
         let Placement::Gpu { provider, buffers } = self.placement else {
             return true;
         };
-        let peak = self.options.gpu_peak(buffers);
-        let free = offered_providers(super::editor_gpu())
+        let offer = offered_providers(super::editor_gpu())
             .into_iter()
-            .find(|offer| offer.provider == provider)
-            .and_then(|offer| offer.free_memory);
+            .find(|offer| offer.provider == provider);
+        let shared_memory = offer.as_ref().is_some_and(|offer| offer.shared_memory);
+        let peak = self.options.gpu_peak_for(buffers, shared_memory);
+        let free = offer.and_then(|offer| offer.free_memory);
         if super::may_stay_loaded(free, peak) {
             return true;
         }
@@ -354,7 +563,9 @@ impl FallbackSession {
     {
         let started = Instant::now();
         let Placement::Gpu { provider, .. } = self.placement else {
+            let _ftz = ScopedDenormalAsZero::enter();
             let value = run(&mut self.session, false)?;
+            drop(_ftz);
             run_times::note_run(self.model, RunDevice::Cpu, started.elapsed());
             return Ok(value);
         };
@@ -401,6 +612,7 @@ impl FallbackSession {
         publish_status(model_name, self.placement, None);
 
         log::info!("{model_name} now uses CPU fallback after {failed} runtime failure");
+        let _ftz = ScopedDenormalAsZero::enter();
         run(&mut self.session, false).with_context(|| {
             format!("{operation} failed on {failed} ({gpu_error:#}) and again on CPU fallback")
         })
@@ -519,7 +731,10 @@ fn try_gpu_session(
     buffers: GpuBuffers,
 ) -> std::result::Result<(Session, LoggedGpuErrors, GpuSessionRecord), GpuFailure> {
     let name = offer.provider.name();
-    let mut memory = match (offer.free_memory, options.gpu_peak(buffers)) {
+    let mut memory = match (
+        offer.free_memory,
+        options.gpu_peak_for(buffers, offer.shared_memory),
+    ) {
         (Some(free), Some(peak)) => format!(
             ", {} MiB free, {} MiB needed",
             free / MIB,

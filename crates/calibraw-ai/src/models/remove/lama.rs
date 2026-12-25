@@ -122,11 +122,22 @@ pub(super) fn infer_pass(
 
     let plane = geometry.size[0] * geometry.size[1];
     let mut image_values = vec![0.0f32; plane * 3];
-    for (index, pixel) in scene.pixels().enumerate() {
-        let srgb = remove_scene_to_model_srgb(raw, [pixel[0], pixel[1], pixel[2]], view_gain);
-        for channel in 0..3 {
-            image_values[channel * plane + index] = srgb[channel].clamp(0.0, 1.0);
-        }
+    {
+        let raw_pixels = scene.as_raw();
+        let (plane_r, rest) = image_values.split_at_mut(plane);
+        let (plane_g, plane_b) = rest.split_at_mut(plane);
+        plane_r
+            .par_iter_mut()
+            .zip(plane_g.par_iter_mut())
+            .zip(plane_b.par_iter_mut())
+            .zip(raw_pixels.par_chunks_exact(3))
+            .for_each(|(((r, g), b), pixel)| {
+                let srgb =
+                    remove_scene_to_model_srgb(raw, [pixel[0], pixel[1], pixel[2]], view_gain);
+                *r = srgb[0].clamp(0.0, 1.0);
+                *g = srgb[1].clamp(0.0, 1.0);
+                *b = srgb[2].clamp(0.0, 1.0);
+            });
     }
     denoise_model_input(&mut image_values, &model_mask, geometry.size);
     let output = match model {
@@ -215,37 +226,41 @@ fn rimmed_patch(
         }
     }
     let mut rgb16f = vec![0u16; covered.len()];
-    for y in 0..height {
-        for x in 0..width {
-            let index = y * width + x;
-            let rgb: [f32; 3] = if alpha[index] != 0 {
-                std::array::from_fn(|c| covered[index * 3 + c])
-            } else {
-                // The mean of the covered pixels among its eight neighbours.
-                let mut sum = [0.0f32; 3];
-                let mut count = 0.0f32;
-                for ny in y.saturating_sub(1)..(y + 2).min(height) {
-                    for nx in x.saturating_sub(1)..(x + 2).min(width) {
-                        let neighbour = ny * width + nx;
-                        if alpha[neighbour] != 0 {
-                            for (total, value) in sum.iter_mut().zip(&covered[neighbour * 3..]) {
-                                *total += value;
+    rgb16f
+        .par_chunks_mut(width * 3)
+        .enumerate()
+        .for_each(|(y, out_row)| {
+            for x in 0..width {
+                let index = y * width + x;
+                let rgb: [f32; 3] = if alpha[index] != 0 {
+                    std::array::from_fn(|c| covered[index * 3 + c])
+                } else {
+                    // The mean of the covered pixels among its eight neighbours.
+                    let mut sum = [0.0f32; 3];
+                    let mut count = 0.0f32;
+                    for ny in y.saturating_sub(1)..(y + 2).min(height) {
+                        for nx in x.saturating_sub(1)..(x + 2).min(width) {
+                            let neighbour = ny * width + nx;
+                            if alpha[neighbour] != 0 {
+                                for (total, value) in sum.iter_mut().zip(&covered[neighbour * 3..])
+                                {
+                                    *total += value;
+                                }
+                                count += 1.0;
                             }
-                            count += 1.0;
                         }
                     }
+                    if count == 0.0 {
+                        continue;
+                    }
+                    sum.map(|total| total / count)
+                };
+                for (bits, value) in out_row[x * 3..x * 3 + 3].iter_mut().zip(rgb) {
+                    let finite = if value.is_finite() { value } else { 0.0 };
+                    *bits = half::f16::from_f32(finite.clamp(-65_504.0, 65_504.0)).to_bits();
                 }
-                if count == 0.0 {
-                    continue;
-                }
-                sum.map(|total| total / count)
-            };
-            for (bits, value) in rgb16f[index * 3..][..3].iter_mut().zip(rgb) {
-                let finite = if value.is_finite() { value } else { 0.0 };
-                *bits = half::f16::from_f32(finite.clamp(-65_504.0, 65_504.0)).to_bits();
             }
-        }
-    }
+        });
     RemovePatch::new_scene(bounds, rgb16f, alpha).map_err(anyhow::Error::msg)
 }
 
@@ -372,7 +387,11 @@ fn denoise_model_input(planar: &mut [f32], model_mask: &[bool], size: [usize; 2]
         ])
     };
     // Robust noise estimate: median absolute deviation from the 3x3 mean.
-    let mut deviations = Vec::new();
+    let lumas: Vec<f32> = (0..plane)
+        .into_par_iter()
+        .map(|index| luma_at(planar, index))
+        .collect();
+    let mut deviations = Vec::with_capacity(plane);
     for y in 1..height.saturating_sub(1) {
         for x in 1..width.saturating_sub(1) {
             let index = y * width + x;
@@ -380,10 +399,10 @@ fn denoise_model_input(planar: &mut [f32], model_mask: &[bool], size: [usize; 2]
                 continue;
             }
             let mean = (0..9)
-                .map(|tap| luma_at(planar, (y + tap / 3 - 1) * width + x + tap % 3 - 1))
+                .map(|tap| lumas[(y + tap / 3 - 1) * width + x + tap % 3 - 1])
                 .sum::<f32>()
                 / 9.0;
-            deviations.push((luma_at(planar, index) - mean).abs());
+            deviations.push((lumas[index] - mean).abs());
         }
     }
     if deviations.is_empty() {
@@ -402,6 +421,13 @@ fn denoise_model_input(planar: &mut [f32], model_mask: &[bool], size: [usize; 2]
             (-(distance * distance) / (2.0 * DENOISE_SPATIAL_SIGMA * DENOISE_SPATIAL_SIGMA)).exp()
         })
         .collect::<Vec<_>>();
+    let spatial_span = 2 * DENOISE_RADIUS + 1;
+    let mut spatial_2d = vec![0.0f32; spatial_span * spatial_span];
+    for dy in 0..spatial_span {
+        for dx in 0..spatial_span {
+            spatial_2d[dy * spatial_span + dx] = spatial[dx] * spatial[dy];
+        }
+    }
     let (plane_r, rest) = planar.split_at_mut(plane);
     let (plane_g, plane_b) = rest.split_at_mut(plane);
     let inv_two_range_sq = 1.0 / (2.0 * range_sigma * range_sigma);
@@ -428,7 +454,7 @@ fn denoise_model_input(planar: &mut [f32], model_mask: &[bool], size: [usize; 2]
                 let x_min = x.saturating_sub(DENOISE_RADIUS);
                 let x_max = (x + DENOISE_RADIUS + 1).min(width);
                 for neighbor_y in y_min..y_max {
-                    let wy = spatial[neighbor_y + DENOISE_RADIUS - y];
+                    let wy_row = &spatial_2d[(neighbor_y + DENOISE_RADIUS - y) * spatial_span..];
                     for neighbor_x in x_min..x_max {
                         let neighbor = neighbor_y * width + neighbor_x;
                         if model_mask[neighbor] {
@@ -444,8 +470,7 @@ fn denoise_model_input(planar: &mut [f32], model_mask: &[bool], size: [usize; 2]
                             + (value[1] - center[1]).powi(2)
                             + (value[2] - center[2]).powi(2))
                             / 3.0;
-                        let weight = spatial[neighbor_x + DENOISE_RADIUS - x]
-                            * wy
+                        let weight = wy_row[neighbor_x + DENOISE_RADIUS - x]
                             * (-difference * inv_two_range_sq).exp();
                         sum[0] += value[0] * weight;
                         sum[1] += value[1] * weight;
@@ -461,25 +486,63 @@ fn denoise_model_input(planar: &mut [f32], model_mask: &[bool], size: [usize; 2]
 }
 
 /// Grows a binary mask by `radius` pixels in every direction (square
-/// structuring element, applied separably).
+/// structuring element, applied separably in O(width * height) time).
 fn dilate_square(mask: &[bool], width: usize, height: usize, radius: usize) -> Vec<bool> {
+    if width == 0 || height == 0 || radius == 0 {
+        return mask.to_vec();
+    }
     let mut rows = vec![false; mask.len()];
-    for y in 0..height {
-        let row = &mask[y * width..(y + 1) * width];
-        for x in 0..width {
-            let start = x.saturating_sub(radius);
-            let end = (x + radius + 1).min(width);
-            rows[y * width + x] = row[start..end].iter().any(|value| *value);
-        }
-    }
+    rows.par_chunks_mut(width)
+        .zip(mask.par_chunks(width))
+        .for_each(|(dst, src)| {
+            let init_end = (radius + 1).min(width);
+            let mut count: usize = src[..init_end].iter().map(|&v| usize::from(v)).sum();
+            for x in 0..width {
+                dst[x] = count > 0;
+                if x >= radius {
+                    count -= usize::from(src[x - radius]);
+                }
+                if x + radius + 1 < width {
+                    count += usize::from(src[x + radius + 1]);
+                }
+            }
+        });
     let mut out = vec![false; mask.len()];
-    for x in 0..width {
-        for y in 0..height {
-            let start = y.saturating_sub(radius);
-            let end = (y + radius + 1).min(height);
-            out[y * width + x] = (start..end).any(|row| rows[row * width + x]);
-        }
-    }
+    const VERTICAL_BAND_ROWS: usize = 128;
+    let band_rows = VERTICAL_BAND_ROWS.max(radius.saturating_mul(2).saturating_add(1));
+    out.par_chunks_mut(band_rows * width)
+        .enumerate()
+        .for_each(|(band_index, band_out)| {
+            let y_start = band_index * band_rows;
+            let y_end = y_start + band_out.len() / width;
+            let mut counts = vec![0u32; width];
+            let init_top = y_start.saturating_sub(radius);
+            let init_bottom = (y_start + radius).min(height - 1);
+            for y in init_top..=init_bottom {
+                let row = &rows[y * width..(y + 1) * width];
+                for (count, &value) in counts.iter_mut().zip(row) {
+                    *count += u32::from(value);
+                }
+            }
+            for (local_y, y) in (y_start..y_end).enumerate() {
+                let dst = &mut band_out[local_y * width..(local_y + 1) * width];
+                for (cell, &count) in dst.iter_mut().zip(&counts) {
+                    *cell = count > 0;
+                }
+                if y >= radius {
+                    let leaving = &rows[(y - radius) * width..(y - radius + 1) * width];
+                    for (count, &value) in counts.iter_mut().zip(leaving) {
+                        *count -= u32::from(value);
+                    }
+                }
+                if y + radius + 1 < height {
+                    let entering = &rows[(y + radius + 1) * width..(y + radius + 2) * width];
+                    for (count, &value) in counts.iter_mut().zip(entering) {
+                        *count += u32::from(value);
+                    }
+                }
+            }
+        });
     out
 }
 
@@ -571,12 +634,14 @@ fn run_big_lama(
         },
     )?;
     let mut interleaved = vec![0.0f32; plane * 3];
-    for index in 0..plane {
-        for channel in 0..3 {
-            interleaved[index * 3 + channel] =
-                (values[channel * plane + index] / 255.0).clamp(0.0, 1.0);
-        }
-    }
+    interleaved
+        .par_chunks_mut(3)
+        .enumerate()
+        .for_each(|(index, pixel)| {
+            pixel[0] = (values[index] / 255.0).clamp(0.0, 1.0);
+            pixel[1] = (values[plane + index] / 255.0).clamp(0.0, 1.0);
+            pixel[2] = (values[2 * plane + index] / 255.0).clamp(0.0, 1.0);
+        });
     ImageBuffer::from_raw(BIG_LAMA_INPUT_EDGE, BIG_LAMA_INPUT_EDGE, interleaved)
         .context("construct Big-LaMa output image")
 }

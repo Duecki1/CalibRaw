@@ -172,6 +172,10 @@ where
             let seconds = started.elapsed().as_secs_f64();
             runs.end(result.is_ok());
             drop(heap_release);
+            // Return freed activation/weight pages to the OS on a background
+            // thread so low-RAM Linux and Android devices do not hold dead
+            // heap pages beside the RAW preview.
+            calibraw_core::system_memory::release_free_heap();
             calibraw_core::diagnostics::record(match &result {
                 Ok(_) => format!("AI job {} finished in {seconds:.2} s", kind.thread),
                 Err(error) => format!(

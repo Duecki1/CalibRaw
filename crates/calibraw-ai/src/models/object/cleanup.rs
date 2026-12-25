@@ -178,33 +178,51 @@ fn fill_enclosed_component_holes(selected: &mut [bool], width: usize, height: us
     }
 }
 
+/// 4-connected (L1 / Manhattan) dilation within `radius` pixels, computed via
+/// an exact separable L1 distance transform (parallel horizontal row sweeps +
+/// contiguous SIMD-friendly vertical sweeps) instead of a `VecDeque` BFS.
 fn dilate_component_band(selected: &[bool], width: usize, height: usize, radius: u16) -> Vec<bool> {
-    use std::collections::VecDeque;
-
-    let mut distance = vec![u16::MAX; selected.len()];
-    let mut queue = VecDeque::new();
-    for (index, is_selected) in selected.iter().copied().enumerate() {
-        if is_selected {
-            distance[index] = 0;
-            queue.push_back(index);
-        }
+    if width == 0 || height == 0 {
+        return Vec::new();
     }
-    while let Some(index) = queue.pop_front() {
-        let next_distance = distance[index].saturating_add(1);
-        if next_distance > radius {
-            continue;
-        }
-        let x = index % width;
-        let y = index / width;
-        for (nx, ny) in neighbors4(x, y, width, height) {
-            let next = ny * width + nx;
-            if next_distance < distance[next] {
-                distance[next] = next_distance;
-                queue.push_back(next);
+    let mut distance: Vec<u16> = selected
+        .par_iter()
+        .map(|&is_selected| if is_selected { 0 } else { u16::MAX })
+        .collect();
+    distance.par_chunks_mut(width).for_each(|row| {
+        for x in 1..width {
+            let left = row[x - 1].saturating_add(1);
+            if left < row[x] {
+                row[x] = left;
             }
         }
+        for x in (0..width - 1).rev() {
+            let right = row[x + 1].saturating_add(1);
+            if right < row[x] {
+                row[x] = right;
+            }
+        }
+    });
+    for y in 1..height {
+        let (prev_rows, cur_rows) = distance.split_at_mut(y * width);
+        let prev = &prev_rows[(y - 1) * width..];
+        let cur = &mut cur_rows[..width];
+        for (dst, &above) in cur.iter_mut().zip(prev) {
+            *dst = (*dst).min(above.saturating_add(1));
+        }
     }
-    distance.into_iter().map(|value| value <= radius).collect()
+    for y in (0..height - 1).rev() {
+        let (cur_rows, next_rows) = distance.split_at_mut((y + 1) * width);
+        let cur = &mut cur_rows[y * width..];
+        let next = &next_rows[..width];
+        for (dst, &below) in cur.iter_mut().zip(next) {
+            *dst = (*dst).min(below.saturating_add(1));
+        }
+    }
+    distance
+        .into_par_iter()
+        .map(|value| value <= radius)
+        .collect()
 }
 
 fn nearest_foreground(
@@ -277,6 +295,16 @@ pub(super) fn edge_aware_refine(
     let iterations = 2;
     let sigma_space = radius.max(1) as f32 * 0.75;
     let sigma_color = 0.04 + (1.0 - strength) * 0.10;
+    let inv_two_sigma_color_sq = 1.0 / (2.0 * sigma_color * sigma_color);
+    let span = (2 * radius + 1) as usize;
+    let mut spatial_weights = vec![0.0f32; span * span];
+    for dy in -radius..=radius {
+        for dx in -radius..=radius {
+            let spatial = (dx * dx + dy * dy) as f32;
+            let idx = (dy + radius) as usize * span + (dx + radius) as usize;
+            spatial_weights[idx] = (-spatial / (2.0 * sigma_space * sigma_space)).exp();
+        }
+    }
     let width_usize = width as usize;
     let height_usize = height as usize;
 
@@ -301,6 +329,7 @@ pub(super) fn edge_aware_refine(
                     let mut total = 0.0;
                     for dy in -radius..=radius {
                         let ny = (y as i32 + dy).clamp(0, height_usize as i32 - 1) as usize;
+                        let spatial_row = &spatial_weights[(dy + radius) as usize * span..];
                         for dx in -radius..=radius {
                             let nx = (x as i32 + dx).clamp(0, width_usize as i32 - 1) as usize;
                             let neighbor = ny * width_usize + nx;
@@ -308,10 +337,9 @@ pub(super) fn edge_aware_refine(
                             let dr = rgba[rgb_index] as f32 / 255.0 - base_rgb[0];
                             let dg = rgba[rgb_index + 1] as f32 / 255.0 - base_rgb[1];
                             let db = rgba[rgb_index + 2] as f32 / 255.0 - base_rgb[2];
-                            let spatial = (dx * dx + dy * dy) as f32;
                             let color = dr * dr + dg * dg + db * db;
-                            let weight = (-spatial / (2.0 * sigma_space * sigma_space)).exp()
-                                * (-color / (2.0 * sigma_color * sigma_color)).exp();
+                            let weight = spatial_row[(dx + radius) as usize]
+                                * (-color * inv_two_sigma_color_sq).exp();
                             weighted += source[neighbor] * weight;
                             total += weight;
                         }
