@@ -188,7 +188,9 @@ change that establishes a boundary, not in advance.
   Colours count by their area in the photo. A look that moves any hue
   clearly away from the preview is refused even when the average improves,
   and the photo is fitted again with common colours counting less, then with
-  the tone curve alone (`FitApproach`, `colour_groups.rs`).
+  the tone curve alone (`FitApproach`, `colour_groups.rs`). The matrix is
+  held to keep greys neutral, as a photo without any, such as one lit by
+  coloured LEDs, does not show what it does to them (`NEUTRAL_SHARE`).
   Callers supply a render closure so the fit can measure the effect of the
   gains through the actual profile and tone mapping. A colour render is not
   fitted to an effectively greyscale preview (a camera's B/W creative

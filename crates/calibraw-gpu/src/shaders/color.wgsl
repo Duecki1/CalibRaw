@@ -15,13 +15,26 @@ fn cam_to_working(rgb: vec3<f32>) -> vec3<f32> {
 //
 // Each channel's distance from the largest channel, d = (max - c) / max, is 0
 // on the neutral axis, 1 on the Rec.2020 boundary and above 1 outside it.
-// Distances up to SCENE_GAMUT_THRESHOLD are kept bit-exact. Larger ones follow
-// t + s·x / (1 + x³)^(1/3) with s = 1 - t and x = (d - t) / s: the slope is 1
-// at the threshold and the curve approaches the boundary without reaching it,
-// so any pixel with a positive channel leaves with no negative channel. The
-// largest channel is kept, which preserves brightness and dominant hue, and
-// the mapping is scale invariant, so HDR values above 1 compress the same way.
+// A colour whose distances all lie within SCENE_GAMUT_THRESHOLD is kept
+// bit-exact. A larger distance follows t + s·x / (1 + x³)^(1/3) with s = 1 - t
+// and x = (d - t) / s: the slope is 1 at the threshold and the curve approaches
+// the boundary without reaching it. The smallest channel, which has the largest
+// distance, takes the curve's value, so any pixel with a positive channel leaves
+// with no negative channel. The largest channel is kept, which preserves
+// brightness, and the mapping is scale invariant, so HDR values above 1 compress
+// the same way.
+//
+// The middle channel sets the hue. On its own curve, as ACES moves it, it stays
+// behind while the smallest channel rises, which turns violet LED light blue.
+// Scaled by the smallest channel's ratio, which moves the colour straight
+// towards the grey of its largest channel as compress_display_distances_srgb
+// does, it turns the same light purple. SCENE_GAMUT_STRAIGHT_SHARE is how far
+// it goes from the first to the second. Measured (2026-12) on the out-of-gamut
+// pixels of 16 photos of four LED-lit scenes (Canon) against the cameras' own
+// JPEGs: the median CIELAB hue error, averaged over the scenes, is 2.6° at 0,
+// 1.8° at 0.3 and 5.0° at 1, and the mean CIELAB distance is lowest at 0.3.
 const SCENE_GAMUT_THRESHOLD: f32 = 0.8;
+const SCENE_GAMUT_STRAIGHT_SHARE: f32 = 0.3;
 // Distances this far past the threshold already map to the boundary in f32;
 // the cap keeps x³ finite for pixels whose largest channel is nearly zero.
 const SCENE_GAMUT_MAX_EXCESS: f32 = 1.0e4;
@@ -34,16 +47,34 @@ fn compress_scene_gamut(rgb: vec3<f32>) -> vec3<f32> {
         return rgb;
     }
     let distance_from_neutral = (achromatic - rgb) / achromatic;
+    let farthest = max(
+        distance_from_neutral.r,
+        max(distance_from_neutral.g, distance_from_neutral.b),
+    );
+    if farthest <= SCENE_GAMUT_THRESHOLD {
+        return rgb;
+    }
     let span = 1.0 - SCENE_GAMUT_THRESHOLD;
     let excess = clamp(
         (distance_from_neutral - SCENE_GAMUT_THRESHOLD) / span,
         vec3<f32>(0.0),
         vec3<f32>(SCENE_GAMUT_MAX_EXCESS),
     );
-    let compressed = SCENE_GAMUT_THRESHOLD
+    let curved = SCENE_GAMUT_THRESHOLD
         + span * excess / pow(1.0 + excess * excess * excess, vec3<f32>(1.0 / 3.0));
-    let mapped = achromatic - compressed * achromatic;
-    return select(rgb, mapped, distance_from_neutral > vec3<f32>(SCENE_GAMUT_THRESHOLD));
+    let own = select(
+        distance_from_neutral,
+        curved,
+        distance_from_neutral > vec3<f32>(SCENE_GAMUT_THRESHOLD),
+    );
+    // The farthest channel's curve value over its distance, above the threshold.
+    let ratio = max(own.r, max(own.g, own.b)) / farthest;
+    // Rounding must not carry the farthest channel past the boundary.
+    let compressed = min(
+        mix(own, ratio * distance_from_neutral, SCENE_GAMUT_STRAIGHT_SHARE),
+        vec3<f32>(1.0),
+    );
+    return achromatic - compressed * achromatic;
 }
 
 /// Distance between two hues in turns ([0, 1)), wrapping around 1.

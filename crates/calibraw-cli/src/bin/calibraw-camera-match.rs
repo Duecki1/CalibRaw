@@ -4,13 +4,15 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use calibraw_cli::pipeline::camera_look::{
-    fit_camera_look, CameraLookFit, CameraLookFitError, FitStage, FitVerdict,
+    fit_camera_look, linear_srgb_to_lab, CameraLook, CameraLookFit, CameraLookFitError, FitStage,
+    FitVerdict,
 };
 use calibraw_cli::pipeline::{
     build_proxy, is_camera_raw_path, load_raw_embedded_thumbnail, load_raw_file, ExposureParams,
     GpuParams, MaskStack, PipelineOptions, ProcessingQuality, ProxySpec, RawGpuPipeline,
     RawGpuProgramTemplate, RawThumbnail,
 };
+use calibraw_core::color_math::srgb_decode;
 use calibraw_core::luts::ResolvedLook;
 use calibraw_gpu::{request_headless_device, wgpu, HeadlessAdapter, HeadlessDeviceRequest};
 use std::cell::Cell;
@@ -70,9 +72,10 @@ fn run() -> Result<()> {
         print!(" {:>11}", stage.label());
     }
     println!(
-        " {:>11} {:>13} {:>5} {:>5} {:>8} {:>6} {:<25} {:>16}",
+        " {:>11} {:>13} {:>5} {:>5} {:>5} {:>8} {:>6} {:<25} {:>16}",
         "selected",
         "R/B EV",
+        "greys",
         "folds",
         "fullF",
         "verdict",
@@ -268,9 +271,10 @@ fn print_row(name: &str, fit: &CameraLookFit, preview: &RawThumbnail, timing: &T
         }
     }
     println!(
-        " {:>5.2}/{:<5.2} {red:+6.3}/{blue:+6.3} {:>5} {:>5} {:>8} {:>6} {:<25} {:>16}",
+        " {:>5.2}/{:<5.2} {red:+6.3}/{blue:+6.3} {:>5.1} {:>5} {:>5} {:>8} {:>6} {:<25} {:>16}",
         fit.selected.mean,
         fit.selected.p90,
+        fit.look.as_ref().map_or(0.0, grey_tint),
         fit.curve_matrix_bake.folded_cells,
         fit.full_bake.folded_cells,
         verdict_label(fit.verdict),
@@ -290,6 +294,19 @@ fn print_row(name: &str, fit: &CameraLookFit, preview: &RawThumbnail, timing: &T
             timing.setup_ms, timing.renders, timing.render_ms, timing.fit_ms
         )
     );
+}
+
+/// The largest CIELAB chroma `look` gives any grey the tone mapper produces,
+/// from an encoded 0.2 to 0.9. A photo without neutrals does not show it in the
+/// errors, which judge only the colours it holds.
+fn grey_tint(look: &CameraLook) -> f32 {
+    (2..=9)
+        .map(|tenth| {
+            let grey = look.map_display([tenth as f32 / 10.0; 3]);
+            let [_, a, b] = linear_srgb_to_lab(grey.map(srgb_decode));
+            a.hypot(b)
+        })
+        .fold(0.0, f32::max)
 }
 
 fn verdict_label(verdict: FitVerdict) -> &'static str {

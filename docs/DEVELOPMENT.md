@@ -910,13 +910,16 @@ then run `target/debug/calibraw-wb-diagnostics RAW [--dcp PROFILE]
 `calibraw-camera-match` fits the Camera match look of every RAW in the given
 folders against its embedded preview, as the editor does, and prints the
 held-out CIEDE2000 (mean and 90th percentile) after each model stage, the
-alignment, fitted red and blue gains in EV, folded cells of the baked tables
-and the guard's verdict. The `selected` column scores the accepted look or
-the canonical render on rejection. `fit by` names the approach that led to
-the verdict: `area` first, then `colour` and `curve` when the guard refused a
-look for spoiling a group of colours. `worst colour` is the group served
-worst, with its share of the compared pixels and the rise of its hue error in
-degrees and of its mean CIEDE2000 over the canonical render. With
+alignment, fitted red and blue gains in EV, the largest CIELAB chroma the
+accepted look gives a grey (`greys`), folded cells of the baked tables and the
+guard's verdict. The errors judge only the colours a photo holds, so `greys`
+is what shows a look that tints neutrals the photo lacks. The `selected`
+column scores the accepted look or the canonical render on rejection. `fit by`
+names the approach that led to the verdict: `area` first, then `colour` and
+`curve` when the guard refused a look for spoiling a group of colours. `worst
+colour` is the group served worst, with its share of the compared pixels and
+the rise of its hue error in degrees and of its mean CIEDE2000 over the
+canonical render. With
 `RUST_LOG=calibraw_core=debug` every refused approach is logged. `--dump DIRECTORY` writes the camera
 preview, the canonical render and that selected render. It neither reads
 nor writes sidecars. Run it in release with

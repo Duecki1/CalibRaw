@@ -29,6 +29,11 @@
 //! other ways ([`FitApproach`]), so a photo whose first fit keeps its colours
 //! is not affected.
 //!
+//! Neither the errors nor the guard see colours the photo lacks. The matrix is
+//! therefore also held to keep greys neutral ([`NEUTRAL_SHARE`]): without it, a
+//! fit to coloured light alone turns the few pale highlights among it yellow or
+//! orange.
+//!
 //! A colour render is never fitted to an effectively greyscale preview (such
 //! as a camera's B/W creative style): the preview has no colour to train a
 //! colour look, and a look fitted to it only partly desaturates and tints
@@ -99,6 +104,16 @@ const CURVE_IDENTITY_PULL: f64 = 1e-4;
 /// Pull of the matrix towards the identity, relative to the mean diagonal
 /// of its normal equations.
 const MATRIX_IDENTITY_PULL: f64 = 1e-3;
+/// Encoded greys the matrix is held to keep neutral, as the render shows them.
+const NEUTRAL_ANCHORS: [f32; 3] = [0.25, 0.5, 0.75];
+/// Weight of [`NEUTRAL_ANCHORS`] together, as a share of the training weight.
+/// A photo without neutrals, such as one lit by coloured LEDs, does not
+/// constrain what the matrix does to grey, and its errors do not show it: 16
+/// such photos had greys at a CIELAB chroma of 52 on average, 3 with this
+/// share, and their held-out CIEDE2000 fell from 1.01 to 0.91. From 0.02 to 0.1
+/// the errors differ little (2026-12). Greys the photo does hold outweigh it, so
+/// a camera's own tint is still matched.
+const NEUTRAL_SHARE: f64 = 0.05;
 /// Weight of the residual grid's Laplacian, per unit of training weight.
 const RESIDUAL_SMOOTHNESS: f64 = 0.01;
 /// Pull of the residual towards zero, per unit of training weight.
@@ -1109,20 +1124,31 @@ fn pool_adjacent_violators(values: &[f64], weights: &[f64]) -> Vec<f64> {
 /// The 3×3 matrix in linear sRGB that best maps the curved render onto the
 /// preview. Each sample's error is weighted by the slope of the sRGB
 /// encoding at the preview's value, so it counts as it would in encoded
-/// values.
+/// values. [`NEUTRAL_ANCHORS`] join the samples as greys that stay neutral.
 fn fit_matrix(
     samples: &[Sample],
     weights: &[f32],
     curve: &LookCurve,
 ) -> Result<Matrix3, CameraLookFitError> {
+    let linear = |encoded: f32| f64::from(srgb_decode_signed(curve.evaluate(encoded)));
+    let total: f64 = weights.iter().map(|&weight| f64::from(weight)).sum();
+    let anchor_weight = NEUTRAL_SHARE * total / NEUTRAL_ANCHORS.len() as f64;
     let mut rows = IDENTITY3;
     for (row_index, row) in rows.iter_mut().enumerate() {
         let mut normal = SymmetricMatrix::zeros(3);
         let mut rhs = vec![0.0_f64; 3];
+        for grey in NEUTRAL_ANCHORS.map(linear) {
+            let slope = encoding_slope(grey);
+            let weight = anchor_weight * slope * slope * grey * grey;
+            for (a, value) in rhs.iter_mut().enumerate() {
+                for b in 0..3 {
+                    normal.add(a, b, weight);
+                }
+                *value += weight;
+            }
+        }
         for (sample, &weight) in samples.iter().zip(weights) {
-            let input = sample
-                .render
-                .map(|value| f64::from(srgb_decode_signed(curve.evaluate(value))));
+            let input = sample.render.map(linear);
             let target = f64::from(srgb_decode_signed(sample.preview[row_index]));
             let slope = encoding_slope(target);
             let weight = f64::from(weight) * slope * slope;
