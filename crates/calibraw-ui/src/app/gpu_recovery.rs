@@ -16,7 +16,9 @@ fn during(activity: &calibraw_ai::GpuAiActivity) -> String {
 
 impl CalibRawApp {
     /// Turns GPU AI off when the previous run ended during `activity` on the
-    /// GPU, as `calibraw_ai::configure` reports it.
+    /// GPU, as `calibraw_ai::configure` reports it. That run may have been a
+    /// version that still offered GPU AI on this device; the message then
+    /// names no setting to turn it back on.
     pub(in crate::app) fn handle_interrupted_gpu_ai(
         &mut self,
         activity: &calibraw_ai::GpuAiActivity,
@@ -33,7 +35,11 @@ impl CalibRawApp {
         self.report_error(
             ErrorKind::GpuAi,
             tr_fmt(
-                "CalibRaw closed unexpectedly last time {when}. AI tools now use the CPU; you can turn GPU acceleration back on in Settings.",
+                if self.ai.gpu_offered {
+                    "CalibRaw closed unexpectedly last time {when}. AI tools now use the CPU; you can turn GPU acceleration back on in Settings."
+                } else {
+                    "CalibRaw closed unexpectedly last time {when}. AI tools now use the CPU."
+                },
                 &[("when", &during(activity))],
             ),
         );

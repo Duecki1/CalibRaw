@@ -4,6 +4,7 @@ use super::open_requests::{self, Args};
 use super::single_instance::{self, Claim};
 use crate::platform::PlatformCaps;
 use std::ffi::OsString;
+use std::io::Write;
 
 pub(crate) fn main() -> eframe::Result {
     // `args_os`: a file name need not be valid Unicode.
@@ -39,7 +40,7 @@ pub(super) fn end_process(result: eframe::Result) -> ! {
         }
     };
     log::logger().flush();
-    let _ = std::io::Write::flush(&mut std::io::stdout());
+    let _ = std::io::stdout().flush();
     #[cfg(unix)]
     // SAFETY: `_exit` ends the process at once; nothing runs after it.
     unsafe {
@@ -61,7 +62,16 @@ fn run_onnx_runtime_probe_cli(args: &[OsString]) -> Option<i32> {
     let probe = calibraw_ai::Sha256::parse(&sha256.to_string_lossy())
         .and_then(|sha256| calibraw_ai::runtime::run_runtime_probe_process(path, &sha256));
     match probe {
-        Ok(()) => Some(0),
+        Ok(offers_gpu) => {
+            // `packaging/flatpak/smoke-test.py` reads this line. CalibRaw's own
+            // probe has no use for it, nor always an output to write it to.
+            let _ = writeln!(
+                std::io::stdout(),
+                "GPU provider: {}",
+                if offers_gpu { "WebGPU" } else { "none" }
+            );
+            Some(0)
+        }
         Err(error) => {
             eprintln!("CalibRaw ONNX Runtime probe failed: {error:#}");
             Some(2)

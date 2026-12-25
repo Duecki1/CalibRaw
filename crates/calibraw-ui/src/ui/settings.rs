@@ -234,6 +234,7 @@ fn quality_details(
         CpuReason::CpuOnly => None,
         CpuReason::Disabled => Some(tr("GPU AI is off").to_owned()),
         CpuReason::Quarantined => Some(tr("GPU AI paused after a GPU failure").to_owned()),
+        CpuReason::SoftwareGpu => Some(tr("no GPU driver found").to_owned()),
         CpuReason::NoGpuBuild | CpuReason::NoGpuBackend => {
             Some(tr("no GPU support in the AI runtime").to_owned())
         }

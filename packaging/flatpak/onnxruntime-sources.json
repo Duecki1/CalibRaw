@@ -88,5 +88,48 @@
     "sha256": "3ffbd9a2fdff45da77da3e7269e9aa512ea43bed5c38ce8fd8f3d1068a032c3f",
     "dest": "flatpak-source-archives",
     "dest-filename": "safeint.zip"
+  },
+  {
+    "type": "archive",
+    "url": "https://github.com/google/dawn/archive/refs/tags/v20260818.211311.zip",
+    "sha256": "1be7cfe31af3bc3e99bfbb98b845fc523fff8f5807f20f3372d33a8626b0fdda",
+    "dest": "flatpak-dawn",
+    "dest-filename": "dawn.zip"
+  },
+  {
+    "type": "git",
+    "url": "https://chromium.googlesource.com/chromium/src/third_party/jinja2",
+    "commit": "c3027d884967773057bf74b957e3fea87e5df4d7",
+    "dest": "flatpak-dawn/third_party/jinja2"
+  },
+  {
+    "type": "git",
+    "url": "https://chromium.googlesource.com/chromium/src/third_party/markupsafe",
+    "commit": "4256084ae14175d38a3ff7d739dca83ae49ccec6",
+    "dest": "flatpak-dawn/third_party/markupsafe"
+  },
+  {
+    "type": "git",
+    "url": "https://github.com/KhronosGroup/SPIRV-Headers",
+    "commit": "0d25db97cb9b8f725e4c95e4553001710e7fc39d",
+    "dest": "flatpak-dawn/third_party/spirv-headers/src"
+  },
+  {
+    "type": "git",
+    "url": "https://github.com/KhronosGroup/SPIRV-Tools",
+    "commit": "e39e5c5838bc4b4162c349f2a2e5f163efe5432f",
+    "dest": "flatpak-dawn/third_party/spirv-tools/src"
+  },
+  {
+    "type": "git",
+    "url": "https://github.com/KhronosGroup/Vulkan-Headers",
+    "commit": "0b7f383797fa7be53ae28213e001ae60668ee511",
+    "dest": "flatpak-dawn/third_party/vulkan-headers/src"
+  },
+  {
+    "type": "git",
+    "url": "https://github.com/KhronosGroup/Vulkan-Utility-Libraries",
+    "commit": "245b48c522b5375c0acd5377d52bef5e4917f31e",
+    "dest": "flatpak-dawn/third_party/vulkan-utility-libraries/src"
   }
 ]

@@ -75,7 +75,7 @@ mod builtin {
     pub fn run_runtime_probe_process(
         _runtime_path: &Path,
         _expected_sha256: &Sha256,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         bail!("a manually selected ONNX Runtime is not supported on {PLATFORM_NAME}")
     }
 }

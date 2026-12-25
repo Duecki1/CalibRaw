@@ -223,6 +223,9 @@ pub(crate) struct AiState {
     pub(super) denoise_run: Option<(u64, calibraw_ai::models::denoise::AiDenoiseQuality)>,
     pub(crate) scene_depth_quality: calibraw_ai::models::depth::SceneDepthQuality,
     pub(crate) gpu_acceleration: bool,
+    /// Whether Settings offers GPU AI where it is experimental
+    /// (`GpuAi::Experimental`). True until `CalibRawApp::new` knows the GPU.
+    pub(crate) gpu_offered: bool,
     /// Content results (AI masks, scene depth, range sources) were made from an
     /// image that has since changed. Persisted as `ai_masks_need_update`.
     pub(crate) update_needed: bool,

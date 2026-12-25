@@ -234,6 +234,9 @@ enum Setup {
     PopulatedLibrary,
     /// A populated phone grid in selection mode.
     LibrarySelecting,
+    /// An export started from the phone grid's selection: the progress dialog
+    /// shows, then the selection ends and the bottom bar comes back under it.
+    LibraryExporting,
     SettingsPage(SettingsPage),
     SettingsSearch,
     Adjustment(AdjustmentSection),
@@ -364,7 +367,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 96] = [
+const CASES: [Case; 97] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -639,6 +642,14 @@ const CASES: [Case; 96] = [
         )
     },
     Case {
+        setup: Setup::LibraryExporting,
+        ..case(
+            "library-exporting",
+            AppTab::Library,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
         document: Document::LandscapeEdited,
         setup: Setup::PopulatedLibrary,
         ..case("filmstrip", AppTab::Develop, SidebarTab::Adjustments)
@@ -856,7 +867,7 @@ impl Case {
         guide
             && match self.setup {
                 Setup::PopulatedLibrary => self.tab == AppTab::Library || caps.has_folders(),
-                Setup::LibrarySelecting => caps.has_media_library(),
+                Setup::LibrarySelecting | Setup::LibraryExporting => caps.has_media_library(),
                 Setup::SettingsPage(SettingsPage::Keyboard) => caps.is_desktop(),
                 Setup::SettingsPage(_) | Setup::SettingsSearch => true,
                 Setup::PortraitMenu => {
@@ -1459,7 +1470,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         editor.name = "Evening light".to_owned();
                         editor.group = "Landscape".to_owned();
                     }
-                    Setup::PopulatedLibrary | Setup::LibrarySelecting => {
+                    Setup::PopulatedLibrary | Setup::LibrarySelecting | Setup::LibraryExporting => {
                         app.develop.current_path = Some(library_photos[OPEN_LIBRARY_PHOTO].clone());
                         app.develop_ui.filmstrip_open = case.tab == AppTab::Develop;
                         let mut run_frame = |app: &mut CalibRawApp| {
@@ -1528,8 +1539,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         {
                             app.set_library_folder_sidebar_open(true);
                         }
-                        if case.setup == Setup::LibrarySelecting {
+                        if case.setup != Setup::PopulatedLibrary {
                             app.library.begin_selection();
+                        }
+                        if case.setup == Setup::LibraryExporting {
+                            show_review_export(&mut app, &context);
                         }
                     }
                     Setup::MasksEmpty => {
@@ -1623,49 +1637,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         ));
                         app.apply_watermark_action(crate::app::WatermarkAction::SetEnabled(true));
                     }
-                    Setup::ExportProgress => {
-                        // The tips start from the clock; the capture shows a
-                        // fixed one.
-                        app.ui.progress_tips.next = 1;
-                        // Rendering the tiles after the AI denoise.
-                        let steps = app.develop.loaded_raw.as_deref().map(|raw| {
-                            let plan = ExportPlan::for_edit(
-                                raw,
-                                &ExposureParams::default(),
-                                &MaskStack::default(),
-                            );
-                            let mut steps = ExportSteps::new(true, plan);
-                            steps.begin(ExportStage::Tiles);
-                            steps
-                        });
-                        let tiles = app.develop.loaded_raw.as_deref().map(|raw| {
-                            let mut tiles = TileMap::new(Some(review_thumbnail(&context, raw)));
-                            tiles.set_layout(&review_tile_layout(raw));
-                            tiles.set_stage(TileStage::Rendering { completed: 14 });
-                            tiles
-                        });
-                        // No worker: the task stays where it is set.
-                        app.export.task = Some(ExportTask {
-                            kind: ExportTaskKind::Single,
-                            cancellation: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                            receiver: None,
-                            output: None,
-                            progress: 14.0 / 24.0,
-                            phase: crate::i18n::tr_fmt(
-                                "Rendering tile {completed_tiles}/{total_tiles}",
-                                &[("completed_tiles", &14), ("total_tiles", &24)],
-                            ),
-                            completed: 0,
-                            total: 1,
-                            completed_tiles: 14,
-                            total_tiles: 24,
-                            step: None,
-                            steps,
-                            tiles,
-                            cancelling: false,
-                            publish_folder: None,
-                        });
-                    }
+                    Setup::ExportProgress => show_review_export(&mut app, &context),
                     Setup::AiProgress => {
                         app.ui.progress_tips.next = 1;
                         let (sender, receiver) = mpsc::channel::<AiMaskEvent>();
@@ -2238,6 +2210,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         _ => guide_events(case.guide, settle_frame, accessible.as_ref(), screen)
                             .unwrap_or_else(|label| panic!("{name}: a control labelled {label}")),
                     };
+                    // The dialog has shown for a frame by now.
+                    if case.setup == Setup::LibraryExporting && settle_frame == 1 {
+                        app.library.clear_selection();
+                    }
                     // Usage totals are wall-clock time: restarted every frame
                     // from zero, they read 0s however long the review takes.
                     // A running editing timer stays running.
@@ -2789,6 +2765,46 @@ fn wait_for_library(
         run_frame(app);
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Shows an export of the open photo halfway through its tiles.
+fn show_review_export(app: &mut CalibRawApp, context: &egui::Context) {
+    // The tips start from the clock; the capture shows a fixed one.
+    app.ui.progress_tips.next = 1;
+    // Rendering the tiles after the AI denoise.
+    let steps = app.develop.loaded_raw.as_deref().map(|raw| {
+        let plan = ExportPlan::for_edit(raw, &ExposureParams::default(), &MaskStack::default());
+        let mut steps = ExportSteps::new(true, plan);
+        steps.begin(ExportStage::Tiles);
+        steps
+    });
+    let tiles = app.develop.loaded_raw.as_deref().map(|raw| {
+        let mut tiles = TileMap::new(Some(review_thumbnail(context, raw)));
+        tiles.set_layout(&review_tile_layout(raw));
+        tiles.set_stage(TileStage::Rendering { completed: 14 });
+        tiles
+    });
+    // No worker: the task stays where it is set.
+    app.export.task = Some(ExportTask {
+        kind: ExportTaskKind::Single,
+        cancellation: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        receiver: None,
+        output: None,
+        progress: 14.0 / 24.0,
+        phase: crate::i18n::tr_fmt(
+            "Rendering tile {completed_tiles}/{total_tiles}",
+            &[("completed_tiles", &14), ("total_tiles", &24)],
+        ),
+        completed: 0,
+        total: 1,
+        completed_tiles: 14,
+        total_tiles: 24,
+        step: None,
+        steps,
+        tiles,
+        cancelling: false,
+        publish_folder: None,
+    });
 }
 
 /// The tiles of an export of `raw`: 24 of them for the landscape scene.

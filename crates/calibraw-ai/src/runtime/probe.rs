@@ -57,8 +57,9 @@ pub fn probe_runtime_subprocess(runtime_path: &Path, expected_sha256: &Sha256) -
     Ok(())
 }
 
-/// The child process's side of `probe_runtime_subprocess`.
-pub fn run_runtime_probe_process(runtime_path: &Path, expected_sha256: &Sha256) -> Result<()> {
+/// The child process's side of `probe_runtime_subprocess`. Returns whether the
+/// runtime offers a GPU provider, which the Flatpak smoke test asks for.
+pub fn run_runtime_probe_process(runtime_path: &Path, expected_sha256: &Sha256) -> Result<bool> {
     // A manual runtime is never downloaded.
     load(
         &RuntimeSource::Manual {
@@ -66,5 +67,6 @@ pub fn run_runtime_probe_process(runtime_path: &Path, expected_sha256: &Sha256) 
             sha256: expected_sha256.clone(),
         },
         false,
-    )
+    )?;
+    Ok(crate::placement::loaded_runtime_offers_gpu())
 }

@@ -17,7 +17,7 @@ default-members = [
     "crates/calibraw-ffi",
     "crates/calibraw-cli",
 ]
-exclude = ["vendor/winit", "vendor/wgpu", "vendor/wgpu-hal", "vendor/naga"]
+exclude = ["vendor/winit", "vendor/wgpu", "vendor/wgpu-hal", "vendor/wgpu-core", "vendor/naga"]
 
 [patch.crates-io]
 # Shader layout and image-query fixes, documented in vendor/naga/CALIBRAW_PATCHES.md.
@@ -27,6 +27,9 @@ winit = { path = "vendor/winit" }
 # Preserve the native error and queue-upload phase before wgpu erases them.
 wgpu = { path = "vendor/wgpu" }
 wgpu-hal = { path = "vendor/wgpu-hal" }
+# Remove when updating to wgpu 31, which has this fix for a panic when two
+# threads poll the device; see vendor/wgpu-core/CALIBRAW_PATCHES.md.
+wgpu-core = { path = "vendor/wgpu-core" }
 
 [workspace.metadata]
 # F-Droid reads this committed value when checking release tags. Increase it

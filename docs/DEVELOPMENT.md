@@ -62,6 +62,10 @@ backport and the macOS `application:openURLs:` forwarding; see its
 `CALIBRAW_PATCHES.md` before updating winit. Keep the upstream license and
 remove each patch when a compatible release includes it.
 
+`vendor/wgpu`, `vendor/wgpu-hal`, `vendor/wgpu-core` and `vendor/naga` patch
+wgpu 30.0.2; read each `CALIBRAW_PATCHES.md` when updating wgpu. Delete
+`vendor/wgpu-core` when moving to wgpu 31 or later, which includes its fix.
+
 Ordinary CI runs these on every push and pull request; run them before
 finishing a change:
 

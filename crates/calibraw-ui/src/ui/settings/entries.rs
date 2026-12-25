@@ -395,7 +395,7 @@ const AI: &[Setting] = &[
     Setting::switch("gpu-ai-experimental", "Use the GPU for AI (experimental)",
         "Lets AI masks and AI denoise run on the GPU. Experimental: on some devices it is slower than the CPU or fails. A model that does not fit in free memory still runs on the CPU.",
         |app| app.ai.gpu_acceleration, CalibRawApp::set_ai_gpu_acceleration)
-        .when(|app| !app.caps().configurable_ai_runtime && app.caps().gpu_ai == crate::platform::GpuAi::Experimental && calibraw_ai::gpu_ai_memory_sufficient()),
+        .when(|app| !app.caps().configurable_ai_runtime && app.caps().gpu_ai == crate::platform::GpuAi::Experimental && app.ai.gpu_offered),
     // Draws nothing while no model session runs; hidden then, so it leaves
     // no empty row between dividers.
     Setting::view("ai-status", "AI models", "Diagnostics", Settings::show_ai_status)

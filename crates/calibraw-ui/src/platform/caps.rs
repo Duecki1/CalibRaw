@@ -71,8 +71,8 @@ pub(crate) enum StorageKind {
 pub(crate) enum GpuAi {
     /// A setting, on by default.
     Setting,
-    /// An experimental setting, off by default and offered only where the
-    /// device has the memory for it (`calibraw_ai::gpu_ai_memory_sufficient`).
+    /// An experimental setting, off by default and offered only on devices
+    /// with the GPU and memory for it (`calibraw_ai::gpu_ai_supported`).
     Experimental,
     /// Never: the built-in runtime has no GPU provider in use.
     Unavailable,

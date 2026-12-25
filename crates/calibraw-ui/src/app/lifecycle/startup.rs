@@ -276,13 +276,12 @@ impl CalibRawApp {
                 scene_depth_quality: performance.scene_depth_quality,
                 gpu_acceleration: match caps.gpu_ai {
                     GpuAi::Setting => performance.ai_gpu_acceleration,
-                    GpuAi::Experimental => {
-                        performance.experimental_gpu_ai && calibraw_ai::gpu_ai_memory_sufficient()
-                    }
+                    GpuAi::Experimental => performance.experimental_gpu_ai,
                     // Allowed, so that placement tells the runtime has no GPU
                     // build rather than a setting that does not exist.
                     GpuAi::Unavailable => true,
                 },
+                gpu_offered: true,
                 update_needed: false,
                 wanted: VecDeque::new(),
                 update: None,
@@ -663,6 +662,13 @@ impl CalibRawApp {
             performance,
             platform,
         );
+        // Before `configure` lets sessions use the GPU. Also turns off a
+        // setting saved by a version that offered GPU AI on this device.
+        if caps.gpu_ai == GpuAi::Experimental && !calibraw_ai::gpu_ai_supported(editor_gpu.as_ref())
+        {
+            app.ai.gpu_offered = false;
+            app.ai.gpu_acceleration = false;
+        }
         app.open_lut_folder();
         if let Some(render_state) = cc.wgpu_render_state.as_ref() {
             let programs = Arc::new(crate::pipeline::GpuProgramPrewarm::on_demand(

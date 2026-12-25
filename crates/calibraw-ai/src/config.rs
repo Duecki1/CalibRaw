@@ -109,6 +109,19 @@ impl GpuIdentity {
         self.device_type
     }
 
+    /// The model number of a phone's or tablet's Adreno GPU, from the name its
+    /// driver reports: 830 for "Adreno (TM) 830". `None` for other GPUs and
+    /// for laptop ones such as "Adreno (TM) X2-85", which are numbered apart.
+    /// Names: Mesa's `src/freedreno/common/freedreno_devices.py`.
+    fn adreno_model(&self) -> Option<u32> {
+        self.name
+            .strip_prefix("Adreno (TM) ")?
+            .split_whitespace()
+            .next()?
+            .parse()
+            .ok()
+    }
+
     /// GPU memory this process may use on the adapter now, where its backend
     /// reports it.
     pub(crate) fn memory(&self) -> Option<AdapterMemory> {
@@ -183,13 +196,29 @@ const GIB: u64 = 1 << 30;
 /// GPU session's buffers come out of the memory the system ends apps for.
 const SHARED_MEMORY_GPU_AI_MEMORY: u64 = 7 * GIB;
 
-/// Whether this device has the memory GPU AI needs. Where the GPU has memory
-/// of its own it does; on Android only with `SHARED_MEMORY_GPU_AI_MEMORY` of
-/// RAM, and not where the RAM is not reported.
-pub fn gpu_ai_memory_sufficient() -> bool {
+/// The lowest Adreno model number Android devices are offered GPU AI on. It was
+/// tested on the 830 of the Snapdragon 8 Elite (Galaxy S25 Ultra). The 829 is
+/// the newer Snapdragon 8 Gen 5's, sold as an "Adreno 840". Other drivers fail
+/// on shaders of the built-in ONNX Runtime, probably on the SPIR-V
+/// reconvergence modes its Dawn gives them:
+/// - Adreno 750 (Galaxy S24 Ultra): the shader compiler crashes and ends the
+///   app before a session can fall back to the CPU, with the driver frames of
+///   <https://github.com/google-ai-edge/LiteRT-LM/issues/3867>.
+/// - Arm Mali: reported to lose the device
+///   (<https://github.com/microsoft/onnxruntime/issues/34104>).
+const ANDROID_GPU_AI_ADRENO: u32 = 829;
+
+/// Whether GPU AI is offered on this device, whose editor renders on `gpu`.
+/// It is everywhere but on Android, where it takes an Adreno from
+/// `ANDROID_GPU_AI_ADRENO` on and `SHARED_MEMORY_GPU_AI_MEMORY` of RAM, and
+/// is not offered where either is not known.
+pub fn gpu_ai_supported(gpu: Option<&GpuIdentity>) -> bool {
     !ANDROID
-        || calibraw_core::system_memory::total_memory_bytes()
-            .is_some_and(|memory| memory >= SHARED_MEMORY_GPU_AI_MEMORY)
+        || (gpu
+            .and_then(GpuIdentity::adreno_model)
+            .is_some_and(|model| model >= ANDROID_GPU_AI_ADRENO)
+            && calibraw_core::system_memory::total_memory_bytes()
+                .is_some_and(|memory| memory >= SHARED_MEMORY_GPU_AI_MEMORY))
 }
 
 /// How CPU sessions run on `MemoryClass::Constrained`, where every model runs

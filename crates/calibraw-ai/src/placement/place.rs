@@ -61,7 +61,7 @@ pub enum Placement {
     },
 }
 
-/// Why a session runs on the CPU. `place` decides the first six; the last
+/// Why a session runs on the CPU. `place` decides the first seven; the last
 /// two are where a session moves when its GPU provider fails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CpuReason {
@@ -72,8 +72,12 @@ pub enum CpuReason {
     Disabled,
     /// GPU AI is off for this process after the GPU was lost during a job.
     Quarantined,
-    /// The automatic runtime has no GPU build for this platform (macOS
-    /// x86_64, iOS).
+    /// The editor renders with a software driver, as no driver for a real GPU
+    /// was found. WebGPU would run on the same software driver, slower than
+    /// ONNX Runtime's own CPU sessions.
+    SoftwareGpu,
+    /// The automatic runtime has no GPU build: a packager bundled a CPU build,
+    /// or none is published for this platform (macOS x86_64, iOS).
     NoGpuBuild,
     /// The loaded ONNX Runtime has none of this platform's GPU providers, or
     /// its WebGPU provider found no adapter.
@@ -105,9 +109,8 @@ impl fmt::Display for CpuReason {
             Self::CpuOnly => formatter.write_str("CPU-only on this device"),
             Self::Disabled => formatter.write_str("GPU AI is off in Settings"),
             Self::Quarantined => formatter.write_str("GPU AI is off after the GPU was lost"),
-            Self::NoGpuBuild => {
-                formatter.write_str("no GPU build of ONNX Runtime for this platform")
-            }
+            Self::SoftwareGpu => formatter.write_str("no GPU driver, only a software renderer"),
+            Self::NoGpuBuild => formatter.write_str("the automatic ONNX Runtime has no GPU build"),
             Self::NoGpuBackend => formatter.write_str("the ONNX Runtime has no GPU provider"),
             Self::InsufficientMemory { free, needed } => write!(
                 formatter,
@@ -198,6 +201,8 @@ pub(crate) struct AccelerationState<'a> {
     pub(crate) enabled: bool,
     /// GPU AI is off for this process after the GPU was lost.
     pub(crate) quarantined: bool,
+    /// The editor's adapter is a software renderer.
+    pub(crate) software_gpu: bool,
     /// The runtime has a GPU build for this platform; false only for an
     /// automatic runtime without one.
     pub(crate) gpu_build: bool,
@@ -225,6 +230,8 @@ pub(crate) fn place(session: &SessionOptions, state: &AccelerationState<'_>) -> 
         CpuReason::Disabled
     } else if state.quarantined {
         CpuReason::Quarantined
+    } else if state.software_gpu {
+        CpuReason::SoftwareGpu
     } else if !state.gpu_build {
         CpuReason::NoGpuBuild
     } else {

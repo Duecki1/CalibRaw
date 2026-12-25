@@ -79,10 +79,15 @@ def main() -> None:
         "--unshare=network", f"--filesystem={work}",
     ]
     runtime_hash = hashlib.sha256(library.read_bytes()).hexdigest()
-    subprocess.run(base + [
+    probe = subprocess.run(base + [
         "--command=calibraw", "io.github.Duecki1.CalibRaw", "--calibraw-onnx-runtime-probe",
         "/app/lib/libonnxruntime.so", runtime_hash,
-    ], check=True)
+    ], check=True, stdout=subprocess.PIPE, text=True)
+    if "GPU provider: WebGPU" not in probe.stdout.splitlines():
+        raise SystemExit(
+            "The bundled ONNX Runtime offers no WebGPU device. Either it was built without "
+            f"WebGPU or this computer has no GPU. The probe printed: {probe.stdout!r}"
+        )
     subprocess.run(base + [
         "--command=calibraw-develop-export", "io.github.Duecki1.CalibRaw",
         "--input", str(raw), "--output", str(output),
@@ -90,7 +95,7 @@ def main() -> None:
     png = output.read_bytes()
     if png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", png[16:24]) != (64, 64):
         raise SystemExit("Synthetic RAW export failed PNG format or dimensions check")
-    print(f"Passed: offline ONNX Runtime load and synthetic RAW GPU export ({len(png)} bytes).")
+    print(f"Passed: offline ONNX Runtime load with WebGPU and synthetic RAW GPU export ({len(png)} bytes).")
     print(f"Inspect the output at {output}; interactive folder, sidecar, AI model and Trash checks remain manual.")
 
 

@@ -320,6 +320,11 @@ fn narrow_library(width: f32) -> bool {
 /// Vertical space between the bottom bar's frame and its controls.
 pub(super) const BOTTOM_BAR_INNER_MARGIN_Y: i8 = 4;
 
+/// Order of the library's bars at the bottom, below dialogs and menus. Within
+/// one order egui puts the area that reappeared last on top, and an action
+/// that ends the selection brings a bar back after its dialog opened.
+pub(super) const BOTTOM_BAR_ORDER: egui::Order = egui::Order::Middle;
+
 /// Height the bottom bar, or the floating Add photos action without one,
 /// covers at the bottom of the library, which the grid leaves free at the
 /// end of its scrolling content.
@@ -358,7 +363,7 @@ fn show_bottom_bar(
         egui::Margin::symmetric(moduwu_design::SPACE_SM as i8, BOTTOM_BAR_INNER_MARGIN_Y);
     let inner_width = (bounds.width() - 2.0 * margin - inner_margin.sum().x + 2.0).max(1.0);
     let bar = egui::Area::new(egui::Id::new("library-bottom-bar"))
-        .order(egui::Order::Foreground)
+        .order(BOTTOM_BAR_ORDER)
         .pivot(egui::Align2::CENTER_BOTTOM)
         .fixed_pos(egui::pos2(bounds.center().x, bottom - margin))
         .movable(false)
