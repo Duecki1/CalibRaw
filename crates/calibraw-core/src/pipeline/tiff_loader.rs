@@ -219,8 +219,8 @@ pub(crate) fn tiff_stored_upright(path: &Path) -> Result<bool> {
 /// shading as this version. False when the file has no BaselineExposure (1.6
 /// added 1.25 EV), lossy JPEG data (rawler's wrapped highlights), GainMaps
 /// that 1.6 skipped (anything but four pitch-two Bayer maps, or maps next to
-/// OpcodeList1 or 3, which decode through LibRaw) or a required OpcodeList2
-/// operation this version refuses. Every IFD counts, which can only report a
+/// OpcodeList1 or 3, which decode through LibRaw) or another OpcodeList2
+/// operation, which 1.6 did not apply. Every IFD counts, which can only report a
 /// change that did not happen.
 ///
 /// migration: remove in v1.9.0, with `thumbnail_cache::rendered_as_in_1_6`.
@@ -247,11 +247,13 @@ pub(crate) fn dng_decodes_as_in_1_6(path: &Path) -> Result<bool> {
 }
 
 /// Whether an OpcodeList2 holds four pitch-two GainMaps, applied by 1.6 and
-/// now alike, or none. `None` when its GainMaps, or a required operation,
-/// decode differently now (`raw_loader::dng_gain_map`). Opcode lists are
+/// now alike, or none. `None` when its GainMaps, or an operation 1.6 did not
+/// apply, decode differently now (`raw_loader::dng_stage2`). Opcode lists are
 /// big-endian in every file (DNG 1.4, chapter 6).
 fn bayer_gain_maps_as_in_1_6(list: &[u8]) -> Option<bool> {
     const GAIN_MAP: u32 = 9;
+    /// MapTable to ScalePerColumn, the operations applied now.
+    const APPLIED: std::ops::RangeInclusive<u32> = 7..=13;
     const GAIN_MAP_VERSION: u32 = 0x0103_0000;
     let word = |bytes: &[u8], at: usize| -> Option<u32> {
         Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
@@ -264,12 +266,12 @@ fn bayer_gain_maps_as_in_1_6(list: &[u8]) -> Option<bool> {
     let mut maps = 0u32;
     for _ in 0..count {
         let [id, version, flags, size] = [0, 4, 8, 12].map(|offset| word(list, at + offset));
-        let (id, version, flags, size) = (id?, version?, flags?, size? as usize);
+        let (id, version, _, size) = (id?, version?, flags?, size? as usize);
         let params = list.get(at + 16..(at + 16).checked_add(size)?)?;
         at += 16 + size;
         if id != GAIN_MAP {
-            // 1.6 skipped every other operation; now only optional ones are.
-            if flags & 1 == 0 {
+            // 1.6 skipped every other operation.
+            if APPLIED.contains(&id) {
                 return None;
             }
             continue;

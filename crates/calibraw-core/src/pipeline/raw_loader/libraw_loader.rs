@@ -6,6 +6,7 @@
 
 use super::super::chromatic_aberration::LateralChromaticAberration;
 use super::super::noise::NoiseProfile;
+use super::dng_stage2::{MosaicSamples, Stage2Corrections, Stage2Layout};
 use super::{
     validate_raw_dimensions, CameraColorModel, CameraProfile, CameraProfileCandidate,
     CameraProfileChoice, CameraProfileMode, CameraWhiteBalanceModel, CfaKind, CompactPixelMap,
@@ -19,7 +20,7 @@ use crate::pipeline::basicadj::{
 };
 use crate::pipeline::color_profile::{DcpMatrixSet, DcpProfile};
 use crate::pipeline::sensor_defects::MosaicLayout;
-use crate::pipeline::{EmbeddedLensWarp, FrameOrientation};
+use crate::pipeline::FramePlacement;
 use anyhow::{anyhow, Context, Result};
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -798,35 +799,27 @@ fn loaded_raw_from_context(
     if monochrome {
         physical_black_levels = [physical_black_levels[0]; 4];
     }
-    // OpcodeList3 corrects the demosaiced (stage 3) image, which CalibRaw
-    // never forms, so the decode applies none of it; a DNG whose camera wrote
-    // a required lens correction still opens. Its WarpRectilinear is kept as
-    // the built-in lens correction, which the edit applies on request. The
-    // stage-3 image is LibRaw's active area before `flip` turns it.
+    // The stage-3 image is LibRaw's active area before `flip` turns it
+    // (`oriented_source_pos`).
     let embedded_lens_warp = if iparams.dng_version != 0 {
-        super::dng_opcodes::opcode_list_3_warp(opcode_list(color, 2)).and_then(|warp| {
-            let orientation = match sizes.flip {
-                3 => FrameOrientation::Turned180,
-                5 => FrameOrientation::TurnedLeft,
-                6 => FrameOrientation::TurnedRight,
-                _ => FrameOrientation::Upright,
-            };
-            EmbeddedLensWarp::new(
-                warp.planes,
-                warp.center,
-                [width, height],
-                orientation,
-                cfa_kind,
-            )
-            .map(Arc::new)
-            .map_err(|error| {
-                log::warn!("DNG OpcodeList3: WarpRectilinear is not offered: {error:#}");
-                crate::diagnostics::record(format!(
-                    "DNG OpcodeList3: WarpRectilinear is not offered: {error:#}"
-                ));
-            })
-            .ok()
-        })
+        let (transpose, mirror_x, mirror_y) = match sizes.flip {
+            3 => (false, true, true),
+            5 => (true, true, false),
+            6 => (true, false, true),
+            _ => (false, false, false),
+        };
+        super::dng_opcodes::built_in_lens_warp(
+            opcode_list(color, 2),
+            FramePlacement {
+                frame: [width, height],
+                crop_origin: [0, 0],
+                crop_size: [width, height],
+                transpose,
+                mirror_x,
+                mirror_y,
+            },
+            cfa_kind,
+        )
     } else {
         None
     };
@@ -839,7 +832,7 @@ fn loaded_raw_from_context(
     // `raw_width` samples when the pitch is 0): the buffer `libraw_unpack`
     // allocated, owned by `ctx`, or the decoded samples, whose length was
     // checked above. Both outlive the copy. `raw` belongs to `ctx`.
-    let (width, height, mut raw_pixels, color_indices, black_levels_per_pixel) = unsafe {
+    let (width, height, mut raw_pixels, color_indices, mut black_levels_per_pixel) = unsafe {
         copy_active_pixels(ActivePixelCopy {
             raw: ctx.raw,
             raw_image,
@@ -856,29 +849,29 @@ fn loaded_raw_from_context(
         })
     }?;
     let [active_width, active_height] = active_area.dimensions;
-    let lens_shading = super::dng_gain_map::lens_shading(
+    let stage2 = Stage2Corrections::read(
         opcode_list(color, 1),
         active_area.dimensions,
-        cfa_kind,
+        Stage2Layout::Mosaic(cfa_kind),
         |x, y| {
             let (x, y) = oriented_target_pos(x, y, active_width, active_height, sizes.flip);
             color_indices[y * width as usize + x]
         },
-        |u, v| {
-            // Inverse orientation on the continuous pixel-centre extent,
-            // as oriented_source_pos maps integer positions.
-            let (u, v) = match sizes.flip {
-                3 => (1.0 - u, 1.0 - v),
-                5 => (1.0 - v, u),
-                6 => (v, 1.0 - u),
-                _ => (u, v),
-            };
-            (
-                u * (active_width - 1) as f64,
-                v * (active_height - 1) as f64,
-            )
-        },
-    )?;
+    );
+    let lens_shading = stage2.lens_shading(|u, v| {
+        // Inverse orientation on the continuous pixel-centre extent,
+        // as oriented_source_pos maps integer positions.
+        let (u, v) = match sizes.flip {
+            3 => (1.0 - u, 1.0 - v),
+            5 => (1.0 - v, u),
+            6 => (v, 1.0 - u),
+            _ => (u, v),
+        };
+        (
+            u * (active_width - 1) as f64,
+            v * (active_height - 1) as f64,
+        )
+    })?;
     let canonical = |values: [f32; 4]| {
         if monochrome {
             [values[0]; 4]
@@ -886,9 +879,9 @@ fn loaded_raw_from_context(
             canonicalize_f32x4(values, cfa_map)
         }
     };
-    let black_levels = canonical(physical_black_levels);
+    let mut black_levels = canonical(physical_black_levels);
     let linear_max = color.linear_max.map(normalize_libraw_linear_max);
-    let nominal_white_levels = canonical(white_levels(
+    let mut nominal_white_levels = canonical(white_levels(
         color.maximum,
         linear_max,
         physical_black_levels,
@@ -907,6 +900,18 @@ fn loaded_raw_from_context(
         ),
         &mut raw_pixels,
     )?;
+    // OpcodeList2 follows OpcodeList1, on the samples its levels normalize.
+    let code_scale = stage2.apply_to_mosaic(
+        MosaicSamples {
+            width: width as usize,
+            samples: &mut raw_pixels,
+            color_indices: &color_indices,
+            black_levels: &mut black_levels,
+            black_levels_per_pixel: &mut black_levels_per_pixel,
+            white_levels: &mut nominal_white_levels,
+        },
+        |x, y| oriented_source_pos(x, y, active_width, active_height, sizes.flip),
+    );
     let baseline_exposure = declared_baseline_exposure(color, iparams);
     let (wb_coeffs, decoder_color, applied) = if monochrome {
         // No colour: no white balance and no camera profile.
@@ -946,7 +951,7 @@ fn loaded_raw_from_context(
     let (white_levels, sensor_saturation) = resolve_sensor_levels(
         nominal_white_levels,
         black_levels,
-        color.maximum,
+        color.maximum.saturating_mul(u32::from(code_scale)),
         &raw_pixels,
     )?;
     let noise_profile = NoiseProfile::estimate(

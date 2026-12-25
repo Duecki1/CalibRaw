@@ -78,8 +78,8 @@ pub use geometry::{
     PerspectiveCorrection, PerspectiveEstimate, PerspectiveGuide, StraightenEstimate,
 };
 pub use lens_correction::{
-    apply_lens_correction, EmbeddedLensWarp, FrameOrientation, LensCorrection,
-    ManualLensCorrection, ManualLensModel, WarpPlane,
+    apply_lens_correction, EmbeddedLensWarp, FramePlacement, LensCorrection, ManualLensCorrection,
+    ManualLensModel, WarpPlane,
 };
 pub use lens_shading::LensShadingMap;
 pub use lensfun::{

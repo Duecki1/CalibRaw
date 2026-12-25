@@ -1,7 +1,8 @@
 //! Resampling a sensor mosaic's CFA colours at per-colour source positions,
 //! as a lens correction moves red and blue onto green (lateral chromatic
 //! aberration) before demosaicing. Lensfun's TCA correction and a DNG's
-//! built-in correction ([`super::lens_correction`]) share it.
+//! built-in correction ([`super::lens_correction`]) share it, and both move a
+//! demosaiced raster's red and blue with [`resample_raster`].
 
 mod bayer_rows;
 mod cfa_sampling;
@@ -38,7 +39,7 @@ impl RowBatch {
 /// per batch, in row order. `fill(batch, coordinates)` writes the batch's
 /// per-channel source positions: per pixel, `[x, y]` pairs for R, G and B
 /// (6 floats), in source pixel coordinates.
-pub(crate) fn for_each_coordinate_batch<T: Send>(
+fn for_each_coordinate_batch<T: Send>(
     outputs: impl IndexedParallelIterator<Item = T>,
     fill: impl Fn(RowBatch, &mut [f32]) + Sync + Send,
     [width, height]: [usize; 2],
@@ -221,4 +222,78 @@ pub(crate) fn resample_mosaic(
 /// A resampled mosaic value as the mosaic stores it: rounded and clamped to u16.
 fn stored_sample(value: f32) -> u16 {
     value.round().clamp(0.0, f32::from(u16::MAX)) as u16
+}
+
+/// Resamples each channel of `source`, interleaved RGB of a `width`×`height`
+/// raster, at the source positions `fill` gives
+/// ([`for_each_coordinate_batch`]), bilinearly.
+pub(crate) fn resample_raster(
+    source: &[f32],
+    [width, height]: [usize; 2],
+    fill: impl Fn(RowBatch, &mut [f32]) + Sync + Send,
+) -> Vec<f32> {
+    let mut output = vec![0.0f32; source.len()];
+    for_each_coordinate_batch(
+        output.par_chunks_mut(ROW_BATCH * width.max(1) * 3),
+        fill,
+        [width, height],
+        |pixels, batch, coordinates| {
+            for (local_index, pixel) in pixels.chunks_exact_mut(3).enumerate() {
+                let local_y = local_index / width;
+                let x = local_index % width;
+                let coordinate_base = local_y * width * 6 + x * 6;
+                for (channel, value) in pixel.iter_mut().enumerate() {
+                    let coordinate_index = coordinate_base + channel * 2;
+                    *value = sample_raster_channel_bilinear(
+                        source,
+                        [width, height],
+                        RasterChannelSample {
+                            position: [
+                                coordinates[coordinate_index],
+                                coordinates[coordinate_index + 1],
+                            ],
+                            fallback: [x, batch.y + local_y],
+                            channel,
+                        },
+                    );
+                }
+            }
+        },
+    );
+    output
+}
+
+#[derive(Clone, Copy)]
+struct RasterChannelSample {
+    position: [f32; 2],
+    fallback: [usize; 2],
+    channel: usize,
+}
+
+fn sample_raster_channel_bilinear(
+    source: &[f32],
+    dimensions: [usize; 2],
+    sample: RasterChannelSample,
+) -> f32 {
+    let [width, height] = dimensions;
+    let RasterChannelSample {
+        position: [x, y],
+        fallback: [fallback_x, fallback_y],
+        channel,
+    } = sample;
+    if !x.is_finite() || !y.is_finite() || width == 0 || height == 0 {
+        return source[(fallback_y * width + fallback_x) * 3 + channel];
+    }
+    let x = x.clamp(0.0, width.saturating_sub(1) as f32);
+    let y = y.clamp(0.0, height.saturating_sub(1) as f32);
+    let x0 = x.floor() as usize;
+    let y0 = y.floor() as usize;
+    let x1 = (x0 + 1).min(width - 1);
+    let y1 = (y0 + 1).min(height - 1);
+    let tx = x - x0 as f32;
+    let ty = y - y0 as f32;
+    let sample = |sx: usize, sy: usize| source[(sy * width + sx) * 3 + channel];
+    let top = sample(x0, y0) * (1.0 - tx) + sample(x1, y0) * tx;
+    let bottom = sample(x0, y1) * (1.0 - tx) + sample(x1, y1) * tx;
+    top * (1.0 - ty) + bottom * ty
 }

@@ -1,5 +1,6 @@
 package de.duecki.calibraw;
 
+import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -36,6 +37,29 @@ final class BoundedStreams {
             }
             copied = checkedLength(copied, count, maximumBytes, limitExceededMessage);
             output.write(buffer, 0, count);
+        }
+    }
+
+    /** How a stream compares with a {@code whole} one. */
+    enum Match {
+        EQUAL,
+        /** It ends early, and everything before that is the same. */
+        PREFIX,
+        DIFFERENT
+    }
+
+    static Match compare(InputStream stream, InputStream whole) throws IOException {
+        InputStream left = new BufferedInputStream(stream, BUFFER_BYTES);
+        InputStream right = new BufferedInputStream(whole, BUFFER_BYTES);
+        while (true) {
+            int value = left.read();
+            int expected = right.read();
+            if (value < 0) {
+                return expected < 0 ? Match.EQUAL : Match.PREFIX;
+            }
+            if (value != expected) {
+                return Match.DIFFERENT;
+            }
         }
     }
 

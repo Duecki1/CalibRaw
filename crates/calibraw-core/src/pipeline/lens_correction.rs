@@ -7,7 +7,7 @@
 
 mod embedded;
 
-pub use embedded::{EmbeddedLensWarp, FrameOrientation, WarpPlane};
+pub use embedded::{EmbeddedLensWarp, FramePlacement, WarpPlane};
 
 use super::lensfun::{apply_lensfun_correction, LensfunLens};
 use super::{LensGeometryMap, LensShadingMap, LoadedRaw};

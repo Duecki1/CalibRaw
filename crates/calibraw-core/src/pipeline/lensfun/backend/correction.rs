@@ -1,9 +1,7 @@
 //! Applying distortion, TCA and vignetting corrections to mosaic and raster data.
 
 use super::*;
-use crate::pipeline::mosaic_resample::{
-    for_each_coordinate_batch, resample_mosaic, RowBatch, ROW_BATCH,
-};
+use crate::pipeline::mosaic_resample::{resample_mosaic, resample_raster, RowBatch, ROW_BATCH};
 use crate::pipeline::scratch_pool::ScratchPool;
 use crate::pipeline::LateralChromaticAberration;
 
@@ -185,38 +183,9 @@ fn correct_raster(
     }
 
     let output = if let Some(tca) = tca {
-        let mut output = vec![0.0f32; expected];
-        let image_width = raw.width;
-        for_each_coordinate_batch(
-            output.par_chunks_mut(ROW_BATCH * width.max(1) * 3),
-            |batch, coordinates| {
-                fill_source_coordinates(tca, image_width, batch.y, batch.rows, coordinates)
-            },
-            [width, height],
-            |pixels, batch, coordinates| {
-                for (local_index, pixel) in pixels.chunks_exact_mut(3).enumerate() {
-                    let local_y = local_index / width;
-                    let x = local_index % width;
-                    let coordinate_base = local_y * width * 6 + x * 6;
-                    for (channel, value) in pixel.iter_mut().enumerate() {
-                        let coordinate_index = coordinate_base + channel * 2;
-                        *value = sample_raster_channel_bilinear(
-                            &shaded,
-                            [width, height],
-                            RasterChannelSample {
-                                position: [
-                                    coordinates[coordinate_index],
-                                    coordinates[coordinate_index + 1],
-                                ],
-                                fallback: [x, batch.y + local_y],
-                                channel,
-                            },
-                        );
-                    }
-                }
-            },
-        );
-        output
+        resample_raster(&shaded, [width, height], |batch, coordinates| {
+            fill_source_coordinates(tca, raw.width, batch.y, batch.rows, coordinates)
+        })
     } else {
         shaded
     };
@@ -251,41 +220,6 @@ fn apply_raster_vignette(raw: &LoadedRaw, modifier: &Modifier, raster: &mut [f32
             }
         },
     )
-}
-
-#[derive(Clone, Copy)]
-struct RasterChannelSample {
-    pub(super) position: [f32; 2],
-    fallback: [usize; 2],
-    pub(super) channel: usize,
-}
-
-fn sample_raster_channel_bilinear(
-    source: &[f32],
-    dimensions: [usize; 2],
-    sample: RasterChannelSample,
-) -> f32 {
-    let [width, height] = dimensions;
-    let RasterChannelSample {
-        position: [x, y],
-        fallback: [fallback_x, fallback_y],
-        channel,
-    } = sample;
-    if !x.is_finite() || !y.is_finite() || width == 0 || height == 0 {
-        return source[(fallback_y * width + fallback_x) * 3 + channel];
-    }
-    let x = x.clamp(0.0, width.saturating_sub(1) as f32);
-    let y = y.clamp(0.0, height.saturating_sub(1) as f32);
-    let x0 = x.floor() as usize;
-    let y0 = y.floor() as usize;
-    let x1 = (x0 + 1).min(width - 1);
-    let y1 = (y0 + 1).min(height - 1);
-    let tx = x - x0 as f32;
-    let ty = y - y0 as f32;
-    let sample = |sx: usize, sy: usize| source[(sy * width + sx) * 3 + channel];
-    let top = sample(x0, y0) * (1.0 - tx) + sample(x1, y0) * tx;
-    let bottom = sample(x0, y1) * (1.0 - tx) + sample(x1, y1) * tx;
-    top * (1.0 - ty) + bottom * ty
 }
 
 /// Lensfun's vignetting gains at the nodes of a [`LensShadingMap`] over `raw`.

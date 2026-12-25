@@ -221,6 +221,18 @@ final class AndroidStorageContract {
         return ".calibraw-sidecar-" + name + ".part";
     }
 
+    /** The name a {@link #linkedSwapPartName} replaces, or null for any other name. */
+    static String linkedSwapPartTarget(String partName) {
+        String prefix = ".calibraw-sidecar-";
+        String suffix = ".part";
+        return partName != null
+                        && partName.length() > prefix.length() + suffix.length()
+                        && partName.startsWith(prefix)
+                        && partName.endsWith(suffix)
+                ? partName.substring(prefix.length(), partName.length() - suffix.length())
+                : null;
+    }
+
     /** Where {@code name} waits while its replacement takes its name. */
     static String linkedSwapOldName(String name) {
         return ".calibraw-sidecar-" + name + ".old";

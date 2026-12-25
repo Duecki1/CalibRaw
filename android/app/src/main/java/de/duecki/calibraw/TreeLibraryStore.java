@@ -36,6 +36,11 @@ import java.util.function.UnaryOperator;
  * destination, the old file moves aside, and the new one takes its name. A crash between the two
  * renames leaves the old sidecar under {@link AndroidStorageContract#linkedSwapOldName}, which the
  * next read restores.
+ *
+ * A provider without rename leaves only writing over the old file. The new one then stays beside it
+ * under {@link AndroidStorageContract#linkedSwapPartName} until the folder is seen to hold it. An
+ * interrupted write leaves the first part of that file under the name, which tells it from an older
+ * version or one sync brought, and the next read, save or cleanup completes it.
  */
 final class TreeLibraryStore implements LibraryStore {
     static final String SCHEME = "calibraw-tree";
@@ -104,7 +109,8 @@ final class TreeLibraryStore implements LibraryStore {
     private final String label;
     /** Held for a whole sidecar save, so two saves of one photo cannot share a temporary file. */
     private final Object sidecarWrites = new Object();
-    // Guarded by this. Holding this also keeps a sidecar read out of a replace's two renames.
+    // Guarded by this. Holding this also keeps a sidecar read out of a replace's two renames, and
+    // out of a write over the old file. Taken after sidecarWrites where both are held.
     private final Map<String, Map<String, Entry>> index = new HashMap<>();
     /**
      * What each folder held when the library last showed it, by name and without temporary
@@ -311,7 +317,30 @@ final class TreeLibraryStore implements LibraryStore {
                     && now >= entry.modifiedMillis
                     && now - entry.modifiedMillis >= StorageManager.STALE_TEMP_FILE_AGE_MS;
             if (stale && AndroidStorageContract.isLibraryTemporaryFileName(entry.displayName)) {
-                deleteQuietly(folder, entry);
+                deleteStaleTemporaryFile(folder, entry);
+            }
+        }
+    }
+
+    /** Deletes {@code stale}, unless it is the only whole copy of a sidecar. */
+    private void deleteStaleTemporaryFile(String folder, Entry stale) {
+        String name = AndroidStorageContract.linkedSwapPartTarget(stale.displayName);
+        if (name == null) {
+            deleteQuietly(folder, stale);
+            return;
+        }
+        synchronized (sidecarWrites) {
+            try {
+                // Listed again: a save may have completed or replaced it since.
+                Map<String, Entry> entries = refresh(folder);
+                Entry part = entries.get(stale.displayName);
+                if (part == null || !stale.looksUnchangedAs(part)) {
+                    return;
+                }
+                completeInterruptedSave(folder, entries.get(name), part);
+                deleteQuietly(folder, part);
+            } catch (Exception error) {
+                Log.w(LOG_TAG, "Kept an interrupted save in " + label, error);
             }
         }
     }
@@ -694,15 +723,29 @@ final class TreeLibraryStore implements LibraryStore {
      * The file {@link #replaceDocument} saves as {@code name} beside the photo at {@code place},
      * or null when there is none.
      */
-    private synchronized InputStream openSaved(Place place, String name) throws Exception {
-        Entry cached = entries(place.folder).get(name);
-        if (cached != null) {
-            try {
-                return resolver().openInputStream(documentUri(cached.documentId));
-            } catch (FileNotFoundException staleId) {
-                // Sync replaced or removed it since the folder was listed.
+    private InputStream openSaved(Place place, String name) throws Exception {
+        String partName = AndroidStorageContract.linkedSwapPartName(name);
+        synchronized (this) {
+            Map<String, Entry> known = entries(place.folder);
+            Entry cached = known.get(name);
+            if (cached != null && !known.containsKey(partName)) {
+                try {
+                    return resolver().openInputStream(documentUri(cached.documentId));
+                } catch (FileNotFoundException staleId) {
+                    // Sync replaced or removed it since the folder was listed.
+                }
             }
         }
+        // A save under way has a temporary file too; only one left behind is completed.
+        synchronized (sidecarWrites) {
+            synchronized (this) {
+                return openListedAgain(place, name, partName);
+            }
+        }
+    }
+
+    private InputStream openListedAgain(Place place, String name, String partName)
+            throws Exception {
         // The index may predate a file sync brought since. Opening the photo without its sidecar
         // would let the next save overwrite the edits made on another device.
         // An XMP sidecar is read before it is saved, which would replace one sync brought with
@@ -716,6 +759,18 @@ final class TreeLibraryStore implements LibraryStore {
             }
             saved = renameExact(place.folder, interrupted, name);
             noteWrite(place.folder);
+        }
+        Entry part = entries.get(partName);
+        if (part != null && compare(saved, part) == BoundedStreams.Match.PREFIX) {
+            try {
+                saved = completeInterruptedSave(place.folder, saved, part);
+                deleteQuietly(place.folder, part);
+                noteWrite(place.folder);
+            } catch (Exception error) {
+                // The folder may be read-only now; the edits are whole in the other file.
+                Log.w(LOG_TAG, "Could not complete an interrupted save in " + label, error);
+                saved = part;
+            }
         }
         return resolver().openInputStream(documentUri(saved.documentId));
     }
@@ -817,7 +872,9 @@ final class TreeLibraryStore implements LibraryStore {
         if (stored != null && mirrorHolds(mirror, stored)) {
             return;
         }
-        Entry published = replaceDocument(place.folder, name, mirror);
+        // The mirror still holds it after an interrupted write, and the app can produce it again,
+        // so it is not worth a second large copy in the folder.
+        Entry published = replaceDocument(place.folder, name, mirror, false);
         recordMirrorSource(mirror, published);
     }
 
@@ -910,6 +967,12 @@ final class TreeLibraryStore implements LibraryStore {
      * what the folder then holds under that name.
      */
     private Entry replaceDocument(String folder, String name, File local) throws Exception {
+        return replaceDocument(folder, name, local, true);
+    }
+
+    /** {@code recoverable}: an interrupted write must leave a whole copy in the folder. */
+    private Entry replaceDocument(String folder, String name, File local, boolean recoverable)
+            throws Exception {
         // Fresh, because a provider numbers a name that is already taken instead of refusing it,
         // and sync may have added the file since the folder was last listed.
         Map<String, Entry> entries = refresh(folder);
@@ -918,13 +981,34 @@ final class TreeLibraryStore implements LibraryStore {
         Entry existing = entries.get(name);
         Entry interrupted = entries.get(oldName);
 
-        deleteIfPresent(folder, entries.get(partName));
+        Entry leftover = entries.get(partName);
+        if (leftover != null) {
+            // It may be the only whole copy, and this save can be interrupted as well.
+            existing = completeInterruptedSave(folder, existing, leftover);
+            deleteIfPresent(folder, leftover);
+        }
         Entry part = createExact(folder, partName, MIME_UNKNOWN);
         boolean published = false;
+        boolean partIsOnlyCopy = false;
         try {
             if (!part.supportsRename()) {
-                deleteQuietly(folder, part);
-                Entry written = overwrite(folder, name, existing, local);
+                Entry written;
+                if (recoverable) {
+                    part = writeLocal(folder, local, part, "w");
+                    requireStored(part, local);
+                    synchronized (this) {
+                        partIsOnlyCopy = true;
+                        // A read after a failed write must list the folder again to find the part.
+                        noteWrite(folder);
+                        written = overwrite(folder, name, existing, local);
+                        requireStored(written, local);
+                        partIsOnlyCopy = false;
+                    }
+                    deleteQuietly(folder, part);
+                } else {
+                    deleteQuietly(folder, part);
+                    written = overwrite(folder, name, existing, local);
+                }
                 published = true;
                 return written;
             }
@@ -949,14 +1033,69 @@ final class TreeLibraryStore implements LibraryStore {
                 return replacement;
             }
         } finally {
-            if (!published) {
+            if (!published && !partIsOnlyCopy) {
                 deleteQuietly(folder, part);
             }
             noteWrite(folder);
         }
     }
 
-    /** For providers without rename: this cannot keep the old file through a failed write. */
+    /**
+     * Writes {@code part} over {@code stored} again when an interruption left only the first part
+     * of it there, and returns what the folder then holds; {@code stored} itself otherwise, or
+     * null when there is none. When it throws, {@code part} must be kept.
+     */
+    private synchronized Entry completeInterruptedSave(String folder, Entry stored, Entry part)
+            throws Exception {
+        if (stored == null || compare(stored, part) != BoundedStreams.Match.PREFIX) {
+            return stored;
+        }
+        Entry written;
+        try (InputStream input = openEntry(part)) {
+            written = write(folder, stored, "rwt", input, MAX_COMPANION_BYTES);
+        } finally {
+            noteWrite(folder);
+        }
+        if (compare(written, part) != BoundedStreams.Match.EQUAL) {
+            throw notStored(written);
+        }
+        Log.i(LOG_TAG, "Completed an interrupted save in " + label);
+        return written;
+    }
+
+    private BoundedStreams.Match compare(Entry stored, Entry whole) throws Exception {
+        try (InputStream input = openEntry(stored); InputStream expected = openEntry(whole)) {
+            return BoundedStreams.compare(input, expected);
+        }
+    }
+
+    /** Reads {@code stored} back and refuses it unless it holds what {@code local} does. */
+    private void requireStored(Entry stored, File local) throws Exception {
+        try (InputStream input = openEntry(stored);
+                InputStream expected = new FileInputStream(local)) {
+            if (BoundedStreams.compare(input, expected) != BoundedStreams.Match.EQUAL) {
+                throw notStored(stored);
+            }
+        }
+    }
+
+    private static IllegalStateException notStored(Entry entry) {
+        return new IllegalStateException(
+                "Android storage did not keep all of " + entry.displayName);
+    }
+
+    private InputStream openEntry(Entry entry) throws Exception {
+        InputStream input = resolver().openInputStream(documentUri(entry.documentId));
+        if (input == null) {
+            throw new IllegalStateException("Android storage returned no stream");
+        }
+        return input;
+    }
+
+    /**
+     * For providers without rename: a failed write loses the old file, so what must not be lost
+     * needs a whole copy beside it first.
+     */
     private Entry overwrite(String folder, String name, Entry existing, File local)
             throws Exception {
         Entry target = existing != null ? existing : createExact(folder, name, MIME_UNKNOWN);

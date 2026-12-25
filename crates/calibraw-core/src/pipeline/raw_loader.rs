@@ -1267,6 +1267,8 @@ mod dng_gain_map;
 #[cfg(libraw_available)]
 mod dng_opcodes;
 #[cfg(libraw_available)]
+mod dng_stage2;
+#[cfg(libraw_available)]
 mod libraw_loader;
 #[cfg(libraw_available)]
 mod makernote_lens;

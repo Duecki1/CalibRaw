@@ -20,10 +20,11 @@
 //! has no stage-3 image: green's warp becomes the photo's
 //! [`crate::pipeline::LensGeometryMap`],
 //! applied after demosaicing like a Lensfun distortion, and red and blue are
-//! first resampled in the mosaic by what sets them apart from green, as
-//! Lensfun's TCA correction moves them ([`super::super::mosaic_resample`]).
+//! first resampled in the mosaic, or in the raster of a LinearRaw DNG, by what
+//! sets them apart from green, as Lensfun's TCA correction moves them
+//! ([`super::super::mosaic_resample`]).
 
-use crate::pipeline::mosaic_resample::{resample_mosaic, RowBatch};
+use crate::pipeline::mosaic_resample::{resample_mosaic, resample_raster, RowBatch};
 use crate::pipeline::{
     measure_capture_radius, CfaKind, LateralChromaticAberration, LoadedRaw, PixelLayout,
 };
@@ -37,16 +38,59 @@ pub struct WarpPlane {
     pub tangential: [f64; 2],
 }
 
-/// How the decode turned the stage-3 image into the photo's pixels, as
-/// LibRaw orients a mosaic.
+/// Where a decoded photo lies in its DNG's stage-3 image: a crop of the frame,
+/// then turned. A photo pixel's position in the crop is its own, swapped when
+/// `transpose` and then counted from the right or bottom edge when mirrored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FrameOrientation {
-    Upright,
-    Turned180,
-    /// Turned 90° counter-clockwise.
-    TurnedLeft,
-    /// Turned 90° clockwise.
-    TurnedRight,
+pub struct FramePlacement {
+    /// Width and height of the stage-3 image.
+    pub frame: [u32; 2],
+    /// The crop's left and top edge in the frame, and its width and height.
+    pub crop_origin: [u32; 2],
+    pub crop_size: [u32; 2],
+    pub transpose: bool,
+    pub mirror_x: bool,
+    pub mirror_y: bool,
+}
+
+impl FramePlacement {
+    /// The photo's width and height.
+    fn photo_extent(&self) -> [u32; 2] {
+        let [width, height] = self.crop_size;
+        if self.transpose {
+            [height, width]
+        } else {
+            [width, height]
+        }
+    }
+
+    /// `point` of the crop with its mirrored axes reversed.
+    fn mirrored(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let [right, bottom] = self.crop_size.map(|extent| f64::from(extent) - 1.0);
+        [
+            if self.mirror_x { right - x } else { x },
+            if self.mirror_y { bottom - y } else { y },
+        ]
+    }
+
+    /// The stage-3 position of photo position `point`.
+    fn photo_to_frame(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let [x, y] = self.mirrored(if self.transpose { [y, x] } else { [x, y] });
+        let [left, top] = self.crop_origin.map(f64::from);
+        [x + left, y + top]
+    }
+
+    /// The photo position of stage-3 position `point`, the inverse of
+    /// [`Self::photo_to_frame`].
+    fn frame_to_photo(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let [left, top] = self.crop_origin.map(f64::from);
+        let [x, y] = self.mirrored([x - left, y - top]);
+        if self.transpose {
+            [y, x]
+        } else {
+            [x, y]
+        }
+    }
 }
 
 /// A DNG's WarpRectilinear, placed on the photo it was decoded with.
@@ -59,15 +103,14 @@ pub struct EmbeddedLensWarp {
     center: [f64; 2],
     /// The centre's largest distance to a stage-3 image corner, in pixels.
     norm_radius: f64,
-    /// Width and height of the stage-3 image.
-    frame: [u32; 2],
-    orientation: FrameOrientation,
+    placement: FramePlacement,
 }
 
 impl EmbeddedLensWarp {
     /// The warp with `planes` and optical centre `center`, fractions of the
-    /// stage-3 width and height, on a `frame`-sized stage-3 image that the
-    /// decode oriented by `orientation` and whose sensor records `cfa_kind`.
+    /// stage-3 width and height, on the stage-3 image the photo lies in at
+    /// `placement` and whose sensor records `cfa_kind`; a demosaiced image has
+    /// the colours of a Bayer one.
     /// Fails where the DNG SDK refuses the opcode (`IsValid`,
     /// `IsValidForNegative`): a centre outside the image, or a plane count
     /// other than one or the image's colour count. Non-finite coefficients and
@@ -75,8 +118,7 @@ impl EmbeddedLensWarp {
     pub fn new(
         planes: Vec<WarpPlane>,
         center: [f64; 2],
-        frame: [u32; 2],
-        orientation: FrameOrientation,
+        placement: FramePlacement,
         cfa_kind: CfaKind,
     ) -> Result<Self> {
         let colors = match cfa_kind {
@@ -101,10 +143,10 @@ impl EmbeddedLensWarp {
             "WarpRectilinear centre {center:?} is outside the image"
         );
         ensure!(
-            frame[0] > 0 && frame[1] > 0,
+            placement.frame.iter().all(|&extent| extent > 0),
             "WarpRectilinear has an empty image"
         );
-        let [width, height] = frame.map(f64::from);
+        let [width, height] = placement.frame.map(f64::from);
         let center = [center[0] * width, center[1] * height];
         let norm_radius = [[0.0, 0.0], [width, 0.0], [0.0, height], [width, height]]
             .iter()
@@ -114,8 +156,7 @@ impl EmbeddedLensWarp {
             planes,
             center,
             norm_radius,
-            frame,
-            orientation,
+            placement,
         })
     }
 
@@ -129,39 +170,6 @@ impl EmbeddedLensWarp {
     /// as the DNG SDK propagates its first plane (`PropagateToAllPlanes`).
     fn plane(&self, channel: usize) -> &WarpPlane {
         self.planes.get(channel).unwrap_or(&self.planes[0])
-    }
-
-    /// The photo's width and height: the stage-3 frame, turned.
-    fn oriented_extent(&self) -> [u32; 2] {
-        let [width, height] = self.frame;
-        match self.orientation {
-            FrameOrientation::Upright | FrameOrientation::Turned180 => [width, height],
-            FrameOrientation::TurnedLeft | FrameOrientation::TurnedRight => [height, width],
-        }
-    }
-
-    /// The stage-3 position of photo position `point`; LibRaw's
-    /// `oriented_source_pos` on continuous positions.
-    fn photo_to_frame(&self, [x, y]: [f64; 2]) -> [f64; 2] {
-        let [width, height] = self.frame.map(|extent| f64::from(extent) - 1.0);
-        match self.orientation {
-            FrameOrientation::Upright => [x, y],
-            FrameOrientation::Turned180 => [width - x, height - y],
-            FrameOrientation::TurnedLeft => [width - y, x],
-            FrameOrientation::TurnedRight => [y, height - x],
-        }
-    }
-
-    /// The photo position of stage-3 position `point`, the inverse of
-    /// [`Self::photo_to_frame`].
-    fn frame_to_photo(&self, [x, y]: [f64; 2]) -> [f64; 2] {
-        let [width, height] = self.frame.map(|extent| f64::from(extent) - 1.0);
-        match self.orientation {
-            FrameOrientation::Upright => [x, y],
-            FrameOrientation::Turned180 => [width - x, height - y],
-            FrameOrientation::TurnedLeft => [y, width - x],
-            FrameOrientation::TurnedRight => [height - y, x],
-        }
     }
 
     /// The stage-3 source position that corrected stage-3 position `point`
@@ -206,8 +214,9 @@ impl EmbeddedLensWarp {
     /// The photo position that corrected photo position `point` shows in RGB
     /// channel `channel`.
     fn source_position(&self, channel: usize, point: [f32; 2]) -> [f32; 2] {
-        let frame = self.photo_to_frame(point.map(f64::from));
-        self.frame_to_photo(self.warp(self.plane(channel), frame))
+        let frame = self.placement.photo_to_frame(point.map(f64::from));
+        self.placement
+            .frame_to_photo(self.warp(self.plane(channel), frame))
             .map(|value| value as f32)
     }
 
@@ -222,9 +231,10 @@ impl EmbeddedLensWarp {
             let row = &mut coordinates[local_y * width * 6..(local_y + 1) * width * 6];
             for (x, pixel) in row.chunks_exact_mut(6).enumerate() {
                 let point = [x as f64, y];
-                let corrected = self.unwarp_green(self.photo_to_frame(point));
+                let corrected = self.unwarp_green(self.placement.photo_to_frame(point));
                 let [red, blue] = [0, 2].map(|channel| {
-                    self.frame_to_photo(self.warp(self.plane(channel), corrected))
+                    self.placement
+                        .frame_to_photo(self.warp(self.plane(channel), corrected))
                         .map(|value| value as f32)
                 });
                 pixel.copy_from_slice(&[
@@ -240,21 +250,22 @@ impl EmbeddedLensWarp {
     }
 }
 
-/// `raw`, a sensor mosaic, corrected by the WarpRectilinear its DNG carries
-/// ([`LoadedRaw::embedded_lens_warp`]).
+/// `raw`, a sensor mosaic or a demosaiced LinearRaw photo, corrected by the
+/// WarpRectilinear its DNG carries ([`LoadedRaw::embedded_lens_warp`]).
 pub(super) fn apply_embedded_lens_correction(raw: &LoadedRaw) -> Result<LoadedRaw> {
     let warp = raw
         .embedded_lens_warp
         .as_deref()
         .ok_or_else(|| anyhow!("the photo carries no built-in lens correction"))?;
+    let layout = raw.pixel_layout();
     ensure!(
-        raw.pixel_layout() == PixelLayout::Mosaic,
-        "the built-in lens correction applies to a sensor mosaic"
+        layout != PixelLayout::Binned,
+        "the built-in lens correction applies to a whole photo, not a reduced one"
     );
     ensure!(
-        warp.oriented_extent() == [raw.width, raw.height],
+        warp.placement.photo_extent() == [raw.width, raw.height],
         "the built-in lens correction was read for a {:?} image, not {}x{}",
-        warp.oriented_extent(),
+        warp.placement.photo_extent(),
         raw.width,
         raw.height
     );
@@ -262,14 +273,24 @@ pub(super) fn apply_embedded_lens_correction(raw: &LoadedRaw) -> Result<LoadedRa
         .ok_or_else(|| anyhow!("the built-in lens correction produced an invalid map"))?;
     let mut corrected = if warp.shifts_colors() {
         let width = raw.width as usize;
-        let mut resampled = resample_mosaic(
-            raw,
-            |batch, coordinates| warp.fill_color_shift(batch, width, coordinates),
-            "DNG built-in lens correction",
-        );
+        let fill = |batch: RowBatch, coordinates: &mut [f32]| {
+            warp.fill_color_shift(batch, width, coordinates);
+        };
+        let mut resampled = match raw.scene_linear_raster() {
+            Some(raster) => {
+                let raster = resample_raster(raster, [width, raw.height as usize], fill);
+                LoadedRaw {
+                    scene_linear_raster: Some(Arc::from(raster)),
+                    ai_denoised: Default::default(),
+                    highlight_model_cache: Default::default(),
+                    ..raw.clone()
+                }
+            }
+            None => resample_mosaic(raw, fill, "DNG built-in lens correction"),
+        };
         // Red and blue moved onto green; measure what is left.
         resampled.lateral_chromatic_aberration = LateralChromaticAberration::estimate(&resampled);
-        // Resampling blurs the mosaic, so its radius is measured again.
+        // Resampling blurs the photo, so its radius is measured again.
         resampled.capture_radius = measure_capture_radius(&resampled);
         resampled
     } else {

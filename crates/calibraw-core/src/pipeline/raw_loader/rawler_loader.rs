@@ -4,6 +4,7 @@
 //! colour matrix or level metadata for). Rawler owns container and pixel decoding; CalibRaw owns
 //! validation and adapts the result to its existing colour pipeline.
 
+use super::dng_stage2::{MosaicSamples, Stage2Corrections, Stage2Layout};
 use super::libraw_loader as shared;
 use super::{
     exif_date_seconds, validate_raw_dimensions, CameraProfileCandidate, CameraProfileChoice,
@@ -13,7 +14,8 @@ use super::{
 };
 use crate::pipeline::display_raster::{dng_preview_color_space, preview_to_srgb};
 use crate::pipeline::{
-    color_profile::DcpProfile, noise::NoiseProfile, LateralChromaticAberration, OutputColorSpace,
+    color_profile::DcpProfile, noise::NoiseProfile, FramePlacement, LateralChromaticAberration,
+    OutputColorSpace,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use rawler::decoders::{
@@ -243,25 +245,48 @@ impl Geometry {
         )
     }
 
-    fn lens_shading(
+    /// Reads OpcodeList2 `bytes` for the ActiveArea. `channel_at` gives the
+    /// CFA channel of a sensor position.
+    fn stage2_corrections(
         self,
         bytes: &[u8],
-        mosaic: CfaKind,
+        layout: Stage2Layout,
         channel_at: impl Fn(usize, usize) -> u8,
-    ) -> Result<Option<crate::pipeline::LensShadingMap>> {
+    ) -> Stage2Corrections {
         let [top, left, bottom, right] = self.active_area;
+        Stage2Corrections::read(bytes, [right - left, bottom - top], layout, |x, y| {
+            channel_at(left + x, top + y)
+        })
+    }
+
+    /// The stage-2 column and row of an output pixel.
+    fn stage2_source(self, x: usize, y: usize) -> (usize, usize) {
+        let [top, left, ..] = self.active_area;
+        let (x, y) = self.source(x, y);
+        (x - left, y - top)
+    }
+
+    /// [`Self::stage2_source`] for a position normalized to the output's
+    /// pixel-centre extent.
+    fn stage2_position(self, u: f64, v: f64) -> (f64, f64) {
+        let [top, left, ..] = self.active_area;
         let [width, height] = self.dimensions();
-        super::dng_gain_map::lens_shading(
-            bytes,
-            [right - left, bottom - top],
-            mosaic,
-            |x, y| channel_at(left + x, top + y),
-            |u, v| {
-                let (x, y) =
-                    self.source_position(u * f64::from(width - 1), v * f64::from(height - 1));
-                (x - left as f64, y - top as f64)
-            },
-        )
+        let (x, y) = self.source_position(u * f64::from(width - 1), v * f64::from(height - 1));
+        (x - left as f64, y - top as f64)
+    }
+
+    /// Where the photo lies in the ActiveArea, the DNG's stage-3 image.
+    fn frame_placement(self) -> FramePlacement {
+        let [top, left, bottom, right] = self.active_area;
+        let (transpose, mirror_x, mirror_y) = self.orientation.to_flips();
+        FramePlacement {
+            frame: [(right - left) as u32, (bottom - top) as u32],
+            crop_origin: [(self.x - left) as u32, (self.y - top) as u32],
+            crop_size: [self.width as u32, self.height as u32],
+            transpose,
+            mirror_x,
+            mirror_y,
+        }
     }
 
     /// [`Self::source`] for a position between pixel centres.
@@ -334,11 +359,27 @@ fn is_monochrome_dng(raw: &IFD) -> Result<bool> {
     )
 }
 
-fn opcode_list_2(raw: &IFD) -> Result<&[u8]> {
-    match entry(raw, DngTag::OpcodeList2 as u16).map(|e| &e.value) {
-        None => Ok(&[]),
-        Some(Value::Undefined(bytes) | Value::Byte(bytes)) => Ok(bytes),
-        _ => bail!("DNG OpcodeList2 is not a byte list"),
+/// The raw image's opcode lists 1 to 3, each empty when absent.
+struct OpcodeLists<'a>([&'a [u8]; 3]);
+
+impl<'a> OpcodeLists<'a> {
+    const NONE: Self = Self([&[]; 3]);
+
+    fn of(raw: &'a IFD) -> Result<Self> {
+        let mut lists: [&[u8]; 3] = [&[]; 3];
+        let tags = [
+            DngTag::OpcodeList1,
+            DngTag::OpcodeList2,
+            DngTag::OpcodeList3,
+        ];
+        for (list, tag) in lists.iter_mut().zip(tags) {
+            match entry(raw, tag as u16).map(|e| &e.value) {
+                None => {}
+                Some(Value::Undefined(bytes) | Value::Byte(bytes)) => *list = bytes,
+                _ => bail!("DNG {tag:?} is not a byte list"),
+            }
+        }
+        Ok(Self(lists))
     }
 }
 
@@ -374,15 +415,19 @@ fn validate_layout(input: &Input) -> Result<SampleDecoder> {
             "non-square DNG pixels are unsupported"
         );
     }
-    // Keep LibRaw's crop and bad-pixel handling for DNGs that need
+    // Keep LibRaw's crop and bad-pixel handling for sensor DNGs that need
     // this fallback; the LibRaw decode also reads OpcodeList3's built-in
     // lens correction. Both backends apply OpcodeList2 to the active area.
-    for tag in [DngTag::OpcodeList1, DngTag::OpcodeList3] {
-        ensure!(
-            entry(raw, tag as u16).is_none(),
-            "Rawler cannot apply DNG correction {:?}",
-            tag
-        );
+    // LibRaw does not decode demosaiced images, so those stay here with
+    // whatever lists they carry.
+    if cpp == 1 {
+        for tag in [DngTag::OpcodeList1, DngTag::OpcodeList3] {
+            ensure!(
+                entry(raw, tag as u16).is_none(),
+                "Rawler cannot apply DNG correction {:?}",
+                tag
+            );
+        }
     }
     for tag in [DngTag::BlackLevelDeltaH, DngTag::BlackLevelDeltaV] {
         ensure!(
@@ -735,7 +780,7 @@ struct ChosenProfile {
 fn adapt(
     image: RawImage,
     geometry: Geometry,
-    opcodes: &[u8],
+    opcodes: OpcodeLists<'_>,
     color: CameraColor,
     md: RawMetadata,
     path: &Path,
@@ -976,7 +1021,11 @@ fn adapt(
             }
             loaded.color_indices =
                 CompactPixelMap::repeating(width, height, tile_w as u32, tile_h as u32, indices);
-            loaded.lens_shading = geometry.lens_shading(opcodes, loaded.cfa_kind, channel_at)?;
+            let stage2 = geometry.stage2_corrections(
+                opcodes.0[1],
+                Stage2Layout::Mosaic(loaded.cfa_kind),
+                channel_at,
+            );
             loaded.black_levels_per_pixel =
                 oriented_black_levels(geometry, [black.width, black.height], |x, y| {
                     black_at(x, y, 0)
@@ -998,7 +1047,8 @@ fn adapt(
                 }
             });
             loaded.white_levels = [white[0]; 4];
-            loaded.raw_pixels = oriented_samples(geometry, data, image.width, pixels)?.into();
+            let samples = oriented_samples(geometry, data, image.width, pixels)?;
+            take_mosaic(&mut loaded, samples, geometry, &stage2)?;
             loaded.noise_profile = NoiseProfile::estimate(
                 width,
                 height,
@@ -1020,8 +1070,11 @@ fn adapt(
                     "floating-point monochrome DNG is not supported by the integer GPU sensor path"
                 );
             };
-            loaded.lens_shading = geometry
-                .lens_shading(opcodes, CfaKind::Monochrome, |_, _| MONOCHROME_COLOR_INDEX)?;
+            let stage2 = geometry.stage2_corrections(
+                opcodes.0[1],
+                Stage2Layout::Mosaic(CfaKind::Monochrome),
+                |_, _| MONOCHROME_COLOR_INDEX,
+            );
             loaded.cfa_kind = CfaKind::Monochrome;
             loaded.color_indices =
                 CompactPixelMap::repeating(width, height, 1, 1, vec![MONOCHROME_COLOR_INDEX]);
@@ -1036,7 +1089,8 @@ fn adapt(
                 / pattern as f32;
             loaded.black_levels = [mean_black; 4];
             loaded.white_levels = [white[0]; 4];
-            loaded.raw_pixels = oriented_samples(geometry, data, image.width, pixels)?.into();
+            let samples = oriented_samples(geometry, data, image.width, pixels)?;
+            take_mosaic(&mut loaded, samples, geometry, &stage2)?;
             loaded.noise_profile = NoiseProfile::estimate(
                 width,
                 height,
@@ -1049,10 +1103,19 @@ fn adapt(
             );
         }
         RawPhotometricInterpretation::LinearRaw => {
-            super::dng_opcodes::require_optional(opcodes, 2)?;
             ensure!(
                 image.cpp == 3,
                 "only three-channel RGB LinearRaw is supported"
+            );
+            let [list_1, list_2, list_3] = opcodes.0;
+            // Its bad pixels were part of the mosaic the converter read.
+            super::dng_opcodes::report_unapplied(list_1, 1);
+            let stage2 = geometry.stage2_corrections(list_2, Stage2Layout::Rgb, |_, _| 0);
+            loaded.lens_shading = stage2.lens_shading(|u, v| geometry.stage2_position(u, v))?;
+            loaded.embedded_lens_warp = super::dng_opcodes::built_in_lens_warp(
+                list_3,
+                geometry.frame_placement(),
+                CfaKind::Bayer,
             );
             let mut rgb = Vec::new();
             rgb.try_reserve_exact(pixels.checked_mul(3).context("RGB size overflow")?)?;
@@ -1072,6 +1135,9 @@ fn adapt(
                     }
                 }
             }
+            stage2.apply_to_rgb(&mut rgb, width as usize, |x, y| {
+                geometry.stage2_source(x, y)
+            });
             // A linear DNG keeps no sensor mosaic to profile, so Detail's
             // denoise reads a noise model measured from the RGB itself.
             let code_range: [f32; 3] =
@@ -1136,6 +1202,30 @@ fn oriented_black_levels(
     ))
 }
 
+/// Gives `loaded` its mosaic: `samples` after the operations of `stage2`,
+/// which read and may rescale the levels already set, and its lens shading.
+fn take_mosaic(
+    loaded: &mut LoadedRaw,
+    mut samples: Vec<u16>,
+    geometry: Geometry,
+    stage2: &Stage2Corrections,
+) -> Result<()> {
+    loaded.lens_shading = stage2.lens_shading(|u, v| geometry.stage2_position(u, v))?;
+    stage2.apply_to_mosaic(
+        MosaicSamples {
+            width: loaded.width as usize,
+            samples: &mut samples,
+            color_indices: &loaded.color_indices,
+            black_levels: &mut loaded.black_levels,
+            black_levels_per_pixel: &mut loaded.black_levels_per_pixel,
+            white_levels: &mut loaded.white_levels,
+        },
+        |x, y| geometry.stage2_source(x, y),
+    );
+    loaded.raw_pixels = samples.into();
+    Ok(())
+}
+
 /// The `pixels` samples of the oriented, cropped image, out of one sample
 /// per photosite of a sensor `sensor_width` wide.
 fn oriented_samples(
@@ -1165,7 +1255,7 @@ pub(super) fn load_raw_file_with_profile_selection(
     guarded(|| {
         let input = open(path)?;
         let samples = validate_layout(&input)?;
-        let opcodes = opcode_list_2(&input.raw)?;
+        let opcodes = OpcodeLists::of(&input.raw)?;
         let image = decode(path, &input, samples)?;
         let (embedded, selection) =
             shared::resolve_camera_profiles(path, mode, folder, choice, &image.make, &image.model)?;
@@ -1199,7 +1289,7 @@ pub(super) fn load_proprietary_raw_file_with_profile_selection(
             embedded,
             applied: selection.applied,
         };
-        let mut loaded = adapt(image, geometry, &[], color, md, path, chosen)?;
+        let mut loaded = adapt(image, geometry, OpcodeLists::NONE, color, md, path, chosen)?;
         set_profile_candidates(&mut loaded, selection.candidates);
         crate::diagnostics::record("RAW decode completed through Rawler fallback backend");
         Ok(loaded)
@@ -1219,7 +1309,7 @@ pub(super) fn load_proprietary_raw_file_with_dcp(
             embedded,
             applied: Some(applied),
         };
-        let mut loaded = adapt(image, geometry, &[], color, md, path, chosen)?;
+        let mut loaded = adapt(image, geometry, OpcodeLists::NONE, color, md, path, chosen)?;
         set_profile_candidates(&mut loaded, vec![candidate]);
         crate::diagnostics::record(
             "DCP-backed RAW decode completed through Rawler fallback backend",
@@ -1272,7 +1362,7 @@ pub(super) fn load_raw_file_with_dcp(path: &Path, profile_path: &Path) -> Result
             DcpProfile::from_path(profile_path)?.context("not a DNG camera profile")?;
         let input = open(path)?;
         let samples = validate_layout(&input)?;
-        let opcodes = opcode_list_2(&input.raw)?;
+        let opcodes = OpcodeLists::of(&input.raw)?;
         let color = CameraColor::from_dng(path, &input)?;
         profile.camera_calibration_signature = color.embedded.camera_calibration_signature.clone();
         let name = profile.name.clone().unwrap_or_else(|| {
