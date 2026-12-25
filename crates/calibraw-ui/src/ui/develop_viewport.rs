@@ -1077,7 +1077,12 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
                 Sidebar::show(&mut content, app, ScreenLayout::Horizontal, frame);
             });
     }
-    app.show_preview(ui, frame, Some(exposed), None);
+    // As in Portrait, Crop's handles and Export's frame stay clear of Compare,
+    // which takes taps, and so of the angle wheel beside it.
+    let photo = compare
+        .filter(|_| app.ui.sidebar_tab.fits_whole_photo())
+        .map(|compare| PhotoArea::clear(exposed.with_max_y(compare.top())));
+    app.show_preview(ui, frame, Some(exposed), photo);
     if let Some(compare) = compare {
         show_compare(&context, app, compare);
     }

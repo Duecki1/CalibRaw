@@ -250,6 +250,41 @@ pub(crate) struct StraightenDragState {
     pub current: egui::Pos2,
 }
 
+/// A drag that turns the photo in Crop. Its `rotation` is the fine rotation in degrees as the
+/// drag left it, before it is rounded for the photo, so slow moves add up.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CropTurn {
+    /// Pressed outside the crop at `at`, in screen points, and not yet moved far enough to turn.
+    Pressed { at: egui::Pos2 },
+    /// The photo follows the pointer around its centre.
+    Around {
+        /// The pointer's direction from the centre last frame, in radians; `None` while it was
+        /// too close to the centre to have one.
+        pointer: Option<f32>,
+        rotation: f32,
+    },
+    /// The angle wheel is dragged.
+    Wheel { rotation: f32 },
+}
+
+impl CropTurn {
+    /// Whether the drag has begun to turn the photo.
+    pub(crate) fn is_turning(self) -> bool {
+        !matches!(self, Self::Pressed { .. })
+    }
+}
+
+/// What the angle wheel over the photo in Crop did this frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CropWheelAction {
+    /// A drag took hold of it.
+    Grab,
+    /// The drag turned it by this many degrees.
+    Turn(f32),
+    /// Another way of setting it asks for this fine rotation, in degrees.
+    Set(f32),
+}
+
 /// A perspective guide being drawn or reshaped, in screen points.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum GuideDrag {

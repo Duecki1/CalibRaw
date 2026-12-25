@@ -223,7 +223,7 @@ impl Tour {
                     spot(
                         Anchor::Photo,
                         tr("Crop frame"),
-                        tr("Drag its corners or edges to crop, or drag inside it to move it."),
+                        tr("Drag its corners or edges to crop, or drag inside it to move it. To turn the photo, drag outside the frame or drag the angle wheel."),
                     ),
                     spot(
                         Anchor::CropAspect,

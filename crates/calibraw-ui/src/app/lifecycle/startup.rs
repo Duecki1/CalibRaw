@@ -203,6 +203,7 @@ impl CalibRawApp {
                 side_panel_tab: performance.develop_side_panel_tab,
                 crop_constraint_reference: None,
                 crop_drag: None,
+                crop_turn: None,
                 crop_tool: CropTool::Crop,
                 straighten_drag: None,
                 perspective_guides: Vec::new(),

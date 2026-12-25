@@ -260,6 +260,9 @@ enum Setup {
     Compare(crate::app::CompareLayout),
     /// The crop shows this overlay, faced this way.
     CropOverlay(crate::app::CropOverlay, crate::app::CropOverlayFlip),
+    /// The photo turned by a drag outside the crop, then by one on the angle
+    /// wheel that is still held at the capture.
+    CropTurn,
     /// The mask column is docked beside the adjustment panel.
     MasksDocked,
     /// The desktop mask list is collapsed into the side strip.
@@ -361,7 +364,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 95] = [
+const CASES: [Case; 96] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -531,6 +534,10 @@ const CASES: [Case; 95] = [
             crate::app::CropOverlayFlip::Both,
         ),
         ..case("crop-golden-spiral", AppTab::Develop, SidebarTab::Crop)
+    },
+    Case {
+        setup: Setup::CropTurn,
+        ..case("crop-turn", AppTab::Develop, SidebarTab::Crop)
     },
     Case {
         document: Document::VerticalEdited,
@@ -873,7 +880,8 @@ impl Case {
                 | Setup::MaskStroke
                 | Setup::LightRays
                 | Setup::Compare(_)
-                | Setup::CropOverlay(..) => true,
+                | Setup::CropOverlay(..)
+                | Setup::CropTurn => true,
                 Setup::Adjustment(AdjustmentSection::ColorMixer)
                 | Setup::Graphic(_)
                 | Setup::GlowShape => true,
@@ -1311,6 +1319,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // events, until the capture.
                 let mut ai_progress_sender = None;
                 let original_exposure = app.develop.exposure;
+                let original_geometry = app.develop.geometry;
                 // The Brand case replaces the lens state, opens its card and
                 // scrolls the panel, which the later cases must not see.
                 let before_lens_brand = (case.setup == Setup::LensBrand).then(|| {
@@ -1761,6 +1770,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         app.preferences.crop_overlay_flip = flip;
                     }
                     Setup::None
+                    | Setup::CropTurn
                     | Setup::Graphic(_)
                     | Setup::SettingsPage(_)
                     | Setup::SettingsSearch
@@ -1793,6 +1803,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         SETTLE_FRAMES + 5
                     }
                     Setup::MaskBrush | Setup::MaskStroke => SETTLE_FRAMES + 3,
+                    Setup::CropTurn => SETTLE_FRAMES + 8,
                     Setup::MaskBrushRail => SETTLE_FRAMES + 7,
                     // The drag, its release and the 0.15 s settle.
                     Setup::MaskListMoved => SETTLE_FRAMES + 6,
@@ -1862,7 +1873,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     || opens_indicator
                     || matches!(
                         case.setup,
-                        Setup::LensBrand | Setup::LutFolder | Setup::LutMissing
+                        Setup::LensBrand | Setup::LutFolder | Setup::LutMissing | Setup::CropTurn
                     )
                     || case.guide != Guide::None;
                 // The panel's header holds its ⋯, and a tutorial is about the
@@ -1887,6 +1898,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let mut drag_start = None;
                 let mut thumbnail_before_drag = None;
                 let mut rail_size_before = None;
+                let mut turned_outside = None;
+                // On a phone at the largest interface size the crop's corner
+                // handles reach all of the canvas the fitted photo leaves.
+                let room_outside_crop = !(largest && caps.is_mobile());
                 // Waiting for workers takes any number of frames, ten a second:
                 // from a whole second on, what turns or blinks with the time
                 // is the same in every run.
@@ -1993,6 +2008,47 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             }
                         }
                         (Setup::MaskListMoved, 6) => vec![egui::Event::PointerGone],
+                        // A press in the canvas's upper left corner, off the
+                        // fitted photo, and a drag to the right in two moves
+                        // (the first only starts the turn), which turns the
+                        // photo clockwise. Then a drag to the right on the
+                        // wheel, which turns it back in part and stays held.
+                        (Setup::CropTurn, 2..=5) if !room_outside_crop => Vec::new(),
+                        (Setup::CropTurn, 2) => {
+                            let exposed = crate::ui::preview::exposed_canvas(&context)
+                                .expect("visible canvas");
+                            let start = exposed.left_top() + egui::vec2(6.0, 6.0);
+                            drag_start = Some(start);
+                            vec![
+                                egui::Event::PointerMoved(start),
+                                pointer_button(start, true),
+                            ]
+                        }
+                        (Setup::CropTurn, 3 | 4) => {
+                            let moved = if settle_frame == 3 { 6.0 } else { 40.0 };
+                            let start = drag_start.expect("press outside the crop");
+                            vec![egui::Event::PointerMoved(start + egui::vec2(moved, 0.0))]
+                        }
+                        (Setup::CropTurn, 5) => {
+                            let start = drag_start.expect("press outside the crop");
+                            vec![pointer_button(start + egui::vec2(40.0, 0.0), false)]
+                        }
+                        (Setup::CropTurn, 6) => {
+                            turned_outside = Some(app.develop.geometry.rotation_degrees);
+                            let label = tr("Angle wheel");
+                            let wheel = labelled_widget(accessible.as_ref(), label, screen, true)
+                                .unwrap_or_else(|| panic!("{name}: a control labelled {label}"));
+                            drag_start = Some(wheel);
+                            vec![
+                                egui::Event::PointerMoved(wheel),
+                                pointer_button(wheel, true),
+                            ]
+                        }
+                        (Setup::CropTurn, 7 | 8) => {
+                            let moved = if settle_frame == 7 { 10.0 } else { 26.0 };
+                            let start = drag_start.expect("press on the wheel");
+                            vec![egui::Event::PointerMoved(start + egui::vec2(moved, 0.0))]
+                        }
                         (Setup::MaskBrush | Setup::MaskStroke, 2) => {
                             let exposed = crate::ui::preview::exposed_canvas(&context)
                                 .expect("visible canvas");
@@ -2100,19 +2156,40 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 .unwrap_or_else(|| panic!("{name}: the brand Nikon in the list")))
                         }
                         (Setup::LensBrand, 10) => vec![egui::Event::PointerGone],
+                        // Beside the photo an earlier case may have left the
+                        // panel scrolled, so it is scrolled back to its top
+                        // first, where the Light card is.
+                        (Setup::LutFolder | Setup::LutMissing, 1) if beside_photo => {
+                            let exposed = crate::ui::preview::exposed_canvas(&context)
+                                .expect("visible canvas");
+                            let panel = egui::pos2(exposed.right() + 40.0, exposed.center().y);
+                            vec![
+                                egui::Event::PointerMoved(panel),
+                                egui::Event::MouseWheel {
+                                    unit: egui::MouseWheelUnit::Point,
+                                    delta: egui::vec2(0.0, 10_000.0),
+                                    phase: egui::TouchPhase::Move,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ]
+                        }
                         // The panel scrolls until the LUT card is at its top,
                         // where the Light card is beside the photo or below
                         // the sheet's handle, and again while the card opens:
-                        // the smallest windows show its list only then. The
-                        // card is found by its switch, which has its name.
+                        // the smallest windows show its list only then. Cards
+                        // are found by their switch or title: an earlier case
+                        // may have folded the Light card, and a folded card
+                        // without edits has no switch.
                         (Setup::LutFolder | Setup::LutMissing, 3 | 10 | 14) => {
-                            // The topmost control, which may be scrolled out
-                            // of view.
+                            // The topmost control or text, which may be
+                            // scrolled out of view. A text is its node's value.
                             let find = |label: &str| {
                                 accessible
                                     .iter()
                                     .flat_map(|update| &update.nodes)
-                                    .filter(|(_, node)| node.label() == Some(label))
+                                    .filter(|(_, node)| {
+                                        node.label() == Some(label) || node.value() == Some(label)
+                                    })
                                     .filter_map(|(_, node)| node.bounds())
                                     .min_by(|a, b| a.y0.total_cmp(&b.y0))
                                     .map(|bounds| {
@@ -2286,6 +2363,21 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             "{name}: the list settles at the canvas's bottom left"
                         );
                     }
+                    // Both drags turned the photo: the first, where it has
+                    // room, clockwise, the second by the 16 points after its
+                    // start, two degrees.
+                    if case.setup == Setup::CropTurn && settle_frame == settle_frames - 1 {
+                        let outside = turned_outside.expect("the first drag ended");
+                        assert!(
+                            outside > 1.0 || !room_outside_crop,
+                            "{name}: a drag outside the crop turns the photo, not {outside}°"
+                        );
+                        let turned = app.develop.geometry.rotation_degrees - outside;
+                        assert!(
+                            (turned + 2.0).abs() < 0.06,
+                            "{name}: the wheel turns the photo back by 2°, not {turned}°"
+                        );
+                    }
                     // The script reached the rail: otherwise a moved rail
                     // would leave the case passing without running it.
                     if case.setup == Setup::MaskBrushRail && settle_frame == settle_frames - 1 {
@@ -2415,9 +2507,12 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 for id in output.textures_delta.free.drain() {
                     renderer.free_texture(&id);
                 }
-                if case.setup == Setup::MaskStroke || matches!(case.guide, Guide::Popup { .. }) {
-                    // Ends the stroke, which the next case starts without,
-                    // and takes the pointer off the popup's control.
+                if matches!(case.setup, Setup::MaskStroke | Setup::CropTurn)
+                    || matches!(case.guide, Guide::Popup { .. })
+                {
+                    // Ends the stroke or the wheel's drag, which the next case
+                    // starts without, and takes the pointer off the popup's
+                    // control.
                     let mut released = context.run_ui(
                         egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
@@ -2439,6 +2534,17 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     for id in released.textures_delta.free.drain() {
                         renderer.free_texture(&id);
                     }
+                }
+                if case.setup == Setup::CropTurn {
+                    app.develop.geometry = original_geometry;
+                    app.develop_ui.crop_constraint_reference = None;
+                    app.reset_edit_history();
+                    app.note_geometry_changed();
+                    context.memory_mut(|memory| {
+                        if let Some(focused) = memory.focused() {
+                            memory.surrender_focus(focused);
+                        }
+                    });
                 }
                 count += 1;
                 eprintln!("[{count}/{}] {}", filenames.len(), path.display());

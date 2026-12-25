@@ -574,6 +574,15 @@ impl PreviewDetailImage {
 /// crop handle, in points.
 const CROP_HANDLE_CLEARANCE: f32 = 12.0;
 
+/// The size an overlay layout fits the photo to in the tools that show all of
+/// it ([`SidebarTab::fits_whole_photo`]): the area it places the photo in,
+/// `fit`, with crop handles on the photo's edges clear of what surrounds that
+/// area. `None` in the other tools and, without `fit`, on a docked canvas.
+fn whole_photo_room(fit: Option<Rect>, sidebar_tab: SidebarTab) -> Option<egui::Vec2> {
+    fit.filter(|_| sidebar_tab.fits_whole_photo())
+        .map(|fit| fit.shrink(CROP_HANDLE_CLEARANCE).size())
+}
+
 /// The photo's size at zoom 1 on a canvas laid out at `canvas_rect`, with
 /// the overlay layout's `unobscured` part. `photo_size` gives the shown
 /// photo's aspect; `frame` is the export frame drawn around it. The photo
@@ -588,13 +597,18 @@ fn fitted_photo_size(
     sidebar_tab: SidebarTab,
     crop_preview: bool,
 ) -> egui::Vec2 {
-    let outer_rect = unobscured.unwrap_or(canvas_rect).intersect(canvas_rect);
+    // Without a frame, the photo's own aspect and all of the fitted size.
+    let (fit_aspect, photo_share) = framed_fit(frame, photo_size.x, photo_size.y);
+    // Between an overlay layout's bars and tools, so every edge of the crop
+    // can be dragged; Export fits the photo, in its frame, the same way.
+    let overlay_fit = unobscured.map(|fit| fit.intersect(canvas_rect));
+    if let Some(room) = whole_photo_room(overlay_fit, sidebar_tab) {
+        return fitted_image_size(room, fit_aspect) * photo_share;
+    }
     // The inset sizes the fitted photo only. Were the viewport inset too, a
     // zoomed photo would show a frame its mask overlays, tools and detail
     // render stop at.
     let inset_rect = canvas_rect.shrink(inset);
-    // Without a frame, the photo's own aspect and all of the fitted size.
-    let (fit_aspect, photo_share) = framed_fit(frame, photo_size.x, photo_size.y);
     // Crop's handles sit on the photo's edges: the fitted photo keeps half a
     // handle clear of the canvas, so none is cut off. Export shows the photo
     // as zoomed out as Crop does.
@@ -604,12 +618,14 @@ fn fitted_photo_size(
         inset_rect
     };
     let portrait = unobscured.is_some() && canvas_rect.height() > canvas_rect.width();
-    if portrait && sidebar_tab.fits_whole_photo() {
-        // Portrait's Crop fits the whole photo above the tool sheet, its
-        // handles clear of the edges, so every edge can be dragged; Export
-        // fits it, in its frame, the same way.
-        fitted_image_size(outer_rect.shrink(CROP_HANDLE_CLEARANCE).size(), fit_aspect) * photo_share
-    } else if portrait {
+    // On a docked canvas the angle wheel shows under the photo Crop fits.
+    let fit_rect = if crop_preview && unobscured.is_none() {
+        let room = super::tools::crop_wheel_room(canvas_rect);
+        fit_rect.intersect(canvas_rect.shrink2(egui::vec2(0.0, room)))
+    } else {
+        fit_rect
+    };
+    if portrait {
         // Portrait has a width-fitted image, independent of the tool sheet.
         egui::vec2(
             fit_rect.width(),
@@ -829,7 +845,8 @@ impl Preview {
             reach,
             kept,
             glide: None,
-            fit_size: inset_rect.size(),
+            fit_size: whole_photo_room(area.map(|_| outer_rect), input.sidebar_tab)
+                .unwrap_or(inset_rect.size()),
             image_rect: zoomed_image_rect(outer_rect, base_size, zoom, center),
             base_size,
             zoom,
@@ -1367,10 +1384,27 @@ impl Preview {
             && !viewport.brush_drag
             && !app.preview.original_hold_owns_touch();
         if viewport.crop_preview {
+            // The canvas clear of the overlay layouts' bars and sheet.
+            let canvas = super::exposed_canvas(ui.ctx()).map_or(viewport.canvas_rect, |exposed| {
+                exposed.intersect(viewport.canvas_rect)
+            });
+            let wheel = tools::crop_wheel_rect(ui.ctx(), canvas);
             if gesture_free {
-                Self::handle_crop_interaction(ui, app, layout);
+                Self::handle_crop_interaction(ui, app, layout, wheel);
             }
             Self::paint_crop_overlay(ui, app, layout);
+            if gesture_free {
+                Self::show_turn_cursor(ui, app.develop_ui.crop_turn, |point| {
+                    Self::press_turns_photo(ui, app, layout, wheel, point)
+                });
+            }
+            // Last, so it lies over the photo and takes the presses on it.
+            if let Some(wheel) = wheel {
+                let rotation = app.develop.geometry.rotation_degrees;
+                if let Some(action) = Self::crop_wheel_action(ui, wheel, rotation, gesture_free) {
+                    app.apply_crop_wheel_action(action);
+                }
+            }
         }
 
         paint_preview_labels(

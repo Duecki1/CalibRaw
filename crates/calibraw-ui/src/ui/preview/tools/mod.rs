@@ -4,6 +4,8 @@ mod carousel;
 pub(super) use carousel::carousel_slide_rects;
 mod crop;
 mod crop_overlay;
+mod crop_wheel;
+pub(super) use crop_wheel::{crop_wheel_rect, crop_wheel_room};
 mod effect_handles;
 mod focus_depth;
 mod inpaint;

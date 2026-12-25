@@ -1,6 +1,6 @@
 use super::super::*;
 use super::crop_overlay;
-use crate::app::{CropTool, GuideDrag};
+use crate::app::{CropOverlay, CropTool, CropTurn, GuideDrag};
 use crate::pipeline::PerspectiveGuide;
 
 /// Screen distance at which a crop corner or edge can be grabbed.
@@ -8,14 +8,23 @@ const CROP_HANDLE_RADIUS: f32 = 28.0;
 /// Shortest straighten line or guide, in points; a shorter drag is a tap, and a guide whose end
 /// is dragged this close to its other end is removed.
 const MIN_LINE_LENGTH: f32 = 12.0;
+/// Distance a press outside the crop moves, in points, before it turns the photo, so a click
+/// there does not.
+const MIN_TURN_DISTANCE: f32 = 4.0;
+/// Distance from the photo's centre, in points, within which the pointer turns nothing: the
+/// smallest moves there are large angles.
+const TURN_DEAD_ZONE: f32 = 24.0;
 /// Most perspective guides at once, as other editors allow: two along each axis.
 const MAX_PERSPECTIVE_GUIDES: usize = 4;
 
 impl Preview {
+    /// Moves and resizes the crop, turns the photo by a drag outside it, or draws the line or
+    /// guides of the chosen tool. Presses on the angle `wheel` are its own.
     pub(in crate::ui::preview) fn handle_crop_interaction(
         ui: &mut Ui,
         app: &mut CalibRawApp,
         layout: PreviewLayout,
+        wheel: Option<Rect>,
     ) {
         let PreviewLayout {
             image_rect,
@@ -28,13 +37,19 @@ impl Preview {
             return;
         }
         let pointer = ui.input(|input| input.pointer.interact_pos());
-        let on_top = |point: Pos2| ui.ctx().layer_id_at(point) == Some(ui.layer_id());
+        let on_top = |point: Pos2| {
+            ui.ctx().layer_id_at(point) == Some(ui.layer_id())
+                && !wheel.is_some_and(|wheel| wheel.contains(point))
+        };
         let over_preview = |point: Pos2| viewport_rect.contains(point) && on_top(point);
         let primary_pressed =
             ui.input(|input| input.pointer.primary_pressed()) && pointer.is_some_and(over_preview);
         let primary_down = ui.input(|input| input.pointer.primary_down());
         let primary_released = ui.input(|input| input.pointer.primary_released());
         let quarter_turns = app.develop.geometry.quarter_turns % 4;
+        if !primary_down {
+            app.develop_ui.crop_turn = None;
+        }
 
         if app.develop_ui.crop_tool == CropTool::Guides {
             let secondary_clicked = ui.input(|input| input.pointer.secondary_clicked())
@@ -114,14 +129,9 @@ impl Preview {
             source_width,
             source_height,
         );
-        let grabbable = |point: Pos2| {
-            viewport_rect.contains(point) && image_rect.expand(CROP_HANDLE_RADIUS).contains(point)
-        };
         if primary_pressed {
-            if let Some(pointer) = pointer.filter(|point| grabbable(*point)) {
-                if let Some(display_handle) =
-                    crop_handle_at(display_crop_rect, pointer, CROP_HANDLE_RADIUS)
-                {
+            if let Some(pointer) = pointer {
+                if let Some(display_handle) = grabbed_handle(layout, display_crop_rect, pointer) {
                     let handle = crop_source_handle_for_display(display_handle, quarter_turns);
                     let start = crop_preview_pointer_to_workspace(
                         image_rect,
@@ -135,8 +145,13 @@ impl Preview {
                         start,
                         crop: app.develop.geometry.crop,
                     });
+                } else {
+                    app.develop_ui.crop_turn = Some(CropTurn::Pressed { at: pointer });
                 }
             }
+        }
+        if let (true, Some(pointer)) = (primary_down, pointer) {
+            Self::turn_photo_around(ui, app, image_rect.center(), pointer);
         }
 
         let cursor_handle = match app.develop_ui.crop_drag {
@@ -146,8 +161,8 @@ impl Preview {
             )),
             None => ui
                 .input(|input| input.pointer.hover_pos())
-                .filter(|point| grabbable(*point) && on_top(*point))
-                .and_then(|point| crop_handle_at(display_crop_rect, point, CROP_HANDLE_RADIUS)),
+                .filter(|point| app.develop_ui.crop_turn.is_none() && on_top(*point))
+                .and_then(|point| grabbed_handle(layout, display_crop_rect, point)),
         };
         if let Some(handle) = cursor_handle {
             ui.ctx().set_cursor_icon(crop_handle_cursor(handle));
@@ -176,6 +191,71 @@ impl Preview {
         if primary_released || !primary_down {
             app.develop_ui.crop_drag = None;
         }
+    }
+
+    /// Turns the photo with the pointer around `center`, its centre on screen, once a press
+    /// outside the crop has moved far enough. Shift turns it finer.
+    fn turn_photo_around(ui: &Ui, app: &mut CalibRawApp, center: Pos2, pointer: Pos2) {
+        // The rotation acts before the aspect stretch, so directions are measured unstretched.
+        let [stretch_x, stretch_y] = app.develop.geometry.displayed_stretch_factors();
+        let offset = pointer - center;
+        let direction = (offset.length() >= TURN_DEAD_ZONE)
+            .then(|| (offset.y / stretch_y).atan2(offset.x / stretch_x));
+        match app.develop_ui.crop_turn {
+            Some(CropTurn::Pressed { at }) if at.distance(pointer) >= MIN_TURN_DISTANCE => {
+                app.develop_ui.crop_turn = Some(CropTurn::Around {
+                    pointer: direction,
+                    rotation: app.develop.geometry.rotation_degrees,
+                });
+            }
+            Some(CropTurn::Around {
+                pointer: previous,
+                rotation,
+            }) => {
+                let fine = if ui.input(|input| input.modifiers.shift) {
+                    handles::FINE_STEP
+                } else {
+                    1.0
+                };
+                let turned = previous
+                    .zip(direction)
+                    .map_or(0.0, |(from, to)| shortest_angle_delta(from, to))
+                    .to_degrees()
+                    * fine;
+                let max = GeometryTransform::MAX_ROTATION_DEGREES;
+                let rotation = (rotation + turned).clamp(-max, max);
+                app.develop_ui.crop_turn = Some(CropTurn::Around {
+                    pointer: direction,
+                    rotation,
+                });
+                if turned != 0.0 {
+                    app.turn_photo_to(rotation);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a press at `point` turns the photo: over the canvas with the crop tool, clear of
+    /// the crop, its handles and the angle `wheel`.
+    pub(in crate::ui::preview) fn press_turns_photo(
+        ui: &Ui,
+        app: &CalibRawApp,
+        layout: PreviewLayout,
+        wheel: Option<Rect>,
+        point: Pos2,
+    ) -> bool {
+        let crop_rect = crop_preview_screen_rect(
+            layout.image_rect,
+            app.develop.geometry,
+            layout.source_width,
+            layout.source_height,
+        );
+        app.develop_ui.crop_tool == CropTool::Crop
+            && layout.viewport_rect.contains(point)
+            && ui.ctx().layer_id_at(point) == Some(ui.layer_id())
+            && !wheel.is_some_and(|wheel| wheel.contains(point))
+            && grabbed_handle(layout, crop_rect, point).is_none()
     }
 
     /// Draws perspective guides, moves their ends and removes them, refitting the correction to
@@ -462,11 +542,14 @@ impl Preview {
                 painter.line_segment([a, b], border_stroke);
             }
         }
-        let lines = crop_overlay::overlay_lines(
-            app.preferences.crop_overlay,
-            app.preferences.crop_overlay_flip,
-            crop_rect,
-        );
+        // While the photo turns, a grid shows what is level, as in other editors.
+        let overlay = if app.develop_ui.crop_turn.is_some_and(CropTurn::is_turning) {
+            CropOverlay::Grid
+        } else {
+            app.preferences.crop_overlay
+        };
+        let lines =
+            crop_overlay::overlay_lines(overlay, app.preferences.crop_overlay_flip, crop_rect);
         let guide = Stroke::new(1.0, Color32::from_white_alpha(115));
         let clip_to_image = |a: Pos2, b: Pos2| {
             clip_crop_workspace_segment_to_source_image(
@@ -561,6 +644,15 @@ impl Preview {
             }
         }
     }
+}
+
+/// The handle a press at `point` grabs of the crop at `crop_rect` on screen; `None` outside it.
+fn grabbed_handle(layout: PreviewLayout, crop_rect: Rect, point: Pos2) -> Option<CropHandle> {
+    let reachable = layout.viewport_rect.contains(point)
+        && layout.image_rect.expand(CROP_HANDLE_RADIUS).contains(point);
+    reachable
+        .then(|| crop_handle_at(crop_rect, point, CROP_HANDLE_RADIUS))
+        .flatten()
 }
 
 /// Where each perspective guide's ends are on screen, in the order of the guides.

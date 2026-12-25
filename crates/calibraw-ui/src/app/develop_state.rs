@@ -49,9 +49,10 @@ impl SidebarTab {
     ];
 
     /// Whether the tool shows the whole photo zoomed out: clear of the canvas
-    /// edges by half a crop handle and, in Portrait, fitted above the tool's
-    /// own sheet and clear of the bars. Crop, whose handles sit on the
-    /// photo's edges, and Export, which shows the photo as it is exported.
+    /// edges by half a crop handle and, in the overlay layouts, fitted
+    /// between the bars and the tool's own sheet, above Compare. Crop, whose
+    /// handles sit on the photo's edges, and Export, which shows the photo as
+    /// it is exported.
     pub(crate) fn fits_whole_photo(self) -> bool {
         matches!(self, Self::Crop | Self::Export)
     }
@@ -963,6 +964,7 @@ pub(crate) struct DevelopUiState {
     pub(crate) side_panel_tab: SidePanelTab,
     pub(crate) crop_constraint_reference: Option<[f32; 4]>,
     pub(crate) crop_drag: Option<CropDragState>,
+    pub(crate) crop_turn: Option<CropTurn>,
     pub(crate) crop_tool: CropTool,
     pub(crate) straighten_drag: Option<StraightenDragState>,
     /// The guided perspective correction's lines on the open photo. They are not saved, and are
@@ -1019,9 +1021,10 @@ pub(crate) struct ManualLensDialog {
 }
 
 impl DevelopUiState {
-    /// Ends any drag of the crop, the straighten line or a guide.
+    /// Ends any drag of the crop, the photo's angle, the straighten line or a guide.
     pub(crate) fn cancel_crop_drags(&mut self) {
         self.crop_drag = None;
+        self.crop_turn = None;
         self.straighten_drag = None;
         self.guide_drag = None;
     }

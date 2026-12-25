@@ -1,6 +1,7 @@
-//! Geometry edits that refit the crop: the straighten rotation, from the straighten line or an
-//! automatic estimate, and the perspective correction, from guides or an automatic estimate, and
-//! running the automatic estimates as foreground operations.
+//! Geometry edits that refit the crop: the straighten rotation, from a drag on the photo or the
+//! angle wheel, the straighten line or an automatic estimate, and the perspective correction,
+//! from guides or an automatic estimate, and running the automatic estimates as foreground
+//! operations.
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
@@ -61,6 +62,35 @@ impl CalibRawApp {
     /// Sets the fine rotation and refits the crop. Returns whether the rotation changed.
     pub(crate) fn set_straighten_rotation(&mut self, degrees: f32) -> bool {
         self.set_rotation_and_perspective(degrees, self.develop.geometry.perspective)
+    }
+
+    /// Sets the fine rotation to `degrees` in the steps of the Angle slider, which a drag or
+    /// the angle wheel sets by hand, and refits the crop.
+    pub(crate) fn turn_photo_to(&mut self, degrees: f32) {
+        /// Steps in a degree.
+        const STEPS: f32 = 10.0;
+        self.set_straighten_rotation((degrees * STEPS).round() / STEPS);
+    }
+
+    pub(crate) fn apply_crop_wheel_action(&mut self, action: CropWheelAction) {
+        match action {
+            CropWheelAction::Grab => {
+                self.develop_ui.crop_turn = Some(CropTurn::Wheel {
+                    rotation: self.develop.geometry.rotation_degrees,
+                });
+            }
+            CropWheelAction::Turn(degrees) => {
+                // A second finger ends the drag while the first still moves the wheel.
+                let Some(CropTurn::Wheel { rotation }) = &mut self.develop_ui.crop_turn else {
+                    return;
+                };
+                let max = GeometryTransform::MAX_ROTATION_DEGREES;
+                *rotation = (*rotation + degrees).clamp(-max, max);
+                let rotation = *rotation;
+                self.turn_photo_to(rotation);
+            }
+            CropWheelAction::Set(degrees) => self.turn_photo_to(degrees),
+        }
     }
 
     /// Width and height of the open photo's source, in pixels.

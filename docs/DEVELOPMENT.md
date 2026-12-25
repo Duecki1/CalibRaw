@@ -490,6 +490,13 @@ canvases, mask cards, and colour controls in their existing components.
   egui keeps a drag with the widget that took the press, so a preview tool
   tests bounds and photo controls only where the press lands, never while it
   drags. Brush strokes pause off the visible photo and resume on return.
+- Crop turns the photo as Lightroom does: a drag outside the crop turns it with
+  the pointer around its centre, under a turn cursor, and the angle wheel at the
+  canvas's lower edge (`ui/preview/tools/crop_wheel.rs`), beside Compare in the
+  overlay layouts, turns it like the rim of a wheel. Both set the Angle slider's
+  value in its steps (`turn_photo_to`), go finer with Shift, and show the square
+  grid in place of the chosen overlay while they turn. A double tap on the wheel
+  resets the angle.
 - A canvas gesture clears the screen (`app/canvas_gesture.rs`): once a press
   that a tool paints or drags with has moved 12 pt (brush, refinement, object
   and Retouch strokes, mask shapes, colour sampling, effect handles; not
@@ -722,7 +729,11 @@ canvases, mask cards, and colour controls in their existing components.
   lower edge. Only Crop and Export fit the whole photo, clear of the edges by
   half a crop handle, above their sheet and Compare
   (`SidebarTab::fits_whole_photo`), and the photo glides in and out of that
-  view. Docked and sideways layouts keep the same clearance in both. The top bar is a shade over the photo, which is placed under it too,
+  view. Sideways phones fit it the same way beside their side sheet: between
+  the top bar and Compare, and so clear of the angle wheel too, while their
+  other tools fit the photo to the whole screen, under the sheet. Docked
+  layouts keep the same clearance from the canvas's edges in both, and Crop
+  keeps more above and below the photo, for the angle wheel. The top bar is a shade over the photo, which is placed under it too,
   and under the sheet's top half, which fades from 75 % to full opacity, and
   sooner where the photo under it ends. The sheet's controls are cut off at
   its top instead of fading there. A photo taller than its room keeps its top
