@@ -897,7 +897,7 @@ pub(super) fn show_library_selection_action_bar(
     let mut select_all = false;
     let mut clear_selection = false;
     let bar = egui::Area::new(egui::Id::new("library-selection-action-bar"))
-        .order(egui::Order::Foreground)
+        .order(super::view::BOTTOM_BAR_ORDER)
         .pivot(egui::Align2::CENTER_BOTTOM)
         .fixed_pos(egui::pos2(
             bounds.center().x,
