@@ -42,17 +42,23 @@ pub(super) fn migrate(edits: &mut EditState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::MaskCombineMode;
+    use crate::pipeline::{MaskCombineMode, MaskNames};
     use crate::sidecar::default_edit_state;
 
     #[test]
     fn only_the_old_default_background_name_is_replaced() {
         let mut edits = default_edit_state();
         let masks = Arc::make_mut(&mut edits.masks);
-        masks.add_mask(MaskKind::Background).unwrap();
+        masks
+            .add_mask(MaskKind::Background, &MaskNames::ENGLISH)
+            .unwrap();
         masks.masks[0].components[0].name = OLD_DEFAULT_NAME.into();
         masks
-            .add_component(MaskKind::Background, MaskCombineMode::Add)
+            .add_component(
+                MaskKind::Background,
+                MaskCombineMode::Add,
+                &MaskNames::ENGLISH,
+            )
             .unwrap();
         masks.masks[0].components[1].name = "Behind her".into();
 

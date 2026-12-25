@@ -53,9 +53,17 @@ const SHEET_TOP_OPACITY: f32 = 0.75;
 const SEE_THROUGH_SHARE: f32 = 0.5;
 /// Texels in the texture of the sheet's fill ([`sheet_fill_texture`]).
 const SHEET_FILL_TEXELS: usize = 32;
-/// Compare's size over the photo, and its inset from the photo's corner.
-const COMPARE_SIZE: egui::Vec2 = egui::vec2(104.0, 34.0);
+/// Compare's height over the photo, the width it has at least, and its inset
+/// from the photo's corner.
+const COMPARE_HEIGHT: f32 = 34.0;
+const COMPARE_MIN_WIDTH: f32 = 104.0;
 const COMPARE_INSET: f32 = 12.0;
+/// Space at each end of Compare, its icon, and the space from that to its
+/// label.
+const COMPARE_PADDING: f32 = 12.0;
+const COMPARE_ICON: f32 = 16.0;
+const COMPARE_ICON_GAP: f32 = 7.0;
+const COMPARE_FONT: egui::FontId = egui::FontId::proportional(13.0);
 
 /// How tall the open sheet is, kept with the Develop preferences
 /// (`develop_sheet_size`, Auto where missing); a closed sidebar
@@ -415,7 +423,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         egui::pos2(canvas.left(), top.bottom().min(sheet.top())),
         egui::pos2(canvas.right(), sheet.top()),
     );
-    let compare = compare_rect(exposed, Sidebar::shows_mask_list(app));
+    let compare = compare_rect(&context, app, exposed);
     crate::ui::preview::remember_exposed_canvas(&context, exposed);
     crate::ui::preview::remember_photo_control(&context, compare);
     // Nothing floats over the photo here; forget the docked arrangement's.
@@ -833,41 +841,10 @@ fn settle(app: &mut CalibRawApp, size: Option<SheetSize>) {
     }
 }
 
-/// Compare sits in the upper right in Masks and the lower left in other tools.
-fn compare_rect(exposed: Rect, masks: bool) -> Option<Rect> {
-    let hit_height = 48.0;
-    let rect = Rect::from_min_size(
-        if masks {
-            egui::pos2(
-                exposed.right() - COMPARE_INSET - COMPARE_SIZE.x,
-                exposed.top() + 4.0,
-            )
-        } else {
-            egui::pos2(
-                exposed.left() + COMPARE_INSET,
-                exposed.bottom() - COMPARE_INSET - (hit_height + COMPARE_SIZE.y) * 0.5,
-            )
-        },
-        egui::vec2(COMPARE_SIZE.x, hit_height),
-    );
-    let required_height = if masks {
-        hit_height + 12.0
-    } else {
-        2.0 * (COMPARE_SIZE.y + 2.0 * COMPARE_INSET)
-    };
-    (exposed.width() >= COMPARE_SIZE.x + 2.0 * COMPARE_INSET && exposed.height() >= required_height)
-        .then_some(rect)
-}
-
-/// Compare over the photo: a tap switches Compare on or off in the chosen
-/// layout, and the button reads "Original" while it shows the original in
-/// place of the edit. A long press opens Compare's menu. A hold on the photo
-/// still shows the original only while held.
-fn show_compare(context: &egui::Context, app: &mut CalibRawApp, rect: Rect) {
-    if app.preview.gpu_pipeline.is_none() {
-        return;
-    }
-    let label = if app.preview.original_toggled {
+/// What Compare over the photo reads: "Original" while it shows the original
+/// in place of the edit, and "Reference" while it shows the reference there.
+fn compare_label(app: &CalibRawApp) -> &'static str {
+    if app.preview.original_toggled {
         tr("Original")
     } else if app.compare.is_on()
         && app.compare.reference().is_some()
@@ -876,7 +853,61 @@ fn show_compare(context: &egui::Context, app: &mut CalibRawApp, rect: Rect) {
         tr("Reference")
     } else {
         tr("Compare")
+    }
+}
+
+/// The width Compare takes over the photo: room for its label, and for the
+/// one a tap switches to, so that the button keeps its size.
+fn compare_width(context: &egui::Context, app: &CalibRawApp) -> f32 {
+    let text = context.fonts_mut(|fonts| {
+        [tr("Compare"), tr("Original"), compare_label(app)]
+            .into_iter()
+            .map(|label| {
+                fonts
+                    .layout_no_wrap(label.to_owned(), COMPARE_FONT, Color32::PLACEHOLDER)
+                    .size()
+                    .x
+            })
+            .fold(0.0, f32::max)
+    });
+    (2.0 * COMPARE_PADDING + COMPARE_ICON + COMPARE_ICON_GAP + text)
+        .ceil()
+        .max(COMPARE_MIN_WIDTH)
+}
+
+/// Compare sits in the upper right in Masks and the lower left in other tools.
+fn compare_rect(context: &egui::Context, app: &CalibRawApp, exposed: Rect) -> Option<Rect> {
+    let masks = Sidebar::shows_mask_list(app);
+    let hit_height = 48.0;
+    let room = exposed.width() - 2.0 * COMPARE_INSET;
+    let required_height = if masks {
+        hit_height + 12.0
+    } else {
+        2.0 * (COMPARE_HEIGHT + 2.0 * COMPARE_INSET)
     };
+    if room < COMPARE_MIN_WIDTH || exposed.height() < required_height {
+        return None;
+    }
+    let width = compare_width(context, app).min(room);
+    let min = if masks {
+        egui::pos2(exposed.right() - COMPARE_INSET - width, exposed.top() + 4.0)
+    } else {
+        egui::pos2(
+            exposed.left() + COMPARE_INSET,
+            exposed.bottom() - COMPARE_INSET - (hit_height + COMPARE_HEIGHT) * 0.5,
+        )
+    };
+    Some(Rect::from_min_size(min, egui::vec2(width, hit_height)))
+}
+
+/// Compare over the photo: a tap switches Compare on or off in the chosen
+/// layout ([`compare_label`]). A long press opens Compare's menu. A hold on
+/// the photo still shows the original only while held.
+fn show_compare(context: &egui::Context, app: &mut CalibRawApp, rect: Rect) {
+    if app.preview.gpu_pipeline.is_none() {
+        return;
+    }
+    let label = compare_label(app);
     egui::Area::new(egui::Id::new("portrait-compare"))
         .order(egui::Order::Middle)
         .fixed_pos(rect.min)
@@ -898,7 +929,8 @@ fn show_compare(context: &egui::Context, app: &mut CalibRawApp, rect: Rect) {
 }
 
 /// Compare as a toggle painted over the photo in `rect`, on while `on`: a
-/// dark translucent button with white text and a selection fill while on.
+/// dark translucent button with its icon and white `label` centred in it, and
+/// a selection fill while on.
 fn compare_button(ui: &mut Ui, rect: Rect, on: bool, label: &str) -> egui::Response {
     const SURFACE: egui::Color32 = egui::Color32::from_black_alpha(150);
     let response = ui.allocate_rect(rect, Sense::click()).on_hover_text(if on {
@@ -914,7 +946,7 @@ fn compare_button(ui: &mut Ui, rect: Rect, on: bool, label: &str) -> egui::Respo
     } else {
         SURFACE
     };
-    let rect = Rect::from_center_size(rect.center(), COMPARE_SIZE);
+    let rect = Rect::from_center_size(rect.center(), egui::vec2(rect.width(), COMPARE_HEIGHT));
     let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
     let painter = ui.painter();
     painter.rect_filled(rect, radius, fill);
@@ -926,21 +958,27 @@ fn compare_button(ui: &mut Ui, rect: Rect, on: bool, label: &str) -> egui::Respo
             egui::StrokeKind::Outside,
         );
     }
-    // A 16 pt icon 12 pt from the start, the label 35 pt from it.
+    let beside = COMPARE_ICON + COMPARE_ICON_GAP;
+    let text = egui::WidgetText::from(label).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        rect.width() - 2.0 * COMPARE_PADDING - beside,
+        COMPARE_FONT,
+    );
+    let left = rect.center().x - (beside + text.size().x) * 0.5;
+    let icon = Rect::from_min_size(
+        egui::pos2(left, rect.center().y - COMPARE_ICON * 0.5),
+        egui::Vec2::splat(COMPARE_ICON),
+    );
     moduwu_design::paint_icon(
         painter,
-        Rect::from_min_size(
-            rect.left_center() + egui::vec2(12.0, -8.0),
-            egui::Vec2::splat(16.0),
-        ),
+        moduwu_design::pixel_box(icon, ui.pixels_per_point()),
         moduwu_design::Icon::Compare,
         egui::Color32::WHITE,
     );
-    painter.text(
-        rect.left_center() + egui::vec2(35.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        label,
-        egui::FontId::proportional(13.0),
+    painter.galley(
+        egui::pos2(left + beside, rect.center().y - text.size().y * 0.5),
+        text,
         egui::Color32::WHITE,
     );
     response
@@ -1038,7 +1076,7 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
             Sidebar::show_android_landscape_primary_tabs(ui, app);
         });
     let exposed = Rect::from_min_max(egui::pos2(canvas.left(), top.bottom()), tools.left_bottom());
-    let compare = compare_rect(exposed, Sidebar::shows_mask_list(app));
+    let compare = compare_rect(&context, app, exposed);
     crate::ui::preview::remember_exposed_canvas(&context, exposed);
     crate::ui::preview::remember_photo_control(&context, compare);
     // Nothing floats over the photo here; forget the docked arrangement's.

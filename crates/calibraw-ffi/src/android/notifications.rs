@@ -170,6 +170,37 @@ pub fn finish_task(app: &AndroidApp, result: Option<TaskResult<'_>>) -> Result<(
     .map_err(|error| format!("could not end the running task's notification: {error:#}"))
 }
 
+/// Whether the person has yet to be asked for the permission to post
+/// notifications, which apps need from Android 13 on. Reads a preference file
+/// Android loads as the activity is created, so call it once, at start-up.
+pub fn notification_permission_unasked(app: &AndroidApp) -> Result<bool, String> {
+    with_activity(app, |env, activity| {
+        env.call_method(
+            activity,
+            jni::jni_str!("notificationPermissionUnasked"),
+            jni::jni_sig!(() -> bool),
+            &[],
+        )?
+        .z()
+    })
+    .map_err(|error| format!("could not read the notification permission: {error:#}"))
+}
+
+/// The answer to the explanation of the notifications: with `ask`, Android
+/// shows its permission prompt; without, the person is not asked again.
+pub fn answer_notification_explanation(app: &AndroidApp, ask: bool) -> Result<(), String> {
+    with_activity(app, |env, activity| {
+        env.call_method(
+            activity,
+            jni::jni_str!("answerNotificationExplanation"),
+            jni::jni_sig!((bool) -> void),
+            &[JValue::Bool(ask)],
+        )?;
+        Ok(())
+    })
+    .map_err(|error| format!("could not ask for the notification permission: {error:#}"))
+}
+
 /// Whether the notification's Cancel was tapped since the last call.
 pub fn take_task_cancel_request() -> bool {
     CANCEL_REQUESTED.swap(false, Ordering::AcqRel)

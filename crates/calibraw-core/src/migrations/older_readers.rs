@@ -284,7 +284,9 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
 mod tests {
     use super::*;
     use crate::luts::{LookLut, LutId};
-    use crate::pipeline::{AdjustmentGroup, AdjustmentGroupSet, EffectComponent, MaskKind};
+    use crate::pipeline::{
+        AdjustmentGroup, AdjustmentGroupSet, EffectComponent, MaskKind, MaskNames,
+    };
     use crate::presets::Preset;
     use crate::sidecar::{decode, default_edit_state, encode, EditSelection};
     use serde_json::Value;
@@ -297,7 +299,9 @@ mod tests {
         masks
             .global_effects
             .push(EffectComponent::new(MaskEffect::Glow));
-        masks.add_mask(MaskKind::Radial).unwrap();
+        masks
+            .add_mask(MaskKind::Radial, &MaskNames::ENGLISH)
+            .unwrap();
         match relight {
             Some(false) => masks
                 .global_effects

@@ -423,7 +423,10 @@ mod tests {
     #[test]
     fn declining_a_content_job_cancels_the_update_it_belongs_to() {
         let mut app = CalibRawApp::empty(&egui::Context::default());
-        app.masks.stack.add_mask(MaskKind::Sky).unwrap();
+        app.masks
+            .stack
+            .add_mask(MaskKind::Sky, &mask_names())
+            .unwrap();
         app.ai.update = Some(AiUpdate::planned(&app.masks.stack.content_dependencies()));
         app.ai.consent = Some(AiConsent {
             feature: AiFeature::Sky,

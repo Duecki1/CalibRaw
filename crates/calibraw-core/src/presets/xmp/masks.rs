@@ -23,7 +23,7 @@ use super::point_colors::read_point_colors;
 use super::sanitize_label;
 use crate::pipeline::{
     lightness_to_luminance, LocalAdjustments, LocalMask, MaskCombineMode, MaskComponent,
-    MaskGeometry, MaskKind, HUE_ROTATION_LIMIT_DEGREES, LUMINANCE_FEATHER_MAX,
+    MaskGeometry, MaskKind, MaskNames, HUE_ROTATION_LIMIT_DEGREES, LUMINANCE_FEATHER_MAX,
     LUMINANCE_FEATHER_WIDTH, MAX_LOCAL_MASKS, MAX_MASK_COMPONENTS,
 };
 use crate::presets::MAX_PRESET_NAME_CHARS;
@@ -134,7 +134,7 @@ fn convert_correction(
         return None;
     }
 
-    let mut mask = LocalMask::new(first.kind, index + 1);
+    let mut mask = LocalMask::new(first.kind, index + 1, &MaskNames::ENGLISH);
     mask.adjustments = local_adjustments(correction, &properties, &name, warnings);
     mask.common.name = name;
     mask.common.enabled = properties.boolean("CorrectionActive").unwrap_or(true);
@@ -168,7 +168,7 @@ fn component(element: &Element) -> Result<MaskComponent, String> {
     };
     let (kind, geometry) = shape.map_err(unsupported)?;
     let combine = mask_combine(&attributes).ok_or_else(|| unsupported("unknown blend mode"))?;
-    let mut component = MaskComponent::new(kind, combine);
+    let mut component = MaskComponent::new(kind, combine, kind.label());
     component.geometry = geometry;
     if let Some(name) = attributes.text("MaskName") {
         component.name = sanitize_label(name, kind.label(), MAX_PRESET_NAME_CHARS).0;
@@ -191,7 +191,11 @@ fn correction_range(range: &Element) -> Result<Option<MaskComponent>, String> {
         return Ok(None);
     }
     let geometry = range_geometry(&attributes).map_err(|kind| format!("shared {kind}"))?;
-    let mut component = MaskComponent::new(MaskKind::LuminanceRange, MaskCombineMode::Intersect);
+    let mut component = MaskComponent::new(
+        MaskKind::LuminanceRange,
+        MaskCombineMode::Intersect,
+        MaskKind::LuminanceRange.label(),
+    );
     component.geometry = geometry;
     component.invert = attributes.boolean("Invert").unwrap_or(false);
     Ok(Some(component))

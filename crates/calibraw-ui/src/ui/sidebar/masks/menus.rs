@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::mask_names;
 use crate::i18n::{tr, tr_fmt};
 use egui_phosphor::bold;
 use moduwu_design::MenuItem;
@@ -373,7 +374,7 @@ impl Sidebar {
             moduwu_design::DialogAction::Confirm => {
                 let changed = match dialog.target {
                     MaskDeleteTarget::Group(mask_index) => {
-                        if app.masks.stack.delete_mask(mask_index) {
+                        if app.masks.stack.delete_mask(mask_index, &mask_names()) {
                             app.develop_ui.mask_point_color = Default::default();
                             app.develop_ui.mask_point_color_mask = None;
                             app.mark_all_mask_layers_dirty();

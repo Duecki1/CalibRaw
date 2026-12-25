@@ -231,7 +231,7 @@ fn add_component(components: &mut Vec<EffectComponent>, component: EffectCompone
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::MaskKind;
+    use crate::pipeline::{MaskKind, MaskNames};
     use crate::sidecar::default_edit_state;
     use serde_json::json;
 
@@ -349,7 +349,9 @@ mod tests {
         let mut edits = default_edit_state();
         let masks = Arc::make_mut(&mut edits.masks);
         for _ in 0..3 {
-            masks.add_mask(MaskKind::Fullscreen).unwrap();
+            masks
+                .add_mask(MaskKind::Fullscreen, &MaskNames::ENGLISH)
+                .unwrap();
         }
         masks.masks[1].adjustments_enabled = false;
         // A mask with a single legacy effect never applied its adjustments.
@@ -427,7 +429,7 @@ mod tests {
     fn without_global_keeps_only_mask_sliders() {
         let mut edits = default_edit_state();
         Arc::make_mut(&mut edits.masks)
-            .add_mask(MaskKind::Fullscreen)
+            .add_mask(MaskKind::Fullscreen, &MaskNames::ENGLISH)
             .unwrap();
         sliders(json!({
             "exposure": {"grain_amount": 30.0},

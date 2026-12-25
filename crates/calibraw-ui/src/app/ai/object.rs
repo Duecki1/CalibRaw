@@ -35,10 +35,10 @@ impl CalibRawApp {
         mask_index: usize,
         component_index: usize,
     ) -> Option<usize> {
-        let new_index = self
-            .masks
-            .stack
-            .prepare_object_stroke(mask_index, component_index)?;
+        let new_index =
+            self.masks
+                .stack
+                .prepare_object_stroke(mask_index, component_index, &mask_names())?;
         self.masks.overlay_blink = None;
         self.masks.thumbnail_component_mask = None;
         self.masks.brush_mode = BrushMode::Paint;

@@ -20,24 +20,30 @@ pub(crate) enum SetupSection {
     UpdateChecks,
     /// Desktop only, where Discord can be reached.
     Discord,
+    /// What notifications are for, where the system asks for the permission
+    /// to post them (Android 13 and later) and has not yet.
+    Notifications,
 }
 
 /// One page of setup. Every platform shows the steps that have a question
-/// for it, in this order, so setup has at most four pages.
+/// for it, in this order. `Notifications` stays last: the system's permission
+/// prompt follows it as setup closes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum SetupStep {
     Welcome,
     Performance,
     Editing,
     Privacy,
+    Notifications,
 }
 
 impl SetupStep {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::Welcome,
         Self::Performance,
         Self::Editing,
         Self::Privacy,
+        Self::Notifications,
     ];
 
     /// The questions the step can ask, in display order.
@@ -51,6 +57,7 @@ impl SetupStep {
                 SetupSection::ExportNames,
             ],
             Self::Privacy => &[SetupSection::UpdateChecks, SetupSection::Discord],
+            Self::Notifications => &[SetupSection::Notifications],
         }
     }
 }
@@ -69,6 +76,7 @@ impl SetupSection {
             Self::Discord => {
                 app.discord_rich_presence_supported() && app.discord_rich_presence_configured()
             }
+            Self::Notifications => app.platform.notification_permission_unasked(),
         }
     }
 
@@ -101,6 +109,8 @@ impl SetupSection {
                         || ObjectMaskQuality::AVAILABLE.len() < 2)
             }
             Self::CameraMatch => preferences.camera_match_new_photos.is_none(),
+            // It only applies until it is answered.
+            Self::Notifications => true,
             // Exactly when the start-up check would otherwise have to ask.
             Self::UpdateChecks => {
                 preferences.github_update_check_allowed.is_none() && preferences.auto_check_updates
@@ -211,8 +221,10 @@ impl SetupFlow {
 }
 
 impl CalibRawApp {
-    /// Closes setup and saves its answers.
-    pub(crate) fn finish_setup(&mut self) {
+    /// Closes setup and saves its answers. With `ask_for_notifications`, the
+    /// system then asks for the permission the notification page explained;
+    /// it changes nothing where setup had no such page.
+    pub(crate) fn finish_setup(&mut self, ask_for_notifications: bool) {
         let Some(flow) = self.ui.setup.take() else {
             return;
         };
@@ -239,6 +251,14 @@ impl CalibRawApp {
                 tr("Setup is complete, but CalibRaw could not save the first-run preferences.")
                     .to_owned(),
             );
+        }
+        if flow.shows(SetupSection::Notifications) {
+            if let Err(error) = self
+                .platform
+                .answer_notification_explanation(ask_for_notifications)
+            {
+                log::warn!("{error}");
+            }
         }
     }
 }

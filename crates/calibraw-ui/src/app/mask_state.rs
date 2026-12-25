@@ -1,6 +1,18 @@
 //! Mask editing state: drags, touch gestures, overlays and AI mask targets.
 
 use super::*;
+use crate::i18n::tr;
+use crate::pipeline::MaskNames;
+
+/// What new masks, components and copies are called, in the active language.
+pub(crate) fn mask_names() -> MaskNames {
+    MaskNames {
+        mask: tr("Mask {number}"),
+        component: |kind| tr(kind.label()),
+        copy: tr("{name} Copy"),
+        numbered_copy: tr("{name} Copy {number}"),
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum MaskDragState {

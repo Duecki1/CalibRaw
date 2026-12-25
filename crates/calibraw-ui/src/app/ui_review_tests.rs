@@ -33,7 +33,7 @@ use crate::performance_settings::{
 };
 use crate::pipeline::{
     CameraColorModel, CameraWhiteBalanceModel, CfaKind, CompactPixelMap, EffectComponent,
-    EffectStyle, GlowShape, GlowStyle, LightShaftsMode, MaskCombineMode, MaskEffect,
+    EffectStyle, GlowShape, GlowStyle, LightShaftsMode, MaskCombineMode, MaskEffect, MaskNames,
 };
 use crate::platform::PlatformCaps;
 use crate::sidecar::{PhotoFlag, PhotoReview};
@@ -367,7 +367,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 97] = [
+const CASES: [Case; 98] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -626,6 +626,14 @@ const CASES: [Case; 97] = [
         ..case("setup-privacy", AppTab::Library, SidebarTab::Adjustments)
     },
     Case {
+        setup: Setup::FirstRun(SetupStep::Notifications),
+        ..case(
+            "setup-notifications",
+            AppTab::Library,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
         setup: Setup::PopulatedLibrary,
         ..case(
             "library-populated",
@@ -878,6 +886,7 @@ impl Case {
                             1.0,
                         ) == crate::ui::layout::DevelopArrangement::Overlay
                 }
+                Setup::FirstRun(SetupStep::Notifications) => caps.tasks_run_in_service,
                 Setup::CompareOn | Setup::MaskCurve | Setup::MaskBrush => caps.is_mobile(),
                 // Only an upright touch layout has the rail; a sideways phone or
                 // tablet keeps the brush settings in its side sheet.
@@ -1105,7 +1114,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
         let (raw, masks, label) = match document {
             Document::Landscape => {
                 let mut masks = MaskStack::default();
-                let (mask, _) = masks.add_mask(MaskKind::Radial).unwrap();
+                let (mask, _) = masks
+                    .add_mask(MaskKind::Radial, &MaskNames::ENGLISH)
+                    .unwrap();
                 masks.masks[mask].name = "Foreground light".to_owned();
                 (review_scene(768, 512), masks, "Generated landscape")
             }
@@ -1725,6 +1736,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     }
                     Setup::FirstRun(step) => {
                         app.preferences.onboarding_completed = false;
+                        // As on Android 13 and later.
+                        platform.notifications_unasked.store(
+                            caps.tasks_run_in_service,
+                            std::sync::atomic::Ordering::Relaxed,
+                        );
                         app.ui.setup = SetupFlow::open(&app);
                         let flow = app.ui.setup.as_mut().expect("first-run setup opens");
                         while flow.step() != step {
@@ -2860,10 +2876,12 @@ fn edited_masks() -> MaskStack {
                    exposure: f32,
                    components: &[(MaskKind, MaskCombineMode)],
                    effects: &[MaskEffect]| {
-        let (mask, _) = masks.add_mask(kind).expect("add review mask");
+        let (mask, _) = masks
+            .add_mask(kind, &MaskNames::ENGLISH)
+            .expect("add review mask");
         for (kind, combine) in components {
             masks
-                .add_component(*kind, *combine)
+                .add_component(*kind, *combine, &MaskNames::ENGLISH)
                 .expect("add review mask component");
         }
         let mask = &mut masks.masks[mask];

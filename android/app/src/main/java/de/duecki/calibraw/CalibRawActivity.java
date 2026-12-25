@@ -253,7 +253,6 @@ public final class CalibRawActivity extends NativeActivity {
     protected void onResume() {
         // Before Rust may draw again: work without a window ends here (onPause).
         nativeOnInFrontChanged(true);
-        taskNotificationController.onInFrontChanged(true);
         super.onResume();
         if (storageManager != null) {
             storageManager.checkLinkedFolderForChanges();
@@ -266,7 +265,6 @@ public final class CalibRawActivity extends NativeActivity {
     @Override
     protected void onPause() {
         super.onPause();
-        taskNotificationController.onInFrontChanged(false);
         nativeOnInFrontChanged(false);
     }
 
@@ -706,6 +704,15 @@ public final class CalibRawActivity extends NativeActivity {
     // TaskService.finish.
     public void finishTask(String title, String text, String toast) {
         taskNotificationController.finish(title, text, toast);
+    }
+
+    public boolean notificationPermissionUnasked() {
+        return taskNotificationController.permissionUnasked();
+    }
+
+    // See TaskNotificationController.answerExplanation.
+    public void answerNotificationExplanation(boolean ask) {
+        taskNotificationController.answerExplanation(ask);
     }
 
     // Asks Rust to stop the running task, as its progress dialog's Cancel does.

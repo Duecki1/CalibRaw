@@ -199,12 +199,12 @@ impl CalibRawApp {
             }
             MaskStripCommand::DuplicateGroup { mask_index, invert } => {
                 self.commit_mask_change(tr("Mask-group copy"), None, false, |stack| {
-                    stack.duplicate_mask(mask_index, invert)
+                    stack.duplicate_mask(mask_index, invert, &mask_names())
                 })
             }
             MaskStripCommand::PasteGroup { mask_index, mask } => {
                 self.commit_mask_change(tr("Mask-group copy"), None, false, |stack| {
-                    stack.insert_mask_copy(mask_index, *mask, false)
+                    stack.insert_mask_copy(mask_index, *mask, false, &mask_names())
                 })
             }
             MaskStripCommand::DuplicateComponent {
@@ -212,21 +212,27 @@ impl CalibRawApp {
                 component_index,
                 invert,
             } => self.commit_mask_change(tr("Component copy"), Some(mask_index), true, |stack| {
-                stack.duplicate_component(mask_index, component_index, invert)
+                stack.duplicate_component(mask_index, component_index, invert, &mask_names())
             }),
             MaskStripCommand::PasteComponent {
                 mask_index,
                 component_index,
                 component,
             } => self.commit_mask_change(tr("Component copy"), Some(mask_index), true, |stack| {
-                stack.insert_component_copy(mask_index, component_index, *component, false)
+                stack.insert_component_copy(
+                    mask_index,
+                    component_index,
+                    *component,
+                    false,
+                    &mask_names(),
+                )
             }),
             MaskStripCommand::ExportGroup { mask_index } => {
                 self.export_masks(Some(mask_index));
                 false
             }
             MaskStripCommand::CreateGroup(kind) => {
-                let Some((mask_index, _)) = self.masks.stack.add_mask(kind) else {
+                let Some((mask_index, _)) = self.masks.stack.add_mask(kind, &mask_names()) else {
                     return false;
                 };
                 self.start_new_mask_component(frame, kind, mask_index);
@@ -234,7 +240,9 @@ impl CalibRawApp {
                 true
             }
             MaskStripCommand::AddComponent(kind, combine) => {
-                let Some((mask_index, _)) = self.masks.stack.add_component(kind, combine) else {
+                let Some((mask_index, _)) =
+                    self.masks.stack.add_component(kind, combine, &mask_names())
+                else {
                     return false;
                 };
                 self.start_new_mask_component(frame, kind, mask_index);

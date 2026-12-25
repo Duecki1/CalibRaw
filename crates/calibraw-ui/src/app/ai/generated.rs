@@ -485,7 +485,7 @@ mod tests {
                     MaskKind::Sky,
                     MaskKind::DepthRange,
                 ] {
-                    app.masks.stack.add_mask(mask_kind).unwrap();
+                    app.masks.stack.add_mask(mask_kind, &mask_names()).unwrap();
                 }
                 let result = match model {
                     AiMaskModel::Subject => AiMaskResult::Probability(mask.clone()),

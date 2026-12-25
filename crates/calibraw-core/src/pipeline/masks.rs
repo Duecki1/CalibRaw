@@ -40,6 +40,7 @@ mod editing;
 mod guided_filter;
 mod layers;
 mod morphology;
+mod names;
 mod output;
 mod probability;
 mod range_filters;
@@ -50,6 +51,7 @@ use area::*;
 pub use area::{object_prompt_coverage, Area};
 pub use brush::*;
 pub use layers::MaskRegion;
+pub use names::MaskNames;
 pub use output::{MaskOutput, MaskOutputError};
 use probability::*;
 use range_filters::*;
@@ -123,9 +125,10 @@ pub enum MaskKind {
 }
 
 impl MaskKind {
-    /// The name a new component of this kind gets, in sentence case: the
-    /// picker's name for the kind, with "gradient" for the gradients. Names
-    /// are stored, so components made before keep theirs.
+    /// The English name of a new component of this kind, in sentence case: the
+    /// picker's name for the kind, with "gradient" for the gradients. The
+    /// interface translates it as a name, not as a command ([`MaskNames`]).
+    /// Names are stored, so components made before keep theirs.
     pub const fn label(self) -> &'static str {
         match self {
             Self::Brush => "Brush",
@@ -240,9 +243,9 @@ impl DerefMut for MaskComponent {
 }
 
 impl MaskComponent {
-    pub fn new(kind: MaskKind, combine: MaskCombineMode) -> Self {
+    pub fn new(kind: MaskKind, combine: MaskCombineMode, name: impl Into<String>) -> Self {
         Self {
-            common: MaskCommon::new(kind.label()),
+            common: MaskCommon::new(name),
             kind,
             combine,
             opacity: full_component_opacity(),
@@ -311,15 +314,19 @@ impl DerefMut for LocalMask {
 }
 
 impl LocalMask {
-    pub fn new(kind: MaskKind, number: usize) -> Self {
+    pub fn new(kind: MaskKind, number: usize, names: &MaskNames) -> Self {
         Self {
-            common: MaskCommon::new(format!("Mask {number}")),
+            common: MaskCommon::new(names.mask(number)),
             effect: MaskEffect::default(),
             effect_settings: MaskEffectSettings::default(),
             effect_components: Vec::new(),
             adjustments_enabled: true,
             opacity: 1.0,
-            components: vec![MaskComponent::new(kind, MaskCombineMode::Add)],
+            components: vec![MaskComponent::new(
+                kind,
+                MaskCombineMode::Add,
+                (names.component)(kind),
+            )],
             adjustments: LocalAdjustments::default(),
             cards_off: AdjustmentGroupSet::EMPTY,
         }
@@ -516,18 +523,4 @@ fn set_if_changed<T: PartialEq>(slot: &mut T, value: T) -> bool {
         *slot = value;
         true
     }
-}
-
-fn copied_name(base: &str, exists: impl Fn(&str) -> bool) -> String {
-    for number in 1..=10_000usize {
-        let candidate = if number == 1 {
-            format!("{base} Copy")
-        } else {
-            format!("{base} Copy {number}")
-        };
-        if !exists(&candidate) {
-            return candidate;
-        }
-    }
-    format!("{base} Copy")
 }

@@ -774,10 +774,14 @@ canvases, mask cards, and colour controls in their existing components.
   Keep explanatory paragraphs and hint lines out of panels and tool rows.
   Settings and first-run setup may keep descriptions. Keep progress, empty
   states and dialog text that explains a choice.
-- First-run setup (`app/setup.rs`, `ui/onboarding.rs`) has at most four
-  steps: Welcome, Preview & performance, Editing and Privacy. A new question
+- First-run setup (`app/setup.rs`, `ui/onboarding.rs`) has four steps:
+  Welcome, Preview & performance, Editing and Privacy. A new question
   becomes a `SetupSection` in one of them and adds neither a step nor a
   dialog at start-up. A step with nothing to ask on a platform is left out.
+  Android 13 and later has a fifth, Notifications: it names the tasks that
+  notify, and Android's permission prompt follows it as setup closes. Someone
+  who finished setup before sees it once by itself. Update its list when
+  another kind of long task gets a progress dialog.
 - Reserve the accent for selection, the primary action and slider fill. Each
   screen has at most one primary button. Use flat sections in panels and
   reserve cards for selectable items and dialogs.
@@ -789,6 +793,11 @@ canvases, mask cards, and colour controls in their existing components.
   English. Keep a sentence in one key with named placeholders, and add its
   translations in the same change. Ids, serialized names, log messages and
   text from Moduwu or other crates are not translated.
+- Names saved with an edit are chosen once, when the thing is made: new masks,
+  components and copies are named in the interface's language (`mask_names`)
+  and keep that name when the language changes. Translate `MaskKind::label` as
+  a name, not as a command, with the distinguishing word first or alone, since
+  the mask list shortens it.
 
 Run the independent library checks above for reusable design-system regressions
 and the screenshot baselines (`cargo xtask baseline-run` and `baseline-compare`)

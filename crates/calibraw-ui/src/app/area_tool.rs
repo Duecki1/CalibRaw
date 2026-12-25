@@ -83,7 +83,9 @@ impl AreaTool {
         combine: MaskCombineMode,
         brush_size: f32,
     ) -> MaskComponent {
-        let mut part = MaskComponent::new(self.kind(), combine);
+        // The tool names its parts in the interface; their own name is not shown.
+        let kind = self.kind();
+        let mut part = MaskComponent::new(kind, combine, kind.label());
         let hard = owner == AreaOwner::Remove;
         match &mut part.geometry {
             MaskGeometry::Brush { size, feather, .. } => {

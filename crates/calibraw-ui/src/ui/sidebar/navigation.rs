@@ -465,7 +465,7 @@ impl Sidebar {
         let top = ui.cursor().top();
         for tab in SidebarTab::EDITING_TOOLS {
             let label = show_labels.then(|| tab.short_label());
-            let response = moduwu_design::rail_item(
+            let response = crate::ui::components::tool_tab::tool_tab(
                 ui,
                 tab.glyph(),
                 label,

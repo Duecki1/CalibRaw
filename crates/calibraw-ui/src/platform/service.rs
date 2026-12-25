@@ -455,6 +455,17 @@ pub(crate) trait Platform: Send + Sync {
     fn finish_task(&self, _outcome: Option<TaskOutcome>) -> Result<(), String> {
         Ok(())
     }
+    /// Whether the system has yet to ask for the permission to post the
+    /// notifications of [`Self::show_task`]; setup then explains them first.
+    /// Read once, as setup opens.
+    fn notification_permission_unasked(&self) -> bool {
+        false
+    }
+    /// The answer to that explanation: with `ask`, the system shows its
+    /// permission prompt; without, the person is not asked again.
+    fn answer_notification_explanation(&self, _ask: bool) -> Result<(), String> {
+        Ok(())
+    }
     /// Whether the running task was cancelled from its notification since
     /// the last call.
     fn take_task_cancel_request(&self) -> bool {

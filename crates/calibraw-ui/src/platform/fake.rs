@@ -4,12 +4,15 @@
 use super::service::{ImportedLibraryDocument, LibraryDocument, LibraryFolder, Platform};
 use super::PlatformCaps;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub(crate) struct FakePlatform {
     caps: PlatformCaps,
     pub(crate) library_documents: Mutex<Vec<LibraryDocument>>,
     pub(crate) library_folders: Mutex<Vec<LibraryFolder>>,
+    /// The answer to `notification_permission_unasked`.
+    pub(crate) notifications_unasked: AtomicBool,
     /// One line per service called, in order.
     pub(crate) calls: Mutex<Vec<String>>,
 }
@@ -20,6 +23,7 @@ impl FakePlatform {
             caps,
             library_documents: Mutex::new(Vec::new()),
             library_folders: Mutex::new(Vec::new()),
+            notifications_unasked: AtomicBool::new(false),
             calls: Mutex::new(Vec::new()),
         })
     }
@@ -32,6 +36,10 @@ impl FakePlatform {
 impl Platform for FakePlatform {
     fn caps(&self) -> PlatformCaps {
         self.caps
+    }
+
+    fn notification_permission_unasked(&self) -> bool {
+        self.notifications_unasked.load(Ordering::Relaxed)
     }
 
     fn release_free_memory(&self) {

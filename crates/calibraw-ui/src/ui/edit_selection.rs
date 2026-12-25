@@ -121,7 +121,7 @@ fn show_adjustment_selection(ui: &mut Ui, selection: &mut EditSelection, edits: 
             for group in AdjustmentGroup::ALL {
                 let included = selection.adjustment_groups.contains(group);
                 let edited = crate::sidecar::adjustment_group_is_edited(edits, group);
-                let label = egui::RichText::new(group.label());
+                let label = egui::RichText::new(tr(group.label()));
                 let label = if edited { label.strong() } else { label };
                 let help = if edited {
                     tr("Edited on this photo. Include this group’s current settings.")

@@ -332,6 +332,17 @@ impl Platform for AndroidPlatform {
         )
     }
 
+    fn notification_permission_unasked(&self) -> bool {
+        calibraw_ffi::notification_permission_unasked(&self.app).unwrap_or_else(|error| {
+            log::warn!("{error}");
+            false
+        })
+    }
+
+    fn answer_notification_explanation(&self, ask: bool) -> Result<(), String> {
+        calibraw_ffi::answer_notification_explanation(&self.app, ask)
+    }
+
     fn take_task_cancel_request(&self) -> bool {
         calibraw_ffi::take_task_cancel_request()
     }

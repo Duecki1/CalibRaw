@@ -1,6 +1,7 @@
 use crate::app::{CalibRawApp, PreviewQuality, SetupSection, SetupStep};
 use crate::ui::settings::Settings;
 use eframe::egui;
+use egui_phosphor::bold;
 
 use crate::i18n::{tr, tr_fmt};
 
@@ -9,6 +10,8 @@ enum OnboardingAction {
     Back,
     Next,
     Finish,
+    /// Finishes without the system's prompt for the notification permission.
+    FinishWithoutNotifications,
 }
 
 /// Where the open page is among setup's pages.
@@ -39,7 +42,13 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut CalibRawApp) {
         .show_with_footer(
             ctx,
             |ui| show_step_body(ui, app, &sections, position),
-            |ui| action = show_navigation(ui, position),
+            |ui| {
+                action = if step == SetupStep::Notifications {
+                    show_notification_answers(ui, position)
+                } else {
+                    show_navigation(ui, position)
+                };
+            },
         );
 
     match action {
@@ -53,7 +62,8 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut CalibRawApp) {
                 flow.next();
             }
         }
-        Some(OnboardingAction::Finish) => app.finish_setup(),
+        Some(OnboardingAction::Finish) => app.finish_setup(true),
+        Some(OnboardingAction::FinishWithoutNotifications) => app.finish_setup(false),
         None => {}
     }
 }
@@ -104,6 +114,7 @@ fn show_section_body(ui: &mut egui::Ui, app: &mut CalibRawApp, section: SetupSec
         SetupSection::ExportNames => show_export_names(ui, app),
         SetupSection::UpdateChecks => show_update_checks(ui, app),
         SetupSection::Discord => show_discord(ui, app),
+        SetupSection::Notifications => show_notifications(ui),
     }
 }
 
@@ -244,6 +255,65 @@ fn show_update_checks(ui: &mut egui::Ui, app: &mut CalibRawApp) {
     }
 }
 
+/// The tasks that notify: whatever shows a progress dialog
+/// (`app::task_service`).
+fn show_notifications(ui: &mut egui::Ui) {
+    let tasks = [
+        (bold::EXPORT, tr("Exports and Edit Replays")),
+        (bold::STACK, tr("HDR merges, panoramas and focus stacks")),
+        (
+            bold::SPARKLE,
+            tr("AI masks, AI denoise, Remove and AI model downloads"),
+        ),
+        (
+            bold::DOWNLOAD_SIMPLE,
+            tr("Photo imports and edits to several photos"),
+        ),
+    ];
+    ui.scope(|ui| {
+        // Lines of text, not controls to touch.
+        ui.spacing_mut().interact_size.y = 0.0;
+        for (icon, task) in tasks {
+            ui.horizontal(|ui| {
+                let size = ui.text_style_height(&egui::TextStyle::Body);
+                let (frame, _) =
+                    ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+                moduwu_design::Glyph::from(icon).paint_in(
+                    ui.painter(),
+                    frame,
+                    size,
+                    ui.visuals().weak_text_color(),
+                );
+                ui.add(egui::Label::new(task).wrap());
+            });
+        }
+    });
+    ui.add_space(moduwu_design::SPACE_SM);
+    ui.label(tr(
+        "CalibRaw only notifies you about tasks like these, and they also run without notifications. Android asks for your permission next. You can change it later in Android's settings.",
+    ));
+}
+
+/// The notification page's footer: on to the system's permission prompt, or
+/// past it. Android wants every such explanation to offer a way out:
+/// <https://developer.android.com/training/permissions/requesting#principles>
+fn show_notification_answers(
+    ui: &mut egui::Ui,
+    position: PagePosition,
+) -> Option<OnboardingAction> {
+    // Footer actions are added primary first.
+    let ask = moduwu_design::primary_action_button(ui, tr("Continue")).clicked();
+    let decline = moduwu_design::secondary_button(ui, tr("Not now")).clicked();
+    let back = position.has_previous && moduwu_design::secondary_button(ui, tr("Back")).clicked();
+    if ask {
+        Some(OnboardingAction::Finish)
+    } else if decline {
+        Some(OnboardingAction::FinishWithoutNotifications)
+    } else {
+        back.then_some(OnboardingAction::Back)
+    }
+}
+
 fn show_navigation(ui: &mut egui::Ui, position: PagePosition) -> Option<OnboardingAction> {
     // Footer actions are added primary first.
     let (label, next) = if position.has_next {
@@ -270,6 +340,7 @@ impl SetupStep {
             Self::Performance => tr("Preview & performance"),
             Self::Editing => tr("Editing"),
             Self::Privacy => tr("Privacy"),
+            Self::Notifications => tr("Notifications"),
         }
     }
 }
@@ -285,6 +356,7 @@ impl SetupSection {
             Self::CameraProfiles => tr("Camera profiles"),
             Self::UpdateChecks => tr("GitHub update checks"),
             Self::Discord => tr("Discord Rich Presence"),
+            Self::Notifications => tr("Notifications"),
         }
     }
 
@@ -310,6 +382,9 @@ impl SetupSection {
             Self::UpdateChecks => "",
             Self::Discord => {
                 tr("Choose whether Discord may show that you are browsing or editing in CalibRaw.")
+            }
+            Self::Notifications => {
+                tr("Long tasks go on while you use another app. A notification then shows their progress, and another tells you when they are done. CalibRaw uses notifications for:")
             }
         }
     }

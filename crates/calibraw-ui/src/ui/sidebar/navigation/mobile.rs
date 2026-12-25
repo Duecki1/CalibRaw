@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::ui::components::tool_tab::{tool_tab, tool_tab_width};
 use crate::ui::swipe::{self, Swipe, SwipeRule};
 use eframe::egui::Rect;
 use moduwu_design::ScrollFade;
@@ -102,14 +103,16 @@ impl Sidebar {
         let show_labels = app.preferences.show_develop_navigation_labels;
         let rect = ui.max_rect().shrink2(egui::vec2(0.0, BAR_PADDING));
         anchors::mark(ui, Anchor::ToolNavigation, rect);
-        let width = rect.width() / SidebarTab::EDITING_TOOLS.len() as f32;
+        let widths = Self::tool_tab_widths(ui, rect.width(), show_labels);
+        let mut left = rect.left();
         for (index, tab) in SidebarTab::EDITING_TOOLS.into_iter().enumerate() {
             let item = Rect::from_min_size(
-                egui::pos2(rect.left() + width * index as f32, rect.top()),
-                egui::vec2(width, rect.height()),
+                egui::pos2(left, rect.top()),
+                egui::vec2(widths[index], rect.height()),
             );
+            left = item.right();
             let mut item_ui = ui.new_child(egui::UiBuilder::new().max_rect(item).id_salt(index));
-            if moduwu_design::rail_item(
+            if tool_tab(
                 &mut item_ui,
                 tab.glyph(),
                 show_labels.then(|| tab.short_label()),
@@ -121,6 +124,30 @@ impl Sidebar {
                 app.dispatch_action(AppAction::SelectSidebarTab(tab));
             }
         }
+    }
+
+    /// How `width` divides among the editing tools: evenly, except that a
+    /// tool whose label needs more takes it from the others, as far as they
+    /// can spare it.
+    fn tool_tab_widths(
+        ui: &Ui,
+        width: f32,
+        show_labels: bool,
+    ) -> [f32; SidebarTab::EDITING_TOOLS.len()] {
+        let count = SidebarTab::EDITING_TOOLS.len();
+        let even = width / count as f32;
+        if !show_labels {
+            return [even; SidebarTab::EDITING_TOOLS.len()];
+        }
+        let needed = SidebarTab::EDITING_TOOLS.map(|tab| tool_tab_width(ui, tab.short_label()));
+        let wide = |needed: &f32| *needed > even;
+        let taken: f32 = needed.iter().copied().filter(wide).sum();
+        let others = needed.iter().filter(|needed| !wide(needed)).count();
+        let share = (width - taken) / others.max(1) as f32;
+        if needed.iter().any(|needed| !wide(needed) && *needed > share) || share <= 0.0 {
+            return [even; SidebarTab::EDITING_TOOLS.len()];
+        }
+        needed.map(|needed| if wide(&needed) { needed } else { share })
     }
 
     /// The tabs of Edit or Masks: a scrolling row of the tool's sections
@@ -534,7 +561,7 @@ impl Sidebar {
         ui.add_space(BAR_PADDING);
         let top = ui.cursor().top();
         for tab in SidebarTab::EDITING_TOOLS {
-            if moduwu_design::rail_item(
+            if tool_tab(
                 ui,
                 tab.glyph(),
                 show_labels.then(|| tab.short_label()),

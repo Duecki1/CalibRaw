@@ -535,6 +535,11 @@ its dialog closes, before the autosave reports itself in the same place. Only ex
 error in its dialog. `TaskService` picks one of the two on Java's main thread,
 where the activity's state cannot change meanwhile.
 
+From Android 13 on, notifications need a permission. Setup's Notifications
+page explains them, and only its Continue has Android ask
+(`Platform::answer_notification_explanation`); no task asks by itself. The
+service runs without the permission too.
+
 A task that needs the person (the AI consent dialog) stops the service with a
 notification that says so. If Android ends the process nevertheless, the
 restarted service announces the interrupted task; it does not resume it.

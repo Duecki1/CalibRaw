@@ -1,6 +1,7 @@
 //! The picker of the tools that select an area, shared by Remove and
 //! Refine.
 
+use super::tool_tab::tool_tab;
 use crate::app::AreaTool;
 use eframe::egui::Ui;
 
@@ -15,8 +16,7 @@ pub(crate) fn area_tool_picker(
     ui.columns(tools.len().max(1), |columns| {
         for (column, &tool) in columns.iter_mut().zip(tools) {
             let label = tool.label();
-            if moduwu_design::rail_item(column, tool.icon(), Some(label), label, tool == current)
-                .clicked()
+            if tool_tab(column, tool.icon(), Some(label), label, tool == current).clicked()
                 && tool != current
             {
                 picked = Some(tool);

@@ -1,5 +1,6 @@
 use calibraw_core::pipeline::{
-    rasterize_brush_dabs, BrushDab, MaskGeometry, MaskImage, MaskKind, MaskStack, PathPoint,
+    rasterize_brush_dabs, BrushDab, MaskGeometry, MaskImage, MaskKind, MaskNames, MaskStack,
+    PathPoint,
 };
 use std::hint::black_box;
 use std::time::Instant;
@@ -90,7 +91,9 @@ fn generated_mask() -> MaskStack {
         })
         .collect();
     let mut stack = MaskStack::default();
-    stack.add_mask(MaskKind::Subject).unwrap();
+    stack
+        .add_mask(MaskKind::Subject, &MaskNames::ENGLISH)
+        .unwrap();
     stack.masks[0].components[0].geometry = MaskGeometry::Ai {
         mask: MaskImage::new(WIDTH, HEIGHT, pixels),
         grow: 0.15,
@@ -101,7 +104,7 @@ fn generated_mask() -> MaskStack {
 
 fn path_mask() -> MaskStack {
     let mut stack = MaskStack::default();
-    stack.add_mask(MaskKind::Path).unwrap();
+    stack.add_mask(MaskKind::Path, &MaskNames::ENGLISH).unwrap();
     stack.masks[0].components[0].geometry = MaskGeometry::Path {
         points: vec![
             PathPoint {

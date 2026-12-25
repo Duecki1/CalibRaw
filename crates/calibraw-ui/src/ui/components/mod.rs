@@ -14,3 +14,4 @@ pub(crate) mod point_color;
 pub(crate) mod preview_list;
 pub(crate) mod spinner;
 pub(crate) mod tone_curve_editor;
+pub(crate) mod tool_tab;

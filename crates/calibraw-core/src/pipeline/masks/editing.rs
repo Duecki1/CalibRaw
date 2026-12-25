@@ -3,12 +3,12 @@
 use super::*;
 
 impl MaskStack {
-    pub fn add_mask(&mut self, kind: MaskKind) -> Option<(usize, usize)> {
+    pub fn add_mask(&mut self, kind: MaskKind, names: &MaskNames) -> Option<(usize, usize)> {
         if self.masks.len() >= MAX_LOCAL_MASKS || !kind.is_available() {
             return None;
         }
         let mask_index = self.masks.len();
-        self.masks.push(LocalMask::new(kind, mask_index + 1));
+        self.masks.push(LocalMask::new(kind, mask_index + 1, names));
         self.select_mask(mask_index);
         Some((mask_index, 0))
     }
@@ -17,6 +17,7 @@ impl MaskStack {
         &mut self,
         kind: MaskKind,
         combine: MaskCombineMode,
+        names: &MaskNames,
     ) -> Option<(usize, usize)> {
         if !kind.is_available() {
             return None;
@@ -27,7 +28,8 @@ impl MaskStack {
             return None;
         }
         let component_index = mask.components.len();
-        mask.components.push(MaskComponent::new(kind, combine));
+        mask.components
+            .push(MaskComponent::new(kind, combine, (names.component)(kind)));
         self.selected_component = Some(component_index);
         Some((mask_index, component_index))
     }
@@ -37,6 +39,7 @@ impl MaskStack {
         &mut self,
         mask_index: usize,
         component_index: usize,
+        names: &MaskNames,
     ) -> Option<usize> {
         if self.selected_mask != Some(mask_index) {
             return None;
@@ -58,7 +61,7 @@ impl MaskStack {
             strokes.clear();
         }
         let combine = component.combine;
-        let (_, new_index) = self.add_component(MaskKind::Object, combine)?;
+        let (_, new_index) = self.add_component(MaskKind::Object, combine, names)?;
         self.masks[mask_index].components[new_index].geometry = geometry;
         Some(new_index)
     }
@@ -131,14 +134,14 @@ impl MaskStack {
         true
     }
 
-    pub fn delete_mask(&mut self, mask_index: usize) -> bool {
+    pub fn delete_mask(&mut self, mask_index: usize, names: &MaskNames) -> bool {
         if mask_index >= self.masks.len() {
             return false;
         }
         self.masks.remove(mask_index);
         for (number, mask) in self.masks.iter_mut().enumerate() {
-            if mask.name.starts_with("Mask ") {
-                mask.name = format!("Mask {}", number + 1);
+            if let Some(name) = names.renumbered(&mask.name, number + 1) {
+                mask.name = name;
             }
         }
         if self.masks.is_empty() {
@@ -164,11 +167,11 @@ impl MaskStack {
         true
     }
 
-    pub fn duplicate_mask(&mut self, mask_index: usize, invert: bool) -> bool {
+    pub fn duplicate_mask(&mut self, mask_index: usize, invert: bool, names: &MaskNames) -> bool {
         let Some(mask) = self.masks.get(mask_index).cloned() else {
             return false;
         };
-        self.insert_mask_copy(mask_index, mask, invert)
+        self.insert_mask_copy(mask_index, mask, invert, names)
     }
 
     pub fn insert_mask_copy(
@@ -176,11 +179,12 @@ impl MaskStack {
         mask_index: usize,
         mut mask: LocalMask,
         invert: bool,
+        names: &MaskNames,
     ) -> bool {
         if self.masks.len() >= MAX_LOCAL_MASKS || mask_index >= self.masks.len() {
             return false;
         }
-        mask.name = copied_name(&mask.name, |candidate| {
+        mask.name = names.copy_of(&mask.name, |candidate| {
             self.masks.iter().any(|mask| mask.name == candidate)
         });
         if invert {
@@ -198,6 +202,7 @@ impl MaskStack {
         mask_index: usize,
         component_index: usize,
         invert: bool,
+        names: &MaskNames,
     ) -> bool {
         let Some(component) = self
             .masks
@@ -207,7 +212,7 @@ impl MaskStack {
         else {
             return false;
         };
-        self.insert_component_copy(mask_index, component_index, component, invert)
+        self.insert_component_copy(mask_index, component_index, component, invert, names)
     }
 
     pub fn insert_component_copy(
@@ -216,6 +221,7 @@ impl MaskStack {
         component_index: usize,
         mut component: MaskComponent,
         invert: bool,
+        names: &MaskNames,
     ) -> bool {
         let Some(mask) = self.masks.get_mut(mask_index) else {
             return false;
@@ -224,7 +230,7 @@ impl MaskStack {
         {
             return false;
         }
-        component.name = copied_name(&component.name, |candidate| {
+        component.name = names.copy_of(&component.name, |candidate| {
             mask.components
                 .iter()
                 .any(|component| component.name == candidate)

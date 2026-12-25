@@ -967,7 +967,9 @@ impl CalibRawApp {
         }
         let mut components = vec![(mask_index, component_index)];
         for part in others {
-            let Some((new_mask, new_component)) = candidate.add_mask(MaskKind::Person) else {
+            let Some((new_mask, new_component)) =
+                candidate.add_mask(MaskKind::Person, &mask_names())
+            else {
                 self.report_error(
                     ErrorKind::EditNotApplied,
                     tr_fmt("The parts were not separated: a photo holds at most {MAX_LOCAL_MASKS} mask groups.", &[("MAX_LOCAL_MASKS", &MAX_LOCAL_MASKS)]),
@@ -975,7 +977,7 @@ impl CalibRawApp {
                 return;
             };
             let group = &mut candidate.masks[new_mask];
-            group.common.rename(part.label());
+            group.common.rename(tr(part.label()));
             group.components[new_component].geometry = MaskGeometry::Person {
                 anchors: anchors.clone(),
                 parts: BTreeSet::from([part]),
