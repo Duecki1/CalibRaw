@@ -2348,6 +2348,7 @@
   "on the GPU and CPU": "GPUとCPUで実行",
   "GPU AI is off": "GPU AIはオフです",
   "GPU AI paused after a GPU failure": "GPUの障害後にGPU AIを一時停止中",
+  "no GPU driver found": "GPUドライバーが見つかりません",
   "no GPU support in the AI runtime": "AIランタイムにGPU対応がありません",
   "needs {needed} GB of GPU memory, {free} GB free": "GPUメモリが{needed} GB必要、空き{free} GB",
   "the GPU ran out of memory": "GPUのメモリが不足しました",

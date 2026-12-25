@@ -2348,6 +2348,7 @@
   "on the GPU and CPU": "在 GPU 和 CPU 上",
   "GPU AI is off": "GPU AI 已關閉",
   "GPU AI paused after a GPU failure": "GPU 故障後 GPU AI 已暫停",
+  "no GPU driver found": "找不到 GPU 驅動程式",
   "no GPU support in the AI runtime": "AI 執行環境不支援 GPU",
   "needs {needed} GB of GPU memory, {free} GB free": "需要 {needed} GB GPU 記憶體，可用 {free} GB",
   "the GPU ran out of memory": "GPU 記憶體不足",

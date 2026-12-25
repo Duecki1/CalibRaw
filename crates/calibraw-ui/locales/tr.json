@@ -2348,6 +2348,7 @@
   "on the GPU and CPU": "GPU ve CPU'da",
   "GPU AI is off": "GPU yapay zekâsı kapalı",
   "GPU AI paused after a GPU failure": "GPU hatasından sonra GPU yapay zekâsı duraklatıldı",
+  "no GPU driver found": "GPU sürücüsü bulunamadı",
   "no GPU support in the AI runtime": "yapay zekâ çalışma ortamında GPU desteği yok",
   "needs {needed} GB of GPU memory, {free} GB free": "{needed} GB GPU belleği gerekir, {free} GB boş",
   "the GPU ran out of memory": "GPU belleği tükendi",

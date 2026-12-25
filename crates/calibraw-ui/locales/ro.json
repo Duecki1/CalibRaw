@@ -2348,6 +2348,7 @@
   "on the GPU and CPU": "pe GPU și CPU",
   "GPU AI is off": "AI pe GPU este oprită",
   "GPU AI paused after a GPU failure": "AI pe GPU întreruptă după o defecțiune a GPU-ului",
+  "no GPU driver found": "nu s-a găsit niciun driver GPU",
   "no GPU support in the AI runtime": "fără suport GPU în mediul AI",
   "needs {needed} GB of GPU memory, {free} GB free": "necesită {needed} GB de memorie GPU, {free} GB liberi",
   "the GPU ran out of memory": "GPU-ul a rămas fără memorie",

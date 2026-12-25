@@ -2342,6 +2342,7 @@
   "on the GPU and CPU": "GPU와 CPU에서 실행",
   "GPU AI is off": "GPU AI가 꺼져 있음",
   "GPU AI paused after a GPU failure": "GPU 오류 후 GPU AI 일시 중지됨",
+  "no GPU driver found": "GPU 드라이버를 찾을 수 없음",
   "no GPU support in the AI runtime": "AI 런타임에 GPU 지원 없음",
   "needs {needed} GB of GPU memory, {free} GB free": "GPU 메모리 {needed}GB 필요, {free}GB 사용 가능",
   "the GPU ran out of memory": "GPU 메모리가 부족했음",

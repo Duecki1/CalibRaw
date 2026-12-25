@@ -2348,6 +2348,7 @@
   "on the GPU and CPU": "sur le GPU et le CPU",
   "GPU AI is off": "l’IA sur GPU est désactivée",
   "GPU AI paused after a GPU failure": "IA sur GPU suspendue après une panne du GPU",
+  "no GPU driver found": "aucun pilote de GPU trouvé",
   "no GPU support in the AI runtime": "pas de prise en charge du GPU dans le moteur d’IA",
   "needs {needed} GB of GPU memory, {free} GB free": "nécessite {needed} Go de mémoire GPU, {free} Go libres",
   "the GPU ran out of memory": "le GPU a manqué de mémoire",

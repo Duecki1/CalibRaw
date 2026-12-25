@@ -64,7 +64,8 @@ fn acceleration_setting() -> bool {
 }
 
 /// Whether new sessions may use a GPU provider: GPU AI is on and was not
-/// switched off after a lost GPU.
+/// switched off after a lost GPU, and the editor's adapter is not a software
+/// renderer.
 pub fn ai_acceleration_enabled() -> bool {
     acceleration_settings().usable()
 }
@@ -74,12 +75,13 @@ pub fn ai_acceleration_enabled() -> bool {
 struct AccelerationSettings {
     enabled: bool,
     quarantined: bool,
+    software_gpu: bool,
     gpu_build: bool,
 }
 
 impl AccelerationSettings {
     fn usable(self) -> bool {
-        self.enabled && !self.quarantined
+        self.enabled && !self.quarantined && !self.software_gpu
     }
 
     fn with_providers(
@@ -90,6 +92,7 @@ impl AccelerationSettings {
         AccelerationState {
             enabled: self.enabled,
             quarantined: self.quarantined,
+            software_gpu: self.software_gpu,
             gpu_build: self.gpu_build,
             providers,
             out_of_memory,
@@ -101,6 +104,7 @@ fn acceleration_settings() -> AccelerationSettings {
     AccelerationSettings {
         enabled: acceleration_setting(),
         quarantined: failure::quarantined(),
+        software_gpu: editor_gpu().is_some_and(|gpu| gpu.device_type() == wgpu::DeviceType::Cpu),
         gpu_build: !(crate::config::runtime_source() == RuntimeSource::Automatic
             && crate::runtime::automatic_runtime_lacks_gpu_build()),
     }

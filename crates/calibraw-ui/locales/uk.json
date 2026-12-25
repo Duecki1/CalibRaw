@@ -2348,6 +2348,7 @@
   "on the GPU and CPU": "на GPU і CPU",
   "GPU AI is off": "ШІ на GPU вимкнено",
   "GPU AI paused after a GPU failure": "ШІ на GPU призупинено після збою GPU",
+  "no GPU driver found": "драйвер GPU не знайдено",
   "no GPU support in the AI runtime": "у середовищі ШІ немає підтримки GPU",
   "needs {needed} GB of GPU memory, {free} GB free": "потрібно {needed} ГБ пам’яті GPU, вільно {free} ГБ",
   "the GPU ran out of memory": "GPU забракло пам’яті",

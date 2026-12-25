@@ -2348,6 +2348,7 @@
   "on the GPU and CPU": "auf GPU und CPU",
   "GPU AI is off": "GPU-KI ist aus",
   "GPU AI paused after a GPU failure": "GPU-KI nach einem GPU-Fehler pausiert",
+  "no GPU driver found": "kein GPU-Treiber gefunden",
   "no GPU support in the AI runtime": "keine GPU-Unterstützung in der KI-Laufzeit",
   "needs {needed} GB of GPU memory, {free} GB free": "braucht {needed} GB GPU-Speicher, {free} GB frei",
   "the GPU ran out of memory": "der GPU ging der Speicher aus",

@@ -2348,6 +2348,7 @@
   "on the GPU and CPU": "на GPU и CPU",
   "GPU AI is off": "ИИ на GPU выключен",
   "GPU AI paused after a GPU failure": "ИИ на GPU приостановлен после сбоя GPU",
+  "no GPU driver found": "драйвер GPU не найден",
   "no GPU support in the AI runtime": "в среде ИИ нет поддержки GPU",
   "needs {needed} GB of GPU memory, {free} GB free": "нужно {needed} ГБ памяти GPU, свободно {free} ГБ",
   "the GPU ran out of memory": "GPU не хватило памяти",

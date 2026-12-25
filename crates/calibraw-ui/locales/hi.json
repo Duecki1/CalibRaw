@@ -2348,6 +2348,7 @@
   "on the GPU and CPU": "GPU और CPU पर",
   "GPU AI is off": "GPU AI बंद है",
   "GPU AI paused after a GPU failure": "GPU विफल होने के बाद GPU AI रोका गया",
+  "no GPU driver found": "कोई GPU ड्राइवर नहीं मिला",
   "no GPU support in the AI runtime": "AI रनटाइम में GPU सपोर्ट नहीं",
   "needs {needed} GB of GPU memory, {free} GB free": "{needed} GB GPU मेमोरी चाहिए, {free} GB खाली",
   "the GPU ran out of memory": "GPU की मेमोरी खत्म हो गई",
