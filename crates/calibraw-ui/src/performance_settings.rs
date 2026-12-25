@@ -306,6 +306,9 @@ pub(crate) struct PerformanceSettings {
     pub camera_profile_folder: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera_profile_folder_label: Option<String>,
+    /// The folder whose LUTs are used where they are.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub lut_folder: Option<crate::app::LutFolderSetting>,
     pub camera_profile_auto_detect: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_camera_profile: Option<PathBuf>,
@@ -907,6 +910,7 @@ impl PerformanceSettings {
             camera_profile_mode: CameraProfileMode::default(),
             camera_profile_folder: None,
             camera_profile_folder_label: None,
+            lut_folder: None,
             // Folder storage finds profiles in the standard folders;
             // a media library imports them instead.
             camera_profile_auto_detect: caps.has_folders(),

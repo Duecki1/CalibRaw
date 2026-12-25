@@ -3,7 +3,7 @@
 //! device does not hold the UI.
 
 use super::*;
-use crate::app::effect_graphics::{staged_file_name, staged_files};
+use crate::app::effect_graphics::{left_out_message, staged_file_name, staged_files};
 use crate::presets::PresetError;
 
 /// Both preset formats in one import filter, so users see every preset file
@@ -91,6 +91,7 @@ impl CalibRawApp {
                     })
                     .collect())
             },
+            0,
             || {},
         );
     }
@@ -103,8 +104,8 @@ impl CalibRawApp {
                 return;
             };
             match result {
-                crate::platform::StagedFilesResult::Staged(folder) => {
-                    self.import_staged_presets(folder);
+                crate::platform::StagedFilesResult::Staged { folder, left_out } => {
+                    self.import_staged_presets(folder, left_out);
                 }
                 crate::platform::StagedFilesResult::Cancelled => {}
                 crate::platform::StagedFilesResult::Failed(error) => {
@@ -116,7 +117,7 @@ impl CalibRawApp {
 
     /// Imports the files a platform picker copied into `folder`, then
     /// deletes the folder.
-    fn import_staged_presets(&mut self, folder: PathBuf) {
+    fn import_staged_presets(&mut self, folder: PathBuf, left_out: usize) {
         let staged = folder.clone();
         self.start_preset_import(
             move || {
@@ -128,6 +129,7 @@ impl CalibRawApp {
                     })
                     .collect())
             },
+            left_out,
             move || {
                 if let Err(error) = std::fs::remove_dir_all(&folder) {
                     log::warn!("could not delete the preset import folder: {error}");
@@ -137,10 +139,11 @@ impl CalibRawApp {
     }
 
     /// Imports the presets `source` names on a worker, then runs `cleanup`
-    /// there.
+    /// there. `left_out` counts the picked files it does not name.
     fn start_preset_import(
         &mut self,
         source: impl FnOnce() -> Result<Vec<PickedPreset>, String> + Send + 'static,
+        left_out: usize,
         cleanup: impl FnOnce() + Send + 'static,
     ) {
         let folder = match self.presets.folder() {
@@ -151,7 +154,12 @@ impl CalibRawApp {
             }
         };
         let import = move || {
-            let outcome = source().and_then(|files| import_presets(&folder, &files));
+            let outcome = source()
+                .and_then(|files| import_presets(&folder, &files))
+                .map(|mut outcome| {
+                    outcome.failures.extend(left_out_message(left_out));
+                    outcome
+                });
             cleanup();
             outcome
         };

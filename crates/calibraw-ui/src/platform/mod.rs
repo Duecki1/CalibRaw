@@ -49,10 +49,10 @@ pub(crate) use graphics::{PROCESSING_DRIVER_INSTALL_HINT, PROCESSING_GRAPHICS_AP
 pub(crate) use keyboard_layout::KeyboardLayout;
 pub(crate) use locale::preferred_languages;
 pub(crate) use service::{
-    CameraProfileFolderResult, DocumentSaveResult, EditInSupport, ExportFolderPick,
-    ExportPublishResult, ImportProgress, ImportedLibraryDocument, LibraryDocument, LibraryFolder,
-    LinkFolderResult, LinkedFolder, ListedSidecar, OpenRequest, PhotoFolderAccess, PickedFolder,
-    PickerResult, Platform, PublishFolder, PublishedExport, ReplayVideoEncoder, StagedFilesResult,
+    CameraProfileFolderResult, DocumentSaveResult, EditInSupport, ExportPublishResult, FolderPick,
+    ImportProgress, ImportedLibraryDocument, LibraryDocument, LibraryFolder, LinkFolderResult,
+    LinkedFolder, ListedSidecar, OpenRequest, PhotoFolderAccess, PickedFolder, PickerResult,
+    Platform, PublishFolder, PublishedExport, ReplayVideoEncoder, StagedFilesResult,
     TaskNotification, TaskOutcome,
 };
 

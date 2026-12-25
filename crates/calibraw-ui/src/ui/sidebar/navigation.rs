@@ -4,6 +4,7 @@ use super::*;
 use crate::app::{AreaPicker, FILM_NEGATIVE_CARD_TITLE};
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{CameraProfileChoice, CardSwitch, ProfileToneCurve};
+use crate::ui::components::lut_browser::{CurrentLut, LutSelection};
 use crate::ui::components::preview_list::{preview_combo, PreviewListItem};
 use crate::ui::photo_contents;
 use moduwu_design::ScrollFade;
@@ -969,21 +970,54 @@ impl Sidebar {
         // Disabled until the opening photo can render a choice.
         let loading = photo_contents::loading(app);
         let opacity = ui.opacity();
+        let missing = !loading && app.look_lut_not_found();
+        let running = app.luts.shows_import_progress(ui.ctx());
+        // Taken out while the card borrows the LUTs it shows.
+        let mut browser = std::mem::take(&mut app.luts.browser);
+        let look = app.develop.look_lut.as_ref();
+        // Named by the folder's own name, or by the linked folder's label.
+        let destination = app.luts.import_folder(&browser).map(|path| {
+            match (path.rsplit('/').next(), &app.preferences.lut_folder) {
+                (Some("") | None, Some(linked)) => linked.label.clone(),
+                (name, _) => name.unwrap_or_default().to_owned(),
+            }
+        });
+        let view = look_lut::LookLutView {
+            look,
+            on: app.develop.exposure.card_on(CardSwitch::Lut),
+            catalog: app.luts.catalog(),
+            selection: LutSelection {
+                current: look.map(|look| CurrentLut {
+                    id: look.id,
+                    name: &look.name,
+                    missing,
+                }),
+                picking: app.luts.picking_for_photo(),
+            },
+            search: match app.luts.search_progress() {
+                Some(fraction) => look_lut::MissingLutSearch::Running(fraction),
+                None if missing && app.luts.linked_folder().is_some() => {
+                    look_lut::MissingLutSearch::Offered
+                }
+                None => look_lut::MissingLutSearch::Unavailable,
+            },
+            import: app
+                .luts
+                .is_available()
+                .then_some(look_lut::LutImportButton {
+                    enabled: app.luts.can_import(),
+                    running,
+                    folder: destination.as_deref(),
+                }),
+            layout,
+        };
         let response = ui
             .add_enabled_ui(!loading, |ui| {
                 photo_contents::keep_opacity(ui, opacity);
-                Self::show_look_lut(
-                    ui,
-                    &look_lut::LookLutView {
-                        look: app.develop.look_lut.as_ref(),
-                        on: app.develop.exposure.card_on(CardSwitch::Lut),
-                        entries: app.luts.entries(),
-                        can_import: app.luts.is_available(),
-                        layout,
-                    },
-                )
+                Self::show_look_lut(ui, &mut browser, &view)
             })
             .inner;
+        app.luts.browser = browser;
         if loading {
             return;
         }
@@ -991,9 +1025,11 @@ impl Sidebar {
             app.luts.hover.request(choice);
         }
         match response.action {
-            Some(look_lut::LookLutAction::Select(id)) => app.select_look_lut(id),
+            Some(look_lut::LookLutAction::Select(choice)) => app.select_look_lut(choice),
             Some(look_lut::LookLutAction::Amount(amount)) => app.set_look_lut_amount(amount),
-            Some(look_lut::LookLutAction::Import) => app.choose_lut_files_to_import(true),
+            Some(look_lut::LookLutAction::Import) => app.import_luts_for_photo(),
+            Some(look_lut::LookLutAction::Search) => app.search_lut_folder(),
+            Some(look_lut::LookLutAction::CancelSearch) => app.luts.cancel_search(),
             Some(look_lut::LookLutAction::Toggle) => {
                 let on = app.develop.exposure.card_on(CardSwitch::Lut);
                 app.set_card_on(CardSwitch::Lut, !on);

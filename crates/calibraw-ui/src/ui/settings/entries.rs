@@ -311,6 +311,8 @@ const COLOR_LENS: &[Setting] = &[
     ),
     Setting::view("luts", "Color profiles & LUTs", "LUT", Settings::show_luts)
         .when(|app| app.luts.is_available() || app.luts.failure().is_some()),
+    Setting::view("lut-folder", "LUT folder", "LUT", Settings::show_lut_folder)
+        .when(|app| app.caps().lut_folder && app.luts.is_available()),
     Setting::view(
         "lens",
         "Automatic lens correction",

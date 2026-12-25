@@ -425,7 +425,10 @@ mod presets;
 pub(crate) use library_adjustments::{
     EditTransfer, EditTransferOrigin, LibraryEditTransferOutcome, LibraryJob,
 };
-pub(crate) use luts::{missing_look_lut_notice, LutState, LOOK_LUT_CARD_TITLE};
+pub(crate) use luts::{
+    missing_look_lut_notice, LutChoice, LutFolderSetting, LutFolderStatus, LutRef, LutState,
+    LOOK_LUT_CARD_TITLE,
+};
 use presets::{fade_preset_edits, PresetEndpoints};
 pub(crate) use presets::{
     GroupDialogMode, PresetAmount, PresetEditor, PresetEditorMode, PresetState,

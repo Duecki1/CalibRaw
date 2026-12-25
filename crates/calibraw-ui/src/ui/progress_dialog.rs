@@ -24,6 +24,26 @@ pub(crate) enum ProgressCancel {
     Unavailable,
 }
 
+/// What the notification of a finished task says (`app::task_service`): a
+/// title that names the result, above a text from where the variant says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TaskDone {
+    /// The name of the open photo, which the task changed.
+    OpenPhoto(&'static str),
+    /// The notice the task leaves, such as where an export was saved.
+    Notice(&'static str),
+    /// The status the task leaves in the Library.
+    LibraryStatus(&'static str),
+}
+
+impl TaskDone {
+    pub(crate) const fn title(self) -> &'static str {
+        match self {
+            Self::OpenPhoto(title) | Self::Notice(title) | Self::LibraryStatus(title) => title,
+        }
+    }
+}
+
 /// What the first [`ProgressDialog`] of a frame shows. The notification of a
 /// running task repeats it (`app::task_service`), so every task with a dialog
 /// has one.
@@ -34,6 +54,7 @@ pub(crate) struct ShownProgress {
     pub(crate) fraction: Option<f32>,
     pub(crate) cancel: ProgressCancel,
     pub(crate) data_sync: bool,
+    pub(crate) done: TaskDone,
 }
 
 impl ShownProgress {
@@ -88,6 +109,7 @@ pub(crate) struct ProgressDialog<'a> {
     /// failed; shown in the warning colour below the detail.
     pub(crate) warning: Option<&'a str>,
     pub(crate) tip: ProgressTipView,
+    pub(crate) done: TaskDone,
 }
 
 impl ProgressDialog<'_> {
@@ -101,6 +123,7 @@ impl ProgressDialog<'_> {
             cancel,
             warning,
             tip,
+            done,
         } = self;
         let stopping = cancel == ProgressCancel::Stopping;
         let body = |ui: &mut Ui| {
@@ -169,6 +192,7 @@ impl ProgressDialog<'_> {
                 cancel
             },
             data_sync: progress.data_sync,
+            done,
         }
         .note(ctx);
         // The bar eases and the tips take turns between progress events.

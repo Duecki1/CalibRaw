@@ -10,7 +10,7 @@ use super::*;
 
 use crate::export_folders::PublishedExportLocation;
 use crate::i18n::{tr, tr_fmt};
-use crate::platform::{ExportFolderPick, PhotoFolderAccess, PublishFolder};
+use crate::platform::{FolderPick, PhotoFolderAccess, PublishFolder};
 
 impl CalibRawApp {
     /// The Export folder setting where exports are published; always the
@@ -60,11 +60,11 @@ impl CalibRawApp {
                 continue;
             };
             match pick {
-                ExportFolderPick::Picked(folder) => {
+                FolderPick::Picked(folder) => {
                     self.resume_export(request, TaskLocation::Picked(folder), frame);
                 }
-                ExportFolderPick::Cancelled => {}
-                ExportFolderPick::Failed(error) => self.report_error(
+                FolderPick::Cancelled => {}
+                FolderPick::Failed(error) => self.report_error(
                     ErrorKind::Export,
                     tr_fmt("Could not use the folder: {error}", &[("error", &error)]),
                 ),

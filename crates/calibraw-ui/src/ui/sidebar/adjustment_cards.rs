@@ -196,7 +196,7 @@ fn card_explainer(title: &'static str, name: &'static str) -> Option<Explainer> 
             Icon::Curve.into(),
             tr("Reshapes the tones, or one color channel, with a curve."),
         ),
-        "LUT" => (Icon::Cube.into(), tr("Gives the photo the look of a LUT you import.")),
+        "LUT" => (Icon::Cube.into(), tr("Gives the photo the look of a LUT.")),
         "Color" => (
             Icon::Droplet.into(),
             tr("Sets the white balance and how strong the colors are."),

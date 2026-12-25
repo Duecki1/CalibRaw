@@ -1,10 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon's sword as a silhouette, drawn on that icon's pixel grid and turned to
+     fill the square, as upright it is too thin at this size. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M12,2 L21,22 L17.2,22 L15.2,17 L8.8,17 L6.8,22 L3,22 Z M10.2,13.5 L13.8,13.5 L12,8.8 Z" />
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <group
+        android:pivotX="8"
+        android:pivotY="22"
+        android:rotation="45"
+        android:scaleX="1.3"
+        android:scaleY="1.3"
+        android:translateX="16"
+        android:translateY="2">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M7,0 H9 V1 H10 V18 H11 V19 H12 V25 H11 V26 H10 V32 H13 V31 H15 V32 H16 V34 H15 V35 H14 V36 H10 V41 H11 V43 H10 V44 H6 V43 H5 V41 H6 V36 H2 V35 H1 V34 H0 V32 H1 V31 H3 V32 H6 V26 H5 V25 H4 V19 H5 V18 H6 V1 H7 Z M7,21 V23 H9 V21 Z" />
+    </group>
 </vector>

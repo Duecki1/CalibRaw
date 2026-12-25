@@ -644,8 +644,10 @@ canvases, mask cards, and colour controls in their existing components.
   (`ui/background_tasks.rs`), not a dialog. Work that edits the open document,
   such as AI masks and denoise, keeps its blocking progress dialog.
   Where long tasks run in a service (Android), exports and merges show that
-  dialog too, and the notification mirrors it: title, phase, share and Cancel,
-  so word them to be read outside the app. Every blocking progress dialog is a
+  dialog too, and the notification mirrors it: title, share, Cancel and the
+  time left, or the phase until that is known, so word them to be read outside
+  the app. `ProgressDialog::done` says what it announces at the end: name the
+  result, not that something finished. Every blocking progress dialog is a
   `ui::progress_dialog::ProgressDialog`, and progress in panels and
   dropdowns uses its `progress_rows` (phase, percent and
   `moduwu_design::progress_bar`). An export of tiles also shows the photo
@@ -1281,6 +1283,13 @@ refuses the top level of storage, `Download` and `Android`. Unlinking only
 releases the grant. Photos other apps send always go to `.library`, and the
 library switches to it to show them.
 
+The LUT folder (Settings › LUT folder) is only read: CalibRaw keeps no write
+access to it, so Import… in the LUT card copies into the app's own library on
+Android, where on the desktop it copies into the folder the card shows. A LUT
+that is used is kept as `luts/<id>.cube` in the app's data folder without an
+entry in `luts.json`, and stays there when no photo uses it any more. The last
+scan is cached in `luts/folder-index.json`, which may be deleted at any time.
+
 
 Exports, merges, AI jobs and model downloads go on while the app stays open in
 the background, in a foreground service with a progress notification
@@ -1289,9 +1298,15 @@ Android 13 and newer ask once for the notification permission; without it the
 tasks still run, but show nothing outside the app. To check a change to a long
 task on a device, start it and
 
-- press Home: the notification counts on, and a second one says how it went;
-- swipe the app out of the recent apps: the service stops and announces that
-  the task was interrupted;
+- stay in the app: there is no notification, and a toast says how an export or
+  a merge went;
+- press Home: the notification follows the task, and a second one says how it
+  went;
+- return to the app, during the task and after it: every notification is gone;
+- swipe the app out of the recent apps: the service stops, and its
+  notification goes without another one;
+- end the process with `adb shell run-as de.duecki.calibraw kill -9 PID` (debug
+  builds): a notification says that the task was interrupted;
 - cancel it from the notification;
 - open the app after it finished: previews are back and the edit is saved.
 

@@ -389,6 +389,7 @@ fn show_photo_import_progress(
         cancel: crate::ui::progress_dialog::ProgressCancel::Unavailable,
         warning: None,
         tip,
+        done: crate::ui::progress_dialog::TaskDone::Notice(tr("Import finished")),
     }
     .show(ui.ctx());
 }

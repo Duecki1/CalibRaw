@@ -1,5 +1,6 @@
 package de.duecki.calibraw;
 
+import android.app.ApplicationExitInfo;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -13,11 +14,16 @@ import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.util.Log;
+import android.widget.Toast;
 
 /**
  * Keeps CalibRaw working while a long task runs and the person uses another app, and shows
  * the task's progress. The work itself stays in Rust, which reports it through
  * {@link CalibRawActivity#showTask} and {@link CalibRawActivity#finishTask}.
+ *
+ * <p>The service and its notifications exist only while the activity is not visible. On screen
+ * the app shows the task's progress itself, needs no service to keep running, and announces
+ * the result in a toast.
  *
  * <p>A started foreground service ranks the process as perceptible (oom_score_adj 200, against
  * 700 and up for apps that were left), so Android frees memory from nearly everything else
@@ -47,6 +53,11 @@ public final class TaskService extends Service {
     private static final long WAKE_LOCK_TIMEOUT_MS = 6L * 60L * 60L * 1000L;
     private static final String WAKE_LOCK_TAG = "CalibRaw:task";
 
+    // Removes the progress notification of a task that runs without the service, should the
+    // process end before it can: Android removes only a service's notification by itself. Each
+    // report starts the time again.
+    private static final long PLAIN_PROGRESS_TIMEOUT_MS = 10L * 60L * 1000L;
+
     // Notification.EXTRA_REQUEST_PROMOTED_ONGOING, which API 36.0's SDK does not name yet.
     // https://developer.android.com/develop/ui/views/notifications/live-update
     private static final String EXTRA_REQUEST_PROMOTED_ONGOING =
@@ -60,7 +71,6 @@ public final class TaskService extends Service {
         final int percent;
         // The label of the Cancel button; empty for a task that cannot be stopped.
         final String cancelLabel;
-        final long startedAt;
         final String interruptedTitle;
         final String interruptedText;
         final String timeLimitText;
@@ -73,7 +83,6 @@ public final class TaskService extends Service {
                 String text,
                 int percent,
                 String cancelLabel,
-                long startedAt,
                 String interruptedTitle,
                 String interruptedText,
                 String timeLimitText,
@@ -82,7 +91,6 @@ public final class TaskService extends Service {
             this.text = text;
             this.percent = Math.min(100, percent);
             this.cancelLabel = cancelLabel;
-            this.startedAt = startedAt;
             this.interruptedTitle = interruptedTitle;
             this.interruptedText = interruptedText;
             this.timeLimitText = timeLimitText;
@@ -90,12 +98,16 @@ public final class TaskService extends Service {
         }
     }
 
+    // Between the activity's onStart and onStop.
+    private static boolean visible;
     // The running task, or null.
     private static Progress running;
+    // How a task went that no notification could tell, for a toast once the app is visible.
+    private static String untold = "";
     private static TaskService service;
     private static boolean starting;
     // Android refused the service or ended it at its time limit. Asking again only helps once
-    // the app was in front (onAppInFront).
+    // the app was visible (onAppVisible).
     private static boolean refused;
     private static boolean timeLimitReached;
 
@@ -105,11 +117,18 @@ public final class TaskService extends Service {
     // The foreground service type last passed to startForeground on API 29+.
     private int activeForegroundType;
 
-    /** Shows the running task, starting the service for its first report. */
+    /** Notes the running task, and shows it while the app is not visible. */
     static void show(Context context, Progress progress) {
         running = progress;
+        if (!visible) {
+            showRunning(context);
+        }
+    }
+
+    // Shows the running task, starting the service for it.
+    private static void showRunning(Context context) {
         if (service != null) {
-            service.showProgress(progress);
+            service.showProgress(running);
             return;
         }
         if (starting || timeLimitReached) {
@@ -117,8 +136,10 @@ public final class TaskService extends Service {
         }
         if (!refused) {
             try {
-                // Allowed because a task starts while the app is in front.
+                // Allowed for five seconds after the app was last visible, which covers a task
+                // that runs as the person leaves (onAppHidden).
                 // https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start
+                // AOSP ActivityManagerConstants.DEFAULT_FG_TO_BG_FGS_GRACE_DURATION
                 context.startForegroundService(new Intent(context, TaskService.class));
                 starting = true;
                 return;
@@ -132,34 +153,69 @@ public final class TaskService extends Service {
         NotificationManager manager = notificationManager(context);
         if (manager != null) {
             createChannels(manager);
-            manager.notify(PROGRESS_NOTIFICATION, progressNotification(context, progress));
+            manager.notify(
+                    PROGRESS_NOTIFICATION,
+                    progressNotification(context, running)
+                            .setTimeoutAfter(PLAIN_PROGRESS_TIMEOUT_MS)
+                            .build());
         }
     }
 
-    /** Ends the running task; a non-empty title announces how it went. */
-    static void finish(Context context, String title, String text) {
+    /**
+     * Ends the running task. A non-empty title announces how it went in a notification, or,
+     * while the app is visible, {@code toast} does, which is empty when the app shows the
+     * result itself.
+     */
+    static void finish(Context context, String title, String text, String toast) {
         running = null;
         if (service != null) {
             service.end();
         }
         NotificationManager manager = notificationManager(context);
-        if (manager == null) {
+        if (manager != null) {
+            manager.cancel(PROGRESS_NOTIFICATION);
+        }
+        if (title.isEmpty()) {
             return;
         }
-        manager.cancel(PROGRESS_NOTIFICATION);
-        if (!title.isEmpty()) {
+        if (visible) {
+            showToast(context, toast);
+        } else if (manager != null && manager.areNotificationsEnabled()) {
             createChannels(manager);
             manager.notify(RESULT_NOTIFICATION, resultNotification(context, title, text));
+        } else {
+            untold = toast;
         }
     }
 
-    /** The app is in front: what the notifications announced shows there. */
-    static void onAppInFront(Context context) {
+    /** The app is visible and shows its task itself, so every notification goes. */
+    static void onAppVisible(Context context) {
+        visible = true;
         refused = false;
         timeLimitReached = false;
+        if (service != null) {
+            service.end();
+        }
         NotificationManager manager = notificationManager(context);
         if (manager != null) {
+            manager.cancel(PROGRESS_NOTIFICATION);
             manager.cancel(RESULT_NOTIFICATION);
+        }
+        showToast(context, untold);
+        untold = "";
+    }
+
+    /** The person left the app: a running task goes on in the service. */
+    static void onAppHidden(Context context) {
+        visible = false;
+        if (running != null) {
+            showRunning(context);
+        }
+    }
+
+    private static void showToast(Context context, String text) {
+        if (!text.isEmpty()) {
+            Toast.makeText(context, text, Toast.LENGTH_LONG).show();
         }
     }
 
@@ -196,8 +252,11 @@ public final class TaskService extends Service {
         }
         starting = false;
         Progress progress = running;
-        // startForegroundService requires startForeground even when the task ended meanwhile.
-        if (!enterForeground(progress == null ? endedTask() : progress) || progress == null) {
+        // startForegroundService requires startForeground even when the task ended or the
+        // person came back meanwhile.
+        if (!enterForeground(progress == null ? endedTask() : progress)
+                || progress == null
+                || visible) {
             end();
             return START_NOT_STICKY;
         }
@@ -250,7 +309,7 @@ public final class TaskService extends Service {
     }
 
     private boolean enterForeground(Progress progress) {
-        Notification notification = progressNotification(this, progress);
+        Notification notification = progressNotification(this, progress).build();
         int type = foregroundServiceType(progress);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -271,7 +330,7 @@ public final class TaskService extends Service {
     private Progress endedTask() {
         return new Progress(
                 getString(R.string.app_name),
-                "", -1, "", System.currentTimeMillis(), "", "", "", false);
+                "", -1, "", "", "", "", false);
     }
 
     private void showProgress(Progress progress) {
@@ -284,7 +343,8 @@ public final class TaskService extends Service {
         } else {
             NotificationManager manager = notificationManager(this);
             if (manager != null) {
-                manager.notify(PROGRESS_NOTIFICATION, progressNotification(this, progress));
+                manager.notify(
+                        PROGRESS_NOTIFICATION, progressNotification(this, progress).build());
             }
         }
         rememberInterruption(progress);
@@ -349,11 +409,27 @@ public final class TaskService extends Service {
         String title = prefs.getString(INTERRUPTED_TITLE, "");
         String text = prefs.getString(INTERRUPTED_TEXT, "");
         clearInterruption();
-        if (manager == null || title.isEmpty()) {
+        if (manager == null || title.isEmpty() || closedByPerson()) {
             return;
         }
         manager.cancel(PROGRESS_NOTIFICATION);
         manager.notify(RESULT_NOTIFICATION, resultNotification(this, title, text));
+    }
+
+    // Whether the last process ended because the person removed the app from the recent apps or
+    // stopped it, and so knows that its task ended.
+    private boolean closedByPerson() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return false;
+        }
+        try {
+            ApplicationExitInfo last = CalibRawActivity.lastMainProcessExit(this);
+            return last != null
+                    && last.getReason() == ApplicationExitInfo.REASON_USER_REQUESTED;
+        } catch (RuntimeException error) {
+            Log.w(LOG_TAG, "Could not read the previous process exit", error);
+            return false;
+        }
     }
 
     private SharedPreferences preferences() {
@@ -377,7 +453,8 @@ public final class TaskService extends Service {
         manager.createNotificationChannel(results);
     }
 
-    private static Notification progressNotification(Context context, Progress progress) {
+    private static Notification.Builder progressNotification(
+            Context context, Progress progress) {
         boolean measured = progress.percent >= 0;
         Notification.Builder builder = new Notification.Builder(context, PROGRESS_CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification)
@@ -387,10 +464,9 @@ public final class TaskService extends Service {
                 .setCategory(Notification.CATEGORY_PROGRESS)
                 .setOnlyAlertOnce(true)
                 .setOngoing(true)
-                // The system counts the running time itself.
-                .setWhen(progress.startedAt)
-                .setShowWhen(true)
-                .setUsesChronometer(true);
+                // The text says how long the task still takes; the time it began, or has run
+                // for, would only compete with that.
+                .setShowWhen(false);
         if (measured) {
             builder.setSubText(progress.percent + "%");
         }
@@ -421,7 +497,7 @@ public final class TaskService extends Service {
             builder.setStyle(new Notification.BigTextStyle().bigText(progress.text));
             builder.setProgress(100, Math.max(0, progress.percent), !measured);
         }
-        return builder.build();
+        return builder;
     }
 
     private static Notification resultNotification(Context context, String title, String text) {

@@ -1,6 +1,8 @@
 use super::*;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_fmt};
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
+use crate::ui::components::lut_browser::{CurrentLut, LutBrowser, LutCatalog, LutSelection};
+use crate::ui::components::preview_list::ListHeight;
 
 pub(super) fn show_library_export_settings_controls(
     ui: &mut Ui,
@@ -21,15 +23,26 @@ pub(super) fn show_library_export_settings_controls(
     )
 }
 
-/// The preset and LUT a batch export applies to every photo.
+/// The LUT field of [`show_export_override_controls`].
+#[derive(Clone, Copy)]
+pub(super) struct ExportLutField<'a> {
+    /// Whether there are LUTs to choose from.
+    pub(super) available: bool,
+    /// The file of the linked LUT folder being read to become the LUT.
+    pub(super) picking: Option<&'a str>,
+}
+
+/// The preset and LUT a batch export applies to every photo. Returns whether
+/// the list of LUTs was asked for.
 pub(super) fn show_export_override_controls(
     ui: &mut Ui,
     choice: &mut crate::app::ExportOverrideChoice,
     presets: &[crate::presets::StoredPreset],
-    luts: &[crate::luts::LutEntry],
-) {
-    if presets.is_empty() && luts.is_empty() {
-        return;
+    lut: ExportLutField<'_>,
+) -> bool {
+    let mut choose_lut = false;
+    if presets.is_empty() && !lut.available {
+        return choose_lut;
     }
     const FIELD_WIDTH: f32 = 220.0;
     moduwu_design::titled_section(ui, tr("Apply to every photo"), |ui| {
@@ -59,30 +72,23 @@ pub(super) fn show_export_override_controls(
                 },
             );
         }
-        if !luts.is_empty() {
-            let selected = choice
-                .look_lut
-                .and_then(|id| luts.iter().find(|entry| entry.id == id))
-                .map_or(tr("None"), |entry| entry.name.as_str());
-            moduwu_design::form_combo_with_help(
-                ui,
-                tr("LUT"),
-                "library-export-lut",
-                selected,
-                FIELD_WIDTH,
-                tr("Replaces each photo's LUT without changing its edit."),
-                |ui| {
-                    moduwu_design::combo_value(ui, &mut choice.look_lut, None, tr("None"));
-                    for entry in luts {
-                        moduwu_design::combo_value(
-                            ui,
-                            &mut choice.look_lut,
-                            Some(entry.id),
-                            &entry.name,
-                        );
-                    }
-                },
-            );
+        if lut.available {
+            let selected = match (lut.picking, &choice.look_lut) {
+                (Some(path), _) => tr_fmt("Reading {name}…", &[("name", &path)]),
+                (None, Some(entry)) => entry.name.clone(),
+                (None, None) => tr("None").to_owned(),
+            };
+            let help = tr("Replaces each photo's LUT without changing its edit.");
+            moduwu_design::form_row_with_help(ui, tr("LUT"), FIELD_WIDTH, help, |ui, width| {
+                let height = moduwu_design::Metrics::of(ui.ctx()).control_height;
+                choose_lut = ui
+                    .allocate_ui(egui::vec2(width, height), |ui| {
+                        moduwu_design::full_width_button(ui, selected)
+                    })
+                    .inner
+                    .on_hover_text(help)
+                    .clicked();
+            });
             if choice.look_lut.is_some() {
                 let mut percent = choice.look_amount * 100.0;
                 if AdjustmentSlider::new(tr("LUT amount"), &mut percent, 0.0..=100.0)
@@ -96,6 +102,56 @@ pub(super) fn show_export_override_controls(
             }
         }
     });
+    choose_lut
+}
+
+/// The dialog that chooses the LUT a batch export applies to every photo.
+/// Returns the choice, or closes `browser` without one.
+pub(super) fn show_export_lut_dialog(
+    ctx: &egui::Context,
+    browser: &mut Option<LutBrowser>,
+    catalog: LutCatalog<'_>,
+    current: Option<&crate::luts::LutEntry>,
+) -> Option<crate::app::LutChoice> {
+    const LIST_ROWS: f32 = 10.5;
+    let open = browser.as_mut()?;
+    let selection = LutSelection {
+        current: current.map(|entry| CurrentLut {
+            id: entry.id,
+            name: &entry.name,
+            missing: false,
+        }),
+        picking: None,
+    };
+    let mut chosen = None;
+    let mut close = false;
+    moduwu_design::Dialog::new("library-export-lut-dialog", tr("LUT")).show_with_footer(
+        ctx,
+        |ui| {
+            open.show_search(ui, catalog);
+            chosen = open
+                .show_list(
+                    ui,
+                    "library-export-lut-list",
+                    ListHeight::Rows(LIST_ROWS),
+                    catalog,
+                    selection,
+                )
+                .chosen;
+        },
+        |ui| {
+            close = moduwu_design::secondary_button(ui, tr("Cancel")).clicked()
+                || moduwu_design::dialog_keyboard_action(
+                    ui,
+                    moduwu_design::DialogKeyboard::CLOSE_ONLY,
+                    false,
+                ) == moduwu_design::DialogAction::Cancel;
+        },
+    );
+    if chosen.is_some() || close {
+        *browser = None;
+    }
+    chosen
 }
 
 fn preset_label(stored: &crate::presets::StoredPreset) -> String {

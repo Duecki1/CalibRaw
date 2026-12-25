@@ -367,6 +367,7 @@ pub(super) fn show_ai_mask_refresh_progress(
         cancel: crate::ui::progress_dialog::ProgressCancel::Offered,
         warning: warning.as_deref(),
         tip,
+        done: crate::ui::progress_dialog::TaskDone::Notice(tr("AI results updated")),
     }
     .show(ui.ctx())
 }

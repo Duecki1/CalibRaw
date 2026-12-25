@@ -467,6 +467,7 @@ impl CalibRawApp {
                 camera_profile_mode: performance.camera_profile_mode,
                 camera_profile_folder,
                 camera_profile_folder_label,
+                lut_folder: performance.lut_folder.clone(),
                 camera_profile_auto_detect: performance.camera_profile_auto_detect,
                 last_camera_profile: performance.last_camera_profile.clone(),
             },
@@ -661,6 +662,7 @@ impl CalibRawApp {
             performance,
             platform,
         );
+        app.open_lut_folder();
         if let Some(render_state) = cc.wgpu_render_state.as_ref() {
             let programs = Arc::new(crate::pipeline::GpuProgramPrewarm::on_demand(
                 gpu_pipeline_cache_root,

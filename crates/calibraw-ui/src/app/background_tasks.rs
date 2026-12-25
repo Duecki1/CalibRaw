@@ -7,7 +7,7 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::ui::background_tasks::{BackgroundTaskId, BackgroundTaskView};
-use crate::ui::progress_dialog::{ProgressCancel, ProgressDialog};
+use crate::ui::progress_dialog::{ProgressCancel, ProgressDialog, TaskDone};
 impl CalibRawApp {
     /// The running background tasks, export first.
     pub(crate) fn background_tasks(&self) -> Vec<BackgroundTaskView> {
@@ -50,9 +50,9 @@ impl CalibRawApp {
             return;
         };
         let tip = self.progress_tip(ctx);
-        let dialog_id = match task.id {
-            BackgroundTaskId::Export => "background-task-progress-export",
-            BackgroundTaskId::Merge => "background-task-progress-merge",
+        let (dialog_id, done) = match task.id {
+            BackgroundTaskId::Export => ("background-task-progress-export", tr("Export finished")),
+            BackgroundTaskId::Merge => ("background-task-progress-merge", tr("Merge finished")),
         };
         let progress = background_task_progress(&task);
         let cancel = if task.cancelling {
@@ -68,6 +68,7 @@ impl CalibRawApp {
             cancel,
             warning: None,
             tip,
+            done: TaskDone::Notice(done),
         })
         .show(ctx)
         {

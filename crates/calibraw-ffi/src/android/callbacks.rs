@@ -247,27 +247,56 @@ pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnExportFo
 ) {
     unowned_env
         .with_env(|_env| -> jni::errors::Result<()> {
-            let tree_uri = tree_uri.to_string();
-            let error = error.to_string();
-            let pick = if !error.is_empty() {
-                ExportFolderPick::Failed(error)
-            } else if tree_uri.is_empty() {
-                ExportFolderPick::Cancelled
-            } else {
-                ExportFolderPick::Picked {
-                    tree_uri,
-                    label: label.to_string(),
-                }
-            };
-            if let Ok(mut queue) = export_folder_picks().lock() {
-                queue.push_back(pick);
-            }
-            request_repaint();
+            queue_folder_pick(export_folder_picks(), &tree_uri, &label, &error);
             Ok(())
         })
         .resolve_with::<LogContextErrorAndDefault, _>(|| {
             "CalibRawActivity.nativeOnExportFolderPicked".to_owned()
         });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnLutFolderPicked<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    tree_uri: JString<'local>,
+    label: JString<'local>,
+    error: JString<'local>,
+) {
+    unowned_env
+        .with_env(|_env| -> jni::errors::Result<()> {
+            queue_folder_pick(lut_folder_picks(), &tree_uri, &label, &error);
+            Ok(())
+        })
+        .resolve_with::<LogContextErrorAndDefault, _>(|| {
+            "CalibRawActivity.nativeOnLutFolderPicked".to_owned()
+        });
+}
+
+/// Queues a folder picker's answer: an error, a cancelled picker (no error
+/// and no tree) or the picked tree.
+fn queue_folder_pick(
+    queue: &Mutex<VecDeque<FolderPick>>,
+    tree_uri: &JString<'_>,
+    label: &JString<'_>,
+    error: &JString<'_>,
+) {
+    let tree_uri = tree_uri.to_string();
+    let error = error.to_string();
+    let pick = if !error.is_empty() {
+        FolderPick::Failed(error)
+    } else if tree_uri.is_empty() {
+        FolderPick::Cancelled
+    } else {
+        FolderPick::Picked {
+            tree_uri,
+            label: label.to_string(),
+        }
+    };
+    if let Ok(mut queue) = queue.lock() {
+        queue.push_back(pick);
+    }
+    request_repaint();
 }
 
 #[unsafe(no_mangle)]
@@ -353,11 +382,12 @@ pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnLutFiles
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     staging_directory: JString<'local>,
+    left_out: jni::sys::jint,
     error: JString<'local>,
 ) {
     unowned_env
         .with_env(|_env| -> jni::errors::Result<()> {
-            queue_staged_files(lut_files_results(), &staging_directory, &error);
+            queue_staged_files(lut_files_results(), &staging_directory, left_out, &error);
             Ok(())
         })
         .resolve_with::<LogContextErrorAndDefault, _>(|| {
@@ -372,11 +402,12 @@ pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnPresetFi
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     staging_directory: JString<'local>,
+    left_out: jni::sys::jint,
     error: JString<'local>,
 ) {
     unowned_env
         .with_env(|_env| -> jni::errors::Result<()> {
-            queue_staged_files(preset_files_results(), &staging_directory, &error);
+            queue_staged_files(preset_files_results(), &staging_directory, left_out, &error);
             Ok(())
         })
         .resolve_with::<LogContextErrorAndDefault, _>(|| {
@@ -391,11 +422,17 @@ pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnWatermar
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     staging_directory: JString<'local>,
+    left_out: jni::sys::jint,
     error: JString<'local>,
 ) {
     unowned_env
         .with_env(|_env| -> jni::errors::Result<()> {
-            queue_staged_files(watermark_image_results(), &staging_directory, &error);
+            queue_staged_files(
+                watermark_image_results(),
+                &staging_directory,
+                left_out,
+                &error,
+            );
             Ok(())
         })
         .resolve_with::<LogContextErrorAndDefault, _>(|| {
@@ -410,11 +447,17 @@ pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnEffectGr
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     staging_directory: JString<'local>,
+    left_out: jni::sys::jint,
     error: JString<'local>,
 ) {
     unowned_env
         .with_env(|_env| -> jni::errors::Result<()> {
-            queue_staged_files(effect_graphic_results(), &staging_directory, &error);
+            queue_staged_files(
+                effect_graphic_results(),
+                &staging_directory,
+                left_out,
+                &error,
+            );
             Ok(())
         })
         .resolve_with::<LogContextErrorAndDefault, _>(|| {
@@ -429,11 +472,12 @@ pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnEditPack
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     staging_directory: JString<'local>,
+    left_out: jni::sys::jint,
     error: JString<'local>,
 ) {
     unowned_env
         .with_env(|_env| -> jni::errors::Result<()> {
-            queue_staged_files(edit_package_results(), &staging_directory, &error);
+            queue_staged_files(edit_package_results(), &staging_directory, left_out, &error);
             Ok(())
         })
         .resolve_with::<LogContextErrorAndDefault, _>(|| {
@@ -477,6 +521,7 @@ pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnDocument
 fn queue_staged_files(
     queue: &Mutex<VecDeque<StagedFilesResult>>,
     staging_directory: &JString<'_>,
+    left_out: jni::sys::jint,
     error: &JString<'_>,
 ) {
     let staging_directory = staging_directory.to_string();
@@ -486,7 +531,10 @@ fn queue_staged_files(
     } else if staging_directory.is_empty() {
         StagedFilesResult::Cancelled
     } else {
-        StagedFilesResult::Staged(PathBuf::from(staging_directory))
+        StagedFilesResult::Staged {
+            folder: PathBuf::from(staging_directory),
+            left_out: usize::try_from(left_out).unwrap_or(0),
+        }
     };
     if let Ok(mut queue) = queue.lock() {
         queue.push_back(result);

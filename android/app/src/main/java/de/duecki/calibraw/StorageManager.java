@@ -194,6 +194,11 @@ final class StorageManager {
         }, "CalibRaw link folder").start();
     }
 
+    /** Whether the folder {@code tree} is linked for its photos. Reaches no provider. */
+    boolean isLinkedFolder(Uri tree) {
+        return linkedFolders.isLinked(tree);
+    }
+
     String listLinkedFolders() {
         return linkedFolders.encodedList();
     }

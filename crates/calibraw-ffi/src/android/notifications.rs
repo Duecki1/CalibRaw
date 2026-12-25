@@ -1,6 +1,6 @@
-//! The running long task: its notification, the service that keeps it running
-//! while the app is open in the background (`TaskService.java`), and whether
-//! the activity is resumed or visible.
+//! The running long task: its notification and the service that keeps it
+//! running, both only while the app is not visible (`TaskService.java`), and
+//! whether the activity is resumed or visible.
 
 use super::*;
 
@@ -14,7 +14,6 @@ pub struct TaskProgress<'a> {
     /// The label of the Cancel button; `None` for a task that cannot be
     /// stopped.
     pub cancel_label: Option<&'a str>,
-    pub started_at: std::time::SystemTime,
     /// What to say if Android ends the process during the task.
     pub interrupted_title: &'a str,
     pub interrupted_text: &'a str,
@@ -25,8 +24,7 @@ pub struct TaskProgress<'a> {
     pub data_sync: bool,
 }
 
-/// What a report shows apart from the texts and the start, which stay the
-/// same for one task.
+/// What a report shows apart from the texts that stay the same for one task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Shown {
     title: String,
@@ -99,10 +97,6 @@ pub fn show_task(app: &AndroidApp, progress: TaskProgress<'_>) -> Result<(), Str
     }) {
         return Ok(());
     }
-    let started_at = progress
-        .started_at
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0));
     with_activity(app, |env, activity| {
         let title = env.new_string(&shown.title)?;
         let text = env.new_string(&shown.text)?;
@@ -113,13 +107,12 @@ pub fn show_task(app: &AndroidApp, progress: TaskProgress<'_>) -> Result<(), Str
         env.call_method(
             activity,
             jni::jni_str!("showTask"),
-            jni::jni_sig!((JString, JString, i32, JString, i64, JString, JString, JString, bool) -> void),
+            jni::jni_sig!((JString, JString, i32, JString, JString, JString, JString, bool) -> void),
             &[
                 JValue::Object(&title),
                 JValue::Object(&text),
                 JValue::Int(shown.percent),
                 JValue::Object(&cancel_label),
-                JValue::Long(started_at),
                 JValue::Object(&interrupted_title),
                 JValue::Object(&interrupted_text),
                 JValue::Object(&time_limit_text),
@@ -136,22 +129,41 @@ pub fn show_task(app: &AndroidApp, progress: TaskProgress<'_>) -> Result<(), Str
     Ok(())
 }
 
-/// Ends the running task's notification and service; `outcome`, a title and a
-/// text, announces how it went. Does nothing while no task is shown.
-pub fn finish_task(app: &AndroidApp, outcome: Option<(&str, &str)>) -> Result<(), String> {
+/// How a finished task went.
+#[derive(Clone, Copy, Debug)]
+pub struct TaskResult<'a> {
+    /// What a notification says when the app is not visible.
+    pub title: &'a str,
+    pub text: &'a str,
+    /// What a toast says when it is; `None` if the app shows the result
+    /// itself.
+    pub toast: Option<&'a str>,
+}
+
+/// Ends the running task's notification and service; `result` announces how
+/// it went. Does nothing while no task is shown.
+pub fn finish_task(app: &AndroidApp, result: Option<TaskResult<'_>>) -> Result<(), String> {
     if reported().take().is_none() {
         return Ok(());
     }
     CANCEL_REQUESTED.store(false, Ordering::Release);
-    let (title, text) = outcome.unwrap_or_default();
+    // An empty title announces nothing.
+    let (title, text, toast) = result.map_or(("", "", ""), |result| {
+        (result.title, result.text, result.toast.unwrap_or_default())
+    });
     with_activity(app, |env, activity| {
         let title = env.new_string(title)?;
         let text = env.new_string(text)?;
+        let toast = env.new_string(toast)?;
         env.call_method(
             activity,
             jni::jni_str!("finishTask"),
-            jni::jni_sig!((JString, JString) -> void),
-            &[JValue::Object(&title), JValue::Object(&text)],
+            jni::jni_sig!((JString, JString, JString) -> void),
+            &[
+                JValue::Object(&title),
+                JValue::Object(&text),
+                JValue::Object(&toast),
+            ],
         )?;
         Ok(())
     })
@@ -191,11 +203,6 @@ pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnInFrontC
     in_front: jni::sys::jboolean,
 ) {
     IN_FRONT.store(in_front, Ordering::Release);
-    if in_front {
-        // Android may have ended or refused the service meanwhile; clear the
-        // throttle so the next report restarts it (`TaskService.onAppInFront`).
-        *reported() = None;
-    }
     notify_in_front_listener();
 }
 

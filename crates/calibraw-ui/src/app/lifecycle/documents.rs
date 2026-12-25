@@ -310,7 +310,14 @@ impl CalibRawApp {
             preview_quality: self.preview.quality,
             fitted_viewport_pixels: self.preview.fitted_viewport_pixels,
             camera_profiles: self.camera_profile_settings(),
-            luts: self.luts.store(),
+            // An open never waits for the linked LUT folder; a batch export
+            // needs the LUT before it renders the photo.
+            luts: if background {
+                self.luts.sources()
+            } else {
+                self.luts.held()
+            },
+            look_lut_sought: !background && self.luts.linked_folder().is_some(),
             camera_match: self.camera_match_enabled(),
             automatic_lens: self.preferences.automatic_lens_correction,
             ai_denoise_result_path: self.ai_denoise_result_path_for_target(&source.sidecar_target),

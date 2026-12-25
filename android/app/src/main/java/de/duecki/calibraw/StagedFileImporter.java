@@ -47,7 +47,7 @@ final class StagedFileImporter {
     // .cube files have no registered MIME type, so any file can be picked.
     // The size matches MAX_CUBE_FILE_BYTES in calibraw-core.
     static final Spec LUTS = new Spec(
-            "LUT", "*/*", 256, 32L * 1024L * 1024L, "lut-import-", "LUT.cube");
+            "LUT", "*/*", 1024, 32L * 1024L * 1024L, "lut-import-", "LUT.cube");
     // Neither preset format has a MIME type every file app knows, so any file
     // can be picked. The count matches MAX_PRESET_FILES and the size
     // MAX_PRESET_BYTES in calibraw-core.
@@ -70,8 +70,11 @@ final class StagedFileImporter {
             "edit", "*/*", 1, 673L * 1024L * 1024L, "edit-import-", "edit.calibraw-edit");
 
     interface Callbacks {
-        /** An empty folder and error mean the picker was cancelled. */
-        void onFilesPicked(String stagingDirectory, String error);
+        /**
+         * An empty folder and error mean the picker was cancelled. {@code leftOut} counts the
+         * picked files beyond {@link Spec#maxFiles}, which were not copied.
+         */
+        void onFilesPicked(String stagingDirectory, int leftOut, String error);
     }
 
     private final Activity storage;
@@ -93,12 +96,15 @@ final class StagedFileImporter {
     }
 
     void handleFilePickerResult(int resultCode, Intent data) {
-        List<Uri> uris = pickedUris(resultCode, data);
-        if (uris.isEmpty()) {
-            callbacks.onFilesPicked("", "");
+        List<Uri> picked = pickedUris(resultCode, data);
+        if (picked.isEmpty()) {
+            callbacks.onFilesPicked("", 0, "");
             return;
         }
-        new Thread(() -> stageFiles(uris), "CalibRaw " + spec.label + " import").start();
+        List<Uri> uris = picked.subList(0, Math.min(picked.size(), spec.maxFiles));
+        int leftOut = picked.size() - uris.size();
+        new Thread(
+                () -> stageFiles(uris, leftOut), "CalibRaw " + spec.label + " import").start();
     }
 
     private List<Uri> pickedUris(int resultCode, Intent data) {
@@ -108,7 +114,7 @@ final class StagedFileImporter {
         }
         ClipData clip = data.getClipData();
         if (clip != null) {
-            for (int index = 0; index < clip.getItemCount() && uris.size() < spec.maxFiles; index++) {
+            for (int index = 0; index < clip.getItemCount(); index++) {
                 Uri uri = clip.getItemAt(index).getUri();
                 if (uri != null) {
                     uris.add(uri);
@@ -120,7 +126,7 @@ final class StagedFileImporter {
         return uris;
     }
 
-    private void stageFiles(List<Uri> uris) {
+    private void stageFiles(List<Uri> uris, int leftOut) {
         File staging = new File(
                 storage.getCacheDir(),
                 spec.stagingPrefix + Long.toUnsignedString(System.nanoTime()));
@@ -149,11 +155,11 @@ final class StagedFileImporter {
                 }
             }
             String stagedPath = staging.getAbsolutePath();
-            storage.runOnUiThread(() -> callbacks.onFilesPicked(stagedPath, ""));
+            storage.runOnUiThread(() -> callbacks.onFilesPicked(stagedPath, leftOut, ""));
         } catch (Exception error) {
             deleteStaging(staging);
             String message = error.toString();
-            storage.runOnUiThread(() -> callbacks.onFilesPicked("", message));
+            storage.runOnUiThread(() -> callbacks.onFilesPicked("", 0, message));
         }
     }
 

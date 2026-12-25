@@ -8,6 +8,7 @@ use crate::pipeline::{
 };
 use crate::pipeline::{ExportFormat, ExportSettings, RawThumbnail};
 use crate::platform::{Platform, PlatformCaps};
+use crate::ui::components::lut_browser::LutBrowser;
 use eframe::egui::{self, Align2, Color32, FontId, Sense, Stroke, StrokeKind, Ui};
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -796,6 +797,8 @@ struct LibraryExportDialog {
     settings: ExportSettings,
     format: ExportFormat,
     overrides: crate::app::ExportOverrideChoice,
+    /// The open list to choose the LUT for every photo from.
+    lut_browser: Option<LutBrowser>,
 }
 
 /// Choosing which settings of `asset` Copy adjustments takes.

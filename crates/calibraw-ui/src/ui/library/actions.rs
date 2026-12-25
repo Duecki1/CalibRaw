@@ -423,6 +423,7 @@ pub(crate) fn apply_library_action(
                     settings: app.export.settings.clone(),
                     format: app.export.format,
                     overrides: app.export.override_choice.clone(),
+                    lut_browser: None,
                 });
             }
         }
@@ -1165,8 +1166,17 @@ pub(crate) fn show_library_action_overlays(
     let published_location = app.published_export_location();
     let media_store = app.platform.export_location_label();
     let presets = app.presets.all();
-    let luts = app.luts.entries();
+    let picked_lut = app.luts.take_export_pick();
+    let catalog = app.luts.catalog();
+    let mut chosen_lut = None;
     if let Some(dialog) = app.library.export_dialog.as_mut() {
+        if picked_lut.is_some() {
+            dialog.overrides.look_lut = picked_lut;
+        }
+        let lut_field = ExportLutField {
+            available: !catalog.is_empty(),
+            picking: app.luts.picking_for_export(),
+        };
         let count = dialog.assets.len();
         let title = if count == 1 {
             tr("Export image").to_owned()
@@ -1217,10 +1227,16 @@ pub(crate) fn show_library_action_overlays(
                     }
                     watermark_action = change.watermark;
                     frame_action = change.frame;
-                    show_export_override_controls(ui, &mut dialog.overrides, presets, luts);
+                    if show_export_override_controls(ui, &mut dialog.overrides, presets, lut_field)
+                    {
+                        dialog.lut_browser = Some(LutBrowser::default());
+                    }
                 },
                 |ui| {
-                    if moduwu_design::primary_action_button(ui, label)
+                    let ready = lut_field.picking.is_none();
+                    if ui
+                        .add_enabled_ui(ready, |ui| moduwu_design::primary_action_button(ui, label))
+                        .inner
                         .on_hover_text(help)
                         .clicked()
                     {
@@ -1241,6 +1257,23 @@ pub(crate) fn show_library_action_overlays(
                     }
                 },
             );
+        chosen_lut = show_export_lut_dialog(
+            ui.ctx(),
+            &mut dialog.lut_browser,
+            catalog,
+            dialog.overrides.look_lut.as_ref(),
+        );
+    }
+
+    match chosen_lut {
+        Some(Some(lut)) => app.pick_export_lut(lut),
+        Some(None) => {
+            app.luts.cancel_export_pick();
+            if let Some(dialog) = app.library.export_dialog.as_mut() {
+                dialog.overrides.look_lut = None;
+            }
+        }
+        None => {}
     }
 
     // The dialog's choices are remembered for every export, the Export
@@ -1274,6 +1307,7 @@ pub(crate) fn show_library_action_overlays(
             }
         }
     } else if close_export_dialog {
+        app.luts.cancel_export_pick();
         app.library.export_dialog = None;
     }
 }

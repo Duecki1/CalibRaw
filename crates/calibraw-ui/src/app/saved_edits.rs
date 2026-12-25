@@ -8,7 +8,7 @@ use super::{
     CalibRawApp, ErrorKind,
 };
 use crate::i18n::tr_fmt;
-use crate::luts::{LookLut, LutStore, ResolvedLook};
+use crate::luts::{LookLut, LutSources, ResolvedLook};
 use crate::pipeline::camera_look::CameraMatch;
 use crate::pipeline::ExposureParams;
 use crate::pipeline::{
@@ -77,12 +77,12 @@ impl SavedEditsGpu {
 pub(crate) struct SavedEditsSettings {
     camera_profile_mode: CameraProfileMode,
     camera_profile_folder: Option<PathBuf>,
-    luts: Option<LutStore>,
+    luts: Option<LutSources>,
 }
 
 impl SavedEditsSettings {
     /// The camera look and LUT of an edit with `exposure` while their cards
-    /// are on; without the LUT when the library does not hold it.
+    /// are on; without the LUT when it is missing.
     fn look(
         &self,
         exposure: &ExposureParams,
@@ -90,7 +90,7 @@ impl SavedEditsSettings {
         camera_match: &CameraMatch,
     ) -> Option<ResolvedLook> {
         let creative = applied_lut(exposure, look_lut).and_then(|look| {
-            let lut = self.luts.as_ref()?.load(look.id).ok()?;
+            let lut = self.luts.as_ref()?.load(look).ok()?;
             Some(ResolvedLook::creative(lut, look.amount))
         });
         let camera = camera_match
@@ -513,7 +513,7 @@ impl CalibRawApp {
         SavedEditsSettings {
             camera_profile_mode: self.preferences.camera_profile_mode,
             camera_profile_folder: self.preferences.camera_profile_folder.clone(),
-            luts: self.luts.store(),
+            luts: self.luts.sources(),
         }
     }
 

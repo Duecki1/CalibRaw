@@ -216,11 +216,11 @@ impl CalibRawApp {
             crate::app::DesktopPickerEvent::PresetFiles(Some(paths)) => {
                 self.import_preset_files(paths);
             }
-            crate::app::DesktopPickerEvent::LutFiles(Some(paths)) => {
-                self.import_lut_files(&paths);
+            crate::app::DesktopPickerEvent::LutFiles(paths) => {
+                self.lut_files_picked(paths);
             }
-            crate::app::DesktopPickerEvent::LutFiles(None) => {
-                self.luts.apply_next_import = false;
+            crate::app::DesktopPickerEvent::LutFolder(Some(folder)) => {
+                self.lut_folder_picked(&folder);
             }
             crate::app::DesktopPickerEvent::WatermarkImage(Some(path)) => {
                 self.import_watermark_image(path);
@@ -358,29 +358,14 @@ impl CalibRawApp {
             }
         }
 
-        while let Some(result) = self.platform.take_lut_files_result() {
-            match result {
-                crate::platform::StagedFilesResult::Staged(folder) => {
-                    self.import_staged_lut_files(&folder);
-                }
-                crate::platform::StagedFilesResult::Cancelled => {
-                    self.luts.apply_next_import = false
-                }
-                crate::platform::StagedFilesResult::Failed(error) => {
-                    self.luts.apply_next_import = false;
-                    self.report_error(
-                        ErrorKind::Luts,
-                        tr_fmt("Could not import LUTs: {error}", &[("error", &error)]),
-                    );
-                }
-            }
-        }
+        self.poll_staged_luts();
+        self.poll_picked_lut_folder();
 
         self.poll_staged_presets();
 
         while let Some(result) = self.platform.take_watermark_image_result() {
             match result {
-                crate::platform::StagedFilesResult::Staged(folder) => {
+                crate::platform::StagedFilesResult::Staged { folder, .. } => {
                     self.import_staged_watermark_image(folder);
                 }
                 crate::platform::StagedFilesResult::Cancelled => {}
@@ -588,7 +573,8 @@ impl CalibRawApp {
                         },
                     );
                 } else {
-                    self.ui.notice = None;
+                    // What the notification of an import in the background says.
+                    self.ui.notice = Some(self.ui.status.clone());
                 }
             }
             crate::platform::PickerResult::Cancelled => {

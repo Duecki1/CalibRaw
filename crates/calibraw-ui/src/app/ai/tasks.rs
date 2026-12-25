@@ -68,6 +68,24 @@ impl ForegroundOperationKind {
             Self::CameraMatch => tr("Matching the camera's look"),
         }
     }
+
+    /// The title that announces the finished operation.
+    pub(crate) fn done_title(self) -> &'static str {
+        match self {
+            Self::Ai(AiFeature::Subject) => tr("Subject mask ready"),
+            Self::Ai(AiFeature::Sky) => tr("Sky mask ready"),
+            Self::Ai(AiFeature::SceneDepth) => tr("Scene depth ready"),
+            Self::Ai(AiFeature::Object) => tr("Object mask ready"),
+            Self::Ai(AiFeature::People) => tr("People mask ready"),
+            Self::Ai(AiFeature::Remove) => tr("Remove applied"),
+            Self::Ai(AiFeature::Denoise) => tr("AI denoise applied"),
+            Self::LensCorrection => tr("Lens correction applied"),
+            // Not that the photo changed: it may be level or upright already.
+            Self::AutoGeometry(AutoGeometry::Straighten) => tr("Straightening finished"),
+            Self::AutoGeometry(AutoGeometry::Perspective) => tr("Perspective correction finished"),
+            Self::CameraMatch => tr("Camera look matched"),
+        }
+    }
 }
 
 impl CalibRawApp {

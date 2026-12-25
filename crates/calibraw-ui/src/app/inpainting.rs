@@ -494,6 +494,7 @@ impl CalibRawApp {
             cancel: crate::ui::progress_dialog::ProgressCancel::Offered,
             warning: None,
             tip,
+            done: crate::ui::progress_dialog::TaskDone::OpenPhoto(tr("Remove applied")),
         })
         .show(ctx)
         {

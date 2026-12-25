@@ -214,6 +214,10 @@ impl LibraryState {
         }
     }
 
+    pub(crate) fn status(&self) -> &str {
+        &self.status
+    }
+
     pub(crate) fn set_status(&mut self, status: impl Into<String>) {
         self.status = status.into();
     }

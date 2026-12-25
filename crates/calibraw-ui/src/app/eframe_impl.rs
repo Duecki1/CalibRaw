@@ -396,6 +396,7 @@ impl CalibRawApp {
                 cancel: crate::ui::progress_dialog::ProgressCancel::Unavailable,
                 warning: None,
                 tip,
+                done: job.done(),
             }
             .show(ctx);
         }
@@ -449,7 +450,7 @@ impl eframe::App for CalibRawApp {
 
         self.poll_desktop_picker(frame);
         self.poll_open_requests(frame);
-        self.poll_look_lut_table();
+        self.poll_luts();
         self.start_requested_camera_match(frame);
         self.poll_watermark();
         self.poll_effect_graphics();

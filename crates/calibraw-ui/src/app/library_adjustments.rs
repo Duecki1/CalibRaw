@@ -3,6 +3,7 @@ use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{AdjustmentGroup, FilmSettlement, FilmSource, WhiteBalance};
 use crate::sidecar::{LensEditState, LensSource};
 use crate::ui::library::{LibraryAsset, LibraryAssetId, LibraryLocator};
+use crate::ui::progress_dialog::TaskDone;
 
 /// Settings to apply to one or more photos.
 #[derive(Clone, Copy)]
@@ -1095,6 +1096,16 @@ impl LibraryJob {
             Self::Rename => tr("Renaming…"),
             Self::Delete => tr("Deleting…"),
             Self::ClearThumbnails => tr("Clearing…"),
+        }
+    }
+
+    /// Where the finished job says what it did.
+    pub(super) fn done(self) -> TaskDone {
+        match self {
+            Self::Adjust | Self::CreateFolder | Self::Rename | Self::Delete => {
+                TaskDone::LibraryStatus(self.title())
+            }
+            Self::ClearThumbnails => TaskDone::Notice(self.title()),
         }
     }
 }

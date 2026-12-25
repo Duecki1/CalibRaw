@@ -134,6 +134,10 @@ struct ErrorDialog {
 pub(crate) struct ErrorDialogQueue {
     dialogs: VecDeque<ErrorDialog>,
     last_dismissed: Option<(ErrorDialog, Instant)>,
+    /// The last error reported, whether or not it got a dialog of its own,
+    /// and how many were.
+    latest: Option<ErrorDialog>,
+    reported: u64,
 }
 
 impl ErrorDialogQueue {
@@ -141,6 +145,8 @@ impl ErrorDialogQueue {
     /// dismissed, so a failure that repeats shows once.
     fn push(&mut self, kind: ErrorKind, message: String, now: Instant) {
         let dialog = ErrorDialog { kind, message };
+        self.latest = Some(dialog.clone());
+        self.reported += 1;
         let recently_dismissed = self.last_dismissed.as_ref().is_some_and(|(last, at)| {
             *last == dialog && now.saturating_duration_since(*at) < REPEAT_QUIET_PERIOD
         });
@@ -157,10 +163,17 @@ impl ErrorDialogQueue {
         !self.dialogs.is_empty()
     }
 
-    /// The title and message of the visible dialog.
-    pub(crate) fn current(&self) -> Option<(&'static str, &str)> {
-        self.dialogs
-            .front()
+    /// How many errors were reported so far, for [`Self::latest_since`].
+    pub(crate) fn reported(&self) -> u64 {
+        self.reported
+    }
+
+    /// The title and message of the last error, if any was reported since
+    /// there were `reported`.
+    pub(crate) fn latest_since(&self, reported: u64) -> Option<(&'static str, &str)> {
+        self.latest
+            .as_ref()
+            .filter(|_| self.reported > reported)
             .map(|dialog| (dialog.kind.title(), dialog.message.as_str()))
     }
 

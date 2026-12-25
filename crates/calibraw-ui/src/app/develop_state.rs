@@ -901,8 +901,8 @@ pub(crate) struct DevelopState {
     pub(crate) selected_camera_profile: CameraProfileChoice,
     /// The edit's LUT.
     pub(crate) look_lut: Option<crate::luts::LookLut>,
-    /// The table of `look_lut` once read; `None` while it is read or when the
-    /// LUT library does not hold it (`luts.rs`).
+    /// The table of `look_lut` once read; `None` while it is read or when
+    /// neither CalibRaw nor the linked LUT folder has it (`luts.rs`).
     pub(crate) look_lut_table: Option<Arc<crate::luts::CubeLut>>,
     /// Camera match: off, or on with the look fitted to this photo's own
     /// embedded preview or waiting for it (`camera_match.rs`).

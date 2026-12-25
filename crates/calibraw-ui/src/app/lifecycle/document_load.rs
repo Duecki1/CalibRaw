@@ -91,7 +91,10 @@ pub(super) struct DocumentLoadJob {
     pub(super) fitted_viewport_pixels: [u32; 2],
     pub(super) camera_profiles: CameraProfileSettings,
     /// Reads the edit's LUT; `None` without a LUT library.
-    pub(super) luts: Option<crate::luts::LutStore>,
+    pub(super) luts: Option<crate::luts::LutSources>,
+    /// A LUT that `luts` lacks is looked for in the linked folder once the
+    /// photo is open, which reports it if it is not there either.
+    pub(super) look_lut_sought: bool,
     /// Fit a camera look to photos that open without a sidecar.
     pub(super) camera_match: bool,
     pub(super) automatic_lens: AutomaticLensCorrection,
@@ -168,6 +171,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         fitted_viewport_pixels,
         camera_profiles,
         luts,
+        look_lut_sought,
         camera_match,
         automatic_lens,
         ai_denoise_result_path,
@@ -369,27 +373,29 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             );
         }
 
-        // A LUT the library does not hold stays in the edit, so it applies
-        // again once the LUT is imported; the photo renders without it.
-        let look_lut_table = look_lut.as_ref().and_then(|look| {
-            match luts.as_ref().map(|store| store.load(look.id)) {
-                Some(Ok(table)) => Some(table),
-                Some(Err(crate::luts::LutLibraryError::NotFound(_))) | None => {
-                    append_notice(&mut sidecar_warning, &missing_look_lut_notice(look));
-                    None
-                }
-                Some(Err(error)) => {
-                    append_notice(
-                        &mut sidecar_warning,
-                        &tr_fmt(
-                            "Could not read the LUT “{name}”: {error}",
-                            &[("name", &look.name), ("error", &error)],
-                        ),
-                    );
-                    None
-                }
-            }
-        });
+        // A missing LUT stays in the edit, so it applies again once the LUT is
+        // imported; the photo renders without it.
+        let look_lut_table =
+            look_lut
+                .as_ref()
+                .and_then(|look| match luts.as_ref().map(|luts| luts.load(look)) {
+                    Some(Ok(table)) => Some(table),
+                    Some(Err(crate::luts::LutLibraryError::NotFound(_))) if look_lut_sought => None,
+                    Some(Err(crate::luts::LutLibraryError::NotFound(_))) | None => {
+                        append_notice(&mut sidecar_warning, &missing_look_lut_notice(look));
+                        None
+                    }
+                    Some(Err(error)) => {
+                        append_notice(
+                            &mut sidecar_warning,
+                            &tr_fmt(
+                                "Could not read the LUT “{name}”: {error}",
+                                &[("name", &look.name), ("error", &error)],
+                            ),
+                        );
+                        None
+                    }
+                });
         let creative_look = look_lut
             .as_ref()
             .zip(look_lut_table.as_ref())

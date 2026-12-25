@@ -8,7 +8,7 @@ background work follows. Update it in the change that alters a boundary.
 
 | Crate | Owns | May depend on | Must not depend on |
 |---|---|---|---|
-| `calibraw-core` | Image and edit models, colour mathematics, geometry, parameter validation, RAW/rendered loading, sidecars, edit packages (`sidecar::package`, a sidecar with the LUT and imported fonts it uses), mask coverage at export size (`MaskOutput`), presets, the LUT library and `.cube` parsing (`luts`), thumbnail cache | std, decoding and serde crates | any other CalibRaw crate, egui/eframe |
+| `calibraw-core` | Image and edit models, colour mathematics, geometry, parameter validation, RAW/rendered loading, sidecars, edit packages (`sidecar::package`, a sidecar with the LUT and imported fonts it uses), mask coverage at export size (`MaskOutput`), presets, the LUT library, the linked LUT folder and `.cube` parsing (`luts`), thumbnail cache | std, decoding and serde crates | any other CalibRaw crate, egui/eframe |
 | `calibraw-gpu` | Headless devices (`device`), adapter memory queries (`memory/`), GPU resource planning, WGSL composition, processing passes, readback, tiled export and file encoding | `calibraw-core`, wgpu, naga_oil; in `memory/`, the platform APIs under wgpu (`windows` DXGI, `ash`, `objc2-metal`) | UI crates, egui/eframe |
 | `calibraw-ai` | AI configuration and device capabilities (`config`), ONNX Runtime loading, its WebGPU plugin and the automatic packages (`runtime/`), where sessions run (GPU if they fit in free memory, else CPU), CPU memory admission, CPU fallback, GPU failure handling and platform and provider quirks (`placement/`), the model table, downloads and installation (`registry/`), the session slot (`slot`), the job worker (`jobs`), each model's measured run times (`run_times`), how well each AI quality suits the device (`suitability`), model-specific pre/postprocessing (`models/`) | `calibraw-core`, `calibraw-gpu` (denoise/remove render paths) | UI crates, egui/eframe |
 | `calibraw-ffi` | C ABI and the Android JNI bridge: storage, pickers, export publishing, notifications, replay encoder | `calibraw-core` (sidecar types), jni, android-activity | processing crates, UI crates, egui/eframe |
@@ -161,6 +161,14 @@ change that establishes a boundary, not in advance.
 - A batch export may apply a preset and a LUT to every photo
   (`ExportOverride`). They change only the edit snapshot each item is rendered
   from; sidecars are never written.
+- An edit names its LUT by the hash of the file (`LutId`). LUTs come from the
+  library, into which files are copied, and from one linked folder, whose files
+  are read where they are and never changed (`calibraw_core::luts::LutFolder`).
+  Choosing one from the folder keeps a copy in the LUT store without listing
+  it in the library, so a photo and its exports never need the folder. An edit
+  whose LUT the store lacks, as after editing on another device, finds it in
+  the folder by hash or name. That reads the folder, so only background work
+  does it; opening a photo never waits for it.
 - A camera profile changes only how the samples' colour is read
   (`ProfileColor`), never the samples. A profile with a tone curve also
   renders the scene to the display in place of the sigmoid, unless the edit
@@ -316,10 +324,12 @@ a file manager or application chooser to report that it cannot open. A new one
 needs a reason and a limit, and belongs in this list.
 
 Short work also remains on the UI thread, which can make it stutter: reading
-imported LUT files, reading the preset folder at start-up and after a preset
-is saved, renamed or deleted, writing the settings, building a fitted or
-reduced preview graph from compiled programs, and drawing mask layers where
-the previews do not render on a worker. Do not add to it.
+the kept copy of the photo's LUT for an export that starts before the editor
+has read it, writing the list of imported LUTs, reading the preset folder at
+start-up and after a preset is saved, renamed or deleted, writing the
+settings, building a fitted or reduced preview graph from compiled programs,
+and drawing mask layers where the previews do not render on a worker. Do not
+add to it.
 
 ### Background jobs
 
@@ -373,6 +383,9 @@ about 33 ms each (`PREVIEW_CHUNK_TARGET`), an export's for 100 ms.
 | Compare reference photo (`app/compare.rs`) | one receiver in `CompareState`; choosing another photo replaces it. A `calibraw-reference-preview` thread renders the photo's saved edits at 2048 px (`load_reference_preview`), or reads its camera preview | none; the replaced receiver is dropped and its result discarded | none; the reference stays while other photos open | error dialog; the reference keeps its filmstrip thumbnail, or the canvas shows the error without one |
 | Text font / Image picture (`app/effect_graphics.rs`) | one request in `EffectGraphicsState`: its picker, then one receiver reading the file (an image is decoded; a font is copied into `fonts/` beside the settings and registered) | another request is refused while one is open | the file goes to the instance that asked while the document and edit revision still match | error dialog |
 | Preset import (`app/presets/import.rs`) | one receiver in `PresetState`: the picked files are read, saved in the preset folder and that folder read again. On Android `StagedFileImporter` first copies them into the app's cache, which the worker empties | none; "Import presets" is off while an import runs, and a pick that arrives meanwhile stays queued with the platform until it ends | none; presets belong to the app. Presets saved, renamed or deleted meanwhile (`PresetState::revision`) make the UI read the folder again instead of taking the worker's list | error dialog naming each file that failed; the others are imported |
+| LUT import (`app/luts/import.rs`) | one receiver in `LutState`: the picked `.cube` files are read, checked and copied into the LUT store, or into the folder of the linked LUT folder the card shows; the UI thread then lists them. On Android `StagedFileImporter` first copies them into the app's cache, which the worker empties | none; Import… is off while an import runs, and a pick that arrives meanwhile stays queued with the platform until it ends | none for the import; the first LUT is applied only to a photo that is open when it ends | error dialog naming each file that failed and how many were left out; the others are imported |
+| Linked LUT folder scan (`app/luts/folder.rs`) | one receiver in `LinkedLutFolder`, at start-up, on Refresh and after an import into it; lists names, sizes and dates and opens no file. The LUTs of the last scan show from its saved index meanwhile; a refresh during a scan scans again after it | the folder's `closed` flag, set when another folder is linked or none, checked between folders; bounded by the limits in `calibraw_core::luts` | the flag also keeps an abandoned scan from saving its index | shown under Settings › LUT folder; the LUTs found last stay listed |
+| LUT of the linked folder: hover, choice, search (`app/luts/`) | one receiver each: hover reads one file at a time and the newest row wins; a choice reads the file and keeps a copy in the LUT store; Search LUT folder reads every file not read yet to find the photo's LUT under another name | a newer choice replaces the older one; the search has a Cancel button and a flag checked between files | a choice belongs to the open photo or to the export dialog, a search to the LUT id it looks for; both end when the photo closes or changes its LUT | error dialog for a choice or search; a hover shows no preview |
 | Export watermark image | one receiver in `WatermarkState`: the saved image read at start-up, or a newly chosen one decoded and kept as `watermark.png` beside the settings | none; the card cannot choose another image while a load runs, and a picker result that arrives meanwhile replaces it | none; the watermark is an app setting, not part of a document, and each export takes the image it holds when it starts | error dialog; a saved image that cannot be read turns an image watermark off |
 | Sidecar save | `VecDeque` of requests, one write in flight | none; writes are short | requests carry `generation` and `revision`; stale completions are ignored | failure shows a dialog and, where the sidecar on disk cannot be read, keeps a request the dialog can queue again to back it up and save a new one; edits found in the sidecar that the photo was not opened with are kept in a copy and reported |
 | Mask export (`app/processing_export/mask_export.rs`) | one `ExportTask` of kind `Masks` on a `calibraw-mask-export` thread, from a snapshot of the open photo's source, geometry and applied masks; on Android the files are then published like carousel slides (`SlidePublish`) | the task's `AtomicBool`, checked between strips | none; the snapshot is exported whatever opens next | staged files are discarded; error notice |
@@ -450,6 +463,7 @@ stays allocated while anything in it does.
 | camera look bakes | each fitted `CameraLook`, shared by its clones | the UI thread, document loads, exports and thumbnail workers | the baked table (`OnceLock`) and the last composition with a creative LUT; a leaf lock, never held while a table is computed |
 | highlight model cache (`RwLock`) | each full source's `LoadedRaw::highlight_model_cache`, shared by `Arc` with its crops, proxies and tiles | the highlight-fit worker, preview dispatch, preview and detail rebuilds, exports and edited-thumbnail renders | the last sensor statistics and fitted models by black point, clip, AI input and white balance; a leaf lock, never held while measuring or fitting |
 | LUT cache | `calibraw_core::luts::LutStore`, shared by its clones | the UI thread, document loads, batch export and thumbnail workers | the recently parsed LUTs; a leaf lock, never held while a file is read or parsed |
+| linked LUT folder contents | `calibraw_core::luts::LutFolder`, shared by its clones | the UI thread, the LUT folder jobs, batch export and thumbnail workers | the listed files and the ids of those read; a leaf lock, never held while the folder is listed or a file is read |
 | font registry (`RwLock`) | `calibraw_core::pipeline::graphics::fonts` | the UI thread writes at startup and the import worker when a font is imported; previews, exports and thumbnails read while laying out text | the imported fonts by id; never held while a font file is read or parsed |
 | text layout cache (`Mutex`) | `calibraw_core::pipeline::graphics::text_layout` | every thread that packs or draws Text | the last 16 laid-out blocks; held only to look one up or store it, never while shaping |
 | `SIDECAR_SAVE_LOCK` | `calibraw_core::sidecar::files` | sidecar writers | one sidecar write at a time |
@@ -487,12 +501,15 @@ app-switching, screen off), and stops cleanly if the activity is destroyed
 (for example, swiped out of Recents). Two parts make that work:
 
 - `TaskService.java`, a foreground service, keeps the process alive while the
-  app is in the background. Android ranks its memory far above that of a cached
-  app, does not freeze it, and keeps its partial wake lock working in Doze. On
-  Android 15+, the service requests `mediaProcessing` for local work (exports,
-  merges, AI inference) and `dataSync` only while downloading a model (and as
-  the Android 10–14 fallback before `mediaProcessing` existed). Android stops
-  it after six hours in the background per day (`onTimeout`).
+  app is in the background. It starts as the activity stops being visible
+  (`onStop`), which Android allows for five seconds after that, and ends when
+  the activity is visible again (`onStart`), so neither it nor a notification
+  exists while the app is on screen. Android ranks its memory far above that of
+  a cached app, does not freeze it, and keeps its partial wake lock working in
+  Doze. On Android 15+, the service requests `mediaProcessing` for local work
+  (exports, merges, AI inference) and `dataSync` only while downloading a model
+  (and as the Android 10–14 fallback before `mediaProcessing` existed). Android
+  stops it after six hours in the background per day (`onTimeout`).
 - `platform/android/background.rs` wraps `CalibRawApp` in a `Session` owned by
   eframe's `WindowApp`. While the activity is paused (`onPause`..`onResume`)
   and a task runs, the `calibraw-background` thread runs `CalibRawApp::ui`
@@ -509,9 +526,20 @@ what only a visible app needs: optional GPU textures, idle AI sessions, warm
 models and, while an export or a merge runs, the open photo's previews, which
 rebuild on return.
 
+A finished task is announced once: in a notification while the app is not
+visible, in a toast while it is. The notification names the result
+(`ProgressDialog::done`), such as "Sky mask ready" above the photo's name, or
+"Export finished" above where the files are. A task's own message is read as
+its dialog closes, before the autosave reports itself in the same place. Only exports and merges have a toast
+(`TaskOutcome::toast`), as the app shows every other result itself and an
+error in its dialog. `TaskService` picks one of the two on Java's main thread,
+where the activity's state cannot change meanwhile.
+
 A task that needs the person (the AI consent dialog) stops the service with a
 notification that says so. If Android ends the process nevertheless, the
 restarted service announces the interrupted task; it does not resume it.
+Closing the app (`isFinishing`, or an exit Android records as
+`REASON_USER_REQUESTED`) removes the notification and announces nothing.
 
 ### Shutdown
 
@@ -818,7 +846,10 @@ production `ShaderManager` composes.
   `StorageManager` picks the store from the photo's URI, so Rust keeps treating
   URIs as opaque. Linked photos are `calibraw-tree://{key}/{path}/{name}`, as a
   document URI gives no parent and can change on rename. Android's persisted
-  grants are the list of linked folders. `TreeLibraryStore` replaces a file by
+  read-write grants are the list of linked folders; the LUT folder
+  (`LutFolderStore`, read through `platform/android/lut_folder.rs`) keeps a
+  read-only one, and unlinking either folder leaves the other its access when
+  both are the same. `TreeLibraryStore` replaces a file by
   writing beside it and renaming, as SAF has no atomic replace, and the next read
   restores a sidecar a crash left moved aside. Native code reads and writes AI
   companions by path, so a linked photo's live in the cache and are copied with

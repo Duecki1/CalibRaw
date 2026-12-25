@@ -64,7 +64,7 @@ struct DesktopLibraryExportContext {
     /// open would give it.
     camera_match: bool,
     export_override: ExportOverride,
-    luts: Option<crate::luts::LutStore>,
+    luts: Option<crate::luts::LutSources>,
     decode_gate: Arc<std::sync::RwLock<()>>,
     cancellation: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -1105,7 +1105,7 @@ impl CalibRawApp {
                 automatic_lens: self.preferences.automatic_lens_correction,
                 camera_match: self.camera_match_enabled(),
                 export_override: export_override.clone(),
-                luts: self.luts.store(),
+                luts: self.luts.sources(),
                 decode_gate: self.library.decode_gate(),
                 cancellation: Arc::clone(&cancellation),
             },

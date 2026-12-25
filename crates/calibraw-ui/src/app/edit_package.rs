@@ -6,8 +6,8 @@
 //! UI thread, a closed photo's after its pending saves), then a worker builds
 //! and writes the file: into a path a save dialog chose, or on Android into
 //! the app's cache, from where the platform's save dialog moves it. Import
-//! opens a picker, then a worker reads and checks the file and installs its
-//! fonts; on the UI thread its LUT goes into the library and the edit is
+//! opens a picker, then a worker reads and checks the file and stores its
+//! LUT and fonts; on the UI thread the LUT library lists the LUT and the edit is
 //! applied (`ui::library::apply_imported_edit`) while the photo is still
 //! listed, or still open.
 
@@ -58,8 +58,14 @@ struct SavedPackage {
     missing: PackageMissing,
 }
 
-/// A read edit file, its fonts installed, with what could not be.
-type LoadedPackage = Result<(EditPackage, Vec<String>), String>;
+/// A read edit file whose resources were stored.
+struct LoadedPackage {
+    package: EditPackage,
+    /// Its LUTs, which the library does not list yet.
+    luts: Vec<crate::luts::LutEntry>,
+    /// The resources that could not be stored.
+    warnings: Vec<String>,
+}
 
 /// The edit file being exported or imported; one at a time.
 #[derive(Default)]
@@ -67,7 +73,7 @@ pub(crate) struct EditPackageState {
     /// The photo whose import picker is open.
     picking: Option<LibraryAsset>,
     /// The photo an edit file is read for, and the read.
-    loading: Option<(LibraryAsset, mpsc::Receiver<LoadedPackage>)>,
+    loading: Option<(LibraryAsset, mpsc::Receiver<Result<LoadedPackage, String>>)>,
     /// An export's edit is being read.
     reading: bool,
     saving: Option<mpsc::Receiver<Result<SavedPackage, String>>>,
@@ -168,16 +174,23 @@ impl CalibRawApp {
 
     /// Builds and writes the edit file on a worker.
     fn start_edit_package_write(&mut self, edit: ExportedEdit, destination: PackageDestination) {
-        let luts = self.luts.store();
+        let luts = self.luts.sources();
         let write = move || -> Result<SavedPackage, String> {
             let photo = edit.photo.name.clone();
+            if let (Some(luts), Some(look)) = (&luts, &edit.edits.look_lut) {
+                // Copies a LUT only the linked folder has into the store, which
+                // the package reads. The package lists one that is missing.
+                if let Err(error) = luts.load(look) {
+                    log::warn!("could not load the LUT of the exported edit: {error}");
+                }
+            }
             let package = EditPackage::new(
                 edit.photo,
                 edit.edits,
                 edit.review,
                 edit.editing_time_ms,
                 edit.start,
-                luts.as_ref(),
+                luts.as_ref().map(crate::luts::LutSources::store),
             )
             .map_err(|error| error.to_string())?;
             let path = match &destination {
@@ -246,7 +259,7 @@ impl CalibRawApp {
         result: crate::platform::StagedFilesResult,
     ) {
         match result {
-            crate::platform::StagedFilesResult::Staged(folder) => {
+            crate::platform::StagedFilesResult::Staged { folder, .. } => {
                 let staged = folder.clone();
                 self.start_edit_package_load(
                     move || {
@@ -275,7 +288,7 @@ impl CalibRawApp {
     }
 
     /// Reads the file `source` names, with the name it was picked as, on a
-    /// worker and installs its fonts, then runs `cleanup` there.
+    /// worker and stores its LUTs and fonts, then runs `cleanup` there.
     fn start_edit_package_load(
         &mut self,
         source: impl FnOnce() -> Result<(PathBuf, String), String> + Send + 'static,
@@ -286,16 +299,34 @@ impl CalibRawApp {
             return;
         };
         let fonts_folder = self.fonts_folder();
+        let lut_store = self.luts.store();
         let load = move || {
             let loaded = source().and_then(|(path, name)| {
                 let package =
                     EditPackage::read_path_as(&path, &name).map_err(|error| error.to_string())?;
-                let warnings = match &fonts_folder {
+                let mut warnings = match &fonts_folder {
                     Some(folder) => package.install_fonts(folder),
                     None if package.fonts().is_empty() => Vec::new(),
                     None => vec![tr("there is no folder to keep fonts in").to_owned()],
                 };
-                Ok((package, warnings))
+                let mut luts = Vec::new();
+                for lut in package.luts() {
+                    let stored = match &lut_store {
+                        Some(store) => store
+                            .import(&lut.bytes, &format!("{}.cube", lut.name))
+                            .map_err(|error| error.to_string()),
+                        None => Err(tr("the LUT library is not available").to_owned()),
+                    };
+                    match stored {
+                        Ok(entry) => luts.push(entry),
+                        Err(error) => warnings.push(format!("{}: {error}", lut.name)),
+                    }
+                }
+                Ok(LoadedPackage {
+                    package,
+                    luts,
+                    warnings,
+                })
             });
             cleanup();
             loaded
@@ -397,7 +428,11 @@ impl CalibRawApp {
         let Some((asset, _)) = packages.loading.take() else {
             return;
         };
-        let (package, mut warnings) = match result {
+        let LoadedPackage {
+            package,
+            luts,
+            mut warnings,
+        } = match result {
             Ok(loaded) => loaded,
             Err(error) => {
                 self.report_error(
@@ -407,12 +442,9 @@ impl CalibRawApp {
                 return;
             }
         };
-        for lut in package.luts() {
-            if let Err(error) = self
-                .luts
-                .import_bytes(&lut.bytes, &format!("{}.cube", lut.name))
-            {
-                warnings.push(format!("{}: {error}", lut.name));
+        if !luts.is_empty() {
+            if let Err(error) = self.luts.add_imported(luts) {
+                warnings.push(error);
             }
         }
         if crate::ui::library::apply_imported_edit(self, asset, package, frame)

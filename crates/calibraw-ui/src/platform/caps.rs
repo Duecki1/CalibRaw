@@ -10,7 +10,7 @@ pub(crate) struct PlatformCaps {
     pub(crate) form_factor: FormFactor,
     pub(crate) storage: StorageKind,
     pub(crate) memory: MemoryClass,
-    /// Long tasks go on in a service while the app is not in front, with a
+    /// Long tasks go on in a service while the app is not visible, with a
     /// notification of their progress (`app::task_service`). In the app they
     /// hold the UI in a dialog.
     pub(crate) tasks_run_in_service: bool,
@@ -26,6 +26,9 @@ pub(crate) struct PlatformCaps {
     /// The person can link folders of their own, whose photos are worked on
     /// where they are, beside the media library.
     pub(crate) linked_folders: bool,
+    /// A folder of LUTs can be linked and its files used where they are
+    /// (`app::luts`).
+    pub(crate) lut_folder: bool,
     /// The library renders the saved edits of photos whose thumbnail does not
     /// show them yet, once their previews have loaded.
     pub(crate) edited_thumbnails: bool,
@@ -107,6 +110,7 @@ impl PlatformCaps {
         video_encoder: VideoEncoder::Ffmpeg,
         can_restart: true,
         linked_folders: false,
+        lut_folder: true,
         edited_thumbnails: true,
         xmp_reviews: true,
         edit_files: true,
@@ -124,6 +128,7 @@ impl PlatformCaps {
         video_encoder: VideoEncoder::Platform,
         can_restart: true,
         linked_folders: true,
+        lut_folder: true,
         edited_thumbnails: true,
         xmp_reviews: true,
         edit_files: true,
@@ -142,6 +147,7 @@ impl PlatformCaps {
         video_encoder: VideoEncoder::Platform,
         can_restart: false,
         linked_folders: false,
+        lut_folder: false,
         edited_thumbnails: false,
         xmp_reviews: false,
         edit_files: false,

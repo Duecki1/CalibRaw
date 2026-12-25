@@ -1,6 +1,7 @@
 //! Long tasks where the platform runs them in a service (Android): the task's
-//! notification with the time it still takes, the notification of how it
-//! went, and what the app gives up while its window is away.
+//! notification with the time it still takes, how it went, and what the app
+//! gives up while its window is away. The platform shows notifications only
+//! while the app is not visible, and a toast instead while it is.
 //!
 //! The task is whatever blocking progress dialog the frame shows, so every
 //! task with a dialog goes on in the background and has a notification. While
@@ -11,8 +12,7 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::platform::{TaskNotification, TaskOutcome};
-use crate::ui::progress_dialog::{ProgressCancel, ShownProgress};
-use std::time::SystemTime;
+use crate::ui::progress_dialog::{ProgressCancel, ShownProgress, TaskDone};
 
 /// How long a task may show no dialog before it counts as finished: one task
 /// may run several jobs with a frame or two between them.
@@ -45,16 +45,21 @@ pub(in crate::app) struct FinishedShare {
 
 struct RunningTask {
     title: String,
-    started_at: SystemTime,
     last_shown: Instant,
+    /// The task saves files, an export or a merge, which nothing in the app
+    /// shows once its dialog is gone.
+    saves_files: bool,
     /// The dialog was gone in the last frame.
     interrupted: bool,
     cancelled: bool,
     time_left: TimeLeft,
-    /// The status line and whether an error was open when the task started,
-    /// to tell what the task itself reported.
+    done: TaskDone,
+    /// What the task said it did, where `done` looks for it.
+    message: Option<String>,
+    /// The notice and how many errors were reported when the task started, to
+    /// tell what the task itself reported.
     notice_before: Option<String>,
-    error_before: bool,
+    errors_before: u64,
 }
 
 /// Estimates how long a task still takes from how fast it got as far as it
@@ -142,45 +147,69 @@ impl CalibRawApp {
         match shown.filter(|_| !waiting) {
             Some(shown) => self.follow_task(&shown),
             None => {
-                let Some(task) = self.task_service.running.as_mut() else {
+                let Some(mut task) = self.task_service.running.take() else {
                     return;
                 };
-                task.interrupted = true;
+                if !task.interrupted {
+                    task.interrupted = true;
+                    // Now, as saving the task's result replaces the notice.
+                    task.message = self.task_message(&task);
+                }
                 if task.last_shown.elapsed() < SETTLE || (!waiting && self.results_unsaved()) {
+                    self.task_service.running = Some(task);
                     ctx.request_repaint_after(SETTLE);
                     return;
                 }
-                self.finish_task(waiting);
+                self.finish_task(task, waiting);
             }
         }
     }
 
+    /// What `task`, whose dialog just closed, says it did.
+    fn task_message(&self, task: &RunningTask) -> Option<String> {
+        match task.done {
+            TaskDone::OpenPhoto(_) => None,
+            TaskDone::Notice(_) => self
+                .ui
+                .notice
+                .clone()
+                .filter(|notice| task.notice_before.as_ref() != Some(notice)),
+            TaskDone::LibraryStatus(_) => Some(self.library.status().to_owned()),
+        }
+        .filter(|message| !message.is_empty())
+    }
+
     fn follow_task(&mut self, shown: &ShownProgress) {
         let now = Instant::now();
+        let saves_files = self.saves_files();
         // After a cancelled task the next dialog is another task's.
         let task = match self.task_service.running.take() {
             Some(task) if !(task.cancelled && task.interrupted) => task,
             _ => RunningTask {
                 title: shown.title.clone(),
-                started_at: SystemTime::now(),
                 last_shown: now,
+                saves_files: false,
                 interrupted: false,
                 cancelled: false,
                 time_left: TimeLeft::default(),
+                done: shown.done,
+                message: None,
                 notice_before: self.ui.notice.clone(),
-                error_before: self.ui.error_dialogs.is_open(),
+                errors_before: self.ui.error_dialogs.reported(),
             },
         };
         let task = self.task_service.running.insert(task);
         task.title.clone_from(&shown.title);
+        task.done = shown.done;
         task.last_shown = now;
         task.interrupted = false;
+        task.saves_files |= saves_files;
         task.cancelled |= shown.cancel == ProgressCancel::Stopping;
         let time_left = task.time_left.note(now, shown.fraction);
-        let text = match time_left.filter(|_| !task.cancelled) {
-            Some(left) => format!("{} · {}", shown.phase, time_left_text(left)),
-            None => shown.phase.clone(),
-        };
+        // The time left says more to someone in another app than the phase.
+        let text = time_left
+            .filter(|_| !task.cancelled)
+            .map_or_else(|| shown.phase.clone(), time_left_text);
         let notification = TaskNotification {
             title: &shown.title,
             text: &text,
@@ -188,7 +217,6 @@ impl CalibRawApp {
                 .fraction
                 .map(|fraction| (fraction.clamp(0.0, 1.0) * 100.0) as u8),
             can_cancel: shown.cancel == ProgressCancel::Offered && !task.cancelled,
-            started_at: task.started_at,
             interrupted: &interruption(&shown.title),
             time_limit_text: tr("Open CalibRaw to continue."),
             data_sync: shown.data_sync,
@@ -206,45 +234,39 @@ impl CalibRawApp {
                 || !self.android.companion_publishes.is_empty())
     }
 
-    /// Ends the running task, which only `waiting` for the person ends early.
-    fn finish_task(&mut self, waiting: bool) {
-        let Some(task) = self.task_service.running.take() else {
-            return;
-        };
+    /// Ends `task`, which only `waiting` for the person ends early.
+    fn finish_task(&mut self, task: RunningTask, waiting: bool) {
         if self.task_service.away {
             // Android may end the process as soon as the service stops, when
             // the app was removed from the recent apps.
             self.persist_on_exit();
         }
-        // In front, the app itself shows how the task went.
-        let outcome = (self.task_service.away && !task.cancelled).then(|| {
+        let outcome = (!task.cancelled).then(|| {
             if waiting {
                 return TaskOutcome {
                     title: task.title,
                     text: tr("Open CalibRaw to continue.").to_owned(),
+                    toast: None,
                 };
             }
-            if let Some((title, message)) = self
-                .ui
-                .error_dialogs
-                .current()
-                .filter(|_| !task.error_before)
-            {
+            if let Some((title, message)) = self.ui.error_dialogs.latest_since(task.errors_before) {
                 // The rest, such as a Java stack trace, is for the dialog.
                 let cause = message.lines().next().unwrap_or_default();
                 return TaskOutcome {
                     title: title.to_owned(),
                     text: cause.to_owned(),
+                    toast: None,
                 };
             }
-            let said = self
-                .ui
-                .notice
-                .clone()
-                .filter(|notice| task.notice_before.as_ref() != Some(notice));
+            let toast = task.message.clone().filter(|_| task.saves_files);
+            let text = match task.done {
+                TaskDone::OpenPhoto(_) => self.develop.current_label.clone(),
+                TaskDone::Notice(_) | TaskDone::LibraryStatus(_) => task.message,
+            };
             TaskOutcome {
-                title: tr("Finished").to_owned(),
-                text: said.unwrap_or(task.title),
+                title: task.done.title().to_owned(),
+                text: text.unwrap_or_else(|| tr("Finished").to_owned()),
+                toast,
             }
         });
         if let Err(error) = self.platform.finish_task(outcome) {
@@ -252,7 +274,8 @@ impl CalibRawApp {
         }
     }
 
-    /// Ends the notification of a task that ends with the app.
+    /// Ends the notification of a task that ends with the app. The platform
+    /// announces no interruption to someone who closed the app.
     pub(in crate::app) fn end_task_service_on_exit(&mut self) {
         let interrupted = self
             .task_service
@@ -274,13 +297,17 @@ impl CalibRawApp {
         self.platform.release_free_memory();
     }
 
+    /// Whether an export or a merge runs.
+    fn saves_files(&self) -> bool {
+        self.export.task.is_some() || self.library.merge_running()
+    }
+
     /// Drops the previews of the open photo while an export or a merge runs
     /// without the window: neither reads them. AI jobs read the photo back
     /// from its preview, so they keep it, or release it themselves
     /// (`ai/preview_memory.rs`). A batch opens photo after photo, so this
     /// runs every frame.
     fn drop_unused_previews(&mut self) {
-        let snapshot_task = self.export.task.is_some() || self.library.merge_running();
         let previews_read = self.foreground_operation_active()
             || self.ai.library_mask_refresh.is_some()
             || self.ai.update.is_some()
@@ -289,7 +316,7 @@ impl CalibRawApp {
             || self.develop.running_load.is_some()
             || self.preview.fitted_rendering()
             || self.preview.fitted_rebuild.is_some();
-        self.task_service.previews_dropped = snapshot_task && !previews_read;
+        self.task_service.previews_dropped = self.saves_files() && !previews_read;
         if self.task_service.previews_dropped && self.preview.gpu_pipeline.is_some() {
             drop(self.take_preview_pipeline_and_release_textures());
             self.preview.pending_stage = None;
@@ -315,5 +342,6 @@ fn interruption(task: &str) -> TaskOutcome {
     TaskOutcome {
         title: tr_fmt("Interrupted: {task}", &[("task", &task)]),
         text: tr("CalibRaw was closed before this was done. Open it to start again.").to_owned(),
+        toast: None,
     }
 }

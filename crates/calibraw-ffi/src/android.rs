@@ -23,6 +23,7 @@ use std::{
 mod callbacks;
 mod export;
 mod library;
+mod lut_folder;
 mod notifications;
 mod sidecars;
 mod thumbnail_cache;
@@ -30,6 +31,7 @@ mod xmp;
 pub use callbacks::*;
 pub use export::*;
 pub use library::*;
+pub use lut_folder::*;
 pub use notifications::*;
 pub use sidecars::*;
 pub use thumbnail_cache::*;
@@ -120,10 +122,9 @@ pub enum ExportPublishResult {
     Failed(String),
 }
 
-/// The answer to the export folder picker. The folder's grant is not
-/// persisted; it lasts until the device restarts.
+/// The answer to a picker for a folder that is used where it is.
 #[derive(Debug)]
-pub enum ExportFolderPick {
+pub enum FolderPick {
     Picked { tree_uri: String, label: String },
     Cancelled,
     Failed(String),
@@ -147,9 +148,14 @@ pub enum CameraProfileFolderResult {
 /// presets or the watermark image.
 #[derive(Debug)]
 pub enum StagedFilesResult {
-    /// The picked files, copied into this folder in the app's cache. The
-    /// receiver imports them and deletes the folder.
-    Staged(PathBuf),
+    Staged {
+        /// The picked files' copies, in the app's cache. The receiver imports
+        /// them and deletes the folder.
+        folder: PathBuf,
+        /// How many picked files were not copied, as one pick takes only so
+        /// many.
+        left_out: usize,
+    },
     Cancelled,
     Failed(String),
 }
@@ -179,7 +185,8 @@ static EDIT_PACKAGE_RESULTS: OnceLock<Mutex<VecDeque<StagedFilesResult>>> = Once
 static DOCUMENT_SAVE_RESULTS: OnceLock<Mutex<VecDeque<DocumentSaveResult>>> = OnceLock::new();
 static EXPORT_RESULTS: OnceLock<Mutex<VecDeque<ExportPublishResult>>> = OnceLock::new();
 static LINK_FOLDER_RESULTS: OnceLock<Mutex<VecDeque<LinkFolderResult>>> = OnceLock::new();
-static EXPORT_FOLDER_PICKS: OnceLock<Mutex<VecDeque<ExportFolderPick>>> = OnceLock::new();
+static EXPORT_FOLDER_PICKS: OnceLock<Mutex<VecDeque<FolderPick>>> = OnceLock::new();
+static LUT_FOLDER_PICKS: OnceLock<Mutex<VecDeque<FolderPick>>> = OnceLock::new();
 /// Set when sync changed the selected linked folder while the app was away.
 static LIBRARY_CHANGED: AtomicBool = AtomicBool::new(false);
 /// Set when Android waits to hear that a frame was presented; see
@@ -249,8 +256,12 @@ fn link_folder_results() -> &'static Mutex<VecDeque<LinkFolderResult>> {
     LINK_FOLDER_RESULTS.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
-fn export_folder_picks() -> &'static Mutex<VecDeque<ExportFolderPick>> {
+fn export_folder_picks() -> &'static Mutex<VecDeque<FolderPick>> {
     EXPORT_FOLDER_PICKS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn lut_folder_picks() -> &'static Mutex<VecDeque<FolderPick>> {
+    LUT_FOLDER_PICKS.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
 fn direct_exports() -> &'static Mutex<HashMap<PathBuf, DirectExportTarget>> {
@@ -418,7 +429,9 @@ pub fn take_link_folder_result() -> Option<LinkFolderResult> {
     take_queued(link_folder_results())
 }
 
-pub fn take_export_folder_pick() -> Option<ExportFolderPick> {
+/// The answer to the export folder picker. The folder's grant is not
+/// persisted; it lasts until the device restarts.
+pub fn take_export_folder_pick() -> Option<FolderPick> {
     take_queued(export_folder_picks())
 }
 

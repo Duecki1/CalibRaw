@@ -1,5 +1,5 @@
-//! Creative 3D LUTs: `.cube` parsing, the LUT an edit applies, and the
-//! application's LUT library.
+//! Creative 3D LUTs: `.cube` parsing, the LUT an edit applies, the
+//! application's LUT library and the linked LUT folder.
 //!
 //! An edit applies at most one LUT, after tone mapping and before grain and
 //! vignette, to display-referred sRGB-encoded values (see
@@ -8,14 +8,18 @@
 //! another device resolves to the same LUT.
 
 mod cube;
+mod folder;
 mod library;
 
 pub use cube::{
     parse_cube, CubeLut, CubeLutError, MAX_CUBE_FILE_BYTES, MAX_LUT_SIZE, MIN_LUT_SIZE,
 };
+pub use folder::{
+    DiskLutFolder, FolderItem, FolderItemKind, FolderListing, FolderScan, LutFile, LutFolder,
+    LutFolderSource, LutSources, SourceFolder, MAX_FOLDER_LUTS,
+};
 pub use library::{
-    lut_folder_for_settings, LutEntry, LutImport, LutLibrary, LutLibraryError, LutStore,
-    MAX_LUT_NAME_CHARS,
+    lut_folder_for_settings, LutEntry, LutLibrary, LutLibraryError, LutStore, MAX_LUT_NAME_CHARS,
 };
 
 use crate::fnv;

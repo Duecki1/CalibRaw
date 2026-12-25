@@ -23,8 +23,6 @@ final class TaskNotificationController {
     private final Context context;
     private final SharedPreferences preferences;
 
-    // The last report, shown again once the permission is granted.
-    private TaskService.Progress shown;
     private boolean permissionRequestInFlight;
     private boolean inFront;
 
@@ -36,24 +34,29 @@ final class TaskNotificationController {
 
     void show(TaskService.Progress progress) {
         activity.runOnUiThread(() -> {
-            shown = progress;
             TaskService.show(context, progress);
             requestPermissionOnce();
         });
     }
 
-    void finish(String title, String text) {
+    void finish(String title, String text, String toast) {
         activity.runOnUiThread(() -> {
-            shown = null;
-            TaskService.finish(context, title, text);
+            // Someone who closed the app knows that its task ended.
+            String announced = activity.isFinishing() ? "" : title;
+            TaskService.finish(context, announced, text, toast);
         });
+    }
+
+    void onVisibleChanged(boolean visible) {
+        if (visible) {
+            TaskService.onAppVisible(context);
+        } else if (!activity.isFinishing()) {
+            TaskService.onAppHidden(context);
+        }
     }
 
     void onInFrontChanged(boolean nowInFront) {
         inFront = nowInFront;
-        if (nowInFront) {
-            TaskService.onAppInFront(context);
-        }
     }
 
     void onRequestPermissionsResult(int requestCode, int[] grantResults) {
@@ -61,12 +64,8 @@ final class TaskNotificationController {
             return;
         }
         permissionRequestInFlight = false;
-        if (grantResults.length == 0) {
-            return;
-        }
-        preferences.edit().putBoolean(ASKED_PERMISSION, true).apply();
-        if (grantResults[0] == PackageManager.PERMISSION_GRANTED && shown != null) {
-            TaskService.show(context, shown);
+        if (grantResults.length > 0) {
+            preferences.edit().putBoolean(ASKED_PERMISSION, true).apply();
         }
     }
 

@@ -663,7 +663,7 @@ impl CalibRawApp {
                     .look_lut
                     .as_ref()
                     .map(|look| {
-                        crate::app::luts::resolve_look_for_export(self.luts.store().as_ref(), look)
+                        crate::app::luts::resolve_look_for_export(self.luts.held().as_ref(), look)
                     })
                     .transpose()
                     .map(|creative| {

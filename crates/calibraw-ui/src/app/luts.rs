@@ -1,28 +1,56 @@
-//! The LUT library and the LUT of the open photo.
+//! The LUTs a photo can use and the LUT of the open photo.
 //!
-//! Imported `.cube` files are copied into the library (`calibraw_core::luts`)
-//! and edits name their LUT by id. The open photo's LUT table is read off the
-//! UI thread; the previews render the photo without it until it is read, and
-//! when the library does not hold it.
+//! LUTs come from the library, into which `.cube` files are copied
+//! ([`import`]), and from one linked folder, whose files are used where they
+//! are ([`folder`]); both are in `calibraw_core::luts`. Edits name their LUT by
+//! id. The open photo's LUT table is read off the UI thread; the previews
+//! render the photo without it until it is read, and when it is missing.
 //!
-//! Resting the pointer on a LUT in the Develop card previews it: the previews
-//! render the hovered LUT once its table is read, and saved edits, history
-//! and export never contain it.
+//! Resting the pointer on a LUT in the Develop card previews it ([`hover`]).
 use super::*;
-use crate::app::effect_graphics::{staged_file_name, staged_files};
 use crate::app::hover_preview::HoverPreview;
 use crate::i18n::{tr, tr_fmt};
 use crate::luts::{
-    CubeLut, LookLut, LutEntry, LutId, LutLibrary, LutLibraryError, LutStore, ResolvedLook,
+    CubeLut, LookLut, LutEntry, LutFolder, LutId, LutLibrary, LutLibraryError, LutSources,
+    LutStore, ResolvedLook,
 };
 use crate::pipeline::{affected_look_stage, CardSwitch};
+use crate::ui::components::lut_browser::{LutBrowser, LutCatalog};
+
+mod folder;
+mod hover;
+mod import;
+use folder::LinkedLutFolder;
+pub(crate) use folder::LutFolderStatus;
+use hover::HoverTable;
+use import::{ImportRequest, LutImport};
 
 /// The title of the Develop card that holds the LUT, which keys its reveal
 /// and footer actions.
 pub(crate) const LOOK_LUT_CARD_TITLE: &str = "LUT";
 
-/// A row of the LUT list: a library LUT, or `None` for no LUT.
-pub(crate) type LutChoice = Option<LutId>;
+/// A LUT that can be chosen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LutRef {
+    /// One of the library.
+    Imported(LutId),
+    /// A file of the linked folder, by its path there.
+    File(String),
+}
+
+/// A row of a LUT list: a LUT, or `None` for no LUT.
+pub(crate) type LutChoice = Option<LutRef>;
+
+type LutTableResult = Result<Arc<CubeLut>, LutLibraryError>;
+
+/// The linked LUT folder as the settings save it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) struct LutFolderSetting {
+    /// Its path, or the tree URI Android's folder picker returned.
+    pub(crate) location: String,
+    /// Its name, for display.
+    pub(crate) label: String,
+}
 
 #[derive(Default)]
 pub(crate) struct LutState {
@@ -31,11 +59,19 @@ pub(crate) struct LutState {
     library: Option<LutLibrary>,
     /// Why the library could not be opened.
     failure: Option<String>,
+    folder: Option<LinkedLutFolder>,
+    /// What the Develop card shows.
+    pub(crate) browser: LutBrowser,
     /// The table being read for the open photo's LUT.
     loading: Option<LutTableLoad>,
-    /// Apply the first LUT of the next import to the open photo, for an
-    /// import started from the Develop card.
-    pub(crate) apply_next_import: bool,
+    /// The file of the linked folder being read to choose it.
+    pick: Option<LutPick>,
+    /// The LUT last picked for a batch export, until its dialog takes it.
+    export_pick: Option<LutEntry>,
+    /// What the next import does with the picked files.
+    import_request: ImportRequest,
+    /// The running import.
+    import: Option<LutImport>,
     /// The LUT whose removal waits for confirmation in Settings.
     pub(crate) pending_remove: Option<LutId>,
     /// The LUT being renamed in Settings.
@@ -44,12 +80,7 @@ pub(crate) struct LutState {
     reported_upload_failure: Option<LutId>,
     /// The row of the Develop card's list the pointer rests on.
     pub(crate) hover: HoverPreview<LutChoice>,
-    /// The table of the hovered LUT once read. While the next hovered LUT is
-    /// read it still holds the previous one, so the preview does not flash
-    /// the photo without a LUT between rows.
-    hover_table: Option<Arc<CubeLut>>,
-    /// The table being read for the hovered LUT.
-    hover_loading: Option<LutTableLoad>,
+    hover_table: HoverTable,
 }
 
 /// The Settings dialog that renames a library LUT.
@@ -62,27 +93,35 @@ pub(crate) struct LutRename {
 
 struct LutTableLoad {
     id: LutId,
-    receiver: mpsc::Receiver<Result<Arc<CubeLut>, LutLibraryError>>,
+    receiver: mpsc::Receiver<LutTableResult>,
 }
 
-impl LutTableLoad {
-    /// Reads `id` from `store` on a worker.
-    fn start(ctx: &egui::Context, store: LutStore, id: LutId) -> Self {
-        Self {
-            id,
-            receiver: spawn_ui_worker(ctx, move || store.load(id)),
-        }
-    }
+/// A file of the linked folder that is being chosen: reading it gives the id
+/// an edit names it by.
+struct LutPick {
+    target: PickTarget,
+    path: String,
+    receiver: mpsc::Receiver<Result<LutEntry, LutLibraryError>>,
+}
 
-    /// The read's result once it is done.
-    fn try_finish(&self) -> Option<Result<Arc<CubeLut>, LutLibraryError>> {
-        match self.receiver.try_recv() {
-            Ok(result) => Some(result),
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => Some(Err(LutLibraryError::InvalidIndex(
-                tr("the LUT reader stopped unexpectedly").to_owned(),
-            ))),
-        }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PickTarget {
+    /// The open photo.
+    Photo,
+    /// Every photo of a batch export.
+    Export,
+}
+
+/// The result of a LUT worker once it is done.
+fn finished<T>(
+    receiver: &mpsc::Receiver<Result<T, LutLibraryError>>,
+) -> Option<Result<T, LutLibraryError>> {
+    match receiver.try_recv() {
+        Ok(result) => Some(result),
+        Err(mpsc::TryRecvError::Empty) => None,
+        Err(mpsc::TryRecvError::Disconnected) => Some(Err(LutLibraryError::InvalidIndex(
+            tr("the LUT reader stopped unexpectedly").to_owned(),
+        ))),
     }
 }
 
@@ -126,31 +165,77 @@ impl LutState {
         self.library.as_ref()?.entry(id)
     }
 
-    /// Adds the `.cube` file `bytes`, named as [`LutLibrary::import`] names
-    /// it; nothing changes when the library already holds it.
-    pub(crate) fn import_bytes(&mut self, bytes: &[u8], file_name: &str) -> Result<(), String> {
-        let library = self
-            .library
+    /// Lists the LUTs an import stored ([`LutStore::import`]) and returns
+    /// their entries.
+    pub(crate) fn add_imported(&mut self, stored: Vec<LutEntry>) -> Result<Vec<LutEntry>, String> {
+        self.library
             .as_mut()
-            .ok_or_else(|| tr("the LUT library is not available").to_owned())?;
-        library
-            .import(bytes, file_name)
-            .map(|_| ())
+            .ok_or_else(|| tr("the LUT library is not available").to_owned())?
+            .add(stored)
             .map_err(|error| error.to_string())
     }
 
-    /// Reads library LUTs on any thread.
+    /// Reads the LUTs CalibRaw holds, on any thread.
     pub(crate) fn store(&self) -> Option<LutStore> {
         self.library.as_ref().map(|library| library.store().clone())
     }
 
-    fn end_hover_table(&mut self) {
-        self.hover_table = None;
-        self.hover_loading = None;
+    /// Reads the LUTs of edits that CalibRaw holds, without the linked folder.
+    pub(in crate::app) fn held(&self) -> Option<LutSources> {
+        Some(LutSources::new(self.store()?, None))
+    }
+
+    /// Reads the LUTs of edits, also from the linked folder. For workers.
+    pub(crate) fn sources(&self) -> Option<LutSources> {
+        Some(LutSources::new(
+            self.store()?,
+            self.linked_folder().cloned(),
+        ))
+    }
+
+    /// The LUTs to choose from.
+    pub(crate) fn catalog(&self) -> LutCatalog<'_> {
+        LutCatalog {
+            imported: self.entries(),
+            folder: self.linked_folder(),
+        }
+    }
+
+    fn is_picking(&self, target: PickTarget) -> Option<&str> {
+        self.pick
+            .as_ref()
+            .filter(|pick| pick.target == target)
+            .map(|pick| pick.path.as_str())
+    }
+
+    /// The file being read to become the open photo's LUT.
+    pub(crate) fn picking_for_photo(&self) -> Option<&str> {
+        self.is_picking(PickTarget::Photo)
+    }
+
+    /// The file being read to become a batch export's LUT.
+    pub(crate) fn picking_for_export(&self) -> Option<&str> {
+        self.is_picking(PickTarget::Export)
+    }
+
+    /// The LUT picked for a batch export since this was last asked.
+    pub(crate) fn take_export_pick(&mut self) -> Option<LutEntry> {
+        self.export_pick.take()
+    }
+
+    pub(crate) fn cancel_export_pick(&mut self) {
+        self.cancel_pick(PickTarget::Export);
+        self.export_pick = None;
+    }
+
+    fn cancel_pick(&mut self, target: PickTarget) {
+        if self.is_picking(target).is_some() {
+            self.pick = None;
+        }
     }
 }
 
-/// The notice for a LUT the library does not hold.
+/// The notice for a LUT CalibRaw does not have.
 pub(crate) fn missing_look_lut_notice(look: &LookLut) -> String {
     tr_fmt(
         "The LUT “{name}” is not in the LUT library; the photo is shown without it.",
@@ -158,10 +243,10 @@ pub(crate) fn missing_look_lut_notice(look: &LookLut) -> String {
     )
 }
 
-/// `look` loaded for an export, which fails rather than leave out a LUT the
-/// library does not hold.
+/// `look` loaded for an export, which fails rather than leave out a missing LUT.
+/// `sources` with a linked folder may wait for it, so only workers pass one.
 pub(in crate::app) fn resolve_look_for_export(
-    store: Option<&LutStore>,
+    sources: Option<&LutSources>,
     look: &LookLut,
 ) -> Result<ResolvedLook, String> {
     let missing = || {
@@ -170,9 +255,9 @@ pub(in crate::app) fn resolve_look_for_export(
             &[("name", &look.name)],
         )
     };
-    let lut = store
+    let lut = sources
         .ok_or_else(missing)?
-        .load(look.id)
+        .load(look)
         .map_err(|error| match error {
             LutLibraryError::NotFound(_) => missing(),
             error => tr_fmt(
@@ -197,7 +282,7 @@ impl CalibRawApp {
             None => None,
             Some(look) => match self.creative_look() {
                 Some(resolved) => Some(resolved),
-                None => Some(resolve_look_for_export(self.luts.store().as_ref(), look)?),
+                None => Some(resolve_look_for_export(self.luts.held().as_ref(), look)?),
             },
         };
         Ok(ResolvedLook::of_edit(
@@ -209,41 +294,106 @@ impl CalibRawApp {
         ))
     }
 
-    /// The override `choice` describes, with the preset and LUT it names
-    /// looked up in their libraries.
+    /// The override `choice` describes, with the preset it names looked up.
     pub(crate) fn export_override(&self, choice: &ExportOverrideChoice) -> ExportOverride {
         let preset = choice
             .preset
             .as_deref()
             .and_then(|path| self.presets.get(path));
-        let look_lut = choice
-            .look_lut
-            .and_then(|id| self.luts.entry(id))
-            .map(|entry| LookLut {
-                amount: choice.look_amount,
-                ..LookLut::new(entry)
-            });
+        let look_lut = choice.look_lut.as_ref().map(|entry| LookLut {
+            amount: choice.look_amount,
+            ..LookLut::new(entry)
+        });
         ExportOverride::new(preset, look_lut)
     }
 
-    /// Selects library LUT `id`, or no LUT, as a change of the edit. The
-    /// amount carries over from the previous LUT.
-    pub(crate) fn select_look_lut(&mut self, id: Option<LutId>) {
-        if self.luts.hover.suppress(&id) {
-            self.luts.end_hover_table();
+    /// Selects a LUT, or no LUT, as a change of the edit. A file of the linked
+    /// folder is read first and applies once that is done.
+    pub(crate) fn select_look_lut(&mut self, choice: LutChoice) {
+        self.luts.cancel_pick(PickTarget::Photo);
+        let entry = match &choice {
+            None => None,
+            Some(LutRef::Imported(id)) => self.luts.entry(*id).cloned(),
+            Some(LutRef::File(path)) => {
+                self.pick_lut_file(path.clone(), PickTarget::Photo);
+                return;
+            }
+        };
+        self.apply_look_lut(&choice, entry.as_ref());
+    }
+
+    /// Selects the LUT of a batch export, which its dialog takes with
+    /// [`LutState::take_export_pick`].
+    pub(crate) fn pick_export_lut(&mut self, lut: LutRef) {
+        self.luts.cancel_export_pick();
+        match lut {
+            LutRef::Imported(id) => self.luts.export_pick = self.luts.entry(id).cloned(),
+            LutRef::File(path) => self.pick_lut_file(path, PickTarget::Export),
         }
-        let amount = self
-            .develop
-            .look_lut
+    }
+
+    /// Reads the file `path` of the linked folder on a worker, which keeps a
+    /// copy. The newest pick replaces one still being read.
+    fn pick_lut_file(&mut self, path: String, target: PickTarget) {
+        let Some(folder) = self.luts.linked_folder().cloned() else {
+            return;
+        };
+        let file = path.clone();
+        self.luts.pick = Some(LutPick {
+            target,
+            path,
+            receiver: spawn_ui_worker(&self.egui_ctx, move || folder.choose(&file)),
+        });
+    }
+
+    fn poll_lut_pick(&mut self) {
+        let Some(result) = self
+            .luts
+            .pick
             .as_ref()
-            .map_or(LookLut::DEFAULT_AMOUNT, |look| look.amount);
-        let look = id.and_then(|id| self.luts.entry(id)).map(|entry| LookLut {
+            .and_then(|pick| finished(&pick.receiver))
+        else {
+            return;
+        };
+        let Some(pick) = self.luts.pick.take() else {
+            return;
+        };
+        match (result, pick.target) {
+            (Ok(entry), PickTarget::Photo) => {
+                self.apply_look_lut(&Some(LutRef::File(pick.path)), Some(&entry));
+            }
+            (Ok(entry), PickTarget::Export) => self.luts.export_pick = Some(entry),
+            (Err(error), _) => self.report_error(
+                ErrorKind::Luts,
+                tr_fmt(
+                    "Could not read the LUT “{name}”: {error}",
+                    &[("name", &pick.path), ("error", &error)],
+                ),
+            ),
+        }
+    }
+
+    /// Makes `entry`, chosen by `choice`, the edit's LUT. The amount carries
+    /// over from the previous LUT.
+    fn apply_look_lut(&mut self, choice: &LutChoice, entry: Option<&LutEntry>) {
+        if self.luts.hover.suppress(choice) {
+            self.luts.hover_table.end();
+        }
+        let amount = self.look_lut_amount();
+        self.set_look_lut(entry.map(|entry| LookLut {
             amount,
             ..LookLut::new(entry)
-        });
-        self.set_look_lut(look);
+        }));
         // Ends the hover preview even when the edit already used this LUT.
         self.sync_preview_look();
+    }
+
+    /// The amount of the edit's LUT, or the one a LUT would start at.
+    fn look_lut_amount(&self) -> f32 {
+        self.develop
+            .look_lut
+            .as_ref()
+            .map_or(LookLut::DEFAULT_AMOUNT, |look| look.amount)
     }
 
     /// Sets the amount of the edit's LUT, 0–1.
@@ -270,6 +420,8 @@ impl CalibRawApp {
     pub(crate) fn install_look_lut(&mut self, look_lut: Option<LookLut>) {
         self.develop.look_lut = look_lut;
         let wanted = self.develop.look_lut.as_ref().map(|look| look.id);
+        self.luts.cancel_pick(PickTarget::Photo);
+        self.luts.end_other_search(wanted);
         if self.develop.look_lut_table.as_ref().map(|table| table.id()) != wanted {
             self.develop.look_lut_table = None;
             self.read_look_lut_table();
@@ -277,46 +429,81 @@ impl CalibRawApp {
         self.sync_preview_look();
     }
 
-    /// Installs the LUT a document load read with the photo, or the reason
-    /// it could not, without reading it again.
+    /// Installs the LUT a document load read with the photo. One it did not
+    /// find is looked for in the linked folder.
     pub(in crate::app) fn install_loaded_look_lut(
         &mut self,
         look_lut: Option<LookLut>,
         table: Option<Arc<CubeLut>>,
     ) {
         self.luts.loading = None;
+        self.luts.cancel_pick(PickTarget::Photo);
+        self.luts
+            .end_other_search(look_lut.as_ref().map(|look| look.id));
         self.develop.look_lut = look_lut;
         self.develop.look_lut_table = table;
+        if self.look_lut_is_missing() && self.luts.linked_folder().is_some() {
+            self.read_look_lut_table();
+        }
         self.develop.target_look = self.preview_look();
     }
 
+    /// Whether the edit names a LUT whose table neither is there nor is being
+    /// read.
+    fn look_lut_is_missing(&self) -> bool {
+        self.develop.look_lut.is_some()
+            && self.develop.look_lut_table.is_none()
+            && self.luts.loading.is_none()
+    }
+
+    /// Whether the photo renders without the LUT its edit names, and nothing
+    /// is under way that may still find it.
+    pub(crate) fn look_lut_not_found(&self) -> bool {
+        self.look_lut_is_missing() && !self.luts.is_scanning_folder()
+    }
+
     fn read_look_lut_table(&mut self) {
-        let Some(id) = self.develop.look_lut.as_ref().map(|look| look.id) else {
+        let Some(look) = self.develop.look_lut.clone() else {
             self.luts.loading = None;
             return;
         };
-        if self.luts.loading.as_ref().is_some_and(|load| load.id == id) {
+        if self
+            .luts
+            .loading
+            .as_ref()
+            .is_some_and(|load| load.id == look.id)
+        {
             return;
         }
-        let Some(store) = self.luts.store() else {
-            self.luts.loading = None;
+        self.luts.loading = None;
+        let Some(sources) = self.luts.sources() else {
             self.report_missing_look_lut();
             return;
         };
-        if let Some(table) = store.cached(id) {
-            self.luts.loading = None;
+        if let Some(table) = sources.store().cached(look.id) {
             self.develop.look_lut_table = Some(table);
             return;
         }
-        self.luts.loading = Some(LutTableLoad::start(&self.egui_ctx, store, id));
+        self.luts.loading = Some(LutTableLoad {
+            id: look.id,
+            receiver: spawn_ui_worker(&self.egui_ctx, move || sources.load(&look)),
+        });
     }
 
-    pub(in crate::app) fn poll_look_lut_table(&mut self) {
-        self.poll_hover_lut_table();
+    /// Takes what the LUT workers finished.
+    pub(in crate::app) fn poll_luts(&mut self) {
+        self.poll_lut_folder();
+        self.poll_lut_import();
+        self.poll_lut_pick();
+        self.poll_hovered_lut();
+        self.poll_look_lut_table();
+    }
+
+    fn poll_look_lut_table(&mut self) {
         let Some(load) = self.luts.loading.as_ref() else {
             return;
         };
-        let Some(result) = load.try_finish() else {
+        let Some(result) = finished(&load.receiver) else {
             return;
         };
         let id = load.id;
@@ -329,6 +516,8 @@ impl CalibRawApp {
                 self.develop.look_lut_table = Some(table);
                 self.sync_preview_look();
             }
+            // The end of the scan looks for it again.
+            Err(LutLibraryError::NotFound(_)) if self.luts.is_scanning_folder() => {}
             Err(LutLibraryError::NotFound(_)) => self.report_missing_look_lut(),
             Err(error) => self.report_error(
                 ErrorKind::Luts,
@@ -393,82 +582,6 @@ impl CalibRawApp {
         ResolvedLook::of_edit(creative, camera)
     }
 
-    /// The look of the hovered row, at the edit's amount: `Some(None)` for
-    /// the None row. `None` without a hovered row, and until the first
-    /// hovered LUT's table is read.
-    fn hovered_look(&self) -> Option<Option<ResolvedLook>> {
-        let choice = self.luts.hover.shown()?;
-        if choice.is_none() {
-            return Some(None);
-        }
-        let lut = self.luts.hover_table.clone()?;
-        let amount = self
-            .develop
-            .look_lut
-            .as_ref()
-            .map_or(LookLut::DEFAULT_AMOUNT, |look| look.amount);
-        Some(Some(ResolvedLook::creative(lut, amount)))
-    }
-
-    /// Starts, switches or ends the LUT hover preview. Runs once per frame
-    /// after the LUT card has reported the row under the pointer.
-    pub(in crate::app) fn sync_lut_hover_preview(&mut self) {
-        self.sync_lut_hover_preview_at(Instant::now());
-    }
-
-    fn sync_lut_hover_preview_at(&mut self, now: Instant) {
-        let (changed, wait) = self.luts.hover.advance(now);
-        if let Some(wait) = wait {
-            self.egui_ctx.request_repaint_after(wait);
-        }
-        if !changed {
-            return;
-        }
-        match self.luts.hover.shown().copied().flatten() {
-            Some(id) => self.read_hover_lut_table(id),
-            None => self.luts.end_hover_table(),
-        }
-        self.sync_preview_look();
-    }
-
-    fn read_hover_lut_table(&mut self, id: LutId) {
-        if self.luts.hover_table.as_ref().map(|table| table.id()) == Some(id) {
-            self.luts.hover_loading = None;
-            return;
-        }
-        let Some(store) = self.luts.store() else {
-            return;
-        };
-        if let Some(table) = store.cached(id) {
-            self.luts.hover_loading = None;
-            self.luts.hover_table = Some(table);
-        } else if self.luts.hover_loading.as_ref().map(|load| load.id) != Some(id) {
-            self.luts.hover_loading = Some(LutTableLoad::start(&self.egui_ctx, store, id));
-        }
-    }
-
-    fn poll_hover_lut_table(&mut self) {
-        let Some(load) = self.luts.hover_loading.as_ref() else {
-            return;
-        };
-        let Some(result) = load.try_finish() else {
-            return;
-        };
-        let id = load.id;
-        self.luts.hover_loading = None;
-        if self.luts.hover.shown().copied().flatten() != Some(id) {
-            return;
-        }
-        match result {
-            Ok(table) => {
-                self.luts.hover_table = Some(table);
-                self.sync_preview_look();
-            }
-            // A LUT that cannot be read is reported when it is chosen.
-            Err(error) => log::warn!("could not read the hovered LUT {id}: {error}"),
-        }
-    }
-
     /// Brings the previews' looks up to date, rendering again from the stage a
     /// change reaches.
     pub(in crate::app) fn sync_preview_look(&mut self) {
@@ -476,95 +589,6 @@ impl CalibRawApp {
         if let Some(stage) = affected_look_stage(self.develop.target_look.as_ref(), look.as_ref()) {
             self.develop.target_look = look;
             self.queue_preview_processing(stage);
-        }
-    }
-
-    /// Asks for `.cube` files to add to the library. With `apply`, the first
-    /// imported LUT becomes the open photo's.
-    pub(crate) fn choose_lut_files_to_import(&mut self, apply: bool) {
-        if !self.luts.is_available() {
-            return;
-        }
-        if self.caps().has_folders() {
-            if self.ui.desktop_picker_receiver.is_some() {
-                return;
-            }
-            let dialog = crate::platform::FileDialog::new().add_filter(tr("3D LUTs"), &["cube"]);
-            self.luts.apply_next_import = apply;
-            self.ui.desktop_picker_receiver = Some(spawn_ui_worker(&self.egui_ctx, move || {
-                DesktopPickerEvent::LutFiles(dialog.pick_files_on_worker())
-            }));
-        } else {
-            match self.platform.open_lut_files() {
-                Ok(()) => self.luts.apply_next_import = apply,
-                Err(error) => self.report_error(ErrorKind::Luts, error),
-            }
-        }
-    }
-
-    /// Adds the `.cube` files at `paths`, which a desktop picker chose, to the
-    /// library.
-    pub(crate) fn import_lut_files(&mut self, paths: &[PathBuf]) {
-        self.import_luts_named(paths, |path| {
-            path.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned()
-        });
-    }
-
-    /// Adds the `.cube` files at `paths` to the library. `picked_name` gives
-    /// the file name each was picked as, which a staged copy does not have.
-    fn import_luts_named(&mut self, paths: &[PathBuf], picked_name: fn(&Path) -> String) {
-        let apply = std::mem::take(&mut self.luts.apply_next_import);
-        let Some(library) = self.luts.library.as_mut() else {
-            return;
-        };
-        let mut imported = Vec::new();
-        let mut failures = Vec::new();
-        for path in paths {
-            let name = picked_name(path);
-            match library.import_file(path, &name) {
-                Ok(import) => imported.push(import.entry),
-                Err(error) => failures.push(format!("{name}: {error}")),
-            }
-        }
-        if apply && self.develop.loaded_raw.is_some() {
-            if let Some(entry) = imported.first() {
-                self.select_look_lut(Some(entry.id));
-            }
-        }
-        let summary = if imported.len() == 1 {
-            tr_fmt("Imported {count} LUT.", &[("count", &imported.len())])
-        } else {
-            tr_fmt("Imported {count} LUTs.", &[("count", &imported.len())])
-        };
-        if failures.is_empty() {
-            self.ui.notice = Some(summary);
-        } else {
-            self.report_error(
-                ErrorKind::Luts,
-                format!("{summary} {}", failures.join(" · ")),
-            );
-        }
-    }
-
-    /// Imports the files a platform picker copied into `folder`, then deletes it.
-    pub(in crate::app) fn import_staged_lut_files(&mut self, folder: &Path) {
-        let paths = match staged_files(folder) {
-            Ok(paths) => paths,
-            Err(error) => {
-                self.luts.apply_next_import = false;
-                self.report_error(
-                    ErrorKind::Luts,
-                    tr_fmt("Could not import LUTs: {error}", &[("error", &error)]),
-                );
-                return;
-            }
-        };
-        self.import_luts_named(&paths, staged_file_name);
-        if let Err(error) = std::fs::remove_dir_all(folder) {
-            log::warn!("could not delete the LUT import folder: {error}");
         }
     }
 
@@ -594,7 +618,7 @@ impl CalibRawApp {
     }
 
     /// Removes LUT `id` from the library. Edits that use it keep naming it
-    /// and render without it.
+    /// and render without it, unless the linked folder has it.
     pub(crate) fn remove_lut(&mut self, id: LutId) {
         self.luts.pending_remove = None;
         let Some(library) = self.luts.library.as_mut() else {
@@ -605,8 +629,13 @@ impl CalibRawApp {
             Ok(()) => {
                 if self.develop.look_lut.as_ref().map(|look| look.id) == Some(id) {
                     self.develop.look_lut_table = None;
+                    if self.luts.linked_folder().is_some() {
+                        self.read_look_lut_table();
+                    }
                     self.sync_preview_look();
                 }
+                let export = &mut self.export.override_choice;
+                export.look_lut = export.look_lut.take().filter(|entry| entry.id != id);
                 self.ui.notice =
                     name.map(|name| tr_fmt("Removed the LUT “{name}”.", &[("name", &name)]));
             }

@@ -70,9 +70,16 @@ final class LinkedFolders {
             // The grant is the list of linked folders, so one that failed must not stay. A
             // folder linked before keeps its grant; its store, and the locks it holds, stay too.
             if (!linked && !wasLinked) {
-                storage.getContentResolver().releasePersistableUriPermission(treeUri, ACCESS);
+                release(treeUri);
             }
         }
+    }
+
+    /** Gives up the access to {@code tree}, except what the LUT folder needs if it is this one. */
+    private void release(Uri tree) {
+        int access = LutFolderStore.uses(pickerLocations, tree)
+                ? Intent.FLAG_GRANT_WRITE_URI_PERMISSION : ACCESS;
+        storage.getContentResolver().releasePersistableUriPermission(tree, access);
     }
 
     /** A picked tree's top folder. */
@@ -129,12 +136,16 @@ final class LinkedFolders {
         return false;
     }
 
+    /** Whether {@code tree} is linked. Reaches no provider. */
+    boolean isLinked(Uri tree) {
+        return isGranted(keyOf(tree));
+    }
+
     void unlink(String key) {
         for (UriPermission permission :
                 storage.getContentResolver().getPersistedUriPermissions()) {
             if (key.equals(keyOf(permission.getUri()))) {
-                storage.getContentResolver()
-                        .releasePersistableUriPermission(permission.getUri(), ACCESS);
+                release(permission.getUri());
             }
         }
         labels().edit().remove(key).apply();

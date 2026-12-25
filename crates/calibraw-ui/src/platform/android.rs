@@ -1,7 +1,7 @@
 //! The Android backend: the JNI bridge in `calibraw-ffi`.
 
 use super::service::{
-    CameraProfileFolderResult, DocumentSaveResult, ExportFolderPick, ExportPublishResult,
+    CameraProfileFolderResult, DocumentSaveResult, ExportPublishResult, FolderPick,
     GpuLossRecovery, ImportProgress, ImportedLibraryDocument, LibraryDocument, LibraryFolder,
     LinkFolderResult, LinkedFolder, ListedSidecar, PhotoFolderAccess, PickedDocument, PickedFolder,
     PickerResult, Platform, PublishFolder, PublishedExport, ReplayVideoEncoder, StagedFilesResult,
@@ -15,6 +15,7 @@ use crate::sidecar::{
     SidecarMetadata, SidecarStart, SidecarSummary,
 };
 use calibraw_core::display_metadata_cache::XmpSidecarStamps;
+use calibraw_core::luts::LutFolderSource;
 use calibraw_core::pipeline::RawDisplayMetadata;
 use calibraw_ffi::AndroidApp;
 use eframe::egui::{plugin::Plugin, Context, RawInput, ViewportId};
@@ -23,7 +24,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 mod background;
+mod lut_folder;
 use background::Session;
+use lut_folder::AndroidLutFolder;
 
 /// The Android activity's entry point, called by `android-activity`.
 #[unsafe(no_mangle)]
@@ -309,7 +312,6 @@ impl Platform for AndroidPlatform {
                 text: notification.text,
                 percent: notification.percent,
                 cancel_label: notification.can_cancel.then(|| crate::i18n::tr("Cancel")),
-                started_at: notification.started_at,
                 interrupted_title: &notification.interrupted.title,
                 interrupted_text: &notification.interrupted.text,
                 time_limit_text: notification.time_limit_text,
@@ -322,9 +324,11 @@ impl Platform for AndroidPlatform {
         self.task_running.store(false, Ordering::Release);
         calibraw_ffi::finish_task(
             &self.app,
-            outcome
-                .as_ref()
-                .map(|outcome| (outcome.title.as_str(), outcome.text.as_str())),
+            outcome.as_ref().map(|outcome| calibraw_ffi::TaskResult {
+                title: &outcome.title,
+                text: &outcome.text,
+                toast: outcome.toast.as_deref(),
+            }),
         )
     }
 
@@ -457,6 +461,22 @@ impl Platform for AndroidPlatform {
 
     fn open_lut_files(&self) -> Result<(), String> {
         calibraw_ffi::open_lut_files(&self.app)
+    }
+
+    fn open_lut_folder_picker(&self) -> Result<(), String> {
+        calibraw_ffi::open_lut_folder_picker(&self.app)
+    }
+
+    fn take_lut_folder_pick(&self) -> Option<FolderPick> {
+        calibraw_ffi::take_lut_folder_pick().map(folder_pick)
+    }
+
+    fn lut_folder_source(&self, location: &str) -> Box<dyn LutFolderSource> {
+        Box::new(AndroidLutFolder::new(self.app.clone(), location.to_owned()))
+    }
+
+    fn release_lut_folder(&self, location: &str) -> Result<(), String> {
+        calibraw_ffi::release_lut_folder(&self.app, location)
     }
 
     fn open_preset_files(&self) -> Result<(), String> {
@@ -1017,14 +1037,8 @@ impl Platform for AndroidPlatform {
         calibraw_ffi::open_export_folder_picker(&self.app)
     }
 
-    fn take_export_folder_pick(&self) -> Option<ExportFolderPick> {
-        calibraw_ffi::take_export_folder_pick().map(|pick| match pick {
-            calibraw_ffi::ExportFolderPick::Picked { tree_uri, label } => {
-                ExportFolderPick::Picked(PickedFolder { tree_uri, label })
-            }
-            calibraw_ffi::ExportFolderPick::Cancelled => ExportFolderPick::Cancelled,
-            calibraw_ffi::ExportFolderPick::Failed(error) => ExportFolderPick::Failed(error),
-        })
+    fn take_export_folder_pick(&self) -> Option<FolderPick> {
+        calibraw_ffi::take_export_folder_pick().map(folder_pick)
     }
 
     fn photo_folder_access(&self, uri: &str, display_name: &str) -> PhotoFolderAccess {
@@ -1094,9 +1108,21 @@ fn library_folders(folders: Vec<calibraw_ffi::LibraryFolder>) -> Vec<LibraryFold
         .collect()
 }
 
+fn folder_pick(pick: calibraw_ffi::FolderPick) -> FolderPick {
+    match pick {
+        calibraw_ffi::FolderPick::Picked { tree_uri, label } => {
+            FolderPick::Picked(PickedFolder { tree_uri, label })
+        }
+        calibraw_ffi::FolderPick::Cancelled => FolderPick::Cancelled,
+        calibraw_ffi::FolderPick::Failed(error) => FolderPick::Failed(error),
+    }
+}
+
 fn staged_files_result(result: calibraw_ffi::StagedFilesResult) -> StagedFilesResult {
     match result {
-        calibraw_ffi::StagedFilesResult::Staged(folder) => StagedFilesResult::Staged(folder),
+        calibraw_ffi::StagedFilesResult::Staged { folder, left_out } => {
+            StagedFilesResult::Staged { folder, left_out }
+        }
         calibraw_ffi::StagedFilesResult::Cancelled => StagedFilesResult::Cancelled,
         calibraw_ffi::StagedFilesResult::Failed(error) => StagedFilesResult::Failed(error),
     }

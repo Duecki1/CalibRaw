@@ -1,5 +1,6 @@
 package de.duecki.calibraw;
 
+import android.annotation.TargetApi;
 import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
 import android.app.NativeActivity;
@@ -59,6 +60,7 @@ public final class CalibRawActivity extends NativeActivity {
     private static final int OPEN_EDIT_PACKAGE = 1010;
     private static final int SAVE_DOCUMENT = 1011;
     private static final int OPEN_PRESET_FILES = 1012;
+    private static final int OPEN_LUT_FOLDER = 1013;
     // A launch with this extra set to true times GPU processing stages
     // (`cargo xtask android-bench`).
     private static final String EXTRA_GPU_STAGE_TIMING = "de.duecki.calibraw.GPU_STAGE_TIMING";
@@ -66,6 +68,7 @@ public final class CalibRawActivity extends NativeActivity {
     private StorageManager storageManager;
     private ProfileImporter profileImporter;
     private StagedFileImporter lutImporter;
+    private LutFolderStore lutFolder;
     private StagedFileImporter presetImporter;
     private StagedFileImporter watermarkImporter;
     private StagedFileImporter effectImageImporter;
@@ -185,6 +188,8 @@ public final class CalibRawActivity extends NativeActivity {
         });
         lutImporter = new StagedFileImporter(
                 this, StagedFileImporter.LUTS, CalibRawActivity::nativeOnLutFilesPicked);
+        lutFolder = new LutFolderStore(
+                this, storageManager, CalibRawActivity::nativeOnLutFolderPicked);
         presetImporter = new StagedFileImporter(
                 this, StagedFileImporter.PRESETS, CalibRawActivity::nativeOnPresetFilesPicked);
         watermarkImporter = new StagedFileImporter(
@@ -239,6 +244,7 @@ public final class CalibRawActivity extends NativeActivity {
     @Override
     protected void onStart() {
         nativeOnVisibleChanged(true);
+        taskNotificationController.onVisibleChanged(true);
         super.onStart();
     }
 
@@ -266,6 +272,9 @@ public final class CalibRawActivity extends NativeActivity {
 
     @Override
     protected void onStop() {
+        // Before super.onStop waits for Rust's event loop: Android lets TaskService start only
+        // shortly after the app was visible.
+        taskNotificationController.onVisibleChanged(false);
         super.onStop();
         nativeOnVisibleChanged(false);
     }
@@ -561,12 +570,18 @@ public final class CalibRawActivity extends NativeActivity {
     private static native void nativeOnCameraProfileFolderImportStarted(String displayName);
     private static native void nativeOnCameraProfileFolderPicked(
             String cachedPath, String displayName, int profileCount, String error);
-    private static native void nativeOnLutFilesPicked(String stagingDirectory, String error);
-    private static native void nativeOnPresetFilesPicked(String stagingDirectory, String error);
+    private static native void nativeOnLutFilesPicked(
+            String stagingDirectory, int leftOut, String error);
+    private static native void nativeOnLutFolderPicked(
+            String treeUri, String label, String error);
+    private static native void nativeOnPresetFilesPicked(
+            String stagingDirectory, int leftOut, String error);
     private static native void nativeOnWatermarkImagePicked(
-            String stagingDirectory, String error);
-    private static native void nativeOnEffectGraphicPicked(String stagingDirectory, String error);
-    private static native void nativeOnEditPackagePicked(String stagingDirectory, String error);
+            String stagingDirectory, int leftOut, String error);
+    private static native void nativeOnEffectGraphicPicked(
+            String stagingDirectory, int leftOut, String error);
+    private static native void nativeOnEditPackagePicked(
+            String stagingDirectory, int leftOut, String error);
     private static native void nativeOnDocumentSaved(String location, String error);
     private static native void nativeOnExportPublished(
             String location, String uri, String error, String fallbackReason);
@@ -591,6 +606,11 @@ public final class CalibRawActivity extends NativeActivity {
     public void openCameraProfileFolder() {
         runOnUiThread(() -> startActivityForResult(
                 profileImporter.createFolderPickerIntent(), OPEN_CAMERA_PROFILE_FOLDER));
+    }
+
+    public void openLutFolderPicker() {
+        runOnUiThread(() -> startActivityForResult(
+                lutFolder.createFolderPickerIntent(), OPEN_LUT_FOLDER));
     }
 
     public void openLutFiles() {
@@ -637,6 +657,8 @@ public final class CalibRawActivity extends NativeActivity {
             profileImporter.handleFolderPickerResult(resultCode, data);
         } else if (requestCode == OPEN_LUT_FILES) {
             lutImporter.handleFilePickerResult(resultCode, data);
+        } else if (requestCode == OPEN_LUT_FOLDER) {
+            lutFolder.handleFolderPickerResult(resultCode, data);
         } else if (requestCode == OPEN_PRESET_FILES) {
             presetImporter.handleFilePickerResult(resultCode, data);
         } else if (requestCode == OPEN_WATERMARK_IMAGE) {
@@ -659,13 +681,12 @@ public final class CalibRawActivity extends NativeActivity {
     }
 
     // Reports the long task that runs, for its notification and the service that keeps it
-    // running while the app is not in front. See TaskService.Progress.
+    // running while the app is not visible. See TaskService.Progress.
     public void showTask(
             String title,
             String text,
             int percent,
             String cancelLabel,
-            long startedAt,
             String interruptedTitle,
             String interruptedText,
             String timeLimitText,
@@ -675,16 +696,16 @@ public final class CalibRawActivity extends NativeActivity {
                 text,
                 percent,
                 cancelLabel,
-                startedAt,
                 interruptedTitle,
                 interruptedText,
                 timeLimitText,
                 dataSync));
     }
 
-    // Ends the task's notification; a non-empty title announces how it went.
-    public void finishTask(String title, String text) {
-        taskNotificationController.finish(title, text);
+    // Ends the task's notification; a non-empty title announces how it went. See
+    // TaskService.finish.
+    public void finishTask(String title, String text, String toast) {
+        taskNotificationController.finish(title, text, toast);
     }
 
     // Asks Rust to stop the running task, as its progress dialog's Cancel does.
@@ -758,20 +779,7 @@ public final class CalibRawActivity extends NativeActivity {
             return "";
         }
         try {
-            ActivityManager manager = getSystemService(ActivityManager.class);
-            if (manager == null) {
-                return "";
-            }
-            String process = getApplicationInfo().processName;
-            ApplicationExitInfo last = null;
-            List<ApplicationExitInfo> exits =
-                    manager.getHistoricalProcessExitReasons(getPackageName(), 0, 0);
-            for (ApplicationExitInfo exit : exits) {
-                if (process.equals(exit.getProcessName())
-                        && (last == null || exit.getTimestamp() > last.getTimestamp())) {
-                    last = exit;
-                }
-            }
+            ApplicationExitInfo last = lastMainProcessExit(this);
             if (last == null) {
                 return "";
             }
@@ -791,6 +799,26 @@ public final class CalibRawActivity extends NativeActivity {
             Log.w(LOG_TAG, "Could not read the previous process exit", error);
             return "";
         }
+    }
+
+    // The record of this app's last main process, null without one.
+    @TargetApi(Build.VERSION_CODES.R)
+    static ApplicationExitInfo lastMainProcessExit(Context context) {
+        ActivityManager manager = context.getSystemService(ActivityManager.class);
+        if (manager == null) {
+            return null;
+        }
+        String process = context.getApplicationInfo().processName;
+        ApplicationExitInfo last = null;
+        List<ApplicationExitInfo> exits =
+                manager.getHistoricalProcessExitReasons(context.getPackageName(), 0, 0);
+        for (ApplicationExitInfo exit : exits) {
+            if (process.equals(exit.getProcessName())
+                    && (last == null || exit.getTimestamp() > last.getTimestamp())) {
+                last = exit;
+            }
+        }
+        return last;
     }
 
     private static String exitReasonName(int reason) {

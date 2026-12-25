@@ -27,6 +27,7 @@
 use super::*;
 use crate::appearance::{UiDensity, UiScale};
 use crate::i18n::{tr, LanguageChoice};
+use crate::luts::{LookLut, LutEntry, LutId};
 use crate::performance_settings::{
     MaskListCorner, MaskListPlacement, MaskOverlayTint, PerformanceSettings,
 };
@@ -240,6 +241,12 @@ enum Setup {
     /// tapped in its Brand list: the card lists that brand's lenses and
     /// shows none selected, and the applied profile stays the photo's.
     LensBrand,
+    /// The LUT card with a linked LUT folder, one of its folders tapped open
+    /// that holds the photo's LUT.
+    LutFolder,
+    /// The LUT card with a linked LUT folder that does not hold the photo's
+    /// LUT.
+    LutMissing,
     /// Phones: the top bar's ⋯ menu tapped open.
     PortraitMenu,
     /// The current panel's ⋯ menu tapped open, found by its accessible
@@ -354,7 +361,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 93] = [
+const CASES: [Case; 95] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -679,6 +686,14 @@ const CASES: [Case; 93] = [
         ..case("lens-brand", AppTab::Develop, SidebarTab::Adjustments)
     },
     Case {
+        setup: Setup::LutFolder,
+        ..case("lut-folder", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::LutMissing,
+        ..case("lut-missing", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
         setup: Setup::EditHistory,
         ..case("history", AppTab::Develop, SidebarTab::Adjustments)
     },
@@ -851,6 +866,8 @@ impl Case {
                 Setup::MaskBrushRail => caps.is_mobile() && size[0] < size[1],
                 Setup::MaskPicker
                 | Setup::LensBrand
+                | Setup::LutFolder
+                | Setup::LutMissing
                 | Setup::PanelMenu
                 | Setup::MaskMenu
                 | Setup::MaskStroke
@@ -1030,6 +1047,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
     seed_presets(&presets);
     let empty_presets = root.join("empty-presets");
     std::fs::create_dir_all(&empty_presets).unwrap();
+    let lut_folder = root.join("LUTs");
+    seed_lut_folder(&lut_folder);
     let library_folder = root.join("library-photos");
     let library_photos = seed_library_photos(&library_folder);
     let damaged_photo = seed_damaged_photo(&root.join("damaged"), &library_photos[0]);
@@ -1283,6 +1302,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 app.develop_ui.adjustment_section = match case.setup {
                     Setup::Adjustment(section) => section,
                     Setup::LensBrand => AdjustmentSection::Optics,
+                    Setup::LutFolder | Setup::LutMissing => AdjustmentSection::Lut,
                     Setup::Graphic(_) | Setup::GlowShape => AdjustmentSection::Effects,
                     _ => AdjustmentSection::Light,
                 };
@@ -1299,6 +1319,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         context.memory(Clone::clone),
                     )
                 });
+                // So do the LUT cases with their card.
+                let before_lut = matches!(case.setup, Setup::LutFolder | Setup::LutMissing)
+                    .then(|| context.memory(Clone::clone));
                 match case.setup {
                     Setup::Adjustment(AdjustmentSection::ColorMixer) => {
                         app.develop_ui.reveal_color_mixer_card = true;
@@ -1340,6 +1363,38 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         );
                         state.applied = true;
                         app.develop_ui.reveal_lens_card = true;
+                    }
+                    Setup::LutFolder | Setup::LutMissing => {
+                        app.preferences.lut_folder = Some(super::LutFolderSetting {
+                            location: lut_folder.to_str().unwrap().to_owned(),
+                            label: "LUTs".to_owned(),
+                        });
+                        app.open_lut_folder();
+                        wait_for(&name, || {
+                            app.poll_luts();
+                            app.luts
+                                .folder_status()
+                                .is_some_and(|folder| !folder.scanning)
+                        });
+                        if case.setup == Setup::LutFolder {
+                            app.select_look_lut(Some(super::LutRef::File(
+                                "Film/Warm fade.cube".to_owned(),
+                            )));
+                            wait_for(&name, || {
+                                app.poll_luts();
+                                app.luts.picking_for_photo().is_none()
+                            });
+                        } else {
+                            app.install_look_lut(Some(LookLut::new(&LutEntry {
+                                id: LutId::of_bytes(b"not in the folder"),
+                                name: "Harbour dusk".to_owned(),
+                                size: 33,
+                            })));
+                            wait_for(&name, || {
+                                app.poll_luts();
+                                app.look_lut_not_found()
+                            });
+                        }
                     }
                     Setup::Adjustment(AdjustmentSection::Color) => {
                         let mut raw = app.develop.loaded_raw.take().unwrap();
@@ -1733,6 +1788,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     // The card is revealed first; it scrolls in frame 3, the
                     // list opens in frame 6 and the brand is tapped in frame 9.
                     Setup::LensBrand => SETTLE_FRAMES + 9,
+                    Setup::LutFolder | Setup::LutMissing => SETTLE_FRAMES + 18,
                     Setup::MaskCurve | Setup::LightRays | Setup::Graphic(_) | Setup::GlowShape => {
                         SETTLE_FRAMES + 5
                     }
@@ -1799,11 +1855,15 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let menu_case = matches!(case.setup, Setup::PanelMenu | Setup::MaskMenu);
                 // So do the export indicator, the Brand list and the tutorial
                 // and popup cases.
+                let beside_photo = docked || screen.x > screen.y;
                 let opens_indicator =
                     case.setup == Setup::ExportProgress && !caps.tasks_run_in_service;
                 let reads_labels = menu_case
                     || opens_indicator
-                    || case.setup == Setup::LensBrand
+                    || matches!(
+                        case.setup,
+                        Setup::LensBrand | Setup::LutFolder | Setup::LutMissing
+                    )
                     || case.guide != Guide::None;
                 // The panel's header holds its ⋯, and a tutorial is about the
                 // panel, so the panel shows; an earlier case may have hidden
@@ -2040,6 +2100,63 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 .unwrap_or_else(|| panic!("{name}: the brand Nikon in the list")))
                         }
                         (Setup::LensBrand, 10) => vec![egui::Event::PointerGone],
+                        // The panel scrolls until the LUT card is at its top,
+                        // where the Light card is beside the photo or below
+                        // the sheet's handle, and again while the card opens:
+                        // the smallest windows show its list only then. The
+                        // card is found by its switch, which has its name.
+                        (Setup::LutFolder | Setup::LutMissing, 3 | 10 | 14) => {
+                            // The topmost control, which may be scrolled out
+                            // of view.
+                            let find = |label: &str| {
+                                accessible
+                                    .iter()
+                                    .flat_map(|update| &update.nodes)
+                                    .filter(|(_, node)| node.label() == Some(label))
+                                    .filter_map(|(_, node)| node.bounds())
+                                    .min_by(|a, b| a.y0.total_cmp(&b.y0))
+                                    .map(|bounds| {
+                                        egui::pos2(
+                                            ((bounds.x0 + bounds.x1) * 0.5) as f32,
+                                            ((bounds.y0 + bounds.y1) * 0.5) as f32,
+                                        )
+                                    })
+                                    .unwrap_or_else(|| panic!("{name}: a control named {label}"))
+                            };
+                            let card = find(tr("LUT"));
+                            let top = *drag_start.get_or_insert_with(|| {
+                                if beside_photo {
+                                    find(tr("Light"))
+                                } else {
+                                    let handle = find(tr("Collapse tools"));
+                                    egui::pos2(card.x, handle.y + 32.0)
+                                }
+                            });
+                            vec![
+                                egui::Event::PointerMoved(top),
+                                egui::Event::MouseWheel {
+                                    unit: egui::MouseWheelUnit::Point,
+                                    delta: egui::vec2(0.0, top.y - card.y),
+                                    phase: egui::TouchPhase::Move,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ]
+                        }
+                        // Beside the photo the card is folded: its title,
+                        // left of the switch, unfolds it.
+                        (Setup::LutFolder | Setup::LutMissing, 8) if beside_photo => {
+                            let switch =
+                                labelled_widget(accessible.as_ref(), tr("LUT"), screen, true)
+                                    .unwrap_or_else(|| panic!("{name}: the LUT card's switch"));
+                            tap(switch - egui::vec2(200.0, 0.0))
+                        }
+                        (Setup::LutFolder, 18) => {
+                            tap(labelled_widget(accessible.as_ref(), "Film", screen, false)
+                                .unwrap_or_else(|| panic!("{name}: the folder Film in the list")))
+                        }
+                        (Setup::LutFolder | Setup::LutMissing, 19) => {
+                            vec![egui::Event::PointerGone]
+                        }
                         (Setup::MaskPicker, 3) if docked => vec![egui::Event::PointerGone],
                         _ => guide_events(case.guide, settle_frame, accessible.as_ref(), screen)
                             .unwrap_or_else(|label| panic!("{name}: a control labelled {label}")),
@@ -2237,6 +2354,13 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 if let Some((lens_correction, memory)) = before_lens_brand {
                     app.develop.lens_correction = lens_correction;
+                    context.memory_mut(|current| *current = memory);
+                }
+                if let Some(memory) = before_lut {
+                    app.install_look_lut(None);
+                    app.reset_edit_history();
+                    app.preferences.lut_folder = None;
+                    app.open_lut_folder();
                     context.memory_mut(|current| *current = memory);
                 }
                 app.develop_ui.side_panel_tab = crate::app::SidePanelTab::History;
@@ -2745,6 +2869,32 @@ fn wait_for(name: &str, mut done: impl FnMut() -> bool) {
             "{name}: no worker result within {LIBRARY_TIMEOUT:?}"
         );
         std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// LUTs in folders, more than fit without a search field. Each changes
+/// nothing: the captures compare the list.
+fn seed_lut_folder(folder: &Path) {
+    for name in [
+        "Neutral.cube",
+        "Black & white/Deep blacks.cube",
+        "Black & white/Soft grain.cube",
+        "Film/Bright daylight.cube",
+        "Film/Cool shadows.cube",
+        "Film/Muted greens with a long name that does not fit.cube",
+        "Film/Slide.cube",
+        "Film/Warm fade.cube",
+        "Film/35 mm/Night street.cube",
+        "Portrait/Gentle skin.cube",
+    ] {
+        let path = folder.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut cube = format!("TITLE \"{name}\"\nLUT_3D_SIZE 2\n");
+        for corner in 0..8 {
+            let [r, g, b] = [corner & 1, corner >> 1 & 1, corner >> 2 & 1];
+            cube.push_str(&format!("{r} {g} {b}\n"));
+        }
+        std::fs::write(path, cube).expect("write review LUT");
     }
 }
 

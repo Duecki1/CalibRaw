@@ -17,6 +17,7 @@ pub(crate) enum DesktopPickerEvent {
     OnnxRuntime(Result<Option<(PathBuf, calibraw_ai::Sha256)>, String>),
     PresetFiles(Option<Vec<PathBuf>>),
     LutFiles(Option<Vec<PathBuf>>),
+    LutFolder(Option<PathBuf>),
     WatermarkImage(Option<PathBuf>),
     /// A Text font or Image picture for the open effect-graphic request.
     EffectGraphic(Option<PathBuf>),
@@ -103,6 +104,8 @@ pub(crate) struct PreferencesState {
     pub(crate) camera_profile_mode: CameraProfileMode,
     pub(crate) camera_profile_folder: Option<PathBuf>,
     pub(crate) camera_profile_folder_label: Option<String>,
+    /// The folder whose LUTs are used where they are.
+    pub(crate) lut_folder: Option<crate::app::LutFolderSetting>,
     pub(crate) camera_profile_auto_detect: bool,
     pub(crate) last_camera_profile: Option<PathBuf>,
 }

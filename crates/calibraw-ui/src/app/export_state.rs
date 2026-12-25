@@ -48,7 +48,7 @@ impl ExportOverride {
 pub(crate) struct ExportOverrideChoice {
     /// The preset file.
     pub(crate) preset: Option<PathBuf>,
-    pub(crate) look_lut: Option<crate::luts::LutId>,
+    pub(crate) look_lut: Option<crate::luts::LutEntry>,
     /// 0–1.
     pub(crate) look_amount: f32,
 }

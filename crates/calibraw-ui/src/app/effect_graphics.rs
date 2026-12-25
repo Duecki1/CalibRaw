@@ -135,7 +135,7 @@ impl CalibRawApp {
         result: crate::platform::StagedFilesResult,
     ) {
         match result {
-            crate::platform::StagedFilesResult::Staged(folder) => {
+            crate::platform::StagedFilesResult::Staged { folder, .. } => {
                 let staged = folder.clone();
                 self.start_effect_graphic_load(
                     move || staged_file(&staged),
@@ -301,6 +301,19 @@ pub(super) fn staged_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
         })
     });
     Ok(files)
+}
+
+/// What an import says about the `left_out` picked files a platform picker
+/// did not stage, as one pick takes only so many.
+pub(super) fn left_out_message(left_out: usize) -> Option<String> {
+    match left_out {
+        0 => None,
+        1 => Some(tr("1 file was left out, as too many were picked at once.").to_owned()),
+        _ => Some(tr_fmt(
+            "{count} files were left out, as too many were picked at once.",
+            &[("count", &left_out)],
+        )),
+    }
 }
 
 /// The only file a platform picker staged in `folder`.

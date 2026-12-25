@@ -1,6 +1,6 @@
 use super::*;
 use crate::i18n::tr;
-use crate::ui::progress_dialog::{ProgressCancel, ProgressDialog};
+use crate::ui::progress_dialog::{ProgressCancel, ProgressDialog, TaskDone};
 use calibraw_ai::AiFeature;
 use std::sync::atomic::Ordering;
 
@@ -91,6 +91,12 @@ impl CalibRawApp {
         } else {
             ProgressCancel::Offered
         };
+        // An update runs one operation after another.
+        let done = if self.ai.update.is_some() {
+            tr("AI results updated")
+        } else {
+            kind.done_title()
+        };
         let tip = self.progress_tip(ctx);
         if (ProgressDialog {
             id: "foreground-operation-progress",
@@ -100,6 +106,7 @@ impl CalibRawApp {
             cancel,
             warning: None,
             tip,
+            done: TaskDone::OpenPhoto(done),
         })
         .show(ctx)
         {

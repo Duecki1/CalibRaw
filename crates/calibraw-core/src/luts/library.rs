@@ -2,22 +2,29 @@
 //!
 //! Each LUT is stored as `<id>.cube` with the bytes it was imported with, so
 //! its [`LutId`] stays the fingerprint of the file. `luts.json` lists the
-//! LUTs and their names. Files the list does not name are ignored, and list
-//! entries whose file is gone are dropped when the library is opened.
+//! LUTs and their names. List entries whose file is gone are dropped when the
+//! library is opened. A file the list does not name is not shown, but still
+//! renders the edits that use it: those are the copies kept of LUTs chosen
+//! from the linked folder ([`super::LutFolder`]).
 //!
-//! [`LutLibrary`] is owned by one thread and changes the folder;
-//! [`LutStore`] is the shareable, read-only side that loads LUTs for
-//! rendering on any thread.
+//! [`LutStore`] is the shareable side: it stores and loads LUT files on any
+//! thread. [`LutLibrary`] is owned by one thread and keeps the list, so an
+//! import stores its files on a worker and lists them where the library lives.
 
 use super::{parse_cube, CubeLut, CubeLutError, LutId, MAX_CUBE_FILE_BYTES};
 use crate::file_ops::write_bytes_atomically;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fmt;
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 pub const MAX_LUT_NAME_CHARS: usize = 64;
+
+/// The name of a LUT whose file gives it none.
+pub(super) const UNNAMED_LUT: &str = "LUT";
 
 const INDEX_FILE: &str = "luts.json";
 const INDEX_FORMAT: &str = "CalibRaw LUT library";
@@ -89,14 +96,6 @@ pub struct LutEntry {
     pub size: u32,
 }
 
-/// The result of [`LutLibrary::import`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LutImport {
-    pub entry: LutEntry,
-    /// False when the library already held the same file.
-    pub added: bool,
-}
-
 #[derive(Deserialize, Serialize)]
 struct IndexDocument {
     format: String,
@@ -104,7 +103,7 @@ struct IndexDocument {
     luts: Vec<LutEntry>,
 }
 
-/// Loads library LUTs for rendering. Clones share one cache.
+/// Stores LUT files and loads them for rendering. Clones share one cache.
 #[derive(Clone, Debug)]
 pub struct LutStore {
     inner: Arc<StoreInner>,
@@ -143,7 +142,7 @@ impl LutStore {
         if let Some(lut) = self.take_cached(id) {
             return Ok(lut);
         }
-        let bytes = match read_bounded(&lut_path(self.folder(), id), MAX_CUBE_FILE_BYTES) {
+        let bytes = match read_cube_file(&lut_path(self.folder(), id)) {
             Ok(bytes) => bytes,
             Err(LutLibraryError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Err(LutLibraryError::NotFound(id))
@@ -160,10 +159,55 @@ impl LutStore {
         Ok(lut)
     }
 
+    /// Whether the store holds the file of LUT `id`.
+    pub(super) fn holds(&self, id: LutId) -> bool {
+        lut_path(self.folder(), id).is_file()
+    }
+
+    /// Stores the `.cube` file `bytes`, so its LUT loads from now on without
+    /// the original. A file the store already holds is not written again.
+    pub(super) fn keep(&self, bytes: &[u8]) -> Result<Arc<CubeLut>, LutLibraryError> {
+        let lut = Arc::new(parse_cube(bytes)?);
+        let path = lut_path(self.folder(), lut.id());
+        let held =
+            std::fs::metadata(&path).is_ok_and(|metadata| metadata.len() == bytes.len() as u64);
+        if !held {
+            write_bytes_atomically(&path, bytes)?;
+        }
+        self.remember(Arc::clone(&lut));
+        Ok(lut)
+    }
+
+    /// Stores the `.cube` file `bytes` for [`LutLibrary::add`], which lists
+    /// it. It is named by its `TITLE`, or else by the stem of `file_name`.
+    pub fn import(&self, bytes: &[u8], file_name: &str) -> Result<LutEntry, LutLibraryError> {
+        let lut = self.keep(bytes)?;
+        let stem = Path::new(file_name)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default();
+        let name = lut
+            .title()
+            .and_then(|title| normalize_name(title).ok())
+            .or_else(|| normalize_name(stem).ok())
+            .unwrap_or_else(|| UNNAMED_LUT.to_owned());
+        Ok(LutEntry {
+            id: lut.id(),
+            name,
+            size: lut.size(),
+        })
+    }
+
+    /// Stores the `.cube` file at `path`, which was picked as `file_name`, as
+    /// [`Self::import`].
+    pub fn import_file(&self, path: &Path, file_name: &str) -> Result<LutEntry, LutLibraryError> {
+        self.import(&read_cube_file(path)?, file_name)
+    }
+
     /// The `.cube` file of LUT `id` as it was imported, for carrying it with
     /// an edit (`sidecar::package`).
     pub fn cube_bytes(&self, id: LutId) -> Result<Vec<u8>, LutLibraryError> {
-        match read_bounded(&lut_path(self.folder(), id), MAX_CUBE_FILE_BYTES) {
+        match read_cube_file(&lut_path(self.folder(), id)) {
             Err(LutLibraryError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
                 Err(LutLibraryError::NotFound(id))
             }
@@ -180,7 +224,7 @@ impl LutStore {
         Some(lut)
     }
 
-    fn remember(&self, lut: Arc<CubeLut>) {
+    pub(super) fn remember(&self, lut: Arc<CubeLut>) {
         let mut cache = self.lock_cache();
         cache.retain(|cached| cached.id() != lut.id());
         cache.push(lut);
@@ -243,48 +287,35 @@ impl LutLibrary {
         self.entries.iter().find(|entry| entry.id == id)
     }
 
-    /// Adds the `.cube` file `bytes` to the library. The name is the file's
-    /// `TITLE`, or else the stem of `file_name`, made unique in the library.
-    /// A file the library already holds is not added again.
-    pub fn import(&mut self, bytes: &[u8], file_name: &str) -> Result<LutImport, LutLibraryError> {
-        let lut = Arc::new(parse_cube(bytes)?);
-        if let Some(entry) = self.entry(lut.id()) {
-            return Ok(LutImport {
-                entry: entry.clone(),
-                added: false,
-            });
+    /// Lists the LUTs an import stored ([`LutStore::import`]) and returns
+    /// their entries. A name the library already uses gets a number. A LUT
+    /// that is listed already keeps its entry.
+    pub fn add(&mut self, imported: Vec<LutEntry>) -> Result<Vec<LutEntry>, LutLibraryError> {
+        let before = self.entries.clone();
+        let mut names: HashSet<String> = self
+            .entries
+            .iter()
+            .map(|entry| entry.name.to_lowercase())
+            .collect();
+        let mut added = Vec::with_capacity(imported.len());
+        for mut entry in imported {
+            if let Some(listed) = self.entry(entry.id) {
+                added.push(listed.clone());
+                continue;
+            }
+            entry.name = unique_name(&entry.name, &names);
+            names.insert(entry.name.to_lowercase());
+            self.entries.push(entry.clone());
+            added.push(entry);
         }
-        let stem = Path::new(file_name)
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or_default();
-        let base = lut
-            .title()
-            .and_then(|title| normalize_name(title).ok())
-            .or_else(|| normalize_name(stem).ok())
-            .unwrap_or_else(|| "LUT".to_owned());
-        let entry = LutEntry {
-            id: lut.id(),
-            name: self.unique_name(&base),
-            size: lut.size(),
-        };
-        write_bytes_atomically(&lut_path(self.store.folder(), entry.id), bytes)?;
-        self.entries.push(entry.clone());
-        self.sort();
-        self.write_index()?;
-        self.store.remember(lut);
-        Ok(LutImport { entry, added: true })
-    }
-
-    /// Imports the `.cube` file at `path`, which was picked as `file_name`, as
-    /// [`Self::import`].
-    pub fn import_file(
-        &mut self,
-        path: &Path,
-        file_name: &str,
-    ) -> Result<LutImport, LutLibraryError> {
-        let bytes = read_bounded(path, MAX_CUBE_FILE_BYTES)?;
-        self.import(&bytes, file_name)
+        if self.entries.len() > before.len() {
+            self.sort();
+            if let Err(error) = self.write_index() {
+                self.entries = before;
+                return Err(error);
+            }
+        }
+        Ok(added)
     }
 
     /// Renames the LUT `id` and returns the name it got.
@@ -328,28 +359,6 @@ impl LutLibrary {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error.into()),
         }
-    }
-
-    fn unique_name(&self, base: &str) -> String {
-        let taken = |name: &str| {
-            self.entries
-                .iter()
-                .any(|entry| same_name(&entry.name, name))
-        };
-        if !taken(base) {
-            return base.to_owned();
-        }
-        (2..)
-            .map(|index| {
-                let suffix = format!(" {index}");
-                let kept: String = base
-                    .chars()
-                    .take(MAX_LUT_NAME_CHARS - suffix.chars().count())
-                    .collect();
-                format!("{}{suffix}", kept.trim_end())
-            })
-            .find(|name| !taken(name))
-            .unwrap_or_else(|| base.to_owned())
     }
 
     fn sort(&mut self) {
@@ -403,8 +412,17 @@ fn read_index(folder: &Path) -> Result<Vec<LutEntry>, LutLibraryError> {
     Ok(entries)
 }
 
+/// The bytes of the `.cube` file at `path`, up to the size a LUT can have.
+pub(super) fn read_cube_file(path: &Path) -> Result<Vec<u8>, LutLibraryError> {
+    read_bounded(path, MAX_CUBE_FILE_BYTES)
+}
+
 fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, LutLibraryError> {
-    let file = std::fs::File::open(path)?;
+    read_open_file(File::open(path)?, limit)
+}
+
+/// The rest of `file`, which may hold at most `limit` bytes.
+pub(super) fn read_open_file(file: File, limit: u64) -> Result<Vec<u8>, LutLibraryError> {
     let length = file.metadata()?.len();
     if length > limit {
         return Err(CubeLutError::TooLarge(length).into());
@@ -415,6 +433,25 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, LutLibraryError> {
         return Err(CubeLutError::TooLarge(bytes.len() as u64).into());
     }
     Ok(bytes)
+}
+
+/// `base`, or the first of `base 2`, `base 3`, … whose lowercase form is not in
+/// `taken`.
+fn unique_name(base: &str, taken: &HashSet<String>) -> String {
+    if !taken.contains(&base.to_lowercase()) {
+        return base.to_owned();
+    }
+    (2..)
+        .map(|index| {
+            let suffix = format!(" {index}");
+            let kept: String = base
+                .chars()
+                .take(MAX_LUT_NAME_CHARS - suffix.chars().count())
+                .collect();
+            format!("{}{suffix}", kept.trim_end())
+        })
+        .find(|name| !taken.contains(&name.to_lowercase()))
+        .unwrap_or_else(|| base.to_owned())
 }
 
 fn lut_path(folder: &Path, id: LutId) -> PathBuf {
@@ -441,6 +478,6 @@ fn normalize_name(name: &str) -> Result<String, LutLibraryError> {
     Ok(name.to_owned())
 }
 
-fn same_name(left: &str, right: &str) -> bool {
+pub(super) fn same_name(left: &str, right: &str) -> bool {
     left.to_lowercase() == right.to_lowercase()
 }

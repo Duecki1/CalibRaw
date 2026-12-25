@@ -846,6 +846,7 @@ impl CalibRawApp {
             camera_profile_mode: self.preferences.camera_profile_mode,
             camera_profile_folder: self.preferences.camera_profile_folder.clone(),
             camera_profile_folder_label: self.preferences.camera_profile_folder_label.clone(),
+            lut_folder: self.preferences.lut_folder.clone(),
             camera_profile_auto_detect: self.preferences.camera_profile_auto_detect,
             last_camera_profile: self.preferences.last_camera_profile.clone(),
             automatic_lens_correction: self.preferences.automatic_lens_correction.enabled,

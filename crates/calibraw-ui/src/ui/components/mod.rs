@@ -9,6 +9,7 @@ pub(crate) mod graphic_thumbnail;
 pub(crate) mod hsl_mixer;
 pub(crate) mod loading_wave;
 pub(crate) mod luminance_range_slider;
+pub(crate) mod lut_browser;
 pub(crate) mod point_color;
 pub(crate) mod preview_list;
 pub(crate) mod spinner;

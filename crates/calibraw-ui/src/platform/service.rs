@@ -6,6 +6,7 @@ use crate::sidecar::{
     SidecarMetadata, SidecarStart, SidecarSummary,
 };
 use calibraw_core::display_metadata_cache::{FileStamp, XmpSidecarStamps};
+use calibraw_core::luts::{DiskLutFolder, LutFolderSource};
 use calibraw_core::pipeline::RawDisplayMetadata;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -160,8 +161,8 @@ pub(crate) enum ExportPublishResult {
     Failed(String),
 }
 
-/// A folder picked for one export task. Its grant lasts until the device
-/// restarts, so it is never saved.
+/// A folder picked with the platform's folder picker. The grant of one picked
+/// for an export task lasts until the device restarts, so it is never saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PickedFolder {
     pub(crate) tree_uri: String,
@@ -183,13 +184,13 @@ pub(crate) enum PublishFolder {
     Picked(PickedFolder),
 }
 
-/// The platform's answer to the export folder picker.
+/// The platform's answer to its folder picker.
 #[cfg_attr(
     not(target_os = "android"),
     allow(dead_code, reason = "constructed only by the Android backend")
 )]
 #[derive(Debug)]
-pub(crate) enum ExportFolderPick {
+pub(crate) enum FolderPick {
     Picked(PickedFolder),
     Cancelled,
     Failed(String),
@@ -236,9 +237,14 @@ pub(crate) enum CameraProfileFolderResult {
 )]
 #[derive(Debug)]
 pub(crate) enum StagedFilesResult {
-    /// The picked files, copied into this folder, which the receiver deletes
-    /// after importing them.
-    Staged(PathBuf),
+    Staged {
+        /// The picked files' copies. The receiver deletes the folder after
+        /// importing them.
+        folder: PathBuf,
+        /// How many picked files were not copied, as one pick takes only so
+        /// many.
+        left_out: usize,
+    },
     Cancelled,
     Failed(String),
 }
@@ -277,7 +283,6 @@ pub(crate) struct TaskNotification<'a> {
     /// Whether the notification offers Cancel
     /// ([`Platform::take_task_cancel_request`]).
     pub(crate) can_cancel: bool,
-    pub(crate) started_at: std::time::SystemTime,
     /// What to announce if the system ends the app during the task.
     pub(crate) interrupted: &'a TaskOutcome,
     /// What to announce, under the task's title, when the system lets the
@@ -288,15 +293,19 @@ pub(crate) struct TaskNotification<'a> {
     pub(crate) data_sync: bool,
 }
 
-/// How a long task went, for the notification that announces it.
+/// How a long task went, for the notification or toast that announces it.
 #[cfg_attr(
     not(target_os = "android"),
     allow(dead_code, reason = "read only by the Android backend")
 )]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TaskOutcome {
+    /// What the notification says while the app is not visible.
     pub(crate) title: String,
     pub(crate) text: String,
+    /// What a toast says while it is; `None` if the app shows the result
+    /// itself.
+    pub(crate) toast: Option<String>,
 }
 
 /// Encodes replay frames into a video file through the platform's codec.
@@ -435,13 +444,14 @@ pub(crate) trait Platform: Send + Sync {
     fn is_visible(&self) -> bool {
         true
     }
-    /// Shows the running long task in the system's notifications and keeps
-    /// it running, and the app with it, while the app is not in front.
+    /// Follows the running long task, which the platform shows in the
+    /// system's notifications and keeps running, and the app with it, while
+    /// the app is not visible.
     fn show_task(&self, _notification: TaskNotification<'_>) -> Result<(), String> {
         Ok(())
     }
-    /// Ends what [`Self::show_task`] showed; `outcome` announces how the
-    /// task went. Does nothing while no task is shown.
+    /// Ends the task [`Self::show_task`] follows; `outcome` announces how it
+    /// went. Does nothing while no task runs.
     fn finish_task(&self, _outcome: Option<TaskOutcome>) -> Result<(), String> {
         Ok(())
     }
@@ -565,6 +575,28 @@ pub(crate) trait Platform: Send + Sync {
     /// [`Self::take_lut_files_result`]. Folder storage uses `FileDialog`.
     fn open_lut_files(&self) -> Result<(), String> {
         Err(unavailable("the LUT file picker"))
+    }
+
+    /// Asks for the folder whose LUTs to use where they are; the answer
+    /// arrives through [`Self::take_lut_folder_pick`]. Folder storage uses
+    /// `FileDialog`.
+    fn open_lut_folder_picker(&self) -> Result<(), String> {
+        Err(unavailable("the LUT folder picker"))
+    }
+
+    fn take_lut_folder_pick(&self) -> Option<FolderPick> {
+        None
+    }
+
+    /// Reads the linked LUT folder at `location`: a path, or the tree URI of
+    /// a [`FolderPick`]. Reaches no storage itself.
+    fn lut_folder_source(&self, location: &str) -> Box<dyn LutFolderSource> {
+        Box::new(DiskLutFolder::new(PathBuf::from(location)))
+    }
+
+    /// Gives up the access to a LUT folder that is no longer linked.
+    fn release_lut_folder(&self, _location: &str) -> Result<(), String> {
+        Ok(())
     }
 
     /// Asks for preset files to import; the result arrives through
@@ -1137,7 +1169,7 @@ pub(crate) trait Platform: Send + Sync {
     fn open_export_folder_picker(&self) -> Result<(), String> {
         Err(unavailable("export folders"))
     }
-    fn take_export_folder_pick(&self) -> Option<ExportFolderPick> {
+    fn take_export_folder_pick(&self) -> Option<FolderPick> {
         None
     }
     /// Whether exports of the media-library photo at `uri` can be saved

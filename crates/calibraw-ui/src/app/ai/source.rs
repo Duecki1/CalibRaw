@@ -14,7 +14,7 @@
 use super::*;
 use crate::app::processing_export::ReferenceCapture;
 use crate::i18n::{tr, tr_fmt};
-use crate::ui::progress_dialog::{ProgressCancel, ProgressDialog};
+use crate::ui::progress_dialog::{ProgressCancel, ProgressDialog, TaskDone};
 
 /// How long a capture runs before a dialog holds the UI for it.
 const DIALOG_DELAY: Duration = Duration::from_millis(250);
@@ -442,6 +442,7 @@ impl CalibRawApp {
             cancel: ProgressCancel::Offered,
             warning: None,
             tip,
+            done: TaskDone::OpenPhoto(tr("Masks ready")),
         }
         .show(ctx);
         if cancelled {
