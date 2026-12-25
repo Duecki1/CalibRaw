@@ -156,6 +156,15 @@ fn runtime_package() -> Result<RuntimePackage> {
         })
 }
 
+/// Whether the runtime the packager included has the WebGPU provider built in,
+/// as the Flatpak's does (`packaging/flatpak/onnxruntime-module.json`). Fixed
+/// when CalibRaw is compiled, because the quality ratings and the choice of
+/// model precision need it before a runtime is loaded.
+const BUNDLED_RUNTIME_HAS_WEBGPU: bool = match option_env!("CALIBRAW_BUNDLED_ONNX_RUNTIME_WEBGPU") {
+    Some(value) => matches!(value.as_bytes(), b"1"),
+    None => false,
+};
+
 /// The runtime included by the packager, fixed when CalibRaw is compiled.
 /// This remains `Some` if the file is missing so automatic mode cannot silently
 /// replace a broken bundled installation with a download.
@@ -167,6 +176,8 @@ enum AutomaticRuntime<'a> {
     Bundled {
         path: &'a Path,
         version: &'static str,
+        /// The WebGPU provider is built in, not a plugin beside it.
+        webgpu: bool,
     },
     Download(RuntimePackage),
 }
@@ -179,6 +190,7 @@ fn automatic_runtime<'a>(
         return Ok(AutomaticRuntime::Bundled {
             path,
             version: bundled_version.unwrap_or("unknown"),
+            webgpu: BUNDLED_RUNTIME_HAS_WEBGPU,
         });
     }
     Ok(AutomaticRuntime::Download(runtime_package()?))
@@ -209,6 +221,13 @@ impl AutomaticRuntime<'_> {
         }
     }
 
+    fn has_webgpu(&self) -> bool {
+        match self {
+            Self::Bundled { webgpu, .. } => *webgpu,
+            Self::Download(package) => package.webgpu.is_some(),
+        }
+    }
+
     fn is_installed(&self) -> bool {
         let package = match self {
             Self::Bundled { path, .. } => return path.is_file(),
@@ -227,28 +246,16 @@ pub fn automatic_onnx_runtime_is_installed() -> bool {
     configured_automatic_runtime().is_ok_and(|runtime| runtime.is_installed())
 }
 
-/// Whether Automatic mode's runtime carries the WebGPU provider. Packagers
-/// bundle CPU builds.
+/// Whether Automatic mode's runtime carries the WebGPU provider.
 fn automatic_onnx_runtime_has_gpu_provider() -> bool {
-    matches!(
-        configured_automatic_runtime(),
-        Ok(AutomaticRuntime::Download(RuntimePackage {
-            webgpu: Some(_),
-            ..
-        }))
-    )
+    configured_automatic_runtime().is_ok_and(|runtime| runtime.has_webgpu())
 }
 
-/// Whether Automatic mode downloads a runtime without a GPU build for this
-/// platform (macOS x86_64), so sessions run on the CPU for that reason.
+/// Whether Automatic mode's runtime has no GPU build, because Microsoft
+/// publishes none for this platform (macOS x86_64) or the packager bundled a
+/// CPU build, so sessions run on the CPU for that reason.
 pub(crate) fn automatic_runtime_lacks_gpu_build() -> bool {
-    matches!(
-        configured_automatic_runtime(),
-        Ok(AutomaticRuntime::Download(RuntimePackage {
-            webgpu: None,
-            ..
-        }))
-    )
+    configured_automatic_runtime().is_ok_and(|runtime| !runtime.has_webgpu())
 }
 
 /// Whether new AI sessions may run on a GPU: GPU AI is enabled and the runtime
@@ -318,6 +325,7 @@ fn ensure_automatic_runtime(
                 .with_context(|| format!("hash bundled ONNX Runtime {}", path.display()))?;
             return Ok(RuntimeLibraries {
                 core: (path.to_path_buf(), sha256),
+                // A bundled runtime has WebGPU built in, or not at all.
                 webgpu: None,
             });
         }

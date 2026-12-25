@@ -33,7 +33,8 @@
             "LIBCLANG_PATH": "/usr/lib/sdk/llvm22/lib",
             "CALIBRAW_REQUIRE_LENSFUN": "1",
             "CALIBRAW_BUNDLED_ONNX_RUNTIME": "/app/lib/libonnxruntime.so",
-            "CALIBRAW_BUNDLED_ONNX_RUNTIME_VERSION": "1.30.0"
+            "CALIBRAW_BUNDLED_ONNX_RUNTIME_VERSION": "1.30.0",
+            "CALIBRAW_BUNDLED_ONNX_RUNTIME_WEBGPU": "1"
         }
     },
     "modules": [

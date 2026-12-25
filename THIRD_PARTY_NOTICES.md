@@ -369,6 +369,14 @@ native components:
   Its WebGPU Split kernel carries CalibRaw's patch
   `android/app/src/main/cpp/cmake/onnxruntime-webgpu-split-batches.patch`,
   under the same license.
+  The Flatpak also builds ONNX Runtime 1.30.0 from source with this provider,
+  unpatched. Its Dawn includes
+  [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools) (Apache-2.0),
+  [SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers) (MIT),
+  [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) and
+  [Vulkan-Utility-Libraries](https://github.com/KhronosGroup/Vulkan-Utility-Libraries)
+  (Apache-2.0), and the [RenderDoc](https://github.com/baldurk/renderdoc) API
+  header (MIT). The package installs their license texts.
 - [DirectML](https://github.com/microsoft/DirectML) 1.15.4. The Windows
   Automatic runtime archive includes the redistributable `DirectML.dll` from the
   `Microsoft.AI.DirectML` NuGet package under its

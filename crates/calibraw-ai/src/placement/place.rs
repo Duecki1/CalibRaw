@@ -72,8 +72,8 @@ pub enum CpuReason {
     Disabled,
     /// GPU AI is off for this process after the GPU was lost during a job.
     Quarantined,
-    /// The automatic runtime has no GPU build for this platform (macOS
-    /// x86_64, iOS).
+    /// The automatic runtime has no GPU build: a packager bundled a CPU build,
+    /// or none is published for this platform (macOS x86_64, iOS).
     NoGpuBuild,
     /// The loaded ONNX Runtime has none of this platform's GPU providers, or
     /// its WebGPU provider found no adapter.
@@ -105,9 +105,7 @@ impl fmt::Display for CpuReason {
             Self::CpuOnly => formatter.write_str("CPU-only on this device"),
             Self::Disabled => formatter.write_str("GPU AI is off in Settings"),
             Self::Quarantined => formatter.write_str("GPU AI is off after the GPU was lost"),
-            Self::NoGpuBuild => {
-                formatter.write_str("no GPU build of ONNX Runtime for this platform")
-            }
+            Self::NoGpuBuild => formatter.write_str("the automatic ONNX Runtime has no GPU build"),
             Self::NoGpuBackend => formatter.write_str("the ONNX Runtime has no GPU provider"),
             Self::InsufficientMemory { free, needed } => write!(
                 formatter,

@@ -169,6 +169,13 @@ pub(crate) fn fit_together_on_dedicated_gpu(sessions: &[SessionOptions]) -> bool
     })
 }
 
+/// Whether the loaded runtime offers a GPU provider and found a GPU device
+/// for it. Its adapter is only opened by the first session.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) fn loaded_runtime_offers_gpu() -> bool {
+    !providers::offered_providers(None).is_empty()
+}
+
 /// The GPU the editor renders with, once the app has set it.
 static EDITOR_GPU: OnceLock<GpuIdentity> = OnceLock::new();
 

@@ -32,7 +32,9 @@
     "-Donnxruntime_USE_XNNPACK=OFF",
     "-Donnxruntime_USE_KLEIDIAI=OFF",
     "-Donnxruntime_USE_QMX_KLEIDIAI_COEXIST=OFF",
-    "-Donnxruntime_USE_WEBGPU=OFF",
+    "-Donnxruntime_USE_WEBGPU=ON",
+    "-Donnxruntime_CUSTOM_DAWN_SRC_PATH=/run/build/onnxruntime/flatpak-dawn",
+    "-DDAWN_USE_WAYLAND=OFF",
     "-Donnxruntime_USE_EXTENSIONS=OFF",
     "-Donnxruntime_USE_TELEMETRY=OFF"
   ],
