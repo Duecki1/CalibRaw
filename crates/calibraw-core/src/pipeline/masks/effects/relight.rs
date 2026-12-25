@@ -33,7 +33,7 @@ pub struct RelightLight {
     pub light_depth: f32,
     pub reach: f32,
     pub size: f32,
-    /// Whether nearer objects cast shadows; off keeps the Shadows strength.
+    /// Whether nearer objects cast shadows; off keeps the shadow strength.
     /// New lights start without shadows.
     pub shadows_enabled: bool,
     pub shadows: f32,

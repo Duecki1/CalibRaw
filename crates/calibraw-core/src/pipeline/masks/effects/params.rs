@@ -718,9 +718,11 @@ pub mod relight {
         0,
         Some("Larger lights wrap further around forms, smooth small surface detail and soften shadow edges."),
     );
+    // Named apart from the tonal "Shadows", which many languages call by
+    // another word than the shadows a light casts.
     float_param!(
         SHADOWS,
-        "Shadows",
+        "Shadow strength",
         0.0,
         100.0,
         60.0,
@@ -759,7 +761,7 @@ pub mod relight {
     );
     pub const CAST_SHADOWS: ToggleSpec = ToggleSpec {
         label: "Cast shadows",
-        help: "Let nearer objects block the light. Turn off for light without shadows; the Shadows strength is preserved.",
+        help: "Let nearer objects block the light. Turn off for light without shadows; the shadow strength is preserved.",
     };
 }
 
