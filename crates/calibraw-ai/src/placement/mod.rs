@@ -65,8 +65,8 @@ fn acceleration_setting() -> bool {
 }
 
 /// Whether new sessions may use a GPU provider: GPU AI is on and was not
-/// switched off after a lost GPU, and the editor's adapter is not a software
-/// renderer.
+/// switched off after a lost GPU, the editor's adapter is not a software
+/// renderer, and WebGPU is not skipped on this adapter by a driver quirk.
 pub fn ai_acceleration_enabled() -> bool {
     acceleration_settings().usable()
 }
@@ -77,12 +77,13 @@ struct AccelerationSettings {
     enabled: bool,
     quarantined: bool,
     software_gpu: bool,
+    unreliable_gpu: bool,
     gpu_build: bool,
 }
 
 impl AccelerationSettings {
     fn usable(self) -> bool {
-        self.enabled && !self.quarantined && !self.software_gpu
+        self.enabled && !self.quarantined && !self.software_gpu && !self.unreliable_gpu
     }
 
     fn with_providers(
@@ -94,6 +95,7 @@ impl AccelerationSettings {
             enabled: self.enabled,
             quarantined: self.quarantined,
             software_gpu: self.software_gpu,
+            unreliable_gpu: self.unreliable_gpu,
             gpu_build: self.gpu_build,
             providers,
             out_of_memory,
@@ -106,6 +108,7 @@ fn acceleration_settings() -> AccelerationSettings {
         enabled: acceleration_setting(),
         quarantined: failure::quarantined(),
         software_gpu: editor_gpu().is_some_and(|gpu| gpu.device_type() == wgpu::DeviceType::Cpu),
+        unreliable_gpu: editor_gpu().is_some_and(quirks::webgpu_unreliable_on_adapter),
         gpu_build: !(crate::config::runtime_source() == RuntimeSource::Automatic
             && crate::runtime::automatic_runtime_lacks_gpu_build()),
     }
@@ -192,11 +195,13 @@ pub(crate) fn editor_gpu() -> Option<&'static GpuIdentity> {
 /// Records the memory it has free in diagnostics.
 pub(crate) fn set_editor_gpu(gpu: GpuIdentity) {
     let identity = format!(
-        "{} {:04x}:{:04x} ({:?})",
+        "{} {:04x}:{:04x} ({:?}, {} / {})",
         gpu.name(),
         gpu.vendor_id(),
         gpu.device_id(),
-        gpu.backend()
+        gpu.backend(),
+        gpu.driver(),
+        gpu.driver_info(),
     );
     calibraw_core::diagnostics::record(match gpu.memory() {
         Some(memory) => format!(
@@ -206,6 +211,11 @@ pub(crate) fn set_editor_gpu(gpu: GpuIdentity) {
         ),
         None => format!("editor GPU {identity}: free memory not reported"),
     });
+    if quirks::webgpu_unreliable_on_adapter(&gpu) {
+        calibraw_core::diagnostics::record(format!(
+            "AI WebGPU skipped on {identity} (known driver hang/corruption workaround; using CPU)"
+        ));
+    }
     if EDITOR_GPU.set(gpu).is_err() {
         log::warn!("the editor GPU was already set");
     }

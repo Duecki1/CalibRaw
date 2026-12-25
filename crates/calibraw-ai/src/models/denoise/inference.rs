@@ -61,7 +61,10 @@ fn finish_bayer(raw: &LoadedRaw, normalized_cfa: &[f32]) -> Result<AiDenoisedIma
     const CLIP_FEATHER_RADIUS: u8 = 32;
     let width = raw.width as usize;
     let height = raw.height as usize;
-    // City-block distance to the nearest clipped site, saturating at 255.
+    // City-block (L1) distance to the nearest clipped site, saturating at 255.
+    // L1 distance with saturating addition is separable into independent
+    // horizontal row sweeps (parallel across rows) followed by vertical column
+    // sweeps (contiguous row-slice operations that auto-vectorize).
     let mut clip_distance = (0..output_elements)
         .into_par_iter()
         .map(|index| {
@@ -72,30 +75,36 @@ fn finish_bayer(raw: &LoadedRaw, normalized_cfa: &[f32]) -> Result<AiDenoisedIma
             }
         })
         .collect::<Vec<_>>();
-    for y in 0..height {
-        for x in 0..width {
-            let index = y * width + x;
-            let mut distance = clip_distance[index];
-            if x > 0 {
-                distance = distance.min(clip_distance[index - 1].saturating_add(1));
+    if width > 0 && height > 0 {
+        clip_distance.par_chunks_mut(width).for_each(|row| {
+            for x in 1..width {
+                let left = row[x - 1].saturating_add(1);
+                if left < row[x] {
+                    row[x] = left;
+                }
             }
-            if y > 0 {
-                distance = distance.min(clip_distance[index - width].saturating_add(1));
+            for x in (0..width - 1).rev() {
+                let right = row[x + 1].saturating_add(1);
+                if right < row[x] {
+                    row[x] = right;
+                }
             }
-            clip_distance[index] = distance;
+        });
+        for y in 1..height {
+            let (prev_rows, cur_rows) = clip_distance.split_at_mut(y * width);
+            let prev = &prev_rows[(y - 1) * width..];
+            let cur = &mut cur_rows[..width];
+            for (dst, &above) in cur.iter_mut().zip(prev) {
+                *dst = (*dst).min(above.saturating_add(1));
+            }
         }
-    }
-    for y in (0..height).rev() {
-        for x in (0..width).rev() {
-            let index = y * width + x;
-            let mut distance = clip_distance[index];
-            if x + 1 < width {
-                distance = distance.min(clip_distance[index + 1].saturating_add(1));
+        for y in (0..height - 1).rev() {
+            let (cur_rows, next_rows) = clip_distance.split_at_mut((y + 1) * width);
+            let cur = &mut cur_rows[y * width..];
+            let next = &next_rows[..width];
+            for (dst, &below) in cur.iter_mut().zip(next) {
+                *dst = (*dst).min(below.saturating_add(1));
             }
-            if y + 1 < height {
-                distance = distance.min(clip_distance[index + width].saturating_add(1));
-            }
-            clip_distance[index] = distance;
         }
     }
     let mut stored = vec![0u16; output_elements];
@@ -248,47 +257,96 @@ pub(super) fn infer(
         acquire_model_session(model, path, model.session_options(), model.spec().retention)?;
     for ty in 0..ny {
         let ys = grid.y.samples(ty, core, margin);
+        let (j_start, y_start, y_count) = grid.y.output_span(ty, core, margin);
         for tx in 0..nx {
             ensure_not_cancelled(cancellation)?;
             let xs = grid.x.samples(tx, core, margin);
-            let mut input = vec![0.0; side * side];
-            for (j, &y) in ys.iter().enumerate() {
-                for (i, &x) in xs.iter().enumerate() {
-                    let p = y * w + x;
-                    let dest = if bayer {
-                        let plane = (j % 2) * 2 + i % 2;
-                        (plane * input_edge + j / 2) * input_edge + i / 2
-                    } else {
-                        j * side + i
-                    };
-                    let channel = super::tiling::rgb_channel(raw, p);
-                    input[dest] = vst[channel].forward(normalized_sensor_site(raw, p));
-                }
+            let mut input = vec![0.0f32; side * side];
+            if bayer {
+                // Pack the 4 Bayer sub-planes in parallel (disjoint slices).
+                let plane_len = input_edge * input_edge;
+                input
+                    .par_chunks_mut(plane_len)
+                    .enumerate()
+                    .for_each(|(plane, dst)| {
+                        let dy = plane / 2;
+                        let dx = plane % 2;
+                        for row in 0..input_edge {
+                            let y_off = ys[row * 2 + dy] * w;
+                            let dst_row = &mut dst[row * input_edge..(row + 1) * input_edge];
+                            for (col, out) in dst_row.iter_mut().enumerate() {
+                                let p = y_off + xs[col * 2 + dx];
+                                let channel = super::tiling::rgb_channel(raw, p);
+                                *out = vst[channel].forward(normalized_sensor_site(raw, p));
+                            }
+                        }
+                    });
+            } else {
+                input
+                    .par_chunks_mut(side)
+                    .enumerate()
+                    .for_each(|(j, dst_row)| {
+                        let y_off = ys[j] * w;
+                        for (i, out) in dst_row.iter_mut().enumerate() {
+                            let p = y_off + xs[i];
+                            let channel = super::tiling::rgb_channel(raw, p);
+                            *out = vst[channel].forward(normalized_sensor_site(raw, p));
+                        }
+                    });
             }
             let rgb = run_model_tile(&mut session, channels, input, input_edge, side)?;
             ensure_not_cancelled(cancellation)?;
-            for (j, y) in grid.y.output(ty, core, margin) {
-                for (i, x) in grid.x.output(tx, core, margin) {
-                    let p = y * w + x;
-                    let sample = |c: usize| vst[c].inverse_clean(rgb[(c * side + j) * side + i]);
-                    match &mut output {
-                        // Keep the actual CFA site so the existing highlight
-                        // recovery and demosaic stages still see sensor codes.
-                        Output::Bayer(cfa) => cfa[p] = sample(super::tiling::rgb_channel(raw, p)),
-                        Output::XTrans(pixels) => {
-                            let gains = raw
-                                .lens_shading
-                                .as_ref()
-                                .map_or([1.0; 3], |map| shading(map, x, y, w, h));
-                            for c in 0..3 {
-                                let value = sample(c) * raw.wb_coeffs[c] * gains[c];
-                                anyhow::ensure!(
-                                    value.abs() <= half::f16::MAX.to_f32(),
-                                    "AI denoise camera RGB overflowed"
-                                );
-                                pixels[p * 3 + c] = half::f16::from_f32(value).to_bits();
-                            }
-                        }
+            let (i_start, x_start, x_count) = grid.x.output_span(tx, core, margin);
+            if y_count > 0 && x_count > 0 {
+                let plane_pixels = side * side;
+                match &mut output {
+                    // Keep the actual CFA site so the existing highlight
+                    // recovery and demosaic stages still see sensor codes.
+                    Output::Bayer(cfa) => {
+                        cfa[y_start * w..(y_start + y_count) * w]
+                            .par_chunks_mut(w)
+                            .enumerate()
+                            .for_each(|(dy, row)| {
+                                let j = j_start + dy;
+                                let y = y_start + dy;
+                                let tile_row_off = j * side + i_start;
+                                let row_p_off = y * w + x_start;
+                                for dx in 0..x_count {
+                                    let c = super::tiling::rgb_channel(raw, row_p_off + dx);
+                                    row[x_start + dx] = vst[c]
+                                        .inverse_clean(rgb[c * plane_pixels + tile_row_off + dx]);
+                                }
+                            });
+                    }
+                    Output::XTrans(pixels) => {
+                        pixels[y_start * w * 3..(y_start + y_count) * w * 3]
+                            .par_chunks_mut(w * 3)
+                            .enumerate()
+                            .try_for_each(|(dy, row)| -> Result<()> {
+                                let j = j_start + dy;
+                                let y = y_start + dy;
+                                let tile_row_off = j * side + i_start;
+                                for dx in 0..x_count {
+                                    let x = x_start + dx;
+                                    let gains = raw
+                                        .lens_shading
+                                        .as_ref()
+                                        .map_or([1.0; 3], |map| shading(map, x, y, w, h));
+                                    let dst = &mut row[x * 3..x * 3 + 3];
+                                    for c in 0..3 {
+                                        let sample = vst[c].inverse_clean(
+                                            rgb[c * plane_pixels + tile_row_off + dx],
+                                        );
+                                        let value = sample * raw.wb_coeffs[c] * gains[c];
+                                        anyhow::ensure!(
+                                            value.abs() <= half::f16::MAX.to_f32(),
+                                            "AI denoise camera RGB overflowed"
+                                        );
+                                        dst[c] = half::f16::from_f32(value).to_bits();
+                                    }
+                                }
+                                Ok(())
+                            })?;
                     }
                 }
             }

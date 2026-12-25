@@ -203,6 +203,8 @@ pub(crate) struct AccelerationState<'a> {
     pub(crate) quarantined: bool,
     /// The editor's adapter is a software renderer.
     pub(crate) software_gpu: bool,
+    /// WebGPU is skipped on the editor's adapter by a known driver quirk.
+    pub(crate) unreliable_gpu: bool,
     /// The runtime has a GPU build for this platform; false only for an
     /// automatic runtime without one.
     pub(crate) gpu_build: bool,
@@ -232,26 +234,46 @@ pub(crate) fn place(session: &SessionOptions, state: &AccelerationState<'_>) -> 
         CpuReason::Quarantined
     } else if state.software_gpu {
         CpuReason::SoftwareGpu
+    } else if state.unreliable_gpu {
+        CpuReason::CpuOnly
     } else if !state.gpu_build {
         CpuReason::NoGpuBuild
     } else {
         let needed = session.gpu_memory_bytes.map(needed_memory);
         let released_needed = session.released_gpu_memory_bytes.map(needed_memory);
+        let shared_needed = session.shared_memory_gpu_bytes.map(needed_memory);
         let mut shortfall = None;
         for offer in state.providers {
+            let oom_peak = if offer.shared_memory {
+                session.shared_memory_gpu_bytes.or(session.gpu_memory_bytes)
+            } else {
+                session.gpu_memory_bytes
+            };
             if let Some(record) = state.out_of_memory {
-                if !record.allows(offer.free_memory, session.gpu_memory_bytes) {
+                if !record.allows(offer.free_memory, oom_peak) {
                     shortfall.get_or_insert(CpuReason::OutOfMemory);
                     continue;
                 }
             }
             let buffers = if offer.shared_memory {
-                match (offer.free_memory, released_needed.or(needed)) {
+                // One-shot fixed-shape tiled models (Greycard) reuse exact
+                // buffer sizes across dozens of tiles and unload immediately
+                // after the job; `bucket` is both faster and uses less RAM
+                // than `disabled` on shared-memory Vulkan drivers.
+                let (buffers, peak_needed) = if session.prefer_cached_gpu_buffers {
+                    (GpuBuffers::Cached, shared_needed.or(needed))
+                } else {
+                    (
+                        GpuBuffers::Released,
+                        shared_needed.or(released_needed).or(needed),
+                    )
+                };
+                match (offer.free_memory, peak_needed) {
                     (Some(free), Some(needed)) if free < needed => {
                         shortfall.get_or_insert(CpuReason::InsufficientMemory { free, needed });
                         continue;
                     }
-                    _ => GpuBuffers::Released,
+                    _ => buffers,
                 }
             } else {
                 match (offer.free_memory, needed) {

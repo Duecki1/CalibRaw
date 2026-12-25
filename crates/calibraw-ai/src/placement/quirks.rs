@@ -2,6 +2,34 @@
 //! a device can do (`config::AiCapabilities`). Each entry names the failure
 //! it was added for and when to check whether it is still needed.
 
+use crate::config::GpuIdentity;
+
+/// Whether ONNX Runtime's WebGPU provider is unreliable on `gpu` and must be
+/// skipped in favour of CPU sessions.
+///
+/// Observed on Intel(R) Iris(R) Xe Graphics (TGL GT2, PCI `0x8086:0x9a49`)
+/// with Mesa 26.2.6-arch3.1 ANV Vulkan (`Intel open-source Mesa driver`) and
+/// ONNX Runtime 1.30.0 WebGPU plugin 0.4.0 (`docs/DEVICE_WORKAROUNDS.md`):
+/// - RF-DETR-Seg Medium hangs the GPU (`i915` preemption timeout,
+///   `VK_ERROR_DEVICE_LOST`) in every storage buffer cache mode and triggers a
+///   teardown crash in `libvulkan_intel.so`.
+/// - SAM 2.1 Tiny and HQ-SAM 2 decoders hang the GPU in
+///   `storageBufferCacheMode=disabled`.
+/// - BiRefNet 768 (fp32 and fp16) and Big-LaMa 512 produce silently
+///   non-deterministic, corrupted outputs (BiRefNet IoU 0.002–0.22 against
+///   CPU, Big-LaMa max diff 134–146/255), even with `ANV_DEBUG=sync`.
+/// - DA3Metric-Large corrupts in `bucket` mode and exhausts 7.6 GiB RAM in
+///   `disabled` mode; Greycard Fast, SkySeg and Big-LaMa also run slower with
+///   2.3x–10x higher system RAM than CPU.
+///
+/// Recheck when Mesa ANV or the ONNX Runtime WebGPU plugin updates.
+pub(crate) fn webgpu_unreliable_on_adapter(gpu: &GpuIdentity) -> bool {
+    gpu.backend() == wgpu::Backend::Vulkan
+        && gpu.vendor_id() == 0x8086
+        && gpu.device_id() == 0x9a49
+        && gpu.driver().contains("Mesa")
+}
+
 /// Nodes a model's WebGPU sessions leave to the CPU, for
 /// `SessionOptions::webgpu_cpu_nodes`.
 ///

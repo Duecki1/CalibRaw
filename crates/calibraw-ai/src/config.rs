@@ -71,6 +71,9 @@ pub struct GpuIdentity {
     /// Discrete or integrated, for the speed the quality ratings assume
     /// (`suitability`).
     device_type: wgpu::DeviceType,
+    /// Driver name and info as `wgpu` reports them (e.g. `"Intel open-source Mesa driver"`).
+    driver: String,
+    driver_info: String,
     /// The editor's device, kept for the memory query, which Metal answers
     /// only through a device.
     device: wgpu::Device,
@@ -85,6 +88,8 @@ impl GpuIdentity {
             device_id: info.device,
             backend: info.backend,
             device_type: info.device_type,
+            driver: info.driver,
+            driver_info: info.driver_info,
             device: device.clone(),
         }
     }
@@ -107,6 +112,14 @@ impl GpuIdentity {
 
     pub(crate) fn device_type(&self) -> wgpu::DeviceType {
         self.device_type
+    }
+
+    pub(crate) fn driver(&self) -> &str {
+        &self.driver
+    }
+
+    pub(crate) fn driver_info(&self) -> &str {
+        &self.driver_info
     }
 
     /// The model number of a phone's or tablet's Adreno GPU, from the name its

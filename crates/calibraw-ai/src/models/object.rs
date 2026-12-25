@@ -345,29 +345,27 @@ fn infer_object_mask(
                     && cache.crop == crop
             })
             .cloned();
-        let crop_view = image::imageops::crop_imm(&source, crop.x, crop.y, crop.width, crop.height);
-        let resized = image::imageops::resize(
-            &*crop_view,
-            SAM21_MODEL_SIZE,
-            SAM21_MODEL_SIZE,
-            FilterType::Lanczos3,
-        );
-
-        let (features, previous_logits) = if let Some(cache) = cached {
+        let (resized, features, previous_logits) = if let Some(cache) = cached {
             let can_reuse_logits = strokes_extend(&cache.prompt_strokes, &request.strokes)
                 && (cache.prompt_brush_size - request.brush_size).abs() <= f32::EPSILON;
-            (cache, can_reuse_logits)
+            (None, cache, can_reuse_logits)
         } else {
-            (
-                encode_sam_image(
-                    &mut sessions,
-                    &resized,
-                    request.source_width,
-                    request.source_height,
-                    crop,
-                )?,
-                false,
-            )
+            let crop_view =
+                image::imageops::crop_imm(&source, crop.x, crop.y, crop.width, crop.height);
+            let resized = image::imageops::resize(
+                &*crop_view,
+                SAM21_MODEL_SIZE,
+                SAM21_MODEL_SIZE,
+                FilterType::Lanczos3,
+            );
+            let encoded = encode_sam_image(
+                &mut sessions,
+                &resized,
+                request.source_width,
+                request.source_height,
+                crop,
+            )?;
+            (Some(resized), encoded, false)
         };
         let decoded = decode_sam_mask(&mut sessions, &features, &prompt_set, previous_logits)?;
         let touches_border =
@@ -393,25 +391,39 @@ fn infer_object_mask(
         request.source_height,
         crop,
     );
-    let refine_guidance = if decoded.width == resized_guidance.width()
-        && decoded.height == resized_guidance.height()
-    {
-        resized_guidance
+    let refined = if request.edge_refine.clamp(0.0, 1.0) <= 0.001 {
+        selected
     } else {
-        image::imageops::resize(
-            &resized_guidance,
+        let resized_guidance = resized_guidance.unwrap_or_else(|| {
+            let crop_view =
+                image::imageops::crop_imm(&source, crop.x, crop.y, crop.width, crop.height);
+            image::imageops::resize(
+                &*crop_view,
+                SAM21_MODEL_SIZE,
+                SAM21_MODEL_SIZE,
+                FilterType::Lanczos3,
+            )
+        });
+        let refine_guidance = if decoded.width == resized_guidance.width()
+            && decoded.height == resized_guidance.height()
+        {
+            resized_guidance
+        } else {
+            image::imageops::resize(
+                &resized_guidance,
+                decoded.width,
+                decoded.height,
+                FilterType::Lanczos3,
+            )
+        };
+        edge_aware_refine(
+            selected,
             decoded.width,
             decoded.height,
-            FilterType::Lanczos3,
+            refine_guidance.as_raw(),
+            request.edge_refine,
         )
     };
-    let refined = edge_aware_refine(
-        selected,
-        decoded.width,
-        decoded.height,
-        refine_guidance.as_raw(),
-        request.edge_refine,
-    );
     let crop_mask = resize_probability_u8(
         &refined,
         decoded.width,

@@ -31,23 +31,21 @@ impl Grain {
             return None;
         }
         let lowpass = gaussian_blur_rgb(&surroundings.scene, width, height, GRAIN_LOWPASS_SIGMA);
-        let mut residual = Vec::with_capacity(width * height);
-        let mut base_luma = Vec::with_capacity(width * height);
-        for (scene, low) in surroundings
+        let (residual, base_luma): (Vec<[f32; 3]>, Vec<f32>) = surroundings
             .scene
-            .chunks_exact(3)
-            .zip(lowpass.chunks_exact(3))
-        {
-            let high = [scene[0] - low[0], scene[1] - low[1], scene[2] - low[2]];
-            residual.push(pipeline_scene_to_canonical_remove_scene(
-                raw, exposure, high,
-            ));
-            base_luma.push(luma(pipeline_scene_to_canonical_remove_scene(
-                raw,
-                exposure,
-                [low[0], low[1], low[2]],
-            )));
-        }
+            .par_chunks_exact(3)
+            .zip(lowpass.par_chunks_exact(3))
+            .map(|(scene, low)| {
+                let high = [scene[0] - low[0], scene[1] - low[1], scene[2] - low[2]];
+                let res = pipeline_scene_to_canonical_remove_scene(raw, exposure, high);
+                let luma_val = luma(pipeline_scene_to_canonical_remove_scene(
+                    raw,
+                    exposure,
+                    [low[0], low[1], low[2]],
+                ));
+                (res, luma_val)
+            })
+            .unzip();
 
         // Pixels of the object, and a margin around it, are not grain.
         let mut excluded = vec![false; width * height];
@@ -63,42 +61,48 @@ impl Grain {
         let excluded = dilate_square(&excluded, width, height, GRAIN_EXCLUSION);
 
         let block = GRAIN_BLOCK as usize;
-        let mut candidates = Vec::new();
-        for top in (0..height.saturating_sub(block - 1)).step_by(block) {
-            for left in (0..width.saturating_sub(block - 1)).step_by(block) {
-                let rows = top..top + block;
-                if rows
-                    .clone()
-                    .any(|y| excluded[y * width + left..y * width + left + block].contains(&true))
-                {
-                    continue;
-                }
-                let corner = (left as u32, top as u32);
-                let global = NativeRect {
-                    x: bounds.x + corner.0,
-                    y: bounds.y + corner.1,
-                    width: GRAIN_BLOCK,
-                    height: GRAIN_BLOCK,
-                };
-                let pixels = rows.flat_map(|y| y * width + left..y * width + left + block);
-                let (energy, peak, luma_sum) =
-                    pixels.fold((0.0f32, 0.0f32, 0.0f32), |acc, index| {
-                        (
-                            acc.0 + luma(residual[index]).abs(),
-                            acc.1.max(channel_magnitude(residual[index])),
-                            acc.2 + base_luma[index],
-                        )
+        let tops: Vec<usize> = (0..height.saturating_sub(block - 1))
+            .step_by(block)
+            .collect();
+        let candidates: Vec<GrainCandidate> = tops
+            .into_par_iter()
+            .flat_map(|top| {
+                let mut row_candidates = Vec::new();
+                for left in (0..width.saturating_sub(block - 1)).step_by(block) {
+                    let rows = top..top + block;
+                    if rows.clone().any(|y| {
+                        excluded[y * width + left..y * width + left + block].contains(&true)
+                    }) {
+                        continue;
+                    }
+                    let corner = (left as u32, top as u32);
+                    let global = NativeRect {
+                        x: bounds.x + corner.0,
+                        y: bounds.y + corner.1,
+                        width: GRAIN_BLOCK,
+                        height: GRAIN_BLOCK,
+                    };
+                    let pixels = rows.flat_map(|y| y * width + left..y * width + left + block);
+                    let (energy, peak, luma_sum) =
+                        pixels.fold((0.0f32, 0.0f32, 0.0f32), |acc, index| {
+                            (
+                                acc.0 + luma(residual[index]).abs(),
+                                acc.1.max(channel_magnitude(residual[index])),
+                                acc.2 + base_luma[index],
+                            )
+                        });
+                    row_candidates.push(GrainCandidate {
+                        corner,
+                        energy,
+                        peak,
+                        luma: luma_sum / (block * block) as f32,
+                        coherence: orientation_coherence(&residual, width, left, top),
+                        distance: rect_distance(global, fill),
                     });
-                candidates.push(GrainCandidate {
-                    corner,
-                    energy,
-                    peak,
-                    luma: luma_sum / (block * block) as f32,
-                    coherence: orientation_coherence(&residual, width, left, top),
-                    distance: rect_distance(global, fill),
-                });
-            }
-        }
+                }
+                row_candidates
+            })
+            .collect();
         let sources = select_grain_sources(candidates, &residual, width);
         (!sources.is_empty()).then(|| Self {
             bounds,
