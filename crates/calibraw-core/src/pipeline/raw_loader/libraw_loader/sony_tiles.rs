@@ -89,7 +89,10 @@ fn sensor_tiles(source: &RawSource, dimensions: [usize; 2]) -> Result<SensorTile
     anyhow::ensure!(
         [tile_width, tile_height, width, height]
             .into_iter()
-            .all(even),
+            .all(even)
+            // Bounds the memory a malformed file can ask for.
+            && tile_width <= width
+            && tile_height <= height,
         "tiles of {tile_width}x{tile_height} in a {width}x{height} sensor"
     );
     let (offsets, lengths) = (

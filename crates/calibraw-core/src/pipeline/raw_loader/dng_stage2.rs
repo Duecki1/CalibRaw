@@ -370,15 +370,15 @@ impl Stage2Corrections {
         if self.operations.is_empty() {
             return 1;
         }
-        let highest = white_levels.iter().copied().fold(
-            f32::from(samples.par_iter().copied().max().unwrap_or(0)),
-            f32::max,
-        );
         let curved = self
             .operations
             .iter()
             .any(|operation| matches!(operation.change, Change::Table(_) | Change::Polynomial(_)));
         let spread = if curved {
+            let highest = white_levels.iter().copied().fold(
+                f32::from(samples.par_iter().copied().max().unwrap_or(0)),
+                f32::max,
+            );
             ((f32::from(u16::MAX) / highest.max(1.0)) as u16).max(1)
         } else {
             1
@@ -410,7 +410,9 @@ impl Stage2Corrections {
                     let white = whites[usize::from(*color_indices.at(x, y)).min(3)];
                     let range = white - black;
                     let recorded = (f32::from(*sample) - black) / range;
-                    if !recorded.is_finite() || recorded >= 1.0 {
+                    // A malformed black pattern can reach white, which leaves
+                    // the sample no reference value to change.
+                    if range <= 0.0 || !recorded.is_finite() || recorded >= 1.0 {
                         continue;
                     }
                     let (column, row) = source_at(x, y);
