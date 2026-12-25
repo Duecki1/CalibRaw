@@ -1,3 +1,4 @@
+#import calibraw::common as Common
 #import calibraw::scene::bake_common as Bake
 
 // B3: how much of a pixel the near surface covers (bake_common.wgsl, COVERAGE).
@@ -266,7 +267,8 @@ const SCENE_SKY_SIDE_SKY: f32 = 0.0;
 // average: NEAR = (F, 1) and NORMALS = (B, side) where the line found them,
 // else zero. These layers hold nothing else until the layers are made.
 @compute @workgroup_size(8, 8, 1)
-fn bake_scene_sky_colours(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn bake_scene_sky_colours(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
     let texel = vec2<i32>(gid.xy);
     if any(texel >= Bake::scene_bake_size()) { return; }
     let band_texel = textureLoad(Bake::scene_far_tex, texel, 0);
@@ -398,7 +400,8 @@ fn scene_store_edge(texel: vec2<i32>, kind: u32, split: f32) {
 }
 
 @compute @workgroup_size(8, 8, 1)
-fn bake_scene_coverage(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn bake_scene_coverage(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
     let texel = vec2<i32>(gid.xy);
     if any(texel >= Bake::scene_bake_size()) { return; }
     let band_texel = textureLoad(Bake::scene_far_tex, texel, 0);
@@ -566,7 +569,8 @@ fn bake_scene_coverage(@builtin(global_invocation_id) gid: vec3<u32>) {
 // texel's split among their neighbours, else near. Every texel's kind of edge
 // goes to the FAR layer, where the layers read it (bake_layers.wgsl).
 @compute @workgroup_size(8, 8, 1)
-fn bake_scene_coverage_sides(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn bake_scene_coverage_sides(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
     let texel = vec2<i32>(gid.xy);
     if any(texel >= Bake::scene_bake_size()) { return; }
     let own = Bake::scene_bake_scratch[Bake::scene_bake_index(texel)].y;

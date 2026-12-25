@@ -1,3 +1,4 @@
+#import calibraw::common as Common
 #import calibraw::scene::camera as Camera
 #import calibraw::scene::bake_common as Bake
 #import calibraw::scene::lights_common as Lights
@@ -48,7 +49,8 @@ fn scene_air_jitter(grid: vec2<i32>) -> f32 {
 }
 
 @compute @workgroup_size(8, 8, 1)
-fn bake_scene_air_light(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn bake_scene_air_light(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
     let local = vec2<i32>(gid.xy);
     let air = Lights::scene_air;
     if any(local >= air.region.zw) { return; }

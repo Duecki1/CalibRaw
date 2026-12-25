@@ -442,9 +442,9 @@ pub(super) const ALL_ENTRY_SHADERS: [EntryShader; 31] = [
     entry("scene air light", SCENE_AIR_LIGHT, false, None),
 ];
 
-/// The shaders whose entry points the processing pipeline dispatches through
-/// `WorkEncoder` (work.rs).
-const WORK_SHADERS: [ShaderSource; 18] = [
+/// The shaders whose entry points the processing pipeline and the scene bake
+/// (scene/program.rs) dispatch through `WorkEncoder` (work.rs).
+const WORK_SHADERS: [ShaderSource; 26] = [
     HIGHLIGHTS,
     BAYER_RCD_P1,
     BAYER_RCD_P2,
@@ -463,6 +463,14 @@ const WORK_SHADERS: [ShaderSource; 18] = [
     CREATIVE_EFFECTS,
     VIEW_TRANSFORM,
     SCENE_BAKE_ACCUMULATE,
+    SCENE_BAKE_DEPTH,
+    SCENE_BAKE_FOCUS,
+    SCENE_BAKE_COVERAGE,
+    SCENE_BAKE_LAYERS,
+    SCENE_BAKE_MIPS,
+    SCENE_SHADOW_RASTER,
+    SCENE_VISIBILITY,
+    SCENE_AIR_LIGHT,
 ];
 
 /// The parameter an entry point names its invocation when it adds the

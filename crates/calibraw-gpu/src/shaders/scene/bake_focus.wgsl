@@ -1,3 +1,4 @@
+#import calibraw::common as Common
 #import calibraw::scene::bake_common as Bake
 
 // B7: the lens blur by depth, measured on the working image (bake_common.wgsl).
@@ -49,7 +50,8 @@ fn scene_focus_gradient(texel: vec2<i32>) -> vec2<f32> {
 }
 
 @compute @workgroup_size(8, 8, 1)
-fn bake_scene_focus_samples(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn bake_scene_focus_samples(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
     let texel = vec2<i32>(gid.xy);
     let size = Bake::scene_bake_size();
     let margin = SCENE_FOCUS_REBLUR_RADIUS + 2;

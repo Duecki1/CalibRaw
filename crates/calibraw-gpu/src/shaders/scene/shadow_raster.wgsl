@@ -1,3 +1,4 @@
+#import calibraw::common as Common
 #import calibraw::scene::camera as Camera
 #import calibraw::scene::bake_common as Bake
 #import calibraw::scene::lights_common as Lights
@@ -46,7 +47,8 @@ const SCENE_MESH_SKY: f32 = 0.5;
 
 // Level 0 of the mesh, from the bake.
 @compute @workgroup_size(8, 8, 1)
-fn prepare_scene_shadow_mesh(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn prepare_scene_shadow_mesh(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
     let texel = vec2<i32>(gid.xy);
     if any(texel >= Bake::scene_bake_size()) { return; }
     let geometry = textureLoad(Bake::scene_geometry_tex, texel, 0);
@@ -73,7 +75,8 @@ fn prepare_scene_shadow_mesh(@builtin(global_invocation_id) gid: vec3<u32>) {
 // Level 1 of the mesh: per texel the nearest surface below it, sky only where
 // all four are. The level is half the working size, rounded down.
 @compute @workgroup_size(8, 8, 1)
-fn reduce_scene_shadow_mesh(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn reduce_scene_shadow_mesh(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
     let texel = vec2<i32>(gid.xy);
     let size = vec2<i32>(textureDimensions(scene_mesh_out));
     if any(texel >= size) { return; }

@@ -1,3 +1,4 @@
+#import calibraw::common as Common
 #import calibraw::scene::bake_common as Bake
 
 // B6: the working image's mip chain (bake_common.wgsl). Colour is the box mean
@@ -33,7 +34,8 @@ fn scene_mip_children(texel: vec2<i32>, size: vec2<i32>, finer: vec2<i32>) -> ve
 }
 
 @compute @workgroup_size(8, 8, 1)
-fn bake_scene_working_mip(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn bake_scene_working_mip(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
     let texel = vec2<i32>(gid.xy);
     let size = vec2<i32>(textureDimensions(Bake::scene_working_out));
     if any(texel >= size) { return; }
@@ -60,7 +62,8 @@ fn bake_scene_working_mip(@builtin(global_invocation_id) gid: vec3<u32>) {
 // The same mip chain for a bake without a depth result: no geometry, so the
 // alpha, the nearest visible depth, is 1 at every level.
 @compute @workgroup_size(8, 8, 1)
-fn bake_scene_working_mip_flat(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn bake_scene_working_mip_flat(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
     let texel = vec2<i32>(gid.xy);
     let size = vec2<i32>(textureDimensions(Bake::scene_working_out));
     if any(texel >= size) { return; }

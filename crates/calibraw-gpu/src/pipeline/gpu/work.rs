@@ -15,9 +15,10 @@
 //!   row to its invocation (`dispatch_id` in common.wgsl), so the pass
 //!   writes the same texels whatever its bands.
 //! - A pass that was never measured runs in bands of [`PROBE_WORKGROUPS`].
-//! - The scene bake's passes ([`WorkEncoder::dispatch_whole`]) take no bands,
-//!   and its shadow faces ([`WorkEncoder::draw_rows`]) are drawn in ranges of
-//!   mesh rows. Both are measured and share chunks like any other pass.
+//! - A pass whose cost depends on what each texel shows also bounds its bands
+//!   ([`PassWork::uneven`]).
+//! - The light bake's shadow faces ([`WorkEncoder::draw_rows`]) are drawn in
+//!   ranges of mesh rows, measured like the bands of a pass.
 //! - Every chunk's time is measured when the GPU reports it done and kept
 //!   per pass for the process ([`Costs`]).
 //!
@@ -25,7 +26,7 @@
 //! many as its speed requires.
 
 use super::program_compile::ProgramDemand;
-use super::resources::{dispatch_compute, GpuBudgetReservation};
+use super::resources::GpuBudgetReservation;
 use super::wait::{wait_for_submission, GpuWait};
 use crate::stage_timing::{self, StageTiming};
 use std::collections::{HashMap, VecDeque};
@@ -75,6 +76,12 @@ const PROBE_WORKGROUPS: u64 = 256;
 /// interaction latency as 4096.
 const MALI_R38P1_WORKGROUPS: u64 = 2048;
 
+/// The workgroups in one band of a pass whose cost depends on what each texel
+/// shows ([`PassWork::uneven`]): 131,000 pixels at 8x8 invocations. It bounds
+/// what a wrong estimate can submit, and leaves a pass over the scene bake
+/// (1540 texels on the longer edge) in 13 bands on a GPU that needs none.
+const UNEVEN_WORKGROUPS: u64 = 2048;
+
 /// A chunk that took this many times its estimate raises the estimates of
 /// its passes.
 const RAISE_ABOVE: f64 = 1.5;
@@ -105,7 +112,8 @@ pub(super) struct PassWork {
     key: u64,
     /// Whether the entry point adds the band's first row to its invocation.
     banded: bool,
-    /// Driver-specific execution bound, independent of timing estimates.
+    /// The bound of a driver or an uneven pass, independent of timing
+    /// estimates.
     max_band_workgroups: u64,
     /// A worker must finish this band before queueing another
     /// ([`Pacing::Bands`]).
@@ -225,6 +233,17 @@ impl PassWork {
             banded: super::shaders::entry_reads_dispatch_band(entry),
             max_band_workgroups,
             pace_each_band,
+        }
+    }
+
+    /// The work of a pass that is cheap for some texels and costly for others,
+    /// as one that returns early in the sky. Its first bands may cover only
+    /// cheap texels, and an estimate learnt from them would send the costly
+    /// rest as one band, so its bands also have a fixed bound.
+    pub(super) fn uneven(self) -> Self {
+        Self {
+            max_band_workgroups: self.max_band_workgroups.min(UNEVEN_WORKGROUPS),
+            ..self
         }
     }
 
@@ -432,15 +451,19 @@ pub(super) struct RowDraw<'a> {
     pub(super) instance: u32,
 }
 
-/// One compute pass of the processing pipeline: group 0 is the pass's own
-/// bind group, 1 the scene-tone uniforms with the dispatch band, 2 the
-/// effects uniforms.
+/// The bind group that holds the dispatch band (`dispatch_band` in
+/// common.wgsl).
+const BAND_GROUP: usize = 1;
+
+/// One compute pass.
 pub(super) struct PassDispatch<'a> {
     pub(super) label: &'a str,
     pub(super) pipeline: &'a wgpu::ComputePipeline,
-    pub(super) bind_groups: [&'a wgpu::BindGroup; 3],
+    /// By group index: the pass's own, the one with the dispatch band
+    /// ([`BAND_GROUP`]), then what else its layout has.
+    pub(super) bind_groups: &'a [&'a wgpu::BindGroup],
     pub(super) workgroups: [u32; 3],
-    /// The band origins bound in group 1.
+    /// The band origins bound in [`BAND_GROUP`].
     pub(super) bands: &'a DispatchBands,
     /// Optional sub-rectangle to dispatch for banded 2D passes.
     pub(super) region: Option<DispatchRect>,
@@ -717,43 +740,6 @@ impl<'a> WorkEncoder<'a> {
         };
     }
 
-    /// Encodes a pass of a shader that reads no dispatch band (the scene
-    /// bake), so it is one dispatch however long it runs. `label` is its
-    /// entry point.
-    pub(super) fn dispatch_whole(
-        &mut self,
-        label: &str,
-        pipeline: &wgpu::ComputePipeline,
-        bind_group: &wgpu::BindGroup,
-        workgroups: [u32; 3],
-    ) {
-        let share = Share {
-            key: cost_key(label),
-            workgroups: workgroups.map(u64::from).iter().product(),
-        };
-        if share.workgroups == 0 || crate::gpu_errors::device_was_lost() {
-            return;
-        }
-        let estimate = share.estimate();
-        self.make_room(estimate);
-        dispatch_compute(
-            &mut self.encoder,
-            label,
-            pipeline,
-            &[bind_group],
-            workgroups,
-        );
-        let [columns, rows, layers] = workgroups;
-        self.add_share(
-            share,
-            estimate,
-            format_args!("{label} {columns}x{rows}x{layers}"),
-        );
-        if estimate.is_none() {
-            self.cut();
-        }
-    }
-
     /// Encodes `draw`, in ranges of its rows where it is expected to run
     /// longer than a chunk as a whole. Every range after the first
     /// keeps the depth of the ones before it, so the target ends the same
@@ -926,9 +912,14 @@ impl<'a> WorkEncoder<'a> {
                     .map(stage_timing::PassTimestamps::writes),
             });
         compute.set_pipeline(pass.pipeline);
-        compute.set_bind_group(0, pass.bind_groups[0], &[]);
-        compute.set_bind_group(1, pass.bind_groups[1], &[band_offset]);
-        compute.set_bind_group(2, pass.bind_groups[2], &[]);
+        for (index, bind_group) in pass.bind_groups.iter().enumerate() {
+            let offsets: &[u32] = if index == BAND_GROUP {
+                &[band_offset]
+            } else {
+                &[]
+            };
+            compute.set_bind_group(index as u32, *bind_group, offsets);
+        }
         compute.dispatch_workgroups(workgroups[0], workgroups[1], workgroups[2]);
     }
 

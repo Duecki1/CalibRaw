@@ -2960,7 +2960,7 @@ impl RawGpuPipeline {
         encoder.dispatch(PassDispatch {
             label: call.label,
             pipeline: call.pipeline,
-            bind_groups: [
+            bind_groups: &[
                 call.bind_group,
                 &self.scene_tone_bind_group,
                 &self.effects_bind_group,

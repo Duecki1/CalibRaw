@@ -1,3 +1,4 @@
+#import calibraw::common as Common
 #import calibraw::scene::bake_common as Bake
 
 // B4 and B5: each surface's colour, depth, normal and sky probability in the
@@ -243,7 +244,8 @@ fn scene_edge_kind(stored: f32) -> u32 {
 
 // Push, level 0 to 1: the edges' pure texels, from the bake layers.
 @compute @workgroup_size(8, 8, 1)
-fn bake_scene_layers_push_first(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn bake_scene_layers_push_first(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
     let texel = vec2<i32>(gid.xy);
     if any(texel >= scene_level_size(1u)) { return; }
     var near = SCENE_NO_SAMPLE;
@@ -262,7 +264,8 @@ fn bake_scene_layers_push_first(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 // Push, level k - 1 to k (scene_layer_level.x = k).
 @compute @workgroup_size(8, 8, 1)
-fn bake_scene_layers_push(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn bake_scene_layers_push(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
     let level = scene_layer_level.x;
     let texel = vec2<i32>(gid.xy);
     if any(texel >= scene_level_size(level)) { return; }
@@ -295,7 +298,8 @@ fn scene_level_up(level: u32, finer: vec2<i32>, side: u32) -> SceneSurfaceSample
 // Pull, level k + 1 into k (scene_layer_level.x = k): where k has less than
 // full weight, the coarser mean fills the rest.
 @compute @workgroup_size(8, 8, 1)
-fn bake_scene_layers_pull(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn bake_scene_layers_pull(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
     let level = scene_layer_level.x;
     let texel = vec2<i32>(gid.xy);
     if any(texel >= scene_level_size(level)) { return; }
@@ -338,7 +342,8 @@ fn scene_layer_value(surface: SceneTexelSurface, texel: vec2<i32>, side: u32) ->
 
 // The near surface's colour and both normals: layers NEAR and NORMALS.
 @compute @workgroup_size(8, 8, 1)
-fn bake_scene_layers_near(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn bake_scene_layers_near(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
     let texel = vec2<i32>(gid.xy);
     if any(texel >= Bake::scene_bake_size()) { return; }
     let depth = textureLoad(Bake::scene_geometry_tex, texel, 0).xy;
@@ -361,7 +366,8 @@ fn bake_scene_layers_near(@builtin(global_invocation_id) gid: vec3<u32>) {
 // layers FAR and GEOMETRY. The texel's own depth and sky come from the depth
 // result again, as this pass writes the layer that held them.
 @compute @workgroup_size(8, 8, 1)
-fn bake_scene_layers_far(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn bake_scene_layers_far(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
     let texel = vec2<i32>(gid.xy);
     if any(texel >= Bake::scene_bake_size()) { return; }
     let depth = Bake::scene_texel_depth(texel);

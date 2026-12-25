@@ -1,3 +1,4 @@
+#import calibraw::common as Common
 #import calibraw::scene::camera as Camera
 #import calibraw::scene::bake_common as Bake
 #import calibraw::scene::lights_common as Lights
@@ -51,7 +52,8 @@ fn scene_group_visibility(texel: vec2<i32>, surface: SceneVisibilitySurface) -> 
 }
 
 @compute @workgroup_size(8, 8, 1)
-fn bake_scene_visibility(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn bake_scene_visibility(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
     let texel = vec2<i32>(gid.xy);
     if any(texel >= Bake::scene_bake_size()) { return; }
     let geometry = textureLoad(Bake::scene_geometry_tex, texel, 0);
