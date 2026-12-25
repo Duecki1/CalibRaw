@@ -423,10 +423,12 @@ fn mask_slot_rows_match_the_rust_layout() {
 
 #[test]
 fn shared_buffer_bindings_match_the_rust_bind_group_layouts() {
-    // (global, group, binding, address space) as bound by `create_bind_group_layouts`.
+    // (global, group, binding, address space) as bound by `create_bind_group_layouts`, and
+    // the dispatch band by the scene bake's passes too (scene/program.rs).
     let expected = [
         ("camera_uniforms", 0, 0, naga::AddressSpace::Uniform),
         ("scene_tone_uniforms", 1, 0, naga::AddressSpace::Uniform),
+        ("dispatch_band", 1, 1, naga::AddressSpace::Uniform),
         ("effects_uniforms", 2, 0, naga::AddressSpace::Uniform),
         (
             "mask_rows",
@@ -1551,8 +1553,9 @@ fn raw_inputs_left_out_of_a_part_are_not_read_by_it() {
 /// `entry_reads_dispatch_band` bands.
 #[test]
 fn banded_entry_points_offset_their_invocations() {
-    // These passes were in flight during reported device losses. Changing a declaration
-    // can silently remove it from band discovery and skip the checks below.
+    // These passes were in flight during reported device losses, or are large enough to
+    // cause one. Changing a declaration can silently remove it from band discovery and
+    // skip the checks below.
     for name in [
         "xtrans_markesteijn_recalculate",
         "xtrans_markesteijn_homogeneity",
@@ -1561,6 +1564,26 @@ fn banded_entry_points_offset_their_invocations() {
         "xtrans_demosaic_finish",
         "build_styled_glow_map_level",
         "build_styled_glow_shape",
+        // The scene and light bakes: up to 25,000 workgroups each.
+        "resolve_scene_working_image",
+        "bake_scene_distance",
+        "bake_scene_extent_rows",
+        "bake_scene_extent_columns",
+        "bake_scene_focus_samples",
+        "bake_scene_sky_colours",
+        "bake_scene_coverage",
+        "bake_scene_coverage_sides",
+        "bake_scene_layers_push_first",
+        "bake_scene_layers_push",
+        "bake_scene_layers_pull",
+        "bake_scene_layers_near",
+        "bake_scene_layers_far",
+        "bake_scene_working_mip",
+        "bake_scene_working_mip_flat",
+        "prepare_scene_shadow_mesh",
+        "reduce_scene_shadow_mesh",
+        "bake_scene_visibility",
+        "bake_scene_air_light",
     ] {
         assert!(
             shaders::entry_reads_dispatch_band(name),

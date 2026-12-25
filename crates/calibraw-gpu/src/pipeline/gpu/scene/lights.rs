@@ -26,13 +26,15 @@ use super::super::shader_manager::ShaderManager;
 use super::super::work::{RowDraw, WorkEncoder};
 use super::super::RenderTier;
 use super::super::{
-    buffer_entry, create_bind_group, create_bind_group_layout, create_compute_pipeline,
-    create_gpu_buffer, gpu_working_set_limit_bytes, shaders, storage_texture_entry, texture_size,
-    GpuBudgetReservation, WORKGROUP_EDGE,
+    buffer_entry, create_bind_group, create_bind_group_layout, create_gpu_buffer,
+    gpu_working_set_limit_bytes, shaders, storage_texture_entry, texture_size,
+    GpuBudgetReservation,
 };
+use super::program::{SceneBands, SceneProgram};
 use super::{SceneBake, FULL_BAKE_BUDGET};
 use anyhow::Result;
 use calibraw_core::pipeline::SceneCamera;
+use std::sync::Arc;
 
 /// Lights the bake holds: the first Relight lights that cast shadows, in slot
 /// order (`SCENE_SHADOW_LIGHTS` in lights_common.wgsl).
@@ -347,19 +349,13 @@ impl SceneLightBake {
 /// The light bake's compiled programs on one device (with the scene bake's,
 /// `bake.rs`).
 pub(in crate::pipeline::gpu) struct SceneLightPrograms {
-    mesh_prepare: Compute,
-    mesh_reduce: Compute,
-    visibility: Compute,
-    air: Compute,
+    mesh_prepare: SceneProgram,
+    mesh_reduce: SceneProgram,
+    visibility: SceneProgram,
+    air: SceneProgram,
     raster: wgpu::RenderPipeline,
     raster_layout: wgpu::BindGroupLayout,
     compare: wgpu::Sampler,
-}
-
-struct Compute {
-    pipeline: wgpu::ComputePipeline,
-    layout: wgpu::BindGroupLayout,
-    label: &'static str,
 }
 
 /// Bindings of the light bake's programs (bake_common.wgsl, lights_common.wgsl,
@@ -414,6 +410,7 @@ fn uniform(binding: u32, stages: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEnt
 impl SceneLightPrograms {
     pub(super) fn compile(
         device: &wgpu::Device,
+        bands: &Arc<SceneBands>,
         manager: &mut ShaderManager,
         cache: Option<&wgpu::PipelineCache>,
     ) -> Result<Self> {
@@ -430,26 +427,9 @@ impl SceneLightPrograms {
         let visibility_module = module(manager, shaders::SCENE_VISIBILITY)?;
         let air_module = module(manager, shaders::SCENE_AIR_LIGHT)?;
         let program = |module: &wgpu::ShaderModule,
-                       label: &'static str,
+                       entry: &'static str,
                        entries: &[wgpu::BindGroupLayoutEntry]| {
-            let layout = create_bind_group_layout(device, label, entries);
-            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(label),
-                bind_group_layouts: &[Some(&layout)],
-                immediate_size: 0,
-            });
-            Compute {
-                pipeline: create_compute_pipeline(
-                    device,
-                    label,
-                    &pipeline_layout,
-                    module,
-                    label,
-                    cache,
-                ),
-                layout,
-                label,
-            }
+            SceneProgram::compile(device, bands, module, entry, entries, cache)
         };
         let mesh_prepare = program(
             &raster_module,
@@ -479,6 +459,7 @@ impl SceneLightPrograms {
                 ),
             ],
         );
+        // Sky texels receive no light and return early.
         let visibility = program(
             &visibility_module,
             "bake_scene_visibility",
@@ -516,7 +497,8 @@ impl SceneLightPrograms {
                 ),
                 uniform(binding::GROUP, compute),
             ],
-        );
+        )
+        .uneven();
 
         let cubes_entry = wgpu::BindGroupLayoutEntry {
             binding: binding::CUBES,
@@ -871,26 +853,6 @@ fn view(view: &wgpu::TextureView) -> wgpu::BindingResource<'_> {
     wgpu::BindingResource::TextureView(view)
 }
 
-fn run(
-    device: &wgpu::Device,
-    encoder: &mut WorkEncoder<'_>,
-    program: &Compute,
-    entries: &[wgpu::BindGroupEntry<'_>],
-    [width, height]: [u32; 2],
-) {
-    let bind_group = create_bind_group(device, program.label, &program.layout, entries);
-    encoder.dispatch_whole(
-        program.label,
-        &program.pipeline,
-        &bind_group,
-        [
-            width.div_ceil(WORKGROUP_EDGE),
-            height.div_ceil(WORKGROUP_EDGE),
-            1,
-        ],
-    );
-}
-
 fn encode_mesh(
     device: &wgpu::Device,
     encoder: &mut WorkEncoder<'_>,
@@ -901,10 +863,9 @@ fn encode_mesh(
 ) {
     let level0 = lights.mesh_view(Some(0));
     let level1 = lights.mesh_view(Some(1));
-    run(
+    programs.mesh_prepare.dispatch(
         device,
         encoder,
-        &programs.mesh_prepare,
         &[
             entry(binding::BAKE_UNIFORMS, bake.uniforms.as_entire_binding()),
             entry(binding::WORKING, view(&views.working)),
@@ -914,10 +875,9 @@ fn encode_mesh(
         ],
         bake.size,
     );
-    run(
+    programs.mesh_reduce.dispatch(
         device,
         encoder,
-        &programs.mesh_reduce,
         &[
             entry(binding::BAKE_UNIFORMS, bake.uniforms.as_entire_binding()),
             entry(binding::MESH, view(&level0)),
@@ -1031,10 +991,9 @@ fn encode_visibility(
         2 * group as u32 + 1,
         "calibraw scene visibility far",
     );
-    run(
+    programs.visibility.dispatch(
         device,
         encoder,
-        &programs.visibility,
         &[
             entry(binding::BAKE_UNIFORMS, bake.uniforms.as_entire_binding()),
             entry(binding::GEOMETRY, view(&views.geometry)),
@@ -1252,10 +1211,9 @@ impl SceneBake {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
-        run(
+        programs.air.dispatch(
             device,
             encoder,
-            &programs.air,
             &[
                 entry(binding::BAKE_UNIFORMS, self.uniforms.as_entire_binding()),
                 entry(binding::GEOMETRY, view(&views.geometry)),

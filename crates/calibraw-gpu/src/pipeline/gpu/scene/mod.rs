@@ -6,7 +6,8 @@
 //! Layout and passes are documented in `shaders/scene/bake_common.wgsl`. Here:
 //! - [`SceneBake`] owns the textures, the scratch buffer, the uniforms and the
 //!   uploaded depth result, and knows whether they are current;
-//! - `bake.rs` compiles the passes once per device and encodes them;
+//! - `bake.rs` compiles the passes once per device and encodes them, each a
+//!   `SceneProgram` (`program.rs`), as the light bake's (`lights.rs`) are;
 //! - `camera.rs` and `ground.rs` prepare the uniforms (B8 runs on the CPU).
 //!
 //! Ownership. A pipeline that renders the whole image (the fitted preview, an
@@ -21,6 +22,7 @@ mod bake;
 pub(super) mod camera;
 mod ground;
 pub(super) mod lights;
+mod program;
 
 use super::{
     create_gpu_buffer, create_initialized_buffer, create_processing_texture_array,

@@ -10,11 +10,11 @@
 
 use super::super::shader_manager::ShaderManager;
 use super::super::{
-    buffer_entry, create_bind_group, create_bind_group_layout, create_compute_pipeline,
-    sampler_entry, shaders, storage_buffer_entry, storage_texture_entry, texture_entry,
-    WorkEncoder, WORKGROUP_EDGE,
+    buffer_entry, sampler_entry, shaders, storage_buffer_entry, storage_texture_entry,
+    texture_entry, WorkEncoder,
 };
 use super::lights::SceneLightPrograms;
+use super::program::{SceneBands, SceneProgram};
 use super::{SceneBake, SceneBakeInputs, SceneBakeUniforms, SCENE_BAKE_FORMAT, SCENE_LAYER_LEVELS};
 use crate::pipeline::PersistentGpuPipelineCache;
 use anyhow::{Context, Result};
@@ -267,17 +267,15 @@ enum Pass {
     WorkingMipFlat,
 }
 
-struct Program {
-    pipeline: wgpu::ComputePipeline,
-    layout: wgpu::BindGroupLayout,
-    bindings: &'static [Binding],
-    label: &'static str,
-}
+/// The passes that do their work only at edges of the photo, of its depth or
+/// of the sky, and return early elsewhere.
+const UNEVEN_PASSES: [Pass; 3] = [Pass::FocusSamples, Pass::SkyColours, Pass::Coverage];
 
 /// The bake's compiled passes on one device, and the light bake's.
 pub(in crate::pipeline::gpu) struct SceneBakePrograms {
     device: wgpu::Device,
-    programs: Vec<Program>,
+    /// In the order of [`PASSES`].
+    programs: Vec<SceneProgram>,
     /// Linear filtering, clamped at the edges (89).
     sampler: wgpu::Sampler,
     lights: SceneLightPrograms,
@@ -314,7 +312,9 @@ impl SceneBakePrograms {
 
     fn compile(device: &wgpu::Device, cache: Option<&PersistentGpuPipelineCache>) -> Result<Self> {
         let cache = cache.map(PersistentGpuPipelineCache::raw);
+        let bands = Arc::new(SceneBands::new(device)?);
         let mut manager = ShaderManager::with_modules(&[
+            shaders::COMMON,
             shaders::SCENE_CAMERA,
             shaders::SCENE_BAKE_COMMON,
             shaders::SCENE_LIGHTS_COMMON,
@@ -322,7 +322,7 @@ impl SceneBakePrograms {
         .context("initialize the scene bake's WGSL composer")?;
         let mut modules: Vec<(&'static str, wgpu::ShaderModule)> = Vec::new();
         let mut programs = Vec::with_capacity(PASSES.len());
-        for (source, entry, bindings) in PASSES {
+        for (index, (source, entry, bindings)) in PASSES.into_iter().enumerate() {
             let module = match modules.iter().find(|(file, _)| *file == source.file_name) {
                 Some((_, module)) => module.clone(),
                 None => {
@@ -341,20 +341,9 @@ impl SceneBakePrograms {
                 .iter()
                 .map(|binding| binding.layout_entry())
                 .collect();
-            let layout = create_bind_group_layout(device, entry, &entries);
-            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(entry),
-                bind_group_layouts: &[Some(&layout)],
-                immediate_size: 0,
-            });
-            let pipeline =
-                create_compute_pipeline(device, entry, &pipeline_layout, &module, entry, cache);
-            programs.push(Program {
-                pipeline,
-                layout,
-                bindings,
-                label: entry,
-            });
+            let program = SceneProgram::compile(device, &bands, &module, entry, &entries, cache);
+            let uneven = UNEVEN_PASSES.iter().any(|&pass| pass as usize == index);
+            programs.push(if uneven { program.uneven() } else { program });
         }
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("calibraw scene bake sampler"),
@@ -365,7 +354,7 @@ impl SceneBakePrograms {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let lights = SceneLightPrograms::compile(device, &mut manager, cache)?;
+        let lights = SceneLightPrograms::compile(device, &bands, &mut manager, cache)?;
         Ok(Self {
             device: device.clone(),
             programs,
@@ -378,6 +367,24 @@ impl SceneBakePrograms {
         &self.lights
     }
 
+    /// Encodes `pass` over `texels` with working image levels `working`
+    /// ([`Resources::entries`]).
+    fn run(
+        &self,
+        encoder: &mut WorkEncoder<'_>,
+        resources: &Resources<'_>,
+        pass: Pass,
+        [read, write]: [u32; 2],
+        level: Option<&wgpu::Buffer>,
+        texels: [u32; 2],
+    ) {
+        let index = pass as usize;
+        let (_, _, bindings) = PASSES[index];
+        let working = [read, write].map(|level| resources.bake.working_view(level));
+        let entries = resources.entries(bindings, &working, level);
+        self.programs[index].dispatch(resources.device, encoder, &entries, texels);
+    }
+
     /// Encodes the bake of `bake` from `inputs`: with `accumulated`, first the
     /// working image from the accumulated sums.
     pub(super) fn encode(
@@ -388,38 +395,18 @@ impl SceneBakePrograms {
         inputs: &SceneBakeInputs,
         accumulated: bool,
     ) {
-        let [width, height] = bake.size;
-        let resources = Resources::new(bake, Some(inputs), &self.sampler);
-        let run = |encoder: &mut WorkEncoder<'_>,
-                   pass: Pass,
-                   working: [u32; 2],
-                   level: Option<&wgpu::Buffer>,
-                   [x, y]: [u32; 2]| {
-            let program = &self.programs[pass as usize];
-            let bind_group = resources.bind_group(device, program, working, level);
-            encoder.dispatch_whole(
-                program.label,
-                &program.pipeline,
-                &bind_group,
-                [x.div_ceil(WORKGROUP_EDGE), y.div_ceil(WORKGROUP_EDGE), 1],
-            );
-        };
-        let size = [width, height];
+        let size = bake.size;
+        let resources = Resources::new(device, bake, Some(inputs), &self.sampler);
         if accumulated {
-            run(encoder, Pass::Resolve, [0, 0], None, size);
+            self.run(encoder, &resources, Pass::Resolve, [0, 0], None, size);
         }
-        run(encoder, Pass::Distance, [0, 0], None, size);
-        run(encoder, Pass::ExtentRows, [0, 0], None, size);
-        run(encoder, Pass::ExtentColumns, [0, 0], None, size);
+        self.run(encoder, &resources, Pass::Distance, [0, 0], None, size);
+        self.run(encoder, &resources, Pass::ExtentRows, [0, 0], None, size);
+        self.run(encoder, &resources, Pass::ExtentColumns, [0, 0], None, size);
         encoder.clear_buffer(&bake.focus, 0, None);
-        run(encoder, Pass::FocusSamples, [0, 0], None, size);
-        let fit = &self.programs[Pass::FocusFit as usize];
-        encoder.dispatch_whole(
-            fit.label,
-            &fit.pipeline,
-            &resources.bind_group(device, fit, [0, 0], None),
-            [1, 1, 1],
-        );
+        self.run(encoder, &resources, Pass::FocusSamples, [0, 0], None, size);
+        // One workgroup, whose invocations are the fit's candidates.
+        self.run(encoder, &resources, Pass::FocusFit, [0, 0], None, [1, 1]);
         // Effects read the fit from the uniforms.
         encoder.copy_buffer_to_buffer(
             &bake.focus,
@@ -428,16 +415,24 @@ impl SceneBakePrograms {
             std::mem::offset_of!(SceneBakeUniforms, focus_fit) as u64,
             16,
         );
-        run(encoder, Pass::SkyColours, [0, 0], None, size);
-        run(encoder, Pass::Coverage, [0, 0], None, size);
-        run(encoder, Pass::CoverageSides, [0, 0], None, size);
+        self.run(encoder, &resources, Pass::SkyColours, [0, 0], None, size);
+        self.run(encoder, &resources, Pass::Coverage, [0, 0], None, size);
+        self.run(encoder, &resources, Pass::CoverageSides, [0, 0], None, size);
 
         let level_size = |level: u32| size.map(|edge| edge.div_ceil(1 << level));
-        run(encoder, Pass::PushFirst, [0, 0], None, level_size(1));
+        self.run(
+            encoder,
+            &resources,
+            Pass::PushFirst,
+            [0, 0],
+            None,
+            level_size(1),
+        );
         for level in 2..=SCENE_LAYER_LEVELS {
             let uniform = &bake.pyramid_uniforms[level as usize - 1];
-            run(
+            self.run(
                 encoder,
+                &resources,
                 Pass::Push,
                 [0, 0],
                 Some(uniform),
@@ -446,22 +441,24 @@ impl SceneBakePrograms {
         }
         for level in (1..SCENE_LAYER_LEVELS).rev() {
             let uniform = &bake.pyramid_uniforms[level as usize - 1];
-            run(
+            self.run(
                 encoder,
+                &resources,
                 Pass::Pull,
                 [0, 0],
                 Some(uniform),
                 level_size(level),
             );
         }
-        run(encoder, Pass::LayersNear, [0, 0], None, size);
-        run(encoder, Pass::LayersFar, [0, 0], None, size);
+        self.run(encoder, &resources, Pass::LayersNear, [0, 0], None, size);
+        self.run(encoder, &resources, Pass::LayersFar, [0, 0], None, size);
 
         for level in 1..bake.working.mip_level_count() {
             let uniform = &bake.mip_uniforms[level as usize - 1];
             let out = size.map(|edge| (edge >> level).max(1));
-            run(
+            self.run(
                 encoder,
+                &resources,
                 Pass::WorkingMip,
                 [level - 1, level],
                 Some(uniform),
@@ -482,30 +479,17 @@ impl SceneBakePrograms {
         bake: &SceneBake,
         accumulated: bool,
     ) {
-        let resources = Resources::new(bake, None, &self.sampler);
-        let run = |encoder: &mut WorkEncoder<'_>,
-                   pass: Pass,
-                   working: [u32; 2],
-                   level: Option<&wgpu::Buffer>,
-                   [x, y]: [u32; 2]| {
-            let program = &self.programs[pass as usize];
-            let bind_group = resources.bind_group(device, program, working, level);
-            encoder.dispatch_whole(
-                program.label,
-                &program.pipeline,
-                &bind_group,
-                [x.div_ceil(WORKGROUP_EDGE), y.div_ceil(WORKGROUP_EDGE), 1],
-            );
-        };
+        let resources = Resources::new(device, bake, None, &self.sampler);
         let size = bake.size;
         if accumulated {
-            run(encoder, Pass::Resolve, [0, 0], None, size);
+            self.run(encoder, &resources, Pass::Resolve, [0, 0], None, size);
         }
         for level in 1..bake.working.mip_level_count() {
             let uniform = &bake.mip_uniforms[level as usize - 1];
             let out = size.map(|edge| (edge >> level).max(1));
-            run(
+            self.run(
                 encoder,
+                &resources,
                 Pass::WorkingMipFlat,
                 [level - 1, level],
                 Some(uniform),
@@ -518,6 +502,7 @@ impl SceneBakePrograms {
 /// The bake's resources a pass may bind. A layer's view serves both for
 /// reading and writing it.
 struct Resources<'a> {
+    device: &'a wgpu::Device,
     bake: &'a SceneBake,
     /// The depth result's inputs; none for a bake of the working image alone,
     /// whose passes bind no depth input.
@@ -528,11 +513,13 @@ struct Resources<'a> {
 
 impl<'a> Resources<'a> {
     fn new(
+        device: &'a wgpu::Device,
         bake: &'a SceneBake,
         inputs: Option<&SceneBakeInputs>,
         sampler: &'a wgpu::Sampler,
     ) -> Self {
         Self {
+            device,
             bake,
             inputs: inputs.map(|inputs| {
                 [&inputs.disparity, &inputs.sky, &inputs.normals]
@@ -554,18 +541,15 @@ impl<'a> Resources<'a> {
             .expect("a pass that binds a depth input runs only with a depth result")[index]
     }
 
-    /// `program`'s bind group, with working image levels `[read, write]`.
-    fn bind_group(
-        &self,
-        device: &wgpu::Device,
-        program: &Program,
-        [read, write]: [u32; 2],
-        level: Option<&wgpu::Buffer>,
-    ) -> wgpu::BindGroup {
-        let working_in = self.bake.working_view(read);
-        let working_out = self.bake.working_view(write);
-        let entries: Vec<wgpu::BindGroupEntry<'_>> = program
-            .bindings
+    /// What `bindings` bind, with the views `working` of the working image's
+    /// levels read and written.
+    fn entries<'b>(
+        &'b self,
+        bindings: &[Binding],
+        [working_in, working_out]: &'b [wgpu::TextureView; 2],
+        level: Option<&'b wgpu::Buffer>,
+    ) -> Vec<wgpu::BindGroupEntry<'b>> {
+        bindings
             .iter()
             .map(|&binding| {
                 let resource = match binding {
@@ -579,8 +563,8 @@ impl<'a> Resources<'a> {
                     Sky => wgpu::BindingResource::TextureView(self.input(1)),
                     Normals => wgpu::BindingResource::TextureView(self.input(2)),
                     Sampler => wgpu::BindingResource::Sampler(self.sampler),
-                    WorkingIn => wgpu::BindingResource::TextureView(&working_in),
-                    WorkingOut => wgpu::BindingResource::TextureView(&working_out),
+                    WorkingIn => wgpu::BindingResource::TextureView(working_in),
+                    WorkingOut => wgpu::BindingResource::TextureView(working_out),
                     LayerIn(layer) | LayerOut(layer) => {
                         wgpu::BindingResource::TextureView(&self.layers[layer as usize])
                     }
@@ -590,7 +574,6 @@ impl<'a> Resources<'a> {
                     resource,
                 }
             })
-            .collect();
-        create_bind_group(device, program.label, &program.layout, &entries)
+            .collect()
     }
 }

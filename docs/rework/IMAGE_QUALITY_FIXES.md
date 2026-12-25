@@ -26,7 +26,7 @@ reaches the exported image. How often each issue occurs is largely unknown.
 | Rank | Issue | Item | Kind | Since | Observed effect or test input | Status |
 | ---: | ---: | --- | --- | --- | --- | --- |
 | 1 | 10 | Lossy DNGs get black and coloured dots in their brightest areas | defect, in rawler | ≤ 1.5.1 | when dither exceeds 65535 | fixed in CalibRaw |
-| 2 | 17 | Required DNG gain ignored | defect | not dated | one stop on synthetic Bayer | fixed for full-area mosaics |
+| 2 | 17 | Required DNG gain ignored | defect | not dated | one stop on synthetic Bayer | fixed |
 | 3 | 20 | Missing DNG BaselineExposure adds 1.25 EV | defect | fallback raised in `3646080b` | DNGs without the tag | fixed |
 | 4 | 13 | Linear PNG treated as sRGB | defect | not dated | −1.22 EV at half light | fixed |
 | 5 | 15 | Unedited sRGB round trips lose saturation | defect | not dated | saturated patches | fixed |
@@ -89,6 +89,10 @@ Checked with the development CLI on Linux, Vulkan, RTX 4070 Ti, NVIDIA
    and doubling the sensor code all produced 42834. The phone DNG starting
    with `20261024_152433` now gets its gains through LibRaw and retains its
    2186 × 2914 export size.
+   Later change: required layouts no longer stop development, because that
+   refused files 1.5.1 opened. `raw_loader/dng_stage2.rs` applies the DNG 1.6
+   OpcodeList2 operations 7–13, including partial areas and LinearRaw. An
+   operation it cannot apply is skipped and recorded, and the photo opens.
 3. **DNG exposure (20).** An absent tag and explicit zero both gave 30456.
    With a +0.5 EV profile offset both gave 36594. An explicit +1.25 EV
    still gave 45838 without the offset. The fallback for other RAW formats
