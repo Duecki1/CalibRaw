@@ -628,14 +628,14 @@ canvases, mask cards, and colour controls in their existing components.
   arrows it uses, so one past its edge moves the focus out. While another
   control has the focus, the shortcuts on keys it uses (arrows, Enter, Space,
   Delete) wait (`KeyFocus::Control`) and the others still work. A focused
-  slider takes ← and →, Page Up and Down, Home, End and Delete, and ↑ and ↓
-  move on, unless the pointer set it: then they step it too until it loses
-  the focus. Enter types its value. Moduwu's menus focus their first item when
-  the keyboard opens them, Shift+F10 opens a focused control's context menu,
-  and a row's Delete matches its menu's. A custom-painted control takes the
-  focus once, consumes the arrows it uses and paints a ring while focused; a
-  faded scroll area brings the control the keyboard moves to into view. A
-  list that previews what the pointer rests on previews the focused row too.
+  slider takes ← and →, ↑ and ↓, Page Up and Down, Home, End and Delete, and
+  keeps the focus while it does. Enter types its value. Moduwu's menus focus
+  their first item when the keyboard opens them, Shift+F10 opens a focused
+  control's context menu, and a row's Delete matches its menu's. A
+  custom-painted control takes the focus once, consumes the arrows it uses and
+  paints a ring while focused; a faded scroll area brings the control the
+  keyboard moves to into view. A list that previews what the pointer rests on
+  previews the focused row too.
   Game controllers press these keys (`app::gamepad`), following the
   fallbacks Android gives controller buttons: A is Enter, B Escape, X
   Backspace, Y Space, and Start and Select open the focused control's menu.
