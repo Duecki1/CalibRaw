@@ -536,7 +536,12 @@ pub(super) fn load_raster_tiff(path: &Path) -> Result<LoadedRaw> {
     let (width, height, rgb, scene_referred) = decode_scene_linear_rec2020(path)?;
     let mut raw = LoadedRaw::from_scene_linear_rec2020(width, height, rgb)?;
     raw.scene_referred_raster = scene_referred;
-    ExifSummary::read_or_default(path).apply_to(&mut raw);
+    let exif = ExifSummary::read_or_default(path);
+    // A merge master shows, and corrects its lens with, the distance of its RAW.
+    if scene_referred {
+        raw.focus_distance = exif.focus_distance;
+    }
+    exif.apply_to(&mut raw);
     Ok(raw)
 }
 

@@ -1,5 +1,8 @@
-//! EXIF fields CalibRaw displays and carries into exports, read from any
-//! container kamadak-exif understands (TIFF-based RAWs, JPEG, PNG).
+//! EXIF fields CalibRaw displays and carries into exports and merged photos, read
+//! from any container kamadak-exif understands (TIFF-based RAWs, JPEG, PNG) and from
+//! the RAW containers it does not ([`raw_containers`]).
+
+mod raw_containers;
 
 use super::raw_loader::{CaptureMetadata, LoadedRaw, RawDisplayMetadata};
 use anyhow::{Context, Result};
@@ -90,6 +93,8 @@ pub(super) struct ExifSummary {
     pub(super) focal_length: f32,
     /// The 35 mm equivalent focal length the camera reports; 0 when it does not.
     focal_length_35mm: f32,
+    /// The distance to the subject in metres; 0 when the file has none.
+    pub(super) focus_distance: f32,
     pub(super) aperture: f32,
     pub(super) capture: CaptureMetadata,
 }
@@ -100,7 +105,12 @@ impl ExifSummary {
             .with_context(|| format!("open EXIF source {}", path.display()))?;
         // Bounded whatever the file's size: a merge master is larger than the limit.
         if let Some(exif) = read_tiff_head(&mut file) {
-            return Ok(Self::from_exif(&exif));
+            return Ok(Self::from_fields(exif.fields()));
+        }
+        if let Some(fields) = raw_containers::read_fields(&mut file)
+            .with_context(|| format!("read EXIF of RAW container {}", path.display()))?
+        {
+            return Ok(Self::from_fields(fields.iter()));
         }
         let bytes = file
             .metadata()
@@ -117,7 +127,7 @@ impl ExifSummary {
             .read_from_container(&mut std::io::BufReader::new(file))
             .or_else(|error| error.distill_partial_result(|_| {}))
             .context("read EXIF metadata")?;
-        Ok(Self::from_exif(&exif))
+        Ok(Self::from_fields(exif.fields()))
     }
 
     /// Like [`Self::read`], but a file without readable EXIF yields empty
@@ -136,19 +146,24 @@ impl ExifSummary {
         std::fs::File::open(path)
             .ok()
             .and_then(|mut file| read_tiff_head(&mut file))
-            .map_or_else(Self::default, |exif| Self::from_exif(&exif))
+            .map_or_else(Self::default, |exif| Self::from_fields(exif.fields()))
     }
 
-    fn from_exif(exif: &Exif) -> Self {
-        let primary = |tag| exif.get_field(tag, In::PRIMARY);
+    fn from_fields<'a>(fields: impl Iterator<Item = &'a Field>) -> Self {
+        let fields: Vec<&Field> = fields.collect();
+        // The last of a repeated field counts, as in `Exif::get_field`.
+        let primary = |tag: Tag| {
+            let mut last_first = fields.iter().rev().copied();
+            last_first.find(|field| field.tag == tag && field.ifd_num == In::PRIMARY)
+        };
         let text = |tag| primary(tag).and_then(ascii).unwrap_or_default();
         let number = |tag| primary(tag).and_then(positive_number).unwrap_or(0.0);
         let iso_speed = [Tag::PhotographicSensitivity, Tag::ISOSpeed]
             .into_iter()
             .find_map(|tag| primary(tag).and_then(positive_number))
             .unwrap_or(0.0);
-        let exif_dates = exif
-            .fields()
+        let exif_dates = fields
+            .iter()
             .filter(|field| field.ifd_num == In::PRIMARY && is_exif_date_tag(field.tag.number()))
             .filter_map(|field| ascii(field).map(|value| (field.tag.number(), value)))
             .collect();
@@ -159,20 +174,21 @@ impl ExifSummary {
             lens_model: text(Tag::LensModel),
             focal_length: number(Tag::FocalLength),
             focal_length_35mm: number(Tag::FocalLengthIn35mmFilm),
+            focus_distance: number(Tag::SubjectDistance),
             aperture: number(Tag::FNumber),
             capture: CaptureMetadata {
                 exif_dates,
                 iso_speed,
                 shutter_seconds: number(Tag::ExposureTime),
-                flash: exif
-                    .fields()
+                flash: fields
+                    .iter()
                     .find(|field| field.tag == Tag::Flash)
                     .and_then(|field| field.value.get_uint(0))
                     .and_then(|value| u16::try_from(value).ok()),
                 withheld_exposure_ev: 0.0,
                 description: text(Tag::ImageDescription),
                 artist: text(Tag::Artist),
-                preserved_exif: preserved_fields(exif),
+                preserved_exif: preserved_fields(&fields),
             },
         }
     }
@@ -188,6 +204,8 @@ impl ExifSummary {
         }
     }
 
+    /// Records everything but the focus distance, which a Lensfun profile applied to
+    /// `raw` would read.
     pub(super) fn apply_to(self, raw: &mut LoadedRaw) {
         raw.camera_make = self.camera_make;
         raw.camera_model = self.camera_model;
@@ -202,12 +220,12 @@ impl ExifSummary {
 /// Copies every source field an export can write back unchanged, GPS first.
 ///
 /// The thumbnail IFD is skipped because exports carry no embedded thumbnail.
-fn preserved_fields(exif: &Exif) -> Vec<PreservedExifField> {
+fn preserved_fields(fields: &[&Field]) -> Vec<PreservedExifField> {
     let mut primary = Vec::new();
     let mut exif_ifd = Vec::new();
     let mut gps = Vec::new();
     let mut interop = Vec::new();
-    for field in exif.fields() {
+    for field in fields {
         let Some(field) = preserved_field(field) else {
             continue;
         };

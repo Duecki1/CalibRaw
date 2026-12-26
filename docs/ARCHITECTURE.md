@@ -155,7 +155,10 @@ change that establishes a boundary, not in advance.
   another colour encoding. Develop writes float TIFFs in display-linear Rec.2020.
   On reopening one, the TIFF reader recognizes its Software tag and ICC creator
   and preserves the developed tones. RAW merge masters carry scene-linear radiance
-  and receive the scene view transform on open. The
+  and receive the scene view transform on open. They keep the EXIF of their
+  reference photo, as an export does (`ExportMetadata`); `exif_metadata` reads it
+  from RAWs, including CR3, RAF, RW2 and ORF, whose containers kamadak-exif does
+  not recognize. The
   export writes its own EXIF ColorSpace and drops the source's
   InteroperabilityIndex, which describe the camera's JPEG setting.
 - A batch export may apply a preset and a LUT to every photo

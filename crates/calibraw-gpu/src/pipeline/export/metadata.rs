@@ -417,6 +417,12 @@ fn exif_ifd_entries(
             value: ExifValue::Rational(numerator, denominator),
         });
     }
+    if let Some(flash) = metadata.flash {
+        entries.push(ExifEntry {
+            tag: 0x9209,
+            value: ExifValue::Short(flash),
+        });
+    }
     if let Some((numerator, denominator)) = exif_rational(metadata.focal_length) {
         entries.push(ExifEntry {
             tag: 0x920a,

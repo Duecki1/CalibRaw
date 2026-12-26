@@ -224,6 +224,9 @@ pub struct ExportMetadata {
     pub focus_distance: f32,
     pub iso_speed: f32,
     pub shutter_seconds: f32,
+    /// The EXIF flash state, which a decoder may know when the source's EXIF
+    /// cannot be read.
+    pub flash: Option<u16>,
     pub description: String,
     pub artist: String,
     pub source_width: u32,
@@ -249,6 +252,7 @@ impl ExportMetadata {
             focus_distance: raw.focus_distance,
             iso_speed: raw.capture_metadata.iso_speed,
             shutter_seconds: raw.capture_metadata.shutter_seconds,
+            flash: raw.capture_metadata.flash,
             description: raw.capture_metadata.description.clone(),
             artist: raw.capture_metadata.artist.clone(),
             source_width: raw.width,
