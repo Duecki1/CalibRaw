@@ -981,8 +981,10 @@ fn retone_display_value(value: f32, retone: DisplayRetone) -> f32 {
 
 // VIEW_TRANSFORM_DISPLAY_RETONE: tone edits of a developed raster, relative to the
 // reference sigmoid it is taken to be rendered with. Input and output are
-// display-linear Rec.2020. Colour processing and hue preservation apply as in the
-// scene transform; RGB ratio retones the channel mean and keeps channel ratios.
+// display-linear Rec.2020. RGB ratio retones the channel mean and keeps channel
+// ratios. Per channel keeps the RGB hue by the edit's hue preservation and does
+// not take the scene transform's primaries: the raster's own rendering has
+// already set how its bright colours turn towards white.
 fn apply_display_retone(rgb: vec3<f32>) -> vec3<f32> {
     let edit = edit_sigmoid_curve();
     let reference = reference_sigmoid_curve();
@@ -1103,10 +1105,12 @@ fn preserve_hue_and_energy(
     return result;
 }
 
+// migration: remove in v2.0.0, with SCENE_RENDERING_HUE_PRESERVING.
 // The share of the white target where the per-channel curve's shoulder begins
 // for sigmoid_path_to_white.
 const SIGMOID_PATH_TO_WHITE_START: f32 = 0.8;
 
+// migration: remove in v2.0.0, with SCENE_RENDERING_HUE_PRESERVING.
 // Per-channel compression caps a colour's brightest channel at the white target
 // and leaves the others, so a bright saturated colour, such as the reflection of
 // a blue neon tube, stops brightening once that channel reaches the shoulder: it
@@ -1135,7 +1139,45 @@ fn sigmoid_path_to_white(scene: vec3<f32>, display: vec3<f32>) -> vec3<f32> {
     return display + amount * (vec3<f32>(white_target) - display);
 }
 
+// Rec.2020 to the rendering primaries of darktable's sigmoid and back, computed
+// as `_calculate_adjusted_primaries` (src/iop/sigmoid.c) and
+// `dt_rotate_and_scale_primary` (src/common/custom_primaries.c) do from the
+// "smooth" preset: red, green and blue moved 10, 10 and 15% of the way from the
+// gamut's edge to D65 and turned by 2, -1 and -3 degrees. The way back restores
+// the purity in full ("recover purity" 100%), so colours the curve does not
+// compress stay as they are; the two matrices are each other's inverse. The
+// method is Troy Sobotka's AgX. Columns first; greys map to themselves.
+const REC2020_TO_RENDERING_PRIMARIES: mat3x3<f32> = mat3x3<f32>(
+    vec3<f32>(0.88902602, 0.05659377, 0.02913365),
+    vec3<f32>(0.04235268, 0.81464028, 0.02511881),
+    vec3<f32>(0.06862130, 0.12876595, 0.94574753),
+);
+const RENDERING_PRIMARIES_TO_REC2020: mat3x3<f32> = mat3x3<f32>(
+    vec3<f32>(1.13085996, -0.07336347, -0.03288751),
+    vec3<f32>(-0.05649993, 1.23637616, -0.03109736),
+    vec3<f32>(-0.07436003, -0.16301269, 1.06398487),
+);
+
+// darktable's per-channel sigmoid with the primaries above and hue preservation
+// 0, as its "smooth" preset has it. A pure colour reaches the curve with a share
+// of every channel, so however bright and pure it is, it blends into white:
+// blue LED light passes through violet, as in camera renderings, where the curve
+// in Rec.2020 would hold one channel at its limit and leave a flat patch. Pure
+// bright colours can leave with a channel slightly below 0 or above the white
+// target, as in darktable; the output's gamut compression brings them in.
 fn sigmoid_per_channel(rgb: vec3<f32>) -> vec3<f32> {
+    let scene = REC2020_TO_RENDERING_PRIMARIES * desaturate_negative_values(rgb);
+    let per_channel = vec3<f32>(
+        generalized_loglogistic_sigmoid(scene.r),
+        generalized_loglogistic_sigmoid(scene.g),
+        generalized_loglogistic_sigmoid(scene.b),
+    );
+    return RENDERING_PRIMARIES_TO_REC2020 * per_channel;
+}
+
+// migration: remove in v2.0.0, with SCENE_RENDERING_HUE_PRESERVING. The
+// per-channel sigmoid of v1.6.1 and earlier.
+fn hue_preserving_sigmoid(rgb: vec3<f32>) -> vec3<f32> {
     let positive = desaturate_negative_values(rgb);
     let per_channel = vec3<f32>(
         generalized_loglogistic_sigmoid(positive.r),
@@ -1190,10 +1232,14 @@ fn sigmoid_rgb_ratio(rgb: vec3<f32>) -> vec3<f32> {
 }
 
 fn darktable_sigmoid(rgb: vec3<f32>) -> vec3<f32> {
-    if Common::scene_tone_uniforms.sigmoid_power.w < 0.5 {
-        return sigmoid_per_channel(rgb);
+    if Common::scene_tone_uniforms.sigmoid_power.w >= 0.5 {
+        return sigmoid_rgb_ratio(rgb);
     }
-    return sigmoid_rgb_ratio(rgb);
+    // migration: remove in v2.0.0, with SCENE_RENDERING_HUE_PRESERVING.
+    if Common::camera_uniforms.scene_rendering == Common::SCENE_RENDERING_HUE_PRESERVING {
+        return hue_preserving_sigmoid(rgb);
+    }
+    return sigmoid_per_channel(rgb);
 }
 
 fn apply_sigmoid_view_transform(scene_rgb: vec3<f32>) -> vec3<f32> {

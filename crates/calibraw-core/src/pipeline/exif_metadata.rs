@@ -169,6 +169,7 @@ impl ExifSummary {
                     .find(|field| field.tag == Tag::Flash)
                     .and_then(|field| field.value.get_uint(0))
                     .and_then(|value| u16::try_from(value).ok()),
+                withheld_exposure_ev: 0.0,
                 description: text(Tag::ImageDescription),
                 artist: text(Tag::Artist),
                 preserved_exif: preserved_fields(exif),

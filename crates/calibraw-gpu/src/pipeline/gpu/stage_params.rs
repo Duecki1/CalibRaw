@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::pipeline::effect_lanes::glow;
-use crate::pipeline::{CaptureDeconvolution, SharpenMethod, ToneResponse};
+use crate::pipeline::{CaptureDeconvolution, SceneRendering, SharpenMethod, ToneResponse};
 
 /// Capture sharpening by deconvolution as the RAW stage of `ctx` runs it, its
 /// sigma in processing pixels: None without deconvolution or where the blur
@@ -72,6 +72,11 @@ pub(super) fn pack_camera_params(
     };
     let mut profile_layout = color.camera_profile.gpu_layout();
     profile_layout.flags[3] = profile_weight.clamp(0.0, 1.0).to_bits();
+    if exposure.scene_rendering == SceneRendering::AttenuatedPrimaries {
+        let exposure_ev =
+            color.camera_profile.default_exposure_ev + raw.capture_metadata.withheld_exposure_ev;
+        profile_layout.flags[2] = exposure_ev.to_bits();
+    }
     let profile_stages = profile_layout.stages();
     debug_assert_eq!(
         profile_stages.characterization.hue_sat_2,
@@ -161,7 +166,7 @@ pub(super) fn pack_camera_params(
         frequency_chroma: exposure.frequency_chroma.clamp(0.0, 1.0),
         view_transform_mode: ViewTransformMode::select(raw, &color.camera_profile, exposure)
             .shader_value(),
-        padding_0: 0,
+        scene_rendering: scene_rendering_value(exposure.scene_rendering),
         padding_1: 0,
         highlight_options: [
             highlight_method,

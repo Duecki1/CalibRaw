@@ -141,10 +141,10 @@ pub(super) fn worst_colour_group(
         .into_iter()
         .zip(GROUP_LABELS)
         .filter_map(|(mut group, label)| {
-            let share = group.samples as f32 / total.max(1) as f32;
-            if group.samples < MIN_GROUP_SAMPLES || share < MIN_GROUP_SHARE {
+            if !can_be_judged(group.samples, total) {
                 return None;
             }
+            let share = group.samples as f32 / total.max(1) as f32;
             let [delta_e, canonical_delta_e] = [group.looked_delta_e, group.canonical_delta_e]
                 .map(|sum| (sum / group.samples as f64) as f32);
             let [degrees, distance] = group.looked_hue.medians();
@@ -159,6 +159,22 @@ pub(super) fn worst_colour_group(
             })
         })
         .max_by(|first, second| first.severity().total_cmp(&second.severity()))
+}
+
+/// Whether a group of `samples` out of `total` compared pixels is large enough
+/// to judge.
+fn can_be_judged(samples: usize, total: usize) -> bool {
+    samples >= MIN_GROUP_SAMPLES && samples as f32 >= MIN_GROUP_SHARE * total as f32
+}
+
+/// Whether enough of `colours`, in CIELAB, are neutral to judge neutrals by.
+pub(super) fn has_neutrals(colours: impl IntoIterator<Item = [f32; 3]>) -> bool {
+    let (mut neutrals, mut total) = (0, 0);
+    for lab in colours {
+        neutrals += usize::from(group_index(lab) == NEUTRAL_GROUP);
+        total += 1;
+    }
+    can_be_judged(neutrals, total)
 }
 
 fn group_index(lab: [f32; 3]) -> usize {

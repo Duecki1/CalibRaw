@@ -52,6 +52,9 @@
 //!   first open (`LensSource::Automatic`, `ExposureParams::detail_pending`):
 //!   it applies the matched lens profile and keeps the detail settings as
 //!   stored. No edit is lost, so these keep the schema they had.
+//! - Every reader up to v1.6.1 ignores the scene rendering
+//!   (`scene_rendering`) and renders bright colours, and the Fujifilm DR200
+//!   and DR400 modes' exposure, as it always has. No edit is lost either.
 //! - Readers of schema 15, development builds after v1.6.1, read a Depth Range
 //!   mask's positions as disparity (`depth_range_scale`). Edits with a mask
 //!   that selects by distance are written with the current schema.

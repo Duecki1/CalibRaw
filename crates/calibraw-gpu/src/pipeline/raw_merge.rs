@@ -209,9 +209,12 @@ impl MergeCamera {
                 let wb = [wb[0], 0.5 * (wb[1] + wb[3]), wb[2]];
                 // The develop reads the scene before the profile's default exposure (the
                 // DNG BaselineExposure, or the fallback for RAWs without one), which
-                // `profiled_from_camera` in scene_source.wgsl applies. A master opens
-                // without one, so it carries the reference's.
-                let profile_gain = raw.profile_color.camera_profile.default_exposure_ev.exp2();
+                // `profiled_from_camera` in scene_source.wgsl applies with the exposure
+                // the camera withheld. A master opens without either, so it carries the
+                // reference's.
+                let default_exposure_ev = raw.profile_color.camera_profile.default_exposure_ev
+                    + raw.capture_metadata.withheld_exposure_ev;
+                let profile_gain = default_exposure_ev.exp2();
                 let mut color_transform = [[0.0; 3]; 3];
                 for (row, matrix) in color_transform.iter_mut().zip(matrix) {
                     for c in 0..3 {

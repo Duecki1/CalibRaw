@@ -79,6 +79,30 @@ fn declared_baseline_exposure(
         .or_else(|| (iparams.dng_version != 0).then_some(0.0))
 }
 
+/// The exposure in EV a Fujifilm camera withheld from the sensor for its
+/// DR200 and DR400 modes: 1 and 2 stops, which its JPEG adds back. The mode
+/// chosen by hand (DevelopmentDynamicRange, 0x1403) goes before the one the
+/// camera chose (AutoDynamicRange, 0x140b); LibRaw leaves a missing tag at
+/// 0xffff. 0 for a DNG, whose BaselineExposure is where a converter puts it.
+///
+/// Tags and values as darktable's `_check_highlight_preservation`
+/// (src/common/exif.cc) reads them for the exposure module.
+fn withheld_exposure_ev(data: &ffi::libraw_data_t) -> f32 {
+    if data.idata.dng_version != 0 {
+        return 0.0;
+    }
+    let fuji = &data.makernotes.fuji;
+    let mode = match fuji.DevelopmentDynamicRange {
+        0xffff => fuji.AutoDynamicRange,
+        mode => mode,
+    };
+    match mode {
+        200 => 1.0,
+        400 => 2.0,
+        _ => 0.0,
+    }
+}
+
 fn resolve_default_exposure_ev(baseline_exposure: Option<f32>, profile_offset_ev: f32) -> f32 {
     let baseline = baseline_exposure.unwrap_or(MISSING_BASELINE_EXPOSURE_FALLBACK_EV);
     (baseline + profile_offset_ev).clamp(-5.0, 5.0)
@@ -986,6 +1010,7 @@ fn loaded_raw_from_context(
             iso_speed: finite_positive_or_zero(other.iso_speed),
             shutter_seconds: finite_positive_or_zero(other.shutter),
             flash: (color.flash_used.is_finite() && color.flash_used > 0.0).then_some(1),
+            withheld_exposure_ev: withheld_exposure_ev(raw),
             description: c_array_to_string(&other.desc),
             artist: c_array_to_string(&other.artist),
             preserved_exif: Vec::new(),

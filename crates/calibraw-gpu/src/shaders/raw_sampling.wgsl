@@ -48,8 +48,8 @@ fn raw_sensor_at(pos: vec2<i32>) -> f32 {
     );
     // Read noise below black stays negative so demosaic, denoise and later
     // filters average it to black; clamping each sample would lift and tint
-    // deep shadows. Scene stages take it (Color::compress_scene_gamut keeps
-    // pixels without a positive channel). -1 only bounds a bad black level.
+    // deep shadows. Scene stages take it (Color::desaturate_negative_values
+    // keeps each pixel's average). -1 only bounds a bad black level.
     return clamp((raw - calibrated_black) / (white - calibrated_black), -1.0, 4.0);
 }
 

@@ -70,6 +70,18 @@ impl CameraMatch {
         }
     }
 
+    /// Waiting for a new fit at the same amount when a look is fitted, for an
+    /// edit whose rendering changes: a look corrects the rendering it was
+    /// fitted to (`ExposureParams::source_reference`) and no other.
+    pub fn awaiting_refit(self) -> Self {
+        match self {
+            Self::Fitted(look) => Self::Pending {
+                amount: look.amount(),
+            },
+            state => state,
+        }
+    }
+
     /// The state a finished fit of this photo leaves: a pending match takes
     /// `fitted` at its amount, or turns off when the photo had no look to
     /// match (`None`). Other states stay.

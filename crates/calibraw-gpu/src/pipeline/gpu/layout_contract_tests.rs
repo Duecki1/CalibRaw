@@ -17,7 +17,7 @@ use super::raw_parts::{
 };
 use super::{
     effect_programs::{dispatched_effects, effect_def, EffectSet},
-    processing_work_format, scene_emission_light_rows,
+    processing_work_format, scene_emission_light_rows, scene_rendering_value,
     shader_manager::ShaderManager,
     shaders, work_shader_source, CameraUniforms, CfaKind, EffectsUniforms, MaskData,
     PackedPointColor, ProcessingQuality, RemoveCompositeParams, SceneToneUniforms,
@@ -41,7 +41,7 @@ use super::{
 use crate::pipeline::{effect_lanes::options, MaskEffect, ReachGroup, OPTION_COUNT};
 use calibraw_core::pipeline::{
     capture_kernel_radius, color_denoise_active_scales, color_denoise_support, DenoiseQuality,
-    CAPTURE_EDGE_MASK_REACH, CAPTURE_MASK_BLUR_REACH, CAPTURE_PREPARE_REACH,
+    SceneRendering, CAPTURE_EDGE_MASK_REACH, CAPTURE_MASK_BLUR_REACH, CAPTURE_PREPARE_REACH,
     CAPTURE_SMALL_KERNEL_SIGMA, CA_WINDOW_RADIUS, COLOR_DENOISE_SCALE_REACH,
     DETAIL_CLARITY_SUPPORT, DETAIL_TEXTURE_SUPPORT, HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT,
     MAX_LATERAL_SHIFT, MAX_RESOLUTION_SCALE, TONE_GUIDE_RADIUS_CELLS,
@@ -236,7 +236,7 @@ fn shared_uniform_and_mask_structs_match_rust_layouts() {
                 dual_threshold,
                 frequency_chroma,
                 view_transform_mode,
-                padding_0,
+                scene_rendering,
                 padding_1,
                 highlight_options,
                 noise_shot,
@@ -615,6 +615,15 @@ fn shared_constants_and_effect_ids_match_rust() {
     ] {
         assert_eq!(constant(name), mode.shader_value(), "{name}");
     }
+    // The shaders name the one rendering they branch on.
+    assert_eq!(
+        constant("SCENE_RENDERING_HUE_PRESERVING"),
+        scene_rendering_value(SceneRendering::HuePreserving)
+    );
+    assert_eq!(
+        scene_rendering_value(SceneRendering::AttenuatedPrimaries),
+        0
+    );
     assert_eq!(
         constant("TONE_HISTOGRAM_BIN_COUNT"),
         TONE_HISTOGRAM_BIN_COUNT

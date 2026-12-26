@@ -6,11 +6,20 @@
 //! [`WORKING_EDGE`] pixels, blurred, and the preview is aligned to the
 //! render by a search over scale and offset on luminance ranks, so a
 //! different crop or aspect is tolerated and tone differences do not steer
-//! the alignment. Pixels clipped in either image, near black in the preview
-//! or on strong edges, where a residual misalignment would dominate, are
-//! left out. A quarter of the remaining pixels, in a block pattern, are held
-//! out and score the fit; the rest train it with a Cauchy-weighted
+//! the alignment. Pixels clipped to white in either image, near black in the
+//! preview or on strong edges, where a residual misalignment would dominate,
+//! are left out. A quarter of the remaining pixels, in a block pattern, are
+//! held out and score the fit; the rest train it with a Cauchy-weighted
 //! (robust) loss.
+//!
+//! Bright coloured light, such as LEDs, clips one or two channels of the
+//! preview and can fill most of a photo. Its other channels are compared as
+//! any pixel's; a clipped one only says that the camera's value was at least
+//! that high, so it counts only while the look stays below it. This is least
+//! squares over the uncensored observations and "only the censored ones
+//! falling above the estimated regression line" (J. Friedman and W. Stuetzle,
+//! in Miller and Halpern, "Regression with censored data", Biometrika 69,
+//! 1982, section 2.6), solved by repeated least squares ([`completed_targets`]).
 //!
 //! The stages are fitted in order: the exposure offset matching the median
 //! luminance (each candidate is rendered again), the tone curve and matrix
@@ -30,9 +39,10 @@
 //! is not affected.
 //!
 //! Neither the errors nor the guard see colours the photo lacks. The matrix is
-//! therefore also held to keep greys neutral ([`NEUTRAL_SHARE`]): without it, a
-//! fit to coloured light alone turns the few pale highlights among it yellow or
-//! orange.
+//! therefore also held to keep greys neutral: by a small weight where the photo
+//! shows greys that can disagree ([`NEUTRAL_SHARE`]), and exactly where it shows
+//! too few ([`Neutrals`]). Without it, a fit to coloured light alone turns the
+//! few pale highlights among it yellow or orange.
 //!
 //! A colour render is never fitted to an effectively greyscale preview (such
 //! as a camera's B/W creative style): the preview has no colour to train a
@@ -43,7 +53,7 @@
 //! still fitted.
 
 use super::bake::BakeCheck;
-use super::colour_groups::{worst_colour_group, ColourGroupChange, ComparedColour};
+use super::colour_groups::{has_neutrals, worst_colour_group, ColourGroupChange, ComparedColour};
 use super::delta_e::{ciede2000, linear_srgb_to_lab};
 use super::image::{
     align, blur, decode_linear, resample_area, sample_bilinear, trim_preview_borders, RgbPlane,
@@ -70,7 +80,8 @@ const WORKING_EDGE: usize = 256;
 const BLUR_SIGMA: f32 = 1.0;
 /// Alignments whose rank correlation is lower do not show the same picture.
 const MIN_ALIGNMENT_CORRELATION: f32 = 0.95;
-/// Encoded values at or above this are treated as clipped.
+/// Encoded values at or above this are treated as clipped: a channel by
+/// itself, and the pixel to white when all three are.
 const CLIP_HIGH: f32 = 0.97;
 /// Preview pixels whose brightest channel is below this are near black.
 const CLIP_LOW: f32 = 0.02;
@@ -107,12 +118,8 @@ const MATRIX_IDENTITY_PULL: f64 = 1e-3;
 /// Encoded greys the matrix is held to keep neutral, as the render shows them.
 const NEUTRAL_ANCHORS: [f32; 3] = [0.25, 0.5, 0.75];
 /// Weight of [`NEUTRAL_ANCHORS`] together, as a share of the training weight.
-/// A photo without neutrals, such as one lit by coloured LEDs, does not
-/// constrain what the matrix does to grey, and its errors do not show it: 16
-/// such photos had greys at a CIELAB chroma of 52 on average, 3 with this
-/// share, and their held-out CIEDE2000 fell from 1.01 to 0.91. From 0.02 to 0.1
-/// the errors differ little (2026-12). Greys the photo does hold outweigh it, so
-/// a camera's own tint is still matched.
+/// Greys the photo does hold outweigh it, so a camera's own tint is still
+/// matched. From 0.02 to 0.1 the errors differ little (2026-12).
 const NEUTRAL_SHARE: f64 = 0.05;
 /// Weight of the residual grid's Laplacian, per unit of training weight.
 const RESIDUAL_SMOOTHNESS: f64 = 0.01;
@@ -436,6 +443,18 @@ fn fit_approach(
     Ok(candidate)
 }
 
+/// How the matrix is held to keep greys neutral.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Neutrals {
+    /// By [`NEUTRAL_ANCHORS`], which the greys the photo shows outweigh.
+    Favoured,
+    /// Exactly, for a photo with too few greys to tell what its camera does to
+    /// them, such as one lit by coloured LEDs: the white-point preserving least
+    /// squares of G. D. Finlayson and M. S. Drew, "Constrained least-squares
+    /// regression in color spaces", J. Electronic Imaging 6(4), 1997.
+    Kept,
+}
+
 /// A finite difference of each channel through the actual render gives
 /// the local change of Lab a* and b* per probe. Solve for a global cast on
 /// training pixels only. Favour neutrals and downweight colour outliers.
@@ -448,7 +467,8 @@ fn estimate_balance(
     let blue = probe(CameraBalance([0.0, STEP]))?;
     let mut normal = SymmetricMatrix::zeros(2);
     let mut rhs = [0.0; 2];
-    for sample in training {
+    // A pixel with a clipped channel shows no cast that can be trusted.
+    for sample in training.iter().filter(|sample| !sample.is_clipped()) {
         let lab = linear_srgb_to_lab(sample.render.map(srgb_decode_signed));
         let target = sample.preview_lab;
         let chroma = target[1].hypot(target[2]);
@@ -483,6 +503,7 @@ fn fit_model(
     samples: &SampleSet,
 ) -> Result<CameraLookFit, CameraLookFitError> {
     let SampleSet { training, held_out } = samples;
+    let neutrals = samples.neutrals();
     // A grey render (a monochrome sensor's) shows only the neutral axis: the
     // matrix and the residual grid would be fitted to colours the photo never
     // has, and would bend toning added later. Only the exposure and the
@@ -495,10 +516,11 @@ fn fit_model(
     };
     let mut weights = shares.clone();
     let identity = CameraLook::new(exposure_ev, LookCurve::identity(), IDENTITY3, None);
+    let mut targets = completed_targets(training, &identity);
     let mut curve_only = None;
     let mut curve_matrix = identity.clone();
     for round in 0..CURVE_MATRIX_ROUNDS {
-        let curve = fit_curve(training, &weights, &curve_matrix.matrix)?;
+        let curve = fit_curve(training, &targets, &weights, &curve_matrix.matrix)?;
         if round == 0 {
             curve_only = Some(CameraLook::new(exposure_ev, curve.clone(), IDENTITY3, None));
         }
@@ -506,18 +528,19 @@ fn fit_model(
         let matrix = if curve_alone {
             IDENTITY3
         } else {
-            fit_matrix(training, &weights, &with_curve.curve)?
+            fit_matrix(training, &targets, &weights, &with_curve.curve, neutrals)?
         };
         curve_matrix = CameraLook::new(exposure_ev, with_curve.curve, matrix, None);
         weights = robust_weights(training, &shares, |sample| {
             curve_matrix.map_display(sample.render)
         });
+        targets = completed_targets(training, &curve_matrix);
     }
     let curve_only = curve_only.unwrap_or_else(|| identity.clone());
 
     let mut full = curve_matrix.clone();
     for _ in 0..if curve_alone { 0 } else { RESIDUAL_ROUNDS } {
-        let grid = fit_residual(training, &weights, &curve_matrix)?;
+        let grid = fit_residual(training, &targets, &weights, &curve_matrix)?;
         full = CameraLook::new(
             exposure_ev,
             curve_matrix.curve.clone(),
@@ -525,6 +548,7 @@ fn fit_model(
             Some(grid),
         );
         weights = robust_weights(training, &shares, |sample| full.map_display(sample.render));
+        targets = completed_targets(training, &full);
     }
 
     let curve_matrix_lut = curve_matrix.bake();
@@ -748,6 +772,44 @@ struct Sample {
     preview: [f32; 3],
 }
 
+impl Sample {
+    /// Whether any channel is clipped in the preview or either render.
+    fn is_clipped(&self) -> bool {
+        [self.preview, self.render, self.canonical]
+            .iter()
+            .flatten()
+            .any(|&value| value >= CLIP_HIGH)
+    }
+}
+
+/// Whether an sRGB-encoded colour is clipped in every channel, so that it
+/// tells nothing about the light.
+fn is_blown(rgb: [f32; 3]) -> bool {
+    rgb.iter().all(|&value| value >= CLIP_HIGH)
+}
+
+/// The preview's sRGB-encoded values the next least-squares step fits, given
+/// `look`, the fit so far. A clipped channel is a lower bound: it is the target
+/// while the look stays below it, and the look's own value, which leaves no
+/// error, once it is above. With these targets a least-squares step never
+/// raises the one-sided error the module doc describes, as their squared error
+/// is nowhere below it and equals it at `look`.
+fn completed_targets(samples: &[Sample], look: &CameraLook) -> Vec<[f32; 3]> {
+    samples
+        .iter()
+        .map(|sample| {
+            if sample.preview.iter().all(|&value| value < CLIP_HIGH) {
+                return sample.preview;
+            }
+            let mapped = look.map_display_unclamped(sample.render);
+            std::array::from_fn(|channel| match sample.preview[channel] {
+                value if value >= CLIP_HIGH => value.max(mapped[channel]),
+                value => value,
+            })
+        })
+        .collect()
+}
+
 struct SampleSet {
     training: Vec<Sample>,
     held_out: Vec<Sample>,
@@ -759,6 +821,23 @@ impl SampleSet {
         self.training
             .iter()
             .all(|sample| is_achromatic(sample.render))
+    }
+
+    /// How to treat greys, by whether the render shows enough of them that are
+    /// not clipped.
+    fn neutrals(&self) -> Neutrals {
+        let compared = self
+            .training
+            .iter()
+            .chain(&self.held_out)
+            .filter(|sample| !sample.is_clipped());
+        if has_neutrals(
+            compared.map(|sample| linear_srgb_to_lab(sample.render.map(srgb_decode_signed))),
+        ) {
+            Neutrals::Favoured
+        } else {
+            Neutrals::Kept
+        }
     }
 
     /// The same pixels of another render. The positions stay identical,
@@ -780,17 +859,24 @@ impl SampleSet {
         }
     }
 
-    /// The group of colours `map` serves worst. Judged on all compared
-    /// pixels: a small group may have few or none held out.
+    /// The group of colours `map` serves worst. Judged on training and
+    /// held-out pixels, as a small group may have few or none held out, but
+    /// not on clipped ones: clipping turns a colour's hue, which names its
+    /// group and is what the groups are compared by. Clipped pixels count in
+    /// the held-out scores.
     fn worst_colour(&self, map: impl Fn(&Sample) -> [f32; 3]) -> Option<ColourGroupChange> {
         let lab = |encoded: [f32; 3]| linear_srgb_to_lab(encoded.map(srgb_decode_signed));
-        worst_colour_group(self.training.iter().chain(&self.held_out).map(|sample| {
-            ComparedColour {
-                preview: sample.preview_lab,
-                canonical: lab(sample.canonical),
-                looked: lab(map(sample)),
-            }
-        }))
+        worst_colour_group(
+            self.training
+                .iter()
+                .chain(&self.held_out)
+                .filter(|sample| !sample.is_clipped())
+                .map(|sample| ComparedColour {
+                    preview: sample.preview_lab,
+                    canonical: lab(sample.canonical),
+                    looked: lab(map(sample)),
+                }),
+        )
     }
 }
 
@@ -815,8 +901,8 @@ impl AlignedPreview {
         }
     }
 
-    /// The training and held-out samples where neither image is clipped and
-    /// neither has a strong edge.
+    /// The training and held-out samples where no image is clipped to white
+    /// and neither has a strong edge.
     fn samples(&self, canonical: &RgbPlane, exposed: &RgbPlane) -> SampleSet {
         let encode = |rgb: [f32; 3]| rgb.map(srgb_encode);
         let luminance = |rgb: [f32; 3]| 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
@@ -849,13 +935,8 @@ impl AlignedPreview {
                 };
                 let render = encode(exposed.at(x, y));
                 let canonical_rgb = encode(canonical.at(x, y));
-                let preview_max = preview.iter().copied().fold(0.0_f32, f32::max);
-                let render_max = render.iter().copied().fold(0.0_f32, f32::max);
-                let canonical_max = canonical_rgb.iter().copied().fold(0.0_f32, f32::max);
-                if !(CLIP_LOW..CLIP_HIGH).contains(&preview_max)
-                    || render_max >= CLIP_HIGH
-                    || canonical_max >= CLIP_HIGH
-                {
+                let near_black = preview.iter().all(|&value| value < CLIP_LOW);
+                if near_black || [preview, render, canonical_rgb].into_iter().any(is_blown) {
                     continue;
                 }
                 let (Some(preview_edge), Some(render_edge)) = (
@@ -910,7 +991,11 @@ impl AlignedPreview {
 
 /// The exposure offset in EV at which the render's median luminance over
 /// the compared pixels matches the preview's, by the secant method on
-/// renders of candidate offsets.
+/// renders of candidate offsets. Pixels with a clipped channel are compared
+/// too: leaving them out would match the dark part of a photo alone, and the
+/// median does not move with how far the values above it are clipped (J. L.
+/// Powell, "Least absolute deviations estimation for the censored regression
+/// model", J. Econometrics 25, 1984).
 fn search_exposure(
     frame: &WorkingFrame,
     aligned: &AlignedPreview,
@@ -918,19 +1003,16 @@ fn search_exposure(
     render: &mut impl FnMut(f32) -> anyhow::Result<RawThumbnail>,
 ) -> Result<(f32, Option<RgbPlane>), CameraLookFitError> {
     let luminance = |rgb: [f32; 3]| 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-    // The pixels compared stay those unclipped in the canonical render.
+    // The pixels compared stay those not blown in the canonical render.
     let mut indices = Vec::new();
     let mut preview_luminance = Vec::new();
     for (index, preview) in aligned.pixels.iter().enumerate() {
         let Some(preview) = preview else { continue };
-        let render_max = canonical.pixels[index]
-            .iter()
-            .copied()
-            .fold(0.0_f32, f32::max);
-        let preview_max = preview.iter().copied().fold(0.0_f32, f32::max);
-        let high = crate::color_math::srgb_decode(CLIP_HIGH);
-        let low = crate::color_math::srgb_decode(CLIP_LOW);
-        if render_max < high && preview_max < high && preview_max >= low {
+        let blown = [*preview, canonical.pixels[index]]
+            .into_iter()
+            .any(|rgb| is_blown(rgb.map(srgb_encode)));
+        let near_black = preview.iter().all(|&value| srgb_encode(value) < CLIP_LOW);
+        if !blown && !near_black {
             indices.push(index);
             preview_luminance.push(luminance(*preview));
         }
@@ -1049,6 +1131,7 @@ fn score(stage: FitStage, samples: &[Sample], map: impl Fn(&Sample) -> [f32; 3])
 /// monotone.
 fn fit_curve(
     samples: &[Sample],
+    targets: &[[f32; 3]],
     weights: &[f32],
     matrix: &Matrix3,
 ) -> Result<LookCurve, CameraLookFitError> {
@@ -1058,8 +1141,8 @@ fn fit_curve(
     let mut normal = SymmetricMatrix::zeros(knots);
     let mut rhs = vec![0.0_f64; knots];
     let mut total = 0.0_f64;
-    for (sample, &weight) in samples.iter().zip(weights) {
-        let target = matrix::transform(inverse, sample.preview.map(srgb_decode_signed))
+    for ((sample, target), &weight) in samples.iter().zip(targets).zip(weights) {
+        let target = matrix::transform(inverse, target.map(srgb_decode_signed))
             .map(|value| srgb_encode_signed(value).clamp(-0.1, 1.2));
         for (input, target) in sample.render.into_iter().zip(target) {
             let position = input.clamp(0.0, 1.0) * last;
@@ -1124,17 +1207,23 @@ fn pool_adjacent_violators(values: &[f64], weights: &[f64]) -> Vec<f64> {
 /// The 3×3 matrix in linear sRGB that best maps the curved render onto the
 /// preview. Each sample's error is weighted by the slope of the sRGB
 /// encoding at the preview's value, so it counts as it would in encoded
-/// values. [`NEUTRAL_ANCHORS`] join the samples as greys that stay neutral.
+/// values. `neutrals` says how greys stay neutral.
 fn fit_matrix(
     samples: &[Sample],
+    targets: &[[f32; 3]],
     weights: &[f32],
     curve: &LookCurve,
+    neutrals: Neutrals,
 ) -> Result<Matrix3, CameraLookFitError> {
     let linear = |encoded: f32| f64::from(srgb_decode_signed(curve.evaluate(encoded)));
     let total: f64 = weights.iter().map(|&weight| f64::from(weight)).sum();
     let anchor_weight = NEUTRAL_SHARE * total / NEUTRAL_ANCHORS.len() as f64;
     let mut rows = IDENTITY3;
     for (row_index, row) in rows.iter_mut().enumerate() {
+        if neutrals == Neutrals::Kept {
+            *row = fit_neutral_row(row_index, samples, targets, weights, linear)?;
+            continue;
+        }
         let mut normal = SymmetricMatrix::zeros(3);
         let mut rhs = vec![0.0_f64; 3];
         for grey in NEUTRAL_ANCHORS.map(linear) {
@@ -1147,9 +1236,9 @@ fn fit_matrix(
                 *value += weight;
             }
         }
-        for (sample, &weight) in samples.iter().zip(weights) {
+        for ((sample, target), &weight) in samples.iter().zip(targets).zip(weights) {
             let input = sample.render.map(linear);
-            let target = f64::from(srgb_decode_signed(sample.preview[row_index]));
+            let target = f64::from(srgb_decode_signed(target[row_index]));
             let slope = encoding_slope(target);
             let weight = f64::from(weight) * slope * slope;
             for a in 0..3 {
@@ -1172,6 +1261,45 @@ fn fit_matrix(
     Ok(rows)
 }
 
+/// The row [`fit_matrix`] fits for output `channel` with its entries summing to
+/// one, so that a grey keeps its value ([`Neutrals::Kept`]). The channel's own
+/// entry is one minus the other two, which leaves an unconstrained fit of
+/// `target - input[channel]` to how far the other channels lie from it.
+fn fit_neutral_row(
+    channel: usize,
+    samples: &[Sample],
+    targets: &[[f32; 3]],
+    weights: &[f32],
+    linear: impl Fn(f32) -> f64,
+) -> Result<[f32; 3], CameraLookFitError> {
+    let others = [(channel + 1) % 3, (channel + 2) % 3];
+    let mut normal = SymmetricMatrix::zeros(2);
+    let mut rhs = [0.0_f64; 2];
+    for ((sample, target), &weight) in samples.iter().zip(targets).zip(weights) {
+        let input = sample.render.map(&linear);
+        let target = f64::from(srgb_decode_signed(target[channel]));
+        let slope = encoding_slope(target);
+        let weight = f64::from(weight) * slope * slope;
+        let distance = others.map(|other| input[other] - input[channel]);
+        for a in 0..2 {
+            for b in 0..2 {
+                normal.add(a, b, weight * distance[a] * distance[b]);
+            }
+            rhs[a] += weight * distance[a] * (target - input[channel]);
+        }
+    }
+    let pull = MATRIX_IDENTITY_PULL * (normal.diagonal(0) + normal.diagonal(1)) / 2.0;
+    for index in 0..2 {
+        normal.add(index, index, pull);
+    }
+    normal.solve(&mut rhs, 1).ok_or(CameraLookFitError::Solve)?;
+    let mut row = [0.0; 3];
+    row[others[0]] = rhs[0] as f32;
+    row[others[1]] = rhs[1] as f32;
+    row[channel] = (1.0 - rhs[0] - rhs[1]) as f32;
+    Ok(row)
+}
+
 /// The derivative of the sRGB encoding at linear `value`, floored where the
 /// encoding's slope stops rising.
 fn encoding_slope(value: f64) -> f64 {
@@ -1183,6 +1311,7 @@ fn encoding_slope(value: f64) -> f64 {
 /// faded by the training weight around them.
 fn fit_residual(
     samples: &[Sample],
+    targets: &[[f32; 3]],
     weights: &[f32],
     base: &CameraLook,
 ) -> Result<ResidualGrid, CameraLookFitError> {
@@ -1191,10 +1320,13 @@ fn fit_residual(
     let mut rhs = vec![0.0_f64; points * 3];
     let mut support = vec![0.0_f64; points];
     let mut total = 0.0_f64;
-    for (sample, &weight) in samples.iter().zip(weights) {
-        let mapped = base.map_display(sample.render);
+    for ((sample, target), &weight) in samples.iter().zip(targets).zip(weights) {
+        // Only the lower end is clamped: a completed target may lie above 1.
+        let mapped = base
+            .map_display_unclamped(sample.render)
+            .map(|value| value.max(0.0));
         let residual: [f64; 3] =
-            std::array::from_fn(|channel| f64::from(sample.preview[channel] - mapped[channel]));
+            std::array::from_fn(|channel| f64::from(target[channel] - mapped[channel]));
         let (corners, corner_weights) = trilinear_corners(sample.render);
         let weight = f64::from(weight);
         for (a, &corner_a) in corners.iter().enumerate() {

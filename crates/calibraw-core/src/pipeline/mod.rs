@@ -156,7 +156,7 @@ pub use remove::{
     REMOVE_AREA_KINDS, REMOVE_MAX_PATCHES_PER_STROKE, REMOVE_MAX_POINTS_PER_STROKE,
     REMOVE_MAX_STROKES,
 };
-pub use sigmoid::{SigmoidColorProcessing, SigmoidParams};
+pub use sigmoid::{SceneRendering, SigmoidColorProcessing, SigmoidParams};
 pub use source_format::{
     is_camera_raw_path, is_supported_image_path, supported_image_extensions, RenderedImageFormat,
     SUPPORTED_RENDERED_EXTENSIONS,

@@ -256,8 +256,8 @@ impl CalibRawApp {
 
         let ai_denoise_was_enabled = self.develop.exposure.ai_denoise_enabled;
         if adjustments_changed {
-            if merged.exposure.film != self.develop.exposure.film {
-                // The mask source develops the positive.
+            if merged.exposure.source_reference() != self.develop.exposure.source_reference() {
+                // The mask source renders the canonical edit.
                 self.masks.forget_source();
             }
             self.develop.exposure = merged.exposure;

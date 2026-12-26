@@ -29,6 +29,30 @@ impl SigmoidColorProcessing {
     }
 }
 
+/// How scene radiance (RAWs, camera-linear and float rasters) is exposed,
+/// brought into the working gamut and turned towards white where it is bright.
+/// A developed raster renders the same with either.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SceneRendering {
+    /// darktable's way. Colours outside the working gamut move straight
+    /// towards grey, and per-channel processing takes the curve in the
+    /// primaries of the sigmoid module's "smooth" preset, moved towards white
+    /// and rotated, without preserving hue, and restores their purity after
+    /// it. Bright pure light such as LEDs and neon then blends into white. The
+    /// exposure the camera withheld to keep highlights is given back
+    /// (`CaptureMetadata::withheld_exposure_ev`).
+    #[default]
+    AttenuatedPrimaries,
+    /// Edits saved by v1.6.1 and earlier: each channel is compressed into the
+    /// working gamut by itself, the curve is applied in the working primaries
+    /// with [`SigmoidParams::hue_preservation`], and white is added in its
+    /// shoulder. The exposure the camera withheld stays withheld.
+    ///
+    /// migration: remove in v2.0.0 (`migrations/scene_rendering.rs`).
+    HuePreserving,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct SigmoidParams {
     pub contrast: f32,
@@ -36,6 +60,9 @@ pub struct SigmoidParams {
     pub display_white_target: f32,
     pub display_black_target: f32,
     pub color_processing: SigmoidColorProcessing,
+    /// How much per-channel processing keeps the RGB hue, in percent. Read
+    /// where a developed raster is retoned, and for scene radiance only with
+    /// [`SceneRendering::HuePreserving`].
     pub hue_preservation: f32,
 }
 

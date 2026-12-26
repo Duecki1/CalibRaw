@@ -1184,13 +1184,16 @@ impl CalibRawApp {
 
     /// Restores the adjustments a first open of this photo starts with,
     /// including its camera- and ISO-dependent noise reduction and its
-    /// Camera match (`reset_camera_match`), and removes its LUT.
+    /// Camera match (`reset_camera_match`), and removes its LUT. An edit that
+    /// kept the rendering of an earlier version takes the current one, to
+    /// which its Camera match look is fitted again.
     pub(crate) fn reset_develop_adjustments(&mut self) {
         let mut exposure = self.new_image_exposure();
         if let Some(raw) = self.develop.original_raw.as_deref() {
             raw.apply_adaptive_detail_defaults(&mut exposure);
         }
         self.select_look_lut(None);
+        self.replace_scene_rendering(exposure.scene_rendering);
         self.develop.exposure = exposure;
         self.reset_camera_match();
         self.develop_ui.point_color = Default::default();

@@ -12,7 +12,7 @@ use crate::pipeline::effect_lanes::{
     glow, light_rays, light_shafts, neon, options, pixelate, relight, styled_glow,
 };
 use crate::pipeline::{
-    CaptureDeconvolution, EffectOption, EffectPass, Lane, SceneNeeds, ToneGuide,
+    CaptureDeconvolution, EffectOption, EffectPass, Lane, SceneNeeds, SceneRendering, ToneGuide,
 };
 
 #[repr(C)]
@@ -29,8 +29,9 @@ pub(super) struct CameraUniforms {
     pub(super) frequency_chroma: f32,
     /// [`ViewTransformMode::shader_value`].
     pub(super) view_transform_mode: u32,
+    /// [`scene_rendering_value`].
+    pub(super) scene_rendering: u32,
     /// Pads the scalars to the 16-byte alignment of `highlight_options`.
-    pub(super) padding_0: u32,
     pub(super) padding_1: u32,
     /// [`HighlightReconstructionMethod::shader_value`], then the cells across and down the
     /// highlight model the pipeline uploaded (0 without one), then 1 when the source is a
@@ -276,6 +277,15 @@ impl ViewTransformMode {
             Self::ProfileTone => 3,
             Self::ProfileToneRetone => 4,
         }
+    }
+}
+
+/// `CameraUniforms::scene_rendering`
+/// (`SCENE_RENDERING_HUE_PRESERVING` in common.wgsl).
+pub(super) const fn scene_rendering_value(rendering: SceneRendering) -> u32 {
+    match rendering {
+        SceneRendering::AttenuatedPrimaries => 0,
+        SceneRendering::HuePreserving => 1,
     }
 }
 

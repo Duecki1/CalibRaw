@@ -51,6 +51,7 @@ impl ExposureParams {
             exposure,
             contrast,
             sigmoid: _,
+            scene_rendering: _,
             profile_tone_curve: _,
             white_balance: _,
             raster_temperature,
@@ -125,6 +126,7 @@ impl ExposureParams {
             contrast: contrast.blend(target.contrast, amount),
             // The tone mapper's settings are one choice.
             sigmoid: target.sigmoid,
+            scene_rendering: target.scene_rendering,
             profile_tone_curve: target.profile_tone_curve,
             // Needs the photo's as-shot white balance (`faded_from`).
             white_balance: target.white_balance,

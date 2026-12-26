@@ -47,6 +47,13 @@ const VIEW_TRANSFORM_PROFILE_TONE: u32 = 3u;
 // retoned from the reference sigmoid to the edit's sigmoid.
 const VIEW_TRANSFORM_PROFILE_TONE_RETONE: u32 = 4u;
 
+// `CameraUniforms.scene_rendering` (Rust `SceneRendering`): how scene radiance
+// is brought into Rec.2020 (scene_source.wgsl) and how the sigmoid renders
+// bright colours (tonemap.wgsl). 0 is the current rendering, this one that of
+// edits saved by v1.6.1 and earlier.
+// migration: remove in v2.0.0, with SceneRendering::HuePreserving.
+const SCENE_RENDERING_HUE_PRESERVING: u32 = 1u;
+
 // Whether the view transform renders scene radiance rather than a developed
 // raster (Rust's ViewTransformMode::select decides).
 fn view_transform_renders_scene() -> bool {
@@ -134,7 +141,8 @@ struct CameraUniforms {
     frequency_chroma: f32,
     // One of the VIEW_TRANSFORM_* modes.
     view_transform_mode: u32,
-    padding_0_field: u32,
+    // SCENE_RENDERING_HUE_PRESERVING, else the current rendering.
+    scene_rendering: u32,
     padding_1_field: u32,
     highlight_options: vec4<f32>,
     noise_shot: vec4<f32>,

@@ -104,6 +104,11 @@
 //!   `pipeline/gpu/scene/ground.rs`, `pipeline/gpu/scene/mod.rs`), kept so old
 //!   edits render as before until the user refreshes their scene depth
 //!   (`scene_depth_model`).
+//! - The rendering of bright and out-of-gamut colours in edits saved by v1.6.1
+//!   and earlier (`SceneRendering::HuePreserving`, `pipeline/sigmoid.rs`), set
+//!   by `scene_rendering`, and the shader functions that render it, chosen by
+//!   `CameraUniforms::scene_rendering` (`calibraw-gpu`: `color.wgsl`,
+//!   `tonemap.wgsl`, `scene_source.wgsl`).
 //!
 //! The start-up removals run through `remove_retired_app_data`
 //! (`calibraw-ui`, `app/lifecycle/startup.rs`). The ONNX Runtime selection
@@ -136,6 +141,7 @@ mod scene_depth_controls;
 mod scene_depth_layout;
 pub(crate) mod scene_depth_model;
 pub(crate) mod scene_depth_normals;
+mod scene_rendering;
 mod tone_responses;
 pub(crate) mod white_balance_offsets;
 pub(crate) mod whites;
@@ -148,6 +154,7 @@ use capture_sharpening::LegacyCaptureSharpening;
 use highlight_glow::LegacyHighlightGlows;
 use profile_tone_curves::LegacyProfileToneCurve;
 use scene_depth_controls::LegacySceneControls;
+use scene_rendering::LegacySceneRendering;
 use serde::{Deserialize, Deserializer};
 use tone_responses::LegacyToneResponses;
 
@@ -155,8 +162,8 @@ use tone_responses::LegacyToneResponses;
 /// edit decodes: the Effects-card sliders, Relight's old scene controls, the
 /// Self-illuminating switch of Glows, which tone controls were saved without
 /// a response, whether capture sharpening was saved with its method, and
-/// whether the profile tone curve choice was saved. Read in
-/// the same pass as a document's header.
+/// whether the profile tone curve choice and the scene rendering were saved.
+/// Read in the same pass as a document's header.
 #[derive(Debug, Default)]
 pub(crate) struct LegacyEdits {
     sliders: LegacyEffectSliders,
@@ -165,6 +172,7 @@ pub(crate) struct LegacyEdits {
     tone_responses: LegacyToneResponses,
     capture_sharpening: LegacyCaptureSharpening,
     profile_tone_curve: LegacyProfileToneCurve,
+    scene_rendering: LegacySceneRendering,
 }
 
 impl<'de> Deserialize<'de> for LegacyEdits {
@@ -179,6 +187,7 @@ impl<'de> Deserialize<'de> for LegacyEdits {
             tone_responses: LegacyToneResponses::deserialize(&edits).map_err(read)?,
             capture_sharpening: LegacyCaptureSharpening::deserialize(&edits).map_err(read)?,
             profile_tone_curve: LegacyProfileToneCurve::deserialize(&edits).map_err(read)?,
+            scene_rendering: LegacySceneRendering::deserialize(&edits).map_err(read)?,
         })
     }
 }
@@ -198,6 +207,12 @@ impl LegacyEdits {
     /// rather than [`migrate_edits`].
     pub(crate) fn profile_tone_curve(&self) -> LegacyProfileToneCurve {
         self.profile_tone_curve
+    }
+
+    /// Whether the scene rendering was saved, for the caller to migrate as
+    /// [`Self::profile_tone_curve`].
+    pub(crate) fn scene_rendering(&self) -> LegacySceneRendering {
+        self.scene_rendering
     }
 }
 

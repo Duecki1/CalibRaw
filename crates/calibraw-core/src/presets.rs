@@ -396,6 +396,7 @@ impl Preset {
         };
 
         let legacy_profile_tone_curve = header.edits.profile_tone_curve();
+        let legacy_scene_rendering = header.edits.scene_rendering();
         // Only a preset with the Effects group carried Effects-card sliders.
         let legacy = if document
             .selection
@@ -407,11 +408,10 @@ impl Preset {
             header.edits.without_global()
         };
         migrations::migrate_edits(&mut document.edits, legacy, header.schema_version);
-        // The RAW processing settings hold the choice.
-        legacy_profile_tone_curve.migrate(
-            &mut document.edits.exposure,
-            document.selection.raw_processing,
-        );
+        // The RAW processing settings hold both choices.
+        let raw_processing = document.selection.raw_processing;
+        legacy_profile_tone_curve.migrate(&mut document.edits.exposure, raw_processing);
+        legacy_scene_rendering.migrate(&mut document.edits.exposure, raw_processing);
 
         // Rebuild through `new` so a hand-edited file gets the same filtering
         // as a preset created in the app.

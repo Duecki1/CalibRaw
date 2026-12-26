@@ -1,8 +1,8 @@
 {
   "edited": true,
-  "migrated": false,
+  "migrated": true,
   "saved": {
-    "edit_fingerprint": "18a15c09bd231489",
+    "edit_fingerprint": "02aa28a9ea855e72",
     "editing_time_ms": 61000,
     "edits": {
       "ai_masks_need_update": false,
@@ -66,6 +66,7 @@
         "point_colors": [],
         "profile_tone_curve": "ignored",
         "saturation": 0.0,
+        "scene_rendering": "hue_preserving",
         "shadows": 30.0,
         "sharpen_amount": 40.0,
         "sharpen_detail": 25.0,

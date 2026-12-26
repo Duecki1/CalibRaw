@@ -226,7 +226,8 @@ fn clear_copied_depth_images(masks: &mut MaskStack) {
 ///
 /// Inpainting, the destination's scene depth, its card switches and its
 /// fitted camera look always stay with the destination image; Camera match
-/// moves only as on or off and its amount. Copied masks that depend on image content are flagged
+/// moves only as on or off and its amount, and its look is fitted again when
+/// the scene rendering changes. Copied masks that depend on image content are flagged
 /// for regeneration through `ai_masks_need_update`. Copied capture sharpening sharpens by
 /// deconvolution ([`ExposureParams::use_deconvolution`]).
 ///
@@ -237,6 +238,7 @@ pub fn transfer_edits(
     selection: EditSelection,
     mode: AdjustmentPasteMode,
 ) {
+    let previous_rendering = destination.exposure.scene_rendering;
     if mode == AdjustmentPasteMode::Replace {
         let remove = Arc::clone(&destination.remove);
         let camera_match = std::mem::take(&mut destination.camera_match);
@@ -298,6 +300,9 @@ pub fn transfer_edits(
             Some(amount) => std::mem::take(&mut destination.camera_match).with_amount(amount),
             None => CameraMatch::Off,
         };
+    }
+    if destination.exposure.scene_rendering != previous_rendering {
+        destination.camera_match = std::mem::take(&mut destination.camera_match).awaiting_refit();
     }
     if selection.includes_masks() {
         let previous_ai_masks_need_update = destination.ai_masks_need_update;

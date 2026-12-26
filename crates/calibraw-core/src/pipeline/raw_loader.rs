@@ -280,6 +280,12 @@ pub struct CaptureMetadata {
     pub iso_speed: f32,
     pub shutter_seconds: f32,
     pub flash: Option<u16>,
+    /// The exposure in EV the camera withheld from the sensor to keep
+    /// highlights and gives back in its own JPEG, as Fujifilm's dynamic range
+    /// modes do; 0 when it withheld none or the file's BaselineExposure
+    /// accounts for it. New edits render with it added
+    /// ([`super::SceneRendering`]).
+    pub withheld_exposure_ev: f32,
     pub description: String,
     pub artist: String,
     /// EXIF fields the source carries that CalibRaw does not interpret,

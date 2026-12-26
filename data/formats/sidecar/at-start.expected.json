@@ -69,6 +69,7 @@
         "point_colors": [],
         "profile_tone_curve": "applied",
         "saturation": 0.0,
+        "scene_rendering": "attenuated_primaries",
         "shadows": 30.0,
         "sharpen_amount": 40.0,
         "sharpen_detail": 25.0,

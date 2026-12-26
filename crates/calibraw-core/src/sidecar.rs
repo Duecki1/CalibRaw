@@ -441,19 +441,21 @@ pub fn default_edit_state() -> EditState {
 /// The edits a reset leaves the photo with: the defaults a first open gives
 /// it. With Camera match on (`camera_match`) that includes Camera match at
 /// its default amount: the look `previous` holds, or a fit when the photo is
-/// next open; with it off, none.
+/// next open, also when `previous` kept the scene rendering of an earlier
+/// version, which its look was fitted to; with it off, none.
 pub fn reset_edit_state(previous: Option<&EditState>, camera_match: bool) -> EditState {
-    let camera_match = if camera_match {
-        previous
-            .map(|edits| edits.camera_match.clone())
-            .unwrap_or_default()
-            .with_amount(CameraLook::DEFAULT_AMOUNT)
-    } else {
-        CameraMatch::Off
+    let defaults = default_edit_state();
+    let camera_match = match previous {
+        _ if !camera_match => CameraMatch::Off,
+        Some(edits) if edits.exposure.scene_rendering == defaults.exposure.scene_rendering => edits
+            .camera_match
+            .clone()
+            .with_amount(CameraLook::DEFAULT_AMOUNT),
+        _ => CameraMatch::PENDING_DEFAULT,
     };
     EditState {
         camera_match,
-        ..default_edit_state()
+        ..defaults
     }
 }
 
@@ -831,6 +833,7 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
 
     let (mut document, legacy_depth) = decode_versioned_document(bytes, header.schema_version)?;
     let legacy_profile_tone_curve = header.edits.profile_tone_curve();
+    let legacy_scene_rendering = header.edits.scene_rendering();
     // Mask indices still match the serialized masks here.
     let edits_migrated =
         migrations::migrate_edits(&mut document.edits, header.edits, header.schema_version);
@@ -871,22 +874,23 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
     }
     validate_edit_state(&document.edits)?;
 
-    let (start, edited) = match (document.edit_fingerprint, document.start_fingerprint) {
-        // Saved at its start, the photo stays there although a later release
-        // may fingerprint the same edits differently: the start is taken
-        // again from the edits as read.
-        (Some(edits), Some(start)) if edits == start => {
-            (Some(EditFingerprint::of(&document.edits)?), false)
-        }
-        (Some(_), Some(start)) => (Some(start), true),
-        _ => (
-            None,
-            migrations::edit_fingerprints::edited_without_fingerprints(&document.edits)?,
-        ),
+    let fingerprints = document.edit_fingerprint.zip(document.start_fingerprint);
+    let edited = match fingerprints {
+        Some((edits, start)) => edits != start,
+        None => migrations::edit_fingerprints::edited_without_fingerprints(&document.edits)?,
     };
-    // After the start is taken: a photo at its start keeps the default.
     let profile_tone_curve_migrated =
         legacy_profile_tone_curve.migrate(&mut document.edits.exposure, edited);
+    let scene_rendering_migrated =
+        legacy_scene_rendering.migrate_photo(&mut document.edits, edited);
+    // Saved at its start, the photo stays there although a later release may
+    // fingerprint the same edits differently, or give it other defaults: the
+    // start is taken again from the edits as migrated.
+    let start = match fingerprints {
+        Some((_, start)) if edited => Some(start),
+        Some(_) => Some(EditFingerprint::of(&document.edits)?),
+        None => None,
+    };
     Ok(LoadedSidecar {
         edits: document.edits,
         review: PhotoReview {
@@ -901,7 +905,8 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
             || depth_model_migrated
             || restored_depth.normals_migrated
             || edits_migrated
-            || profile_tone_curve_migrated,
+            || profile_tone_curve_migrated
+            || scene_rendering_migrated,
     })
 }
 

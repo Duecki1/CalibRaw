@@ -319,7 +319,8 @@ fn load_processed_thumbnail(
         }
         let raw = ctx.data();
         let default_exposure_ev =
-            resolve_default_exposure_ev(declared_baseline_exposure(&raw.color, &raw.idata), 0.0);
+            resolve_default_exposure_ev(declared_baseline_exposure(&raw.color, &raw.idata), 0.0)
+                + withheld_exposure_ev(raw);
         let params = &mut ctx.data_mut().params;
         params.half_size = 1;
         params.use_camera_wb = 1;

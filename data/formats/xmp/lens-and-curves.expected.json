@@ -88,6 +88,7 @@
         ],
         "profile_tone_curve": "applied",
         "saturation": 0.0,
+        "scene_rendering": "attenuated_primaries",
         "shadows": 0.0,
         "sharpen_amount": 30.0,
         "sharpen_detail": 25.0,

@@ -948,9 +948,15 @@ impl InitialEdits {
                 let warning = loaded
                     .migrated
                     .then(|| sidecar_migrated_notice().to_owned());
-                let start = loaded.start.map_or(SidecarStart::Keep, SidecarStart::Set);
+                // The look an unedited photo waits for is part of its start.
+                let start = if !loaded.edited && loaded.edits.camera_match.is_pending() {
+                    DocumentStart::Opening
+                } else {
+                    let start = loaded.start.map_or(SidecarStart::Keep, SidecarStart::Set);
+                    DocumentStart::Settled(start)
+                };
                 Self {
-                    start: Some(DocumentStart::Settled(start)),
+                    start: Some(start),
                     ..Self::from_edits(
                         loaded.edits,
                         loaded.editing_time_ms,

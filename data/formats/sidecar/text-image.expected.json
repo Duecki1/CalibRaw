@@ -2,7 +2,7 @@
   "edited": true,
   "migrated": true,
   "saved": {
-    "edit_fingerprint": "112d9d6c65cb290f",
+    "edit_fingerprint": "dbba1edb3e6cf1ea",
     "edits": {
       "ai_masks_need_update": false,
       "exposure": {
@@ -66,6 +66,7 @@
         "point_colors": [],
         "profile_tone_curve": "applied",
         "saturation": 0.0,
+        "scene_rendering": "hue_preserving",
         "shadows": 0.0,
         "sharpen_amount": 0.0,
         "sharpen_detail": 25.0,

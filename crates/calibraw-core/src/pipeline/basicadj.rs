@@ -2,7 +2,7 @@ use super::calibration::Calibration;
 use super::card_switches::CardSwitches;
 use super::film_negative::FilmSource;
 use super::noise::DenoiseQuality;
-use super::sigmoid::SigmoidParams;
+use super::sigmoid::{SceneRendering, SigmoidParams};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum DemosaicMode {
@@ -433,6 +433,10 @@ pub struct ExposureParams {
     #[serde(default)]
     pub contrast: f32,
     pub sigmoid: SigmoidParams,
+    /// Written in every file: one without it was saved before colours were
+    /// rendered in attenuated primaries (`migrations/scene_rendering.rs`).
+    #[serde(default)]
+    pub scene_rendering: SceneRendering,
     /// Written in every file: one without it was saved before the profile's
     /// tone curve rendered (`migrations/profile_tone_curves.rs`).
     #[serde(default)]
@@ -642,12 +646,14 @@ impl ExposureParams {
     /// The default edit of this edit's source, which canonical renderings
     /// such as mask sources and Camera match's fit develop. A film negative
     /// stays one: it is how the source is read, not an edit of it. The
-    /// profile's tone curve stays applied or ignored as the edit has it: it is
-    /// the rendering the edit builds on, so a Camera match look fitted on the
-    /// canonical rendering fits the edit's.
+    /// scene rendering stays, and the profile's tone curve stays applied or
+    /// ignored, as the edit has them: they are the rendering the edit builds
+    /// on, so a Camera match look fitted on the canonical rendering fits the
+    /// edit's.
     pub fn source_reference(&self) -> Self {
         Self {
             film: self.film,
+            scene_rendering: self.scene_rendering,
             profile_tone_curve: self.profile_tone_curve,
             ..Self::scene_referred_default()
         }
@@ -674,6 +680,7 @@ impl Default for ExposureParams {
             exposure: 0.0,
             contrast: 0.0,
             sigmoid: SigmoidParams::default(),
+            scene_rendering: SceneRendering::default(),
             profile_tone_curve: ProfileToneCurve::Applied,
             white_balance: WhiteBalance::AsShot,
             raster_temperature: 0.0,

@@ -45,7 +45,15 @@ against darktable release 5.6.0:
   `segmentation.c`.
 - The sigmoid display transform in `crates/calibraw-core/src/pipeline/sigmoid.rs`
   and `crates/calibraw-gpu/src/shaders/tonemap.wgsl`, based on
-  `src/iop/sigmoid.c` and `data/kernels/sigmoid.cl`.
+  `src/iop/sigmoid.c` and `data/kernels/sigmoid.cl`, with the rendering
+  primaries of its "smooth" preset, computed as `src/common/custom_primaries.c`
+  does. The idea of these primaries is Troy Sobotka's AgX.
+- The desaturation of colours with a negative channel in
+  `crates/calibraw-gpu/src/shaders/color.wgsl`, based on
+  `_desaturate_negative_values` in `src/iop/sigmoid.c`.
+- The exposure of Fujifilm's dynamic range modes in
+  `crates/calibraw-core/src/pipeline/raw_loader/libraw_loader.rs`, based on
+  `_check_highlight_preservation` in `src/common/exif.cc`.
 - HDR merge frame weighting (weights proportional to collected light, the
   highlight envelope and its saturation margin) in
   `crates/calibraw-core/src/pipeline/hdr.rs`, based on

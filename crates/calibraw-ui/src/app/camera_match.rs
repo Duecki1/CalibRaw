@@ -14,7 +14,8 @@
 //! fills in the pending match everywhere it is recorded, the open photo and
 //! its edit history, as the photo's own fact rather than a new step.
 //! Changing the camera profile fits the look again. The Camera match tile
-//! fits it by hand.
+//! fits it by hand, to the current scene rendering, which an edit that kept
+//! the rendering of an earlier version takes with the look.
 //!
 //! A fit the guard rejects, or a photo without a usable embedded preview,
 //! leaves a pending match off with a diagnostics line; a fit started by hand
@@ -27,7 +28,7 @@ use crate::pipeline::camera_look::{
     fit_camera_look, CameraLook, CameraLookFit, CameraLookFitError, CameraMatch, FitStage,
     FitVerdict,
 };
-use crate::pipeline::{load_raw_embedded_thumbnail, CardSwitch, RawThumbnail};
+use crate::pipeline::{load_raw_embedded_thumbnail, CardSwitch, RawThumbnail, SceneRendering};
 
 /// The title of the Camera match card, which its preview eye is keyed by.
 pub(crate) const CAMERA_MATCH_CARD_TITLE: &str = "Camera match";
@@ -295,6 +296,21 @@ impl CalibRawApp {
         self.install_camera_match(next);
     }
 
+    /// Renders the open photo's scene as `rendering` does; whether that
+    /// changed it. The canonical rendering keeps the choice
+    /// (`ExposureParams::source_reference`), so the masks drawn from it are
+    /// out of date and a fitted look waits for a new fit. Part of the edit the
+    /// caller makes, which it renders.
+    pub(in crate::app) fn replace_scene_rendering(&mut self, rendering: SceneRendering) -> bool {
+        if self.develop.exposure.scene_rendering == rendering {
+            return false;
+        }
+        self.develop.exposure.scene_rendering = rendering;
+        self.note_mask_source_changed();
+        self.develop.camera_match = std::mem::take(&mut self.develop.camera_match).awaiting_refit();
+        true
+    }
+
     /// Whether the open photo can be matched to its camera, so the Camera
     /// match tile is offered.
     pub(crate) fn camera_match_offered(&self) -> bool {
@@ -408,7 +424,10 @@ impl CalibRawApp {
         };
         let device = render_state.device.clone();
         let queue = render_state.queue.clone();
-        let exposure = self.develop.exposure;
+        let mut exposure = self.develop.exposure;
+        if request == CameraMatchRequest::ByHand {
+            exposure.scene_rendering = SceneRendering::default();
+        }
         let kept_preview = self.develop.camera_preview.clone();
         let path = self.develop.current_path.clone();
         let template = self
@@ -494,7 +513,12 @@ impl CalibRawApp {
         }
         match (result, request) {
             (OpenPhotoFit::Fitted(look), CameraMatchRequest::ByHand) => {
+                // The rendering the look was fitted to.
+                let rendering_changed = self.replace_scene_rendering(SceneRendering::default());
                 self.set_camera_match(CameraMatch::Fitted(look));
+                if rendering_changed {
+                    self.mark_pipeline_dirty();
+                }
             }
             (OpenPhotoFit::Fitted(look), CameraMatchRequest::Pending) => {
                 self.resolve_pending_camera_match(Some(&look));

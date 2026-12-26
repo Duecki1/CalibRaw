@@ -144,6 +144,8 @@ impl RawStageControls {
             exposure: _,
             contrast: _,
             sigmoid: _,
+            // Read past the RAW stage, by the scene source and the tone mapper.
+            scene_rendering: _,
             profile_tone_curve: _,
             white_balance,
             raster_temperature: _,

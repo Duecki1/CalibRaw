@@ -78,7 +78,12 @@ fn working_from_camera(camera_rgb: vec3<f32>) -> vec3<f32> {
     var working = Color::cam_to_working(camera_rgb);
 
     if source_is_scene_referred() {
-        working = Color::compress_scene_gamut(working);
+        // migration: remove in v2.0.0, with SCENE_RENDERING_HUE_PRESERVING.
+        if Common::camera_uniforms.scene_rendering == Common::SCENE_RENDERING_HUE_PRESERVING {
+            working = Color::compress_scene_gamut(working);
+        } else {
+            working = Color::desaturate_negative_values(working);
+        }
     }
     return working;
 }

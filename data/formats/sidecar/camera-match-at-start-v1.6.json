@@ -1,0 +1,472 @@
+{
+ "format": "CalibRaw edit sidecar",
+ "schema_version": 13,
+ "edits": {
+  "exposure": {
+   "black_point": 0.0,
+   "exposure": 0.0,
+   "contrast": 0.0,
+   "sigmoid": {
+    "contrast": 1.5,
+    "skew": 0.0,
+    "display_white_target": 100.0,
+    "display_black_target": 0.0152,
+    "color_processing": "PerChannel",
+    "hue_preservation": 100.0
+   },
+   "profile_tone_curve": "applied",
+   "white_balance": "as_shot",
+   "temperature": 0.0,
+   "tint": 0.0,
+   "hue": 0.0,
+   "saturation": 0.0,
+   "vibrance": 0.0,
+   "tone_curve": {
+    "points": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ]
+    ],
+    "len": 2
+   },
+   "tone_curve_response": "rgb",
+   "tone_curve_red": {
+    "points": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ]
+    ],
+    "len": 2
+   },
+   "tone_curve_green": {
+    "points": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ]
+    ],
+    "len": 2
+   },
+   "tone_curve_blue": {
+    "points": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ]
+    ],
+    "len": 2
+   },
+   "chroma_denoise": 0.0,
+   "luminance_denoise": 0.0,
+   "denoise_detail": 50.0,
+   "denoise_quality": "balanced",
+   "ai_denoise_enabled": false,
+   "ai_denoise_amount": 1.0,
+   "demosaic_mode": "Reference",
+   "dual_threshold": 20.0,
+   "frequency_chroma": 1.0,
+   "highlight_method": "InpaintOpposed",
+   "highlight_clip": 1.0,
+   "highlight_reconstruction": 1.0,
+   "chromatic_aberration": 0.0,
+   "highlights": 0.0,
+   "shadows": 0.0,
+   "whites": 0.0,
+   "blacks": 0.0,
+   "blacks_response": "rgb",
+   "texture": 0.0,
+   "clarity": 0.0,
+   "dehaze": 0.0,
+   "sharpen_amount": 30.0,
+   "sharpen_radius": 0.0,
+   "sharpen_detail": 25.0,
+   "sharpen_masking": 0.0,
+   "sharpen_method": "deconvolution",
+   "hsl_hue": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "hsl_saturation": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "hsl_luminance": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "point_colors": [],
+   "color_grading": {
+    "shadows": {
+     "hue": 0.0,
+     "saturation": 0.0,
+     "luminance": 0.0
+    },
+    "midtones": {
+     "hue": 0.0,
+     "saturation": 0.0,
+     "luminance": 0.0
+    },
+    "highlights": {
+     "hue": 0.0,
+     "saturation": 0.0,
+     "luminance": 0.0
+    },
+    "global": {
+     "hue": 0.0,
+     "saturation": 0.0,
+     "luminance": 0.0
+    },
+    "blending": 50.0,
+    "balance": 0.0
+   },
+   "ca_red": 0.0,
+   "ca_blue": 0.0,
+   "halation_amount": 0.0,
+   "grain_amount": 0.0,
+   "glow_amount": 0.0,
+   "glow_radius": 50.0,
+   "glow_threshold": 60.0,
+   "vignette_amount": 0.0,
+   "vignette_midpoint": 50.0,
+   "vignette_roundness": 0.0,
+   "vignette_feather": 50.0,
+   "vignette_highlights": 0.0
+  },
+  "geometry": {
+   "crop": [
+    0.0,
+    0.0,
+    1.0,
+    1.0
+   ],
+   "aspect_ratio": "original",
+   "quarter_turns": 0,
+   "rotation_degrees": 0.0,
+   "flip_horizontal": false,
+   "flip_vertical": false,
+   "horizontal_transform": 0.0,
+   "vertical_transform": 0.0
+  },
+  "camera_look": {
+   "exposure_ev": 0.39099497,
+   "balance": [
+    -0.2737507,
+    0.26128492
+   ],
+   "curve": [
+    0.0050178207,
+    0.056638174,
+    0.11180013,
+    0.17552902,
+    0.2553161,
+    0.33621016,
+    0.40777373,
+    0.47336277,
+    0.5379191,
+    0.6035929,
+    0.6673983,
+    0.7233281,
+    0.77495915,
+    0.82966554,
+    0.8850486,
+    0.940458,
+    0.99588794
+   ],
+   "matrix": [
+    [
+     1.3242872,
+     -0.43865496,
+     0.0929377
+    ],
+    [
+     -0.032693222,
+     1.0058919,
+     -0.0041383575
+    ],
+    [
+     -0.0025303185,
+     0.038388867,
+     0.87828755
+    ]
+   ],
+   "amount": 0.5
+  },
+  "masks": {
+   "masks": [],
+   "selected_mask": null,
+   "selected_component": null
+  },
+  "lens": {
+   "enabled": false,
+   "maker": "",
+   "model": ""
+  },
+  "ai_masks_need_update": false
+ },
+ "review": {
+  "flag": "unflagged",
+  "rating": 0
+ },
+ "edit_fingerprint": "a69bc25c730bb091",
+ "start_fingerprint": "a69bc25c730bb091"
+}

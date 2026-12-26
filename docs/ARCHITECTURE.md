@@ -182,6 +182,17 @@ change that establishes a boundary, not in advance.
   profile, cannot serve requests for that profile or a DCP. A DNG's own
   profile, when it holds more than matrices, is offered beside the matching
   DCPs (`CameraProfileChoice`) and is the fallback of DCP mode.
+- An edit stores how scene radiance turns into bright and out-of-gamut colour
+  (`SceneRendering`). New edits render as darktable's sigmoid does with its
+  "smooth" preset: colours outside the working gamut move straight towards
+  grey, and the curve is taken in primaries moved towards white, so bright
+  pure light blends into white. The exposure a Fujifilm camera withheld for
+  its DR200 and DR400 modes (`CaptureMetadata::withheld_exposure_ev`) is added
+  to the profile's default exposure. Edits of v1.6.1 and earlier keep their
+  rendering; a photo still at its start, a reset and a Camera match fitted by
+  hand take the current one. The canonical render that masks and Camera match
+  read has the edit's choice (`ExposureParams::source_reference`), so changing
+  it makes that render, and a look fitted to it, out of date.
 - Camera match (`pipeline/camera_look/` in `calibraw-core`) fits a RAW to its
   embedded JPEG. It compares the as-shot fit with a fit using bounded red
   and blue gains relative to green. Both use the same held-out pixels.
@@ -189,8 +200,12 @@ change that establishes a boundary, not in advance.
   clearly away from the preview is refused even when the average improves,
   and the photo is fitted again with common colours counting less, then with
   the tone curve alone (`FitApproach`, `colour_groups.rs`). The matrix is
-  held to keep greys neutral, as a photo without any, such as one lit by
-  coloured LEDs, does not show what it does to them (`NEUTRAL_SHARE`).
+  held to keep greys neutral (`NEUTRAL_SHARE`), and maps them exactly to
+  greys in a photo that holds too few to show what it does to them, such as
+  one lit by coloured LEDs (`Neutrals`). A clipped channel of the preview
+  counts as at least its value: it pulls the fit only while the look renders
+  it darker (`completed_targets` in `fit.rs`), so bright coloured light takes
+  part instead of being left out.
   Callers supply a render closure so the fit can measure the effect of the
   gains through the actual profile and tone mapping. A colour render is not
   fitted to an effectively greyscale preview (a camera's B/W creative
@@ -202,7 +217,8 @@ change that establishes a boundary, not in advance.
   through the look-LUT stage as a 33³ table, composed on the CPU with the
   edit's LUT when present (`CameraLook::resolved`). The look belongs to
   the photo. Presets and pastes never carry it, and a reset keeps it when
-  Camera match is enabled.
+  Camera match is enabled, unless the reset changes the scene rendering, to
+  which it is then fitted again.
 - A sidebar card's switch turns its edits off without clearing them
   (`pipeline/card_switches.rs` in `calibraw-core`). The states are part of
   the edit, so they are saved, undone and compared (edit fingerprints, the
